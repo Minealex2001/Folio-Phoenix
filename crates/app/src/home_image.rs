@@ -38,7 +38,7 @@ pub fn copy_in(data: &Path, from: &Path) -> Result<String> {
     if !is_image_name(from.file_name().and_then(|n| n.to_str()).unwrap_or("")) {
         bail!("not a kind of picture Folio takes");
     }
-    let len = std::fs::metadata(from).context("the picture cannot be read")?.len();
+    let len = folio_store::fs::metadata(from).context("the picture cannot be read")?.len();
     if len > MAX_BYTES {
         bail!("the picture is larger than {} MiB", MAX_BYTES / (1024 * 1024));
     }
@@ -51,14 +51,14 @@ pub fn copy_in(data: &Path, from: &Path) -> Result<String> {
     getrandom::fill(&mut id).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
     let name = format!("{PREFIX}{:016x}.{}", u64::from_le_bytes(id), if seen_through { "png" } else { "jpg" });
     let dir = folder(data);
-    std::fs::create_dir_all(&dir)?;
+    folio_store::fs::create_dir_all(&dir)?;
     let mut bytes = Vec::new();
     if seen_through {
         img.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)?;
     } else {
         img.to_rgb8().write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90))?;
     }
-    std::fs::write(dir.join(&name), bytes)?;
+    folio_store::fs::write(dir.join(&name), bytes)?;
     Ok(name)
 }
 
@@ -85,7 +85,7 @@ pub fn load(data: &Path, name: &str, width: u32) -> Result<gpui::RenderImage> {
 /// Delete one of our copies. Blocking.
 pub fn forget(data: &Path, name: &str) {
     if is_ours(name)
-        && let Err(e) = std::fs::remove_file(folder(data).join(name))
+        && let Err(e) = folio_store::fs::remove_file(folder(data).join(name))
         && e.kind() != std::io::ErrorKind::NotFound
     {
         crate::diag::warn("home: could not delete an old header picture", &[("file", crate::diag::text(name)), ("error", crate::diag::err(&e))]);
@@ -94,7 +94,7 @@ pub fn forget(data: &Path, name: &str) {
 
 /// Delete our copies except `keep`; anything else in the folder stays. Blocking.
 pub fn clean(data: &Path, keep: Option<&str>) {
-    let Ok(files) = std::fs::read_dir(folder(data)) else { return };
+    let Ok(files) = folio_store::fs::read_dir(folder(data)) else { return };
     for f in files.flatten() {
         if let Some(name) = f.file_name().to_str().filter(|n| Some(*n) != keep) {
             forget(data, name);
@@ -114,7 +114,7 @@ mod tests {
     }
 
     fn names(data: &Path) -> Vec<String> {
-        let mut v: Vec<String> = std::fs::read_dir(folder(data)).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        let mut v: Vec<String> = folio_store::fs::read_dir(folder(data)).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
         v.sort();
         v
     }
@@ -126,7 +126,7 @@ mod tests {
         let name = copy_in(data.path(), &from).unwrap();
         assert!(is_ours(&name) && name.ends_with(".jpg"), "{name}");
         assert_eq!(image::image_dimensions(folder(data.path()).join(&name)).unwrap(), (2560, 320));
-        assert!(from.exists(), "the original is left alone");
+        assert!(folio_store::fs::exists(&from), "the original is left alone");
         let shown = load(data.path(), &name, 1000).unwrap();
         assert_eq!((shown.size(0).width.0, shown.size(0).height.0), (1000, 125));
     }
@@ -144,9 +144,9 @@ mod tests {
     fn what_is_not_a_picture_is_refused_and_leaves_nothing() {
         let (src, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let text = src.path().join("notes.txt");
-        std::fs::write(&text, "hello").unwrap();
+        folio_store::fs::write(&text, "hello").unwrap();
         let broken = src.path().join("broken.png");
-        std::fs::write(&broken, "hello").unwrap();
+        folio_store::fs::write(&broken, "hello").unwrap();
         for p in [text, broken, src.path().join("missing.png")] {
             assert!(copy_in(data.path(), &p).is_err());
         }
@@ -159,7 +159,7 @@ mod tests {
         let from = picture(src.path(), "a.png", 40, 30, 255);
         let (old, new) = (copy_in(data.path(), &from).unwrap(), copy_in(data.path(), &from).unwrap());
         assert_ne!(old, new);
-        std::fs::write(folder(data.path()).join("mine.png"), "x").unwrap();
+        folio_store::fs::write(folder(data.path()).join("mine.png"), "x").unwrap();
         clean(data.path(), Some(&new));
         assert_eq!(names(data.path()), [new.clone(), "mine.png".into()]);
         clean(data.path(), None);

@@ -10,7 +10,7 @@
 use folio_i18n::{tr, tr_static};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_secrets::{MemoryStore, Place, SecretError, SecretErrorKind, SecretStore, SystemKeyring};
 use zeroize::Zeroizing;
@@ -128,6 +128,16 @@ pub fn store_for(place: Place, db: &std::path::Path, writer: &WriterHandle) -> A
         Place::Keyring => s.keyring.clone(),
         Place::Notebook => Arc::new(NotebookSecrets { db: db.to_path_buf(), writer: writer.clone() }),
         Place::Session => s.session.clone(),
+    }
+}
+
+/// Delete a secret of a notebook that is not open (it has no writer).
+pub fn delete_closed(place: Place, db: &std::path::Path, key: &str) -> Result<(), SecretError> {
+    let s = shared();
+    match place {
+        Place::Keyring => s.keyring.delete(key),
+        Place::Notebook => crate::opener::open_reader(db).and_then(|mut s| s.secret_delete(key)).map(|_| ()).map_err(store_err),
+        Place::Session => s.session.delete(key),
     }
 }
 

@@ -24,7 +24,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -87,7 +87,7 @@ pub(crate) fn kind_word(k: ErrorKind) -> &'static str {
         ErrorKind::BadRequest => "bad_request",
         ErrorKind::Cancelled => "cancelled",
         ErrorKind::Engine => "engine",
-        ErrorKind::ToolsUnsupported => "tools_unsupported",
+        ErrorKind::ToolsUnsupported | ErrorKind::Ink => "tools_unsupported",
     }
 }
 

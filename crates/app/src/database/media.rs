@@ -7,7 +7,7 @@
 use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::database::{PropType, Property, Row, value};
 use gpui::{AppContext, Context};
@@ -35,6 +35,8 @@ pub struct DbHost {
 #[derive(Default)]
 pub struct Media {
     pub images: HashMap<String, ImgState>,
+    /// The attachments that came from other devices, seen so far.
+    pub arrivals: attach::Arrivals,
     /// Remote pictures the user asked for in this session (&tr!("editor-db-ui-load-image")).
     pub remote_allowed: HashSet<String>,
     /// Files being stored (the "Archivos" chooser shows it).
@@ -142,6 +144,9 @@ impl DatabaseView {
         if src == Source::Empty {
             return None;
         }
+        if self.media.arrivals.news() {
+            self.media.images.retain(|k, s| attach::is_http_url(k) || !matches!(s, ImgState::Broken(_) | ImgState::Awaited));
+        }
         if let Some(st) = self.media.images.get(addr) {
             return Some(st.clone());
         }
@@ -151,6 +156,7 @@ impl DatabaseView {
             return Some(ImgState::RemoteOff);
         }
         self.media.images.insert(addr.to_string(), ImgState::Loading);
+        let since = attach::Arrivals::now();
         let (writer, cache, key) = (self.host.writer.clone(), self.host.cache_dir.clone(), addr.to_string());
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -159,18 +165,22 @@ impl DatabaseView {
                         Source::Remote(url) => attach::fetch_remote(url, cache.as_deref()),
                         _ => attach::fetch(&src, writer.as_ref()),
                     }
-                    .map_err(|e| format!("{e:#}"))
                 })
                 .await;
             this.update(cx, |v, cx| {
                 let st = match result {
                     Ok(l) => ImgState::Ready { image: l.image, size: l.size },
+                    Err(e) if e.is::<attach::Absent>() && attach::awaited(&key) => ImgState::Awaited,
                     Err(e) => {
-                        crate::trace!("database picture: {e}");
+                        crate::trace!("database picture: {e:#}");
                         ImgState::Broken(folio_i18n::tr_static!("editor-db-ui-couldnt-load-the-image").into())
                     }
                 };
-                v.media.images.insert(key, st);
+                if matches!(st, ImgState::Broken(_) | ImgState::Awaited) && !attach::is_http_url(&key) && since.stale() {
+                    v.media.images.remove(&key);
+                } else {
+                    v.media.images.insert(key, st);
+                }
                 cx.notify();
             })
             .ok();
@@ -211,7 +221,7 @@ impl DatabaseView {
             self.attach_paths(&row, &prop, paths, cx);
             return;
         }
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr!("editor-db-ui-add").into()) });
+        let rx = crate::picker::paths(cx, gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr!("editor-db-ui-add").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Some(paths) = rx.await.ok().and_then(|r| r.ok()).flatten() else { return };
             this.update(cx, |v, cx| v.attach_paths(&row, &prop, paths, cx)).ok();
@@ -221,7 +231,7 @@ impl DatabaseView {
 
     /// Store `paths` as attachments of the notebook and add them to the cell (one change).
     pub(super) fn attach_paths(&mut self, row: &str, prop: &str, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let paths: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
+        let paths: Vec<PathBuf> = paths.into_iter().filter(|p| folio_store::fs::is_file(&p)).collect();
         if paths.is_empty() {
             return;
         }

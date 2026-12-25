@@ -10,7 +10,7 @@ use folio_i18n::tr;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 #[cfg(test)]
 use folio_core::Block;
@@ -132,6 +132,10 @@ pub enum PageEvent {
     MetaChanged { page_id: String },
     /// A background job of the page ended: a toast (`open`: a page it offers to open).
     Notice { message: String, error: bool, open: Option<String> },
+    /// The cursor moved, came or went (who shares the notebook sees where it is).
+    Caret,
+    /// The mark of a published page was clicked.
+    Published,
     /// Something that would change a locked page was tried: the window offers to unlock it.
     Locked,
 }
@@ -314,6 +318,8 @@ pub struct PageView {
     pub(crate) pending_first_frame: Option<Instant>,
     /// `uid` of the block being edited.
     pub(crate) editing: Option<u64>,
+    /// Other people's cursors, by block.
+    pub(crate) peers: std::collections::HashMap<String, Vec<crate::peers::Peer>>,
     pub(crate) editor: Option<(Entity<TextEditor>, Subscription)>,
     pub(crate) focus_handle: FocusHandle,
     /// Row heights (estimated / measured) behind the scrollbar thumb.
@@ -348,6 +354,8 @@ pub struct PageView {
     pub(crate) stats_ready: bool,
     pub(crate) stats_dirty: bool,
     pub(crate) last_change: Instant,
+    /// When the person last changed the content (typing, structure…; never a load, nor another device).
+    pub(crate) last_edit: Option<Instant>,
     /// Ancestors of the page for the breadcrumb, root first.
     pub(crate) crumbs: Vec<(String, SharedString)>,
     /// Scroll position to restore once the blocks are in (tab switch).
@@ -360,6 +368,10 @@ pub struct PageView {
     pub(crate) quill: crate::page_quill::InlineState,
     /// Header fields and popovers (see `page_header.rs`).
     pub(crate) hdr: crate::page_header::HeaderUi,
+    /// Other devices' changes brought into the open page (see `page_live.rs`).
+    pub(crate) live: crate::page_live::Live,
+    /// Bumped whenever the blocks are read from scratch: rows asked for before are of no use after.
+    pub(crate) doc_epoch: u64,
 }
 
 /// Rows before/after the blocks: the title header and a bottom spacer.
@@ -504,6 +516,7 @@ impl PageView {
             timings: None,
             pending_first_frame: None,
             editing: None,
+            peers: Default::default(),
             editor: None,
             focus_handle: cx.focus_handle(),
             heights,
@@ -525,12 +538,15 @@ impl PageView {
             stats_ready: false,
             stats_dirty: false,
             last_change: Instant::now(),
+            last_edit: None,
             crumbs: Vec::new(),
             restore_scroll: None,
             ext: crate::page_ext::PageExt::new(),
             sel: Default::default(),
             quill: Default::default(),
             hdr: crate::page_header::HeaderUi::new(),
+            live: Default::default(),
+            doc_epoch: 0,
         }
     }
 
@@ -577,6 +593,7 @@ impl PageView {
         self.ext.k.boards_dirty = true;
         self.ext.db.dirty = true;
         self.last_change = Instant::now();
+        self.last_edit = Some(self.last_change);
         self.touch_edited();
         self.send_changes();
         // Embeds of this page elsewhere (a page card on a canvas…) read it again.
@@ -632,6 +649,7 @@ impl PageView {
         self.page_id = page_id;
         self.state = PageState::Loading;
         // Nothing of the previous page may stay editable (undo, typing, ...).
+        self.doc_epoch += 1;
         self.doc = Doc::new(Vec::new(), None);
         self.visible.clear();
         self.heights.borrow_mut().clear();
@@ -666,6 +684,7 @@ impl PageView {
 
     pub fn set_error(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.state = PageState::Error(message.into());
+        self.doc_epoch += 1;
         self.doc = Doc::new(Vec::new(), None);
         self.visible.clear();
         self.heights.borrow_mut().clear();
@@ -705,6 +724,7 @@ impl PageView {
 
     pub fn set_blocks(&mut self, blocks: Vec<DocBlock>, load: Duration, cx: &mut Context<Self>) {
         let t0 = Instant::now();
+        self.doc_epoch += 1;
         self.doc = Doc::new(blocks, self.page_id.as_deref());
         self.doc.locked = self.hdr.locked;
         self.reset_ext(cx);
@@ -1044,7 +1064,7 @@ impl PageView {
                     if broken {
                         Shape::Fixed(gap2 + 8. + 56.)
                     } else {
-                        let cap = if r.caption.is_empty() { 0. } else { lh + 4. };
+                        let cap = if crate::image::caption(&r, &b.extra).is_empty() { 0. } else { lh + 4. };
                         Shape::Image { chrome: gap2 + 8. + cap, natural, factor: self.image_factor(b) }
                     }
                 }
@@ -1163,6 +1183,20 @@ impl PageView {
     }
 
     // -- editing ----------------------------------------------------------------
+
+    /// Where the cursor of this person is: the block, and the bytes where the selection starts and the cursor is.
+    pub(crate) fn caret(&self, cx: &App) -> Option<(String, usize, usize)> {
+        let b = self.doc.blocks.iter().find(|b| Some(b.uid) == self.editing)?;
+        let (a, h) = self.editor.as_ref()?.0.read(cx).anchor_head();
+        Some((b.id.to_string(), a, h))
+    }
+
+    pub(crate) fn set_peers(&mut self, peers: std::collections::HashMap<String, Vec<crate::peers::Peer>>, cx: &mut Context<Self>) {
+        if self.peers != peers {
+            self.peers = peers;
+            cx.notify();
+        }
+    }
 
     pub(crate) fn ensure_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextEditor> {
         if let Some((editor, _)) = &self.editor {
@@ -1478,6 +1512,13 @@ impl PageView {
             self.locked_notice(cx);
             return;
         }
+        if matches!(ev, EditorEvent::Moved | EditorEvent::Edited { .. } | EditorEvent::Nav(_) | EditorEvent::Enter | EditorEvent::Escape | EditorEvent::Blurred) {
+            // Once what it does is done.
+            let me = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                me.update(cx, |_, cx| cx.emit(PageEvent::Caret)).ok();
+            });
+        }
         if self.editing_title {
             self.on_title_event(ev, window, cx);
             return;
@@ -1507,6 +1548,7 @@ impl PageView {
             EditorEvent::PasteImage { bytes } => {
                 self.insert_image(crate::attach::Incoming::Bytes { bytes: bytes.clone(), name: None }, window, cx)
             }
+            EditorEvent::PasteFiles { paths } => self.add_files(paths.clone(), None, window, cx),
             EditorEvent::DuplicateBlock => self.duplicate_current_block(window, cx),
             EditorEvent::PasteUrl { url } => self.offer_url(url.clone(), cx),
             EditorEvent::SelectAllBlocks => self.select_all_blocks(window, cx),
@@ -1914,14 +1956,22 @@ impl PageView {
 
     pub(crate) fn render_row(&self, row: usize, weak: &WeakEntity<Self>, theme: &Theme, tk: &folio_ui::Tokens, cx: &App) -> AnyElement {
         let inner: AnyElement = if row < HEADER_ROWS {
-            self.render_header(theme, weak, cx)
+            self.conflict_header(self.render_header(theme, weak, cx), tk, cx)
         } else if let Some(&block_ix) = self.visible.get(row - HEADER_ROWS) {
             let block = &self.doc.blocks[block_ix];
+            let peers = self.peers.get(&*block.id).cloned().unwrap_or_default();
             let editor = self
                 .editing
                 .filter(|&uid| uid == block.uid)
                 .and_then(|_| self.editor.as_ref())
-                .map(|(e, _)| e.clone().into_any_element());
+                .map(|(e, _)| {
+                    let el = e.clone().into_any_element();
+                    if peers.is_empty() || matches!(block.kind, Kind::Code { .. } | Kind::Table) {
+                        return el;
+                    }
+                    let e = e.clone();
+                    crate::peers::over(el, peers.clone(), move |head, cx| e.read(cx).bounds_at(head).map(|b| (b.origin, b.size.height)))
+                });
             let (cell, scroll) = if matches!(block.kind, Kind::Table) {
                 (self.ext.editing_cell.filter(|_| self.editing == Some(block.uid)), Some(self.table_scroll_handle(block.uid)))
             } else if matches!(block.kind, Kind::Code { .. }) {
@@ -1946,11 +1996,12 @@ impl PageView {
                     }
                     _ => ImgState::Loading,
                 };
+                let caption = crate::image::caption(&r, &block.extra);
                 Some(crate::blocks::ImageUi {
                     source: r.source,
                     state,
                     factor: self.image_factor(block),
-                    caption: r.caption.into(),
+                    caption: caption.into(),
                 })
             } else {
                 None
@@ -1970,15 +2021,17 @@ impl PageView {
                     dir: self.ext.dir.clone(),
                     kinds: crate::kinds::row_ui(self, block),
                     still: tk.reduce_motion,
+                    peers,
                 },
             );
             let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);
             let el = self.quill_row(block, el, weak, cx);
             let el = if crate::page_ext::is_web_saving(&block.source) { web_saving(el, block.uid, tk) } else { el };
-            match self.landed {
+            let el = match self.landed {
                 Some((uid, epoch)) if uid == block.uid => landed_glow(el, uid, epoch, tk),
                 _ => el,
-            }
+            };
+            self.conflict_row(&block.id, el, theme.content_pad_x, tk, cx)
         } else {
             let mut footer = div().h(px(160.));
             if self.doc.blocks.is_empty() {
@@ -2064,11 +2117,27 @@ impl PageView {
                 .when(last, |d| d.rounded_b(r));
             folio_ui::motion::fade_in(bar, ("selfill", uid as usize), tk)
         });
+        let (w, menu) = (weak.clone(), weak.clone());
+        let lifts = self.doc.blocks.get(block_ix).is_some_and(|b| b.kind.is_text() || matches!(b.kind, Kind::Divider | Kind::Code { .. } | Kind::Image)) && self.editing != Some(uid);
         let base = div()
             .relative()
             .w_full()
             .px(theme.content_pad_x)
             .group(group)
+            // A finger held on a block that is not being edited moves it: it has no grip to take it by.
+            .when(lifts, |d| {
+                d.capture_any_mouse_down(move |ev, window, cx| {
+                    if folio_ui::touch::lifted() && ev.button == MouseButton::Left {
+                        cx.stop_propagation();
+                        w.update(cx, |p, cx| p.grip_down(uid, false, false, window, cx)).ok();
+                    }
+                })
+            })
+            .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+                cx.stop_propagation();
+                let at = ev.position;
+                menu.update(cx, |p, cx| p.open_block_menu(uid, MenuKind::Block, at, cx)).ok();
+            })
             .children(fill)
             .child(grip)
             .child(div().w_full().child(el))
@@ -2125,6 +2194,7 @@ impl PageView {
 impl Render for PageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::trace!("page render (state ready: {})", matches!(self.state, PageState::Ready));
+        self.keep_over_keyboard(window, cx);
         // "First frame": from the page arriving to the end of the paint of the
         // frame that shows it (CPU only: render + layout + prepaint + paint).
         // A canvas painted last reports it.
@@ -2140,6 +2210,9 @@ impl Render for PageView {
             });
         }
 
+        if self.ext.arrivals.news() {
+            self.forget_missing(None);
+        }
         if (self.rows_dirty || self.ext.k.boards_dirty) && matches!(self.state, PageState::Ready) {
             self.refresh_boards(window, cx);
             self.refresh_drives(window, cx);
@@ -2310,6 +2383,13 @@ impl Render for PageView {
                     .children(self.render_db_full(cx))
                     .children(self.render_canvas_full(cx))
                     .children(self.render_formula_full(cx))
+                    .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                        let at = e.bounds.contains(&e.event.position).then_some(e.event.position);
+                        if at.is_some() || this.ext.tree_drop.is_some() {
+                            this.set_tree_drop(at, "", cx);
+                        }
+                    }))
+                    .on_file_drop_exit(cx.listener(|this, _, _, cx| this.set_tree_drop(None, "", cx)))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
                     .when_some(probe, |d, t0| {
                         d.child(

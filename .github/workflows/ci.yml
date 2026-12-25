@@ -32,7 +32,7 @@ on:
         type: string
         default: "todo"
       sistemas:
-        description: "Sistemas: windows macos linux, o «todo»"
+        description: "Sistemas: windows macos linux android, o «todo»"
         type: string
         default: "todo"
 
@@ -66,7 +66,9 @@ jobs:
       windows: ${{ steps.s.outputs.windows }}
       macos: ${{ steps.s.outputs.macos }}
       linux: ${{ steps.s.outputs.linux }}
+      android: ${{ steps.s.outputs.android }}
       icon: ${{ steps.icon.outputs.icon }}
+      cloud: ${{ steps.icon.outputs.cloud }}
     steps:
       - uses: actions/checkout@v7
       - id: s
@@ -77,18 +79,20 @@ jobs:
           REF: ${{ github.ref }}
         run: bash tools/ci/scope.sh
       # Whether this push touches what macOS shows as Folio's icon (job macos-icon). Runs by hand always
-      # check it; so does a push whose earlier commit is unknown (a new branch, a forced push).
+      # check it; so does a push whose earlier commit is unknown (a new branch, a forced push). The same for the
+      # server's image (job cloud-image).
       - id: icon
         env:
           BEFORE: ${{ github.event.before }}
         run: |
-          icon=true
+          icon=true cloud=true
           if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
              && git fetch --quiet --depth=1 origin "$BEFORE" 2>/dev/null; then
             git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/changed.txt"
             grep -qE '^(assets/icon/|tools/macos/|tools/folio-icons/|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || icon=false
+            grep -qE '^(crates/(cloud-server|cloud-proto|log)/|deploy/|\.dockerignore$|Cargo\.lock$|tools/ci/cloud-(image|own|files|service)\.sh$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || cloud=false
           fi
-          echo "icon=$icon" | tee -a "$GITHUB_OUTPUT"
+          printf 'icon=%s\ncloud=%s\n' "$icon" "$cloud" | tee -a "$GITHUB_OUTPUT"
 
   windows:
     needs: scope
@@ -114,6 +118,11 @@ jobs:
         run: cargo test $($env:CARGO_ARGS -split ' ') --no-run
       - name: Tests (whole workspace, or the packages chosen)
         run: cargo test $($env:CARGO_ARGS -split ' ') --no-fail-fast -- --test-threads=4
+      # Folio Cloud without Docker: a real service of Windows (docs/FOLIO_CLOUD_PROPIO.md).
+      - name: Folio Cloud as a service
+        if: needs.scope.outputs.all == 'true'
+        shell: pwsh
+        run: tools/ci/cloud-service.ps1 target/debug
       # Calendario del sistema: whether Windows opens its appointment store to an unpackaged exe. Prints
       # only how the request went (granted / HRESULT / timed out) and counts, never names or titles. The
       # probe has its own timeouts; the step's limit and continue-on-error keep it from ever failing the job.
@@ -288,6 +297,16 @@ jobs:
         run: |
           if [ -n "$PURE_ARGS" ]; then cargo test $PURE_ARGS; fi
           if [ "$APP" = true ]; then cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS; fi
+      # A small load of the Folio Cloud server (the full one is by hand: crates/cloud-server/tests/load.rs).
+      - name: Load test (folio-cloud, 200 devices)
+        if: ${{ contains(env.CARGO_ARGS, '--workspace') || contains(env.CARGO_ARGS, '-p folio-cloud ') || endsWith(env.CARGO_ARGS, '-p folio-cloud') }}
+        env:
+          FOLIO_LOAD_CLIENTS: 200
+          FOLIO_LOAD_SECS: 10
+          FOLIO_LOAD_MAX_MIB: 250
+        run: |
+          ulimit -n 8192
+          cargo test -p folio-cloud --test load -- --ignored --nocapture
       # The macOS disk image's background (Quill on the hill, in both languages) is drawn by folio-icons; it needs
       # no Mac, so a mistake shows here and not in the Release. The pictures are kept to look at.
       - name: DMG background picture
@@ -338,6 +357,116 @@ jobs:
           path: target/debug/folio
           retention-days: 14
 
+  # The Folio Cloud server's image, built and tried with Caddy in front. It is not published.
+  cloud-image:
+    needs: scope
+    if: needs.scope.outputs.linux == 'true' && needs.scope.outputs.all == 'true' && needs.scope.outputs.cloud == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75 # Folio in the browser goes inside
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f deploy/docker/Dockerfile -t folio-cloud .
+      - run: tools/ci/cloud-image.sh folio-cloud
+      - run: tools/ci/cloud-own.sh folio-cloud
+      - run: docker build --target public -f deploy/docker/Dockerfile -t folio-cloud:publico .
+      - run: tools/ci/cloud-own.sh folio-cloud:publico public
+      # The same program without Docker: a systemd service of this machine.
+      - run: tools/ci/cloud-files.sh folio-cloud "$RUNNER_TEMP/folio-cloud"
+      - run: tools/ci/cloud-service.sh "$RUNNER_TEMP/folio-cloud"
+
+  # What the web version stands on (crates/web-check), in Chromium.
+  web:
+    needs: scope
+    if: needs.scope.outputs.linux == 'true' && (needs.scope.outputs.all == 'true' || contains(needs.scope.outputs.cargo_args, 'folio-web-check'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ needs.scope.outputs.all == 'true' && github.ref == 'refs/heads/master' }}
+      - name: wasm-bindgen (the version in Cargo.lock) and Chromium
+        run: |
+          v=$(cargo metadata --locked --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "wasm-bindgen"))')
+          cargo install wasm-bindgen-cli --version "$v" --locked --root "$RUNNER_TEMP/wb"
+          mkdir "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y > /dev/null
+          npm install playwright@1.63.0 && npx playwright install --with-deps chromium
+      - run: tools/ci/web-check.sh
+        env:
+          WASM_BINDGEN: ${{ runner.temp }}/wb/bin/wasm-bindgen
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+      - name: Folio itself for the browser
+        run: cargo check --locked --target wasm32-unknown-unknown -p folio-app
+
+  # Folio for Android (android/, docs/FOLIO_MOVIL.md): the APK of a phone, as an artifact, and the whole app
+  # touched on an emulator against a real Folio Cloud. The runners of Linux have KVM:
+  # https://github.blog/changelog/2024-04-02-github-actions-hardware-accelerated-android-virtualization-now-available/
+  android:
+    needs: scope
+    if: needs.scope.outputs.android == 'true' && (needs.scope.outputs.all == 'true' || contains(needs.scope.outputs.cargo_args, 'folio-mobile'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ needs.scope.outputs.all == 'true' && github.ref == 'refs/heads/master' }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: The NDK and an Android to run on
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          m="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$m/sdkmanager" --licenses > /dev/null || true
+          "$m/sdkmanager" "ndk;28.2.13676358" "platforms;android-37.2" emulator platform-tools "system-images;android-35;google_apis;x86_64" > /dev/null
+          # Both tools have to look in the same place: with XDG_CONFIG_HOME set, each has its own idea of it.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | "$m/avdmanager" create avd -n folio -k "system-images;android-35;google_apis;x86_64" -d pixel_7
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x folio
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+      - name: Folio for a phone and for the emulator
+        working-directory: android
+        env:
+          KEY: ${{ secrets.FOLIO_ANDROID_KEY }}
+          FOLIO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.FOLIO_ANDROID_KEY_PASSWORD }}
+        # With the owner's key a new version goes over the one installed; without it, Android asks to remove that one first.
+        run: |
+          if [ -n "$KEY" ]; then
+            printf %s "$KEY" | base64 -d > "$RUNNER_TEMP/folio.p12"
+            export FOLIO_ANDROID_KEYSTORE="$RUNNER_TEMP/folio.p12"
+          fi
+          unset KEY
+          ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest -Pfolio.abis=arm64-v8a,x86_64
+          rm -f "$RUNNER_TEMP/folio.p12"
+      - name: Folio Cloud
+        run: cargo build --locked -p folio-cloud
+      - name: The whole way, on the emulator
+        timeout-minutes: 20
+        run: |
+          "$ANDROID_HOME/emulator/emulator" -avd folio -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.txt" 2>&1 &
+          PATH="$ANDROID_HOME/platform-tools:$PATH" tools/ci/android.sh "$RUNNER_TEMP/android" || { tail -20 "$RUNNER_TEMP/emulator.txt"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: android-pictures
+          path: ${{ runner.temp }}/android
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: folio-android
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
   worker-macos:
     needs: scope
     if: github.event_name == 'workflow_dispatch' && inputs.worker && needs.scope.outputs.macos == 'true'
@@ -349,14 +478,11 @@ jobs:
         run: cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --no-default-features --features metal --target-dir target/worker
       - name: It answers --status
         run: target/worker/release/folio-meeting-worker --status
-      # sherpa-onnx's prebuilt static libraries use the old libstdc++ string ABI; linked into the worker they
-      # replaced whisper.cpp's std::regex code and transcribing aborted (`free(): invalid pointer`). The worker
-      # links them as shared libraries next to it: none of their old-ABI code may end up inside it.
-      - name: sherpa-onnx stays in its own libraries
+      # sherpa-onnx is inside it (crates/meeting-worker/Cargo.toml): nothing of its own has to go beside it.
+      - name: It needs only what macOS has
         run: |
           W=target/worker/release/folio-meeting-worker
-          ldd "$W" | grep -q "$PWD/target/worker/release/libsherpa-onnx-c-api.so" || { ldd "$W"; exit 1; }
-          if nm "$W" | grep -q " [TtWwVv] _ZNSs"; then echo "::error::old-ABI std::string code inside the worker"; exit 1; fi
+          if otool -L "$W" | tail -n +2 | grep -v -E '^\s+(/usr/lib/|/System/Library/)'; then exit 1; fi
       # «Automático» picks the large model only when the worker lists a GPU (Metal).
       - name: It lists the Apple GPU
         run: |

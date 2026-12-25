@@ -5,3 +5,6 @@ cal-capture-prio-medium = Medium
 cal-capture-prio-low = Low
 cal-capture-in-progress = In progress
 cal-capture-remove = Remove (the words go back into the title)
+cal-capture-into = Goes to “{ $page }”. Change
+cal-capture-into-search = Search for a page
+cal-capture-into-none = No page with that name

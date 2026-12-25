@@ -7,7 +7,7 @@
 //! again only when its SVG changes: still, the notebook costs nothing.
 
 use std::sync::Arc;
-use std::time::Instant;
+use web_time::Instant;
 
 use folio_ui::{Appearance, IconName, Tokens, mix};
 use gpui::prelude::*;

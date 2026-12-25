@@ -19,7 +19,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
+use web_time::Duration;
 
 use pipewire as pw;
 use pw::client::{Client, ClientListener};

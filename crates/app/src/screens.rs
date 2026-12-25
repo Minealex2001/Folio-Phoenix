@@ -3,7 +3,7 @@
 //! executor (debounced, dropped when stale), and carrying out the writes they
 //! ask for (toggle a task, quick-capture a task) through the normal writer path.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::Block;
 use folio_store::{BlockPatch, TaskItem, TaskKind};
@@ -16,7 +16,6 @@ use serde_json::Value;
 use crate::app::{Dest, FolioApp};
 use crate::clock::Clock;
 use crate::edit::BlockOp;
-use crate::graph_panel::{GraphPanel, GraphPanelEvent};
 use crate::graph_view::{GraphEvent, GraphScreen};
 use crate::calendar_view::{CalEvent, CalUndo, CalendarScreen};
 use crate::home::{HomeEvent, HomeView};
@@ -63,6 +62,10 @@ pub enum MainView {
     Meeting,
     /// Quill full screen (`quill/screen.rs`).
     Quill,
+    /// «Libretas» (`cloud/notebooks_page.rs`): a tab until it is closed.
+    Notebooks,
+    /// Ajustes (`settings_view.rs`), the same. Its view is `sec.settings`.
+    Settings,
 }
 
 pub struct Screens {
@@ -74,13 +77,14 @@ pub struct Screens {
     /// The notebook graph, alive only while it is shown.
     pub graph: Option<Entity<GraphScreen>>,
     graph_sub: Option<Subscription>,
+    /// «Libretas», while its tab is open.
+    pub notebooks: Option<Entity<crate::cloud::notebooks_page::NotebooksPage>>,
     /// The calendar, alive only while it is shown.
     pub calendar: Option<Entity<CalendarScreen>>,
     calendar_sub: Option<Subscription>,
     /// Keeps the calendars of accounts and subscriptions up to date while a notebook is open.
     pub cal_sync: Entity<crate::cal_sync::CalSync>,
     /// The "Grafo" tab of the right panel.
-    pub graph_panel: Entity<GraphPanel>,
     /// Open tasks for the sidebar counter (None until first loaded).
     pub open_tasks: Option<i64>,
     refresh: Option<Task<()>>,
@@ -90,6 +94,8 @@ pub struct Screens {
     epoch: usize,
     /// What was shown before Quill took the whole area: leaving full size goes back there.
     pub before_quill: MainView,
+    /// The same for Ajustes, when its tab is closed.
+    pub before_settings: MainView,
     /// Tabs just closed, while they shrink in the strip.
     pub closing: Vec<ClosingTab>,
     _subs: Vec<Subscription>,
@@ -104,11 +110,15 @@ pub struct ClosingTab {
 }
 
 impl Screens {
+    /// Another number each time another screen is shown.
+    pub(crate) fn epoch(&self) -> usize {
+        self.epoch
+    }
+
     pub fn new(cx: &mut Context<FolioApp>, week_start: u32) -> Self {
         let home = cx.new(HomeView::new);
         home.update(cx, |h, _| h.start_week_on(week_start));
         let tasks = cx.new(TasksView::new);
-        let graph_panel = cx.new(GraphPanel::new);
         let cal_sync = cx.new(crate::cal_sync::CalSync::new);
         // `FOLIO_START_VIEW=home|tasks` opens that screen first (handy for tests).
         let start = match std::env::var("FOLIO_START_VIEW").as_deref() {
@@ -123,7 +133,6 @@ impl Screens {
         let subs = vec![
             cx.subscribe(&home, |this, _, ev: &HomeEvent, cx| this.on_home_event(ev, cx)),
             cx.subscribe(&tasks, |this, _, ev: &TasksEvent, cx| this.on_tasks_event(ev, cx)),
-            cx.subscribe(&graph_panel, |this, _, ev: &GraphPanelEvent, cx| this.on_graph_panel_event(ev, cx)),
             cx.subscribe(&cal_sync, |this, _, ev: &crate::cal_sync::CalSyncEvent, cx| match ev {
                 crate::cal_sync::CalSyncEvent::Report { ok: true, message } => this.toast_info(message.clone(), cx),
                 crate::cal_sync::CalSyncEvent::Report { ok: false, message } => this.toast_error(message.clone(), cx),
@@ -135,7 +144,7 @@ impl Screens {
                 }
             }),
         ];
-        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, calendar: None, calendar_sub: None, cal_sync, graph_panel, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, before_quill: MainView::Home, closing: Vec::new(), _subs: subs }
+        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, notebooks: None, calendar: None, calendar_sub: None, cal_sync, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, before_quill: MainView::Home, before_settings: MainView::Home, closing: Vec::new(), _subs: subs }
     }
 }
 
@@ -165,8 +174,20 @@ impl FolioApp {
     // -- which screen ----------------------------------------------------------------------
 
     pub(crate) fn show_main(&mut self, view: MainView, cx: &mut Context<Self>) {
+        // There is no page to go back to: Home, never an empty page.
+        let view = if view == MainView::Page && self.db.is_some() && self.tabs.active().is_none() { MainView::Home } else { view };
         if self.screens.main == view {
             return;
+        }
+        if view == MainView::Settings {
+            if self.sec.settings.is_none() {
+                self.open_settings(cx); // (back to it once its tab was closed: made again, and here)
+                return;
+            }
+            self.screens.before_settings = match self.screens.main {
+                MainView::Preview | MainView::Graph | MainView::Trash => MainView::Page,
+                m => m,
+            };
         }
         if view == MainView::Quill {
             // (a preview or the graph are rebuilt when shown: the page is where they came from)
@@ -203,6 +224,9 @@ impl FolioApp {
         }
         if view == MainView::Graph {
             self.open_graph_view(cx);
+        }
+        if view == MainView::Notebooks {
+            self.open_notebooks_view(cx);
         }
         if view == MainView::Meetings {
             self.meet_load(cx);
@@ -260,8 +284,16 @@ impl FolioApp {
             ),
             MainView::Meeting => (self.meet.page.clone().into_any_element(), "meeting"),
             MainView::Quill => (self.quill.full.clone().into_any_element(), "quill"),
+            MainView::Notebooks => (self.screens.notebooks.clone()?.into_any_element(), "notebooks"),
+            MainView::Settings => {
+                let v = self.sec.settings.clone()?;
+                let beside = if self.panel.is_open() && self.side_panel_shown() { t.side_panel } else { gpui::px(0.) };
+                v.update(cx, |v, _| v.follow(&self.settings, self.panel.is_open(), area.width - beside));
+                (v.into_any_element(), "settings")
+            }
         };
-        if self.screens.main == MainView::Quill {
+        // (on a phone it has no corner to grow from)
+        if self.screens.main == MainView::Quill && t.phone.is_none() {
             // The same conversation growing from its corner until it fills the area (laid out at its final
             // size from the start: only the frame around it grows).
             let (w, h) = (area.width, area.height);
@@ -307,9 +339,10 @@ impl FolioApp {
         self.screens.open_tasks = None;
         self.screens.home.update(cx, |h, cx| h.reset(cx));
         self.screens.tasks.update(cx, |t, cx| t.reset(cx));
-        self.screens.graph_panel.update(cx, |g, cx| g.reset(cx));
         self.screens.calendar = None;
         self.screens.calendar_sub = None;
+        self.close_notebooks_tab(cx);
+        self.cloud_share_close(cx);
         self.screens.cal_sync.update(cx, |s, cx| s.stop(cx));
         // Back and forward start again with the next notebook (or after unlocking).
         self.nav.clear();
@@ -417,7 +450,7 @@ impl FolioApp {
         };
         let week_start = self.settings.week_start;
         let sync = self.screens.cal_sync.clone();
-        let mut view = cx.new(|cx| CalendarScreen::new(db, writer, sync, cx));
+        let view = cx.new(|cx| CalendarScreen::new(db, writer, sync, cx));
         view.update(cx, |c, cx| c.set_week_start(week_start, cx));
         if let Ok(v) = std::env::var("FOLIO_CAL_VIEW") {
             let v = match v.as_str() {
@@ -430,7 +463,8 @@ impl FolioApp {
                 view.update(cx, |c, cx| c.set_view(v, cx));
             }
         }
-        let _ = &mut view;
+        let people = self.cloud_people_names();
+        view.update(cx, |c, cx| c.set_people(people, cx));
         self.screens.calendar_sub = Some(cx.subscribe(&view, |this, _, ev: &CalEvent, cx| this.on_calendar_event(ev, cx)));
         self.screens.calendar = Some(view);
     }
@@ -488,6 +522,7 @@ impl FolioApp {
             CalEvent::ToggleTask(item) => self.toggle_task(item, cx),
             CalEvent::TaskTexts(list) => self.write_task_texts(list.clone(), cx),
             CalEvent::CreateTask(t) => self.quick_add_task(t.clone(), cx),
+            CalEvent::DesktopOnly => self.desktop_only(crate::desktop_only::DesktopOnly::Calendars, cx),
             CalEvent::Info(m) => self.toast_info(m.clone(), cx),
             CalEvent::Error(m) => self.toast_error(m.clone(), cx),
             CalEvent::RecordMeeting { event, join } => self.cal_meet_record(event.clone(), *join, cx),
@@ -514,7 +549,7 @@ impl FolioApp {
             return;
         }
         for (page, block, text) in list {
-            writer.send_ops(&page, vec![BlockOp::Text { id: block, text }]);
+            writer.send_ops(&page, vec![BlockOp::Text { id: block, text, base: None }]);
         }
         self.screens.local_gen += 1;
         let rx = writer.flush_async();
@@ -615,11 +650,11 @@ impl FolioApp {
         let Some(writer) = self.writer.clone() else { return };
         let op = match item.kind {
             TaskKind::Todo => {
-                BlockOp::Fields { id: item.block_id.clone(), patch: BlockPatch { checked: Some(Some(item.done)), ..Default::default() } }
+                BlockOp::Fields { id: item.block_id.clone(), patch: BlockPatch { checked: Some(Some(item.done)), ..Default::default() }, base: None }
             }
             TaskKind::Task => {
                 let Some(text) = item.raw.as_deref().and_then(|r| task_json_with_status(r, item.done)) else { return };
-                BlockOp::Text { id: item.block_id.clone(), text }
+                BlockOp::Text { id: item.block_id.clone(), text, base: item.raw.clone() }
             }
         };
         self.send_task_op(writer, &item.page_id, op, cx);
@@ -629,7 +664,7 @@ impl FolioApp {
     fn edit_task_item(&mut self, item: &TaskItem, edits: &[crate::task_block::Edit], cx: &mut Context<Self>) {
         let Some(writer) = self.writer.clone() else { return };
         let Some(text) = item.raw.as_deref().and_then(|r| crate::kanban_view::apply_edits(r, edits)) else { return };
-        self.send_task_op(writer, &item.page_id, BlockOp::Text { id: item.block_id.clone(), text }, cx);
+        self.send_task_op(writer, &item.page_id, BlockOp::Text { id: item.block_id.clone(), text, base: item.raw.clone() }, cx);
     }
 
     /// The Tasks board's settings, remembered per notebook (off the UI thread).
@@ -667,16 +702,20 @@ impl FolioApp {
         self.open_row(ix, None, false, scroll, cx);
     }
 
-    /// Append a to-do (or `task` block) to the "Bandeja de entrada" page, creating it on first use.
+    /// Append a to-do (or `task` block) to its page, or to the "Bandeja de entrada", creating it on first use.
     fn quick_add_task(&mut self, task: crate::capture::NewTask, cx: &mut Context<Self>) {
-        let crate::capture::NewTask { kind, text } = task;
+        let crate::capture::NewTask { kind, text, page } = task;
+        // Gone since it was chosen: the inbox.
+        let page = page.filter(|p| self.rows.iter().any(|r| r.id == *p));
         let checked = (kind == "todo").then_some(false);
         let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return };
         self.screens.local_gen += 1;
         self.screens.refresh = Some(cx.spawn(async move |this, cx| {
             let result: Result<(String, bool), String> = cx
                 .background_spawn(async move {
-                    let found = open_reader(&db)
+                    let found = match page {
+                        Some(p) => Some(p),
+                        None => open_reader(&db)
                         .and_then(|s| {
                             for t in inbox_titles() {
                                 if let Some(p) = s.find_root_page_by_title(&t)? {
@@ -685,7 +724,8 @@ impl FolioApp {
                             }
                             Ok(None)
                         })
-                        .map_err(|e| format!("{e:#}"))?;
+                        .map_err(|e| format!("{e:#}"))?,
+                    };
                     let (page, first_block) = match found {
                         Some(p) => (p, None),
                         None => {
@@ -700,10 +740,11 @@ impl FolioApp {
                     let ops = match &first_block {
                         // A new page starts with one empty paragraph: it becomes the to-do.
                         Some(b0) => vec![
-                            BlockOp::Text { id: b0.clone(), text },
+                            BlockOp::Text { id: b0.clone(), text, base: None },
                             BlockOp::Fields {
                                 id: b0.clone(),
                                 patch: BlockPatch { kind: Some(kind.into()), checked: Some(checked), ..Default::default() },
+                                base: None,
                             },
                         ],
                         None => vec![BlockOp::Insert {
@@ -759,5 +800,10 @@ mod tests {
         let custom = task_json_with_status(r#"{"columnId":"mine","status":"todo","title":"x"}"#, true).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&custom).unwrap()["columnId"], "mine");
         assert!(task_json_with_status("not json", true).is_none());
+        // Same result as the task sheet's own edit.
+        use crate::task_block::{Edit, Status, apply};
+        for done in [true, false] {
+            assert_eq!(task_json_with_status(raw, done), apply(raw, &Edit::Status(if done { Status::Done } else { Status::Todo })));
+        }
     }
 }

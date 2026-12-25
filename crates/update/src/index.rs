@@ -180,6 +180,13 @@ impl TrustedKeys {
     pub fn new(keys: Vec<PublicKey>) -> TrustedKeys {
         TrustedKeys(keys)
     }
+
+    /// `signature` is of `context` and `body` together, by the key called `id`, which is one of these.
+    pub(crate) fn check(&self, id: &str, context: &[u8], body: &[u8], signature: &[u8]) -> Result<()> {
+        let key = self.0.iter().find(|k| k.id == id).ok_or_else(|| UpdateError::UnknownKey(id.to_string()))?;
+        let sig: [u8; 64] = signature.try_into().map_err(|_| UpdateError::BadSignature)?;
+        key.key.verify_strict(&[context, body].concat(), &Signature::from_bytes(&sig)).map_err(|_| UpdateError::BadSignature)
+    }
 }
 
 /// A private signing key (only the `folio-sign` tool and tests hold one). Wiped on drop.
@@ -205,6 +212,10 @@ impl SecretKey {
         Zeroizing::new(B64.encode(self.0.to_bytes()))
     }
 
+    pub(crate) fn signature(&self, context: &[u8], body: &[u8]) -> [u8; 64] {
+        self.0.sign(&[context, body].concat()).to_bytes()
+    }
+
     pub fn public(&self) -> PublicKey {
         let key = self.0.verifying_key();
         PublicKey { id: key_id(key.as_bytes()), key }
@@ -215,13 +226,10 @@ impl SecretKey {
 pub fn sign(index_json: &[u8], secret: &SecretKey) -> Result<Vec<u8>> {
     let idx: ReleaseIndex = serde_json::from_slice(index_json).map_err(|e| UpdateError::BadIndex(e.to_string()))?;
     idx.validate()?;
-    let mut msg = SIGNING_CONTEXT.to_vec();
-    msg.extend_from_slice(index_json);
-    let sig = secret.0.sign(&msg);
     let env = Envelope {
         format: SIGNED_FORMAT.into(),
         key: secret.public().id,
-        signature: B64.encode(sig.to_bytes()),
+        signature: B64.encode(secret.signature(SIGNING_CONTEXT, index_json)),
         index: B64.encode(index_json),
     };
     Ok(serde_json::to_vec_pretty(&env).expect("serialisable"))
@@ -236,14 +244,12 @@ pub fn verify(signed: &[u8], keys: &TrustedKeys) -> Result<ReleaseIndex> {
     if env.format != SIGNED_FORMAT {
         return Err(UpdateError::BadIndex(tr!("store-update-index-not-signed")));
     }
-    let key = keys.0.iter().find(|k| k.id == env.key).ok_or_else(|| UpdateError::UnknownKey(env.key.clone()))?;
-    let sig_bytes = B64.decode(env.signature.trim()).map_err(|_| UpdateError::BadSignature)?;
-    let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| UpdateError::BadSignature)?;
-    let sig = Signature::from_bytes(&sig_arr);
+    if !keys.0.iter().any(|k| k.id == env.key) {
+        return Err(UpdateError::UnknownKey(env.key));
+    }
+    let sig = B64.decode(env.signature.trim()).map_err(|_| UpdateError::BadSignature)?;
     let index_bytes = B64.decode(env.index.trim()).map_err(|_| UpdateError::BadIndex(tr!("store-update-index-unreadable")))?;
-    let mut msg = SIGNING_CONTEXT.to_vec();
-    msg.extend_from_slice(&index_bytes);
-    key.key.verify_strict(&msg, &sig).map_err(|_| UpdateError::BadSignature)?;
+    keys.check(&env.key, SIGNING_CONTEXT, &index_bytes, &sig)?;
     let idx: ReleaseIndex = serde_json::from_slice(&index_bytes).map_err(|e| UpdateError::BadIndex(e.to_string()))?;
     idx.validate()?;
     Ok(idx)

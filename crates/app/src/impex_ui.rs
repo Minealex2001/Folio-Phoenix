@@ -8,9 +8,11 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::TryRecvError;
+
+use crate::threads::Receiver;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_store::oldvault::{OldStage, OldVault, OldVaultError};
 use zeroize::Zeroizing;
@@ -108,7 +110,7 @@ enum Phase {
 
 /// A file that enters an open notebook as a page (anything else is a notebook of its own).
 fn loose_page(p: &std::path::Path) -> bool {
-    p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["md", "markdown", "txt", "csv", "canvas"].contains(&e.to_ascii_lowercase().as_str()))
+    folio_store::fs::is_file(&p) && p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["md", "markdown", "txt", "csv", "canvas"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// A running old-notebook migration, shared with its worker thread.
@@ -138,6 +140,8 @@ pub struct ImpexView {
     job: Job,
     phase: Phase,
     presence: Presence,
+    /// The app is behind (not the first use).
+    pub over_app: bool,
     db: PathBuf,
     writer: Option<WriterHandle>,
     notebook: String,
@@ -245,6 +249,7 @@ impl ImpexView {
             job,
             phase: Phase::Choose,
             presence,
+            over_app: false,
             db,
             writer,
             notebook,
@@ -287,7 +292,7 @@ impl ImpexView {
         self.phase == Phase::Running || self.old_run.is_some()
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         if self.phase == Phase::Running || self.old_run.is_some() {
             return;
         }
@@ -332,10 +337,10 @@ impl ImpexView {
         let forced = env_path("FOLIO_EXPORT_DIR").map(|d| if wants_file { PathBuf::from(d).join(&file_name) } else { PathBuf::from(d) });
         #[allow(deprecated)]
         let home = std::env::home_dir().unwrap_or_else(|| PathBuf::from("."));
-        let start = Some(home.join("Documents")).filter(|d| d.is_dir()).unwrap_or(home);
-        let ask_file = (forced.is_none() && wants_file).then(|| cx.prompt_for_new_path(&start, Some(&file_name)));
+        let start = Some(home.join("Documents")).filter(|d| folio_store::fs::is_dir(&d)).unwrap_or(home);
+        let ask_file = (forced.is_none() && wants_file).then(|| crate::picker::new_path(cx, &start, Some(&file_name)));
         let ask_dir = (forced.is_none() && !wants_file).then(|| {
-            cx.prompt_for_paths(PathPromptOptions {
+            crate::picker::paths(cx, PathPromptOptions {
                 files: false,
                 directories: true,
                 multiple: false,
@@ -410,7 +415,7 @@ impl ImpexView {
     fn pick_sources(&mut self, folders: bool, cx: &mut Context<Self>) {
         let forced: Option<Vec<PathBuf>> = env_path("FOLIO_IMPORT_PATHS").map(|v| std::env::split_paths(&v).collect());
         let ask = forced.is_none().then(|| {
-            cx.prompt_for_paths(PathPromptOptions {
+            crate::picker::paths(cx, PathPromptOptions {
                 files: !folders,
                 directories: folders,
                 multiple: true,
@@ -515,8 +520,8 @@ impl ImpexView {
         let rx: Receiver<Result<(folio_interop::ImportReport, Option<String>), String>> = match (&self.job, self.writer.clone()) {
             (_, _) if own => {
                 let Some(data) = self.data.clone() else { return };
-                let (tx, rx) = std::sync::mpsc::channel();
-                let _ = std::thread::Builder::new().name("importar-teamspaces".into()).spawn(move || {
+                let (tx, rx) = crate::threads::channel();
+                let _ = crate::threads::Builder::new().name("importar-teamspaces".into()).spawn(move || {
                     let _ = tx.send(import_teamspace_notebooks(&data, &opts.sources, &chosen, &p).map_err(|e| format!("{e:#}")));
                 });
                 rx
@@ -524,13 +529,13 @@ impl ImpexView {
             (Job::ImportNew { data }, _) => {
                 // A new notebook made from the import; removed again if the import fails or is cancelled.
                 let (data, name) = (data.clone(), name.clone());
-                let (tx, rx) = std::sync::mpsc::channel();
-                let _ = std::thread::Builder::new().name("importar-libreta-nueva".into()).spawn(move || {
+                let (tx, rx) = crate::threads::channel();
+                let _ = crate::threads::Builder::new().name("importar-libreta-nueva".into()).spawn(move || {
                     let r = (|| -> anyhow::Result<(folio_interop::ImportReport, Option<String>)> {
                         crate::paths::guard_not_old_app_data(&data).map_err(anyhow::Error::msg)?;
                         let info = crate::notebooks::create(&data, name.trim())?;
                         let res = (|| {
-                            let opts_s = folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024 };
+                            let opts_s = folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024, ..Default::default() };
                             let mut store = folio_store::Store::create(&info.db, opts_s)?;
                             let rep = folio_interop::import(&mut store, &opts, &p)?;
                             store.checkpoint()?;
@@ -539,7 +544,7 @@ impl ImpexView {
                         match res {
                             Ok(rep) => Ok((rep, Some(info.id))),
                             Err(e) => {
-                                if let Err(r) = std::fs::remove_dir_all(&info.dir) {
+                                if let Err(r) = folio_store::fs::remove_dir_all(&info.dir) {
                                     crate::diag::warn("import: could not delete the half-made notebook", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
                                 }
                                 Err(e)
@@ -553,8 +558,8 @@ impl ImpexView {
             (_, Some(writer)) => {
                 // Reading and parsing happen here; only the insert runs on the writer thread, so
                 // typing in the open page is not held up by a long import.
-                let (tx, rx) = std::sync::mpsc::channel();
-                let _ = std::thread::Builder::new().name("importar".into()).spawn(move || {
+                let (tx, rx) = crate::threads::channel();
+                let _ = crate::threads::Builder::new().name("importar".into()).spawn(move || {
                     let r = match folio_interop::import::prepare(&opts, &p) {
                         Ok(prep) => {
                             let limits = opts.limits.clone();
@@ -685,7 +690,7 @@ impl ImpexView {
     }
 
     fn pick_old_folder(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr!("data-impex-search-here").into()) });
+        let rx = crate::picker::paths(cx, PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr!("data-impex-search-here").into()) });
         self.task = Some(cx.spawn(async move |this, cx| {
             let Some(dir) = rx.await.ok().and_then(|r| r.ok()).flatten().and_then(|v| v.into_iter().next()) else { return };
             this.update(cx, |this, cx| this.show_old(vec![dir], cx)).ok();
@@ -735,8 +740,8 @@ impl ImpexView {
         self.old_run = Some(run.clone());
         self.old_error = None;
         cx.notify();
-        let (tx, rx) = std::sync::mpsc::channel::<OldOutcome>();
-        let _ = std::thread::Builder::new().name("importar-antigua".into()).spawn(move || {
+        let (tx, rx) = crate::threads::channel::<OldOutcome>();
+        let _ = crate::threads::Builder::new().name("importar-antigua".into()).spawn(move || {
             let key = if old.encrypted {
                 match folio_store::oldvault::unlock_old_vault(&old, &pw) {
                     Ok(k) => Some(k),
@@ -1132,7 +1137,7 @@ impl ImpexView {
 }
 
 fn new_store(db: &std::path::Path) -> anyhow::Result<folio_store::Store> {
-    let opts = folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024 };
+    let opts = folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024, ..Default::default() };
     folio_store::Store::create(db, opts)
 }
 
@@ -1167,7 +1172,7 @@ fn import_teamspace_notebooks(data: &std::path::Path, sources: &[PathBuf], names
         Ok(r) => Ok((r, made.first().map(|i| i.id.clone()))),
         Err(e) => {
             for info in &made {
-                if let Err(r) = std::fs::remove_dir_all(&info.dir) {
+                if let Err(r) = folio_store::fs::remove_dir_all(&info.dir) {
                     crate::diag::warn("import: could not delete the half-made notebook", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
                 }
             }
@@ -1258,8 +1263,8 @@ impl ImpexView {
         self.phase = Phase::Running;
         cx.notify();
         let p = progress.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let _ = std::thread::Builder::new().name("seccion-a-libreta".into()).spawn(move || {
+        let (tx, rx) = crate::threads::channel();
+        let _ = crate::threads::Builder::new().name("seccion-a-libreta".into()).spawn(move || {
             let r = (|| -> anyhow::Result<(folio_interop::ImportReport, String, Result<(), String>)> {
                 crate::paths::guard_not_old_app_data(&data).map_err(anyhow::Error::msg)?;
                 writer.flush(Duration::from_secs(30));
@@ -1275,7 +1280,7 @@ impl ImpexView {
                 let rep = match copied {
                     Ok(r) => r,
                     Err(e) => {
-                        if let Err(r) = std::fs::remove_dir_all(&info.dir) {
+                        if let Err(r) = folio_store::fs::remove_dir_all(&info.dir) {
                             crate::diag::warn("section: could not delete the half-made notebook", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
                         }
                         return Err(e);
@@ -1446,6 +1451,7 @@ impl Render for ImpexView {
         if self.phase != Phase::Running && self.old_run.is_none() {
             d = d.on_backdrop_click(cx.listener(|this, _, _, cx| this.close(cx)));
         }
+        let d = crate::ask::aside(d, self.over_app, &t);
         div().absolute().top_0().left_0().size_full().child(d).into_any_element()
     }
 }

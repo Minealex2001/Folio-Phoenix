@@ -24,7 +24,7 @@ metal = ["whisper-rs/metal", "whisper-rs/raw-api"]
 community1 = ["folio-meeting/community1"]
 
 [dependencies]
-folio-meeting = { path = "../meeting" }
+folio-meeting = { path = "../meeting", features = ["whisper"] }
 whisper-rs = { version = "=0.16.0", features = ["log_backend"] }
 log = "0.4"
 # Speaker separation at stop (pyannote segmentation + CAM++ on ONNX Runtime, processor only). Apache-2.0.

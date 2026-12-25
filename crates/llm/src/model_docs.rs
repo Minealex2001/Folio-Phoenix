@@ -12,7 +12,7 @@
 //! These are documentation pages, not API contracts: a page that changes shape gives `None` and the caller keeps its
 //! default (and the log says so). Only the model id goes out; never the key.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use crate::sse::{self, Who};
 use crate::types::*;

@@ -11,7 +11,7 @@ use folio_i18n::tr;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::calendar::{Registry, Source};
 use gpui::{AppContext as _, Context, EventEmitter, Task};
@@ -54,6 +54,8 @@ enum Which {
     Due,
     /// «Sincronizar»: every calendar shown.
     Shown,
+    /// What came from another device and was never read here.
+    New,
     One(String),
 }
 
@@ -85,7 +87,8 @@ impl CalSync {
     /// A notebook is open: sync now and keep it up to date.
     pub fn start(&mut self, db: PathBuf, writer: WriterHandle, cx: &mut Context<Self>) {
         self.stop(cx);
-        if std::env::var_os("FOLIO_NO_CAL_SYNC").is_some() {
+        // A browser is not let into them: it shows what Folio read on a computer (`calendar/shared.rs` in the store).
+        if cfg!(target_arch = "wasm32") || std::env::var_os("FOLIO_NO_CAL_SYNC").is_some() {
             return;
         }
         self.ctx = Some(Ctx {
@@ -157,6 +160,11 @@ impl CalSync {
         self.run(Which::One(id), false, cx);
     }
 
+    /// Another device brought calendars: read those never read here.
+    pub fn read_new(&mut self, cx: &mut Context<Self>) {
+        self.run(Which::New, false, cx);
+    }
+
     fn run(&mut self, which: Which, by_hand: bool, cx: &mut Context<Self>) {
         let Some(ctx) = self.ctx.clone() else { return };
         let round = self.round;
@@ -172,7 +180,10 @@ impl CalSync {
         cx.spawn(async move |this, cx| {
             let sources = cx
                 .background_spawn(async move {
-                    crate::opener::open_reader(&db).and_then(|r| r.cal_sources())
+                    crate::opener::open_reader(&db).and_then(|r| {
+                        // Calendars of one's own are not allowed (any more) in this shared notebook.
+                        if r.may(folio_store::Action::OwnCalendars) { r.cal_sources() } else { Ok(Vec::new()) }
+                    })
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -265,13 +276,22 @@ impl CalSync {
     }
 }
 
+/// Can this event of an account be changed here? A browser has no way to send the change.
+pub fn may_edit(it: &folio_core::calendar::ExternalItem) -> bool {
+    it.editable && !cfg!(target_arch = "wasm32")
+}
+
 /// Whether `which` takes `s` at `now`. Hidden calendars only sync when asked by name.
 fn pick(which: &Which, s: &Source, now: i64) -> bool {
+    if crate::syscal::elsewhere(&s.provider) {
+        return false;
+    }
     match which {
         // A subscription refreshed only by hand is left alone once it has been read.
         Which::Opening => s.visible && (s.interval_min > 0 || s.last_attempt_ms.is_none()),
         Which::Due => s.visible && s.due(now),
         Which::Shown => s.visible,
+        Which::New => s.visible && s.last_attempt_ms.is_none(),
         Which::One(id) => &s.id == id,
     }
 }

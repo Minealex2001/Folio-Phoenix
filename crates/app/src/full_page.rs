@@ -61,7 +61,7 @@ impl PageView {
             // Open from the whole page (so it does not grow), then give back the block's place
             // once the opening is over, so "Volver a la página" still shrinks into it.
             let Some(place) = this.swap_full_from(uid, Bounds::new(gpui::Point::default(), page.size)) else { return };
-            let wait = folio_ui::tokens(cx).motion_slow + std::time::Duration::from_millis(50);
+            let wait = folio_ui::tokens(cx).motion_slow + web_time::Duration::from_millis(50);
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(wait).await;
                 let _ = this.update(cx, |this, _| this.swap_full_from(uid, place));

@@ -1,8 +1,6 @@
 shell-menu-right-panel = Right panel
 shell-menu-outline = Outline
 shell-menu-history = History
-shell-menu-links = Links
-shell-menu-graph = Graph
 shell-menu-theme = Theme
 shell-menu-like-the-system = Like the system
 shell-menu-light = Light
@@ -18,6 +16,7 @@ shell-menu-show-floating-window = Show floating window
 shell-menu-go-to-the-meeting-page = Go to the meeting page
 shell-menu-stop = Stop
 shell-menu-record-meeting = Record meeting
+shell-menu-install-web = Install as an app…
 shell-menu-about-folio = About Folio
 shell-menu-check-for-updates = Check for updates…
 shell-menu-settings = Settings…

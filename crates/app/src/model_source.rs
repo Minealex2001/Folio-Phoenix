@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
+use web_time::Duration;
 
 use serde_json::json;
 
@@ -34,7 +34,7 @@ pub fn get() -> Source {
         return s.clone();
     }
     let s = file()
-        .and_then(|f| std::fs::read(f).ok())
+        .and_then(|f| folio_store::fs::read(f).ok())
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
         .map(|v| Source { use_mirror: v["useMirror"].as_bool().unwrap_or(false), mirror: v["mirror"].as_str().unwrap_or_default().to_string() })
         .unwrap_or_default();
@@ -48,10 +48,10 @@ pub fn set(s: Source) {
     let switched = get().use_mirror != s.use_mirror;
     if let Some(f) = file() {
         if let Some(d) = f.parent() {
-            let _ = std::fs::create_dir_all(d);
+            let _ = folio_store::fs::create_dir_all(d);
         }
         let body = json!({ "useMirror": s.use_mirror, "mirror": s.mirror });
-        if let Err(e) = std::fs::write(&f, serde_json::to_vec_pretty(&body).unwrap_or_default()) {
+        if let Err(e) = folio_store::fs::write(&f, serde_json::to_vec_pretty(&body).unwrap_or_default()) {
             crate::diag::warn("models: could not save source", &[("path", (&f).into()), ("error", crate::diag::err(&e))]);
         }
     }
@@ -106,7 +106,7 @@ pub fn explain_failure(e: String) -> String {
 
 /// «Probar»: asks the mirror for the first byte of the smallest Whisper model. Blocking.
 pub fn probe(endpoint: &str) -> Result<(), String> {
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let r = probe_inner(endpoint);
     match &r {
         Ok(()) => crate::diag::info("models: mirror responds", &[("ms", started.elapsed().into())]),

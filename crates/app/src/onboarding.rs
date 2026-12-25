@@ -6,7 +6,7 @@
 //! - **Primer uso** (`Mode::FirstRun`): the welcome, Quill's introduction, the same notebook steps, then
 //!   «Hazlo tuyo», «En tu equipo», «Reuniones» and «Quill», and the hand-off into Folio. Every step is
 //!   written to the first-run mark (`prefs::FirstRunMark`) so closing mid-way resumes.
-//! - **Volver a ver la bienvenida** (`Mode::Replay`): only the four settings steps.
+//! - **Volver a ver la bienvenida** (`Mode::Replay`): only the settings steps.
 //!
 //! The settings steps have tabs: the large button turns to the next one and only leaves the step from the
 //! last; «Atrás» does the same backwards. Every control changes the real setting at once; «Dejar como
@@ -20,7 +20,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::Appearance;
 use folio_ui::motion::{Edge, Presence, fade_in, leave, replay_id};
@@ -38,7 +38,9 @@ use crate::keys;
 use crate::meeting_prefs::{self, MeetingPrefs};
 use crate::nbmeta;
 use crate::notebooks::{self, NotebookInfo};
-use crate::onb_scene::{Act, DevicePane, Part, Scene, SceneState, Skill};
+use crate::cloud::Cloud;
+use crate::cloud::ui::AccountFlow;
+use crate::onb_scene::{Act, CloudPick, DevicePane, Part, Scene, SceneState, Skill};
 use crate::opener;
 use crate::prefs::{FirstRunMark, Settings};
 use crate::quick_unlock::QuickState;
@@ -48,6 +50,7 @@ use crate::quill::service::QuillHub;
 use crate::sec_dialogs::SecDialog;
 use crate::strength::requirements;
 
+mod cloud;
 mod device;
 mod frame;
 mod intro;
@@ -85,6 +88,12 @@ pub enum OnboardingEvent {
     Autostart(bool),
     /// The backup settings of the notebook were written (the app reloads them if it is open).
     BackupChanged,
+    /// «Crear cuenta…» or «Entrar…» of the step «Folio Cloud»: the dialog shows over this flow.
+    Account(AccountFlow),
+    /// «Folio Cloud» in «¿Qué quieres traer?»: sign in if needed, and the list of its notebooks.
+    CloudNotebooks,
+    /// Put this notebook (by id; None: the one already open) in the cloud once it is open.
+    Sync(Option<String>),
     /// The first use is finished: enter Folio with this notebook.
     Enter(String),
 }
@@ -110,6 +119,7 @@ pub(crate) enum Step {
     Done,
     Look,
     Device,
+    Cloud,
     Meet,
     Quill,
 }
@@ -137,6 +147,7 @@ impl Step {
             Step::Done => "done",
             Step::Look => "look",
             Step::Device => "device",
+            Step::Cloud => "cloud",
             Step::Meet => "meet",
             Step::Quill => "quill",
         }
@@ -145,26 +156,28 @@ impl Step {
     fn from_key(k: &str) -> Option<Self> {
         // «Extras» was one step with Reuniones and Quill before they had one each.
         let k = if k == "extras" { "meet" } else { k };
-        [Step::Name, Step::Protection, Step::Password, Step::Key, Step::Look, Step::Device, Step::Meet, Step::Quill].into_iter().find(|s| s.key() == k)
+        [Step::Name, Step::Protection, Step::Password, Step::Key, Step::Look, Step::Device, Step::Cloud, Step::Meet, Step::Quill].into_iter().find(|s| s.key() == k)
     }
 }
 
-/// The steps of the progress bar for this flow.
-fn path(mode: Mode, encrypted: bool, imported: bool) -> &'static [Step] {
+/// The steps of the progress bar for this flow. `account`: there is one already, so «Folio Cloud» is not a step.
+fn path(mode: Mode, encrypted: bool, imported: bool, account: bool) -> Vec<Step> {
     use Step::*;
-    match (mode, encrypted, imported) {
+    let all: &[Step] = match (mode, encrypted, imported) {
         (Mode::NewNotebook, true, _) => &[Name, Protection, Password, Key, Done],
         (Mode::NewNotebook, false, _) => &[Name, Protection, Done],
-        (Mode::FirstRun, _, true) => &[Import, Look, Device, Meet, Quill],
-        (Mode::FirstRun, true, false) => &[Name, Protection, Password, Key, Look, Device, Meet, Quill],
-        (Mode::FirstRun, false, false) => &[Name, Protection, Look, Device, Meet, Quill],
-        (Mode::Replay, ..) => &[Look, Device, Meet, Quill],
-    }
+        (Mode::FirstRun, _, true) => &[Import, Look, Device, Cloud, Meet, Quill],
+        (Mode::FirstRun, true, false) => &[Name, Protection, Password, Key, Look, Device, Cloud, Meet, Quill],
+        (Mode::FirstRun, false, false) => &[Name, Protection, Look, Device, Cloud, Meet, Quill],
+        (Mode::Replay, ..) => &[Look, Device, Cloud, Meet, Quill],
+    };
+    // In a browser there is no tray, no backups folder and, for now, no recording and no Quill.
+    let web = cfg!(target_arch = "wasm32");
+    all.iter().copied().filter(|s| (!account || *s != Cloud) && !(web && matches!(s, Device | Meet | Quill))).collect()
 }
 
-/// (2, 4) for the second of four steps (None on «Lista» and off the path).
-fn step_counter(mode: Mode, encrypted: bool, imported: bool, step: Step) -> Option<(usize, usize)> {
-    let p = path(mode, encrypted, imported);
+/// (2, 4) for the second of four steps of a path (None on «Lista» and off it).
+fn step_counter(p: &[Step], step: Step) -> Option<(usize, usize)> {
     let total = p.iter().filter(|s| **s != Step::Done).count();
     let idx = p.iter().position(|s| *s == step)?;
     (step != Step::Done).then_some((idx + 1, total))
@@ -323,6 +336,13 @@ pub struct Onboarding {
     /// The model of Quill being fetched, likewise.
     dl_quill: Option<String>,
     repaint: Option<Task<()>>,
+    // -- Folio Cloud
+    cloud: Entity<Cloud>,
+    cloud_pick: CloudPick,
+    /// The notebook goes to the account opened in this flow.
+    cloud_sync: bool,
+    /// There was an account already: its step is not shown.
+    has_account: bool,
     // -- Quill
     hub: Entity<QuillHub>,
     /// The way picked in «Cerebro» (None: Quill stays as it is).
@@ -345,6 +365,8 @@ pub struct Onboarding {
     /// The consent sheet was over the flow when it was last drawn.
     covered: bool,
     narrow: bool,
+    /// The width of a phone (`onb_scene::PHONE`).
+    phone: Option<f32>,
     short: bool,
     /// The small Folio fills the window: the hand-off only fades.
     grown: bool,
@@ -356,7 +378,7 @@ impl EventEmitter<OnboardingEvent> for Onboarding {}
 
 impl Onboarding {
     /// The flow. `can_cancel`: «Cancelar» is offered (there is something to go back to).
-    pub fn new(mode: Mode, can_cancel: bool, data_dir: PathBuf, settings: Settings, autostart: bool, hub: Entity<QuillHub>, cx: &mut Context<Self>) -> Self {
+    pub fn new(mode: Mode, can_cancel: bool, data_dir: PathBuf, settings: Settings, autostart: bool, hub: Entity<QuillHub>, cloud: Entity<Cloud>, cx: &mut Context<Self>) -> Self {
         let (name, pw1, pw2, resume_pw, field_subs) = Self::text_fields(&default_name(), cx);
         let mut subs = Vec::new();
         let picker = cx.new(crate::settings_browser_search::EnginePicker::new);
@@ -379,6 +401,7 @@ impl Onboarding {
         // (the scene's own timers, and Quill's set-up, which answers through the hub)
         subs.push(cx.observe(&scene, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&hub, |_, _, cx| cx.notify()));
+        subs.push(cx.subscribe(&cloud, Self::cloud_event));
         if crate::meeting_models::dir().is_none() {
             crate::meeting_models::init(&data_dir);
         }
@@ -445,6 +468,10 @@ impl Onboarding {
             dl_meet: false,
             dl_quill: None,
             repaint: None,
+            cloud,
+            cloud_pick: CloudPick::default(),
+            cloud_sync: false,
+            has_account: false,
             hub,
             brain: None,
             act: Act::default(),
@@ -459,16 +486,18 @@ impl Onboarding {
             password_ok: false,
             covered: false,
             narrow: false,
+            phone: tokens(cx).phone.map(f32::from),
             short: false,
             grown: false,
             skill_over: None,
         };
+        me.look_for_account(cx);
         if mode != Mode::Replay {
             me.load_old_vaults(cx);
         }
         match mode {
             Mode::Replay => me.entered(cx),
-            Mode::NewNotebook => me.say(lines::step(Step::Name), Some(Gesture::Hello), cx),
+            Mode::NewNotebook => me.say(me.entry_line(Step::Name), Some(Gesture::Hello), cx),
             Mode::FirstRun => {}
         }
         me
@@ -487,6 +516,8 @@ impl Onboarding {
         self.name.update(cx, |f, cx| f.set_value(mark.name.trim(), cx));
         self.icon = nbmeta::ICONS.into_iter().find(|k| *k == mark.icon).unwrap_or(nbmeta::DEFAULT_ICON);
         self.encrypted = mark.encrypted;
+        self.cloud_sync = mark.cloud;
+        self.look_for_account(cx);
         self.created = mark.notebook.as_deref().and_then(|id| notebooks::list(&self.data_dir).into_iter().find(|n| n.id == id));
         self.bk = self.created.as_ref().map(|i| BackupPrefs::load(&i.dir));
         self.resume = resume;
@@ -506,10 +537,15 @@ impl Onboarding {
             return;
         }
         self.imported = true;
+        self.look_for_account(cx);
         self.busy = false;
         self.encrypted = keys::is_encrypted(&info.db);
         self.bk = Some(BackupPrefs::load(&info.dir));
         self.created = Some(info);
+        // On somebody else's computer nothing chosen here would be kept.
+        if self.cloud.read(cx).is_away() {
+            return self.finish(cx);
+        }
         self.go(Step::Look, cx);
     }
 
@@ -657,13 +693,33 @@ impl Onboarding {
             name: self.name.read(cx).value().trim().to_string(),
             icon: self.icon.to_string(),
             encrypted: self.encrypted,
+            cloud: self.cloud_sync,
             at_ms: keys::now_ms(),
         });
         self.push_settings(cx);
     }
 
     fn tabs(&self) -> Vec<&'static str> {
-        tab_names(self.step, self.bk.is_some(), self.encrypted)
+        self.tabs_of(self.step)
+    }
+
+    fn tabs_of(&self, step: Step) -> Vec<&'static str> {
+        let mut names = tab_names(step, self.bk.is_some(), self.encrypted);
+        if step == Step::Look && self.phone.is_some() {
+            names.remove(1);
+        }
+        names
+    }
+
+    /// The page of «Hazlo tuyo» at `tab`: a phone has no «Forma», which places what only a wide window has.
+    fn look_page(&self, tab: usize) -> usize {
+        if self.phone.is_some() && tab > 0 { tab + 1 } else { tab }
+    }
+
+    /// What Quill says on entering a step.
+    fn entry_line(&self, step: Step) -> &'static str {
+        // (on a phone the notebook with its name on the cover does not fit)
+        if step == Step::Name && self.phone.is_some() { folio_i18n::tr_static!("onb-lines-003-phone") } else { lines::step(step) }
     }
 
     /// The pane of «En tu equipo» at `tab`.
@@ -687,7 +743,7 @@ impl Onboarding {
             self.quick = None;
             self.ask_quick(true, cx);
         }
-        self.say(lines::step(self.step), (self.step == Step::Look).then_some(Gesture::Happy), cx);
+        self.say(self.entry_line(self.step), (self.step == Step::Look).then_some(Gesture::Happy), cx);
     }
 
     fn go(&mut self, to: Step, cx: &mut Context<Self>) {
@@ -708,7 +764,7 @@ impl Onboarding {
             self.entered(cx);
         } else {
             let gesture = matches!(was, Step::Welcome | Step::Hello).then_some(Gesture::Hello);
-            self.say(lines::step(to), gesture, cx);
+            self.say(self.entry_line(to), gesture, cx);
         }
         self.save_mark(cx);
         cx.notify();
@@ -741,7 +797,8 @@ impl Onboarding {
         self.tab = tab;
         self.error = None;
         self.focus_request = Some(9);
-        let line = lines::tab(self.step, tab, self.device_pane(tab));
+        let page = if self.step == Step::Look { self.look_page(tab) } else { tab };
+        let line = lines::tab(self.step, page, self.device_pane(tab));
         self.say(line, None, cx);
         cx.notify();
     }
@@ -773,6 +830,7 @@ impl Onboarding {
             Step::Key => self.finish_key(cx),
             Step::Done => self.open_created(cx),
             Step::Look | Step::Device => self.advance(cx),
+            Step::Cloud => self.cloud_next(cx),
             Step::Meet => {
                 if matches!(self.meeting_need(cx), meet::Need::Download(_)) {
                     self.start_download(cx);
@@ -789,13 +847,18 @@ impl Onboarding {
     /// «Empezar» or «Traer lo que ya tengo»: Quill introduces itself first.
     fn start(&mut self, import: bool, cx: &mut Context<Self>) {
         self.imported = import;
+        self.use_account(cx);
         self.go(Step::Hello, cx);
+    }
+
+    fn path(&self) -> Vec<Step> {
+        path(self.mode, self.encrypted, self.imported, self.has_account)
     }
 
     /// A settings step is over, with whatever it has now: the next one, or Folio.
     fn advance(&mut self, cx: &mut Context<Self>) {
         self.settle(cx);
-        let p = path(self.mode, self.encrypted, self.imported);
+        let p = self.path();
         match p.iter().position(|s| *s == self.step).and_then(|i| p.get(i + 1)) {
             Some(s) => self.go(*s, cx),
             None => self.finish(cx),
@@ -833,7 +896,7 @@ impl Onboarding {
         if self.mode == Mode::FirstRun && matches!(self.step, Step::Name | Step::Import) && self.created.is_none() {
             return Some(Step::Hello);
         }
-        let p = path(self.mode, self.encrypted, self.imported);
+        let p = self.path();
         let i = p.iter().position(|s| *s == self.step).filter(|i| *i > 0)?;
         // Nothing before the notebook can be changed once it exists.
         (self.created.is_none() || p[i - 1].is_settings()).then_some(p[i - 1])
@@ -865,6 +928,10 @@ impl Onboarding {
             }
             // Switched on here: off again. Switched off here: nothing was done yet.
             self.quick_off = !s.quick && self.quick.as_ref().is_some_and(|q| q.on);
+        }
+        if self.step == Step::Cloud {
+            self.cloud_pick = CloudPick::Here;
+            self.cloud_sync = false;
         }
         self.advance(cx);
     }
@@ -1041,6 +1108,10 @@ impl Onboarding {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
+        // (leaving the welcome seen again with its cross counts too: the step said that it would be synced)
+        if std::mem::take(&mut self.cloud_sync) {
+            cx.emit(OnboardingEvent::Sync(self.created.as_ref().map(|i| i.id.clone())));
+        }
         self.key = None;
         for f in [&self.pw1, &self.pw2, &self.resume_pw] {
             f.update(cx, |f, cx| f.clear(cx));
@@ -1064,6 +1135,7 @@ impl Onboarding {
         if let Some(m) = self.settings.first_run.as_mut() {
             m.done = true;
             m.step = "done".into();
+            m.cloud = false;
         }
         self.push_settings(cx);
         self.handoff = true;
@@ -1107,8 +1179,9 @@ impl Onboarding {
             Step::Password => Part::Password,
             Step::Key => Part::Key,
             Step::Done => Part::Done,
-            Step::Look => Part::Look(self.tab),
+            Step::Look => Part::Look(self.look_page(self.tab)),
             Step::Device => Part::Device(self.device_pane(self.tab)),
+            Step::Cloud => Part::Cloud,
             Step::Meet => Part::Meet(self.tab),
             Step::Quill => Part::Quill(self.tab),
         };
@@ -1126,6 +1199,8 @@ impl Onboarding {
             copies: self.bk.as_ref().is_some_and(|b| b.enabled),
             copies_every_minutes: self.bk.as_ref().map(|b| b.every_minutes).unwrap_or_default(),
             stays: self.settings.close_to_tray || self.autostart,
+            cloud: self.cloud_pick,
+            cloud_account: self.cloud_email(cx).is_some(),
             meeting_model: self.meeting_model(cx).name.into(),
             meeting_language: meet.language.into(),
             meeting_speakers: meet.speakers,
@@ -1228,6 +1303,7 @@ fn same_scene(a: &SceneState, b: &SceneState) -> bool {
         && (a.encrypted, a.password_ok, a.password_focus, a.password_shown, a.key_sheet) == (b.encrypted, b.password_ok, b.password_focus, b.password_shown, b.key_sheet)
         && a.skill == b.skill
         && (a.copies, a.copies_every_minutes, a.stays) == (b.copies, b.copies_every_minutes, b.stays)
+        && (a.cloud, a.cloud_account) == (b.cloud, b.cloud_account)
         && (&a.meeting_model, &a.meeting_language, &a.meeting_keep) == (&b.meeting_model, &b.meeting_language, &b.meeting_keep)
         && (a.meeting_speakers, a.meeting_detect, a.meeting_float) == (b.meeting_speakers, b.meeting_detect, b.meeting_float)
         && (&a.brain_label, a.brain_cloud, a.act, a.rule) == (&b.brain_label, b.brain_cloud, b.act, b.rule)
@@ -1242,6 +1318,7 @@ impl Render for Onboarding {
         }
         self.system = crate::prefs::system_appearance(window.appearance());
         let view = window.viewport_size();
+        self.phone = t.phone.map(f32::from);
         self.narrow = view.width < px(1100.);
         self.short = view.height < px(660.);
         // The keyboard comes back when a sheet that had it goes (the consent of a provider).
@@ -1338,44 +1415,46 @@ mod tests {
     #[test]
     fn the_step_counter_adapts_to_the_choice() {
         let nb = Mode::NewNotebook;
-        assert_eq!(step_counter(nb, true, false, Step::Name), Some((1, 4)));
-        assert_eq!(step_counter(nb, true, false, Step::Key), Some((4, 4)));
-        assert_eq!(step_counter(nb, true, false, Step::Done), None);
-        assert_eq!(step_counter(nb, false, false, Step::Protection), Some((2, 2)));
-        assert_eq!(step_counter(nb, false, false, Step::Done), None);
+        assert_eq!(step_counter(&path(nb, true, false, false), Step::Name), Some((1, 4)));
+        assert_eq!(step_counter(&path(nb, true, false, false), Step::Key), Some((4, 4)));
+        assert_eq!(step_counter(&path(nb, true, false, false), Step::Done), None);
+        assert_eq!(step_counter(&path(nb, false, false, false), Step::Protection), Some((2, 2)));
+        assert_eq!(step_counter(&path(nb, false, false, false), Step::Done), None);
         // The password and key steps do not exist on the plain path.
-        assert_eq!(step_counter(nb, false, false, Step::Password), None);
+        assert_eq!(step_counter(&path(nb, false, false, false), Step::Password), None);
     }
 
     #[test]
-    fn the_first_use_ends_with_four_steps_of_settings_and_no_done_screen() {
+    fn the_first_use_ends_with_five_steps_of_settings_and_no_done_screen() {
         let fr = Mode::FirstRun;
-        let last = [Step::Look, Step::Device, Step::Meet, Step::Quill];
-        assert_eq!(step_counter(fr, true, false, Step::Name), Some((1, 8)));
-        assert_eq!(step_counter(fr, true, false, Step::Quill), Some((8, 8)));
-        assert_eq!(step_counter(fr, false, false, Step::Look), Some((3, 6)));
+        let last = [Step::Look, Step::Device, Step::Cloud, Step::Meet, Step::Quill];
+        assert_eq!(step_counter(&path(fr, true, false, false), Step::Name), Some((1, 9)));
+        assert_eq!(step_counter(&path(fr, true, false, false), Step::Quill), Some((9, 9)));
+        assert_eq!(step_counter(&path(fr, false, false, false), Step::Look), Some((3, 7)));
         for (enc, imp) in [(true, false), (false, false), (true, true), (false, true)] {
-            let p = path(fr, enc, imp);
+            let p = path(fr, enc, imp, false);
             assert!(!p.contains(&Step::Done));
-            assert_eq!(p[p.len() - 4..], last);
+            assert_eq!(p[p.len() - 5..], last);
         }
-        assert_eq!(path(fr, true, true)[0], Step::Import);
-        assert_eq!(path(Mode::Replay, true, false), last);
+        assert_eq!(path(fr, true, true, false)[0], Step::Import);
+        assert_eq!(path(Mode::Replay, true, false, false), last);
+        // with an account already, «Folio Cloud» is not asked
+        assert_eq!(path(fr, false, true, true), [Step::Import, Step::Look, Step::Device, Step::Meet, Step::Quill]);
         // the welcome and Quill's introduction are not steps
-        assert_eq!(step_counter(fr, true, false, Step::Welcome), None);
-        assert_eq!(step_counter(fr, true, false, Step::Hello), None);
+        assert_eq!(step_counter(&path(fr, true, false, false), Step::Welcome), None);
+        assert_eq!(step_counter(&path(fr, true, false, false), Step::Hello), None);
     }
 
     #[test]
     fn paths_end_on_the_done_screen() {
-        assert_eq!(path(Mode::NewNotebook, true, false).last(), Some(&Step::Done));
-        assert_eq!(path(Mode::NewNotebook, false, false), &[Step::Name, Step::Protection, Step::Done]);
-        assert_eq!(path(Mode::NewNotebook, true, false).len(), 5);
+        assert_eq!(path(Mode::NewNotebook, true, false, false).last(), Some(&Step::Done));
+        assert_eq!(path(Mode::NewNotebook, false, false, false), &[Step::Name, Step::Protection, Step::Done]);
+        assert_eq!(path(Mode::NewNotebook, true, false, false).len(), 5);
     }
 
     #[test]
     fn mark_steps_round_trip() {
-        for s in [Step::Name, Step::Protection, Step::Password, Step::Key, Step::Look, Step::Device, Step::Meet, Step::Quill] {
+        for s in [Step::Name, Step::Protection, Step::Password, Step::Key, Step::Look, Step::Device, Step::Cloud, Step::Meet, Step::Quill] {
             assert_eq!(Step::from_key(s.key()), Some(s));
         }
         // someone who closed Folio in the old «Extras» goes on at its first half

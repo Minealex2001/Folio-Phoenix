@@ -45,6 +45,8 @@ pub(crate) enum CoverImg {
     Loading,
     Ready(Arc<gpui::Image>),
     Broken,
+    /// Not here yet: it comes from another device.
+    Awaited,
     /// A remote picture that is not downloaded (remote pictures are off and nobody asked).
     RemoteOff,
 }
@@ -117,10 +119,14 @@ pub(crate) struct HeaderUi {
     pub list_w: std::rc::Rc<std::cell::Cell<f32>>,
     /// The page is locked (`locked`): read-only for everything (see `Doc::locked`). Known once the meta is read.
     pub locked: bool,
+    /// The notebook is read-only for this person: every page is, and there is nothing to unlock.
+    pub reader: bool,
     /// The «Bloqueada» chip, kept mounted while it fades out.
     pub lock: Presence,
+    /// Published in the web: for anybody (`true`) or with its link.
+    pub published: Option<bool>,
     /// When «Página bloqueada» was last offered (one notice per burst of keys, not one per key).
-    pub notice_at: Option<std::time::Instant>,
+    pub notice_at: Option<web_time::Instant>,
 }
 
 impl HeaderUi {
@@ -154,14 +160,16 @@ impl HeaderUi {
             width_task: None,
             list_w: Default::default(),
             locked: false,
+            reader: false,
             lock: Presence::new(false),
+            published: None,
             notice_at: None,
         }
     }
 }
 
 /// A locked page offers its notice at most this often.
-const NOTICE_EVERY: std::time::Duration = std::time::Duration::from_secs(4);
+const NOTICE_EVERY: web_time::Duration = web_time::Duration::from_secs(4);
 
 /// The column's maximum width with «Ancho completo» (no limit in practice: the list's width wins).
 pub(crate) const FULL_WIDTH_MAX: f32 = 100_000.;
@@ -359,7 +367,7 @@ impl PageView {
         self.hdr.load_task = Some(cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(
-                    async move { rx.recv_timeout(std::time::Duration::from_secs(30)) },
+                    async move { rx.recv_timeout(web_time::Duration::from_secs(30)) },
                 )
                 .await;
             this.update(cx, |p, cx| {
@@ -497,13 +505,13 @@ impl PageView {
 
     fn after_meta_job(
         page: String,
-        rx: std::sync::mpsc::Receiver<Result<(), String>>,
+        rx: crate::threads::Receiver<Result<(), String>>,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(
-                    async move { rx.recv_timeout(std::time::Duration::from_secs(30)) },
+                    async move { rx.recv_timeout(web_time::Duration::from_secs(30)) },
                 )
                 .await;
             this.update(cx, |_, cx| match r {
@@ -527,6 +535,7 @@ impl PageView {
         if on && self.editing_title && self.hdr.target == HeaderText::Description {
             self.commit_description(cx);
         }
+        let on = on || self.hdr.reader;
         self.hdr.locked = on;
         self.doc.locked = on;
         if let Some((editor, _)) = &self.editor {
@@ -541,6 +550,10 @@ impl PageView {
 
     /// «Bloquear página» / «Desbloquear página»: stored in `locked`, animated chip in the header.
     pub(crate) fn set_locked(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.hdr.reader {
+            self.locked_notice(cx);
+            return;
+        }
         if self.hdr.locked == on || !matches!(self.state, PageState::Ready) {
             return;
         }
@@ -559,9 +572,31 @@ impl PageView {
         cx.notify();
     }
 
+    pub(crate) fn set_published(&mut self, how: Option<bool>, cx: &mut Context<Self>) {
+        if self.hdr.published != how {
+            self.hdr.published = how;
+            cx.notify();
+        }
+    }
+
+    /// The notebook became read-only for this person, or stopped being it.
+    pub(crate) fn set_reader(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.hdr.reader != on {
+            self.hdr.reader = on;
+            crate::peers::set_reader(on, cx);
+            // The page's own lock is what its chip says.
+            self.apply_locked(self.hdr.lock.is_open(), cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn is_reader(&self) -> bool {
+        self.hdr.reader
+    }
+
     /// Something that would change the locked page was tried: the window says so (once in a few seconds).
     pub(crate) fn locked_notice(&mut self, cx: &mut Context<Self>) {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         if self.hdr.notice_at.is_some_and(|t| now.duration_since(t) < NOTICE_EVERY) {
             return;
         }
@@ -623,7 +658,7 @@ impl PageView {
         self.hdr.meta.full_width = on;
         self.save_field("fullWidth", on.then_some(Value::Bool(true)), cx);
         // The rows on screen follow the spring each frame; the others are re-measured once it settles.
-        let settle = folio_ui::tokens(cx).motion_slow + std::time::Duration::from_millis(120);
+        let settle = folio_ui::tokens(cx).motion_slow + web_time::Duration::from_millis(120);
         self.hdr.width_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(settle).await;
             this.update(cx, |p, cx| {
@@ -691,7 +726,7 @@ impl PageView {
     /// The header row follows the animation each frame; once it has settled it is measured again.
     fn props_settle(&mut self, cx: &mut Context<Self>) {
         self.header_changed(cx);
-        let settle = folio_ui::tokens(cx).motion_base + std::time::Duration::from_millis(80);
+        let settle = folio_ui::tokens(cx).motion_base + web_time::Duration::from_millis(80);
         self.hdr.props_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(settle).await;
             this.update(cx, |p, cx| p.header_changed(cx)).ok();
@@ -852,6 +887,7 @@ impl PageView {
         match st {
             ImgState::Ready { image, .. } => CoverImg::Ready(image.clone()),
             ImgState::Loading => CoverImg::Loading,
+            ImgState::Awaited => CoverImg::Awaited,
             ImgState::Broken(_) => CoverImg::Broken,
             ImgState::RemoteOff if wait => CoverImg::RemoteOff,
             ImgState::RemoteOff => {
@@ -1035,8 +1071,9 @@ impl PageView {
                         .text_color(tk.text_faint)
                         .cursor_pointer()
                         .hover(|s| s.bg(tk.surface_hover).text_color(tk.text_secondary))
-                        .child(Icon::new(icon).size(tk.icon_sm).color(tk.text_faint))
-                        .child(label),
+                        .child(Icon::new(icon).size(if tk.phone.is_some() { tk.icon_lg } else { tk.icon_sm }).color(tk.text_faint))
+                        // (the four with their words do not fit in a phone)
+                        .children(tk.phone.is_none().then_some(label)),
                 )
                 .on_click(move |e, window, cx| {
                     let at = point(e.position().x, e.position().y + px(14.));
@@ -1131,8 +1168,40 @@ impl PageView {
             .relative()
             .w_full()
             .child(row)
-            .children(self.render_lock_chip(weak, tk))
+            .children(self.render_marks(weak, tk))
             .into_any_element()
+    }
+
+    /// Right of that row: «En la web» or «Con enlace», and «Bloqueada».
+    fn render_marks(&self, weak: &WeakEntity<Self>, tk: &Tokens) -> Option<AnyElement> {
+        let lock = self.render_lock_chip(weak, tk);
+        let web = self.hdr.published.map(|open| {
+            let w = weak.clone();
+            let (icon, text) = if open { (IconName::Globe, tr!("cloud-pub-mark-open")) } else { (IconName::Link, tr!("cloud-pub-mark-link")) };
+            let chip = stop_press(
+                folio_ui::tap("hdr-web")
+                    .h(tk.control_sm)
+                    .px(tk.space_2)
+                    .flex()
+                    .items_center()
+                    .gap(tk.space_1_5)
+                    .rounded(tk.radius_sm)
+                    .text_size(tk.text_sm)
+                    .text_color(tk.accent_text)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(tk.surface_hover))
+                    .child(Icon::new(icon).size(tk.icon_sm).color(tk.accent_text))
+                    .child(text),
+            )
+            .on_click(move |_, _, cx| {
+                w.update(cx, |_, cx| cx.emit(PageEvent::Published)).ok();
+            });
+            folio_ui::motion::fade_in(chip, if open { "hdr-web-open" } else { "hdr-web-link" }, tk).into_any_element()
+        });
+        if lock.is_none() && web.is_none() {
+            return None;
+        }
+        Some(div().absolute().top_0().right(tk.control_sm + tk.space_1).flex().items_center().gap(tk.space_1).children(web).children(lock).into_any_element())
     }
 
     /// «Bloqueada»: the lock in the header; clicking it unlocks the page.
@@ -1161,7 +1230,7 @@ impl PageView {
             w.update(cx, |p, cx| p.set_locked(false, cx)).ok();
         });
         let chip = folio_ui::motion::tween_bool(chip, "hdr-lock-fade", tk, self.hdr.lock.is_open(), tk.motion_base, 0., |d, v| d.opacity(v));
-        Some(div().absolute().top_0().right(tk.control_sm + tk.space_1).child(chip).into_any_element())
+        Some(div().child(chip).into_any_element())
     }
 
     /// «N propiedades ocultas» in the hover row when every property is hidden (the section is not
@@ -1225,6 +1294,7 @@ impl PageView {
             }
             Cover::Color(id) => band.bg(cover_fill(id, tk)),
             Cover::Image(src) => match self.cover_image(src) {
+                CoverImg::Awaited => band.bg(tk.surface_sunken).flex().items_center().justify_center().child(div().text_size(tk.text_sm).text_color(tk.text_faint).child(tr!("editor-blocks-awaited"))),
                 // GPUI clips children to a rectangle and rounds a cropped image's whole fitted size, so
                 // the corners are masked with a page-coloured ring whose inner edge is the band's outline.
                 CoverImg::Ready(img) => band

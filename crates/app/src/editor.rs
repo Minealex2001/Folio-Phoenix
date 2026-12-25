@@ -13,7 +13,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, ElementId,
@@ -41,6 +41,8 @@ actions!(
         Up,
         Down,
         SelectLeft,
+        SelectHome,
+        SelectEnd,
         SelectRight,
         SelectUp,
         SelectDown,
@@ -48,6 +50,9 @@ actions!(
         WordRight,
         SelectWordLeft,
         SelectWordRight,
+        DeleteWordLeft,
+        DeleteWordRight,
+        DeleteToHome,
         SelectAll,
         Home,
         End,
@@ -95,13 +100,17 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-right", SelectRight, Some(CONTEXT)),
         KeyBinding::new("shift-up", SelectUp, Some(CONTEXT)),
         KeyBinding::new("shift-down", SelectDown, Some(CONTEXT)),
-        KeyBinding::new(if cfg!(target_os = "macos") { "alt-left" } else { "ctrl-left" }, WordLeft, Some(CONTEXT)),
-        KeyBinding::new(if cfg!(target_os = "macos") { "alt-right" } else { "ctrl-right" }, WordRight, Some(CONTEXT)),
-        KeyBinding::new(if cfg!(target_os = "macos") { "alt-shift-left" } else { "ctrl-shift-left" }, SelectWordLeft, Some(CONTEXT)),
-        KeyBinding::new(if cfg!(target_os = "macos") { "alt-shift-right" } else { "ctrl-shift-right" }, SelectWordRight, Some(CONTEXT)),
+        KeyBinding::new(if crate::keys::mac() { "alt-left" } else { "ctrl-left" }, WordLeft, Some(CONTEXT)),
+        KeyBinding::new(if crate::keys::mac() { "alt-right" } else { "ctrl-right" }, WordRight, Some(CONTEXT)),
+        KeyBinding::new(if crate::keys::mac() { "alt-shift-left" } else { "ctrl-shift-left" }, SelectWordLeft, Some(CONTEXT)),
+        KeyBinding::new(if crate::keys::mac() { "alt-shift-right" } else { "ctrl-shift-right" }, SelectWordRight, Some(CONTEXT)),
+        KeyBinding::new(if crate::keys::mac() { "alt-backspace" } else { "ctrl-backspace" }, DeleteWordLeft, Some(CONTEXT)),
+        KeyBinding::new(if crate::keys::mac() { "alt-delete" } else { "ctrl-delete" }, DeleteWordRight, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("a"), SelectAll, Some(CONTEXT)),
         KeyBinding::new("home", Home, Some(CONTEXT)),
         KeyBinding::new("end", End, Some(CONTEXT)),
+        KeyBinding::new("shift-home", SelectHome, Some(CONTEXT)),
+        KeyBinding::new("shift-end", SelectEnd, Some(CONTEXT)),
         KeyBinding::new("enter", Enter, Some(CONTEXT)),
         KeyBinding::new("shift-enter", Newline, Some(CONTEXT)),
         KeyBinding::new("escape", Escape, Some(CONTEXT)),
@@ -117,6 +126,15 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::keys::cmd!("v"), Paste, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("d"), DuplicateBlock, Some(CONTEXT)),
     ]);
+    if crate::keys::mac() {
+        cx.bind_keys([
+            KeyBinding::new("cmd-left", Home, Some(CONTEXT)),
+            KeyBinding::new("cmd-right", End, Some(CONTEXT)),
+            KeyBinding::new("cmd-shift-left", SelectHome, Some(CONTEXT)),
+            KeyBinding::new("cmd-shift-right", SelectEnd, Some(CONTEXT)),
+            KeyBinding::new("cmd-backspace", DeleteToHome, Some(CONTEXT)),
+        ]);
+    }
 }
 
 /// Where the caret should go in a neighbouring block.
@@ -156,6 +174,8 @@ pub enum EditorEvent {
     MenuKey(MenuKey),
     /// Ctrl+V with a picture (and no text) on the clipboard.
     PasteImage { bytes: Vec<u8> },
+    /// Ctrl+V with files copied from a folder.
+    PasteFiles { paths: Vec<std::path::PathBuf> },
     /// Ctrl+D: duplicate the block being edited.
     DuplicateBlock,
     /// Ctrl+V of a bare URL in an empty block: the page offers what to make of it.
@@ -350,6 +370,9 @@ pub struct TextEditor {
     quill_space: bool,
     /// A locked page: the text can be selected and copied, nothing changes it.
     read_only: bool,
+    /// The text changed without a window at hand ([`TextEditor::set_remote`]): the system's text input is
+    /// told at the next frame.
+    input_stale: bool,
     /// Formulas whose source the caret opened or left lately (they fade), see [`MathAnim`].
     math_anim: RefCell<MathAnim>,
     /// How long those fades last (zero with «Reducir movimiento»), from the tokens of the last layout.
@@ -424,6 +447,7 @@ impl TextEditor {
             hint: None,
             quill_space: false,
             read_only: false,
+            input_stale: false,
             math_anim: RefCell::new(MathAnim { fresh: true, ..Default::default() }),
             motion: Cell::new(Duration::ZERO),
             glyphs: Cell::new(inline_math::last_widths()),
@@ -488,6 +512,18 @@ impl TextEditor {
     /// While open, navigation keys are reported as `MenuKey` events.
     pub fn set_menu_open(&mut self, open: bool) {
         self.menu_open = open;
+    }
+
+    /// Where the selection starts and where the caret is.
+    pub(crate) fn anchor_head(&self) -> (usize, usize) {
+        if self.selection_reversed { (self.selected_range.end, self.selected_range.start) } else { (self.selected_range.start, self.selected_range.end) }
+    }
+
+    /// Like [`Self::caret_bounds`], for any place of the text.
+    pub(crate) fn bounds_at(&self, at: usize) -> Option<Bounds<Pixels>> {
+        let layout = self.valid_layout()?;
+        let at = layout.position_for_index(text::clamp_char(&self.content, at.min(self.content.len())));
+        Some(Bounds::new(layout.bounds.origin + at, size(px(1.5), layout.line_height)))
     }
 
     /// Window bounds of the caret line as of the last paint (menus anchor here).
@@ -634,6 +670,25 @@ impl TextEditor {
         self.pending = None;
         self.is_selecting = false;
         window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
+    }
+
+    /// The text changed on another device: show it, with the caret, the selection and what is being
+    /// composed where they were in it.
+    pub fn set_remote(&mut self, new: &str, cx: &mut Context<Self>) {
+        let edits = folio_store::merge::text_edits(&self.content, new);
+        if edits.is_empty() {
+            return;
+        }
+        let map = |r: &Range<usize>| {
+            let a = folio_store::merge::map_offset(&edits, r.start, !r.is_empty());
+            a..folio_store::merge::map_offset(&edits, r.end, false).max(a)
+        };
+        self.selected_range = map(&self.selected_range);
+        self.marked_range = self.marked_range.as_ref().map(map).filter(|r| !r.is_empty());
+        self.content = new.to_string();
+        self.reparse();
+        self.input_stale = true;
         cx.notify();
     }
 
@@ -878,6 +933,30 @@ impl TextEditor {
         self.moved(cx);
     }
 
+    /// Delete from the caret to `to`. With a selection, at an edge of the block or next to a folded link, what the plain
+    /// key does.
+    fn delete_until(&mut self, to: usize, left: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let c = self.cursor_offset();
+        let link = if left { self.fold().ending_at(c).is_some() } else { self.fold().starting_at(c).is_some() };
+        if self.selected_range.is_empty() && !self.read_only && to != c && !link {
+            self.select_to(to, window, cx);
+        }
+        if left { self.backspace(&Backspace, window, cx) } else { self.delete(&Delete, window, cx) }
+    }
+
+    fn delete_word_left(&mut self, _: &DeleteWordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_until(self.word_target(true), true, window, cx);
+    }
+
+    fn delete_word_right(&mut self, _: &DeleteWordRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_until(self.word_target(false), false, window, cx);
+    }
+
+    fn delete_to_home(&mut self, _: &DeleteToHome, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.fold().snap_out(text::line_start(&self.content, self.cursor_offset()), -1);
+        self.delete_until(to, true, window, cx);
+    }
+
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
         // Ctrl+A twice: the first selects the text of the block, the second every block.
         if self.selected_range == (0..self.content.len()) && !self.menu_open && self.marked_range.is_none() {
@@ -896,6 +975,16 @@ impl TextEditor {
 
     fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
         self.move_to(text::line_end(&self.content, self.cursor_offset()), window, cx);
+        self.moved(cx);
+    }
+
+    fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(text::line_start(&self.content, self.cursor_offset()), window, cx);
+        self.moved(cx);
+    }
+
+    fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(text::line_end(&self.content, self.cursor_offset()), window, cx);
         self.moved(cx);
     }
 
@@ -1168,6 +1257,13 @@ impl TextEditor {
             return;
         }
         let Some(item) = crate::selection::port(cx).read(cx) else { return };
+        if self.smart_paste && self.code.is_none() {
+            let paths: Vec<_> = item.entries().iter().filter_map(|e| if let gpui::ClipboardEntry::ExternalPaths(p) = e { Some(p.paths().to_vec()) } else { None }).flatten().collect();
+            if !paths.is_empty() {
+                cx.emit(EditorEvent::PasteFiles { paths });
+                return;
+            }
+        }
         if let Some(text) = item.text() {
             let text = text.replace("\r\n", "\n");
             // Blocks copied inside Folio come back as blocks, not as their Markdown text.
@@ -1209,6 +1305,7 @@ impl TextEditor {
     }
 
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        crate::fingers::keyboard(window);
         cx.stop_propagation();
         // GPUI focuses a `track_focus` element from a bubble listener registered before this one,
         // and bubble listeners run last-registered first: stopping propagation here skips it.
@@ -1235,6 +1332,11 @@ impl TextEditor {
             ix = m.start + 2;
         }
         match ev.click_count {
+            // A finger that was held and moves: the word it was on, and from there.
+            0 | 1 if folio_ui::touch::lifted() => {
+                self.is_selecting = true;
+                self.select_range(text::word_range(&self.content, ix), window, cx);
+            }
             0 | 1 => {
                 self.is_selecting = true;
                 if ev.modifiers.shift {
@@ -1264,8 +1366,26 @@ impl TextEditor {
         self.reveal = false;
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.is_selecting = false;
+    fn on_mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.is_selecting) && folio_ui::touch::lifted() && !self.selected_range.is_empty() {
+            self.open_menu(ev.position, cx);
+        }
+    }
+
+    /// The right button, or a finger held: the menu, over the word there if nothing was selected.
+    fn on_right_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        window.focus(&self.focus_handle, cx);
+        let ix = self.index_for_mouse(ev.position);
+        if self.selected_range.is_empty() || !(self.selected_range.start..=self.selected_range.end).contains(&ix) {
+            self.select_range(text::word_range(&self.content, ix), window, cx);
+        }
+        self.open_menu(ev.position, cx);
+    }
+
+    fn open_menu(&self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let can = crate::text_menu::Can { selected: !self.selected_range.is_empty(), write: !self.read_only, all: !self.content.is_empty() };
+        crate::text_menu::open(at, can, cx);
     }
 
     /// Text changed: refresh the preview and tell the page.
@@ -1476,7 +1596,10 @@ impl Focusable for TextEditor {
 }
 
 impl Render for TextEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.input_stale) {
+            window.notify_text_input_changed(&self.focus_handle);
+        }
         let theme = cx.global::<Theme>();
         div()
             .key_context(CONTEXT)
@@ -1497,8 +1620,13 @@ impl Render for TextEditor {
             .on_action(cx.listener(Self::select_word_left))
             .on_action(cx.listener(Self::select_word_right))
             .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(Self::delete_to_home))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
             .on_action(cx.listener(Self::enter))
             .on_action(cx.listener(Self::newline))
             .on_action(cx.listener(Self::escape))
@@ -1514,6 +1642,7 @@ impl Render for TextEditor {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::duplicate_block))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .map(|d| match &self.code {

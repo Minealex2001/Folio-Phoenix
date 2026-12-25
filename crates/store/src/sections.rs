@@ -12,6 +12,7 @@
 //! A page can still end up at the top outside a section (restored from the trash after its section
 //! was deleted, an older copy of Folio): the sidebar shows it before the sections.
 
+use crate::roles::Action;
 use anyhow::{Result, bail};
 use folio_core::PageMeta;
 use rusqlite::params;
@@ -81,6 +82,7 @@ impl Store {
         if roots.is_empty() {
             return Ok(None);
         }
+        self.require(Action::Edit)?;
         let sec = self.new_section(name)?;
         self.move_page(&sec.id, None, None)?;
         let mut after: Option<String> = None;
@@ -93,6 +95,7 @@ impl Store {
 
     /// A new section, last. The pages already at the top go first into «Páginas» (`ensure_sections`).
     pub fn create_section(&mut self, title: &str) -> Result<PageMeta> {
+        self.require(Action::Edit)?;
         self.ensure_sections(&first_section_name())?;
         self.new_section(title)
     }
@@ -107,6 +110,7 @@ impl Store {
     /// Delete a section: its pages move, in order, to the end of section `to`, or (`None`) go to the
     /// trash with it.
     pub fn delete_section(&mut self, id: &str, to: Option<&str>) -> Result<()> {
+        self.require(Action::Edit)?;
         if !self.is_section(id)? {
             bail!("not a section");
         }

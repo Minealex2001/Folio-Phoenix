@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::calendar::{Account, AccountStatus, FetchError, FetchErrorKind, Registry, RemoteCalendar, Source};
 use folio_core::calendar::model::PALETTE;
@@ -62,6 +62,7 @@ pub fn provider_name(p: &str) -> &'static str {
         "google" => "Google",
         "ics" => folio_i18n::tr_static!("cal-acct-name-ics"),
         crate::syscal::PROVIDER => crate::wording::system_calendar_name(),
+        crate::syscal::FAR => folio_i18n::tr_static!("cal-acct-far-name"),
         _ => folio_i18n::tr_static!("cal-acct-name-default"),
     }
 }
@@ -73,6 +74,7 @@ pub fn provider_where(p: &str) -> &'static str {
         "microsoft" => "Microsoft",
         "google" => "Google",
         crate::syscal::PROVIDER => folio_i18n::tr_static!("cal-acct-where-system"),
+        crate::syscal::FAR => folio_i18n::tr_static!("cal-acct-where-far"),
         _ => folio_i18n::tr_static!("cal-acct-where-server"),
     }
 }
@@ -85,7 +87,7 @@ pub fn provider_icon(p: &str) -> IconName {
         "microsoft" => IconName::BrandMicrosoft,
         "google" => IconName::BrandGoogle,
         "ics" => IconName::Link,
-        crate::syscal::PROVIDER => IconName::Monitor,
+        crate::syscal::PROVIDER | crate::syscal::FAR => IconName::Monitor,
         _ => IconName::Calendar,
     }
 }
@@ -97,7 +99,7 @@ pub fn provider_tint(t: &Tokens, p: &str) -> Hsla {
         "caldav" => t.success,
         "google" => t.danger,
         "ics" => t.warning,
-        crate::syscal::PROVIDER => t.violet,
+        crate::syscal::PROVIDER | crate::syscal::FAR => t.violet,
         _ => t.text_muted,
     }
 }
@@ -264,6 +266,8 @@ pub fn account_health(row: &AccountRow, syncing: bool, now: i64) -> (AcctHealth,
     }
     match last_ok {
         Some(ok) => (AcctHealth::Ok, tr!("cal-acct-up-to-date", age = age_text(now - ok)), None),
+        // Its computer has to be on to read it.
+        None if crate::syscal::is_far(row.provider()) => (AcctHealth::Never, tr!("cal-view-web-waits"), None),
         None => (AcctHealth::Never, tr!("cal-acct-never"), None),
     }
 }
@@ -401,7 +405,7 @@ pub enum AccountDialogEvent {
     SignedIn { account_id: String, message: String },
     /// «Sincronizar ahora» in «Configurar».
     SyncNow(String),
-    /// «Desconectar» was confirmed: the host forgets the account after a while with «Deshacer».
+    /// «Desconectar»: the host forgets the account after a while with «Deshacer».
     Disconnect(StoredAccount),
 }
 
@@ -463,7 +467,6 @@ pub struct CalAccountDialog {
     names: Vec<(String, Entity<TextField>)>,
     cfg_palette: Option<String>,
     syncing: bool,
-    confirm: Presence,
     renames: HashMap<String, Task<()>>,
     // Microsoft
     ms_stop: Option<Arc<AtomicBool>>,
@@ -548,7 +551,6 @@ impl CalAccountDialog {
             names: Vec::new(),
             cfg_palette: None,
             syncing: false,
-            confirm: Presence::new(false),
             renames: HashMap::new(),
             ms_stop: None,
             ms_url: None,
@@ -667,7 +669,6 @@ impl CalAccountDialog {
         self.flush_renames(cx);
         let hold = tokens(cx).motion_base;
         self.presence.set(false, hold, cx);
-        self.confirm.set(false, hold, cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(hold + Duration::from_millis(40)).await;
             this.update(cx, |_, cx| cx.emit(AccountDialogEvent::Closed)).ok();
@@ -676,10 +677,7 @@ impl CalAccountDialog {
     }
 
     fn escape(&mut self, cx: &mut Context<Self>) {
-        if self.confirm.is_open() {
-            let hold = tokens(cx).motion_base;
-            self.confirm.set(false, hold, cx);
-        } else if self.choosing || self.palette.is_some() || self.cfg_palette.is_some() {
+        if self.choosing || self.palette.is_some() || self.cfg_palette.is_some() {
             self.choosing = false;
             self.palette = None;
             self.cfg_palette = None;
@@ -810,6 +808,10 @@ impl CalAccountDialog {
 
     fn is_system(&self) -> bool {
         crate::syscal::is_system(&self.provider)
+    }
+
+    fn is_far(&self) -> bool {
+        crate::syscal::is_far(&self.provider)
     }
 
     /// «Dar acceso» / «Volver a comprobar»: ask the system for the permission (it may show its own
@@ -1160,6 +1162,17 @@ impl CalAccountDialog {
         cx.notify();
     }
 
+    /// «Ver también en mis otros equipos» of the system's calendar.
+    fn set_share(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(row) = self.account.as_mut() else { return };
+        if let Some(obj) = row.stored.account.config.as_object_mut() {
+            obj.insert("share".into(), serde_json::json!(on));
+        }
+        let id = row.stored.account.id.clone();
+        self.store(move |st| st.cal_account_share(&id, on), cx);
+        cx.notify();
+    }
+
     fn set_teams(&mut self, on: bool, cx: &mut Context<Self>) {
         let Some(row) = self.account.as_mut() else { return };
         if let Some(obj) = row.stored.account.config.as_object_mut() {
@@ -1189,7 +1202,7 @@ impl CalAccountDialog {
         cx.notify();
     }
 
-    fn confirm_disconnect(&mut self, cx: &mut Context<Self>) {
+    fn disconnect(&mut self, cx: &mut Context<Self>) {
         let Some(row) = &self.account else { return };
         cx.emit(AccountDialogEvent::Disconnect(row.stored.clone()));
         self.close(cx);
@@ -1791,6 +1804,8 @@ impl CalAccountDialog {
                     .icon(IconName::LogIn)
                     .on_click(cx.listener(|this, _, window, cx| this.sign_in_again(window, cx)))
                     .into_any_element()
+            } else if self.is_far() {
+                div().into_any_element()
             } else {
                 sync.into_any_element()
             });
@@ -1899,6 +1914,12 @@ impl CalAccountDialog {
             // Read-only calendars only (the system's): new events cannot go to any of them.
             .when(any_writable, |d| d.child(setting(folio_i18n::tr_static!("cal-acct-new-events"), folio_i18n::tr_static!("cal-acct-new-events-desc"), select)).child(div().h(px(1.)).bg(t.border_subtle)))
             .child(setting(folio_i18n::tr_static!("cal-acct-sync-every"), every_desc, seg.into_any_element()))
+            .when(self.is_system(), |d| {
+                let on = row.stored.account.config.get("share").and_then(|v| v.as_bool()) == Some(true);
+                let me = cx.entity();
+                let sw = Switch::new("acct-share", on).on_change(move |v, _, cx| me.update(cx, |this, cx| this.set_share(v, cx)));
+                d.child(div().h(px(1.)).bg(t.border_subtle)).child(setting(folio_i18n::tr_static!("cal-acct-share"), folio_i18n::tr_static!("cal-acct-share-desc"), sw.into_any_element()))
+            })
             .when(self.provider == "microsoft", |d| {
                 let on = teams_on(&row.stored.account);
                 let me = cx.entity();
@@ -1911,8 +1932,9 @@ impl CalAccountDialog {
             });
 
         let place = cal_accounts::account_place(&row.stored.account);
+        let shared = row.stored.account.config.get("share").and_then(|v| v.as_bool()) == Some(true);
         let (ptitle, ptext) = if self.is_system() {
-            (tr!("cal-acct-no-password"), tr!("cal-acct-no-password-text"))
+            (tr!("cal-acct-no-password"), if shared { tr!("cal-acct-no-password-shared") } else { tr!("cal-acct-no-password-text") })
         } else {
             let (a, b) = acct_secrets::place_text(place);
             (a.to_string(), b.to_string())
@@ -1948,12 +1970,9 @@ impl CalAccountDialog {
                     .flex()
                     .flex_col()
                     .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(folio_i18n::tr_static!("cal-acct-disconnect")))
-                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child(tr!("cal-acct-disconnect-desc", r#where = where_))),
+                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child(if self.is_far() { tr!("cal-acct-far-disconnect") } else { tr!("cal-acct-disconnect-desc", r#where = where_) })),
             )
-            .child(Button::new("acct-disconnect", folio_i18n::tr_static!("cal-acct-disconnect")).danger().sm().icon(IconName::Unlink).on_click(cx.listener(|this, _, _, cx| {
-                let hold = tokens(cx).motion_base;
-                this.confirm.set(true, hold, cx);
-            })));
+            .child(Button::new("acct-disconnect", folio_i18n::tr_static!("cal-acct-disconnect")).danger().sm().icon(IconName::Unlink).on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))));
 
         div()
             .flex()
@@ -1963,53 +1982,30 @@ impl CalAccountDialog {
             .child(section(SharedString::from("CALENDARIOS"), Some(Counter::new(row.sources.len()).into_any_element())))
             .child(list)
             .child(hint(t, tr!("cal-acct-local-only", r#where = where_)))
-            .child(section(tr!("cal-acct-sec-settings").into(), None))
-            .child(settings)
-            .child(section(if self.is_system() { tr!("cal-acct-sec-access").into() } else { tr!("cal-acct-sec-access-where").into() }, None))
-            .child(store)
+            // Of another computer: how it is read is said there.
+            .when(!self.is_far(), |d| {
+                d.child(section(tr!("cal-acct-sec-settings").into(), None))
+                    .child(settings)
+                    .child(section(if self.is_system() { tr!("cal-acct-sec-access").into() } else { tr!("cal-acct-sec-access-where").into() }, None))
+                    .child(store)
+            })
             .child(section(tr!("cal-acct-sec-danger").into(), None))
             .child(danger)
             .children(self.save_error.clone().map(|e| div().text_size(t.text_xs).text_color(t.danger_text).child(e)))
             .into_any_element()
     }
 
-    fn render_confirm(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.confirm.mounted() {
-            return None;
-        }
-        let row = self.account.as_ref()?;
-        let n = provider_name(row.provider());
-        let where_ = provider_where(row.provider());
-        let d = Dialog::new(folio_i18n::tr!("cal-accounts-disconnect-title", name = n.to_string()))
-            .subtitle(row.display().to_string())
-            .icon(IconName::Unlink, true)
-            .layer(true)
-            .leaving(!self.confirm.is_open())
-            .epoch(self.confirm.epoch())
-            .width(px(420.))
-            .on_backdrop_click(cx.listener(|this, _, _, cx| {
-                let hold = tokens(cx).motion_base;
-                this.confirm.set(false, hold, cx);
-            }))
-            .child(div().text_size(t.text_sm).child(tr!("cal-acct-disc-text", r#where = where_)))
-            .action(Button::new("acct-disc-no", folio_i18n::tr_static!("cal-acct-cancel")).outline().on_click(cx.listener(|this, _, _, cx| {
-                let hold = tokens(cx).motion_base;
-                this.confirm.set(false, hold, cx);
-            })))
-            .action(Button::new("acct-disc-yes", folio_i18n::tr_static!("cal-acct-disc-yes")).danger().on_click(cx.listener(|this, _, _, cx| this.confirm_disconnect(cx))));
-        Some(d.into_any_element())
-    }
-
     fn footer_note(&self, t: &Tokens) -> AnyElement {
         div()
             .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(t.space_1_5)
             .text_size(t.text_xs)
             .text_color(t.text_faint)
-            .child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint))
-            .child(tr!("cal-acct-stored", place = place_phrase(self.place)))
+            .child(div().flex_none().child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint)))
+            .child(div().flex_1().min_w_0().child(tr!("cal-acct-stored", place = place_phrase(self.place))))
             .into_any_element()
     }
 }
@@ -2097,7 +2093,6 @@ impl Render for CalAccountDialog {
         };
         let icon = provider_icon(&self.provider);
         let dlg = dlg.icon(icon, false);
-        let confirm = self.render_confirm(&t, cx);
         div()
             .id("acct-dialog")
             .track_focus(&self.focus)
@@ -2140,7 +2135,6 @@ impl Render for CalAccountDialog {
             .left_0()
             .size_full()
             .child(dlg)
-            .children(confirm)
             .into_any_element()
     }
 }

@@ -20,6 +20,7 @@ shell-about-build = Compilación
 shell-about-source = Código fuente
 shell-about-your-data = Tus datos
 shell-about-your-data-detail = Se guardan en tu equipo, en la carpeta de datos de Folio.
+shell-about-your-data-web = En este navegador, y en Folio Cloud lo que sincronices. Si borras los datos del sitio, se pierde lo demás.
 shell-about-licenses = Licencias de terceros
 shell-about-licenses-detail = { $count } componentes de código abierto, tipografías, iconos y modelos, con el texto de su licencia.
 shell-about-licenses-view = Ver licencias

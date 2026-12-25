@@ -23,6 +23,7 @@ cal-view-items-age = { $count ->
    *[other] { $count } items · { $age }
     }
 cal-view-never-synced = Not synced yet
+cal-view-web-waits = Open Folio on your computer
 cal-view-events-count = { $n ->
     [one] { $n } event
    *[other] { $n } events

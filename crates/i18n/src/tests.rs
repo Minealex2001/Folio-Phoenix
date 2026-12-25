@@ -175,7 +175,7 @@ fn the_macro_takes_named_arguments() {
 fn workspace_sources() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut out = Vec::new();
-    let mut stack = vec![root.join("crates"), root.join("tools")];
+    let mut stack = vec![root.join("crates"), root.join("tools"), root.join("android/app/src")];
     while let Some(d) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
@@ -185,7 +185,7 @@ fn workspace_sources() -> Vec<PathBuf> {
                 if name != "target" && !name.starts_with('.') && name != "vendor" {
                     stack.push(p);
                 }
-            } else if name.ends_with(".rs") {
+            } else if name.ends_with(".rs") || name.ends_with(".kt") {
                 out.push(p);
             }
         }
@@ -225,8 +225,15 @@ fn every_id_used_in_the_code_exists() {
             continue;
         }
         let Ok(src) = std::fs::read_to_string(&f) else { continue };
+        // In the phone's app the function is called `tr`.
+        let src = if f.extension().is_some_and(|e| e == "kt") { src.replace("tr(\"", "tr!(\"").replace("trOf(\"", " tr!(\"").replace("trWith(\"", " tr!(\"") } else { src };
         for (line, id) in used_ids(&src) {
-            if !es.contains_key(&id) {
+            // `"mobile-theme-$id"`: at least one has to start so.
+            let there = match id.split_once('$') {
+                Some((start, _)) => es.keys().any(|k| k.starts_with(start)),
+                None => es.contains_key(&id),
+            };
+            if !there {
                 missing.push(format!("{}:{line}: «{id}»", f.display()));
             }
         }
@@ -244,4 +251,10 @@ fn names_follow_the_installation_not_the_interface() {
     args.set("version", crate::__arg("1.2.0"));
     assert_eq!(crate::tr_in(Lang::En, "names-before-update", Some(&args)), "Before updating to 1.2.0");
     assert_eq!(crate::tr_in(Lang::Es, "names-before-update", Some(&args)), "Antes de actualizar a 1.2.0");
+}
+
+#[test]
+fn a_variable_named_like_a_keyword_is_filled() {
+    let s = crate::tr!("cal-acct-local-only", r#where = "iCloud");
+    assert!(s.contains("iCloud") && !s.contains('$'), "{s}");
 }

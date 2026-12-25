@@ -47,15 +47,29 @@ impl Onboarding {
     /// The free text of the welcome and the introduction, or the card of the step.
     pub(super) fn content(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.step {
+            // On a phone they are on the sheet the steps have.
+            Step::Welcome if self.phone.is_some() => {
+                let body = self.welcome_body(t, cx);
+                self.sheet(body, t, window)
+            }
+            Step::Hello if self.phone.is_some() => {
+                let body = self.hello_body(t, window, cx);
+                let body = slide_in(div().w_full().child(body), replay_id("onb-hello", self.entry), t, self.edges().1, px(24.), Duration::from_millis(240)).into_any_element();
+                self.sheet(body, t, window)
+            }
             Step::Welcome => self.welcome_body(t, cx),
             Step::Hello => slide_in(div().child(self.hello_body(t, window, cx)), replay_id("onb-hello", self.entry), t, self.edges().1, px(24.), Duration::from_millis(240)).into_any_element(),
             _ => self.card(t, window, cx),
         }
     }
 
+    fn sheet(&self, body: AnyElement, t: &Tokens, window: &Window) -> AnyElement {
+        div().w_full().px(px(PAD_X)).pt(t.space_6).pb(px(PAD_BOTTOM) + folio_ui::touch::home_bar(window)).child(body).into_any_element()
+    }
+
     /// The room inside the card.
     pub(super) fn inner_w(&self) -> Pixels {
-        px(if self.narrow { 396. } else { 430. } - 2. * PAD_X - 2.)
+        px(if let Some(w) = self.phone { w } else if self.narrow { 396. } else { 430. } - 2. * PAD_X - 2.)
     }
 
     /// Where the old content leaves to and the new one comes from.
@@ -85,7 +99,7 @@ impl Onboarding {
         };
         // The scene draws the card itself and follows its height; here only what it holds. When it does not fit
         // in the window the body scrolls, so that the buttons stay in sight.
-        let max = (f32::from(window.viewport_size().height) - ABOVE - 2.).max(258.);
+        let max = (f32::from(window.viewport_size().height - folio_ui::touch::keyboard_height(window)) - ABOVE - 2.).max(258.);
         let trail = self.trail(t, window, cx);
         div()
             .w_full()
@@ -93,7 +107,7 @@ impl Onboarding {
             .flex()
             .flex_col()
             .pt(px(PAD_TOP))
-            .pb(px(PAD_BOTTOM))
+            .pb(px(PAD_BOTTOM) + if self.phone.is_some() { folio_ui::touch::home_bar(window) } else { px(0.) })
             .children(trail.map(|tr| div().flex_none().px(px(PAD_X)).pb(px(GAP)).child(tr)))
             .child(
                 div()
@@ -112,8 +126,8 @@ impl Onboarding {
 
     /// The steps of the path, the current one filling with its tabs.
     fn trail(&self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        step_counter(self.mode, self.encrypted, self.imported, self.step)?;
-        let p = path(self.mode, self.encrypted, self.imported);
+        let p = self.path();
+        step_counter(&p, self.step)?;
         let at = p.iter().position(|s| *s == self.step)?;
         let tabs = self.tabs().len();
         let bars: Vec<_> = p
@@ -141,10 +155,11 @@ impl Onboarding {
                 _ => self.done_body(t, cx),
             };
         }
-        let names = tab_names(step, self.bk.is_some(), self.encrypted);
+        let names = self.tabs_of(step);
         let title = match step {
             Step::Look => folio_i18n::tr_static!("onb-title-look"),
             Step::Device => folio_i18n::tr_static!("onb-title-device"),
+            Step::Cloud => folio_i18n::tr_static!("onb-title-cloud"),
             Step::Meet => folio_i18n::tr_static!("onb-title-meet"),
             _ => folio_i18n::tr_static!("onb-title-quill"),
         };
@@ -155,8 +170,9 @@ impl Onboarding {
         }
         let shown = if let Turn::Out(old) = turn { old } else { tab };
         let pane = match step {
-            Step::Look => self.look_pane(shown, t, cx),
+            Step::Look => self.look_pane(self.look_page(shown), t, cx),
             Step::Device => self.device_body(shown, t, cx),
+            Step::Cloud => self.cloud_body(t, cx),
             Step::Meet => self.meet_body(shown, t, cx),
             _ => self.quill_body(shown, t, cx),
         };
@@ -188,6 +204,7 @@ impl Onboarding {
             Step::Password => folio_i18n::tr_static!("onb-btn-create-notebook").into(),
             Step::Key if self.mode != Mode::FirstRun => folio_i18n::tr_static!("onb-btn-finish").into(),
             Step::Done => folio_i18n::tr_static!("onb-btn-open-notebook").into(),
+            Step::Cloud => self.cloud_label(),
             Step::Meet => self.meeting_need(cx).button(),
             Step::Quill => self.quill_button(cx),
             _ => folio_i18n::tr_static!("common-continue").into(),
@@ -203,7 +220,9 @@ impl Onboarding {
         let skip = match step {
             Step::Key => Some(quiet("onb-skip", folio_i18n::tr_static!("onb-btn-not-now")).on_click(cx.listener(|this, _, _, cx| this.ask_skip_key(cx)))),
             Step::Look | Step::Device => Some(quiet("onb-asis", folio_i18n::tr_static!("onb-btn-as-is")).on_click(cx.listener(|this, _, _, cx| this.leave_as_is(cx)))),
-            Step::Meet | Step::Quill => Some(quiet("onb-asis", folio_i18n::tr_static!("onb-btn-not-now")).on_click(cx.listener(|this, _, _, cx| this.leave_as_is(cx)))),
+            // (the account is there: nothing is left to skip)
+            Step::Cloud if self.cloud_sync => None,
+            Step::Cloud | Step::Meet | Step::Quill => Some(quiet("onb-asis", folio_i18n::tr_static!("onb-btn-not-now")).on_click(cx.listener(|this, _, _, cx| this.leave_as_is(cx)))),
             Step::Resume => Some(match self.resume {
                 Some(Resume::BeforeNotebook) => quiet("onb-r-over", folio_i18n::tr_static!("onb-btn-start-over")).on_click(cx.listener(|this, _, _, cx| this.start_over(cx))),
                 Some(Resume::AtKey) => quiet("onb-r-nokey", folio_i18n::tr_static!("onb-btn-no-key")).disabled(busy || no_password).on_click(cx.listener(|this, _, _, cx| this.open_skip_warning(cx))),
@@ -214,12 +233,17 @@ impl Onboarding {
         let next = (!in_import).then(|| {
             Button::new("onb-next", self.next_label(cx))
                 .primary()
-                .size(ControlSize::Lg)
+                .size(if self.phone.is_some() { ControlSize::Xl } else { ControlSize::Lg })
                 .trailing_icon(IconName::ArrowRight)
                 .busy(busy && !self.grown)
                 .disabled(no_password || (!busy && !self.can_go_on(cx)))
                 .on_click(cx.listener(|this, _, _, cx| this.next(cx)))
         });
+        if self.phone.is_some() {
+            // The big one takes the width, where the thumb is; the way back is only its arrow.
+            let arrow = back.then(|| IconButton::new("onb-back", IconName::ArrowLeft).size(ControlSize::Xl).tooltip(folio_i18n::tr_static!("common-back")).disabled(busy).on_click(cx.listener(|this, _, _, cx| this.back(cx))));
+            return div().flex().items_center().gap(t.space_1).children(arrow).children(skip.map(|s| s.size(ControlSize::Xl))).children(next.map(|n| n.wide())).into_any_element();
+        }
         div()
             .flex()
             .items_center()

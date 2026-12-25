@@ -16,7 +16,12 @@ const FONT_FILES: [&[u8]; 4] = [
 
 /// Register the bundled fonts with the text system. Call before building the tokens.
 pub fn register_fonts(cx: &App) {
-    let fonts = FONT_FILES.iter().map(|b| Cow::Borrowed(*b)).collect();
+    // A browser does not lend the letters of the computer: Folio takes the monospaced one too.
+    #[cfg(target_arch = "wasm32")]
+    const MONO: &[&[u8]] = &[include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf")];
+    #[cfg(not(target_arch = "wasm32"))]
+    const MONO: &[&[u8]] = &[];
+    let fonts = FONT_FILES.iter().chain(MONO).map(|b| Cow::Borrowed(*b)).collect();
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         eprintln!("[folio-ui] could not register the bundled fonts: {e:#}");
     }

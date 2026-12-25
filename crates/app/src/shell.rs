@@ -2,7 +2,7 @@
 //! minimising can too, the tray's commands are carried out here, and quitting for real goes through
 //! [`request_quit`], which asks first while a meeting records or is being processed.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;

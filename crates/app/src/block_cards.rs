@@ -193,7 +193,7 @@ fn button(id: (&'static str, usize), label: &'static str, icon: IconName, primar
         .when(!primary, |d| d.text_color(theme.text_muted).hover(|s| s.bg(theme.divider).text_color(theme.text)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(Icon::new(icon).size(theme.icon_size * 0.85).color(if primary { theme.link } else { theme.text_faint }))
-        .child(label)
+        .when(!label.is_empty(), |d| d.child(label))
 }
 
 fn icon_tile(icon: IconName, theme: &Theme) -> AnyElement {
@@ -316,6 +316,7 @@ fn file_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: O
             .into_any_element();
     }
     let shown = file_block::display_name(block);
+    let awaited = matches!(state, Some(FileState::Missing)) && crate::attach::awaited(url);
     let (nm, detail, missing) = match state {
         Some(FileState::Ready(i)) => {
             let nm = if shown.is_empty() { i.name.clone() } else { shown };
@@ -329,6 +330,7 @@ fn file_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: O
             }
             (nm, parts.join(" · "), false)
         }
+        Some(FileState::Missing) if awaited => (shown, tr!("editor-blocks-awaited"), true),
         Some(FileState::Missing) => (shown, tr!("editor-blocks-card-not-in-notebook"), true),
         _ => (shown, String::new(), false),
     };
@@ -356,7 +358,7 @@ fn file_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: O
                 .child(
                     div()
                         .truncate()
-                        .text_color(if missing { theme.danger_text } else { theme.text_faint })
+                        .text_color(if missing && !awaited { theme.danger_text } else { theme.text_faint })
                         .child(SharedString::from(if detail.is_empty() { " ".to_string() } else { detail })),
                 ),
         )
@@ -364,11 +366,11 @@ fn file_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: O
             d.child(button(("file-open", ix), open_label, open_icon, true, theme).on_click(move |_, _, cx| {
                 p1.update(cx, |p, cx| p.open_file_block(uid, cx)).ok();
             }))
-            .child(button(("file-save", ix), folio_i18n::tr_static!("editor-blocks-save-as"), IconName::Download, false, theme).on_click(move |_, _, cx| {
+            .child(button(("file-save", ix), if theme.phone { "" } else { folio_i18n::tr_static!("editor-blocks-save-as") }, IconName::Download, false, theme).on_click(move |_, _, cx| {
                 p2.update(cx, |p, cx| p.save_file_block(uid, cx)).ok();
             }))
         })
-        .when(missing, |d| {
+        .when(missing && !awaited, |d| {
             d.child(button(("file-pick", ix), folio_i18n::tr_static!("editor-blocks-card-choose-other"), IconName::Paperclip, false, theme).on_click(move |_, window, cx| {
                 p3.update(cx, |p, cx| p.pick_file_for(kind, Some(uid), window, cx)).ok();
             }))
@@ -521,7 +523,7 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
                 skeleton
                     .with_animation(
                         ("embed-skeleton", ix),
-                        gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat().with_easing(gpui::pulsating_between(0.55, 1.0)),
+                        gpui::Animation::new(web_time::Duration::from_millis(1400)).repeat().with_easing(gpui::pulsating_between(0.55, 1.0)),
                         |e, v| e.opacity(v),
                     )
                     .into_any_element()
@@ -554,7 +556,7 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
                         div()
                             .size_full()
                             .child(el)
-                            .with_animation(("embed-fade", ix), gpui::Animation::new(std::time::Duration::from_millis(260)).with_easing(gpui::ease_out_quint()), |e, v| e.opacity(v))
+                            .with_animation(("embed-fade", ix), gpui::Animation::new(web_time::Duration::from_millis(260)).with_easing(gpui::ease_out_quint()), |e, v| e.opacity(v))
                             .into_any_element()
                     }
                 }

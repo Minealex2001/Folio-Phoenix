@@ -25,7 +25,8 @@ pub(crate) fn fonts() -> Arc<fontdb::Database> {
         db.load_system_fonts();
         db.load_font_data(INTER.to_vec());
         db.load_font_data(INTER_ITALIC.to_vec());
-        db.set_sans_serif_family("Inter");
+        // The name the file gives itself: with «Inter» nothing matched, and without system fonts (the web) there was no text.
+        db.set_sans_serif_family("Inter Variable");
         Arc::new(db)
     })
     .clone()
@@ -123,6 +124,15 @@ pub fn rasterize(r: &Rendered, scale: f32) -> Result<Bitmap, Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bundled_font_is_the_sans_serif() {
+        let mut db = fontdb::Database::new();
+        db.load_font_data(INTER.to_vec());
+        let all = fonts();
+        let name = all.family_name(&fontdb::Family::SansSerif);
+        assert!(db.faces().any(|f| f.families.iter().any(|(n, _)| n == name)), "{name}");
+    }
 
     #[test]
     fn budget_lowers_the_scale() {

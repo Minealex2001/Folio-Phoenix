@@ -70,7 +70,11 @@ impl ChatImage {
 
     /// A stored picture (already prepared when it was sent).
     pub fn stored(key: u64, bytes: Vec<u8>, mime: &str, hash: String, name: &str) -> Option<Self> {
-        let format = if mime == "image/png" { gpui::ImageFormat::Png } else { gpui::ImageFormat::Jpeg };
+        let format = match mime {
+            "image/png" => gpui::ImageFormat::Png,
+            "image/webp" => gpui::ImageFormat::Webp,
+            _ => gpui::ImageFormat::Jpeg,
+        };
         let (width, height) = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok()?.into_dimensions().ok()?;
         let data = Arc::new(bytes);
         let label = if name.is_empty() { size_label(data.len()) } else { format!("{name} · {}", size_label(data.len())) };
@@ -265,6 +269,8 @@ pub struct Compose {
     pub leaving_images: Vec<DraftImage>,
     pub leaving_pages: Vec<OpenPage>,
     next_key: u64,
+    /// What is written is a picture to make (`draw.rs`).
+    pub drawing: bool,
     /// The «+» menu, open on this surface.
     pub menu: Option<Surface>,
     pub picker: Option<Picker>,
@@ -280,12 +286,12 @@ pub struct Compose {
     pub viewer_focus: Option<gpui::FocusHandle>,
     /// When a click outside closed the «+» menu or the «@» list (the click on their own button then
     /// does not open them again).
-    closed_at: Option<std::time::Instant>,
+    closed_at: Option<web_time::Instant>,
 }
 
 impl Default for Compose {
     fn default() -> Self {
-        Self { images: Vec::new(), leaving_images: Vec::new(), leaving_pages: Vec::new(), next_key: 1, menu: None, picker: None, pages: None, pages_loading: false, notice: None, drag_over: false, viewing: None, viewer_focus: None, closed_at: None }
+        Self { images: Vec::new(), leaving_images: Vec::new(), leaving_pages: Vec::new(), next_key: 1, drawing: false, menu: None, picker: None, pages: None, pages_loading: false, notice: None, drag_over: false, viewing: None, viewer_focus: None, closed_at: None }
     }
 }
 
@@ -326,6 +332,7 @@ impl QuillHub {
                 Some((p, false)) => Vision::NeedsPart { id: p.id.to_string(), mb: p.size_mb() },
                 None => Vision::No(tr!("quillui-ctx-no-vision", name = name.as_str())),
             },
+            ProviderKind::Cloud if !folio_quill::cloud::sees(&model) => Vision::No(tr!("quillui-ctx-no-vision", name = name.as_str())),
             k if !k.sees_images() => Vision::No(tr!("quillui-ctx-no-vision", name = name.as_str())),
             _ => Vision::Yes,
         }
@@ -343,7 +350,7 @@ impl QuillHub {
                 return;
             }
         }
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr!("quillui-ctx-pick-attach").into()) });
+        let rx = crate::picker::paths(cx, gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr!("quillui-ctx-pick-attach").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Some(paths) = rx.await.ok().and_then(|r| r.ok()).flatten() else { return };
             this.update(cx, |t, cx| t.add_image_paths(paths, cx)).ok();
@@ -390,7 +397,7 @@ impl QuillHub {
         }
         for p in images.into_iter().take(room) {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tr!("quillui-ctx-image-default-name"));
-            self.add_image_job(name, false, move || std::fs::read(&p).map_err(|_| tr!("quillui-ctx-img-open")), cx);
+            self.add_image_job(name, false, move || folio_store::fs::read(&p).map_err(|_| tr!("quillui-ctx-img-open")), cx);
         }
     }
 
@@ -525,7 +532,7 @@ impl QuillHub {
             // repaint while it downloads
             cx.spawn(async move |this, cx| {
                 loop {
-                    cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                    cx.background_executor().timer(web_time::Duration::from_millis(400)).await;
                     let go = this.update(cx, |this, cx| {
                         cx.notify();
                         matches!(this.vision(), Vision::NeedsPart { .. }) && super::engine_impl::any_downloading()
@@ -553,13 +560,13 @@ impl QuillHub {
 
     pub(crate) fn close_attach_menu(&mut self, cx: &mut Context<Self>) {
         if self.compose.menu.take().is_some() {
-            self.compose.closed_at = Some(std::time::Instant::now());
+            self.compose.closed_at = Some(web_time::Instant::now());
             cx.notify();
         }
     }
 
     fn just_closed(&mut self) -> bool {
-        self.compose.closed_at.take().is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(250))
+        self.compose.closed_at.take().is_some_and(|t| t.elapsed() < web_time::Duration::from_millis(250))
     }
 
     /// The «@» button: open the list (or close it when open).
@@ -577,7 +584,7 @@ impl QuillHub {
     /// A click outside the «@» list closes it (the «@» stays in the text as typed).
     pub(crate) fn picker_click_out(&mut self, surface: Surface, cx: &mut Context<Self>) {
         if self.compose.picker.as_ref().is_some_and(|p| p.surface == surface) {
-            self.compose.closed_at = Some(std::time::Instant::now());
+            self.compose.closed_at = Some(web_time::Instant::now());
             self.close_picker(surface, cx);
         }
     }

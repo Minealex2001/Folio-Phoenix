@@ -2,6 +2,7 @@
 onb-scene-unencrypted = Unencrypted
 onb-scene-locked = Locked
 onb-scene-your-computer = Your computer
+onb-scene-cloud-ready = Going to sync
 onb-scene-sheet-title = Recovery key
 onb-scene-ago-today = Today
 onb-scene-ago-yesterday = Yesterday

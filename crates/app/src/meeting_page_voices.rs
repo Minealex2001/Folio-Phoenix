@@ -3,7 +3,7 @@
 //! confirm, «Hablante N»), «Recordar esta voz» in the rename menu and the names arriving after processing. A child
 //! module of `meeting_page.rs` (it reads the page's fields); the store work is done by the app (`voices.rs`).
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_meeting::proto::is_generic_speaker;
 use folio_store::{MeetingVoice, VOICE_KNOWN, VOICE_PROPOSED, VOICE_SHORT};
@@ -401,6 +401,7 @@ impl MeetingPage {
                 .tooltip(match (sample.is_some(), has_audio) {
                     (false, _) => folio_i18n::tr!("meet-page-voices-tip-nosample"),
                     (true, false) if self.meeting.as_ref().is_some_and(|m| m.audio.is_none()) => folio_i18n::tr!("meet-page-voices-tip-deleted"),
+                    (true, false) if self.audio == super::AudioState::Elsewhere => super::elsewhere_note(cx),
                     (true, false) if matches!(self.audio, super::AudioState::Error(_)) => folio_i18n::tr!("meet-page-voices-tip-error"),
                     (true, false) => folio_i18n::tr!("meet-page-voices-tip-loading"),
                     _ if playing => folio_i18n::tr!("meet-page-voices-tip-stop"),

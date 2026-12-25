@@ -7,12 +7,17 @@ publish = false
 description = "Quill's notebook side: chunking, incremental index, hybrid retrieval, prompt, citations"
 
 [dependencies]
+# The clock: std's on a computer, the browser's on the web.
+web-time.workspace = true
 folio-i18n.workspace = true
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
 folio-core.workspace = true
 folio-store = { path = "../store" }
 folio-llm = { path = "../llm" }
+# Quill Cloud: the account it is asked with.
+folio-sync = { path = "../sync" }
+folio-cloud-proto = { path = "../cloud-proto" }
 # Markdown from the model or an MCP client → blocks: the same reader as Markdown import (owner, 2026-12-15: one
 # importer, not two).
 folio-interop = { path = "../interop" }
@@ -21,6 +26,10 @@ serde_json.workspace = true
 anyhow.workspace = true
 # Chunk hashes (already in the workspace lockfile through folio-store).
 sha2 = "0.11"
+
+# What a meeting recorded, for Quill Cloud to hear it (`hearing.rs`).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+folio-meeting = { path = "../meeting" }
 
 [dev-dependencies]
 tempfile = "3"

@@ -2,12 +2,14 @@
 onb-lines-001 = I saved your spot. Shall we go on?
 onb-lines-002 = So we're not starting from scratch! Where are you coming from?
 onb-lines-003 = First things first: what's it called? I'll write it on the cover as you type.
+onb-lines-003-phone = First things first: what's it called?
 onb-lines-004 = I'd put a lock on it. But it's your call.
 onb-lines-005 = Pick one you'll remember. I'm closing my eyes, promise.
 onb-lines-006 = This one matters: if you ever forget your password, this key opens your notebook.
 onb-lines-007 = Ready to go.
-onb-lines-008 = Now the fun part. Tap whatever you like; you'll see it on the right right away.
+onb-lines-008 = Now the fun part. Tap whatever you like; you'll see it right away.
 onb-lines-009 = Let's keep everything safe. I sleep better with backups.
+onb-lines-cloud = Do you use more than one computer?
 onb-lines-010 = I take notes while you talk. Tell me how, or we'll leave it for another day.
 onb-lines-011 = And now, me. What do you want me to think with?
 onb-lines-012 = The theme, the color and the font.

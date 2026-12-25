@@ -15,7 +15,7 @@ pub mod fetch;
 pub mod guard;
 pub mod search;
 
-use std::time::Duration;
+use web_time::Duration;
 
 /// Redirects followed, at most.
 pub const MAX_REDIRECTS: usize = 5;

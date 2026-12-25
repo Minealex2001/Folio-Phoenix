@@ -55,7 +55,7 @@ mod server;
 pub use server::McpServer;
 
 use std::fmt;
-use std::time::Duration;
+use web_time::Duration;
 
 /// Port of the old Folio integrations bridge, kept so existing client configs keep working.
 pub const DEFAULT_PORT: u16 = 45831;

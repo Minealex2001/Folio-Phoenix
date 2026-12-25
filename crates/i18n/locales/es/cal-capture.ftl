@@ -5,3 +5,6 @@ cal-capture-prio-medium = Media
 cal-capture-prio-low = Baja
 cal-capture-in-progress = En progreso
 cal-capture-remove = Quitar (las palabras vuelven al título)
+cal-capture-into = Va a «{ $page }». Cambiar
+cal-capture-into-search = Buscar una página
+cal-capture-into-none = Ninguna página se llama así

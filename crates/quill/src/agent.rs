@@ -4,7 +4,7 @@
 //!
 //! No GPUI and no store lock held while the model generates: the host does the work.
 
-use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, ErrorKind, LlmError, Message, ToolCall, ToolSpec};
+use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, ErrorKind, LlmError, Message, ToolCall, ToolSpec, now};
 use serde_json::Value;
 
 use crate::ask::postprocess;
@@ -96,6 +96,11 @@ pub trait ToolHost: Send {
     /// normalized ([`crate::tools::normalize_call`]): current names only.
     fn call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome;
 
+    /// [`ToolHost::call`], waited for (`folio_llm::now`).
+    fn call_later<'a>(&'a mut self, call: &'a ToolCall, taint: Taint) -> std::pin::Pin<Box<dyn Future<Output = ToolOutcome> + 'a>> {
+        Box::pin(async move { self.call(call, taint) })
+    }
+
     /// The line shown while a tool that is not Quill's own runs (an external MCP tool). `None`: the tool's name.
     fn describe(&self, _call: &ToolCall) -> Option<String> {
         None
@@ -180,6 +185,20 @@ pub fn run_turn(
     on_text: &mut dyn FnMut(&str),
     on_event: &mut dyn FnMut(AgentEvent),
 ) -> Result<TurnResult, LlmError> {
+    now(run_turn_later(provider, input, tools, host, cancel, on_text, on_event))
+}
+
+/// [`run_turn`], waited for (the only way in a browser).
+#[allow(clippy::too_many_arguments)]
+pub async fn run_turn_later(
+    provider: &dyn ChatProvider,
+    input: &TurnInput,
+    tools: &[ToolSpec],
+    host: &mut dyn ToolHost,
+    cancel: &CancelToken,
+    on_text: &mut dyn FnMut(&str),
+    on_event: &mut dyn FnMut(AgentEvent),
+) -> Result<TurnResult, LlmError> {
     let mut req = input.request.clone();
     req.tools = tools.to_vec();
     let offered: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
@@ -207,12 +226,13 @@ pub fn run_turn(
         let mut continued = 0usize;
         let done = loop {
             let before = text.len();
-            let r = provider.chat(&req, cancel, &mut |ev| {
+            let r = provider.chat_later(&req, cancel, &mut |ev| {
                 if let ChatEvent::Token(t) = ev {
                     text.push_str(&t);
                     on_text(&t);
                 }
-            });
+            })
+            .await;
             // The model hit its length limit mid-answer: ask it to go on from there, so the user gets the whole
             // answer and never a cut one (up to MAX_CONTINUATIONS times).
             if let Ok(d) = &r {
@@ -274,7 +294,7 @@ pub fn run_turn(
             // Old Spanish names and arguments (an old conversation, a model that remembers them) → today's.
             let call = &crate::tools::normalized(call);
             // Quill's own: the registry and the web tools (offered only when the user turned the web on).
-            let own = tools::find(&call.name).is_some() || crate::web::is_web(&call.name);
+            let own = tools::find(&call.name).is_some() || crate::web::is_web(&call.name) || crate::pictures::is_picture(&call.name);
             let summary = if own { tools::describe_call(call) } else { host.describe(call).unwrap_or_else(|| call.name.clone()) };
             if !offered.contains(&call.name) {
                 folio_log::warn("quill: model asked for a tool that was not offered", &[("tool", folio_log::text(&call.name)), ("is_quill_tool", own.into()), ("valid_json", call.valid_json.into())]);
@@ -284,7 +304,7 @@ pub fn run_turn(
             on_event(AgentEvent::ToolStarted { call_id: call.id.clone(), tool: call.name.clone(), summary });
             // Quill's own tools and the external ones the app offered this turn reach the host; nothing else does.
             let mut out = if offered.contains(&call.name) {
-                host.call(call, taint)
+                host.call_later(call, taint).await
             } else if own {
                 ToolOutcome::error(format!("The tool \"{}\" is not available now.", call.name))
             } else {

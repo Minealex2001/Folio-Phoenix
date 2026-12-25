@@ -1,9 +1,10 @@
 //! The sheets over the window: the consent asked before the first request to each cloud provider (what is
 //! sent, and to whom), the conversation delete confirmation, and the set-up flow (`setup.rs`).
 
-use folio_ui::overlays::{ConfirmDialog, Dialog};
+use folio_ui::overlays::Dialog;
 use folio_ui::prelude::*;
 use folio_i18n::tr;
+use folio_llm::ProviderKind;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div, px, relative};
 
@@ -19,25 +20,6 @@ impl QuillHub {
         if let Some(el) = self.render_consent(cx) {
             return Some(el);
         }
-        // connections: «Eliminar» a connection (Ajustes)
-        if let Some(el) = self.render_conn_delete(cx) {
-            return Some(el);
-        }
-        if self.delete_presence.mounted() {
-            let title = self.delete_target.as_ref().map(|d| d.1.clone()).unwrap_or_default();
-            let title = if title.trim().is_empty() { tr!("common-untitled") } else { title };
-            return Some(
-                ConfirmDialog::new(tr!("quillset-consent-delete-title"), tr!("quillset-consent-delete-body", title = title.as_str()))
-                    .confirm_label(tr!("common-delete"))
-                    .danger(true)
-                    .layer(true)
-                    .leaving(!self.delete_presence.is_open())
-                    .epoch(self.delete_presence.epoch())
-                    .on_confirm(cx.listener(|this, _, _, cx| this.confirm_delete(cx)))
-                    .on_cancel(cx.listener(|this, _, _, cx| this.cancel_delete(cx)))
-                    .into_any_element(),
-            );
-        }
         None
     }
 
@@ -51,12 +33,15 @@ impl QuillHub {
             return None;
         }
         let ask = self.consent.clone()?;
+        if ask.kind == ProviderKind::Cloud {
+            return self.render_cloud_consent(cx);
+        }
         let t = tokens(cx).clone();
         let name = ask.kind.label();
         // Where it will really go: the address the set-up flow is testing, or the saved one.
         let url = match ask.then {
             AfterConsent::Test => self.setup_target().map(|s| s.base_url).unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
-            AfterConsent::Ask(..) | AfterConsent::Inline | AfterConsent::Summarize { .. } => ask.url.clone().unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
+            AfterConsent::Ask(..) | AfterConsent::Inline | AfterConsent::Summarize { .. } | AfterConsent::Recording(_) | AfterConsent::Picture(_) => ask.url.clone().unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
         };
         let host = super::prefs::host_of(&url);
         let (region, via) = super::service::endpoint_of(ask.kind, &url);
@@ -121,9 +106,11 @@ impl QuillHub {
         let then = match ask.then {
             AfterConsent::Ask(..) => tr!("quillset-consent-then-ask"),
             AfterConsent::Test => tr!("quillset-consent-then-test"),
-            AfterConsent::Inline => tr!("quillset-consent-then-inline"),
+            AfterConsent::Inline | AfterConsent::Picture(super::draw::DrawThen::Page) => tr!("quillset-consent-then-inline"),
+            AfterConsent::Picture(_) => tr!("quillset-consent-then-ask"),
             AfterConsent::Summarize { names: true, .. } => tr!("quillset-consent-then-names"),
-            AfterConsent::Summarize { .. } => tr!("quillset-consent-then-summary"),
+            // (only Quill Cloud is asked for it, with its own sheet)
+            AfterConsent::Summarize { .. } | AfterConsent::Recording(_) => tr!("quillset-consent-then-summary"),
         };
         // With the user's own address it goes to that host, not to the provider: say so first.
         let to = match (via.is_some(), host.is_empty()) {

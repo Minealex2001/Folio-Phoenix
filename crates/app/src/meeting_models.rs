@@ -84,7 +84,7 @@ pub fn download(m: &'static ModelSpec) {
         crate::diag::warn("meetings: no models dir to download into", &[("model", crate::diag::text(m.name))]);
         return;
     };
-    if let Err(e) = std::fs::create_dir_all(&dir) {
+    if let Err(e) = folio_store::fs::create_dir_all(&dir) {
         crate::diag::warn("meetings: could not create the models dir", &[("path", dir.as_path().into()), ("error", crate::diag::err(&e))]);
     }
     NEXT.lock().unwrap().retain(|n| n.id != m.id);
@@ -100,7 +100,7 @@ pub fn download(m: &'static ModelSpec) {
     *ENDED.lock().unwrap() = None;
     if let Some(o) = old {
         // pausing joins the download thread: not on the caller's (UI) thread
-        std::thread::spawn(move || drop(o));
+        crate::threads::spawn(move || drop(o));
     }
 }
 
@@ -128,7 +128,7 @@ pub fn pause_if(m: &ModelSpec) {
 pub fn pause() {
     NEXT.lock().unwrap().clear();
     if let Some(o) = DL.lock().unwrap().take() {
-        std::thread::spawn(move || drop(o));
+        crate::threads::spawn(move || drop(o));
     }
 }
 

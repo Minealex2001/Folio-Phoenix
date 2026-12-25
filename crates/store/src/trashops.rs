@@ -5,6 +5,7 @@
 //! value. The *roots* of the trash are the trashed pages whose parent is not
 //! trashed with the same stamp; a root stands for its whole same-stamp subtree.
 
+use crate::roles::Action;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, bail};
@@ -99,7 +100,7 @@ fn is_trash_root(rows: &HashMap<String, Row>, r: &Row) -> bool {
         && !r.parent.as_ref().and_then(|p| rows.get(p)).is_some_and(|p| p.stamp.is_some() && p.stamp == r.stamp)
 }
 
-fn purge_rows(tx: &Transaction, actor: &str, ids: &[String]) -> Result<PurgeReport> {
+fn purge_rows(tx: &Transaction, actor: &crate::store::OpActor, ids: &[String]) -> Result<PurgeReport> {
     let mut rep = PurgeReport::default();
     for id in ids {
         let n = tx.execute("DELETE FROM blocks WHERE page_id = ?1", [id])?; // FTS triggers fire
@@ -184,6 +185,7 @@ impl Store {
     /// It returns to its old parent if that page is alive, otherwise it goes to the
     /// root (the report says which).
     pub fn restore_trashed_page(&mut self, page_id: &str) -> Result<TrashRestore> {
+        self.require(Action::Edit)?;
         let r = self.restore_trashed_page_inner(page_id);
         match &r {
             Ok(t) => folio_log::info("trash: page restored", &[("page", folio_log::text(page_id)), ("pages", t.ids.len().into()), ("to_root", t.to_root.into())]),
@@ -214,13 +216,14 @@ impl Store {
             tx.execute("UPDATE pages SET parent_id = NULL WHERE id = ?1", [page_id])?;
         }
         log_op(&tx, &actor, Some(page_id), None, "page.restore", Some(&serde_json::json!({"pages": ids.len(), "toRoot": to_root}).to_string()))?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(TrashRestore { ids, to_root, parent_id, parent_title })
     }
 
     /// Delete a trashed page and the pages trashed with it for good (blocks,
     /// attachment references, snapshots). Refuses pages that are not in the trash.
     pub fn purge_trashed_page(&mut self, page_id: &str) -> Result<PurgeReport> {
+        self.require(Action::DeleteForever)?;
         let r = self.purge_trashed_page_inner(page_id);
         match &r {
             Ok(p) => folio_log::info("trash: page deleted permanently", &[("page", folio_log::text(page_id)), ("pages", p.pages.into()), ("blocks", p.blocks.into()), ("versions", p.snapshots.into())]),
@@ -240,12 +243,13 @@ impl Store {
         }
         let ids = subtree(&rows, &children, page_id);
         let rep = purge_rows(&tx, &actor, &ids)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(rep)
     }
 
     /// Delete everything in the trash for good.
     pub fn empty_trash(&mut self) -> Result<PurgeReport> {
+        self.require(Action::DeleteForever)?;
         let r = self.empty_trash_inner();
         match &r {
             Ok(p) => folio_log::info("trash: emptied", &[("pages", p.pages.into()), ("blocks", p.blocks.into()), ("versions", p.snapshots.into())]),
@@ -262,7 +266,7 @@ impl Store {
             st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
         };
         let rep = purge_rows(&tx, &actor, &ids)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(rep)
     }
 }

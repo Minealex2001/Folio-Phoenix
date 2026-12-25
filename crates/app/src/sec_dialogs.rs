@@ -10,7 +10,7 @@
 //! indeterminate and the steps are listed, not ticked off.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_store::CryptoError;
 use folio_ui::forms::{CheckRow, StrengthMeter};
@@ -24,6 +24,7 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, EventEmitter, FontWeight, Render, SharedString, Subscription, Task, Window, div};
 use zeroize::Zeroizing;
 
+use crate::cloud::password::{self, Due};
 use crate::field::{FieldEvent, TextField};
 use crate::keys;
 use crate::recovery_ui;
@@ -49,6 +50,10 @@ pub enum DialogEvent {
     ReleaseConnections,
     /// The notebook changed on disk: open it again.
     Reopen,
+    /// The password is this one from now on (a synced notebook has it in the cloud too).
+    PasswordSet(Zeroizing<String>),
+    /// A new recovery key was made.
+    RecoveryKey(Zeroizing<String>),
     /// Something Ajustes shows changed (recovery key status).
     Changed,
     /// Replace this dialog by another one.
@@ -83,6 +88,10 @@ pub struct SecDialog {
     f_new: Entity<TextField>,
     f_rep: Entity<TextField>,
     ack: bool,
+    /// The notebook is in the cloud.
+    synced: bool,
+    /// What is there goes up again under the new password's keys (Encrypt).
+    reseal: bool,
     error: Option<SharedString>,
     busy: bool,
     /// Password held between "release connections" and the conversion (zeroized on drop).
@@ -130,6 +139,8 @@ impl SecDialog {
             f_new,
             f_rep,
             ack: false,
+            synced: false,
+            reseal: true,
             error: None,
             busy: false,
             pending: None,
@@ -154,6 +165,10 @@ impl SecDialog {
     /// What protects the key here (shown in the QuickUnlock dialog).
     pub fn set_quick_method(&mut self, m: crate::quick_unlock::Method) {
         self.quick_method = m;
+    }
+
+    pub fn set_synced(&mut self, synced: bool) {
+        self.synced = synced;
     }
 
     fn cancellable(&self) -> bool {
@@ -235,12 +250,19 @@ impl SecDialog {
                 self.busy = true;
                 cx.notify();
                 self.task = Some(cx.spawn(async move |this, cx| {
-                    let res = cx.background_spawn(async move { keys::change_password(&db, &cur, &new) }).await;
+                    let res = cx
+                        .background_spawn(async move {
+                            keys::change_password(&db, &cur, &new)?;
+                            password::want(&db, Due::Change);
+                            anyhow::Ok(new)
+                        })
+                        .await;
                     this.update(cx, |this, cx| {
                         this.busy = false;
                         match res {
-                            Ok(()) => {
+                            Ok(new) => {
                                 crate::diag::info("unlock: password changed", &[]);
+                                cx.emit(DialogEvent::PasswordSet(new));
                                 this.wipe(cx);
                                 this.phase = Phase::Done;
                                 cx.emit(DialogEvent::Changed);
@@ -273,6 +295,8 @@ impl SecDialog {
             DialogKind::RemovePassword | DialogKind::Encrypt => {
                 // Keep the password only until the conversion has started.
                 self.pending = Some(if self.kind == DialogKind::Encrypt { new } else { cur });
+                // Before the file changes: the cloud follows even if Folio is closed meanwhile.
+                password::want(&db, if self.kind == DialogKind::Encrypt { Due::Put { reseal: self.reseal } } else { Due::Remove });
                 self.wipe(cx);
                 self.phase = Phase::Releasing;
                 self.error = None;
@@ -331,15 +355,18 @@ impl SecDialog {
             let res = cx
                 .background_spawn(async move {
                     match kind {
-                        DialogKind::Encrypt => keys::encrypt(&db, &pw),
-                        _ => keys::decrypt(&db, &pw),
+                        DialogKind::Encrypt => keys::encrypt(&db, &pw).map(|_| Some(pw)),
+                        _ => keys::decrypt(&db, &pw).map(|_| None),
                     }
                 })
                 .await;
             this.update(cx, |this, cx| {
                 keys::end_conversion();
                 match res {
-                    Ok(()) => {
+                    Ok(pw) => {
+                        if let Some(pw) = pw {
+                            cx.emit(DialogEvent::PasswordSet(pw));
+                        }
                         crate::diag::info("notebook: encryption conversion finished", &[("op", if kind == DialogKind::Encrypt { "encrypt" } else { "remove password" }.into())]);
                         this.phase = Phase::Done
                     }
@@ -379,6 +406,7 @@ impl SecDialog {
 
     fn show_key(&mut self, text: Zeroizing<String>, cx: &mut Context<Self>) {
         self.wipe(cx);
+        cx.emit(DialogEvent::RecoveryKey(text.clone()));
         self.key = Some(text);
         self.key_epoch += 1;
         self.key_saved = false;
@@ -585,7 +613,10 @@ impl Render for SecDialog {
                                     .tone(CalloutTone::Warning)
                                     .icon(IconName::TriangleAlert)
                                     .text(folio_i18n::tr!("data-security-dlg-cant-recover")),
-                            );
+                            )
+                            .children(self.synced.then(|| {
+                                CheckRow::new("dlg-reseal", self.reseal, folio_i18n::tr!("data-security-dlg-reseal")).on_change(cx.listener_for_reseal())
+                            }));
                     }
                     DialogKind::QuickUnlock => {
                         let m = self.quick_method;
@@ -728,6 +759,7 @@ impl Render for SecDialog {
 trait ListenerExt {
     fn listener_for_ack(&self) -> Box<dyn Fn(bool, &mut Window, &mut gpui::App) + 'static>;
     fn listener_for_saved(&self) -> Box<dyn Fn(bool, &mut Window, &mut gpui::App) + 'static>;
+    fn listener_for_reseal(&self) -> Box<dyn Fn(bool, &mut Window, &mut gpui::App) + 'static>;
 }
 
 impl ListenerExt for Context<'_, SecDialog> {
@@ -736,6 +768,15 @@ impl ListenerExt for Context<'_, SecDialog> {
         Box::new(move |v, _, cx| {
             me.update(cx, |this, cx| {
                 this.ack = v;
+                cx.notify();
+            })
+        })
+    }
+    fn listener_for_reseal(&self) -> Box<dyn Fn(bool, &mut Window, &mut gpui::App) + 'static> {
+        let me = self.entity();
+        Box::new(move |v, _, cx| {
+            me.update(cx, |this, cx| {
+                this.reseal = v;
                 cx.notify();
             })
         })

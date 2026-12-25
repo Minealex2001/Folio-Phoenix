@@ -34,7 +34,9 @@ pub mod mascot;
 // Quill on a meeting: the summary, the speakers' names and the questions of the meeting screen.
 pub mod meeting;
 mod dictation;
+pub mod draw;
 // Several connections and models: the chip's menu, using and removing connections.
+mod cloud_ui;
 mod connections;
 mod engine_glue;
 pub(crate) mod engine_impl;
@@ -56,7 +58,6 @@ pub mod settings_ext_mcp;
 // Quill and the web: `buscar_web` / `leer_web` and Ajustes › Quill › Web.
 pub mod web_tools;
 pub mod settings_web;
-mod models;
 mod panel;
 pub mod prefs;
 mod screen;
@@ -155,6 +156,10 @@ pub enum SettingsPage {
 impl SettingsPage {
     /// The pages offered today, in order.
     pub fn offered() -> &'static [SettingsPage] {
+        if cfg!(target_arch = "wasm32") {
+            // Other apps cannot reach a page, nor it them; the index there is only words, and keeps itself.
+            return &[SettingsPage::General, SettingsPage::Model, SettingsPage::Usage, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Web];
+        }
         &[SettingsPage::General, SettingsPage::Model, SettingsPage::Usage, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Apps, SettingsPage::External, SettingsPage::Web, SettingsPage::Index]
     }
     pub fn label(self) -> &'static str {

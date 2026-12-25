@@ -33,8 +33,9 @@
 //! Only files that are blobs (64 hex characters) are carried over from the
 //! attachments directory; staging leftovers (`.tmp`) are dropped.
 
+use crate::roles::Action;
 use std::ffi::{c_int, c_void};
-use std::fs::{self, File};
+use crate::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -59,6 +60,14 @@ fn sfx(p: &Path, s: &str) -> PathBuf {
 
 // ------------------------------------------------------------ engine key
 
+#[cfg(not(target_arch = "wasm32"))]
+use rusqlite::ffi::sqlite3_key;
+// SQLCipher's build for the web has it, its Rust declarations do not.
+#[cfg(target_arch = "wasm32")]
+unsafe extern "C" {
+    fn sqlite3_key(db: *mut rusqlite::ffi::sqlite3, key: *const c_void, n: c_int) -> c_int;
+}
+
 /// Give SQLCipher the raw key and check that it opens the file.
 pub(crate) fn apply_key(conn: &Connection, dek: &Dek) -> Result<()> {
     // SQLCipher prints "hmac check failed" lines to stderr for a wrong key; the typed error is enough.
@@ -66,7 +75,7 @@ pub(crate) fn apply_key(conn: &Connection, dek: &Dek) -> Result<()> {
     let lit = crypto::sqlcipher_key_literal(dek);
     // SAFETY: `conn.handle()` is the live connection; the buffer outlives the call
     // and SQLCipher copies what it needs.
-    let rc = unsafe { rusqlite::ffi::sqlite3_key(conn.handle(), lit.as_ptr() as *const c_void, lit.len() as c_int) };
+    let rc = unsafe { sqlite3_key(conn.handle(), lit.as_ptr() as *const c_void, lit.len() as c_int) };
     if rc != rusqlite::ffi::SQLITE_OK {
         bail!("SQLCipher rejected the key (code {rc})");
     }
@@ -241,7 +250,7 @@ fn roll_forward(p: &Paths, op: Op, mut fault: Option<&mut Fault>) -> Result<()> 
     };
     let secure_old = op == Op::Encrypt; // the old copy is the plaintext one
     // database
-    if db_tmp.exists() && p.db.exists() {
+    if fs::exists(db_tmp) && fs::exists(&p.db) {
         mv(&p.db, &p.db_old)?;
     }
     Fault::step(&mut fault)?;
@@ -249,14 +258,14 @@ fn roll_forward(p: &Paths, op: Op, mut fault: Option<&mut Fault>) -> Result<()> 
         if secure_old { crypto::secure_remove_file(&f)? } else { rm(&f)? }
     }
     Fault::step(&mut fault)?;
-    if db_tmp.exists() {
+    if fs::exists(db_tmp) {
         mv(db_tmp, &p.db)?;
     }
     Fault::step(&mut fault)?;
     // attachments
-    if att_tmp.exists() {
-        if p.att.exists() {
-            if p.att_old.exists() {
+    if fs::exists(att_tmp) {
+        if fs::exists(&p.att) {
+            if fs::exists(&p.att_old) {
                 crypto::secure_remove_dir(&p.att_old)?;
             }
             mv(&p.att, &p.att_old)?;
@@ -268,7 +277,7 @@ fn roll_forward(p: &Paths, op: Op, mut fault: Option<&mut Fault>) -> Result<()> 
     // keys
     match op {
         Op::Encrypt => {
-            if p.keys_pending.exists() {
+            if fs::exists(&p.keys_pending) {
                 mv(&p.keys_pending, &p.keys)?;
             }
         }
@@ -297,7 +306,7 @@ fn roll_forward(p: &Paths, op: Op, mut fault: Option<&mut Fault>) -> Result<()> 
 pub fn recover_conversion(db: &Path) -> Result<()> {
     let p = Paths::new(db);
     let m = read_marker(&p);
-    if m.is_some() || p.marker.exists() {
+    if m.is_some() || fs::exists(&p.marker) {
         folio_log::warn(
             "store: interrupted conversion, finishing or rolling back",
             &[("path", db.into()), ("phase", folio_log::Value::Word(match &m { Some(Marker { state: State::Commit, .. }) => "committed", Some(_) => "preparing", None => "unreadable marker" }))],
@@ -305,7 +314,7 @@ pub fn recover_conversion(db: &Path) -> Result<()> {
     }
     match m {
         None => {
-            if p.marker.exists() {
+            if fs::exists(&p.marker) {
                 // unreadable marker: it is written atomically, so this means the very first write never completed
                 rollback(&p)?;
             }
@@ -478,7 +487,7 @@ fn guarded<T>(p: &Paths, body: impl FnOnce() -> Result<T>) -> Result<T> {
 }
 
 fn encrypt_at(db: &Path, password: &str, kdf: KdfParams, fault: Option<&mut Fault>) -> Result<Dek> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     folio_log::info("store: encrypting notebook", &[("path", db.into())]);
     let r = encrypt_at_inner(db, password, kdf, fault);
     match &r {
@@ -491,7 +500,7 @@ fn encrypt_at(db: &Path, password: &str, kdf: KdfParams, fault: Option<&mut Faul
 fn encrypt_at_inner(db: &Path, password: &str, kdf: KdfParams, mut fault: Option<&mut Fault>) -> Result<Dek> {
     recover_conversion(db)?;
     match crypto::detect(db) {
-        NotebookKind::Plain if db.is_file() => {}
+        NotebookKind::Plain if fs::is_file(db) => {}
         NotebookKind::Missing | NotebookKind::Plain => bail!("{} does not exist", db.display()),
         _ => return Err(CryptoError::AlreadyEncrypted.into()),
     }
@@ -531,7 +540,7 @@ fn encrypt_at_inner(db: &Path, password: &str, kdf: KdfParams, mut fault: Option
 }
 
 fn decrypt_at(db: &Path, dek: &Dek, fault: Option<&mut Fault>) -> Result<()> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     folio_log::info("store: decrypting notebook", &[("path", db.into())]);
     let r = decrypt_at_inner(db, dek, fault);
     match &r {
@@ -592,7 +601,7 @@ impl Store {
     pub fn create_encrypted_with(path: impl AsRef<Path>, opts: StoreOptions, password: &str, kdf: KdfParams) -> Result<Self> {
         let path = path.as_ref();
         recover_conversion(path)?;
-        if path.exists() || crypto::detect(path) != NotebookKind::Missing {
+        if fs::exists(path) || crypto::detect(path) != NotebookKind::Missing {
             bail!("{} already exists", path.display());
         }
         let dek = crypto::random_dek();
@@ -656,7 +665,7 @@ impl Store {
     }
 
     fn open_unlocked(path: &Path, opts: StoreOptions, dek: &Dek) -> Result<Self> {
-        if !path.is_file() {
+        if !fs::is_file(path) {
             bail!("{} does not exist", path.display());
         }
         Store::open_inner(path, opts, false, Some(dek))
@@ -710,12 +719,14 @@ impl Store {
     /// Change the password: re-wraps the data key (instant, whatever the notebook
     /// size; nothing is re-encrypted). Requires the current password; keeps the KDF parameters.
     pub fn change_password(&mut self, current: &str, new: &str) -> Result<()> {
+        self.require(Action::LocalDevice)?;
         let kdf = self.password_kdf()?;
         self.change_password_with(current, new, kdf)
     }
 
     /// [`Store::change_password`] with new KDF parameters (e.g. calibrated, or "hardened").
     pub fn change_password_with(&mut self, current: &str, new: &str, kdf: KdfParams) -> Result<()> {
+        self.require(Action::LocalDevice)?;
         self.verify_password(current)?;
         self.edit_header(|h, dek| {
             h.set_password_slot(dek, new, kdf, now_ms());
@@ -727,6 +738,7 @@ impl Store {
     /// recovery key after forgetting the password. The app must only offer this right after a
     /// successful [`Store::open_with_recovery_key`]. Keeps the KDF parameters.
     pub fn reset_password(&mut self, new: &str) -> Result<()> {
+        self.require(Action::LocalDevice)?;
         let kdf = self.password_kdf()?;
         self.edit_header(|h, dek| {
             h.set_password_slot(dek, new, kdf, now_ms());
@@ -736,17 +748,20 @@ impl Store {
 
     /// Re-wrap under stronger KDF parameters with the same password (the old app's "upgrade to hardened").
     pub fn upgrade_password_kdf(&mut self, password: &str, kdf: KdfParams) -> Result<()> {
+        self.require(Action::LocalDevice)?;
         self.change_password_with(password, password, kdf)
     }
 
     /// Create (or replace) the recovery key. Returns it: show it to the user ONCE;
     /// it cannot be shown again.
     pub fn add_recovery_key(&mut self) -> Result<RecoveryKey> {
+        self.require(Action::LocalDevice)?;
         self.edit_header(|h, dek| Ok(h.set_recovery_slot(dek, now_ms())))
     }
 
     /// Remove the recovery key; returns whether there was one.
     pub fn remove_recovery_key(&mut self) -> Result<bool> {
+        self.require(Action::LocalDevice)?;
         self.edit_header(|h, _| Ok(h.remove_kind(SlotKind::Recovery)))
     }
 
@@ -758,11 +773,13 @@ impl Store {
     /// Wrap with [`crypto::wrap_with_key`] using the OS-derived key and [`Store::data_key`];
     /// the store keeps the blob verbatim (authenticated by the header HMAC) and returns the slot id.
     pub fn add_external_slot(&mut self, label: &str, wrapped_blob: Vec<u8>) -> Result<u32> {
+        self.require(Action::LocalDevice)?;
         self.edit_header(|h, _| Ok(h.add_external_slot(label, wrapped_blob, now_ms())))
     }
 
     /// Remove a slot by id (e.g. when a passkey is revoked). The password slot cannot be removed.
     pub fn remove_slot(&mut self, id: u32) -> Result<()> {
+        self.require(Action::LocalDevice)?;
         self.edit_header(|h, _| {
             match h.slots.iter().find(|s| s.id == id) {
                 None => return Err(CryptoError::NoSuchSlot.into()),

@@ -9,7 +9,7 @@
 //! the chat): its key (one keyring entry per connection), region, address, name and, with a key, the models the
 //! chip offers for it (several can be ticked).
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_llm::{LlmError, ProviderKind, Region};
 use folio_ui::forms::{RadioCard, Segmented};
@@ -25,6 +25,7 @@ use super::backend::{self, ProviderSetup};
 use super::engine_impl::{self, DlView, Verdict};
 use super::keys::{self, KeyPlace, KeyRef};
 use super::service::{AfterConsent, QuillEvent, QuillHub, needs_consent};
+use folio_quill::providers::chat_models;
 use super::view::run_blocking;
 
 /// The three ways (and the test provider in debug builds with `FOLIO_QUILL_FAKE`).
@@ -171,6 +172,11 @@ impl Setup {
         } else {
             super::prefs::check_server_url(typed)
         }
+    }
+
+    /// Downloading, signing in or trying a connection.
+    pub(crate) fn working(&self) -> bool {
+        self.work.is_some() || self.testing
     }
 
     pub fn cancel_work(&mut self) {
@@ -322,13 +328,13 @@ impl QuillHub {
     }
 
     pub(crate) fn setup_download(&mut self, id: String, cx: &mut Context<Self>) {
-        std::thread::spawn(move || engine_impl::download(&id));
+        crate::threads::spawn(move || engine_impl::download(&id));
         self.setup_poll_downloads(cx);
         cx.notify();
     }
 
     pub(crate) fn setup_pause(&mut self, cx: &mut Context<Self>) {
-        std::thread::spawn(engine_impl::pause);
+        crate::threads::spawn(engine_impl::pause);
         cx.notify();
     }
 
@@ -349,10 +355,10 @@ impl QuillHub {
             })
             .collect();
         self.setup.work = Some(cx.spawn(async move |this, cx| {
-            let found = run_blocking(move || {
+            let found = crate::threads::job_for("folio-quill-io", move || async move {
                 let mut out = Vec::new();
                 for (kind, url) in urls {
-                    let res = backend::list_models(kind, &url, None).map_err(|e| e.message);
+                    let res = backend::list_models(kind, &url, None).await.map_err(|e| e.message);
                     // the provider already logged the request; this says what the scan found
                     crate::diag::debug("quill: local server lookup", &[("provider", kind.id().into()), ("found", res.is_ok().into()), ("models", res.as_ref().map(|m| m.len()).unwrap_or(0).into())]);
                     out.push((kind, url, res));
@@ -397,7 +403,7 @@ impl QuillHub {
     pub(crate) fn setup_key_kind(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
         // A key saved for another provider while adding is not this one's: it goes.
         if let Some(r) = self.setup.orphan_key.take_if(|r| r.kind != kind) {
-            std::thread::spawn(move || keys::delete(&r));
+            crate::threads::spawn(move || keys::delete(&r));
         }
         let from = self.setup.editing.clone().filter(|c| c.kind == kind);
         self.setup.key_kind = Some(kind);
@@ -485,7 +491,7 @@ impl QuillHub {
         self.setup.test = None;
         let r = self.setup.key_ref(kind);
         self.setup.orphan_key = None;
-        std::thread::spawn(move || keys::delete(&r));
+        crate::threads::spawn(move || keys::delete(&r));
         cx.notify();
     }
 
@@ -512,9 +518,9 @@ impl QuillHub {
         let url_used = url.clone();
         let r = self.setup.key_ref(kind);
         self.setup.work = Some(cx.spawn(async move |this, cx| {
-            let res = run_blocking(move || {
+            let res = crate::threads::job_for("folio-quill-io", move || async move {
                 let key = keys::load(&r);
-                backend::list_models(kind, &url, key.as_deref().map(|s| s.as_str()))
+                backend::list_models(kind, &url, key.as_deref().map(|s| s.as_str())).await
             })
             .await;
             this.update(cx, |this, cx| {
@@ -528,10 +534,10 @@ impl QuillHub {
                     Err(e) => crate::diag::warn("quill: model list with that key failed", &[("provider", kind.id().into()), ("kind", "list".into()), ("detail", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message))), ("refused_by_region", this.setup.eu_refused.into())]),
                 }
                 let picker = match res {
-                    Ok(list) => super::models::picker(kind, Some(&chat_models(kind, list)), &this.setup.model),
+                    Ok(list) => folio_quill::providers::picker(kind, Some(&chat_models(kind, list)), &this.setup.model),
                     Err(e) => {
                         this.setup.models_error = Some(e.message);
-                        super::models::picker(kind, None, &this.setup.model)
+                        folio_quill::providers::picker(kind, None, &this.setup.model)
                     }
                 };
                 this.setup.models = picker.all().cloned().collect();
@@ -596,7 +602,7 @@ impl QuillHub {
             ProviderKind::Copilot => self.setup.copilot.host.clone(),
             _ => kind.default_base_url().into(),
         };
-        Some(ProviderSetup { kind, base_url, model: self.setup.model.clone(), key: self.setup.key_ref(kind), context: None })
+        Some(ProviderSetup { kind, base_url, model: self.setup.model.clone(), key: self.setup.key_ref(kind), context: None, cloud: Default::default() })
     }
 
     /// «Probar»: a tiny request (nothing of the notebook). A cloud provider asks for consent first.
@@ -614,23 +620,20 @@ impl QuillHub {
         let engine = self.engine.handle();
         let epoch = self.setup.epoch;
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Result<String, Result<String, LlmError>>>();
-        std::thread::Builder::new()
-            .name("folio-quill-test".into())
-            .spawn(move || {
-                let tx2 = tx.clone();
-                let mut step = |s: &str| {
-                    let _ = tx2.unbounded_send(Ok(s.to_string()));
-                };
-                let started = std::time::Instant::now();
-                crate::diag::info("quill: test connection", &[("provider", target.kind.id().into()), ("model", crate::diag::text(&target.model)), ("host", crate::diag::text(folio_llm_host(&target.base_url)))]);
-                let res = backend::test_provider(&target, &engine, &mut step);
-                match &res {
-                    Ok(_) => crate::diag::info("quill: connection responds", &[("provider", target.kind.id().into()), ("ms", started.elapsed().into())]),
-                    Err(e) => crate::diag::warn("quill: connection test failed", &[("provider", target.kind.id().into()), ("model", crate::diag::text(&target.model)), ("kind", "test".into()), ("detail", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message))), ("ms", started.elapsed().into())]),
-                }
-                let _ = tx.unbounded_send(Err(res));
-            })
-            .ok();
+        crate::threads::job("folio-quill-test", move || async move {
+            let tx2 = tx.clone();
+            let mut step = |s: &str| {
+                let _ = tx2.unbounded_send(Ok(s.to_string()));
+            };
+            let started = web_time::Instant::now();
+            crate::diag::info("quill: test connection", &[("provider", target.kind.id().into()), ("model", crate::diag::text(&target.model)), ("host", crate::diag::text(folio_llm_host(&target.base_url)))]);
+            let res = backend::test_provider(&target, &engine, &mut step).await;
+            match &res {
+                Ok(_) => crate::diag::info("quill: connection responds", &[("provider", target.kind.id().into()), ("ms", started.elapsed().into())]),
+                Err(e) => crate::diag::warn("quill: connection test failed", &[("provider", target.kind.id().into()), ("model", crate::diag::text(&target.model)), ("kind", "test".into()), ("detail", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message))), ("ms", started.elapsed().into())]),
+            }
+            let _ = tx.unbounded_send(Err(res));
+        });
         self.setup.work = Some(cx.spawn(async move |this, cx| {
             use futures::StreamExt;
             while let Some(m) = rx.next().await {
@@ -795,12 +798,13 @@ impl QuillHub {
         let mut d = Dialog::new(title)
             .subtitle(subtitle)
             .icon(if self.setup.path == Some(Path::Copilot) && self.setup.stage == Stage::Detail { IconName::BrandCopilot } else { IconName::Sparkles }, false)
-            .width(px(600.))
+            .width(px(520.))
             .layer(true)
             .leaving(leaving)
             .epoch(self.setup_presence.epoch())
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.close_setup(cx)))
             .child(body);
+        d = crate::ask::aside(d, true, &t);
         match self.setup.stage {
             Stage::Choose => {
                 d = d
@@ -861,6 +865,9 @@ impl QuillHub {
             (Path::Key, IconName::KeyRound, folio_i18n::tr_static!("quillui-setup-p-key"), folio_i18n::tr_static!("quillui-setup-c-key"), None),
             (Path::Copilot, IconName::BrandCopilot, folio_i18n::tr_static!("quillui-setup-p-copilot"), folio_i18n::tr_static!("quillui-setup-c-copilot"), None),
         ];
+        if cfg!(target_arch = "wasm32") {
+            paths.retain(|p| p.0 == Path::Key);
+        }
         if super::service::fake_mode() {
             paths.push((Path::Fake, IconName::Puzzle, folio_i18n::tr_static!("quillui-setup-p-fake"), folio_i18n::tr_static!("quillui-setup-c-fake"), None));
         }
@@ -1036,9 +1043,10 @@ impl QuillHub {
         let kinds = super::service::cloud_kinds();
         let sel = kinds.iter().position(|k| Some(*k) == self.setup.key_kind).unwrap_or(0);
         let kind = kinds[sel];
-        // Two cards per row: the provider, its «Recomendada» badge, and the European note.
+        // Two cards per row (one on a phone): the provider, its «Recomendada» badge, and the European note.
         let mut grid = div().flex().flex_col().gap(t.space_1_5);
-        for (r, pair) in kinds.chunks(2).enumerate() {
+        let across = if t.phone.is_some() { 1 } else { 2 };
+        for (r, pair) in kinds.chunks(across).enumerate() {
             let mut row = div().flex().gap(t.space_1_5);
             for (c, k) in pair.iter().copied().enumerate() {
                 let desc = match k {
@@ -1050,14 +1058,14 @@ impl QuillHub {
                     ProviderKind::DeepSeek => folio_i18n::tr_static!("quillui-setup-n-deepseek"),
                     _ => "",
                 };
-                let mut card = RadioCard::new(("quill-setup-keykind", r * 2 + c), IconName::Cloud, super::service::short_label(k), desc, k == kind)
+                let mut card = RadioCard::new(("quill-setup-keykind", r * across + c), IconName::Cloud, super::service::short_label(k), desc, k == kind)
                     .on_select(cx.listener(move |this, _, _, cx| this.setup_key_kind(k, cx)));
                 if super::service::recommended(k) {
                     card = card.chip(folio_i18n::tr_static!("quillui-setup-recommended-f"));
                 }
                 row = row.child(div().flex_1().min_w_0().child(card));
             }
-            if pair.len() == 1 {
+            if pair.len() < across {
                 row = row.child(div().flex_1());
             }
             grid = grid.child(row);
@@ -1425,30 +1433,6 @@ pub(crate) fn model_download_row(t: &folio_ui::Tokens, m: &engine_impl::ModelCho
         )
         .children(progress)
         .into_any_element()
-}
-
-/// Only the chat models of a provider's list (OpenAI lists embeddings, audio and images too).
-pub fn chat_models(kind: ProviderKind, list: Vec<String>) -> Vec<String> {
-    let keep = |m: &str| {
-        let m = m.to_lowercase();
-        match kind {
-            ProviderKind::OpenAi => (m.starts_with("gpt-") || m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4") || m.starts_with("chatgpt"))
-                && !["audio", "realtime", "transcribe", "tts", "image", "search", "embedding"].iter().any(|x| m.contains(x)),
-            ProviderKind::Anthropic => m.starts_with("claude"),
-            ProviderKind::Mistral => !["embed", "moderation", "ocr", "transcribe"].iter().any(|x| m.contains(x)),
-            // Meta lists Muse Image, Voice Transcribe and SAM with the chat models (dev.meta.ai/docs/models).
-            ProviderKind::Meta => !["image", "voice", "transcribe", "sam-"].iter().any(|x| m.contains(x)),
-            ProviderKind::Gemini => {
-                let m = m.trim_start_matches("models/");
-                m.starts_with("gemini") && !["embedding", "image", "tts", "audio", "live"].iter().any(|x| m.contains(x))
-            }
-            _ => true,
-        }
-    };
-    let mut out: Vec<String> = list.into_iter().filter(|m| keep(m)).map(|m| m.trim_start_matches("models/").to_string()).collect();
-    out.sort();
-    out.dedup();
-    out
 }
 
 pub(crate) fn busy_line(t: &folio_ui::Tokens, text: &str) -> gpui::Div {

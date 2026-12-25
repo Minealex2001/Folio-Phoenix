@@ -1,0 +1,93 @@
+[package]
+name = "folio-cloud"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Folio Cloud server (sealed batches, WebSocket, snapshots, attachments, accounts with email codes and OPAQUE, signed rosters)."
+
+[lib]
+name = "folio_cloud"
+path = "src/lib.rs"
+
+[[bin]]
+name = "folio-cloud"
+path = "src/main.rs"
+
+[dependencies]
+folio-cloud-proto = { path = "../cloud-proto" }
+# Quill's providers, for Quill Cloud (`ink/`).
+folio-llm = { path = "../llm" }
+# Folio's log (crates/log): read its crate comment before adding an entry.
+folio-log.workspace = true
+serde.workspace = true
+serde_bytes = "0.11"
+serde_json.workspace = true
+anyhow.workspace = true
+# HTTP and WebSocket. MIT.
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "matched-path", "query", "tokio", "ws"] }
+# The runtime (already in the tree). MIT.
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "macros", "net", "process", "sync", "time", "signal"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# Same features as folio-store, so the workspace builds SQLite once (a database without a key is plain
+# SQLite). MIT.
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
+sha2 = "0.11"
+# HMAC of the email codes (same generation as the rest). MIT OR Apache-2.0.
+hmac = "0.13"
+zeroize = "1"
+getrandom = "0.4"
+# SMTP for the sign-in codes: STARTTLS with rustls (ring and webpki roots, already in the tree through
+# ureq). MIT. https://docs.rs/lettre/0.11.26
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "rustls", "ring", "webpki-roots"] }
+# Passkeys (WebAuthn relying party): the reference Rust library, audited by SUSE product security (its README),
+# RustCrypto underneath (no OpenSSL). `conditional-ui` gives the discoverable sign-in. MPL-2.0 (file-level
+# copyleft; used unmodified). https://docs.rs/webauthn-rs/0.6.3
+webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui"] }
+# The `id_token` of the website's sign-in (ES256); already in the tree through webauthn-rs. MIT OR Apache-2.0.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc", "pkcs8"] }
+# The server of one's own (`home`): its TLS (no proxy in front), its certificate, Let's Encrypt's, the panel's
+# password, and asking outside (its new versions, notices by ntfy or a webhook, Let's Encrypt itself). tokio-rustls,
+# rcgen, argon2 and ureq are in the tree already. MIT OR Apache-2.0; instant-acme, Apache-2.0.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+instant-acme = { version = "0.8.6", default-features = false, features = ["ring", "rcgen"] }
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+# Resident memory for GET /status (load test, admin). MIT OR Apache-2.0.
+memory-stats = "1"
+
+# How much room the disk has (the panel, `admin/disk.rs`); both already in the tree.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process", "thread"] }
+
+[target.'cfg(windows)'.dependencies]
+# and being a service of Windows (`install/windows.rs`).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Services", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+# The website of `web.rs` checks the `id_token` as any other would.
+folio-sync = { path = "../sync" }
+folio-store = { path = "../store" }
+folio-secrets = { path = "../secrets" }
+# Quill Cloud as Folio asks it (`ink.rs`).
+folio-quill = { path = "../quill" }
+folio-llm = { path = "../llm" }
+folio-core.workspace = true
+tempfile = "3"
+# A passkey authenticator in software, to run the whole WebAuthn exchange without the system's dialogs
+# (1Password; MIT OR Apache-2.0). Only for tests.
+passkey-client = { version = "0.6.1", features = ["android-asset-validation"] }
+public-suffix = "0.2"
+passkey-authenticator = "0.6.1"
+passkey-types = { version = "0.6.1", features = ["serialize_bytes_as_base64_string"] }
+passkey-crypto = "0.1"
+async-trait = "0.1"
+# Drives a browser over its DevTools protocol (`page_browser.rs`); the version folio-sync uses.
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
+sha2 = "0.11"
+
+# A TLS proxy with a certificate made on the spot (`tls.rs`). Only for tests.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["pem", "aws_lc_rs"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }

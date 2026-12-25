@@ -193,6 +193,90 @@ pub fn same_topic(store: &Store, topic: &str) -> anyhow::Result<Option<Memory>> 
     Ok(live(store)?.into_iter().filter(|m| class_of(m).is_profile() && topic_of(m).as_deref() == Some(t.as_str())).max_by_key(|m| m.updated_at))
 }
 
+/// What the user told Quill to remember in a chat (`save_memory`), checked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Remember {
+    pub text: String,
+    /// The memory it takes the place of.
+    pub replaces: Option<i64>,
+    pub class: MemoryClass,
+    pub tag: Tag,
+}
+
+fn arg_id(call: &folio_llm::ToolCall, k: &str) -> Option<i64> {
+    call.arguments.get(k).and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+}
+
+impl Remember {
+    /// `Err`: what to tell the model.
+    pub fn of(call: &folio_llm::ToolCall) -> Result<Self, &'static str> {
+        let word = |k: &str| call.arguments.get(k).and_then(Value::as_str).map(str::trim);
+        let text = word("text").unwrap_or("").to_string();
+        if text.is_empty() {
+            return Err("Missing \"text\".");
+        }
+        if text.chars().count() > 400 {
+            return Err("The memory is too long: summarize it in one sentence.");
+        }
+        // Without a type, something the user tells about himself counts as a current fact.
+        let class = word("type").and_then(MemoryClass::parse).unwrap_or(MemoryClass::Fact);
+        Ok(Remember { text, replaces: arg_id(call, "replaces").filter(|id| *id > 0), class, tag: Tag::new(Some(class), word("topic")) })
+    }
+
+    /// Its id, and the text it took the place of. `conversation`: where the user said it.
+    pub fn save(&self, s: &mut Store, conversation: Option<String>) -> anyhow::Result<(i64, Option<String>)> {
+        let old = match self.replaces {
+            Some(id) => s.quill_memory(id)?.filter(|m| m.deleted_at.is_none()),
+            None => None,
+        };
+        // A profile memory replaces the one of its topic (one city, one budget…), so they never pile up.
+        let old = match (old, self.tag.topic.as_deref().filter(|_| self.class.is_profile())) {
+            (None, Some(topic)) => same_topic(s, topic)?,
+            (old, _) => old,
+        };
+        if let Some(m) = old {
+            // The user said it in the chat: it wins even over a memory edited by hand (which stays «edited»).
+            s.quill_memory_set_text(m.id, &self.text, m.edited)?;
+            let mut extra = m.extra.clone();
+            self.tag.write(&mut extra);
+            s.quill_memory_set_extra(m.id, &extra)?;
+            return Ok((m.id, Some(m.text)));
+        }
+        let m = s.quill_memory_add(&QuillNewMemory {
+            text: self.text.clone(),
+            source_kind: MEMORY_SRC_CHAT.to_string(),
+            source_id: conversation,
+            source_label: String::new(),
+            provider: None,
+            model: None,
+            pinned: false,
+            extra: self.tag.extra(),
+        })?;
+        Ok((m.id, None))
+    }
+
+    /// What the model reads once it is saved.
+    pub fn saved(id: i64, replaced: Option<&str>) -> String {
+        match replaced {
+            Some(old) => format!("Saved (memory {id}), replacing \"{old}\"."),
+            None => format!("Saved (memory {id})."),
+        }
+    }
+}
+
+/// Which memory `forget_memory` names. `Err`: what to tell the model.
+pub fn to_forget(call: &folio_llm::ToolCall) -> Result<i64, &'static str> {
+    arg_id(call, "id").ok_or("Missing \"id\": the memory=… attribute of a memory source.")
+}
+
+/// Forget it. What it said, or `None`: there was none.
+pub fn forget(s: &mut Store, id: i64) -> anyhow::Result<Option<String>> {
+    match s.quill_memory(id)?.filter(|m| m.deleted_at.is_none()) {
+        Some(m) => Ok(s.quill_memory_delete(id)?.then_some(m.text)),
+        None => Ok(None),
+    }
+}
+
 fn live(store: &Store) -> anyhow::Result<Vec<Memory>> {
     store.quill_memory_list(&folio_store::QuillMemoryFilter::default())
 }
@@ -410,7 +494,7 @@ pub fn extract_tagged(
     cancel: &CancelToken,
 ) -> Result<Vec<(MemoryOp, Tag)>, LlmError> {
     let req = ChatRequest { messages: extraction_messages_dated(source_text, source_kind, dates, existing_similar), max_tokens: 1024, temperature: 0.1, ..Default::default() };
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     let mut raw = String::new();
     folio_log::debug(
         "quill: memory: asking the model for memories",
@@ -774,7 +858,7 @@ pub fn learn<A: StoreAccess + ?Sized>(
     cancel: &CancelToken,
 ) -> Result<LearnReport, LlmError> {
     let mut rep = LearnReport::default();
-    let t_learn = std::time::Instant::now();
+    let t_learn = web_time::Instant::now();
     let hash = source_hash(&source.text);
     let (kind, id) = (source.kind.id().to_string(), source.id.clone());
     {

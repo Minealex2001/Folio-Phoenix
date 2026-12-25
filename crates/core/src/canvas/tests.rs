@@ -407,3 +407,18 @@ fn a_frame_carries_what_lies_inside_it_and_takes_it_in() {
     assert_eq!(doc.data.node("in").unwrap().x, 20.);
     assert_eq!(doc.data.node("f").unwrap().x, 0.);
 }
+
+#[test]
+fn a_pen_pressed_harder_is_wider() {
+    let pts = |n: usize| (0..n).map(|i| Pt { x: i as f64, y: 0. }).collect::<Vec<_>>();
+    let mut s = Stroke { id: "a".into(), points: pts(5), color: "#000000".into(), stroke_width: 2., kind: StrokeKind::Ink, pressures: Some(vec![0.5, 0.5, 0.5, 1., 1.]), extra: Default::default() };
+    let r = s.runs();
+    assert_eq!(r.iter().map(|(w, p)| (*w, p.len())).collect::<Vec<_>>(), [(2., 3), (3.2, 3)]);
+    assert_eq!(r[0].1.last(), r[1].1.first(), "one goes on from the other");
+    // Not one for each point (another app's), or a highlighter: as before.
+    s.pressures = Some(vec![1.]);
+    assert_eq!(s.runs(), [(2., &s.points[..])]);
+    s.pressures = Some(vec![1.; 5]);
+    s.kind = StrokeKind::Highlighter;
+    assert_eq!(s.runs().len(), 1);
+}

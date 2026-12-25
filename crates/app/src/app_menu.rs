@@ -12,7 +12,7 @@
 //! of [`install`] shows the main window and does the same ([`perform`]). The shortcuts are never written
 //! here: macOS reads them from the keymap, and the «≡» menu shows the keymap's too ([`shortcut_of`]).
 
-use std::time::Instant;
+use web_time::Instant;
 
 use gpui::{
     Action, App, Context, Div, InteractiveElement, KeyBinding, Keymap, Keystroke, OsAction,
@@ -37,8 +37,6 @@ actions!(
         BackupNow,
         PanelOutline,
         PanelHistory,
-        PanelLinks,
-        PanelGraph,
         ThemeSystem,
         ThemeLight,
         ThemeDark,
@@ -59,6 +57,7 @@ actions!(
         RequestFeature,
         OpenLogs,
         About,
+        InstallWeb,
         CheckUpdates,
         Quit,
         Hide,
@@ -205,7 +204,7 @@ impl State {
             current: app.notebook_id.clone(),
             notebook: unlocked && !app.in_memory,
             page,
-            tab: app.tabs.active_index().is_some(),
+            tab: app.tabs.active_index().is_some() || matches!(app.screens.main, crate::screens::MainView::Notebooks | crate::screens::MainView::Settings),
             panel: (app.panel.is_open() && app.page_chrome()).then_some(app.panel_tab),
             theme: app.settings.appearance,
             zen: app.zen.is_some(),
@@ -218,6 +217,9 @@ impl State {
         }
     }
 }
+
+/// In a browser there is nothing to update, no folder to open and no program to quit.
+const WEB: bool = cfg!(target_arch = "wasm32");
 
 /// Every menu, in the order of the macOS menu bar.
 pub fn menus(s: &State) -> Vec<Top> {
@@ -232,8 +234,6 @@ pub fn menus(s: &State) -> Vec<Top> {
             vec![
                 panel(folio_i18n::tr_static!("shell-menu-outline"), 0, Box::new(PanelOutline)),
                 panel(folio_i18n::tr_static!("shell-menu-history"), crate::side_screens::TAB_HISTORY, Box::new(PanelHistory)),
-                panel(folio_i18n::tr_static!("shell-menu-links"), crate::links_view::TAB_LINKS, Box::new(PanelLinks)),
-                panel(folio_i18n::tr_static!("shell-menu-graph"), crate::graph_panel::TAB_GRAPH, Box::new(PanelGraph)),
             ],
         ),
         Entry::Sep,
@@ -373,7 +373,10 @@ pub fn menus(s: &State) -> Vec<Top> {
                 it(folio_i18n::tr_static!("shell-menu-report-a-bug"), ReportBug),
                 it(folio_i18n::tr_static!("shell-menu-request-a-feature"), RequestFeature),
                 it(folio_i18n::tr_static!("shell-menu-open-logs-folder"), OpenLogs),
-            ],
+            ]
+            .into_iter()
+            .take(if WEB { 4 } else { 5 })
+            .collect(),
         },
     ]
 }
@@ -384,11 +387,17 @@ pub fn hamburger(s: &State) -> Vec<Entry> {
     out.extend([
         Entry::Sep,
         it(folio_i18n::tr_static!("shell-menu-settings"), crate::lock::OpenSettings),
-        it(folio_i18n::tr_static!("shell-menu-check-for-updates"), CheckUpdates),
-        it(folio_i18n::tr_static!("shell-menu-about-folio"), About),
-        Entry::Sep,
-        it(folio_i18n::tr_static!("shell-menu-quit-folio"), Quit),
     ]);
+    if !WEB {
+        out.push(it(folio_i18n::tr_static!("shell-menu-check-for-updates"), CheckUpdates));
+    }
+    out.push(it(folio_i18n::tr_static!("shell-menu-about-folio"), About));
+    if crate::desktop_only::can_install() {
+        out.extend([Entry::Sep, it(folio_i18n::tr_static!("shell-menu-install-web"), InstallWeb)]);
+    }
+    if !WEB {
+        out.extend([Entry::Sep, it(folio_i18n::tr_static!("shell-menu-quit-folio"), Quit)]);
+    }
     out
 }
 
@@ -531,7 +540,7 @@ impl FolioApp {
         self.app_menu.sub = None;
         self.app_menu.hi = None;
         if self.app_menu.presence.is_open() {
-            self.app_menu.presence.set(false, std::time::Duration::ZERO, cx);
+            self.app_menu.presence.set(false, web_time::Duration::ZERO, cx);
         }
         self.app_menu.presence.set(true, t.motion_base, cx);
         crate::diag::debug("menu: opened", &[]);
@@ -639,10 +648,6 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
         panel(app, 0, cx);
     } else if on!(PanelHistory) {
         panel(app, crate::side_screens::TAB_HISTORY, cx);
-    } else if on!(PanelLinks) {
-        panel(app, crate::links_view::TAB_LINKS, cx);
-    } else if on!(PanelGraph) {
-        panel(app, crate::graph_panel::TAB_GRAPH, cx);
     } else if on!(ThemeSystem) {
         theme(app, AppearancePref::System, window, cx);
     } else if on!(ThemeLight) {
@@ -689,11 +694,13 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
         match crate::crash::data_dir() {
             Some(data) => {
                 let logs = crate::crash::logs_dir(&data);
-                let _ = std::fs::create_dir_all(&logs);
+                let _ = folio_store::fs::create_dir_all(&logs);
                 crate::kinds::open_path(cx, &logs);
             }
             None => app.toast_info(folio_i18n::tr!("shell-menu-no-data-folder"), cx),
         }
+    } else if on!(InstallWeb) {
+        crate::desktop_only::install();
     } else if on!(About) {
         app.open_update_settings(cx);
     } else if on!(CheckUpdates) {
@@ -741,9 +748,9 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
 macro_rules! window_actions {
     ($m:ident) => {
         $m!(SwitchNotebook, NewNotebook, ImportPages, ImportNotebook, RestoreBackup, ExportPage, BackupNow, PanelOutline,
-            PanelHistory, PanelLinks, PanelGraph, ThemeSystem, ThemeLight, ThemeDark, ToggleFullScreen, GoHome, GoTasks,
+            PanelHistory, ThemeSystem, ThemeLight, ThemeDark, ToggleFullScreen, GoHome, GoTasks,
             GoCalendar, GoMeetings, RecordMeeting, PauseMeeting, ResumeMeeting, ToggleMicMute, ShowMeetingPopup,
-            OpenMeetingPage, StopMeeting, ReleaseNotes, ReportBug, RequestFeature, OpenLogs, About, CheckUpdates, Minimize,
+            OpenMeetingPage, StopMeeting, ReleaseNotes, ReportBug, RequestFeature, OpenLogs, About, InstallWeb, CheckUpdates, Minimize,
             Zoom, ToggleAppMenu)
     };
 }

@@ -34,7 +34,7 @@
 //!     `results[]` `url`/`title`/`description`. A small-web index, not a general one.
 //!   Either may fail alone: the other's results still go back.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use serde_json::{Value, json};
 

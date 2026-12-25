@@ -3,11 +3,11 @@
 //! (collapsed to a fade under reduced motion by the design system).
 
 use std::rc::Rc;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::motion::Presence;
 use folio_ui::overlays::{Toast, ToastStack, ToastTone};
-use folio_ui::tokens;
+use folio_ui::{IconName, tokens};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, SharedString};
 
@@ -30,6 +30,11 @@ pub struct ToastItem {
     action: Option<(SharedString, ToastFn)>,
     extra: Option<ToastExtra>,
     presence: Presence,
+    /// Stays until what it says is over, whatever else comes, and shows over the lock too: it must say
+    /// nothing of the notebook.
+    sticky: Option<IconName>,
+    /// A sticky one whose button answers it: it goes with it.
+    answered: bool,
 }
 
 #[derive(Default)]
@@ -65,7 +70,7 @@ impl FolioApp {
         let hold = tokens(cx).motion_base;
         self.toasts.items.retain(|t| t.presence.mounted());
         // Too many: the oldest leaves.
-        let open: Vec<u64> = self.toasts.items.iter().filter(|t| t.presence.is_open()).map(|t| t.id).collect();
+        let open: Vec<u64> = self.toasts.items.iter().filter(|t| t.presence.is_open() && t.sticky.is_none()).map(|t| t.id).collect();
         for id in open.iter().take(open.len().saturating_sub(MAX_TOASTS - 1)) {
             if let Some(t) = self.toasts.items.iter_mut().find(|t| t.id == *id) {
                 t.presence.set(false, hold, cx);
@@ -76,7 +81,7 @@ impl FolioApp {
         // First rendered open with epoch 1 so the entrance animation plays.
         let mut presence = Presence::new(false);
         presence.set(true, hold, cx);
-        self.toasts.items.push(ToastItem { id, message, tone, action, extra, presence });
+        self.toasts.items.push(ToastItem { id, message, tone, action, extra, presence, sticky: None, answered: false });
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(show).await;
             this.update(cx, |this, cx| this.dismiss_toast(id, cx)).ok();
@@ -90,6 +95,29 @@ impl FolioApp {
     /// change while the toast is up), shown for `show`. Returns its id.
     pub(crate) fn toast_with(&mut self, message: impl Into<SharedString>, tone: ToastTone, extra: ToastExtra, show: Duration, cx: &mut Context<Self>) -> u64 {
         self.push_toast(message.into(), tone, None, Some(extra), show, cx)
+    }
+
+    /// A notice that stays for `show` (or until [`FolioApp::dismiss_toast`]) over anything, the lock included.
+    /// Its action leaves it up.
+    pub(crate) fn toast_sticky(&mut self, message: impl Into<SharedString>, icon: IconName, label: impl Into<SharedString>, f: ToastFn, show: Duration, cx: &mut Context<Self>) -> u64 {
+        let id = self.push_toast(message.into(), ToastTone::Neutral, Some((label.into(), f)), None, show, cx);
+        if let Some(t) = self.toasts.items.iter_mut().find(|t| t.id == id) {
+            t.sticky = Some(icon);
+        }
+        id
+    }
+
+    /// A sticky toast that goes when its button is pressed.
+    pub(crate) fn toast_until_pressed(&mut self, message: impl Into<SharedString>, icon: IconName, label: impl Into<SharedString>, f: ToastFn, show: Duration, cx: &mut Context<Self>) {
+        let id = self.toast_sticky(message, icon, label, f, show, cx);
+        if let Some(t) = self.toasts.items.iter_mut().find(|t| t.id == id) {
+            t.answered = true;
+        }
+    }
+
+    /// The window is under the lock or the first use: only the sticky toasts show, over it.
+    pub(crate) fn toasts_covered(&self) -> bool {
+        self.is_locked() || self.sec.onboarding.is_some()
     }
 
     /// Informational toast without an action.
@@ -115,7 +143,17 @@ impl FolioApp {
     /// The toasts; `floating`: pinned to the bottom-right corner (otherwise the caller places them, under
     /// the meeting cards: `chrome.rs`).
     pub(crate) fn render_toasts(&self, floating: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let mounted: Vec<&ToastItem> = self.toasts.items.iter().filter(|t| t.presence.mounted()).collect();
+        let covered = self.toasts_covered();
+        self.toast_stack(floating, |t| !covered || t.sticky.is_none(), cx)
+    }
+
+    /// The sticky ones, to draw over what covers the window.
+    pub(crate) fn render_sticky_toasts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.toasts_covered() { None } else { self.toast_stack(true, |t| t.sticky.is_some(), cx) }
+    }
+
+    fn toast_stack(&self, floating: bool, which: impl Fn(&ToastItem) -> bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mounted: Vec<&ToastItem> = self.toasts.items.iter().filter(|t| t.presence.mounted() && which(t)).collect();
         if mounted.is_empty() {
             return None;
         }
@@ -128,15 +166,20 @@ impl FolioApp {
                 .leaving(!t.presence.is_open())
                 .epoch(t.presence.epoch())
                 .on_dismiss(cx.listener(move |this, _, _, cx| this.dismiss_toast(id, cx)));
+            if let Some(icon) = t.sticky {
+                toast = toast.icon(icon);
+            }
             if let Some(extra) = t.extra.clone()
                 && let Some(e) = extra(self, cx)
             {
                 toast = toast.below(e);
             }
             if let Some((label, f)) = &t.action {
-                let f = f.clone();
+                let (f, stays) = (f.clone(), t.sticky.is_some() && !t.answered);
                 toast = toast.action(label.clone()).on_action(cx.listener(move |this, _, _, cx| {
-                    this.dismiss_toast(id, cx);
+                    if !stays {
+                        this.dismiss_toast(id, cx);
+                    }
                     f(this, cx);
                 }));
             }

@@ -9,9 +9,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use web_time::Duration;
 
-use gpui::{AnyElement, App, Context, ExternalPaths, MouseButton, Pixels, PathPromptOptions, Point, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Pixels, PathPromptOptions, Point, Window, div, prelude::*, px};
 use serde_json::{Map, Value};
 
 use folio_ui::overlays::{MenuItem, MenuLabel, MenuSeparator, Popover, floating_presence};
@@ -241,6 +241,7 @@ impl PageView {
     pub(crate) fn start_kind_loads(&mut self, reqs: Vec<(String, Source)>, cx: &mut Context<Self>) {
         for (url, src) in reqs {
             let writer = self.writer.clone();
+            let since = attach::Arrivals::now();
             cx.spawn(async move |this, cx| {
                 let u = url.clone();
                 let result = cx
@@ -248,7 +249,7 @@ impl PageView {
                         match &src {
                             Source::File(p) => {
                                 let path = Path::new(p);
-                                std::fs::metadata(path)
+                                folio_store::fs::metadata(path)
                                     .map(|m| FileInfo { name: crate::file_block::name_of(p), size: m.len(), mime: String::new() })
                                     .map_err(|e| e.to_string())
                             }
@@ -269,6 +270,9 @@ impl PageView {
                         }
                     };
                     p.ext.k.files.borrow_mut().insert(u.clone(), st);
+                    if since.stale() {
+                        p.forget_missing(Some(&u));
+                    }
                     p.rows_dirty = true;
                     for i in 0..p.doc.blocks.len() {
                         if p.doc.blocks[i].extra.get("url").and_then(Value::as_str).map(str::trim) == Some(u.as_str()) {
@@ -341,7 +345,7 @@ impl PageView {
         let forced = std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(PathBuf::from);
         let ask = forced.is_none().then(|| {
             let dir = dirs_home();
-            cx.prompt_for_new_path(&dir, Some(&suggested))
+            crate::picker::new_path(cx, &dir, Some(&suggested))
         });
         cx.spawn(async move |this, cx| {
             let dest = match (forced, ask) {
@@ -353,7 +357,7 @@ impl PageView {
             let result = cx
                 .background_spawn(async move {
                     match src {
-                        Source::File(p) => std::fs::copy(&p, &dest).map(|_| dest).map_err(|e| e.to_string()),
+                        Source::File(p) => folio_store::fs::copy(&p, &dest).map(|_| dest).map_err(|e| e.to_string()),
                         Source::Attachment(_) | Source::V1Path(_) => {
                             attach::on_writer(&writer, move |s| attach::export_to(s, &src, &dest).map(|_| dest)).map_err(|e| format!("{e:#}"))
                         }
@@ -420,23 +424,12 @@ impl PageView {
             self.attach_file(name, uid, PathBuf::from(p), window, cx);
             return;
         }
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(tr!("editor-blocks-choose-file").into()) });
+        let rx = crate::picker::paths(cx, PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(tr!("editor-blocks-choose-file").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Some(path) = rx.await.ok().and_then(|r| r.ok()).flatten().and_then(|v| v.into_iter().next()) else { return };
             this.update_in(cx, |p, window, cx| p.attach_file(name, uid, path, window, cx)).ok();
         })
         .detach();
-    }
-
-    /// Files dropped on the page: pictures become image blocks, everything else file blocks.
-    pub(crate) fn drop_non_images(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        for p in paths.paths() {
-            let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if n.is_empty() || image::is_image_name(n) || !p.is_file() {
-                continue;
-            }
-            self.attach_file(crate::file_block::kind_for_name(n), None, p.clone(), window, cx);
-        }
     }
 
     /// Choosing an entry of the slash menu for one of the new kinds: `ix` is the block the
@@ -580,7 +573,7 @@ impl PageView {
         self.open_block_menu(uid, MenuKind::Address, at, cx);
         // The popover layer takes the focus when it first renders; the field takes it after that.
         cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+            cx.background_executor().timer(web_time::Duration::from_millis(60)).await;
             this.update_in(cx, |_, window, cx| {
                 let handle = gpui::Focusable::focus_handle(field.read(cx), cx);
                 window.focus(&handle, cx);
@@ -889,7 +882,7 @@ impl PageView {
     }
 }
 
-fn dirs_home() -> PathBuf {
+pub(crate) fn dirs_home() -> PathBuf {
     std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
@@ -964,7 +957,7 @@ mod tests {
     #[test]
     fn seed_encrypted_file_notebook() {
         let (Ok(dir), Ok(file)) = (std::env::var("FOLIO_SEED_DIR"), std::env::var("FOLIO_SEED_FILE")) else { return };
-        let opts = || folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024 };
+        let opts = || folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024, ..Default::default() };
         let made = crate::opener::create_notebook_with(
             Path::new(&dir),
             "Cifrada",

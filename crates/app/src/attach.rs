@@ -7,7 +7,8 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use web_time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use folio_store::Store;
@@ -15,6 +16,71 @@ use gpui::ImageFormat;
 
 use crate::image::{self, MAX_BYTES, Source};
 use crate::writer::WriterHandle;
+
+/// How many times attachments came from another device since Folio started.
+static ARRIVALS: AtomicU64 = AtomicU64::new(0);
+
+/// Attachments of the open notebook came from another device. What a view could not find may be here now: the
+/// views notice in their next frame ([`Arrivals::news`]), so the caller repaints.
+pub fn arrived() {
+    ARRIVALS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Whether the open notebook is synced: what it lacks may still be on its way from another device.
+static SYNCED: AtomicBool = AtomicBool::new(false);
+
+/// Said by the window in every frame.
+pub fn set_synced(yes: bool) {
+    if SYNCED.swap(yes, Ordering::Relaxed) != yes {
+        arrived();
+    }
+}
+
+/// Whether the file at `addr`, that is not here, is expected from another device. (One of this computer's own folders
+/// never is.)
+pub fn awaited(addr: &str) -> bool {
+    SYNCED.load(Ordering::Relaxed) && matches!(image::classify(addr), Source::Attachment(_) | Source::V1Path(_))
+}
+
+/// The notebook does not have the attachment: not here yet, or lost. Unlike one that is here and cannot be shown.
+#[derive(Debug)]
+pub struct Absent;
+
+impl std::fmt::Display for Absent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the attachment is not in the notebook")
+    }
+}
+
+impl std::error::Error for Absent {}
+
+/// What a view has seen of [`arrived`]. A block often arrives before its file, so a view that keeps «not found»
+/// must forget it when [`Arrivals::news`] says so.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Arrivals(u64);
+
+impl Default for Arrivals {
+    fn default() -> Self {
+        Self::now()
+    }
+}
+
+impl Arrivals {
+    pub fn now() -> Self {
+        Self(ARRIVALS.load(Ordering::Relaxed))
+    }
+
+    /// Whether attachments came since the last time (once per arrival).
+    pub fn news(&mut self) -> bool {
+        let now = Self::now();
+        std::mem::replace(self, now) != now
+    }
+
+    /// Whether attachments came since this was taken: a failure found meanwhile may no longer be one.
+    pub fn stale(self) -> bool {
+        self != Self::now()
+    }
+}
 
 /// How long a background caller waits for the writer thread.
 const WAIT: Duration = Duration::from_secs(60);
@@ -73,7 +139,7 @@ pub fn add_bytes(store: &mut Store, bytes: &[u8], name: Option<&str>) -> Result<
 
 /// Store the file at `path` (streamed by the store, never read whole).
 pub fn add_file(store: &mut Store, path: &Path) -> Result<Stored> {
-    let len = std::fs::metadata(path)?.len();
+    let len = folio_store::fs::metadata(path)?.len();
     if len > MAX_BYTES {
         bail!("the picture is larger than {} MiB", MAX_BYTES / (1024 * 1024));
     }
@@ -92,7 +158,7 @@ pub fn resolve_hash(store: &Store, source: &Source) -> Result<String> {
                 .into_iter()
                 .find(|a| a.original_name.as_deref() == Some(name) || a.v1_relative_path() == *p)
                 .map(|a| a.hash)
-                .ok_or_else(|| anyhow!("attachment {p} is not in the notebook"))
+                .ok_or_else(|| Absent.into())
         }
         _ => bail!("not an attachment"),
     }
@@ -101,7 +167,7 @@ pub fn resolve_hash(store: &Store, source: &Source) -> Result<String> {
 /// Bytes of the attachment `hash`, or of the one a v1 path (`attachments/<uuid>.png`) names.
 pub fn read_source(store: &Store, source: &Source) -> Result<Vec<u8>> {
     let hash = resolve_hash(store, source)?;
-    if store.attachment_info(&hash)?.is_some_and(|i| i.size > MAX_BYTES) {
+    if store.attachment_info(&hash)?.ok_or(Absent)?.size > MAX_BYTES {
         bail!("the picture is too large to show");
     }
     store.read_attachment(&hash)
@@ -139,9 +205,9 @@ pub fn export_to(store: &Store, source: &Source, dest: &Path) -> Result<u64> {
     let hash = resolve_hash(store, source)?;
     let mut reader = store.open_attachment_reader(&hash)?;
     if let Some(dir) = dest.parent() {
-        std::fs::create_dir_all(dir)?;
+        folio_store::fs::create_dir_all(dir)?;
     }
-    let mut out = std::fs::File::create(dest)?;
+    let mut out = folio_store::fs::File::create(dest)?;
     Ok(std::io::copy(&mut reader, &mut out)?)
 }
 
@@ -156,7 +222,7 @@ pub fn safe_name(name: &str) -> String {
 /// Delete the temporary copies in `dir` that are older than `max_age` (best effort: a copy that
 /// an application still holds open cannot be deleted and stays until a later cleanup).
 pub fn purge_temp(dir: &Path, max_age: Duration) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = folio_store::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let old = e
             .metadata()
@@ -166,7 +232,7 @@ pub fn purge_temp(dir: &Path, max_age: Duration) {
             .is_some_and(|age| age >= max_age);
         if old {
             let p = e.path();
-            if let Err(e) = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) } {
+            if let Err(e) = if folio_store::fs::is_dir(&p) { folio_store::fs::remove_dir_all(&p) } else { folio_store::fs::remove_file(&p) } {
                 crate::diag::debug("attachments: could not delete an old temporary copy", &[("path", p.as_path().into()), ("error", crate::diag::err(&e))]);
             }
         }
@@ -179,7 +245,11 @@ pub fn on_writer<T: Send + 'static>(
     writer: &WriterHandle,
     f: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let rx = writer.run_job_now("attachment", f);
+    // What goes wrong comes back as text: that it is not here goes apart, so that who asked can tell.
+    let rx = writer.run_job_now("attachment", move |s| match f(s) {
+        Err(e) if e.is::<Absent>() => Ok(None),
+        r => r.map(Some),
+    });
     rx.recv_timeout(WAIT)
         .map_err(|_| {
             crate::diag::error("attachments: the store did not respond in time", &[("wait_ms", crate::diag::ms(WAIT))]);
@@ -188,7 +258,8 @@ pub fn on_writer<T: Send + 'static>(
         .map_err(|e| {
             crate::diag::warn("attachments: the store returned an error", &[("error", crate::diag::text(&e))]);
             anyhow!(e)
-        })
+        })?
+        .ok_or_else(|| Absent.into())
 }
 
 /// Get the picture a block points at. Blocking: run it off the UI thread.
@@ -220,10 +291,10 @@ fn fetch_inner(source: &Source, writer: Option<&WriterHandle>) -> Result<Loaded>
             if !path.is_absolute() {
                 bail!("relative file paths are not supported");
             }
-            if std::fs::metadata(path)?.len() > MAX_BYTES {
+            if folio_store::fs::metadata(path)?.len() > MAX_BYTES {
                 bail!("the picture is too large to show");
             }
-            loaded_from_bytes(std::fs::read(path)?)
+            loaded_from_bytes(folio_store::fs::read(path)?)
         }
         Source::Remote(_) => bail!("remote pictures are not downloaded yet"),
         Source::Empty => bail!("no picture"),
@@ -272,7 +343,7 @@ fn host_of(url: &str) -> String {
 }
 
 fn fetch_remote_with(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Duration) -> Result<Loaded> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let r = fetch_remote_inner(url, cache_dir, max, timeout);
     if let Err(e) = &r {
         let status = e.chain().find_map(|c| c.downcast_ref::<ureq::Error>()).and_then(|u| match u {
@@ -286,15 +357,15 @@ fn fetch_remote_with(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Dur
 
 fn fetch_remote_inner(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Duration) -> Result<Loaded> {
     let url = url.trim();
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     if !is_http_url(url) {
         bail!("only http and https pictures can be loaded");
     }
     let cached = cache_dir.map(|d| d.join(cache_name(url)));
     if let Some(p) = &cached
-        && let Ok(meta) = std::fs::metadata(p)
+        && let Ok(meta) = folio_store::fs::metadata(p)
         && meta.len() <= max
-        && let Ok(bytes) = std::fs::read(p)
+        && let Ok(bytes) = folio_store::fs::read(p)
         && let Ok(l) = loaded_from_bytes(bytes)
     {
         crate::diag::debug("image: remote image from cache", &[("host", crate::diag::text(host_of(url))), ("bytes", meta.len().into())]);
@@ -323,11 +394,11 @@ fn fetch_remote_inner(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Du
     if let Some(p) = cached {
         // Best effort: a cache that cannot be written only costs a download next time.
         if let Some(dir) = p.parent()
-            && std::fs::create_dir_all(dir).is_ok()
+            && folio_store::fs::create_dir_all(dir).is_ok()
         {
             let tmp = p.with_extension("part");
-            if std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, &p).is_err() {
-                let _ = std::fs::remove_file(&tmp);
+            if folio_store::fs::write(&tmp, &bytes).is_ok() && folio_store::fs::rename(&tmp, &p).is_err() {
+                let _ = folio_store::fs::remove_file(&tmp);
             }
         }
     }
@@ -353,11 +424,11 @@ pub fn store_incoming(writer: &WriterHandle, incoming: Incoming) -> Result<(Stor
             if !image::is_image_name(name) {
                 bail!("{name} is not a picture");
             }
-            let len = std::fs::metadata(&path)?.len();
+            let len = folio_store::fs::metadata(&path)?.len();
             if len > MAX_BYTES {
                 bail!("the picture is larger than {} MiB", MAX_BYTES / (1024 * 1024));
             }
-            let loaded = loaded_from_bytes(std::fs::read(&path)?)?;
+            let loaded = loaded_from_bytes(folio_store::fs::read(&path)?)?;
             let p = path.clone();
             let stored = on_writer(writer, move |s| add_file(s, &p))?;
             Ok((stored, loaded))
@@ -391,6 +462,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::create(&dir.path().join("n.db"), StoreOptions::default()).unwrap();
         (dir, s)
+    }
+
+    #[test]
+    fn arrivals_are_noticed_once() {
+        let mut seen = Arrivals::now();
+        let since = seen;
+        arrived();
+        assert!(since.stale());
+        assert!(seen.news());
+        assert!(!seen.news());
+
+        // Here too, because the tests share the counter: only what a synced notebook lacks is on its way.
+        let hash = "a".repeat(64);
+        assert!(!awaited(&format!("attachments/{hash}.png")), "a notebook that is only here waits for nobody");
+        set_synced(true);
+        assert!(seen.news(), "what was not found is looked at again");
+        assert!(awaited(&format!("attachments/{hash}.png")));
+        assert!(!awaited("/tmp/a.png"));
+        assert!(!awaited("https://x.org/a.png"));
+        set_synced(false);
     }
 
     #[test]
@@ -441,7 +532,7 @@ mod tests {
         // The server is gone: the second call can only succeed from the cache.
         let again = fetch_remote_with(&url, Some(dir.path()), 1 << 20, Duration::from_secs(2)).unwrap();
         assert_eq!(again.size, Some((30, 20)));
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(folio_store::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
@@ -450,7 +541,7 @@ mod tests {
         let (url, h) = serve(b"<html>not a picture</html>".to_vec(), "image/png");
         assert!(fetch_remote_with(&url, Some(dir.path()), 1 << 20, Duration::from_secs(5)).is_err());
         h.join().unwrap();
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing cached");
+        assert_eq!(folio_store::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing cached");
     }
 
     #[test]
@@ -467,7 +558,7 @@ mod tests {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://127.0.0.1:{}/x.png", l.local_addr().unwrap().port());
         drop(l);
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         assert!(fetch_remote_with(&url, None, 1000, Duration::from_secs(3)).is_err());
         assert!(t.elapsed() < Duration::from_secs(10));
     }
@@ -493,7 +584,7 @@ mod tests {
     fn dropped_files_are_stored_by_content_and_v1_names_resolve_by_original_name() {
         let (d, mut s) = store();
         let f = d.path().join("cat.png");
-        std::fs::write(&f, png(5, 4)).unwrap();
+        folio_store::fs::write(&f, png(5, 4)).unwrap();
         let st = add_file(&mut s, &f).unwrap();
         let by_name = read_source(&s, &Source::V1Path("attachments/cat.png".into())).unwrap();
         assert_eq!(by_name, png(5, 4));
@@ -515,7 +606,7 @@ mod tests {
     fn file_sources_must_be_absolute_and_readable() {
         let (d, _s) = store();
         let f = d.path().join("a.png");
-        std::fs::write(&f, png(2, 2)).unwrap();
+        folio_store::fs::write(&f, png(2, 2)).unwrap();
         assert_eq!(fetch(&Source::File(f.to_string_lossy().into()), None).unwrap().size, Some((2, 2)));
         assert!(fetch(&Source::File("a.png".into()), None).is_err());
     }

@@ -9,7 +9,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// `--bench-open`: print the open timings of a synthetic page and quit.
 static BENCH_OPEN: AtomicBool = AtomicBool::new(false);

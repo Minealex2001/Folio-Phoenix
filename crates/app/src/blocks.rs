@@ -185,6 +185,8 @@ pub struct RowCtx<'a> {
     pub kinds: Option<crate::kinds::KindUi>,
     /// "Reducir movimiento" (the cards' fades and the skeleton pulse stand still).
     pub still: bool,
+    /// Other people's cursors in its text.
+    pub peers: Vec<crate::peers::Peer>,
 }
 
 /// What an image block needs to draw itself.
@@ -214,6 +216,12 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
             return div().flex_1().min_w_0().child(editor).into_any_element();
         }
         let (el, layout, spans) = rich_text_dir(block, theme, muted_strike, rc.dir.as_deref());
+        let el = if rc.peers.is_empty() {
+            el
+        } else {
+            let (l, s, src, parsed) = (layout.clone(), spans.clone(), block.source.clone(), crate::markup::parse(&block.source));
+            crate::peers::over(el, rc.peers.clone(), move |head, _| crate::peers::in_layout(l.clone(), &src, &parsed, &s, head))
+        };
         if !editable {
             return div().flex_1().min_w_0().child(el).into_any_element();
         }
@@ -509,7 +517,7 @@ fn code_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<An
     };
     let mut scroller = div().id(("code-scroll", uid as usize)).w_full().flex();
     if !wrap {
-        scroller = scroller.overflow_x_scroll();
+        scroller = scroller.map(folio_ui::touch::sideways);
         if let Some(h) = &rc.scroll {
             scroller = scroller.track_scroll(h);
         }
@@ -583,7 +591,7 @@ fn table_strip(uid: u64, group: SharedString, theme: &Theme, page: &WeakEntity<P
         .flex()
         .items_center()
         .gap(px(4.))
-        .invisible()
+        .map(folio_ui::touch::hidden)
         .group_hover(group, |s| s.visible())
         .child(button("tbl-add-row", folio_i18n::tr_static!("editor-blocks-row"), Box::new(move |p, w, cx| p.table_op(uid, crate::page_ext::TableOp::InsertRow(rows), w, cx))))
         .child(button("tbl-add-col", folio_i18n::tr_static!("editor-blocks-column"), Box::new(move |p, w, cx| p.table_op(uid, crate::page_ext::TableOp::InsertCol(cols), w, cx))))
@@ -642,7 +650,7 @@ fn table_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, mut editor: Opti
         }
         grid = grid.child(row);
     }
-    let mut scroller = div().id(("tbls", uid as usize)).w_full().overflow_x_scroll();
+    let mut scroller = div().id(("tbls", uid as usize)).w_full().map(folio_ui::touch::sideways);
     if let Some(h) = &rc.scroll {
         scroller = scroller.track_scroll(h);
     }
@@ -732,6 +740,7 @@ fn image_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
             .justify_center()
             .child(Icon::new(IconName::LoaderCircle).size(theme.icon_size * 1.4).color(theme.text_faint).spin(true))
             .into_any_element(),
+        (_, ImgState::Awaited) => image_card(theme, IconName::RefreshCw, folio_i18n::tr_static!("editor-blocks-awaited"), Some(folio_i18n::tr_static!("editor-blocks-awaited-hint").into()), 56.),
         (_, ImgState::Broken(_)) => image_card(theme, IconName::TriangleAlert, folio_i18n::tr_static!("editor-blocks-image-failed"), None, 56.),
         (_, ImgState::Ready { image, size }) => {
             let (nw, nh) = size.map(|(w, h)| (w as f32, h as f32)).unwrap_or((16., 9.));
@@ -751,14 +760,15 @@ fn image_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .invisible()
+                .map(folio_ui::touch::hidden)
                 .group_hover(group.clone(), |s| s.visible())
                 .on_mouse_down(MouseButton::Left, move |ev, _, cx| {
                     cx.stop_propagation();
                     let x = ev.position.x;
                     page.update(cx, |p, cx| p.begin_image_resize(uid, x, cx)).ok();
                 })
-                .child(Icon::new(IconName::Maximize2).size(theme.icon_size * 0.6).color(theme.text_muted));
+                .child(Icon::new(IconName::Maximize2).size(theme.icon_size * 0.6).color(theme.text_muted))
+                .child(folio_ui::touch::direct());
             let picture = div()
                 .id(("img", uid as usize))
                 .group(group)

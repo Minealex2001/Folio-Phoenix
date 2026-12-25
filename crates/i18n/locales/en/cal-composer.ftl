@@ -11,3 +11,4 @@ cal-composer-key-enter = Enter
 cal-composer-create-hint = create
 cal-composer-close-hint = close
 cal-composer-more = More options
+cal-composer-placeholder = What and when: dinner on Friday at 21:00

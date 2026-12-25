@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="w_back">@color/w_back_dark</color>
+    <color name="w_strong">@color/w_strong_dark</color>
+    <color name="w_second">@color/w_second_dark</color>
+    <color name="w_late">@color/w_late_dark</color>
+    <color name="w_accent">@color/w_accent_dark</color>
+    <color name="w_on">@color/w_on_dark</color>
+    <color name="w_soft">@color/w_soft_dark</color>
+    <color name="w_clear">#8C1E1F1C</color>
+</resources>

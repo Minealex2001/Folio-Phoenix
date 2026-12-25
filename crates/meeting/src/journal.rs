@@ -45,6 +45,8 @@ pub enum Rec {
     /// Speaker separation began. Read back, it means a crash during it: recovery skips it so that a
     /// recording is never blocked by it.
     Speakers,
+    /// What somebody else heard ([`crate::far`]) up to `until_ms`, since the one before.
+    Far { until_ms: i64, bits: Vec<crate::far::Bit> },
 }
 
 pub struct Journal {
@@ -88,6 +90,9 @@ pub struct State {
     pub finished: Option<(i64, Option<String>)>,
     pub started: bool,
     pub speakers_tried: bool,
+    /// How far, and what, somebody else heard.
+    pub far_until: i64,
+    pub far: Vec<crate::far::Bit>,
 }
 
 impl State {
@@ -147,11 +152,69 @@ pub fn read(dir: &Path) -> io::Result<State> {
             Rec::Stopped { duration_ms } => s.stopped = Some(duration_ms),
             Rec::Finished { duration_ms, audio, .. } => s.finished = Some((duration_ms, audio)),
             Rec::Speakers => s.speakers_tried = true,
+            Rec::Far { until_ms, bits } => {
+                s.far_until = until_ms;
+                s.far.extend(bits);
+            }
         }
     }
     s.segs.sort_by_key(|x| x.0);
     s.segs.dedup_by_key(|x| x.0);
     Ok(s)
+}
+
+/// Folders made by [`stage`] start with this; without a journal they were never finished.
+pub const STAGED: &str = "again-";
+
+/// Make a session folder from a meeting's kept audio (16 kHz, 16-bit), so that recovery transcribes it again.
+/// It goes on the system track, the one whose voices are told apart: what is heard is a room, not one person.
+/// The journal is written last, so a folder half made is never offered. Returns the length.
+pub fn stage(dir: &Path, mut src: impl io::Read + io::Seek, language: Option<String>, meta: Value) -> io::Result<i64> {
+    let l = crate::wav::layout(&mut src)?;
+    if l.tag != 1 || l.bits != 16 || l.rate != SEG_RATE || l.data_len == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, folio_i18n::tr!("meet-audio-only-wav16")));
+    }
+    std::fs::create_dir_all(dir)?;
+    src.seek(io::SeekFrom::Start(l.data_start))?;
+    let ch = l.channels as usize;
+    let (mut left, mut at, mut segs) = (l.frames() as usize, 0i64, Vec::new());
+    let ms = |frames: i64| frames * 1000 / SEG_RATE as i64;
+    while left > 0 {
+        let n = left.min(SEG_SAMPLES);
+        let mut buf = vec![0u8; n * ch * 2];
+        src.read_exact(&mut buf)?;
+        let mut both = Vec::with_capacity(n * 2);
+        for f in buf.chunks_exact(ch * 2) {
+            let sum: i32 = f.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as i32).sum();
+            both.extend([0, (sum / ch as i32) as i16]);
+        }
+        let k = segs.len() as u32 + 1;
+        crate::wav::write_atomic(&seg_path(dir, k), SEG_CHANNELS, SEG_RATE, &both)?;
+        segs.push(Rec::Seg { n: k, t0_ms: ms(at), frames: n as u32 });
+        at += n as i64;
+        left -= n;
+    }
+    let mut recs = vec![Rec::Start { v: 1, created_ms: 0, mic: false, system: true, language, model: String::new(), meta }];
+    recs.extend(segs);
+    recs.push(Rec::Stopped { duration_ms: ms(at) });
+    let mut text = String::new();
+    for r in &recs {
+        text += &serde_json::to_string(r).map_err(io::Error::other)?;
+        text.push('\n');
+    }
+    let tmp = dir.join("journal.part");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(tmp, dir.join(JOURNAL))?;
+    Ok(ms(at))
+}
+
+/// Drop what [`stage`] left half made (Folio closed meanwhile): it is a meeting's audio, unencrypted.
+pub fn sweep(root: &Path) {
+    for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with(STAGED) && !e.path().join(JOURNAL).is_file() {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 /// Session folders under `root` that have a journal, newest first.
@@ -172,6 +235,27 @@ pub fn list(root: &Path) -> Vec<(String, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kept_audio_becomes_a_session_to_finish() {
+        let root = tempfile::tempdir().unwrap();
+        let samples: Vec<i16> = (0..SEG_SAMPLES as i32 + 8_000).map(|i| (i % 1000) as i16).collect();
+        let wav = std::io::Cursor::new(crate::wav::encode_i16(1, SEG_RATE, &samples));
+        let d = root.path().join("again-1");
+        assert_eq!(stage(&d, wav, Some("es".into()), serde_json::json!({"pageId": "p"})).unwrap(), 10_500);
+        let s = read(&d).unwrap();
+        assert!(s.started && s.system && !s.mic && s.finished.is_none());
+        assert_eq!((s.segs, s.stopped, s.meta["pageId"].as_str()), (vec![(1, 0, 160_000), (2, 10_000, 8_000)], Some(10_500), Some("p")));
+        let (ch, _, two) = crate::wav::read_i16(&seg_path(&d, 2)).unwrap();
+        assert_eq!((ch, two[0], two[1], two.len()), (2, 0, samples[SEG_SAMPLES], 16_000));
+        // half made: gone; the finished one and a real recording stay
+        for n in ["again-2", "real"] {
+            std::fs::create_dir_all(root.path().join(n)).unwrap();
+        }
+        sweep(root.path());
+        assert!(d.is_dir() && root.path().join("real").is_dir() && !root.path().join("again-2").exists());
+        assert!(stage(&root.path().join("again-3"), std::io::Cursor::new(crate::wav::encode_i16(1, 44_100, &samples)), None, Value::Null).is_err());
+    }
 
     #[test]
     fn records_read_back_and_a_torn_line_is_ignored() {

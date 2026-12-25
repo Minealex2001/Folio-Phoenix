@@ -166,7 +166,7 @@ impl FolioApp {
         let mac = cfg!(target_os = "macos");
         let left = div()
             .flex_none()
-            .w(t.sidebar_width)
+            .w(t.sidebar)
             .h_full()
             .flex()
             .items_center()

@@ -4,7 +4,7 @@
 //! Tema…) as groups under a heading. The menu never takes the focus: an editor keeps its selection, so
 //! Edición › Copiar copies it. Its keys come from the interceptor of `app_menu::install`.
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::overlays::{Menu, MenuEntry, MenuItem, MenuLabel, MenuSeparator, floating_presence_passive};
 use folio_ui::primitives::IconButton;
@@ -27,7 +27,7 @@ impl FolioApp {
         if cfg!(target_os = "macos") {
             return None;
         }
-        let tip = folio_i18n::tr!("shell-menu-button-tip", shortcut = shortcut_of(&cx.key_bindings().borrow(), &crate::app_menu::ToggleAppMenu, false).unwrap_or_else(|| "F10".into()));
+        let tip = folio_i18n::tr!("shell-menu-button-tip", shortcut = shortcut_of(&cx.key_bindings().borrow(), &crate::app_menu::ToggleAppMenu, crate::keys::mac()).unwrap_or_else(|| "F10".into()));
         Some(
             IconButton::new("app-menu", IconName::Menu)
                 .tooltip(tip)
@@ -170,7 +170,7 @@ impl FolioApp {
             return None;
         }
         let t = tokens(cx).clone();
-        let mac = false;
+        let mac = crate::keys::mac();
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
         let me = cx.entity();

@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use web_time::Duration;
 
 use gpui::AppContext as _;
 use anyhow::{Result, anyhow, bail};
@@ -357,7 +357,7 @@ fn host_for_log(url: &str) -> String {
 /// Ask the site about `url` and bring its thumbnail (through the picture cache). Blocking: run it
 /// off the UI thread.
 pub fn load(url: &str, cache_dir: Option<&Path>) -> Result<Fetched> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let url = url.trim();
     let svc = service(url);
     let from_oembed = oembed_endpoint(url, &svc).and_then(|ep| {

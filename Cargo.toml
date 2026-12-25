@@ -1,8 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/log", "crates/i18n", "crates/app", "crates/store", "crates/ui", "crates/meeting", "crates/interop", "crates/formula", "crates/update", "crates/secrets", "crates/llm", "crates/llm-worker", "crates/quill", "crates/mcp", "crates/web", "tools/licenses", "tools/folio-sign", "tools/folio-icons", "crates/setup"]
+members = ["crates/core", "crates/log", "crates/i18n", "crates/app", "crates/store", "crates/ui", "crates/meeting", "crates/interop", "crates/formula", "crates/update", "crates/secrets", "crates/llm", "crates/llm-worker", "crates/quill", "crates/mcp", "crates/web", "tools/licenses", "tools/folio-sign", "tools/folio-icons", "tools/folio-calls", "crates/setup", "crates/cloud-proto", "crates/cloud-server", "crates/sync", "crates/web-check", "crates/mobile"]
 # The meeting worker (Whisper, C++ toolchain) is built on its own: `./x.ps1 worker`.
-exclude = ["crates/meeting-worker", "crates/audio", "vendor/cosmic-text"]
+# tools/crdt-spike: Folio Cloud C0, compares CRDT libraries on its own (own lockfile and target).
+exclude = ["crates/meeting-worker", "crates/audio", "vendor/cosmic-text", "tools/crdt-spike"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +17,7 @@ folio-i18n = { path = "crates/i18n" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 anyhow = "1"
+web-time = "1" # std::time, also in a browser (on a computer it is std itself)
 
 [profile.dev]
 opt-level = 1
@@ -40,6 +42,30 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 
+# The phone (crates/mobile): small, for the same reason.
+[profile.phone]
+inherits = "release"
+opt-level = "s"
+lto = false
+# The symbols say what the calls are (tools/folio-calls); Gradle takes them out of the app.
+strip = "debuginfo"
+
+# The browser: small, because it is downloaded (Cloudflare Pages takes no file over 25 MiB), except what draws every
+# frame. No thin LTO, which is what takes long.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = false
+strip = "debuginfo"
+
+[profile.web.package]
+gpui = { opt-level = 3 }
+gpui_renderer_wgpu = { opt-level = 3 }
+cosmic-text = { opt-level = 3 }
+taffy = { opt-level = 3 }
+
 # Colour emoji on Linux: see vendor/cosmic-text/FOLIO.md.
 [patch.crates-io]
 cosmic-text = { path = "vendor/cosmic-text" }
+# Mermaid on the web: see vendor/mermaid-rs-renderer/FOLIO.md.
+mermaid-rs-renderer = { path = "vendor/mermaid-rs-renderer" }

@@ -18,30 +18,14 @@ const SERIF: &[u8] = include_bytes!("../../ui/assets/fonts/SourceSerif4Variable-
 pub struct SheetInfo<'a> {
     pub notebook_name: &'a str,
     pub created_ms: i64,
+    /// The key of a Folio Cloud account (`notebook_name` is its address), not of a notebook.
+    pub account: bool,
 }
-
-const MONTH_IDS: [&str; 12] = [
-    "common-month-1", "common-month-2", "common-month-3", "common-month-4", "common-month-5", "common-month-6", "common-month-7",
-    "common-month-8", "common-month-9", "common-month-10", "common-month-11", "common-month-12",
-];
 
 /// `10 de diciembre de 2026` / `December 10, 2026` for a Unix time in milliseconds (UTC), in the current language.
 /// (The name is historical: it follows the interface language.)
 pub fn spanish_date(ms: i64) -> String {
-    let days = ms.div_euclid(86_400_000);
-    // Civil-from-days (Howard Hinnant).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    let month = folio_i18n::tr(MONTH_IDS[(m - 1) as usize]);
-    folio_i18n::tr!("common-date-day-month-year", day = d, month = month.as_str(), year = y)
+    folio_i18n::date(ms.div_euclid(86_400_000))
 }
 
 /// Suggested file name: `Clave de recuperación - <name>.pdf` (in the current language) without characters Windows rejects.
@@ -152,6 +136,7 @@ impl Page {
 /// Build the sheet. `key_text` is `XXXX-XXXX-…` (8 groups). Returns the PDF bytes.
 pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
     let mut warnings = Vec::new();
+    let either = |account: String, notebook: String| if info.account { account } else { notebook };
     let mut doc = PdfDocument::new(&folio_i18n::tr!("data-security-pdf-title"));
     let inter = ParsedFont::from_bytes(INTER, 0, &mut warnings).ok_or_else(|| folio_i18n::tr!("data-security-pdf-font-inter"))?;
     let serif = ParsedFont::from_bytes(SERIF, 0, &mut warnings).ok_or_else(|| folio_i18n::tr!("data-security-pdf-font-serif"))?;
@@ -180,7 +165,7 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
     pg.line(l, top - 6.0, r, top - 6.0, rule.clone(), 0.6);
 
     // Notebook.
-    pg.text(&inter, 7.5, l, top - 20.0, green.clone(), &folio_i18n::tr!("data-security-pdf-notebook"));
+    pg.text(&inter, 7.5, l, top - 20.0, green.clone(), &either(folio_i18n::tr!("cloud-acct-pdf-heading"), folio_i18n::tr!("data-security-pdf-notebook")));
     let name: String = {
         let n = info.notebook_name.trim();
         let mut s: String = n.chars().take(40).collect();
@@ -191,11 +176,14 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
     };
     let size = if name.chars().count() > 26 { 24.0 } else { 32.0 };
     pg.text(&serif, size, l, top - 33.0, ink.clone(), &name);
-    pg.text(&inter, 9., l, top - 42.0, muted.clone(), &folio_i18n::tr!("data-security-pdf-created", date = spanish_date(info.created_ms).as_str()));
+    pg.text(&inter, 9., l, top - 42.0, muted.clone(), &{
+        let date = spanish_date(info.created_ms);
+        either(folio_i18n::tr!("cloud-acct-pdf-created", date = date.as_str()), folio_i18n::tr!("data-security-pdf-created", date = date.as_str()))
+    });
 
     // Lede.
-    pg.text(&serif, 11.5, l, top - 58.0, ink.clone(), &folio_i18n::tr!("data-security-pdf-lede-1"));
-    pg.text(&serif, 11.5, l, top - 64.5, ink.clone(), &folio_i18n::tr!("data-security-pdf-lede-2"));
+    pg.text(&serif, 11.5, l, top - 58.0, ink.clone(), &either(folio_i18n::tr!("cloud-acct-pdf-lede-1"), folio_i18n::tr!("data-security-pdf-lede-1")));
+    pg.text(&serif, 11.5, l, top - 64.5, ink.clone(), &either(folio_i18n::tr!("cloud-acct-pdf-lede-2"), folio_i18n::tr!("data-security-pdf-lede-2")));
 
     // Key box.
     let (bx, bw, bh) = (l, r - l, 52.0);
@@ -220,9 +208,9 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
     let hy = by - 14.0;
     pg.text(&inter, 7.5, l, hy, muted.clone(), &folio_i18n::tr!("data-security-pdf-how"));
     let steps: [[String; 3]; 3] = [
-        [folio_i18n::tr!("data-security-pdf-step1-1"), folio_i18n::tr!("data-security-pdf-step1-2"), folio_i18n::tr!("data-security-pdf-step1-3")],
+        [either(folio_i18n::tr!("cloud-acct-pdf-step1-1"), folio_i18n::tr!("data-security-pdf-step1-1")), either(folio_i18n::tr!("cloud-acct-pdf-step1-2"), folio_i18n::tr!("data-security-pdf-step1-2")), either(folio_i18n::tr!("cloud-acct-pdf-step1-3"), folio_i18n::tr!("data-security-pdf-step1-3"))],
         [folio_i18n::tr!("data-security-pdf-step2-1"), folio_i18n::tr!("data-security-pdf-step2-2"), folio_i18n::tr!("data-security-pdf-step2-3")],
-        [folio_i18n::tr!("data-security-pdf-step3-1"), folio_i18n::tr!("data-security-pdf-step3-2"), String::new()],
+        [either(folio_i18n::tr!("cloud-acct-pdf-step3-1"), folio_i18n::tr!("data-security-pdf-step3-1")), either(folio_i18n::tr!("cloud-acct-pdf-step3-2"), folio_i18n::tr!("data-security-pdf-step3-2")), String::new()],
     ];
     for (i, lines) in steps.iter().enumerate() {
         let sx = l + i as f32 * (bw / 3.0);
@@ -237,7 +225,7 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
     // Warning.
     let wy = hy - 36.0;
     pg.frame(l, wy - 11.5, bw, 19.5, note_bg, rule.clone(), 0.3);
-    let warn = [folio_i18n::tr!("data-security-pdf-warn-1"), folio_i18n::tr!("data-security-pdf-warn-2"), folio_i18n::tr!("data-security-pdf-warn-3")];
+    let warn = [either(folio_i18n::tr!("cloud-acct-pdf-warn-1"), folio_i18n::tr!("data-security-pdf-warn-1")), folio_i18n::tr!("data-security-pdf-warn-2"), folio_i18n::tr!("data-security-pdf-warn-3")];
     for (j, line) in warn.iter().enumerate() {
         pg.text(&inter, 8., l + 5.0, wy + 3.0 - j as f32 * 4.6, ink.clone(), line);
     }
@@ -266,7 +254,7 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
 /// Write the sheet to `path` (the file the user chose in the save dialog). Nothing else is written.
 pub fn save(path: &std::path::Path, info: &SheetInfo<'_>, key_text: &str) -> Result<(), String> {
     let bytes = render(info, key_text)?;
-    std::fs::write(path, bytes).map_err(|e| {
+    folio_store::fs::write(path, bytes).map_err(|e| {
         // Only the system's error and the folder: never the key on the sheet.
         crate::diag::warn("keyring: could not save the recovery key sheet", &[("path", path.into()), ("error", crate::diag::err(&e))]);
         folio_i18n::tr!("data-security-pdf-save-failed", error = e.to_string().as_str())
@@ -301,17 +289,17 @@ mod tests {
     #[test]
     fn the_sheet_is_a_small_real_pdf() {
         let key = "5C8J-MSJK-DT5R-R37D-JR39-AR1N-BXPX-ZTGQ";
-        let info = SheetInfo { notebook_name: "Libreta personal", created_ms: 1_796_860_800_000 };
+        let info = SheetInfo { notebook_name: "Libreta personal", created_ms: 1_796_860_800_000, account: false };
         let bytes = render(&info, key).unwrap();
         assert!(bytes.starts_with(b"%PDF-"));
         assert!(String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(16)..]).contains("%%EOF"));
         // Fonts are subset: far smaller than the 2 MB of the two embedded files.
         assert!(bytes.len() < 400_000, "{} bytes", bytes.len());
         // A very long name still renders.
-        let long = SheetInfo { notebook_name: &"ñ".repeat(80), created_ms: 0 };
+        let long = SheetInfo { notebook_name: &"ñ".repeat(80), created_ms: 0, account: true };
         assert!(render(&long, key).is_ok());
         if let Ok(dir) = std::env::var("FOLIO_PDF_TEST_OUT") {
-            std::fs::write(std::path::Path::new(&dir).join("sheet.pdf"), &bytes).unwrap();
+            folio_store::fs::write(std::path::Path::new(&dir).join("sheet.pdf"), &bytes).unwrap();
         }
     }
 }

@@ -4,7 +4,7 @@
 //! The list is read on the background executor; every change goes through the writer thread.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_store::{TrashRestore, TrashedPage};
 use folio_ui::motion::{Edge, Presence, fade_in, leave, replay_id};
@@ -101,7 +101,6 @@ pub struct TrashView {
     error: Option<String>,
     search: Entity<TextEditor>,
     confirm: Option<Confirm>,
-    confirm_presence: Presence,
     focus: FocusHandle,
     busy: bool,
     epoch: usize,
@@ -117,7 +116,7 @@ fn off(t: i64) -> i64 {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 impl TrashView {
@@ -141,7 +140,6 @@ impl TrashView {
             error: None,
             search,
             confirm: None,
-            confirm_presence: Presence::new(false),
             focus: cx.focus_handle(),
             busy: false,
             epoch: 0,
@@ -190,16 +188,13 @@ impl TrashView {
     }
 
     fn ask(&mut self, c: Confirm, window: &mut Window, cx: &mut Context<Self>) {
-        let hold = tokens(cx).motion_base;
         self.confirm = Some(c);
-        self.confirm_presence.set(true, hold, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        let hold = tokens(cx).motion_base;
-        self.confirm_presence.set(false, hold, cx);
+        self.confirm = None;
         cx.notify();
     }
 
@@ -254,8 +249,6 @@ impl TrashView {
 
     fn confirmed(&mut self, cx: &mut Context<Self>) {
         let Some(c) = self.confirm.take() else { return };
-        let hold = tokens(cx).motion_base;
-        self.confirm_presence.set(false, hold, cx);
         self.busy = true;
         match c {
             Confirm::One(id, title) => {
@@ -317,6 +310,19 @@ impl TrashView {
         cx.notify();
     }
 
+    /// «¿Eliminar para siempre?», in the row itself.
+    fn question(&self, id: &'static str, detail: String, yes: String, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        crate::ask::ask_row(
+            id,
+            if id == "trash-ask-one" { folio_i18n::tr!("data-notebooks-trash-confirm-title") } else { folio_i18n::tr!("data-notebooks-trash-confirm-empty-title") },
+            detail,
+            Button::new("trash-no", folio_i18n::tr!("common-cancel")).sm().on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+            Button::new("trash-yes", yes).sm().danger().on_click(cx.listener(|this, _, _, cx| this.confirmed(cx))),
+            false,
+            t,
+        )
+    }
+
     fn render_item(&self, it: &Item, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let p = &it.page;
         let id = p.id.clone();
@@ -335,6 +341,15 @@ impl TrashView {
             None if p.parent_id.is_some() => folio_i18n::tr!("data-notebooks-trash-returns-root"),
             None => folio_i18n::tr!("data-notebooks-trash-root"),
         });
+        if matches!(&self.confirm, Some(Confirm::One(c, _)) if *c == id) {
+            return self.question(
+                "trash-ask-one",
+                folio_i18n::tr!("data-notebooks-trash-confirm-one", title = title.as_str()),
+                folio_i18n::tr!("data-notebooks-trash-delete-forever"),
+                t,
+                cx,
+            );
+        }
         let (rid, did, dtitle) = (id.clone(), id.clone(), title.clone());
         let eid = SharedString::from(format!("trash-{id}"));
         let row = div()
@@ -391,12 +406,13 @@ impl Render for TrashView {
         let visible = self.visible(cx);
         let total = self.open_count();
         let query_empty = self.search.read(cx).text().trim().is_empty();
+        let phone = t.phone.is_some();
         let header = div()
             .flex()
-            .items_center()
+            .map(|d| if phone { d.flex_col().items_start() } else { d.items_center() })
             .gap(t.space_3)
             .child(
-                div().flex_1().min_w_0().flex().flex_col().gap(t.space_1)
+                div().when(!phone, |d| d.flex_1()).min_w_0().flex().flex_col().gap(t.space_1)
                     .child(
                         div()
                             .font_family(t.title_family())
@@ -462,14 +478,24 @@ impl Render for TrashView {
                     .flex_col()
                     .gap(t.space_4)
                     .child(header)
+                    .children(match self.confirm {
+                        Some(Confirm::Empty(n)) => Some(self.question(
+                            "trash-ask-all",
+                            folio_i18n::tr!("data-notebooks-trash-confirm-empty", count = n as i64),
+                            folio_i18n::tr!("data-notebooks-trash-empty"),
+                            &t,
+                            cx,
+                        )),
+                        _ => None,
+                    })
                     .child(search)
                     .child(fade_in(list_el, replay_id("trash-list", self.epoch), &t)),
             );
-        let mut root = div()
+        let root = div()
             .key_context("FolioTrash")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if this.confirm_presence.is_open() {
+                if this.confirm.is_some() {
                     match ev.keystroke.key.as_str() {
                         "escape" => this.cancel(cx),
                         "enter" => this.confirmed(cx),
@@ -485,32 +511,6 @@ impl Render for TrashView {
             .flex_col()
             .bg(t.bg_content)
             .child(content);
-        if self.confirm_presence.mounted() {
-            let (title, msg, label) = match &self.confirm {
-                Some(Confirm::One(_, name)) => (
-                    folio_i18n::tr!("data-notebooks-trash-confirm-title"),
-                    folio_i18n::tr!("data-notebooks-trash-confirm-one", title = if name.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { name.clone() }.as_str()),
-                    folio_i18n::tr!("data-notebooks-trash-delete-forever"),
-                ),
-                Some(Confirm::Empty(n)) => (
-                    folio_i18n::tr!("data-notebooks-trash-confirm-empty-title"),
-                    folio_i18n::tr!("data-notebooks-trash-confirm-empty", count = *n as i64),
-                    folio_i18n::tr!("data-notebooks-trash-empty"),
-                ),
-                None => (String::new(), String::new(), String::new()),
-            };
-            root = root.child(
-                ConfirmDialog::new(title, msg)
-                    .confirm_label(label)
-                    .cancel_label(folio_i18n::tr!("common-cancel"))
-                    .danger(true)
-                    .layer(true)
-                    .leaving(!self.confirm_presence.is_open())
-                    .epoch(self.confirm_presence.epoch())
-                    .on_confirm(cx.listener(|this, _, _, cx| this.confirmed(cx)))
-                    .on_cancel(cx.listener(|this, _, _, cx| this.cancel(cx))),
-            );
-        }
         root
     }
 }

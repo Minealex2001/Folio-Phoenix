@@ -48,7 +48,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use web_time::Duration;
 
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
@@ -451,7 +451,7 @@ fn open_wire(spec: &ServerSpec, opts: &ClientOptions) -> Result<Box<dyn Wire>, M
 impl McpClient {
     /// Start (stdio) or reach (HTTP) the server and agree on a protocol version. Blocking.
     pub fn connect(spec: ServerSpec, opts: ClientOptions, cancel: &dyn Fn() -> bool) -> Result<McpClient, McpError> {
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         let (transport, place) = place_of(&spec);
         folio_log::info("mcp: connecting to an external server", &[("transport", transport.into()), ("dest", folio_log::text(&place)), ("known_era", opts.era_hint.map(Era::id).into())]);
         let wire = match open_wire(&spec, &opts) {
@@ -651,7 +651,7 @@ impl McpClient {
     /// Every tool of the server (`tools/list`, following `nextCursor`), at most [`MAX_TOOLS`]. Tools with a broken
     /// `x-mcp-header` are left out, as the spec asks (modern HTTP).
     pub fn list_tools(&self, cancel: &dyn Fn() -> bool) -> Result<Vec<RemoteTool>, McpError> {
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         let (_, place) = place_of(&self.spec);
         let r = self.list_tools_inner(cancel);
         match &r {
@@ -702,7 +702,7 @@ impl McpClient {
 
     /// Call a tool. `args` must be a JSON object. A tool that failed is `Ok` with `is_error`.
     pub fn call_tool(&self, name: &str, args: Value, cancel: &dyn Fn() -> bool) -> Result<CallResult, McpError> {
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         let (_, place) = place_of(&self.spec);
         // Only the size of the arguments: they can hold what the user asked.
         let args_bytes = args.to_string().len();

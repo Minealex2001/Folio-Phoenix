@@ -15,6 +15,7 @@
 //! | `fake-tool-badjson:<name>` | like `fake-tool:<name>` but the arguments are not valid JSON (`ToolCall::valid_json` false) |
 //! | `fake-tool-loop:<name>[:<json>]` | [`FakeScript::ToolLoop`]: calls the tool in every round and never answers (to test the round limit) |
 //! | (any, compaction)      | a request whose last user message has `<conversation>` gets [`FakeProvider::summary_for`] |
+//! | `fake-say:<text>`      | [`FakeScript::Say`]: exactly that |
 //! | `fake-notools`         | [`FakeScript::NoTools`]: with tools offered fails with [`ErrorKind::ToolsUnsupported`]; without them, like `fake` |
 //!
 //! In the app (debug builds only) the model comes from `FOLIO_QUILL_FAKE_MODEL`, e.g.
@@ -31,7 +32,7 @@
 //! «la búsqueda de prueba» and a final answer to a request with [`ChatRequest::native_web_search`] comes with two
 //! citations ([`fake_web_citations`]) and `web_searches: 1`. No network.
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use crate::types::*;
 
@@ -64,6 +65,7 @@ pub enum FakeScript {
     ToolLoop(Vec<FakeCall>),
     /// Rejects requests with tools ([`ErrorKind::ToolsUnsupported`]); answers like `Cite` without them.
     NoTools,
+    Say(String),
 }
 
 /// One scripted tool call: the tool's name and its arguments as the model would write them (any text, valid
@@ -110,6 +112,9 @@ impl FakeScript {
         }
         if let Some(spec) = strip_prefix_ci(original, "fake-tool:") {
             return Self::Tools(parse_calls(spec));
+        }
+        if let Some(text) = strip_prefix_ci(original, "fake-say:") {
+            return Self::Say(text.into());
         }
         let m = original.to_ascii_lowercase();
         match m.as_str() {
@@ -305,13 +310,13 @@ impl ChatProvider for FakeProvider {
                     }
                 })
                 .collect();
-            return Ok(ChatDone { usage: Some(Usage { prompt_tokens, completion_tokens: calls.len() as u32 }), tool_calls, ..Default::default() });
+            return Ok(ChatDone { usage: Some(Usage { prompt_tokens, completion_tokens: calls.len() as u32, ..Default::default() }), tool_calls, ..Default::default() });
         }
         // A compaction request (folio-quill's `budget::summarize`): a deterministic summary, whatever the script
         // (except errors and `fake-slow`, so a slow or failing compaction can be tried too).
         if let Some(summary) = Self::summary_for(&req.messages).filter(|_| !matches!(self.script, FakeScript::Error(_) | FakeScript::Slow)) {
             let n = self.stream(&summary, cancel, started, &mut ttft, on_event)?;
-            return Ok(ChatDone { usage: Some(Usage { prompt_tokens, completion_tokens: n }), ttft_ms: ttft, ..Default::default() });
+            return Ok(ChatDone { usage: Some(Usage { prompt_tokens, completion_tokens: n, ..Default::default() }), ttft_ms: ttft, ..Default::default() });
         }
         let completion_tokens = match &self.script {
             FakeScript::Error(kind) => return Err(fake_error(*kind)),
@@ -339,11 +344,12 @@ impl ChatProvider for FakeProvider {
             FakeScript::Cite | FakeScript::Truncated | FakeScript::NoTools | FakeScript::ToolLoop(_) => {
                 self.stream(&Self::answer_for(&req.messages), cancel, started, &mut ttft, on_event)?
             }
+            FakeScript::Say(text) => self.stream(text, cancel, started, &mut ttft, on_event)?,
             FakeScript::Tools(_) => self.stream(&Self::answer_after_tools(&req.messages), cancel, started, &mut ttft, on_event)?,
         };
         let searched = req.native_web_search && ProviderKind::Fake.native_web_search().is_some();
         Ok(ChatDone {
-            usage: Some(Usage { prompt_tokens, completion_tokens }),
+            usage: Some(Usage { prompt_tokens, completion_tokens, ..Default::default() }),
             ttft_ms: ttft,
             truncated: self.script == FakeScript::Truncated,
             web_citations: if searched { fake_web_citations() } else { Vec::new() },
@@ -369,7 +375,7 @@ fn fake_error(kind: ErrorKind) -> LlmError {
         ErrorKind::ContextTooLong => "La pregunta y las fuentes no caben en el contexto del modelo.",
         ErrorKind::BadRequest => "Proveedor de prueba rechazó la petición (HTTP 400).",
         ErrorKind::Engine => "El motor de Folio no está listo.",
-        ErrorKind::ToolsUnsupported => "El modelo «fake» no puede usar herramientas.",
+        ErrorKind::ToolsUnsupported | ErrorKind::Ink => "El modelo «fake» no puede usar herramientas.",
         ErrorKind::Cancelled => "Cancelado",
         ErrorKind::Server => "Proveedor de prueba devolvió un error (HTTP 500).",
     };

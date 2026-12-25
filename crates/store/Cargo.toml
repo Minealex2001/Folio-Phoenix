@@ -18,7 +18,7 @@ uuid ={ version = "1", features = ["v4"] }
 # SQLCipher (SQLite + page encryption) compiled from C source with a vendored OpenSSL.
 # Plain notebooks are ordinary SQLite files (no key given = no encryption, same speed).
 # Build needs: Windows: Perl (Strawberry) + NASM; macOS/Linux: perl, make, a C compiler. FTS5, JSON1, DBSTAT included.
-rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl", "backup"] }
+web-time.workspace = true
 
 # Optional whole-notebook encryption (see src/crypto.rs). All RustCrypto / well-known crates:
 argon2 = "0.6"                # Argon2id password KDF
@@ -36,6 +36,24 @@ dirs = "6"
 plist = { version = "1", default-features = false }
 # Backups are one ZIP file (entries stored, not compressed: attachments are mostly compressed or encrypted already). MIT.
 zip = { version = "9", default-features = false }
+# CRDT documents next to the tables (src/crdt, Folio Cloud C1b; docs/INFORME_CRDT.md). MIT.
+loro = "=1.21.2"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl", "backup"] }
+
+# In a browser: the same SQLCipher built for WebAssembly, and its files in the browser's storage (src/web.rs).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rusqlite = { version = "0.44", default-features = false, features = ["sqlcipher", "ffi-sqlite-wasm-rs", "wasm-bindgen", "backup", "cache"] }
+sqlite-wasm-rs = { version = "0.7", default-features = false, features = ["wasm-bindgen", "sqlcipher"] }
+rsqlite-vfs = "0.2"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+uuid = { version = "1", features = ["v4", "js"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
 
 [dev-dependencies]
 tempfile = "3"
+# Random convergence tests of the CRDT documents (tests/crdt.rs). MIT OR Apache-2.0.
+proptest = "1"

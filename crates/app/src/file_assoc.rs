@@ -237,6 +237,20 @@ mod sys {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+mod sys {
+    use super::Current;
+    pub fn read(_: &str) -> Current {
+        Current { prog_id: None, command: None }
+    }
+    pub fn write(_: &[(String, String, String)]) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn exe() -> Option<std::path::PathBuf> {
+        None
+    }
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 mod sys {
     use super::{Current, linux};

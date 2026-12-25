@@ -62,6 +62,14 @@ pub fn classify(addr: &str) -> Source {
     }
 }
 
+/// What is said under it: its own words or, of one Quill drew that has none, that it is generated.
+pub fn caption(r: &ImageRef, extra: &serde_json::Map<String, serde_json::Value>) -> String {
+    if r.caption.is_empty() && extra.get("aiGenerated").and_then(|v| v.as_bool()) == Some(true) {
+        return folio_i18n::tr!("quillui-draw-badge");
+    }
+    r.caption.clone()
+}
+
 /// Read the block's address and caption from its `text` and `url` field.
 pub fn resolve(text: &str, extra: &Map<String, Value>) -> ImageRef {
     let t = text.trim();

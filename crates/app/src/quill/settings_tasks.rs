@@ -65,7 +65,7 @@ impl QuillHub {
         let p = self.prefs.clone();
         let engine = engine_models();
         let mut group = SettingsGroup::new();
-        for task in Task::ALL {
+        for task in Task::ALL.into_iter().filter(|t| *t != Task::Memory || cfg!(not(target_arch = "wasm32"))) {
             let mut row = SettingsRow::new(task.label()).description(task.description()).control(self.task_trigger(task, &p, &engine, t, cx));
             if let Some(below) = self.task_below(task, &p, &engine, t, cx) {
                 row = row.below(below);

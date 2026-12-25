@@ -33,11 +33,11 @@ use std::rc::Rc;
 use gpui::{
     Anchor, AnimationExt, AnyElement, App, ClickEvent, Div, Edges, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
-    anchored, deferred, div, prelude::FluentBuilder, px, relative, transparent_black,
+    anchored, canvas, deferred, div, prelude::FluentBuilder, px, relative, transparent_black,
 };
 
 use crate::interact::{Feel, GlideState, Handler, Live, alive, glide, handler, interactive, lively};
-use crate::motion::{Edge, Presence, anim, blend, fade_in, glided_bool, leave, pop_in, replay_id, slide_in, stagger, tween_bool};
+use crate::motion::{Edge, Presence, anim, blend, fade_in, glided, glided_bool, leave, pop_in, replay_id, slide_in, stagger, tween_bool};
 use crate::primitives::{Button, ButtonVariant, ControlSize, Counter, IconButton, Kbd, Tooltip};
 use crate::{Icon, IconName, Tokens, mix, tokens};
 
@@ -233,7 +233,7 @@ impl SidePanel {
         Self { id: "side-panel".into(), header: None, footer: None, slide: None, children: Vec::new() }
     }
     /// Slide the column open (`true`) or closed (`false`) by animating its outer width. The
-    /// content keeps its full `side_panel_width` (anchored to the right edge, clipped) so it
+    /// content keeps its full `side_panel` (anchored to the right edge, clipped) so it
     /// does not reflow. `id` must be stable per panel. While closed the panel is 0 px wide.
     pub fn animate_width(mut self, id: impl Into<ElementId>, open: bool) -> Self {
         self.slide = Some((id.into(), open));
@@ -262,7 +262,7 @@ impl RenderOnce for SidePanel {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let column = div()
-            .w(t.side_panel_width)
+            .w(t.side_panel)
             .h_full()
             .flex_none()
             .flex()
@@ -290,7 +290,7 @@ impl RenderOnce for SidePanel {
         match self.slide {
             None => column.into_any_element(),
             Some((id, open)) => {
-                let full = t.side_panel_width;
+                let full = t.side_panel;
                 let clip = div().h_full().flex_none().flex().justify_end().overflow_hidden().child(column);
                 tween_bool(clip, id, &t, open, t.motion_slow, 0., move |e, v| e.w(full * v.clamp(0., 1.)))
                     .into_any_element()
@@ -365,15 +365,17 @@ impl RenderOnce for PanelRail {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let on_select = self.on_select;
-        let size = t.control_md;
+        // (with names, each item is wider and has its name below)
+        let names = t.rail_names;
+        let (wide, size) = if names { (t.panel_rail_width - t.space_1 * 2., t.control_md + t.text_2xs * 1.4) } else { (t.control_md, t.control_md) };
         let rule = px(1.);
         // One mark for the whole rail, the sidebar's selection in mirror: a soft fill and a bar on the window edge.
         let state = window.use_keyed_state("panel-rail-glide", cx, |_, _| GlideState::default());
         let tops = rail_tops(self.items.len(), self.separate_after, f32::from(t.space_2), f32::from(size), f32::from(t.space_1), f32::from(rule + t.space_1 * 2.));
-        let edge = (t.panel_rail_width - size) / 2.;
+        let edge = (t.panel_rail_width - wide) / 2.;
         let mark = div()
             .left(edge - px(1.))
-            .w(size)
+            .w(wide)
             .rounded(t.radius_sm)
             .child(div().absolute().right(-edge).top(relative(0.25)).h(relative(0.5)).w(px(2.)).rounded(px(1.)).bg(t.accent));
         let mark = glide("panel-rail-mark".into(), &state, &t, self.active, t.accent_faint, mark, |ix| Some((*tops.get(ix)?, f32::from(size))), window, cx);
@@ -395,15 +397,28 @@ impl RenderOnce for PanelRail {
         for (ix, item) in self.items.into_iter().enumerate() {
             let active = self.active == Some(ix);
             let ink = glided_bool(("panel-rail-ink", ix), &t, active, t.motion_base, 0., window, cx);
-            let el = div().id(("panel-rail-item", ix)).relative().size(size).flex().flex_none().items_center().justify_center().rounded(t.radius_sm).tooltip(Tooltip::text(item.label.clone()));
+            let el = div()
+                .id(("panel-rail-item", ix))
+                .relative()
+                .w(wide)
+                .h(size)
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(t.space_0_5)
+                .items_center()
+                .justify_center()
+                .rounded(t.radius_sm)
+                .when(!names, |d| d.tooltip(Tooltip::text(item.label.clone())));
             let click = on_select.clone().map(|h| handler(move |_, w, cx| h(ix, w, cx)));
             let feel = if active { Feel::none() } else { Feel { active_bg: Some(t.chip), hover_bg: Some(t.surface_hover), ..Feel::none() } };
             let (el, live) = alive(el, &t, false, click, feel, window, cx);
             let quiet = blend(t.text_muted, t.text_strong, live.hover);
+            let name = div().max_w_full().truncate().text_size(t.text_2xs).line_height(relative(1.2)).text_color(crate::motion::fade(quiet, t.text_strong, ink)).child(item.label);
             let dot = item.dot.then(|| {
-                div().absolute().top(t.space_1_5).right(t.space_1_5).size(t.status_dot).rounded_full().bg(t.accent).border_1().border_color(t.bg_chrome)
+                div().absolute().top(t.space_1_5).right((wide - t.control_md) / 2. + t.space_1_5).size(t.status_dot).rounded_full().bg(t.accent).border_1().border_color(t.bg_chrome)
             });
-            col = col.child(el.child(lively(Icon::new(item.icon).size(t.icon_md).color(crate::motion::fade(quiet, t.accent, ink)), item.icon, live)).children(dot));
+            col = col.child(el.child(lively(Icon::new(item.icon).size(t.icon_md).color(crate::motion::fade(quiet, t.accent, ink)), item.icon, live)).when(names, |d| d.child(name)).children(dot));
             if self.separate_after == Some(ix) {
                 col = col.child(div().flex_none().w(t.space_5).h(rule).my(t.space_1).bg(t.border));
             }
@@ -744,10 +759,13 @@ impl OutlineList {
 }
 
 impl RenderOnce for OutlineList {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let rows = self.items.into_iter().enumerate().map(|(ix, item)| {
             let indent = t.tree_indent * (item.level - 1) as f32;
+            let weight = if item.current { FontWeight::MEDIUM } else { FontWeight::NORMAL };
+            let room = t.side_panel - px(3.) - t.space_3_5 * 2. - t.space_2 * 2. - indent;
+            let whole = crate::navigation::cut(&item.title, t.text_sm, weight, room, window);
             let row = div()
                 .id(ElementId::NamedInteger(self.id.clone(), ix as u64))
                 .h(t.tree_row)
@@ -761,6 +779,7 @@ impl RenderOnce for OutlineList {
                 .border_l_2()
                 .border_color(if item.current { t.accent } else { transparent_black() })
                 .text_size(t.text_sm)
+                .when(whole, |d| d.tooltip(Tooltip::text(item.title.clone())))
                 .overflow_hidden();
             let (row, feel) = if item.current {
                 (row.bg(t.accent_soft).text_color(t.text_strong).font_weight(FontWeight::MEDIUM), Feel::none())
@@ -1025,7 +1044,7 @@ impl RenderOnce for Menu {
                         .text_color(fg)
                         .children(item.icon.map(|i| lively(Icon::new(i).size(t.icon_md).color(icon_fg), i, live)))
                         .child(div().flex_1().truncate().child(item.label))
-                        .children(item.shortcut.map(|s| div().text_size(t.text_caption).text_color(t.text_faint).child(s)))
+                        .children(item.shortcut.filter(|_| t.phone.is_none()).map(|s| div().text_size(t.text_caption).text_color(t.text_faint).child(s)))
                         .children(item.checked.then(|| Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)))
                         .children(item.submenu.then(|| Icon::new(IconName::ChevronRight).size(t.icon_sm).color(icon_fg)));
                     let feel = Feel { active_bg: Some(if item.danger { mix(t.danger, base, 0.22) } else { t.chip }), ..Feel::none() };
@@ -1064,7 +1083,13 @@ impl RenderOnce for Menu {
             .flex()
             .flex_col()
             .children(mark)
-            .children(rows);
+            .children(rows)
+            .id(key("menu"))
+            // Its taller rows may not fit in a phone: then it scrolls.
+            .when(t.phone.is_some(), |d| {
+                let covered = crate::touch::covered(window);
+                d.max_h(window.viewport_size().height - covered.top - covered.bottom - t.space_4).overflow_y_scroll()
+            });
         match self.animate {
             Some(id) => pop_in(menu, id, &t).into_any_element(),
             None => menu.into_any_element(),
@@ -1198,9 +1223,28 @@ pub struct Dialog {
     layer: bool,
     leaving: bool,
     epoch: usize,
+    place: Place,
+    step: Option<(usize, bool)>,
     on_backdrop: Option<ClickHandler>,
     actions: Vec<AnyElement>,
     children: Vec<AnyElement>,
+}
+
+/// Where a [`Dialog`] goes. On a phone it is always the sheet on the bottom edge.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    /// In the middle, over the dimmed window: only for what has to be answered before going on.
+    Center,
+    /// A card next to where the pointer was when it opened, as a menu.
+    Beside,
+    /// A column on the right edge of its parent, this far from its top and bottom; the rest can still be used.
+    Side(Pixels, Pixels),
+}
+
+/// What a stepped [`Dialog`] remembers between frames: the height its body asks for, the step it opened at.
+struct StepSize {
+    natural: Option<Pixels>,
+    first: usize,
 }
 
 impl Dialog {
@@ -1214,10 +1258,18 @@ impl Dialog {
             layer: false,
             leaving: false,
             epoch: 0,
+            place: Place::Center,
+            step: None,
             on_backdrop: None,
             actions: Vec::new(),
             children: Vec::new(),
         }
+    }
+    /// A dialog of several steps: changing `n` slides the new contents in (from the right going `forward`,
+    /// else from the left), and the body's height glides whenever its contents change size.
+    pub fn step(mut self, n: usize, forward: bool) -> Self {
+        self.step = Some((n, forward));
+        self
     }
     /// Card width (default: `dialog_width`).
     pub fn width(mut self, width: Pixels) -> Self {
@@ -1232,6 +1284,19 @@ impl Dialog {
     /// A tinted icon tile before the title (`danger`: red instead of the accent).
     pub fn icon(mut self, icon: IconName, danger: bool) -> Self {
         self.icon = Some((icon, danger));
+        self
+    }
+    /// As a card next to the pointer, like a menu: nothing is dimmed and a press outside calls
+    /// `on_backdrop_click`. For a choice made on something just clicked. It needs `epoch`.
+    pub fn beside(mut self) -> Self {
+        self.place = Place::Beside;
+        self
+    }
+    /// As a column on the right edge of the (positioned) parent: nothing is dimmed and the rest of the app can
+    /// be used. A press outside does nothing: it closes with its buttons (and Escape, if its owner handles it). `top` and `bottom`: what it
+    /// leaves free of the parent (the tab strip and the status bar, for the whole window).
+    pub fn side(mut self, top: Pixels, bottom: Pixels) -> Self {
+        self.place = Place::Side(top, bottom);
         self
     }
     /// Draw above everything else (deferred); the parent must be a full-size root.
@@ -1290,8 +1355,12 @@ pub fn modal_shown(window: &Window, cx: &App) -> bool {
 
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        mark_modal(window, cx);
         let t = tokens(cx).clone();
+        let place = if t.phone.is_some() { Place::Center } else { self.place };
+        if place == Place::Center {
+            mark_modal(window, cx);
+        }
+        let outside = self.on_backdrop.clone();
         // `occlude` keeps hover and clicks from reaching whatever sits under the backdrop; the
         // card occludes too, so a click on it never reaches the backdrop handler.
         let mut backdrop = div()
@@ -1302,25 +1371,32 @@ impl RenderOnce for Dialog {
             .size_full()
             .occlude()
             .flex()
-            .items_center()
+            .map(|d| if t.phone.is_some() { d.items_end() } else { d.items_center() })
             .justify_center()
-            .bg(t.backdrop);
+            .bg(t.backdrop)
+            // In what the keyboard on the screen (and, on a phone, the system) leaves.
+            .map(|d| {
+                let covered = crate::touch::covered(window);
+                if t.phone.is_some() { d.pt(covered.top).pb(crate::touch::keyboard_height(window)) } else { d.pb(crate::touch::keyboard_height(window)) }
+            });
         if let (Some(h), false) = (self.on_backdrop, self.leaving) {
             backdrop = backdrop.on_click(move |e, w, cx| h(e, w, cx));
         }
-        let card = raised(&t)
-            .id("dialog-card")
-            .occlude()
-            .w(self.width.unwrap_or(t.dialog_width))
-            .max_w(relative(0.94))
-            .max_h(relative(0.9))
-            .rounded(t.radius_lg)
-            .p(t.space_5)
+        let step = self.step.map(|(n, forward)| {
+            let size = window.use_keyed_state("dialog-step-size", cx, |_, _| StepSize { natural: None, first: n });
+            let (natural, first) = (size.read(cx).natural, size.read(cx).first);
+            let height = natural.map(|h| px(glided("dialog-step-h", &t, f32::from(h), t.motion_slow, 0., window, cx)));
+            // The first step comes in with the card.
+            ((n != first).then_some((n, forward)), size, height)
+        });
+        let stepped = step.is_some();
+        let bare = self.title.is_empty() && self.icon.is_none();
+        let contents = div()
             .flex()
             .flex_col()
+            .min_h_0()
             .gap(t.space_3)
-            .text_color(t.text)
-            .child({
+            .children((!bare).then(|| {
                 let heading = div()
                     .flex()
                     .flex_col()
@@ -1356,9 +1432,10 @@ impl RenderOnce for Dialog {
                         )
                         .child(heading)
                         .into_any_element(),
-                    None => heading.into_any_element(),
+                    // In a row: in the column its `flex_1` would take height from the body.
+                    None => div().flex().flex_none().child(heading).into_any_element(),
                 }
-            })
+            }))
             .child(
                 // The body scrolls when the card would not fit the window (the card is capped at 90 % of
                 // it; title and actions stay put). GPUI pitfall: a scrolling column whose only child is
@@ -1367,7 +1444,10 @@ impl RenderOnce for Dialog {
                     .id("dialog-body")
                     .flex()
                     .flex_col()
-                    .flex_1()
+                    .map(|d| match step.as_ref().and_then(|s| s.2) {
+                        Some(h) => d.flex_initial().h(h),
+                        None => d.flex_1(),
+                    })
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(
@@ -1379,10 +1459,81 @@ impl RenderOnce for Dialog {
                             .text_size(t.text_md)
                             .line_height(relative(t.line_relaxed))
                             .text_color(t.text_secondary)
-                            .children(self.children),
+                            .relative()
+                            .children(self.children)
+                            .children(step.as_ref().map(|(_, size, _)| {
+                                let size = size.clone();
+                                canvas(
+                                    move |b, window, cx| {
+                                        if size.read(cx).natural != Some(b.size.height) {
+                                            size.update(cx, |s, _| s.natural = Some(b.size.height));
+                                            window.request_animation_frame();
+                                        }
+                                    },
+                                    |_, _, _, _| (),
+                                )
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                            })),
                     ),
             )
-            .child(div().flex().flex_none().justify_end().gap(t.space_2).pt(t.space_2).children(self.actions));
+            .child(div().flex().flex_none().when(t.phone.is_some(), |d| d.flex_wrap()).justify_end().gap(t.space_2).pt(t.space_2).children(self.actions));
+        let contents = match step.and_then(|s| s.0) {
+            Some((n, forward)) => {
+                let edge = if forward { Edge::Right } else { Edge::Left };
+                slide_in(contents, replay_id("dialog-step-in", n), &t, edge, t.space_4, t.motion_slow).into_any_element()
+            }
+            None => contents.into_any_element(),
+        };
+        if place != Place::Center {
+            let card = raised(&t).id("dialog-card").occlude().flex().flex_col().when(stepped, |d| d.overflow_hidden()).text_color(t.text).child(contents);
+            let view = window.viewport_size();
+            let Place::Side(top, bottom) = place else {
+                // Where the pointer was: it stays there while the pointer moves.
+                let at = *window.use_keyed_state(replay_id("dialog-at", self.epoch), cx, |window, _| window.mouse_position()).read(cx);
+                let card = card.p(t.space_4).rounded(t.radius_lg).w(self.width.unwrap_or(px(360.)).min(view.width * 0.94)).max_h(view.height * 0.8);
+                let card = if self.leaving {
+                    leave(card, replay_id("dialog-card-out", self.epoch), &t, Edge::Bottom, px(6.)).into_any_element()
+                } else {
+                    let card = card.when_some(outside, |d, h| d.on_mouse_down_out(move |_, w, cx| h(&ClickEvent::default(), w, cx)));
+                    pop_in(card, replay_id("dialog-card-in", self.epoch), &t).into_any_element()
+                };
+                return deferred(gpui::anchored().position(at).snap_to_window_with_margin(px(8.)).child(card)).with_priority(2).into_any_element();
+            };
+            let card = card.size_full().p(t.space_5).rounded(t.radius_lg);
+            let card = if self.leaving {
+                leave(card, replay_id("dialog-card-out", self.epoch), &t, Edge::Right, px(24.)).into_any_element()
+            } else {
+                slide_in(card, replay_id("dialog-card-in", self.epoch), &t, Edge::Right, px(24.), t.motion_slow).into_any_element()
+            };
+            // The frame does not occlude: only the column takes the mouse.
+            let el = div()
+                .absolute()
+                .top(top)
+                .right(t.space_2)
+                .bottom(bottom)
+                .w(self.width.unwrap_or(t.dialog_width))
+                .max_w(relative(0.94))
+                .child(card);
+            return if self.layer { deferred(el).with_priority(1).into_any_element() } else { el.into_any_element() };
+        }
+        let card = raised(&t)
+            .id("dialog-card")
+            .occlude()
+            .max_h(relative(0.9))
+            .p(t.space_5)
+            .map(|d| match t.phone {
+                // On the bottom edge (or the keyboard), where the thumb is.
+                Some(_) => d.w_full().rounded_t(px(22.)).pb(t.space_5 + crate::touch::home_bar(window)),
+                None => d.w(self.width.unwrap_or(t.dialog_width)).max_w(relative(0.94)).rounded(t.radius_lg),
+            })
+            .flex()
+            .flex_col()
+            .when(stepped, |d| d.overflow_hidden())
+            .text_color(t.text)
+            .child(contents);
         // Entrance: backdrop fades, card pops. Leave: backdrop fades out (opacity only, so its
         // `absolute` positioning survives), card sinks.
         let el = if self.leaving {
@@ -1396,7 +1547,15 @@ impl RenderOnce for Dialog {
             let card = pop_in(card, replay_id("dialog-card-in", self.epoch), &t);
             fade_in(backdrop.child(card), replay_id("dialog-in", self.epoch), &t).into_any_element()
         };
-        if self.layer { deferred(el).with_priority(2).into_any_element() } else { el }
+        match (self.layer, t.phone) {
+            // A phone's sheet goes over the whole screen, also when a part of it shows it (the bars stay under).
+            (true, Some(_)) => {
+                let all = div().relative().w(window.viewport_size().width).h(window.viewport_size().height).child(el);
+                deferred(gpui::anchored().position(gpui::point(px(0.), px(0.))).child(all)).with_priority(2).into_any_element()
+            }
+            (true, None) => deferred(el).with_priority(2).into_any_element(),
+            _ => el,
+        }
     }
 }
 

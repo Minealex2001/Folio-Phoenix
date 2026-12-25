@@ -661,7 +661,7 @@ impl RenderOnce for MiniCalendar {
 
         let rows = month_grid_from(self.year, self.month, self.week_start).into_iter().map(|week| {
             div().flex().children(week.into_iter().map(|cell| {
-                let slot = div().flex_1().h(t.control_md).flex().items_center().justify_center();
+                let slot = div().flex_1().min_w_0().h(t.control_md).flex().items_center().justify_center();
                 let Some(day) = cell else { return slot.into_any_element() };
                 let selected = self.selected == Some(day);
                 let is_today = self.today == Some(day);
@@ -678,7 +678,10 @@ impl RenderOnce for MiniCalendar {
                 let el = div()
                     .id(sub(&self.id, &format!("d{day}")))
                     .relative()
-                    .size(t.control_md)
+                    // (its own size, or all the column when that is narrower)
+                    .w_full()
+                    .max_w(t.control_md)
+                    .h(t.control_md)
                     .flex()
                     .items_center()
                     .justify_center()

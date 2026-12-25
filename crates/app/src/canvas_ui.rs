@@ -184,7 +184,12 @@ fn text_button(t: &Tokens, id: impl Into<ElementId>, icon: Option<IconName>, lab
         .when(!on, |d| d.hover(|s| s.bg(t.surface_hover).text_color(t.text)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .children(icon.map(|i| Icon::new(i).size(t.icon_sm).color(if on { t.accent } else { t.text_faint })))
-        .child(label.into())
+        .children(Some(label.into()).filter(|l: &SharedString| !l.is_empty()))
+}
+
+/// The words of a button of the top bar: none on a phone, where the icon has to do.
+fn word(t: &Tokens, s: &'static str) -> &'static str {
+    if t.phone.is_some() { "" } else { s }
 }
 
 /// Fill colours offered: the theme's own (stored as their colour now) and the old app's pastels.
@@ -365,7 +370,7 @@ impl CanvasView {
                     .child(div().text_size(t.text_lg).text_color(t.text_strong).child(folio_i18n::tr_static!("views-canvas-title")))
                     .child(div().flex_1().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(summary)))
                     .child(
-                        text_button(t, "cv-open", Some(IconName::Maximize2), folio_i18n::tr_static!("views-canvas-fullscreen"), false)
+                        text_button(t, "cv-open", Some(IconName::Maximize2), word(t, folio_i18n::tr_static!("views-canvas-fullscreen")), false)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(CanvasEvent::Fullscreen(true)))),
                     ),
             )
@@ -388,7 +393,7 @@ impl CanvasView {
             .border_color(t.border_subtle)
             .bg(t.bg_content)
             .child(
-                text_button(t, "cv-back", Some(IconName::ArrowLeft), folio_i18n::tr_static!("views-canvas-back-to-page"), false)
+                text_button(t, "cv-back", Some(IconName::ArrowLeft), word(t, folio_i18n::tr_static!("views-canvas-back-to-page")), false)
                     .tooltip(Tooltip::with_kbd(folio_i18n::tr_static!("views-canvas-back-to-page"), "Esc"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(CanvasEvent::Fullscreen(false)))),
             )
@@ -397,17 +402,17 @@ impl CanvasView {
             .child(div().flex_1().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if self.error.is_some() { folio_i18n::tr!("views-canvas-readonly-cannot-read") } else { d.summary() })))
             .when(!self.read_only(), |row| {
                 row.child(
-                    text_button(t, "cv-tpl", Some(IconName::Sparkles), folio_i18n::tr_static!("views-canvas-templates"), self.popup == Some(Popup::Templates))
+                    text_button(t, "cv-tpl", Some(IconName::Sparkles), word(t, folio_i18n::tr_static!("views-canvas-templates")), self.popup == Some(Popup::Templates))
                         .on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Templates, cx))),
                 )
             })
             .child(
-                text_button(t, "cv-search", Some(IconName::Search), folio_i18n::tr_static!("common-search"), searching)
+                text_button(t, "cv-search", Some(IconName::Search), word(t, folio_i18n::tr_static!("common-search")), searching)
                     .tooltip(Tooltip::with_kbd(folio_i18n::tr_static!("views-canvas-search-tip"), crate::wording::shortcut("Mod+F")))
                     .on_click(cx.listener(|v, _, window, cx| if v.search.is_some() { v.close_search(window, cx) } else { v.open_search(window, cx) })),
             )
             .child(
-                text_button(t, "cv-export", Some(IconName::Download), folio_i18n::tr_static!("views-canvas-export"), self.popup == Some(Popup::Export))
+                text_button(t, "cv-export", Some(IconName::Download), word(t, folio_i18n::tr_static!("views-canvas-export")), self.popup == Some(Popup::Export))
                     .on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Export, cx))),
             )
             .into_any_element()
@@ -988,7 +993,7 @@ impl CanvasView {
     fn render_full(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let pal = Pal::of(t);
         let _ = window;
-        let mut body = div().relative().flex_1().min_h_0().overflow_hidden().child(self.surface(cx));
+        let mut body = div().relative().flex_1().min_h_0().overflow_hidden().child(self.surface(cx)).child(folio_ui::touch::direct());
         if self.read_only() {
             body = body.child(
                 div().absolute().top(px(14.)).left_0().right_0().flex().justify_center().child(

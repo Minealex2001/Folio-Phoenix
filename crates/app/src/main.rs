@@ -6,9 +6,11 @@
 
 mod app;
 mod app_menu;
+mod ask;
 mod app_menu_ui;
 mod crash;
 mod crash_ui;
+mod desktop_only;
 mod formula_view;
 mod diag;
 mod backups;
@@ -24,6 +26,8 @@ mod instance;
 mod shell;
 mod titlebar;
 mod tray;
+#[cfg(target_arch = "wasm32")]
+mod web;
 mod window_frame;
 mod field;
 mod textarea;
@@ -32,6 +36,7 @@ mod pc_load;
 mod keys;
 mod quick_unlock;
 mod lock;
+mod cloud;
 mod lock_app;
 mod nbmeta;
 mod onb_scene;
@@ -59,6 +64,7 @@ mod overview;
 mod screens;
 mod tasks;
 mod meeting;
+mod meet_far;
 mod engine;
 mod engine_fake;
 mod engine_worker;
@@ -79,6 +85,7 @@ mod model_source;
 mod model_source_ui;
 mod meetings_glue;
 mod capture;
+mod capture_into;
 mod acct_secrets;
 mod cal_account_dialog;
 mod cal_accounts;
@@ -97,7 +104,7 @@ mod cal_home;
 mod calendar_view;
 mod cal_model;
 mod cal_sheet;
-mod dateparse;
+use folio_store::dateparse;
 #[cfg(test)]
 mod demo_seed;
 mod attach;
@@ -108,7 +115,7 @@ mod embed_preview;
 mod file_block;
 mod kinds;
 mod database;
-mod kanban;
+use folio_interop::kanban;
 mod kanban_board;
 mod kanban_view;
 mod drive_data;
@@ -132,7 +139,7 @@ mod canvas_clip;
 mod canvas_raster;
 mod canvas_preview;
 mod canvas_cards;
-mod task_block;
+use folio_interop::task_block;
 mod task_view;
 mod task_when;
 mod code;
@@ -141,17 +148,21 @@ mod paste;
 mod web_save;
 mod page_code;
 mod image;
+mod page_draw;
 mod page_ext;
 mod emoji_pop;
 mod page_header;
+mod page_live;
+mod peers;
 mod page_header_pop;
 mod page_props;
 mod page_quill;
 mod page_float;
 mod registry;
 mod slash;
-mod table;
+use folio_core::table;
 mod chrome;
+mod picker;
 mod prefs;
 mod tabs;
 mod nav_history;
@@ -172,25 +183,28 @@ mod history;
 mod history_model;
 mod history_view;
 mod graph_canvas;
-mod graph_layout;
-mod graph_model;
-mod graph_panel;
+use folio_store::{graph_layout, graph_model};
 mod graph_preview;
 mod graph_view;
 mod links_view;
 mod maintenance;
+mod side_resize;
 mod side_screens;
+mod threads;
 mod toasts;
 mod trash_view;
 mod ids;
 mod markup;
 mod model;
-mod notebooks;
+use folio_store::notebooks;
 mod ops;
 mod opener;
 mod page;
 mod paths;
 mod perf;
+mod phone;
+mod text_menu;
+mod fingers;
 mod search;
 mod selection;
 mod shortcuts;
@@ -362,7 +376,7 @@ fn quit_running_command() -> Option<i32> {
         eprintln!("--quit-running: no data folder");
         return Some(1);
     };
-    let q = instance::quit_running(&instance::key_for(&dir), std::time::Duration::from_secs(30));
+    let q = instance::quit_running(&instance::key_for(&dir), web_time::Duration::from_secs(30));
     println!("quit-running: {}", match q {
         instance::Quit::NotRunning => "not running",
         instance::Quit::Closed => "closed",
@@ -380,15 +394,16 @@ fn wait_pid_arg() -> Option<u32> {
 }
 
 /// When the process started: the startup times of the log count from here.
-pub static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+pub static START: std::sync::OnceLock<web_time::Instant> = std::sync::OnceLock::new();
 
 /// Milliseconds since the process started, for the log.
 pub fn since_start() -> diag::Value {
     START.get().map(|t| diag::since(*t)).unwrap_or(diag::Value::Word("-"))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    START.get_or_init(std::time::Instant::now);
+    START.get_or_init(web_time::Instant::now);
     attach_parent_console();
     if let Some(code) = autostart_command() {
         std::process::exit(code);
@@ -407,7 +422,7 @@ fn main() {
     // A copy that takes over (after «Mover a Aplicaciones» or an installer): the old process quits first, so the
     // data folder is free to claim. Bounded: a process that never ends must not keep Folio from opening.
     if let Some(pid) = wait_pid_arg()
-        && !instance::wait_for_exit(pid, std::time::Duration::from_secs(30))
+        && !instance::wait_for_exit(pid, web_time::Duration::from_secs(30))
     {
         eprintln!("[folio] process {pid} did not end in 30 s; going on");
     }
@@ -497,11 +512,31 @@ fn main() {
     }
     // Double-clicking a backup in Explorer opens Folio on it (Windows; see file_assoc.rs for the others).
     // Never during cargo test: this is the real program only.
-    std::thread::spawn(file_assoc::ensure_registered);
+    crate::threads::spawn(file_assoc::ensure_registered);
     // Started by «Mover a Aplicaciones» from a disk image: this copy ejects the disk (macOS; nothing elsewhere).
     relocate::after_arrival(&relocate::arrival());
+    run_window(gpui_platform::application(), startup, settings_dir, instance_key, background);
+}
+
+/// The page starts it once its storage is open (`web::start`).
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(target_arch = "wasm32")]
+fn run_app() {
+    START.get_or_init(web_time::Instant::now);
+    let dir = PathBuf::from(web::DATA);
+    let theirs = web::language();
+    folio_i18n::set_names_lang(prefs::names_language_at_start(&dir, folio_i18n::resolve(theirs.as_deref())));
+    let stored = prefs::Settings::load(&dir).language;
+    folio_i18n::set_lang(folio_i18n::resolve(stored.as_deref().or(theirs.as_deref())));
+    let startup = Startup { source: Source::MostRecent, open_largest: false, data_dir: Some(dir.clone()) };
+    run_window(gpui_platform::single_threaded_web(), startup, Some(dir), None, false);
+}
+
+fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<PathBuf>, instance_key: Option<String>, background: bool) {
     // shell::hooks: Dock reopen, and files macOS hands to the running app (they reach file_assoc's queue).
-    shell::hooks(gpui_platform::application().with_assets(folio_ui::Assets)).run(move |cx: &mut App| {
+    shell::hooks(app.with_assets(folio_ui::Assets)).run(move |cx: &mut App| {
         // Tokens first (they register the bundled fonts); the Theme adapter follows them.
         let settings = settings_dir.as_deref().map(prefs::Settings::load).unwrap_or_default();
         folio_ui::init(cx, folio_ui::Appearance::Dark);
@@ -520,6 +555,12 @@ fn main() {
         crate::app_menu::install(cx);
 
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        // Test hook (debug builds only): `FOLIO_TEST_WINDOW=390x760`, the size of a phone (`phone.rs`).
+        let test: Option<(f32, f32)> = std::env::var("FOLIO_TEST_WINDOW").ok().filter(|_| cfg!(debug_assertions)).and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        });
+        let bounds = test.map_or(bounds, |(w, h)| Bounds::new(gpui::point(px(0.), px(0.)), size(px(w), px(h))));
         let row = folio_ui::tokens(cx).tab_strip_height;
         let perf = Rc::new(RefCell::new(perf::Perf::default()));
         let opened = cx.open_window(
@@ -538,7 +579,7 @@ fn main() {
                 show: !background,
                 // Below this the chrome (sidebar, tabs, right panel) leaves the screens too little
                 // room; the old Flutter app's minimum was 1280x720, this one tolerates a little less.
-                window_min_size: Some(size(px(960.), px(600.))),
+                window_min_size: test.is_none().then_some(size(px(960.), px(600.))),
                 ..Default::default()
             },
             move |window, cx| {
@@ -555,6 +596,7 @@ fn main() {
                     })
                     .detach();
                 window.on_window_should_close(cx, |_, cx| shell::should_close(cx));
+                fingers::watch(window, cx);
                 window.observe_window_visibility(|vis, _, cx| shell::visibility_changed(vis, cx)).detach();
                 let app = cx.new(|cx| {
                     // Something activated the hidden window (the floating meeting window's «Abrir en
@@ -569,7 +611,7 @@ fn main() {
                     .detach();
                     FolioApp::new(startup, perf, settings_dir, cx)
                 });
-                let t0 = std::time::Instant::now();
+                let t0 = web_time::Instant::now();
                 cx.global::<theme::Theme>().warm_text(window);
                 trace!("warm_text: {:.1} ms", t0.elapsed().as_secs_f64() * 1000.);
                 app
@@ -583,6 +625,14 @@ fn main() {
             }
             Ok(main) => cx.update(|cx| {
                 diag::info("startup: window open", &[("since_start_ms", since_start())]);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    web::painted();
+                    web::shown(main, cx);
+                }
+                if let Ok(c) = main.read(cx).map(|a| a.cloud.clone()) {
+                    cx.set_global(cloud::boxes::CloudGlobal(c));
+                }
                 let hwnd = main.update(cx, |_, window, _| shell::hwnd_of(window)).unwrap_or(0);
                 // The tray window carries the instance's class name, so a second start can find it.
                 let rx = tray::create(tray_class.as_deref().unwrap_or("Folio.Tray"));
@@ -593,7 +643,7 @@ fn main() {
                 }
                 // Debug builds: FOLIO_DEBUG_ERROR=<ms> panics on a background thread, an error Folio survives.
                 if let Some(after) = crash::debug_error_after() {
-                    std::thread::Builder::new()
+                    crate::threads::Builder::new()
                         .name("folio-debug-error".into())
                         .spawn(move || {
                             std::thread::sleep(after);
@@ -619,6 +669,7 @@ fn main() {
                 if let Some(g) = cx.try_global::<app::WriterGlobal>() {
                     g.shutdown();
                 }
+                cloud::boxes::on_quit(cx);
                 crash::clean_exit();
                 cx.quit();
             }
@@ -630,6 +681,7 @@ fn main() {
             if let Some(g) = cx.try_global::<app::WriterGlobal>() {
                 g.shutdown();
             }
+            cloud::boxes::on_quit(cx);
             crash::clean_exit();
             async {}
         })

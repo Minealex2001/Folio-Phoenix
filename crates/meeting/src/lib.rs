@@ -8,6 +8,7 @@
 //! - [`journal`] and [`wav`]: the session folder that survives a crash;
 //! - [`models`]: the Whisper models, their download and the choice for this computer;
 //! - [`player`]: playback for the meeting page; [`sys`]: disk space, privacy switch, Job Object;
+//! - [`whisper`]: whisper.cpp itself (feature `whisper`), for the worker and for the phone;
 //! - [`calls`]: which programs capture from a microphone now (to notice a call starting).
 
 pub mod voices;
@@ -26,12 +27,16 @@ pub fn set_lang_from_env() {
 }
 
 pub mod calls;
+#[cfg(not(target_os = "android"))]
 pub mod capture;
 #[cfg(feature = "community1")]
 pub mod community1;
 pub mod dsp;
+pub mod far;
+pub mod flac;
 pub mod journal;
 pub mod models;
+#[cfg(not(target_os = "android"))]
 pub mod player;
 pub mod proto;
 pub mod session;
@@ -41,6 +46,9 @@ pub mod sys;
 pub mod transcribe;
 pub mod vad;
 pub mod wav;
+#[cfg(feature = "whisper")]
+pub mod whisper;
+#[cfg(not(target_os = "android"))]
 pub mod worker;
 
 #[cfg(test)]

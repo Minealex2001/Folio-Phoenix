@@ -1,3 +1,5 @@
+editor-blocks-awaited = Pendiente de sincronizar
+editor-blocks-awaited-hint = Aparecerá en cuanto llegue
 editor-blocks-choose-file = Elegir archivo
 editor-blocks-url-placeholder = Dirección: https://…
 editor-blocks-address = Dirección
@@ -31,6 +33,10 @@ editor-blocks-column = Columna
 editor-blocks-remote-image = Imagen remota · { $host }
 editor-blocks-load-image = Cargar imagen
 editor-blocks-image-drop = Pega o suelta una imagen aquí
+editor-blocks-files-failed = { $count ->
+    [one] No se pudo añadir un archivo
+   *[other] No se pudieron añadir { $count } archivos
+}
 editor-blocks-image-failed = No se pudo cargar la imagen
 editor-blocks-ask-quill = Pregúntale a Quill ({ $shortcut })
 editor-blocks-quill-blocks = Quill · { $n } bloques

@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use web_time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -200,7 +200,7 @@ fn import_path(dir: &Path, m: &ModelSpec) -> PathBuf {
 /// catalogue, then renamed (or unpacked) into place, as a download is. `src` is only read. `done` counts the
 /// bytes copied; `cancel` stops and removes the copy. `Ok(false)` = cancelled. Blocking.
 pub fn import(dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<bool, String> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     folio_log::info("meetings: importing model from a file", &[("model", folio_log::text(m.name)), ("source", src.into())]);
     let r = import_inner(dir, m, src, done, cancel);
     match &r {
@@ -339,7 +339,7 @@ fn host_of(url: &str) -> String {
 }
 
 fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let r = fetch_inner(dir, m, url, sh);
     let (have, _) = (sh.done.load(Ordering::Relaxed), ());
     let ms = t0.elapsed().as_millis().max(1) as u64;

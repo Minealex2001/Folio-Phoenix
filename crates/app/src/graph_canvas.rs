@@ -7,7 +7,7 @@
 //! mouse handling. Whoever hosts the canvas listens to [`CanvasEvent`]s.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::{Appearance, Tokens, tokens};
 use gpui::prelude::*;
@@ -18,13 +18,6 @@ use gpui::{
 };
 
 use crate::graph_layout::{Cmd, Edge, Input, Params, Runner, View, MAX_ZOOM};
-
-/// Which of the two screens the canvas serves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
-    Full,
-    Local,
-}
 
 /// What the canvas needs to know about one node.
 #[derive(Clone, Debug)]
@@ -166,7 +159,6 @@ const LABEL_MAX: usize = 70;
 
 /// The drawing surface.
 pub struct GraphCanvas {
-    mode: Mode,
     focus: FocusHandle,
     scene: Scene,
     runner: Option<Runner>,
@@ -216,7 +208,7 @@ impl Focusable for GraphCanvas {
 }
 
 impl GraphCanvas {
-    pub fn new(mode: Mode, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let empty = Scene {
             nodes: vec![],
             edges: vec![],
@@ -229,7 +221,6 @@ impl GraphCanvas {
             centre: None,
         };
         Self {
-            mode,
             focus: cx.focus_handle(),
             scene: empty,
             runner: None,
@@ -514,7 +505,7 @@ impl GraphCanvas {
         if !any || self.size[0] < 2. {
             return self.goal;
         }
-        let (margin, max_k) = if self.mode == Mode::Full { (50., 1.6) } else { (34., 1.5) };
+        let (margin, max_k) = (50., 1.6);
         View::fit([x0, y0, x1, y1], self.size[0], self.size[1], self.inset, margin, max_k)
     }
 
@@ -661,7 +652,7 @@ impl GraphCanvas {
     /// The button went up (or was lost): a press without a drag is a click.
     fn finish_press(&mut self, cx: &mut Context<Self>) {
         if let Some(d) = self.drag.take() {
-            if !d.moved {
+            if !d.moved && !folio_ui::touch::cancelled() {
                 self.pulse[d.node] = 1.;
                 if d.clicks >= 2 {
                     cx.emit(CanvasEvent::DoubleClick(d.node));
@@ -673,6 +664,7 @@ impl GraphCanvas {
         }
         if let Some(p) = self.pan.take()
             && !p.moved
+            && !folio_ui::touch::cancelled()
         {
             cx.emit(CanvasEvent::Background);
         }
@@ -845,7 +837,7 @@ impl GraphCanvas {
     }
 
     fn paint_dots(&self, bounds: Bounds<Pixels>, pal: &Pal, window: &mut Window) {
-        let step = if self.mode == Mode::Full { 26. } else { 22. };
+        let step = 26.;
         let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let c = alpha(pal.faint, 0.26);
         let mut y = 0.;
@@ -992,9 +984,6 @@ impl GraphCanvas {
         if self.selected == Some(i) {
             return true;
         }
-        if self.mode == Mode::Local {
-            return true;
-        }
         if self.hover_set.is_some() || self.matches.is_some() {
             return false;
         }
@@ -1108,6 +1097,16 @@ impl Render for GraphCanvas {
                     }
                 });
                 let (m, hb) = (me.clone(), hitbox.clone());
+                window.on_mouse_event(move |ev: &gpui::PinchEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Bubble && hb.is_hovered(window) {
+                        m.update(cx, |this, cx| {
+                            let at = this.rel(origin, ev.position);
+                            this.zoom_at(1. + ev.delta, at, cx);
+                        });
+                        cx.stop_propagation();
+                    }
+                });
+                let (m, hb) = (me.clone(), hitbox.clone());
                 window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
                     if phase == gpui::DispatchPhase::Bubble && hb.is_hovered(window) {
                         m.update(cx, |this, cx| this.wheel(ev, origin, cx));
@@ -1125,5 +1124,6 @@ impl Render for GraphCanvas {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key_down(ev, cx)))
             .child(surface)
+            .child(folio_ui::touch::direct())
     }
 }

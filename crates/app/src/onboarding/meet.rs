@@ -257,7 +257,7 @@ impl Onboarding {
         // The speaker models follow the transcription model; this keeps going after entering Folio.
         if speakers {
             let cancel = self.dl_cancel.clone();
-            std::thread::spawn(move || {
+            crate::threads::spawn(move || {
                 loop {
                     std::thread::sleep(Duration::from_millis(500));
                     if cancel.load(Ordering::SeqCst) {
@@ -280,7 +280,7 @@ impl Onboarding {
         self.dl_meet = false;
         let model = self.meeting_model(cx);
         // Pausing joins the download thread: not on the UI thread. What was fetched is removed.
-        std::thread::spawn(move || {
+        crate::threads::spawn(move || {
             mm::pause();
             for m in std::iter::once(model).chain(SPEAKER_MODELS.iter()) {
                 if mm::state(m) != ModelState::Ready

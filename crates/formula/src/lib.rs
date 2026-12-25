@@ -16,8 +16,9 @@
 
 use folio_i18n::tr;
 use std::ops::Range;
-use std::time::Duration;
+use web_time::Duration;
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
 pub mod guard;
 mod mermaid;
 mod raster;
@@ -261,15 +262,32 @@ pub fn render_svg(lang: Lang, src: &str, em_px: f32, pal: &Palette) -> Result<Re
 /// [`render_svg`] and, with `scale` (device pixels per SVG unit), its bitmap; on a thread of its own
 /// with [`DEADLINE`], so a pathological source never blocks or crashes the caller.
 pub fn render(lang: Lang, src: &str, em_px: f32, pal: &Palette, scale: Option<f32>) -> Result<(Rendered, Option<Bitmap>), Problem> {
+    #[cfg(target_arch = "wasm32")]
+    let what = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        (src, matches!(lang, Lang::Mermaid)).hash(&mut h);
+        h.finish()
+    };
     let (src, pal) = (src.to_string(), pal.clone());
-    guard::run(DEADLINE, move || -> Result<(Rendered, Option<Bitmap>), Problem> {
+    let draw = move || -> Result<(Rendered, Option<Bitmap>), Problem> {
         let r = render_svg(lang, &src, em_px, &pal)?;
         let bmp = match scale {
             Some(s) => Some(rasterize(&r, s)?),
             None => None,
         };
         Ok((r, bmp))
-    })?
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // Reading the system's fonts for the first time is not the source's fault: it does not count in its time.
+        if scale.is_some() {
+            raster::fonts();
+        }
+        return guard::run(DEADLINE, draw)?;
+    }
+    #[cfg(target_arch = "wasm32")]
+    return guard::run_here(what, draw)?;
 }
 
 /// Load the fonts (system fonts, the bundled Inter) and the KaTeX tables ahead of the first

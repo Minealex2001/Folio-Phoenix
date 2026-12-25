@@ -48,6 +48,26 @@ pub enum Claim {
     Second,
 }
 
+#[cfg(target_arch = "wasm32")]
+mod browser {
+    //! One page is one Folio, and `folio_store::web::start` sees to the other tabs.
+    use super::*;
+
+    pub fn claim(_: &str, _: bool, _: Option<&Path>) -> Claim {
+        Claim::First(Guard(0))
+    }
+
+    pub fn quit_running(_: &str, _: web_time::Duration) -> Quit {
+        Quit::NotRunning
+    }
+
+    pub fn wait_for_exit(_: u32, _: web_time::Duration) -> bool {
+        true
+    }
+}
+#[cfg(target_arch = "wasm32")]
+pub use browser::*;
+
 /// Holds the mutex handle (closed by Windows when the process ends).
 pub struct Guard(#[allow(dead_code)] isize);
 
@@ -202,7 +222,7 @@ fn signal_running(key: &str, open: Option<&Path>) {
             crate::diag::info("instance: notified the running instance", &[("target_pid", pid.into()), ("with_backup", open.is_some().into())]);
             return;
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(web_time::Duration::from_millis(100));
     }
     crate::diag::warn("instance: another Folio with this data folder did not answer in 5 s", &[]);
 }
@@ -226,7 +246,7 @@ pub fn wide(s: &str) -> Vec<u16> {
 // macOS and Linux: the line `quit` on the instance's socket, answered `ok` or `busy` on the same connection.
 
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// What the instance answers to `quit` on the socket.
 #[cfg_attr(windows, allow(dead_code))]
@@ -426,7 +446,7 @@ mod tests {
     /// Waits for `want` to reach the restore queue (other tests may queue files too: only ours count).
     #[cfg(unix)]
     fn wait_queued(want: &Path) -> bool {
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         while t0.elapsed().as_secs() < 5 {
             let got = crate::file_assoc::take_pending();
             let hit = got.iter().any(|p| p == want);
@@ -436,7 +456,7 @@ mod tests {
             if hit {
                 return true;
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::thread::sleep(web_time::Duration::from_millis(20));
         }
         false
     }

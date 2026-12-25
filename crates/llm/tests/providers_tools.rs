@@ -283,7 +283,7 @@ fn anthropic_sends_tools_and_joins_input_json() {
     let done = r.unwrap();
     assert_eq!(text, "Miro tus notas.");
     assert!(!done.truncated);
-    assert_eq!(done.usage, Some(Usage { prompt_tokens: 50, completion_tokens: 89 }));
+    assert_eq!(done.usage, Some(Usage { prompt_tokens: 50, completion_tokens: 89, ..Default::default() }));
     assert_eq!(done.tool_calls.len(), 2);
     assert_eq!(done.tool_calls[0].id, "toolu_01");
     assert_eq!(done.tool_calls[0].arguments, json!({"query": "lanzamiento"}));

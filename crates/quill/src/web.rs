@@ -6,7 +6,7 @@
 //! Both read (never ask). What they return is a `<source kind="web">` ([`crate::prompt::web_block`]) and taints the
 //! turn ([`crate::tools::Taint::web`]): a change after it always asks.
 
-use folio_llm::{CancelToken, ChatProvider, ChatRequest, LlmError, ToolCall, ToolSpec};
+use folio_llm::{CancelToken, ChatProvider, ChatRequest, LlmError, ToolCall, ToolSpec, now};
 
 use crate::Source;
 use serde_json::{Value, json};
@@ -123,6 +123,11 @@ the question, with concrete facts, dates and figures, without making anything up
 /// The provider's own web search as a request of its own, without tools (Gemini can't search in a request that
 /// also has function tools): its findings become web sources of the turn ([`Research::sources`]).
 pub fn research(provider: &dyn ChatProvider, question: &str, cancel: &CancelToken) -> Result<Research, LlmError> {
+    now(research_later(provider, question, cancel))
+}
+
+/// [`research`], waited for (the only way in a browser).
+pub async fn research_later(provider: &dyn ChatProvider, question: &str, cancel: &CancelToken) -> Result<Research, LlmError> {
     let req = ChatRequest {
         messages: vec![folio_llm::Message::system(RESEARCH_PROMPT), folio_llm::Message::user(question)],
         max_tokens: 2048,
@@ -131,11 +136,12 @@ pub fn research(provider: &dyn ChatProvider, question: &str, cancel: &CancelToke
         ..Default::default()
     };
     let mut text = String::new();
-    let done = provider.chat(&req, cancel, &mut |ev| {
+    let done = provider.chat_later(&req, cancel, &mut |ev| {
         if let folio_llm::ChatEvent::Token(t) = ev {
             text.push_str(&t);
         }
-    })?;
+    })
+    .await?;
     folio_log::info("quill: web: provider search done", &[("provider", provider.kind().id().into()), ("searches", done.web_searches.into()), ("citations", done.web_citations.len().into()), ("chars", text.chars().count().into())]);
     Ok(Research { text: text.trim().to_string(), citations: done.web_citations, searches: done.web_searches, entry_point_html: done.search_entry_point_html })
 }

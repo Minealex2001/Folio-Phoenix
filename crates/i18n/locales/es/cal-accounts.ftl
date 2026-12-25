@@ -19,4 +19,3 @@ cal-accounts-no-source-account = Este calendario no es de ninguna cuenta
 cal-accounts-account-gone = La cuenta ya no existe
 cal-accounts-sign-in-again = Hay que volver a iniciar sesión
 cal-accounts-no-stored-access = no hay acceso guardado
-cal-accounts-disconnect-title = ¿Desconectar { $name }?

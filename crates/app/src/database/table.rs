@@ -141,7 +141,7 @@ impl DatabaseView {
                         div()
                             .id(SharedString::from(format!("db-rm-{}", row.id)))
                             .absolute()
-                            .invisible()
+                            .map(folio_ui::touch::hidden)
                             .group_hover(group.clone(), |s| s.visible())
                             .size(px(22.))
                             .flex()
@@ -202,7 +202,7 @@ impl DatabaseView {
                     let cg = SharedString::from(format!("db-cg-{}-{}", row.id, p.id));
                     let (lr, lp) = (rid.clone(), p.id.clone());
                     cell = cell.group(cg.clone()).child(
-                        div().absolute().right(px(4.)).top_0().h_full().flex().items_center().invisible().group_hover(cg, |s| s.visible()).child(
+                        div().absolute().right(px(4.)).top_0().h_full().flex().items_center().map(folio_ui::touch::hidden).group_hover(cg, |s| s.visible()).child(
                             cells::open_button(t, SharedString::from(format!("db-co-{}-{}", row.id, p.id)), &tr!("editor-db-ui-open")).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.open_link(&lr, &lp, false, cx);
@@ -264,6 +264,6 @@ impl DatabaseView {
 
         let inner = div().flex_none().w(px(total)).min_w_full().h_full().flex().flex_col().child(head).child(body);
         let _ = Icon::new(IconName::Plus);
-        div().id("db-table-x").size_full().flex().flex_col().overflow_x_scroll().track_scroll(&self.scroll_x).child(inner).into_any_element()
+        div().id("db-table-x").size_full().flex().flex_col().map(folio_ui::touch::sideways).track_scroll(&self.scroll_x).child(inner).into_any_element()
     }
 }

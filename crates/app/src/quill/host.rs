@@ -12,8 +12,10 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::Duration;
+use std::sync::mpsc::{RecvTimeoutError, Sender};
+
+use crate::threads::{Receiver, channel};
+use web_time::Duration;
 
 use folio_llm::{CancelToken, Embedder, ToolCall};
 use folio_quill::actions::{self, Plan, PlanCtx};
@@ -39,70 +41,7 @@ pub fn appearance_now(cx: &gpui::App) -> AppearanceChange {
 
 // ------------------------------------------------------------------ decisions
 
-/// What happens to a planned change before the user sees anything.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Gate {
-    /// Apply now with this permission (`always`).
-    Apply(&'static str),
-    /// Refused by a «Nunca» rule: this goes to the model.
-    Refuse(String),
-    /// Show a card. `can_always`: «Permitir siempre» is offered; `tainted`: the turn read a meeting (the third
-    /// button is «No», only this request).
-    Ask { can_always: bool, tainted: bool },
-}
-
-/// The rule of the action, the action and what the turn read → what to do.
-pub fn gate(rule: Rule, action: Action, taint: Taint) -> Gate {
-    if !action.can_always() {
-        // «Borrar para siempre»: every time, and never «siempre».
-        return Gate::Ask { can_always: false, tainted: taint.any() };
-    }
-    match rule {
-        Rule::Never => Gate::Refuse(tools::refused_message(action, false)),
-        Rule::Always if !taint.any() => Gate::Apply("always"),
-        _ => Gate::Ask { can_always: !taint.any(), tainted: taint.any() },
-    }
-}
-
-/// The user answered a card: (the rule to keep, if any; the permission the change goes with, or the refusal
-/// for the model). A request that came after a meeting never saves a rule, and «Borrar para siempre» neither.
-pub fn after_decision(action: Action, decision: Decision, tainted: bool) -> (Option<Rule>, Result<&'static str, String>) {
-    let keeps = action.can_always() && !tainted;
-    match decision {
-        Decision::AllowAlways if keeps => (Some(Rule::Always), Ok("always")),
-        Decision::AllowAlways | Decision::AllowOnce => (None, Ok("once")),
-        Decision::Never if keeps => (Some(Rule::Never), Err(tools::refused_message(action, false))),
-        Decision::Never | Decision::No => (None, Err(tools::refused_message(action, true))),
-    }
-}
-
-/// The third button of a card: «Nunca» (kept for the action) or «No» (only this one: after a meeting, and for
-/// deleting for ever, which always asks).
-pub fn third_is_no(action: Action, tainted: bool) -> bool {
-    tainted || !action.can_always()
-}
-
-/// What a tainted request came after, for the card's note. The web first (it is the one that tries hardest to give
-/// orders), then another app's data, then a meeting.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TaintFrom {
-    #[default]
-    Meeting,
-    App,
-    Web,
-}
-
-impl TaintFrom {
-    pub fn of(t: Taint) -> Self {
-        if t.web {
-            TaintFrom::Web
-        } else if t.external && !t.meeting_text {
-            TaintFrom::App
-        } else {
-            TaintFrom::Meeting
-        }
-    }
-}
+pub use folio_quill::permits::{Gate, TaintFrom, after_decision, destination, gate, memory_refusal, third_is_no, title_or};
 
 // ------------------------------------------------------------------ messages to the hub
 
@@ -204,6 +143,8 @@ pub enum HostMsg {
     ExternalRule { server_id: String, tool: String, rule: Rule },
     /// An external server was called (the «salió del equipo» line names it).
     ExternalUsed { server: String, remote: bool },
+    /// The model proposes a picture (`draw.rs`).
+    Picture(String, folio_cloud_proto::ink::DrawShape),
     /// A web search was sent or a page downloaded (the «salió del equipo» line says it).
     WebUsed(super::web_tools::WebUse),
 }
@@ -251,27 +192,6 @@ fn decision_word(d: Decision) -> &'static str {
         Decision::Never => "never",
         Decision::No => "no",
     }
-}
-
-/// Where a change lands, in a few words.
-pub fn destination(p: &actions::Preview) -> String {
-    use actions::Preview as P;
-    let path = |v: &[String]| if v.is_empty() { folio_i18n::tr!("quillui-host-dest-root") } else { v.join(" › ") };
-    match p {
-        P::Blocks { page_title, .. } | P::Move { page_title, .. } | P::Icon { page_title, .. } => title_or(page_title),
-        P::NewPage { parent_path, .. } => path(parent_path),
-        P::Rename { before, .. } => title_or(before),
-        // The card's title says what happens to them; here only which.
-        P::Pages { pages, .. } => match pages.len() {
-            1 => title_or(&pages[0].title),
-            n => folio_i18n::tr!("quillui-host-dest-pages", n = n),
-        },
-        P::Settings(_) => folio_i18n::tr!("quillui-host-dest-appearance"),
-    }
-}
-
-pub fn title_or(t: &str) -> String {
-    if t.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { t.to_string() }
 }
 
 // ------------------------------------------------------------------ the host
@@ -324,20 +244,22 @@ impl ChatHost {
     }
 
     /// Wait for the card's answer; stopping the answer counts as «No».
-    fn wait(&self, rx: &Receiver<Decision>) -> Decision {
+    async fn wait(&self, rx: &Receiver<Decision>) -> Decision {
         loop {
             if self.cancel.is_cancelled() {
                 return Decision::No;
             }
+            // In a browser it does not wait at all: the page goes on meanwhile.
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(d) => return d,
+                Err(RecvTimeoutError::Timeout) if cfg!(target_arch = "wasm32") => crate::threads::pause(Duration::from_millis(100)).await,
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Decision::No,
             }
         }
     }
 
-    fn change(&mut self, call: &ToolCall, action: Action, taint: Taint) -> ToolOutcome {
+    async fn change(&mut self, call: &ToolCall, action: Action, taint: Taint) -> ToolOutcome {
         let plan = {
             let store = match crate::opener::open_reader(&self.db) {
                 Ok(s) => s,
@@ -372,8 +294,8 @@ impl ChatHost {
                 let from = TaintFrom::of(taint);
                 crate::diag::info("quill: permission requested", &[("action", action.id().into()), ("rule", match rule { Rule::Always => "always", Rule::Never => "never", _ => "ask" }.into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into()), ("after_web", taint.web.into()), ("can_always", can_always.into())]);
                 self.send(HostMsg::Ask(PermAsk { call_id: call.id.clone(), plan: plan.clone(), tainted, from, can_always, reply }));
-                let asked = std::time::Instant::now();
-                let d = self.wait(&rx);
+                let asked = web_time::Instant::now();
+                let d = self.wait(&rx).await;
                 let (keep, res) = after_decision(action, d, tainted);
                 crate::diag::info(
                     "quill: permission answered",
@@ -395,7 +317,7 @@ impl ChatHost {
         let dest = destination(&plan.preview);
         let undoable = plan.undoable;
         let (conv, tool) = (self.conversation_id.clone(), call.name.clone());
-        let applying = std::time::Instant::now();
+        let applying = web_time::Instant::now();
         let rx = self.writer.run_job("quill-change", move |s| {
             let applied = actions::apply(s, &plan).map_err(anyhow::Error::msg)?;
             let id = s.quill_change_insert(&QuillNewChange {
@@ -452,16 +374,12 @@ impl ChatHost {
         if let Some(m) = refusal {
             return ToolOutcome::error(m);
         }
-        let arg_id = |k: &str| call.arguments.get(k).and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())));
         if call.name == tools::T_FORGET_MEMORY {
-            let Some(id) = arg_id("id") else { return ToolOutcome::error("Missing \"id\": the memory=… attribute of a memory source.") };
-            let rx = self.writer.run_job("quill-forget", move |s| {
-                let old = s.quill_memory(id)?.filter(|m| m.deleted_at.is_none());
-                Ok(match old {
-                    Some(m) => s.quill_memory_delete(id)?.then_some(m.text),
-                    None => None,
-                })
-            });
+            let id = match folio_quill::memory::to_forget(call) {
+                Ok(id) => id,
+                Err(m) => return ToolOutcome::error(m),
+            };
+            let rx = self.writer.run_job("quill-forget", move |s| folio_quill::memory::forget(s, id));
             return match rx.recv_timeout(APPLY_TIMEOUT) {
                 Ok(Ok(Some(text))) => {
                     crate::diag::info("quill: memory forgotten from the chat", &[("memory", id.into())]);
@@ -479,56 +397,17 @@ impl ChatHost {
                 }
             };
         }
-        let text = call.arguments.get("text").and_then(|v| v.as_str()).map(str::trim).unwrap_or("").to_string();
-        if text.is_empty() {
-            return ToolOutcome::error("Missing \"text\".");
-        }
-        if text.chars().count() > 400 {
-            return ToolOutcome::error("The memory is too long: summarize it in one sentence.");
-        }
-        let replace = arg_id("replaces").filter(|id| *id > 0);
-        let arg_s = |k: &str| call.arguments.get(k).and_then(|v| v.as_str()).map(str::to_string);
-        // Without a type, something the user tells about himself counts as a current fact.
-        let class = arg_s("type").as_deref().and_then(folio_quill::memory::MemoryClass::parse).unwrap_or(folio_quill::memory::MemoryClass::Fact);
-        let tag = folio_quill::memory::Tag::new(Some(class), arg_s("topic").as_deref());
+        let new = match folio_quill::memory::Remember::of(call) {
+            Ok(r) => r,
+            Err(m) => return ToolOutcome::error(m),
+        };
+        let (text, class) = (new.text.clone(), new.class);
         // The vector, outside the writer (like the learner does).
         let vec = self.embedder.as_ref().and_then(|e| e.embed(std::slice::from_ref(&text), false, &self.cancel).ok().and_then(|mut v| v.pop()).map(|v| (e.model_id().to_string(), v)));
         let conv = self.conversation_id.clone();
         let with_vec = vec.is_some();
-        let t2 = text.clone();
         let rx = self.writer.run_job("quill-remember", move |s| {
-            let old = match replace {
-                Some(id) => s.quill_memory(id)?.filter(|m| m.deleted_at.is_none()),
-                None => None,
-            };
-            // A profile memory replaces the one of its topic (one city, one budget…), so they never pile up.
-            let old = match (old, tag.topic.as_deref().filter(|_| class.is_profile())) {
-                (None, Some(topic)) => folio_quill::memory::same_topic(s, topic)?,
-                (old, _) => old,
-            };
-            let (id, replaced) = match old {
-                Some(m) => {
-                    // The user said it in the chat: it wins even over a memory edited by hand (which stays «edited»).
-                    s.quill_memory_set_text(m.id, &t2, m.edited)?;
-                    let mut extra = m.extra.clone();
-                    tag.write(&mut extra);
-                    s.quill_memory_set_extra(m.id, &extra)?;
-                    (m.id, Some(m.text))
-                }
-                None => {
-                    let m = s.quill_memory_add(&folio_store::QuillNewMemory {
-                        text: t2.clone(),
-                        source_kind: folio_store::MEMORY_SRC_CHAT.to_string(),
-                        source_id: conv,
-                        source_label: String::new(),
-                        provider: None,
-                        model: None,
-                        pinned: false,
-                        extra: tag.extra(),
-                    })?;
-                    (m.id, None)
-                }
-            };
+            let (id, replaced) = new.save(s, conv)?;
             if let Some((model, v)) = &vec {
                 s.quill_memory_set_vector(id, model, v)?;
             }
@@ -537,10 +416,7 @@ impl ChatHost {
         match rx.recv_timeout(APPLY_TIMEOUT) {
             Ok(Ok((id, replaced))) => {
                 crate::diag::info("quill: memory from the chat", &[("memory", id.into()), ("replaces", replaced.is_some().into()), ("class", class.id().into()), ("chars", text.chars().count().into()), ("with_vector", with_vec.into())]);
-                let note = match &replaced {
-                    Some(old) => format!("Saved (memory {id}), replacing \"{old}\"."),
-                    None => format!("Saved (memory {id})."),
-                };
+                let note = folio_quill::memory::Remember::saved(id, replaced.as_deref());
                 self.send(HostMsg::Memory(MemoryMsg::Saved { id, text, replaced }));
                 ToolOutcome::ok(note)
             }
@@ -556,21 +432,10 @@ impl ChatHost {
     }
 }
 
-/// Why a memory write is not allowed now (`None`: it is).
-pub fn memory_refusal(temporary: bool, taint: Taint) -> Option<&'static str> {
-    if temporary {
-        Some("This is a temporary chat: nothing is saved to memory here. Tell the user.")
-    } else if taint.any() {
-        Some("Quill does not save to memory what the text of a meeting, a page, a website or another app asks for: only what the user says in their message.")
-    } else {
-        None
-    }
-}
-
 impl ChatHost {
     /// An external MCP tool: its rule or a card, then the call on the server; the result goes back marked as
     /// another app's data and taints the rest of the turn.
-    fn external_call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
+    async fn external_call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
         let Some(target) = self.external.targets.get(&call.name).cloned() else {
             return ToolOutcome::error(format!("There is no tool \"{}\".", call.name));
         };
@@ -589,7 +454,7 @@ impl ChatHost {
                 let (reply, rx) = channel();
                 let from = TaintFrom::of(taint);
                 self.send(HostMsg::AskExternal(ExtPermAsk { call_id: call.id.clone(), ask, tainted, from, can_always, reply }));
-                let d = self.wait(&rx);
+                let d = self.wait(&rx).await;
                 let (keep, allowed) = after_external(d, tainted);
                 if let Some(r) = keep {
                     if let Some(t) = self.external.targets.values_mut().find(|t| t.server.id == target.server.id && t.tool.name == target.tool.name) {
@@ -606,7 +471,7 @@ impl ChatHost {
             return ToolOutcome::error(external_refused(&tool, &server, true));
         }
         self.send(HostMsg::ExternalUsed { server: server.clone(), remote: target.server.is_remote() });
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let res = super::ext_mcp::call(&target.server, &target.tool.name, call.arguments.clone(), &self.cancel);
         match &res {
             Ok(r) => crate::diag::info(
@@ -634,52 +499,68 @@ impl ToolHost for ChatHost {
     }
 
     fn call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
-        let started = std::time::Instant::now();
-        let kind = if folio_quill::external::is_external(&call.name) {
-            "external"
-        } else if folio_quill::web::is_web(&call.name) {
-            "web"
-        } else if tools::is_memory_write(&call.name) {
-            "memory"
-        } else if tools::find(&call.name).and_then(|t| t.action).is_some() {
-            "change"
-        } else {
-            "read"
-        };
-        // Arguments can hold what the user asked: only their size and whether they parsed.
-        crate::diag::debug(
-            "quill: tool requested by the model",
-            &[("tool", crate::diag::text(&call.name)), ("kind", kind.into()), ("args_bytes", call.arguments.to_string().len().into()), ("valid_json", call.valid_json.into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into()), ("after_web", taint.web.into())],
-        );
-        let out = if kind == "external" {
-            self.external_call(call, taint)
-        } else if kind == "web" {
-            let tx = self.tx.clone();
-            self.web.call(call, &self.cancel, &mut |u| {
-                let _ = tx.unbounded_send(HostMsg::WebUsed(u));
-            })
-        } else if kind == "memory" {
-            self.memory(call, taint)
-        } else {
-            match tools::find(&call.name).and_then(|t| t.action) {
-                None => self.read(call),
-                Some(action) => self.change(call, action, taint),
+        folio_llm::at_once(self.call_later(call, taint)).unwrap_or_else(|| ToolOutcome::error("Not available now."))
+    }
+
+    fn call_later<'a>(&'a mut self, call: &'a ToolCall, taint: Taint) -> std::pin::Pin<Box<dyn Future<Output = ToolOutcome> + 'a>> {
+        Box::pin(async move {
+            let started = web_time::Instant::now();
+            if folio_quill::pictures::is_picture(&call.name) {
+                return match folio_quill::pictures::asked(call) {
+                    Ok((what, shape)) => {
+                        self.send(HostMsg::Picture(what, shape));
+                        ToolOutcome::ok(folio_quill::pictures::PROPOSED)
+                    }
+                    Err(e) => ToolOutcome::error(e),
+                };
             }
-        };
-        let fields: [(&'static str, crate::diag::Value); 6] = [
-            ("tool", crate::diag::text(&call.name)),
-            ("kind", kind.into()),
-            ("ok", out.ok.into()),
-            ("result_bytes", out.content.len().into()),
-            ("sources", out.sources.len().into()),
-            ("ms", crate::diag::since(started)),
-        ];
-        if out.ok {
-            crate::diag::debug("quill: tool finished", &fields);
-        } else {
-            crate::diag::info("quill: tool finished with error", &fields);
-        }
-        out
+            let kind = if folio_quill::external::is_external(&call.name) {
+                "external"
+            } else if folio_quill::web::is_web(&call.name) {
+                "web"
+            } else if tools::is_memory_write(&call.name) {
+                "memory"
+            } else if tools::find(&call.name).and_then(|t| t.action).is_some() {
+                "change"
+            } else {
+                "read"
+            };
+            // Arguments can hold what the user asked: only their size and whether they parsed.
+            crate::diag::debug(
+                "quill: tool requested by the model",
+                &[("tool", crate::diag::text(&call.name)), ("kind", kind.into()), ("args_bytes", call.arguments.to_string().len().into()), ("valid_json", call.valid_json.into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into()), ("after_web", taint.web.into())],
+            );
+            let out = if kind == "external" {
+                self.external_call(call, taint).await
+            } else if kind == "web" {
+                let tx = self.tx.clone();
+                self.web.call_later(call, &self.cancel, &mut |u| {
+                    let _ = tx.unbounded_send(HostMsg::WebUsed(u));
+                })
+                .await
+            } else if kind == "memory" {
+                self.memory(call, taint)
+            } else {
+                match tools::find(&call.name).and_then(|t| t.action) {
+                    None => self.read(call),
+                    Some(action) => self.change(call, action, taint).await,
+                }
+            };
+            let fields: [(&'static str, crate::diag::Value); 6] = [
+                ("tool", crate::diag::text(&call.name)),
+                ("kind", kind.into()),
+                ("ok", out.ok.into()),
+                ("result_bytes", out.content.len().into()),
+                ("sources", out.sources.len().into()),
+                ("ms", crate::diag::since(started)),
+            ];
+            if out.ok {
+                crate::diag::debug("quill: tool finished", &fields);
+            } else {
+                crate::diag::info("quill: tool finished with error", &fields);
+            }
+            out
+        })
     }
 }
 

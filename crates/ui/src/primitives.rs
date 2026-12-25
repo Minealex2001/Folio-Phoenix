@@ -6,7 +6,7 @@ use gpui::{
     ParentElement, Pixels, Render, RenderOnce, SharedString, Styled, Window, div, prelude::*, px, relative, transparent_black,
 };
 
-use crate::interact::{Feel, Handler, Live, alive, focus_ring, handler, lively, replaced};
+use crate::interact::{Feel, Handler, Live, alive, focus_ring, handler, just_pressed, lively, replaced};
 use crate::motion::{Edge, fade, fade_color, glided, glided_bool, pulse, slide_in, tween};
 use crate::{Icon, IconName, Tokens, mix, tokens};
 
@@ -211,6 +211,7 @@ pub struct Button {
     size: ControlSize,
     icon: Option<IconName>,
     trailing_icon: Option<IconName>,
+    wide: bool,
     brand: Option<Hsla>,
     disabled: bool,
     busy: bool,
@@ -228,6 +229,7 @@ impl Button {
             size: ControlSize::Md,
             icon: None,
             trailing_icon: None,
+            wide: false,
             brand: None,
             disabled: false,
             busy: false,
@@ -262,6 +264,11 @@ impl Button {
         self
     }
     /// Small (`control_sm`).
+    pub fn wide(mut self) -> Self {
+        self.wide = true;
+        self
+    }
+    /// Small.
     pub fn sm(self) -> Self {
         self.size(ControlSize::Sm)
     }
@@ -346,7 +353,8 @@ impl RenderOnce for Button {
             .text_color(look.fg)
             .font_family(t.sans.clone())
             .text_size(self.size.text(t))
-            .whitespace_nowrap();
+            .whitespace_nowrap()
+            .when(self.wide, |d| d.w_full().flex_shrink(1.).min_w_0());
         let (el, live) = if self.busy && !self.disabled {
             (crate::interact::resting(el, t, window, cx), Live::default())
         } else {
@@ -1498,13 +1506,18 @@ impl RenderOnce for InputShell {
 pub struct Tooltip {
     text: SharedString,
     kbd: Option<SharedString>,
+    /// Nothing is drawn: its control has just been pressed.
+    quiet: bool,
 }
 
 impl Tooltip {
     /// Builder for a plain-text tooltip.
     pub fn text(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
         let text = text.into();
-        move |_, cx| cx.new(|_| Tooltip { text: text.clone(), kbd: None }).into()
+        move |w, cx| {
+            let quiet = just_pressed(w, cx);
+            cx.new(|_| Tooltip { text: text.clone(), kbd: None, quiet }).into()
+        }
     }
     /// Builder for a tooltip with a keyboard hint.
     pub fn with_kbd(
@@ -1512,14 +1525,17 @@ impl Tooltip {
         kbd: impl Into<SharedString>,
     ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
         let (text, kbd) = (text.into(), kbd.into());
-        move |_, cx| cx.new(|_| Tooltip { text: text.clone(), kbd: Some(kbd.clone()) }).into()
+        move |w, cx| {
+            let quiet = just_pressed(w, cx);
+            cx.new(|_| Tooltip { text: text.clone(), kbd: Some(kbd.clone()), quiet }).into()
+        }
     }
 }
 
 impl Render for Tooltip {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         // A dialog or sheet opened over the element: the tooltip is not drawn on top of it.
-        if crate::overlays::modal_shown(window, cx) {
+        if self.quiet || crate::overlays::modal_shown(window, cx) {
             return div().into_any_element();
         }
         let t = tokens(cx);

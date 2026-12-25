@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_store::backup::{self, BackupEntry, BackupError, Manifest, Phase};
 use folio_store::Dek;
@@ -62,11 +62,15 @@ pub struct BackupPrefs {
     pub last: Option<LastBackup>,
     /// When and why the last attempt failed, and whether it was an automatic one.
     pub last_error: Option<(i64, String, bool)>,
+    /// The last one sent to Folio Cloud from here: when, and the notebook's change marker.
+    pub cloud_last: Option<(i64, i64)>,
+    /// Why the last one could not be sent, if none was sent since.
+    pub cloud_error: Option<String>,
 }
 
 impl Default for BackupPrefs {
     fn default() -> Self {
-        Self { enabled: true, every_minutes: DEFAULT_EVERY, folder: None, keep: DEFAULT_KEEP, last: None, last_error: None }
+        Self { enabled: true, every_minutes: DEFAULT_EVERY, folder: None, keep: DEFAULT_KEEP, last: None, last_error: None, cloud_last: None, cloud_error: None }
     }
 }
 
@@ -79,6 +83,8 @@ impl BackupPrefs {
             "keep": self.keep,
             "last": self.last.as_ref().map(|l| json!({"ms": l.ms, "size": l.size, "path": l.path.to_string_lossy(), "marker": l.marker})),
             "lastError": self.last_error.as_ref().map(|(ms, m, auto)| json!({"ms": ms, "message": m, "auto": auto})),
+            "cloudLast": self.cloud_last,
+            "cloudError": self.cloud_error,
         })
     }
 
@@ -103,6 +109,8 @@ impl BackupPrefs {
             keep: v.get("keep").and_then(Value::as_u64).map(|n| (n as u32).clamp(1, MAX_KEEP)).unwrap_or(d.keep),
             last,
             last_error,
+            cloud_last: v.get("cloudLast").and_then(|l| Some((l.get(0)?.as_i64()?, l.get(1)?.as_i64()?))),
+            cloud_error: v.get("cloudError").and_then(Value::as_str).map(str::to_string),
         }
     }
 
@@ -111,13 +119,13 @@ impl BackupPrefs {
     }
 
     pub fn load(dir: &Path) -> Self {
-        std::fs::read(Self::path(dir)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| Self::from_json(&v)).unwrap_or_default()
+        folio_store::fs::read(Self::path(dir)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| Self::from_json(&v)).unwrap_or_default()
     }
 
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         let tmp = dir.join("backups.json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&self.to_json())?)?;
-        std::fs::rename(&tmp, Self::path(dir))
+        folio_store::fs::write(&tmp, serde_json::to_vec_pretty(&self.to_json())?)?;
+        folio_store::fs::rename(&tmp, Self::path(dir))
     }
 
     /// The folder in use.
@@ -204,10 +212,10 @@ fn migration_backup_dir(db: &Path, to: i64) -> PathBuf {
 /// changes (e.g. Quill's index tables). Without it, the open fails and the notebook stays as it was.
 pub fn backup_before_migration(db: &Path, dek: Option<&Dek>, _from: i64, to: i64) -> anyhow::Result<()> {
     let dir = migration_backup_dir(db, to);
-    std::fs::create_dir_all(&dir)?;
+    folio_store::fs::create_dir_all(&dir)?;
     let nb_dir = db.parent().unwrap_or(Path::new("."));
     let id = nb_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "notebook".into());
-    let name = std::fs::read(nb_dir.join("notebook.json"))
+    let name = folio_store::fs::read(nb_dir.join("notebook.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
@@ -295,6 +303,9 @@ pub struct Job {
 }
 
 pub enum RestoreStep {
+    /// One of Folio Cloud: whether to bring it.
+    CloudConfirm(folio_sync::CloudBackup),
+    Fetching,
     Checking,
     Confirm { manifest: Manifest, size: u64, new_name: String },
     Restoring { new_name: String },
@@ -308,7 +319,9 @@ pub struct RestoreFlow {
     pub step: RestoreStep,
     pub prog: Arc<Prog>,
     pub cancel: Arc<AtomicBool>,
-    task: Option<Task<()>>,
+    pub(crate) task: Option<Task<()>>,
+    /// Where a backup brought from Folio Cloud is, and that it was already said yes to.
+    pub(crate) brought: Option<crate::cloud::copies::Scratch>,
 }
 
 /// What the open notebook needs to be backed up, captured so it can run after the notebook closes.
@@ -338,14 +351,20 @@ pub struct BackupState {
     pub trash_presence: Presence,
     pub purge_target: Option<TrashedNotebook>,
     pub purge_presence: Presence,
-    /// «Eliminar libreta»: (id, name) waiting for the confirmation.
-    pub delete_target: Option<(String, String)>,
-    pub delete_presence: Presence,
     /// The notebook could not be opened: the main area offers a way out.
     pub open_error: Option<String>,
     /// The first open finished (opened, needs a password, none exists, or failed): a backup file given
     /// at start may be shown from now on (never over the unlock screen).
     pub settled: bool,
+}
+
+impl BackupState {
+    /// The notebook closes: a backup under way stops.
+    pub(crate) fn stop_job(&self) {
+        if let Some(j) = &self.job {
+            j.cancel.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 impl Default for BackupState {
@@ -364,8 +383,6 @@ impl Default for BackupState {
             trash_presence: Presence::new(false),
             purge_target: None,
             purge_presence: Presence::new(false),
-            delete_target: None,
-            delete_presence: Presence::new(false),
             open_error: None,
             settled: false,
         }
@@ -387,6 +404,12 @@ pub enum BackupAction {
     RestoreFromFile,
     OpenTrash,
     DeleteNotebook,
+    /// The pane is on screen: ask for what Folio Cloud has.
+    Shown,
+    CloudNow,
+    CloudCancel,
+    CloudRestore(folio_sync::CloudBackup),
+    CloudDelete(folio_sync::CloudBackup),
 }
 
 /// A snapshot of everything the settings pane shows.
@@ -403,6 +426,8 @@ pub struct BackupPane {
     pub running: Option<(String, f32)>,
     pub meeting_busy: bool,
     pub offset_ms: i64,
+    /// `None`: the notebook is not in Folio Cloud.
+    pub cloud: Option<crate::cloud::copies::CloudPane>,
 }
 
 fn progress_label(p: &Prog, what: &str) -> String {
@@ -429,20 +454,27 @@ impl FolioApp {
         self.bk.prefs = self.db.as_ref().and_then(|db| db.parent()).map(|d| (d.to_path_buf(), BackupPrefs::load(d)));
         self.bk.last_check = None;
         self.bk.open_error = None;
+        self.cloud_ui.copies.look_again();
         self.refresh_backup_folder_state();
         self.refresh_backup_list(cx);
+    }
+
+    /// Look at once whether something is due.
+    pub(crate) fn backup_check_now(&mut self) {
+        self.cloud_ui.copies.look_again();
+        self.bk.last_check = None;
     }
 
     fn refresh_backup_folder_state(&mut self) {
         // The default folder is created on use; a chosen one must exist.
         self.bk.folder_ok = match self.bk.prefs.as_ref().map(|(_, p)| p.folder.clone()) {
-            Some(Some(f)) => f.is_dir(),
+            Some(Some(f)) => folio_store::fs::is_dir(&f),
             _ => true,
         };
     }
 
     /// Edit the open notebook's backup settings and save them.
-    fn edit_backup_prefs(&mut self, f: impl FnOnce(&mut BackupPrefs), cx: &mut Context<Self>) {
+    pub(crate) fn edit_backup_prefs(&mut self, f: impl FnOnce(&mut BackupPrefs), cx: &mut Context<Self>) {
         let Some((dir, p)) = self.bk.prefs.as_mut() else { return };
         f(p);
         if let Err(e) = p.save(dir) {
@@ -454,13 +486,13 @@ impl FolioApp {
     }
 
     /// Record the outcome of a backup in the settings of the notebook in `dir` (open or not).
-    fn record_backup(&mut self, dir: &Path, f: impl FnOnce(&mut BackupPrefs), cx: &mut Context<Self>) {
+    pub(crate) fn record_backup(&mut self, dir: &Path, f: impl FnOnce(&mut BackupPrefs), cx: &mut Context<Self>) {
         match self.bk.prefs.as_ref().filter(|(d, _)| d == dir) {
             Some(_) => self.edit_backup_prefs(f, cx),
             None => {
                 let mut p = BackupPrefs::load(dir);
                 f(&mut p);
-                if dir.is_dir() {
+                if folio_store::fs::is_dir(&dir) {
                     let _ = p.save(dir);
                 }
             }
@@ -487,7 +519,6 @@ impl FolioApp {
     pub(crate) fn backup_pane(&self, cx: &Context<Self>) -> BackupPane {
         let prefs = self.bk.prefs.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
         let running = self.bk.job.as_ref().filter(|j| Some(&j.notebook_id) == self.notebook_id.as_ref()).map(|j| (progress_label(&j.prog, &folio_i18n::tr!("data-backup-what-notebook")), j.prog.fraction()));
-        let _ = cx;
         BackupPane {
             has_notebook: self.bk.prefs.is_some(),
             notebook_name: self.notebook_name.to_string(),
@@ -499,6 +530,7 @@ impl FolioApp {
             running,
             meeting_busy: self.meet.busy(),
             offset_ms: Clock::now().offset_ms,
+            cloud: self.cloud_copies_pane(cx),
         }
     }
 
@@ -511,11 +543,11 @@ impl FolioApp {
 
     /// Every 120 ms (from `tick`): progress, files to open, and now and then the automatic backup.
     pub(crate) fn backup_tick(&mut self, cx: &mut Context<Self>) {
-        if self.bk.job.is_some() {
+        if self.bk.job.is_some() || self.cloud_ui.copies.job.is_some() {
             self.push_backup_pane(cx);
             cx.notify();
         }
-        if matches!(self.bk.restore.as_ref().map(|r| &r.step), Some(RestoreStep::Checking | RestoreStep::Restoring { .. })) {
+        if matches!(self.bk.restore.as_ref().map(|r| &r.step), Some(RestoreStep::Fetching | RestoreStep::Checking | RestoreStep::Restoring { .. })) {
             cx.notify();
         }
         // A backup file given on the command line, by a second launch or by the OS: never over the
@@ -537,13 +569,18 @@ impl FolioApp {
             self.bk.last_check = Some(Instant::now());
             self.refresh_backup_folder_state();
             if let Some(t) = self.backup_target() {
-                self.maybe_auto_backup(t, cx);
+                self.maybe_auto_backup(t.clone(), cx);
+                self.maybe_cloud_copy(t, cx);
             }
         }
     }
 
     /// Run an automatic backup of `t` if one is due (also called when the notebook closes or locks).
     pub(crate) fn maybe_auto_backup(&mut self, t: Target, cx: &mut Context<Self>) {
+        // A browser has no folder of the user's to leave them in.
+        if cfg!(target_arch = "wasm32") {
+            return;
+        }
         if self.bk.job.is_some() || self.bk.check_task.is_some() || self.meet.busy() || self.sec.busy {
             return;
         }
@@ -583,11 +620,11 @@ impl FolioApp {
             return;
         };
         if prefs.folder.is_none() {
-            if let Err(e) = std::fs::create_dir_all(&folder) {
+            if let Err(e) = folio_store::fs::create_dir_all(&folder) {
                 self.backup_failed(&t.dir, folio_i18n::tr!("data-backup-folder-create-failed", folder = folder.display().to_string().as_str(), error = e.to_string().as_str()), auto, cx);
                 return;
             }
-        } else if !folder.is_dir() {
+        } else if !folio_store::fs::is_dir(&folder) {
             self.backup_failed(&t.dir, folio_i18n::tr!("data-backup-folder-unavailable", folder = folder.display().to_string().as_str()), auto, cx);
             return;
         }
@@ -681,7 +718,7 @@ impl FolioApp {
             BackupAction::ChangeFolder => {
                 let forced = test_pick("FOLIO_TEST_PICK_FOLDER");
                 let ask = forced.is_none().then(|| {
-                    cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr!("data-backup-use-folder").into()) })
+                    crate::picker::paths(cx, gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr!("data-backup-use-folder").into()) })
                 });
                 cx.spawn(async move |this, cx| {
                     let picked = match (forced, ask) {
@@ -701,9 +738,9 @@ impl FolioApp {
             BackupAction::OpenFolder => {
                 let Some(folder) = self.bk.prefs.as_ref().and_then(|(_, p)| p.folder_in_use()) else { return };
                 if self.bk.prefs.as_ref().is_some_and(|(_, p)| p.folder.is_none()) {
-                    let _ = std::fs::create_dir_all(&folder);
+                    let _ = folio_store::fs::create_dir_all(&folder);
                 }
-                if folder.is_dir() {
+                if folio_store::fs::is_dir(&folder) {
                     crate::kinds::open_path(cx, &folder);
                 } else {
                     self.toast_error(folio_i18n::tr!("data-backup-folder-na"), cx);
@@ -722,7 +759,23 @@ impl FolioApp {
             BackupAction::Restore(p) => self.start_restore(p, cx),
             BackupAction::RestoreFromFile => self.pick_backup_file(cx),
             BackupAction::OpenTrash => self.open_notebook_trash(cx),
-            BackupAction::DeleteNotebook => self.ask_delete_notebook(cx),
+            BackupAction::DeleteNotebook => {
+                if let Some(id) = self.notebook_id.clone() {
+                    self.trash_notebook(&id, cx);
+                }
+            }
+            BackupAction::Shown => {
+                self.cloud.update(cx, |c, cx| c.refresh_info(cx));
+                self.load_cloud_copies(cx);
+            }
+            BackupAction::CloudNow => {
+                if let Some(t) = self.backup_target() {
+                    self.send_cloud_copy(t, false, cx);
+                }
+            }
+            BackupAction::CloudCancel => self.cancel_cloud_copy(cx),
+            BackupAction::CloudRestore(b) => self.ask_cloud_restore(b, cx),
+            BackupAction::CloudDelete(b) => self.delete_cloud_copy(b, cx),
         }
     }
 
@@ -730,7 +783,7 @@ impl FolioApp {
     pub(crate) fn pick_backup_file(&mut self, cx: &mut Context<Self>) {
         let forced = test_pick("FOLIO_TEST_PICK_BACKUP");
         let ask = forced.is_none().then(|| {
-            cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("data-backup-restore-prompt").into()) })
+            crate::picker::paths(cx, gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("data-backup-restore-prompt").into()) })
         });
         cx.spawn(async move |this, cx| {
             let picked = match (forced, ask) {
@@ -749,10 +802,20 @@ impl FolioApp {
 
     /// Check a backup file and show what it is; nothing is created until the person confirms.
     pub(crate) fn start_restore(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if matches!(self.bk.restore.as_ref().map(|r| &r.step), Some(RestoreStep::Checking | RestoreStep::Restoring { .. })) {
+        if self.restore_running() {
             self.toast_info(folio_i18n::tr!("data-backup-already-restoring"), cx);
             return;
         }
+        self.check_restore(path, None, cx);
+    }
+
+    /// One is being brought, checked or restored.
+    pub(crate) fn restore_running(&self) -> bool {
+        matches!(self.bk.restore.as_ref().map(|r| &r.step), Some(RestoreStep::Fetching | RestoreStep::Checking | RestoreStep::Restoring { .. }))
+    }
+
+    /// `brought`: it comes from Folio Cloud, and restoring it was already asked.
+    pub(crate) fn check_restore(&mut self, path: PathBuf, brought: Option<crate::cloud::copies::Scratch>, cx: &mut Context<Self>) {
         let prog = Arc::new(Prog::default());
         let cancel = Arc::new(AtomicBool::new(false));
         let (p2, c2, file) = (prog.clone(), cancel.clone(), path.clone());
@@ -760,7 +823,7 @@ impl FolioApp {
             let res = cx
                 .background_spawn(async move {
                     let m = backup::verify_file(&file, &|ph, d, t| p2.set(ph, d, t), &c2)?;
-                    let size = std::fs::metadata(&file)?.len();
+                    let size = folio_store::fs::metadata(&file)?.len();
                     anyhow::Ok((m, size))
                 })
                 .await;
@@ -781,11 +844,15 @@ impl FolioApp {
                     }
                 };
                 flow.task = None;
+                if flow.brought.is_some() {
+                    this.confirm_restore(cx);
+                }
                 cx.notify();
             })
             .ok();
         });
-        self.bk.restore = Some(RestoreFlow { path, step: RestoreStep::Checking, prog, cancel, task: Some(task) });
+        self.only_flow(crate::ask::Flow::Restore, cx);
+        self.bk.restore = Some(RestoreFlow { path, step: RestoreStep::Checking, prog, cancel, task: Some(task), brought });
         let hold = tokens(cx).motion_base;
         self.bk.restore_presence.set(true, hold, cx);
         cx.notify();
@@ -829,6 +896,13 @@ impl FolioApp {
 
     pub(crate) fn cancel_restore(&mut self, cx: &mut Context<Self>) {
         match self.bk.restore.as_ref().map(|r| &r.step) {
+            // Dropping the task stops it.
+            Some(RestoreStep::Fetching) => {
+                if let Some(r) = &mut self.bk.restore {
+                    r.task = None;
+                }
+                self.close_restore(cx);
+            }
             Some(RestoreStep::Checking | RestoreStep::Restoring { .. }) => {
                 if let Some(r) = &self.bk.restore {
                     r.cancel.store(true, Ordering::Relaxed);
@@ -851,8 +925,8 @@ impl FolioApp {
         let id = info.id.clone();
         self.close_restore(cx);
         self.leave_create_flow(cx);
-        // Ajustes would stay over the notebook that opens.
-        self.sec.settings = None;
+        self.cloud_ui.space = None;
+        self.close_settings_tab(cx);
         self.switch_notebook(&id, cx);
     }
 
@@ -910,53 +984,6 @@ impl FolioApp {
         self.bk.trash = notebooks::list_trash(&data);
         cx.notify();
     }
-
-    /// «Eliminar libreta» (the open one).
-    pub(crate) fn ask_delete_notebook(&mut self, cx: &mut Context<Self>) {
-        let (Some(id), false) = (self.notebook_id.clone(), self.in_memory) else { return };
-        if self.meet.busy() {
-            self.toast_info(folio_i18n::tr!("data-backup-meeting-running"), cx);
-            return;
-        }
-        self.bk.delete_target = Some((id, self.notebook_name.to_string()));
-        let hold = tokens(cx).motion_base;
-        self.bk.delete_presence.set(true, hold, cx);
-    }
-
-    pub(crate) fn cancel_delete_notebook(&mut self, cx: &mut Context<Self>) {
-        let hold = tokens(cx).motion_base;
-        self.bk.delete_presence.set(false, hold, cx);
-    }
-
-    /// Move the open notebook to the trash and open the next one (or show the create screen).
-    pub(crate) fn do_delete_notebook(&mut self, cx: &mut Context<Self>) {
-        self.cancel_delete_notebook(cx);
-        let Some((id, name)) = self.bk.delete_target.clone() else { return };
-        let (Some(data), Some(db)) = (self.data_dir_for_menu(), self.db.clone()) else { return };
-        if self.notebook_id.as_deref() != Some(id.as_str()) || self.meet.busy() {
-            return;
-        }
-        if let Some(j) = &self.bk.job {
-            j.cancel.store(true, Ordering::Relaxed);
-        }
-        self.sec.settings = None;
-        self.close_notebook(cx);
-        crate::keys::forget(&db);
-        // Desbloqueo rápido is revoked: the system's entries go now; the header's slots are useless without
-        // them and are tidied away if the notebook comes back from the trash and is unlocked.
-        let quick = crate::quick_unlock::entries_of(&db);
-        if !quick.is_empty() {
-            cx.background_spawn(async move { crate::quick_unlock::delete_entries(quick) }).detach();
-        }
-        match notebooks::move_to_trash(&data, &id, notebooks::now_ms()) {
-            Ok(()) => self.toast_info(folio_i18n::tr!("data-backup-nb-trashed", name = name.as_str(), days = notebooks::TRASH_DAYS as i64), cx),
-            Err(e) => self.toast_error(folio_i18n::tr!("data-backup-nb-trash-failed", name = name.as_str(), error = e.to_string().as_str()), cx),
-        }
-        self.notebook_name = "".into();
-        let startup = crate::opener::Startup { source: crate::opener::Source::MostRecent, open_largest: false, data_dir: self.data_dir.clone() };
-        self.start_notebook(startup, cx);
-        cx.notify();
-    }
 }
 
 /// Make the new notebook and restore into it; on any error the half-made folder goes.
@@ -967,7 +994,7 @@ pub fn restore_as_new_notebook(data: &Path, file: &Path, name: &str, progress: b
         Ok(()) => Ok(info),
         Err(e) => {
             // Only ever the folder this call just created inside our own data dir.
-            if let Err(r) = std::fs::remove_dir_all(&info.dir) {
+            if let Err(r) = folio_store::fs::remove_dir_all(&info.dir) {
                 crate::diag::warn("backups: could not clean up the folder of a failed restore", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
             }
             Err(e)

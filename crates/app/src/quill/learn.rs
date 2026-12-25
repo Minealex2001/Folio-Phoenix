@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use web_time::Duration;
 
 use anyhow::anyhow;
 use folio_llm::{CancelToken, ChatDone, ChatEvent, ChatProvider, ChatRequest, Egress, ErrorKind, LlmError, ProviderKind, Role};
@@ -182,14 +182,16 @@ pub struct Timing {
     pub chat_idle_ms: i64,
     pub page_idle_ms: i64,
     pub meeting_settle_ms: i64,
+    /// A source changed on another device waits this long here.
+    pub elsewhere_ms: i64,
     /// Sources last edited before `now - lookback_ms` are not looked at.
     pub lookback_ms: i64,
     pub tick: Duration,
 }
 
 impl Timing {
-    pub const NORMAL: Timing = Timing { chat_idle_ms: 5 * 60_000, page_idle_ms: 10 * 60_000, meeting_settle_ms: 2 * 60_000, lookback_ms: 3 * 86_400_000, tick: Duration::from_secs(30) };
-    pub const FAST: Timing = Timing { chat_idle_ms: 5_000, page_idle_ms: 10_000, meeting_settle_ms: 2_000, lookback_ms: 3 * 86_400_000, tick: Duration::from_secs(2) };
+    pub const NORMAL: Timing = Timing { chat_idle_ms: 5 * 60_000, page_idle_ms: 10 * 60_000, meeting_settle_ms: 2 * 60_000, elsewhere_ms: 30 * 60_000, lookback_ms: 3 * 86_400_000, tick: Duration::from_secs(30) };
+    pub const FAST: Timing = Timing { chat_idle_ms: 5_000, page_idle_ms: 10_000, meeting_settle_ms: 2_000, elsewhere_ms: 30_000, lookback_ms: 3 * 86_400_000, tick: Duration::from_secs(2) };
 
     pub fn current() -> Timing {
         if super::service::debug_env("FOLIO_QUILL_LEARN_FAST").is_some_and(|v| v.trim() != "0") { Self::FAST } else { Self::NORMAL }
@@ -203,6 +205,8 @@ pub struct Candidate {
     pub id: String,
     pub label: String,
     pub stamp: i64,
+    /// The page a meeting is in.
+    pub page: Option<String>,
 }
 
 /// Whether a source changed at `stamp` is ready at `now`. `left`: the user left that conversation.
@@ -225,9 +229,18 @@ pub struct Sched {
     attempted: HashMap<(MemorySourceKind, String), i64>,
     /// Conversations the user left since the last look.
     left: HashSet<String>,
+    /// Sources another device changed, and until when they wait: that device learns them first, and what it learnt
+    /// comes too.
+    elsewhere: HashMap<String, i64>,
 }
 
 impl Sched {
+    /// Changed on another device (page or conversation ids), seen now.
+    pub fn changed_elsewhere(&mut self, ids: impl IntoIterator<Item = String>, now: i64, t: &Timing) {
+        self.elsewhere.retain(|_, until| *until > now);
+        self.elsewhere.extend(ids.into_iter().map(|id| (id, now + t.elsewhere_ms)));
+    }
+
     pub fn leave(&mut self, conv: String) {
         self.left.insert(conv);
     }
@@ -238,6 +251,7 @@ impl Sched {
             .into_iter()
             .filter(|c| on(c.kind))
             .filter(|c| self.attempted.get(&(c.kind, c.id.clone())) != Some(&c.stamp))
+            .filter(|c| ![Some(&c.id), c.page.as_ref()].into_iter().flatten().any(|id| self.elsewhere.get(id).is_some_and(|until| *until > now)))
             .filter(|c| is_due(c.kind, c.stamp, now, c.kind == MemorySourceKind::Chat && self.left.contains(&c.id), t))
             .collect();
         v.sort_by_key(|c| c.stamp);
@@ -269,20 +283,20 @@ fn scan(store: &Store, now: i64, t: &Timing) -> anyhow::Result<Vec<Candidate>> {
     let since = now - t.lookback_ms;
     for c in store.quill_list_conversations(Some("chat"), 200)? {
         if c.updated_at >= since {
-            out.push(Candidate { kind: MemorySourceKind::Chat, id: c.id, label: c.title, stamp: c.updated_at });
+            out.push(Candidate { kind: MemorySourceKind::Chat, id: c.id, label: c.title, stamp: c.updated_at, page: None });
         }
     }
     for p in store.recent_pages(300)? {
         if p.last_edit_ms < since {
             break;
         }
-        out.push(Candidate { kind: MemorySourceKind::Page, id: p.page_id, label: p.title, stamp: p.last_edit_ms });
+        out.push(Candidate { kind: MemorySourceKind::Page, id: p.page_id, label: p.title, stamp: p.last_edit_ms, page: None });
     }
     for m in store.meeting_blocks()? {
         let stamp = m.page_edited_ms.unwrap_or(0);
         if stamp >= since && meeting_finished(&m.block) {
             let title = m.block.extra.get("meetingNoteTitle").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string).unwrap_or(m.page_title);
-            out.push(Candidate { kind: MemorySourceKind::Meeting, id: m.block.id, label: title, stamp });
+            out.push(Candidate { kind: MemorySourceKind::Meeting, id: m.block.id, label: title, stamp, page: Some(m.page_id) });
         }
     }
     Ok(out)
@@ -458,6 +472,8 @@ struct SharedState {
     /// Why `config` is `None` (for the log).
     why_off: &'static str,
     left: Vec<String>,
+    /// Pages and conversations another device changed since the last look.
+    elsewhere: Vec<String>,
     cancel: Option<CancelToken>,
     wake: bool,
 }
@@ -552,7 +568,7 @@ impl QuillHub {
     /// Hook (service.rs: after the notebook, the preferences or the recording state changed): start, update or
     /// stop the learner to match.
     pub(crate) fn learn_sync(&mut self, cx: &mut Context<Self>) {
-        let want = self.nb.clone().filter(|_| self.prefs.enabled && !self.locked);
+        let want = self.nb.clone().filter(|_| self.prefs.enabled && !self.locked && cfg!(not(target_arch = "wasm32"))); // only models of this computer learn
         let Some(nb) = want else {
             self.learner.stop();
             self.learner.notices.clear();
@@ -572,7 +588,7 @@ impl QuillHub {
                 let _ = tx_w.unbounded_send(LearnMsg::Pc(b));
             }));
             let (s2, db, writer) = (shared.clone(), nb.db.clone(), nb.writer.clone());
-            std::thread::Builder::new().name("folio-quill-learn".into()).spawn(move || learn_loop(db, writer, engine, s2, tx)).ok();
+            crate::threads::Builder::new().name("folio-quill-learn".into()).spawn(move || learn_loop(db, writer, engine, s2, tx)).ok();
             let task = cx.spawn(async move |this, cx| {
                 while let Some(msg) = rx.next().await {
                     if this.update(cx, |this, cx| this.on_learn_msg(msg, cx)).is_err() {
@@ -624,6 +640,13 @@ impl QuillHub {
         st.wake = true;
     }
 
+    /// Another device changed these pages and conversations: it learns them, this one only if it does not.
+    pub(crate) fn learn_elsewhere(&mut self, ids: Vec<String>) {
+        if let Some(s) = &self.learner.shared {
+            s.lock().elsewhere.extend(ids);
+        }
+    }
+
     fn on_learn_msg(&mut self, msg: LearnMsg, cx: &mut Context<Self>) {
         match msg {
             LearnMsg::Busy(b) => {
@@ -647,7 +670,7 @@ impl QuillHub {
                 if b.is_some() {
                     // Give the graphics card's memory back to the other program.
                     let h = self.engine.handle();
-                    std::thread::Builder::new().name("folio-quill-yield".into()).spawn(move || h.unload_when_idle()).ok();
+                    crate::threads::Builder::new().name("folio-quill-yield".into()).spawn(move || h.unload_when_idle()).ok();
                 }
             }
             LearnMsg::Learnt(l) => {
@@ -754,7 +777,7 @@ impl QuillHub {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: Arc<Shared>, tx: UnboundedSender<LearnMsg>) {
@@ -781,6 +804,10 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
         }
         let (cfg, left) = {
             let mut st = shared.lock();
+            let elsewhere = std::mem::take(&mut st.elsewhere);
+            if !elsewhere.is_empty() {
+                sched.changed_elsewhere(elsewhere, crate::diag::now_ms(), &timing);
+            }
             (st.config.clone(), std::mem::take(&mut st.left))
         };
         for c in left {
@@ -807,7 +834,7 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
         if open_reader(&db).and_then(|s| memory::unclassified(&s)).is_ok_and(|v| !v.is_empty()) {
             let cancel = CancelToken::new();
             shared.lock().cancel = Some(cancel.clone());
-            let t_class = std::time::Instant::now();
+            let t_class = web_time::Instant::now();
             match make_provider(&cfg.setup, &engine, &cancel) {
                 Ok(p) => {
                     match memory::classify_pending(&WriterAccess(writer.clone()), p.as_ref(), &cancel) {
@@ -898,7 +925,7 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
             }
             let Some(p) = provider.as_deref() else { break };
             let embedder = if cfg.embed { engine.embedder() } else { None };
-            let t_pass = std::time::Instant::now();
+            let t_pass = web_time::Instant::now();
             let res = memory::learn(&WriterAccess(writer.clone()), p, embedder.as_deref(), &src, &cancel);
             shared.lock().cancel = None;
             send(LearnMsg::Busy(false));
@@ -940,7 +967,7 @@ mod tests {
     use super::*;
 
     fn cand(kind: MemorySourceKind, id: &str, stamp: i64) -> Candidate {
-        Candidate { kind, id: id.into(), label: String::new(), stamp }
+        Candidate { kind, id: id.into(), label: String::new(), stamp, page: None }
     }
 
     #[test]

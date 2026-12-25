@@ -10,21 +10,22 @@ description = "Meetings engine without Whisper: worker protocol, capture, sessio
 # workspace) uses this crate by path too.
 
 [dependencies]
+# The clock: std's on a computer, the browser's on the web.
+web-time.workspace = true
 folio-i18n.workspace = true
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-# WASAPI capture (microphone + loopback of an output device) and playback. Apache-2.0.
-cpal = "0.18"
 # Model checksums. MIT OR Apache-2.0.
 sha2 = "0.11"
 # Model download (rustls, no system TLS). MIT OR Apache-2.0. Already used by folio-app.
-ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 # Speaker diarization spike and bench (docs/INVESTIGACION_DIARIZACION.md): `--features diar-spike
 # --example diar|diarbench`. Off by default: the normal build neither downloads nor links sherpa-onnx.
 # Apache-2.0.
+# The same as the worker's.
+whisper-rs = { version = "=0.16.0", features = ["log_backend", "raw-api"], optional = true }
 sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"], optional = true }
 # pyannote community-1 pipeline in native Rust (segmentation 3.0 + WeSpeaker ResNet34 + PLDA + VBx): the
 # worker's preferred speaker separation (`community1`, src/community1.rs) and the real-recording bench
@@ -34,6 +35,10 @@ speakrs = { version = "=0.8.1", default-features = false, features = ["cpu"], op
 
 # Linux: the PipeWire host, which can capture an output device (its monitor) as cpal does with WASAPI
 # loopback on Windows and CoreAudio process taps on macOS 14.6+. Build needs libpipewire-0.3-dev and clang.
+# WASAPI capture (microphone + loopback of an output device) and playback. Apache-2.0. Android records with its own microphone calls (`source::FedSource`).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+cpal = "0.18"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "0.18", features = ["pipewire"] }
 # Which programs capture from a microphone (`calls`). The same version cpal's PipeWire host uses. MIT.
@@ -60,6 +65,7 @@ objc2-core-audio = { version = "0.3", default-features = false, features = ["std
 libc = "0.2"
 
 [features]
+whisper = ["dep:whisper-rs"]
 diar-spike = ["dep:sherpa-onnx"]
 community1 = ["dep:speakrs"]
 diar-eval = ["diar-spike", "community1"]
@@ -78,3 +84,10 @@ tempfile = "3"
 [[example]]
 name = "diareval"
 required-features = ["diar-eval"]
+
+# In a browser there is no TLS of one's own nor these system pieces: what needs them says that it cannot.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ureq = { version = "3", default-features = false, features = [] }

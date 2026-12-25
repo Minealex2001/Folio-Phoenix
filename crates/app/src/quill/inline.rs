@@ -17,7 +17,7 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_llm::{CancelToken, ChatEvent, ChatRequest, Egress, ErrorKind, LlmError, Message, ProviderKind, Role};
 use folio_quill::{OpenPage, Source};
@@ -361,11 +361,13 @@ pub struct Finished {
     /// Passages of other pages that went with it.
     pub passages: usize,
     pub truncated: bool,
+    /// Quill Cloud: who answered.
+    pub by: Option<String>,
 }
 
 /// Run `req` (blocking: on its own thread). `db`: the notebook, for the passages a free request may need.
-pub fn run(db: PathBuf, setup: ProviderSetup, engine: EngineHandle, req: Request, cancel: CancelToken, tx: UnboundedSender<Msg>) {
-    let t0 = std::time::Instant::now();
+pub async fn run(db: PathBuf, setup: ProviderSetup, engine: EngineHandle, req: Request, cancel: CancelToken, tx: UnboundedSender<Msg>) {
+    let t0 = web_time::Instant::now();
     let action_word = match req.action() {
         Action::Improve => "mejorar",
         Action::Shorter => "acortar",
@@ -445,6 +447,7 @@ pub fn run(db: PathBuf, setup: ProviderSetup, engine: EngineHandle, req: Request
         model: provider.model().to_string(),
         passages: sources.len(),
         truncated,
+        by: provider.answered_by(),
     };
     // the debug fake: a deterministic edit instead of its question-answering script
     if setup.kind == ProviderKind::Fake && fake_plays(&setup.model) {
@@ -454,17 +457,20 @@ pub fn run(db: PathBuf, setup: ProviderSetup, engine: EngineHandle, req: Request
             if cancel.is_cancelled() {
                 return send(Msg::Failed(LlmError::cancelled()));
             }
-            std::thread::sleep(Duration::from_millis(delay));
+            crate::threads::pause(Duration::from_millis(delay)).await;
             send(Msg::Token(w.to_string()));
         }
         return send(Msg::Done(finished(false)));
     }
     let request = ChatRequest { messages, max_tokens, temperature: 0.3, ..Default::default() };
-    match provider.chat(&request, &cancel, &mut |ev| {
-        if let ChatEvent::Token(t) = ev {
-            send(Msg::Token(t));
-        }
-    }) {
+    let done = provider
+        .chat_later(&request, &cancel, &mut |ev| {
+            if let ChatEvent::Token(t) = ev {
+                send(Msg::Token(t));
+            }
+        })
+        .await;
+    match done {
         Ok(done) => send(Msg::Done(finished(done.truncated))),
         Err(e) => send(Msg::Failed(e)),
     }

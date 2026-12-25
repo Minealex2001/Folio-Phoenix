@@ -14,7 +14,7 @@
 //! `FOLIO_FAKE_MEETING_AUDIO=1` hands back a synthetic recording (a hum where each line is said, exact
 //! silence between them) so playback, «Saltar silencios», trimming and export can be tried.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use crate::engine::{EngineError, EngineEvent, EngineStatus, MeetingEngine, ModelInfo, Recoverable, StartConfig, Step};
 use crate::meeting::{BookmarkType, Segment};
@@ -129,7 +129,11 @@ fn fake_vector(who: char, noise: f32, salt: u64) -> Vec<f32> {
         v
     };
     let base = rand_vec(who as u64 + 1);
-    let n = rand_vec(salt.wrapping_add(7_919));
+    let mut n = rand_vec(salt.wrapping_add(7_919));
+    // Only what is unlike the voice, so that `noise` alone says how alike two meetings sound, whatever the salt.
+    let along: f32 = base.iter().zip(&n).map(|(a, b)| a * b).sum();
+    n.iter_mut().zip(&base).for_each(|(n, b)| *n -= along * b);
+    folio_meeting::voices::normalise(&mut n);
     let mut v: Vec<f32> = base.iter().zip(&n).map(|(a, b)| a + noise * b).collect();
     folio_meeting::voices::normalise(&mut v);
     v
@@ -149,7 +153,7 @@ pub fn fake_voices(mut segs: Vec<Segment>, spec: Option<&str>) -> (Vec<Segment>,
         s.speaker = "Hablante 3".into();
     }
     // every meeting sounds a little different
-    let salt = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
+    let salt = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
     let prints = people
         .iter()
         .enumerate()
@@ -410,7 +414,7 @@ impl MeetingEngine for FakeEngine {
 
     fn recoverable(&mut self) -> Vec<Recoverable> {
         if self.recover_demo {
-            vec![Recoverable { session_id: "fake-1".into(), title: "Retrospectiva del sprint 13".into(), kept_ms: 22 * 60_000 + 14_000, page_id: None, block_id: None, started_ms: None }]
+            vec![Recoverable { session_id: "fake-1".into(), title: "Retrospectiva del sprint 13".into(), kept_ms: 22 * 60_000 + 14_000, page_id: None, block_id: None, started_ms: None, far: false }]
         } else {
             Vec::new()
         }
@@ -445,7 +449,7 @@ mod tests {
     use super::*;
 
     fn cfg() -> StartConfig {
-        StartConfig { title: "t".into(), language: None, mic: true, system: true, live_transcript: true, expected_speakers: None }
+        StartConfig { title: "t".into(), language: None, mic: true, system: true, live_transcript: true, expected_speakers: None, far: false }
     }
 
     #[test]

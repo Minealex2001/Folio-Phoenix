@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Folio · Widgets de Android</title>
+<meta name="claude:search" content="Maqueta interactiva de los widgets de Folio para Android: tareas configurables por libreta, hablar con Quill, crear, agenda, una página fija y una página entera de Folio en la pantalla de inicio.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap">
+<style>
+:root{--back:#fbfaf6;--strong:#191a16;--second:#5c5d55;--late:#b4412e;--accent:#61703c;--on:#fff;--soft:#e6e8da;--line:#dedcd3;--card:#fff}
+.dark{--back:#1a1b18;--strong:#f1f0ea;--second:#a5a69c;--late:#e5735f;--accent:#a9c06a;--on:#161a0c;--soft:#2c3023;--line:#34352f;--card:#242521}
+*{box-sizing:border-box}body{margin:0;background:#22231f;color:#ddd;font:14px/1.4 Inter,system-ui,sans-serif}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;text-align:left}
+nav{position:sticky;top:0;z-index:9;display:flex;gap:6px;overflow-x:auto;padding:10px 12px;background:#191a17;border-bottom:1px solid #34352f}
+nav button{flex:none;padding:7px 12px;border-radius:8px;border:1px solid #3a3b35;color:#c9cabf}nav button.on{background:#a9c06a;border-color:#a9c06a;color:#161a0c}
+#what{padding:12px 16px;max-width:620px;margin:auto;color:#c9cabf}
+#st{position:relative;width:412px;max-width:100%;height:860px;margin:0 auto 40px;border-radius:30px;overflow:hidden;background:linear-gradient(170deg,#8fa9b8,#b9c1a4 45%,#6f8350);color:var(--strong)}
+.dark#st{background:linear-gradient(170deg,#1d2a35,#2b3327 50%,#1b2113)}
+.home{padding:44px 16px 0;display:flex;flex-direction:column;gap:14px}
+.w{background:var(--back);border-radius:24px;padding:12px;animation:up .35s cubic-bezier(.22,1,.36,1)}
+.hd{display:flex;align-items:center;height:40px;padding-left:6px}.hd>div:first-child{flex:1;min-width:0}
+.h{font:600 18px/1.2 'Source Serif 4',serif}.d{font-size:12px;color:var(--second)}
+.ic{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:none}.ic.main{background:var(--accent);color:var(--on)}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.r{display:flex;align-items:center;height:44px;width:100%}.r .tk{width:44px;display:grid;place-items:center}.tk i{width:20px;height:20px;border:1.8px solid var(--second);border-radius:6px;transition:.2s}.r.ok .tk i{background:var(--accent);border-color:var(--accent)}.r.ok .tx{color:var(--second);text-decoration:line-through}
+.tx{flex:1;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm{font-size:12px;color:var(--second);padding:0 8px}.late{color:var(--late)}
+.nb{font-size:11px;color:var(--second);background:var(--soft);padding:1px 7px;border-radius:9px;margin-left:6px}
+.q{display:flex;align-items:center;gap:10px;border-radius:30px;padding:8px 8px 8px 12px}.q .p{flex:1;color:var(--second);font-size:15px}.q img{width:34px}
+.mk{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}.mk button{display:grid;justify-items:center;gap:5px;padding:6px 0;font-size:12px}.mk .ic{background:var(--soft);color:var(--accent)}
+.pgs{position:absolute;bottom:92px;left:0;right:0;display:flex;gap:7px;justify-content:center}.pgs i{width:7px;height:7px;border-radius:50%;background:#ffffff80}.pgs i.on{background:#fff}
+.dock{position:absolute;bottom:22px;left:26px;right:26px;display:flex;justify-content:space-between}.dock i{width:54px;height:54px;border-radius:17px;background:#ffffff38}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--back);border-radius:26px 26px 0 0;padding:10px 18px 22px;animation:sh .35s cubic-bezier(.22,1,.36,1)}
+.grab{width:34px;height:4px;border-radius:2px;background:var(--second);margin:2px auto 14px}
+.sheet h4{margin:14px 2px 7px;font:400 12px Inter;color:var(--second)}
+.opts{display:flex;flex-wrap:wrap;gap:7px}.opts button{padding:8px 13px;border:1px solid var(--line);border-radius:18px;background:var(--card)}.opts button.on{background:var(--soft);border-color:var(--accent)}
+.go{width:100%;margin-top:18px;height:46px;border-radius:23px;background:var(--accent);color:var(--on);text-align:center;font-weight:600}
+.ev{display:flex;gap:10px;align-items:center;height:40px;padding-left:12px}.ev b{width:3px;height:26px;border-radius:2px;background:var(--accent)}
+.lb{color:#fff;font-size:12px;text-align:center;margin:-8px 0 4px;text-shadow:0 1px 3px #0006}
+.full{height:704px;display:flex;flex-direction:column}.sky{height:120px;border-radius:16px;margin-bottom:8px;padding:16px;background:linear-gradient(175deg,#e9ecdc 40%,#a9b585 41% 62%,#7e9455 63%);color:#191a16}
+.sec{font:600 15px 'Source Serif 4',serif;padding:8px 6px 0}
+@keyframes up{from{opacity:0;transform:translateY(8px)}}@keyframes sh{from{transform:translateY(100%)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body><nav id="n"></nav><div id="what"></div><div id="st"></div>
+<script>
+const I={plus:'<path d="M12 5v14M5 12h14"/>',page:'<path d="M14 3H6v18h12V7zM14 3v4h4M9 12h6M9 16h6"/>',task:'<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',cam:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.4"/>',vid:'<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 11 6-3v8l-6-3"/>',gear:'<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',quill:'<path d="M5 19c-2-5 1-13 7-13s9 8 7 13zM12 6c1-3 4-4 7-4 0 3-2 6-5 5" fill="#fff" stroke="#24251f"/><path d="M9.5 13v1M14.5 13v1M11 16h2" stroke="#24251f"/>'};
+const ic=(k,m='')=>`<span class="ic ${m}"><svg viewBox="0 0 24 24">${I[k]}</svg></span>`;
+const s={at:0,nb:0,what:0,look:0,ok:{}};
+const NB=['La última abierta','Todas','Casa','Trabajo','Viajes'],WH=['Hoy y atrasadas','Próximos 7 días','Un tablero'],LK=['Como el móvil','Claro','Oscuro','Transparente'];
+const TS=[['Enviar el informe','Trabajo','Ayer',1],['Regar las macetas','Casa','',0],['Llamar al dentista','Casa','17:30',0],['Comprar los billetes','Viajes','23:50',0]],WK=[['Reunión con el cole','Casa','Sáb',0],['Revisar presupuesto','Trabajo','Lun',0]],KB=[['Diseñar la portada','Trabajo','',0],['Probar en el móvil','Trabajo','',0]];
+const T=[['Pantalla de inicio','Tres widgets: tus tareas, Quill y crear. Toca el engranaje para configurar.'],['Configurar','Cada widget tiene lo suyo: puedes poner uno de Casa y otro de Trabajo.'],['Más widgets','Agenda (eventos y tareas) y una página fija, para leerla o marcar sus casillas.'],['Página de Folio','Un widget a pantalla completa, para dedicarle una página entera del inicio.'],['Oscuro','Los mismos, con el tema oscuro.']];
+const list=()=>{let l=s.what==2?KB:s.what==1?TS.concat(WK):TS;const n=s.nb==0?'Casa':NB[s.nb];return s.nb==1?l:l.filter(t=>t[1]==n)};
+const rows=(l,n=4,all=s.nb==1)=>l.slice(0,n).map(t=>`<button class="r ${s.ok[t[0]]?'ok':''}" data-t="${t[0]}"><span class="tk"><i></i></span><span class="tx">${t[0]}${all?`<span class="nb">${t[1]}</span>`:''}</span><span class="tm ${t[3]?'late':''}">${t[2]}</span></button>`).join('')||'<div class="r d" style="padding-left:12px">Nada por aquí</div>';
+const tasks=(gear=1)=>`<div class="w"><div class="hd"><div><div class="h">${['Hoy','Próximos días','En curso'][s.what]}</div><div class="d">${s.nb==1?'Todas las libretas':s.nb==0?'Casa':NB[s.nb]}</div></div>${gear?`<button data-at="1">${ic('gear')}</button>`:''}${ic('plus','main')}</div><div style="margin-top:6px">${rows(list())}</div></div>`;
+const quill=`<div class="w q">${ic('quill')}<span class="p">Pregunta a Quill…</span>${ic('cam')}${ic('mic','main')}</div>`;
+const make=`<div class="w mk">${[['page','Página'],['task','Tarea'],['mic','Dictar'],['vid','Reunión'],['cam','Foto']].map(x=>`<button>${ic(x[0])}${x[1]}</button>`).join('')}</div>`;
+const agenda=`<div class="w"><div class="hd"><div><div class="h">Viernes 25</div><div class="d">2 eventos · 1 tarea</div></div>${ic('plus','main')}</div><div class="ev"><b></b><span class="tx">Comida en familia</span><span class="tm">14:00</span></div><div class="ev"><b style="background:#2f6f9f"></b><span class="tx">Llamada con Leo</span><span class="tm">18:30</span></div>${rows([TS[2]],1,0)}</div>`;
+const page=`<div class="w"><div class="hd"><div><div class="h">Lista de la compra</div><div class="d">Casa</div></div>${ic('page')}</div>${rows([['Tomates','','',0],['Pan','','',0],['Café','','',0]],3,0)}</div>`;
+const foot=n=>`<div class="pgs">${[0,1,2].map(i=>`<i class="${i==n?'on':''}"></i>`).join('')}</div><div class="dock">${'<i></i>'.repeat(4)}</div>`;
+const ch=(k,l)=>`<div class="opts">${l.map((x,i)=>`<button class="${s[k]==i?'on':''}" data-k="${k}" data-i="${i}">${x}</button>`).join('')}</div>`;
+function draw(){document.getElementById('n').innerHTML=T.map((t,i)=>`<button class="${s.at==i?'on':''}" data-at="${i}">${t[0]}</button>`).join('');document.getElementById('what').textContent=T[s.at][1];const e=document.getElementById('st');e.className=s.at==4||(s.at==1&&s.look==2)?'dark':'';
+ e.innerHTML=[()=>`<div class="home">${tasks()}${quill}${make}</div>${foot(1)}`,()=>`<div class="home">${tasks(0)}</div><div class="sheet"><div class="grab"></div><div class="h">Tareas</div><h4>Libreta</h4>${ch('nb',NB)}<h4>Qué enseña</h4>${ch('what',WH)}<h4>Aspecto</h4>${ch('look',LK)}<button class="go" data-at="0">Listo</button></div>`,()=>`<div class="home">${agenda}<div class="lb">Agenda</div>${page}<div class="lb">Página</div></div>${foot(1)}`,()=>`<div class="home" style="padding-top:30px"><div class="w full"><div class="sky"><div style="font:400 25px 'Source Serif 4',serif">Buenos días</div><div style="font-size:13px">Hoy tienes 4 tareas y 2 eventos.</div></div><div class="sec">Hoy</div>${rows(TS,4,1)}<div class="sec">Agenda</div><div class="ev"><b></b><span class="tx">Comida en familia</span><span class="tm">14:00</span></div><div class="ev"><b style="background:#2f6f9f"></b><span class="tx">Llamada con Leo</span><span class="tm">18:30</span></div><div style="flex:1"></div>${make.replace('class="w mk"','class="mk"')}<div class="q" style="background:var(--soft);margin-top:10px">${ic('quill')}<span class="p">Pregunta a Quill…</span>${ic('mic','main')}</div></div></div>${foot(0)}`,()=>`<div class="home">${tasks()}${quill}${make}</div>${foot(1)}`][s.at]();
+ if(s.at==1&&s.look==3)e.querySelector('.w').style.background='rgba(251,250,246,.55)'}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;if(d.at)s.at=+d.at;if(d.k)s[d.k]=+d.i;if(d.t)s.ok[d.t]=!s.ok[d.t];draw()});draw();
+</script></body></html>

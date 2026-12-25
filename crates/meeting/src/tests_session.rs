@@ -4,7 +4,7 @@
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use crate::journal::{self, Rec};
 use crate::proto::{Command, Event, Lane, Line, ProblemKind, RecoverArgs, Source, StartArgs};
@@ -104,6 +104,7 @@ fn start(dir: &Path, mic: Option<PathBuf>, system: Option<PathBuf>, speed: f32, 
         live: true,
         meta: serde_json::json!({"title": "Prueba"}),
         speakers: None,
+        far: false,
     })
 }
 
@@ -342,6 +343,43 @@ fn recovery_finishes_a_crashed_session_from_its_journal() {
     h.close();
 }
 
+/// Somebody else hears it: nothing is transcribed while it records, and what they did not hear, here afterwards.
+#[test]
+fn a_recording_heard_elsewhere_needs_no_model() {
+    let d = tempfile::tempdir().unwrap();
+    let mic = file(d.path(), "mic.wav", 30_000, &[(1_000, 2_000)]);
+    let sys = file(d.path(), "sys.wav", 30_000, &[(5_000, 3_000), (24_000, 3_000)]);
+    let sess = d.path().join("far");
+    let Command::Start(a) = start(&sess, Some(mic), Some(sys), 0.0, Path::new("")) else { unreachable!() };
+    let mut h = Harness::new();
+    h.send(&Command::Start(StartArgs { far: true, ..a }));
+    let Event::Recorded { duration_ms } = h.until(30, |e| matches!(e, Event::Recorded { .. } | Event::Failed { .. })) else { panic!("{:?}", h.seen) };
+    assert_eq!(duration_ms, 30_000);
+    assert!(!h.seen.iter().any(|e| matches!(e, Event::Ready { .. } | Event::Final(_) | Event::Finished { .. })));
+
+    let bit = |lane, start_ms, end_ms, who| crate::far::Bit { lane, start_ms, end_ms, who, text: format!("d{who}") };
+    let far = |until_ms, bits| journal::Journal::open(&sess).unwrap().add(&Rec::Far { until_ms, bits }, true).unwrap();
+    let again = Command::Recover(RecoverArgs { dir: sess.clone(), model: "".into(), model_name: "far".into(), gpu: false, language: None, speakers: None });
+    // Half of it heard, then the rest here.
+    far(20_000, vec![bit(Lane::Mic, 1_000, 3_000, 1), bit(Lane::System, 5_000, 8_000, 2)]);
+    h.send(&again);
+    let Event::Finished { lines, audio, .. } = h.until(30, |e| matches!(e, Event::Finished { .. })) else { unreachable!() };
+    assert_eq!(lines.iter().map(|l| (l.lane, l.start_ms / 1000, l.speaker.is_some())).collect::<Vec<_>>(), [(Lane::Mic, 1, false), (Lane::System, 5, true), (Lane::System, 23, false)]);
+    assert!(audio.is_some() && h.seen.iter().any(|e| matches!(e, Event::Ready { .. })));
+    h.close();
+
+    // All of it heard: the model is not even loaded.
+    let text = std::fs::read_to_string(sess.join(journal::JOURNAL)).unwrap();
+    std::fs::write(sess.join(journal::JOURNAL), text.lines().filter(|l| !l.contains(r#""t":"text""#) && !l.contains(r#""t":"finished""#)).map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+    far(30_000, vec![bit(Lane::System, 24_000, 27_000, 2)]);
+    let mut h = Harness::new();
+    h.send(&again);
+    let Event::Finished { lines, .. } = h.until(30, |e| matches!(e, Event::Finished { .. })) else { unreachable!() };
+    assert_eq!(lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["d1", "d2", "d2"]);
+    assert!(!h.seen.iter().any(|e| matches!(e, Event::Ready { .. })));
+    h.close();
+}
+
 /// The worker died while recording; a new one resumes the same folder: numbering, time and lines go on.
 #[test]
 fn a_resumed_session_continues_the_folder() {
@@ -464,5 +502,22 @@ fn speakers_are_named_and_a_line_with_two_voices_is_cut() {
     let Event::Finished { lines, .. } = h.until(30, |e| matches!(e, Event::Finished { .. })) else { unreachable!() };
     assert_eq!(lines.iter().filter(|l| l.lane == Lane::System).count(), 3, "{lines:?}");
     assert!(lines.iter().all(|l| l.speaker.is_none()));
+    h.close();
+}
+/// «Transcribir otra vez»: a meeting's kept audio alone gives lines with their speakers, and the same audio.
+#[test]
+fn kept_audio_is_transcribed_again() {
+    let root = tempfile::tempdir().unwrap();
+    let model = fake_model(root.path());
+    let kept = file(root.path(), "kept.wav", 12_000, &[(1_000, 2_000), (7_000, 2_000)]);
+    let dir = root.path().join("again-1");
+    assert_eq!(journal::stage(&dir, std::fs::File::open(&kept).unwrap(), None, serde_json::Value::Null).unwrap(), 12_000);
+    let mut h = Harness::new();
+    let speakers = Some(crate::proto::SpeakerModels { segmentation: model.clone(), embedding: model.clone(), community1: None });
+    h.send(&Command::Recover(RecoverArgs { dir, model, model_name: "echo".into(), gpu: false, language: None, speakers }));
+    let Event::Finished { lines, audio, duration_ms, .. } = h.until(30, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. })) else { panic!("failed: {:?}", h.seen) };
+    assert_eq!((lines.len(), duration_ms), (2, 12_000));
+    assert!(lines.iter().all(|l| l.lane == Lane::System && l.speaker.is_some()), "{lines:?}");
+    assert_eq!(std::fs::read(audio.unwrap()).unwrap(), std::fs::read(kept).unwrap(), "the same file: the notebook keeps one");
     h.close();
 }

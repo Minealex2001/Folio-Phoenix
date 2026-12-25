@@ -11,7 +11,7 @@
 use folio_i18n::tr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use web_time::Duration;
 
 use anyhow::{Result, anyhow};
 use folio_core::calendar::caldav::CalDavProvider;
@@ -46,6 +46,7 @@ pub fn provider_word(p: &str) -> &'static str {
         "microsoft" => "microsoft",
         "google" => "google",
         "system" | "syscal" => "system",
+        crate::syscal::FAR => "system of another computer",
         _ if crate::syscal::is_system(p) => "system",
         _ => "other",
     }
@@ -102,7 +103,7 @@ impl HttpClient for UreqClient {
             crate::diag::warn("accounts: address rejected (not http or https)", &[]);
             return Err(FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-http-only")));
         }
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let (method, host) = (req.method.clone(), host_of(&req.url));
         let mut b = ureq::http::Request::builder().method(req.method.as_str()).uri(req.url.as_str());
         for (k, v) in &req.headers {
@@ -187,7 +188,7 @@ pub fn is_oauth(provider: &str) -> bool {
 /// Whether an account keeps a secret at all. The system calendar has none: the system's permission
 /// is its only key.
 pub fn has_secret(provider: &str) -> bool {
-    !crate::syscal::is_system(provider)
+    !crate::syscal::is_system(provider) && !crate::syscal::is_far(provider)
 }
 
 /// «Sincronizar cada» for the calendars of a new account, in minutes: the system calendar is local
@@ -197,7 +198,7 @@ pub fn default_interval(provider: &str) -> u32 {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 // ------------------------------------------------------------------ pure helpers
@@ -271,7 +272,8 @@ pub fn default_source(a: &Account) -> Option<String> {
 /// Whether new events can be made in this source from Folio: a calendar of an account that the
 /// server lets the user write (stored when the account was connected).
 pub fn writable(s: &Source) -> bool {
-    s.config.get("writable").and_then(Value::as_bool) == Some(true)
+    // A browser cannot send anything to an account.
+    !cfg!(target_arch = "wasm32") && s.config.get("writable").and_then(Value::as_bool) == Some(true)
 }
 
 /// Words a sign-in error the way the dialogs say it.
@@ -319,7 +321,7 @@ pub fn sign_in(reg: &Registry, provider: &str, server: &str, user: &str, passwor
     }
     let draft = Account { id: format!("acc_{}", crate::ids::uuid_v4()), provider: provider.into(), display: user.trim().into(), config: Value::Object(cfg) };
     let cred = Credentials::new(user.trim(), password.as_str());
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let word = provider_word(provider);
     crate::diag::info("accounts: signing in", &[("kind", word.into()), ("host", host_of(server)), ("with_address", (!server.trim().is_empty()).into())]);
     let account = p.discover(&draft, &cred).map_err(|e| log_sign_in(word, &e))?;
@@ -438,13 +440,44 @@ pub fn save_account(
 /// Replace the secret of an existing account after «Volver a iniciar sesión» and mark it ok.
 pub fn update_secret(writer: &WriterHandle, db: &Path, account: &Account, password: &str) -> Result<()> {
     let key = folio_secrets::account_key(&notebook_id(db), &account.id);
-    acct_secrets::store_for(account_place(account), db, writer).put(&key, password.as_bytes()).map_err(|e| {
+    // An account that came from another computer has no place for its access here yet.
+    let new_place = account.config.get("secret").is_none().then(|| {
+        acct_secrets::probe_keyring();
+        acct_secrets::best_place(crate::keys::is_encrypted(db))
+    });
+    acct_secrets::store_for(new_place.unwrap_or_else(|| account_place(account)), db, writer).put(&key, password.as_bytes()).map_err(|e| {
         crate::diag::error("accounts: could not save the new access", &[("kind", provider_word(&account.provider).into()), ("error", crate::diag::err(&e))]);
         anyhow!("{e}")
     })?;
     crate::diag::info("accounts: access renewed, the account is fine again", &[("kind", provider_word(&account.provider).into()), ("account", crate::diag::text(&account.id))]);
     let id = account.id.clone();
-    run(writer, move |s| s.cal_set_account_status(&id, AccountStatus::Ok, None))
+    run(writer, move |s| {
+        if let (Some(place), Some(mut a)) = (new_place, s.cal_account(&id)?) {
+            if let Some(o) = a.account.config.as_object_mut() {
+                o.insert("secret".into(), json!(acct_secrets::place_key(place)));
+            }
+            s.cal_put_account(&a.account, a.sort)?;
+        }
+        s.cal_set_account_status(&id, AccountStatus::Ok, None)
+    })
+}
+
+/// An account was deleted on another computer: its password or token goes from this one too.
+pub fn forget_secret(writer: &WriterHandle, db: &Path, account: &str, place: &str) {
+    let key = folio_secrets::account_key(&notebook_id(db), account);
+    crate::ms_oauth::forget_access(account);
+    if let Err(e) = acct_secrets::store_for(acct_secrets::place_of(place), db, writer).delete(&key) {
+        crate::diag::warn("accounts: could not delete the saved access", &[("account", crate::diag::text(account)), ("error", crate::diag::err(&e))]);
+    }
+}
+
+/// [`forget_secret`] for a notebook that is not open.
+pub fn forget_secret_closed(db: &Path, account: &str, place: &str) {
+    let key = folio_secrets::account_key(&notebook_id(db), account);
+    crate::ms_oauth::forget_access(account);
+    if let Err(e) = acct_secrets::delete_closed(acct_secrets::place_of(place), db, &key) {
+        crate::diag::warn("accounts: could not delete the saved access", &[("account", crate::diag::text(account)), ("error", crate::diag::err(&e))]);
+    }
 }
 
 /// Forget an account in this notebook: its calendars, events, pending changes and secret. Nothing is
@@ -600,7 +633,7 @@ pub fn sync_source(reg: &Registry, writer: &WriterHandle, db: &Path, source: &So
     let _turn = lock.lock().unwrap_or_else(|e| e.into_inner());
     let oauth = is_oauth(&source.provider);
     let word = provider_word(&source.provider);
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     crate::diag::info("calendar: sync starting", &[("kind", word.into()), ("source", crate::diag::text(&source.id)), ("interval_min", source.interval_min.into()), ("last_ok_ago_s", source.last_ok_ms.map(|t| (now_ms - t) / 1000).into())]);
     let mut r = sync_inner(reg, writer, db, source, !oauth);
     if oauth && matches!(&r, Err(e) if e.kind == FetchErrorKind::AuthExpired) {
@@ -783,7 +816,7 @@ mod tests {
                 format!("{y:04}-{m:02}-{dd:02}")
             }
         );
-        std::fs::write(path, body).unwrap();
+        folio_store::fs::write(path, body).unwrap();
     }
 
     /// The system calendar as an account: no secret anywhere, five-minute syncs, a permission taken
@@ -793,7 +826,7 @@ mod tests {
     fn a_system_calendar_account_needs_no_secret_and_survives_a_revoked_permission() {
         let dir = tempfile::TempDir::new().unwrap();
         let nb = dir.path().join("notebooks").join("nb-sys");
-        std::fs::create_dir_all(&nb).unwrap();
+        folio_store::fs::create_dir_all(&nb).unwrap();
         let db = nb.join("notebook.db");
         drop(folio_store::Store::create(&db, folio_store::StoreOptions::default()).unwrap());
         let writer = crate::writer::WriterHandle::spawn(&db, Default::default()).unwrap();
@@ -862,7 +895,7 @@ mod tests {
         };
         let dir = tempfile::TempDir::new().unwrap();
         let nb = dir.path().join("notebooks").join("nb-test");
-        std::fs::create_dir_all(&nb).unwrap();
+        folio_store::fs::create_dir_all(&nb).unwrap();
         let db = nb.join("notebook.db");
         drop(folio_store::Store::create(&db, folio_store::StoreOptions::default()).unwrap());
         let writer = crate::writer::WriterHandle::spawn(&db, Default::default()).unwrap();

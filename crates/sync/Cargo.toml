@@ -1,0 +1,69 @@
+[package]
+name = "folio-sync"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Folio Cloud sync engine without UI: accounts and keys, outbox, sealed batches, WebSocket, snapshots, attachments."
+
+[dependencies]
+folio-cloud-proto = { path = "../cloud-proto" }
+folio-store = { path = "../store" }
+# The system keychain (account key, session, device key, member keys).
+folio-secrets = { path = "../secrets" }
+# The language the server writes to the person in.
+folio-i18n.workspace = true
+# Folio's log (crates/log): read its crate comment before adding an entry.
+folio-log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+web-time.workspace = true
+# What a browser has of it: channels and `select!`.
+tokio = { version = "1", features = ["macros", "sync"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+sha2 = "0.11"
+getrandom = "0.4"
+zeroize = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"] }
+# The WebSocket client (plain ws:// to the dev server; TLS is C3d). MIT.
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake", "__rustls-tls"] }
+# HTTP calls, blocking on a helper thread: the same ureq the rest of Folio uses.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
+# TLS for both, checked with the certificates the system trusts, so that a company's or a family's own server
+# with its own authority works too. MIT or Apache-2.0. https://docs.rs/rustls-platform-verifier
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+
+# Android has its own way (src/vouch.rs).
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["platform-verifier"] }
+rustls-platform-verifier = "0.7"
+
+# In a browser, its own network and clock. MIT OR Apache-2.0.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "AbortController", "AbortSignal", "BinaryType", "Headers", "MessageEvent", "ReadableStream", "ReadableStreamDefaultReader",
+    "Request", "RequestCache", "RequestCredentials", "RequestInit", "RequestRedirect", "Response", "WebSocket",
+] }
+
+[target.'cfg(windows)'.dependencies]
+# Windows' passkey dialog (webauthn.dll, loaded when needed): the types and constants of webauthn.h. The same
+# windows-sys folio-app uses. MIT OR Apache-2.0.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WindowsWebServices",
+    "Win32_System_LibraryLoader",
+] }
+
+[dev-dependencies]
+folio-core = { path = "../core" }
+tempfile = "3"
+rcgen = { version = "0.14", default-features = false, features = ["pem", "aws_lc_rs"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# The window the passkey dialog belongs to, in `examples/passkey.rs`.
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }

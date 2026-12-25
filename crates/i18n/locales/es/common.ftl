@@ -113,3 +113,5 @@ common-pages = { $count ->
     [one] { $count } página
    *[other] { $count } páginas
 }
+
+common-file = Archivo

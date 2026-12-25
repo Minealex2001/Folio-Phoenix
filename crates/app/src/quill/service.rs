@@ -36,6 +36,8 @@ pub enum QuillEvent {
     OpenBlock { page_id: String, block_id: Option<String> },
     /// Open a cited calendar event.
     OpenEvent { event_id: String },
+    /// The recording of a meeting may be sent.
+    RecordingAgreed(crate::meet_far::FarThen),
     /// Show the conversation full screen (the «Quill» entry).
     GoFull,
     /// Beside what was on screen, as a column.
@@ -52,6 +54,8 @@ pub enum QuillEvent {
     PageSaved { message: String, page_id: String },
     /// The browser search engine was picked from a «Buscar en la web…» button: store it in the app settings.
     BrowserSearchChosen(folio_web::engines::BrowserEngine),
+    /// The set-up opened, in the right column.
+    SetupShown,
     /// A short message for the toasts.
     Toast { message: String, error: bool },
     /// Quill changed (or undid) something: reload the page if it is open, the tree if `tree_changed`.
@@ -136,6 +140,8 @@ pub struct UiTurn {
     pub images: Vec<super::attachments::ChatImage>,
     pub pages: Vec<OpenPage>,
     pub open_page: Option<String>,
+    /// Pictures asked for or made in it (`draw.rs`).
+    pub drawn: Vec<super::draw::Drawing>,
     /// Where the turn is kept in the notebook once its question is stored (`backend::begin_turn`).
     pub slot: super::backend::TurnSlot,
 }
@@ -165,6 +171,8 @@ pub struct Chat {
     /// The meeting (its page) this conversation asks about: its questions use the model of «Preguntas sobre una
     /// reunión» while that page is the context.
     pub meeting: Option<String>,
+    /// Another device changed it while an answer was being written here.
+    pub stale: bool,
 }
 
 struct Running {
@@ -199,6 +207,21 @@ pub enum AfterConsent {
     Inline,
     /// Write the summary of a meeting (`meeting.rs`).
     Summarize { page_id: String, block_id: String, title: String, names: bool },
+    /// Make a picture (`draw.rs`).
+    Picture(super::draw::DrawThen),
+    /// Send the recording of a meeting (`meet_far.rs`).
+    Recording(crate::meet_far::FarThen),
+}
+
+impl AfterConsent {
+    /// What is sent, as Quill Cloud asks for it.
+    pub fn what(&self) -> folio_quill::cloud::What {
+        match self {
+            Self::Recording(_) => folio_quill::cloud::What::Voice,
+            Self::Picture(_) => folio_quill::cloud::What::Picture,
+            _ => folio_quill::cloud::What::Text,
+        }
+    }
 }
 
 /// The index of the open notebook, as Ajustes shows it.
@@ -229,6 +252,8 @@ enum AskMsg {
     /// it said, or the estimate fell short): the limit was learnt (`context::learn_too_long`) and the question is
     /// asked again, compacting with the smaller context. The error, for when it cannot be asked again here.
     Shrunk(LlmError),
+    /// Quill Cloud: who answered (sent before `Done`).
+    By(String),
     /// What the turn consumed (sent before `Done` or `Failed`).
     Usage(super::usage::Tally),
 }
@@ -281,15 +306,15 @@ pub struct QuillHub {
     running: Option<Running>,
     /// The conversation whose answer is still being written while another one is shown (owner, 2026-12-15:
     /// opening another conversation or starting a new one no longer stops it). Shown again from here if reopened.
-    bg: Option<Chat>,
+    pub(crate) bg: Option<Chat>,
     /// `bg` is being updated in `chat`'s place (no scrolling of what is on screen).
     in_bg: bool,
-    next_turn: u64,
+    pub(crate) next_turn: u64,
     // -- sheets --
     pub(crate) consent: Option<ConsentAsk>,
     pub(crate) consent_presence: Presence,
-    pub(crate) delete_target: Option<(String, String)>,
-    pub(crate) delete_presence: Presence,
+    /// The conversation whose row is asking «¿Borrar la conversación?».
+    pub(crate) delete_target: Option<String>,
     pub(crate) setup: super::setup::Setup,
     pub(crate) setup_presence: Presence,
     // -- background --
@@ -441,7 +466,6 @@ impl QuillHub {
             consent: None,
             consent_presence: Presence::new(false),
             delete_target: None,
-            delete_presence: Presence::new(false),
             setup: Default::default(),
             setup_presence: Presence::new(false),
             indexer: None,
@@ -517,7 +541,7 @@ impl QuillHub {
         self.vcache = Default::default();
         if let Some(nb) = &self.nb {
             let w = nb.writer.clone();
-            std::thread::spawn(move || backend::fail_streaming(&w));
+            crate::threads::spawn(move || backend::fail_streaming(&w));
             self.load_convs(cx);
             self.start_indexer(cx);
         }
@@ -528,7 +552,7 @@ impl QuillHub {
             // Which keys are saved (Ajustes shows it); the keyring is read off the UI thread, and only
             // once Quill is in use.
             let refs = self.prefs.connections.iter().map(super::keys::KeyRef::of).collect();
-            std::thread::spawn(move || super::keys::refresh_all(refs));
+            crate::threads::spawn(move || super::keys::refresh_all(refs));
         }
         cx.notify();
     }
@@ -744,6 +768,11 @@ impl QuillHub {
         if text.is_empty() || self.images_block_send(cx) || self.dictation.active() {
             return;
         }
+        if self.compose.drawing && self.painter().is_some() {
+            self.ask_picture(text, surface, cx);
+            self.input(surface).update(cx, |f, cx| f.clear(cx));
+            return;
+        }
         if self.ask(text, surface, cx) {
             self.input(surface).update(cx, |f, cx| f.clear(cx));
         }
@@ -773,10 +802,19 @@ impl QuillHub {
         if task == QTask::MeetingQuestions {
             self.chat.meeting = self.context_page(surface).map(|p| p.page_id);
         }
+        let page = self.context_page(surface);
+        let id = self.push_turn(question, surface, page, cx);
+        self.begin_store(id, cx);
+        self.run_turn(id, surface, cx);
+        true
+    }
+
+    /// The question on screen, with what goes with it.
+    pub(crate) fn push_turn(&mut self, question: String, surface: Surface, page: Option<OpenPage>, _: &mut Context<Self>) -> u64 {
         let id = self.next_turn;
         self.next_turn += 1;
         let images = self.take_images();
-        let open_page = self.context_page(surface).map(|p| p.page_id);
+        let open_page = page.as_ref().map(|p| p.page_id.clone());
         self.chat.turns.push(UiTurn {
             id,
             question,
@@ -789,18 +827,17 @@ impl QuillHub {
             images,
             pages: self.chat.pages.clone(),
             open_page,
+            drawn: Vec::new(),
             slot: Default::default(),
         });
         // the open page first among the question's pages
-        if let Some(p) = self.context_page(surface) {
+        if let Some(p) = page {
             if let Some(t) = self.chat.turns.last_mut() {
                 t.pages.retain(|x| x.page_id != p.page_id);
                 t.pages.insert(0, p);
             }
         }
-        self.begin_store(id, cx);
-        self.run_turn(id, surface, cx);
-        true
+        id
     }
 
     /// Ask the failed or stopped last question again.
@@ -940,6 +977,7 @@ impl QuillHub {
             external: self.prefs.external.clone(),
             copilot_tools: setup.kind == ProviderKind::Copilot && self.prefs.copilot_tools,
             web: self.prefs.web.clone(),
+            pictures: self.painter().is_some(),
         };
         let (region, via) = endpoint_of(setup.kind, &setup.base_url);
         let kind = if setup.kind == ProviderKind::Fake { backend::fake_as().unwrap_or(ProviderKind::Fake) } else { setup.kind };
@@ -970,10 +1008,7 @@ impl QuillHub {
         let job_cancel = cancel.clone();
         let engine = self.engine.handle();
         let vcache = self.vcache.clone();
-        std::thread::Builder::new()
-            .name("folio-quill-ask".into())
-            .spawn(move || ask_thread(turn, task.id(), nb.db, vcache, question, past, open, attached, images, setup, embed, engine, host, job_cancel, tx))
-            .is_err()
+        (!crate::threads::job("folio-quill-ask", move || ask_thread(turn, task.id(), nb.db, vcache, question, past, open, attached, images, setup, embed, engine, host, job_cancel, tx)))
             .then(|| crate::diag::error("quill: could not spawn the question thread", &[("turn", turn.into())]));
         
         let task = cx.spawn(async move |this, cx| {
@@ -1039,6 +1074,12 @@ impl QuillHub {
                 }
                 return true;
             }
+            AskMsg::By(who) => {
+                if let Some(r) = &mut self.running {
+                    r.via = Some(who);
+                }
+                return true;
+            }
             m => m,
         };
         let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) else {
@@ -1048,6 +1089,7 @@ impl QuillHub {
         let mut to_store: Option<StoredTurn> = None;
         // Some(failed) when the answer ended
         let mut finished: Option<bool> = None;
+        let mut failed_cloud = false;
         let over = match msg {
             AskMsg::Step(s) => {
                 if !matches!(t.state, TurnState::Streaming) {
@@ -1063,7 +1105,7 @@ impl QuillHub {
                 t.sent.usage.add(&u);
                 false
             }
-            AskMsg::Compacted { .. } => false,
+            AskMsg::Compacted { .. } | AskMsg::By(_) => false,
             AskMsg::Token(tok) => {
                 t.text.push_str(&tok);
                 t.state = TurnState::Streaming;
@@ -1120,6 +1162,7 @@ impl QuillHub {
                 };
                 crate::diag::debug("quill: turn finished with failure", &[("turn", turn.into()), ("kind", error_word(e.kind).into())]);
                 finished = Some(e.kind != ErrorKind::Cancelled);
+                failed_cloud = provider_now == Some(ProviderKind::Cloud);
                 // the question was stored when it was sent: the answer is kept as failed (or stopped)
                 to_store = Some(match &t.state {
                     TurnState::Failed { kind, message, provider } => backend::StoredTurn::failed(t, *kind, message, *provider),
@@ -1128,6 +1171,10 @@ impl QuillHub {
                 true
             }
         };
+        if failed_cloud {
+            // who there is, or the ink, is not what was thought
+            self.cloud_fresh(true, cx);
+        }
         // «Avisarme al pasar de N tokens al mes» (usage.rs): a warning once a month, never a block
         if finished.is_some() {
             for (id, limit) in self.prefs.usage_limits.clone() {
@@ -1201,7 +1248,7 @@ impl QuillHub {
 
     /// The question goes into the notebook as soon as it is sent (owner, 2026-12-15): the conversation is listed
     /// at once and nothing is lost by leaving Quill before the answer comes.
-    fn begin_store(&mut self, turn: u64, cx: &mut Context<Self>) {
+    pub(crate) fn begin_store(&mut self, turn: u64, cx: &mut Context<Self>) {
         let Some(nb) = self.nb.clone() else { return };
         if self.chat.temporary {
             return;
@@ -1260,6 +1307,9 @@ impl QuillHub {
                     // a summary made before the conversation existed in the notebook
                     if shown && this.chat.summary.as_ref().is_some_and(|s| !s.saved) {
                         this.save_summary(cx);
+                    }
+                    if shown && this.chat.stale {
+                        this.chat_refresh(cx);
                     }
                     this.load_convs(cx);
                 }
@@ -1327,6 +1377,81 @@ impl QuillHub {
         }
         self.chat.temporary = on;
         cx.notify();
+    }
+
+    /// Another device of this person changed something of the notebook (Folio Cloud).
+    pub(crate) fn remote_changed(&mut self, p: &crate::cloud::live::Pending, cx: &mut Context<Self>) {
+        self.learn_elsewhere(p.pages.iter().chain(&p.chats).cloned().collect());
+        if p.memory || p.all {
+            self.memory_reload(cx);
+        }
+        if !p.chats.is_empty() || p.all {
+            self.load_convs(cx);
+            if self.chat.conv_id.as_ref().is_some_and(|id| p.all || p.chats.contains(id)) {
+                self.chat_refresh(cx);
+            }
+        }
+    }
+
+    /// The conversation on screen changed on another device: take in what is new, leaving the rest as it is. While
+    /// an answer is being written here it waits for its end (`store_turn`).
+    fn chat_refresh(&mut self, cx: &mut Context<Self>) {
+        self.chat.stale = self.running_here();
+        let (false, Some(nb), Some(id)) = (self.chat.stale, self.nb.clone(), self.chat.conv_id.clone()) else { return };
+        let epoch = self.chat.epoch;
+        let conv = id.clone();
+        let task = cx.background_spawn(async move {
+            let meta = backend::list_conversations(&nb.db)?.into_iter().find(|c| c.id == id);
+            Ok::<_, anyhow::Error>((meta, backend::load_conversation(&nb.db, &id)?, backend::conversation_pages(&nb.db, &id)?, backend::conversation_summary(&nb.db, &id)?))
+        });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| {
+                if this.chat.epoch != epoch || this.chat.conv_id.as_ref() != Some(&conv) {
+                    return;
+                }
+                if this.running_here() {
+                    this.chat.stale = true;
+                    return;
+                }
+                match res {
+                    // deleted there
+                    Ok((None, ..)) => {
+                        this.chat.conv_id = None;
+                        this.new_chat(cx);
+                    }
+                    Ok((Some(meta), turns, pages, summary)) => {
+                        this.chat.title = meta.title;
+                        this.chat.pages = pages;
+                        this.chat.summary = summary;
+                        let mut old = std::mem::take(&mut this.chat.turns);
+                        let more = turns.len() > old.len();
+                        for st in turns {
+                            let msg = st.acts.msg_id;
+                            let of = |t: &UiTurn| t.acts.msg_id.or_else(|| t.slot.lock().ok().and_then(|s| s.as_ref().map(|s| s.1)));
+                            if let Some(i) = old.iter().position(|t| msg.is_some() && of(t) == msg && (t.text == st.answer || !t.stored)) {
+                                this.chat.turns.push(old.remove(i));
+                                continue;
+                            }
+                            let key = this.next_turn;
+                            this.next_turn += 1;
+                            let t = st.into_ui(key);
+                            *t.slot.lock().unwrap_or_else(|e| e.into_inner()) = msg.map(|m| (conv.clone(), m));
+                            this.chat.turns.push(t);
+                        }
+                        // a question that could not be stored stays on screen
+                        this.chat.turns.extend(old.into_iter().filter(|t| !t.stored));
+                        if more {
+                            this.scroll_to_end();
+                        }
+                    }
+                    Err(e) => crate::diag::warn("quill: could not read the chat again", &[("error", crate::diag::err(&e))]),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Show a stored conversation.
@@ -1435,21 +1560,17 @@ impl QuillHub {
     }
 
     pub fn ask_delete(&mut self, id: String, cx: &mut Context<Self>) {
-        let title = self.convs.iter().find(|c| c.id == id).map(|c| c.title.clone()).unwrap_or_default();
-        self.delete_target = Some((id, title));
-        let hold = tokens(cx).motion_base;
-        self.delete_presence.set(true, hold, cx);
+        self.delete_target = Some(id);
+        cx.notify();
     }
 
     pub fn cancel_delete(&mut self, cx: &mut Context<Self>) {
-        let hold = tokens(cx).motion_base;
-        self.delete_presence.set(false, hold, cx);
+        self.delete_target = None;
+        cx.notify();
     }
 
     pub fn confirm_delete(&mut self, cx: &mut Context<Self>) {
-        let hold = tokens(cx).motion_base;
-        self.delete_presence.set(false, hold, cx);
-        let (Some((id, _)), Some(nb)) = (self.delete_target.clone(), self.nb.clone()) else { return };
+        let (Some(id), Some(nb)) = (self.delete_target.take(), self.nb.clone()) else { return };
         let is = |c: &Chat| c.conv_id.as_deref() == Some(id.as_str());
         if is(&self.chat) {
             if self.running_here() {
@@ -1535,7 +1656,9 @@ impl QuillHub {
         }
         let id = ask.kind.id().to_string();
         self.change_prefs(|p| {
-            if !p.consent.contains(&id) {
+            if ask.kind == ProviderKind::Cloud {
+                folio_quill::cloud::agree_to(ask.then.what(), p.cloud_eu, &mut p.consent);
+            } else if !p.consent.contains(&id) {
                 p.consent.push(id);
             }
         }, cx);
@@ -1549,7 +1672,9 @@ impl QuillHub {
                 }
             }
             AfterConsent::Test => self.setup_test(cx),
-            AfterConsent::Inline => {}
+            AfterConsent::Inline | AfterConsent::Picture(super::draw::DrawThen::Page) => {}
+            AfterConsent::Picture(super::draw::DrawThen::Chat(turn, key)) => self.draw_go(turn, key, cx),
+            AfterConsent::Recording(then) => cx.emit(QuillEvent::RecordingAgreed(then)),
             AfterConsent::Summarize { page_id, block_id, title, names: false } => {
                 self.summarize_meeting(page_id, block_id, title, cx);
             }
@@ -1561,7 +1686,7 @@ impl QuillHub {
 
     pub fn revoke_consent(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
         let id = kind.id().to_string();
-        self.change_prefs(|p| p.consent.retain(|c| *c != id), cx);
+        self.change_prefs(|p| p.consent.retain(|c| *c != id && !(kind == ProviderKind::Cloud && folio_quill::cloud::is_permission(c))), cx);
         crate::diag::info("quill: consent withdrawn", &[("provider", kind.id().into())]);
     }
 
@@ -1570,9 +1695,8 @@ impl QuillHub {
         if self.consent_presence.is_open() {
             self.consent_presence.set(false, hold, cx);
         }
-        if self.delete_presence.is_open() {
-            self.delete_presence.set(false, hold, cx);
-        }
+        self.delete_target = None;
+        self.conns.delete = None;
         if self.setup_presence.is_open() {
             self.setup_presence.set(false, hold, cx);
         }
@@ -1595,10 +1719,7 @@ impl QuillHub {
         // Vectors only with Quill on: for the MCP server alone, words (no model is loaded for it).
         let embed = self.prefs.local_embeddings && self.prefs.enabled;
         let engine = self.engine.handle();
-        std::thread::Builder::new()
-            .name("folio-quill-index".into())
-            .spawn(move || backend::index_loop(nb.db, nb.writer, embed, engine, s2, p2, pc2, tx))
-            .ok();
+        crate::threads::job("folio-quill-index", move || backend::index_loop(nb.db, nb.writer, embed, engine, s2, p2, pc2, tx));
         let task = cx.spawn(async move |this, cx| {
             while let Some(r) = rx.next().await {
                 if this.update(cx, |this, cx| {
@@ -1673,6 +1794,7 @@ impl QuillHub {
         self.setup_presence.set(true, hold, cx);
         self.setup_name_reset(cx);
         self.setup_enter(cx);
+        cx.emit(QuillEvent::SetupShown);
         cx.notify();
     }
 
@@ -1682,7 +1804,7 @@ impl QuillHub {
         self.setup.cancel_work();
         // A key saved for a connection that was never added does not stay in the keyring.
         if let Some(r) = self.setup.take_orphan_key() {
-            std::thread::spawn(move || super::keys::delete(&r));
+            crate::threads::spawn(move || super::keys::delete(&r));
         }
         cx.notify();
     }
@@ -1708,42 +1830,12 @@ pub fn needs_consent(kind: ProviderKind) -> bool {
     kind.is_cloud()
 }
 
-/// The cloud providers, in the order Quill offers them: Mistral (European, recommended) first.
-pub fn cloud_kinds() -> Vec<ProviderKind> {
-    vec![ProviderKind::Mistral, ProviderKind::OpenAi, ProviderKind::Anthropic, ProviderKind::Gemini, ProviderKind::Meta, ProviderKind::DeepSeek]
-}
+pub use folio_quill::providers::{cloud_kinds, no_eu_notice, provider_note, region_suffix, short_label, title_from};
+pub(crate) use folio_quill::providers::{error_from_word, error_word};
 
 /// Marked «Recomendada» (owner, 2026-12-14): the local options and Mistral.
 pub fn recommended(kind: ProviderKind) -> bool {
     kind.recommended()
-}
-
-/// What is true about where a cloud provider processes what Quill sends, for the chosen region (only what each
-/// provider's docs promise; sources in `folio_llm::Region`). `None` for local providers.
-pub fn provider_note(kind: ProviderKind, region: Option<Region>) -> Option<&'static str> {
-    Some(match (kind, region) {
-        // https://docs.mistral.ai/studio-api/regional-inference (regional inference billed at 1.1×)
-        (ProviderKind::Mistral, Some(Region::Eu)) => folio_i18n::tr_static!("quillset-note-mistral-eu"),
-        (ProviderKind::Mistral, _) => folio_i18n::tr_static!("quillset-note-mistral-global"),
-        // https://developers.openai.com/api/docs/guides/data-residency
-        (ProviderKind::OpenAi, Some(Region::Eu)) => folio_i18n::tr_static!("quillset-note-openai-eu"),
-        (ProviderKind::OpenAi, _) => folio_i18n::tr_static!("quillset-note-openai-global"),
-        // https://platform.claude.com/docs/en/manage-claude/data-residency; Gemini API terms; dev.meta.ai: no EU
-        // option, and no promise of where it is processed.
-        (ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Meta, _) => folio_i18n::tr_static!("quillset-note-no-eu-may"),
-        // https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html: «we directly collect, process and
-        // store your Personal Data in People's Republic of China».
-        (ProviderKind::DeepSeek, _) => folio_i18n::tr_static!("quillset-note-no-eu-china"),
-        // https://docs.github.com/en/copilot/how-tos/copilot-cli: the questions go to GitHub, with the user's licence;
-        // `copilot help billing`: each one uses AI credits or premium requests.
-        (ProviderKind::Copilot, _) => folio_i18n::tr_static!("quillset-note-copilot"),
-        _ => return None,
-    })
-}
-
-/// The visible notice for a cloud provider with no EU option (shown in the set-up flow and Ajustes).
-pub fn no_eu_notice(kind: ProviderKind) -> Option<&'static str> {
-    (kind.needs_key() && kind.regions().is_empty()).then(|| provider_note(kind, None)).flatten()
 }
 
 /// OpenAI's EU endpoint only takes keys of projects created with European data residency
@@ -1773,79 +1865,15 @@ pub fn endpoint_of(kind: ProviderKind, url: &str) -> (Option<Region>, Option<Str
     }
 }
 
-/// « (UE)» after a provider's name when the endpoint promised a region; nothing for global or unknown.
-pub fn region_suffix(region: Option<Region>) -> String {
-    match region {
-        Some(r @ (Region::Eu | Region::Us)) => format!(" ({})", r.label()),
-        _ => String::new(),
-    }
-}
-
 /// Short name for pickers («Claude» rather than «Anthropic»).
 /// A model as people read it: the catalogue's name for Folio's engine («Qwen3.5 0.8B»), the id otherwise.
 pub fn model_display(kind: ProviderKind, model: &str) -> String {
     match kind {
         ProviderKind::Embedded => folio_llm::catalog::by_id(model).map(|m| m.name_text()).unwrap_or_else(|| model.to_string()),
+        ProviderKind::Cloud => folio_quill::cloud::name_of(model),
         ProviderKind::Copilot if model == folio_llm::acp::DEFAULT_MODEL => tr!("quillset-service-copilot-default-model"),
         _ => model.to_string(),
     }
-}
-
-pub fn short_label(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::Anthropic => "Claude",
-        ProviderKind::Gemini => "Gemini",
-        ProviderKind::OpenAi => "OpenAI",
-        ProviderKind::Mistral => "Mistral",
-        ProviderKind::Meta => "Meta",
-        ProviderKind::DeepSeek => "DeepSeek",
-        ProviderKind::Copilot => "Copilot",
-        k => k.label(),
-    }
-}
-
-pub(crate) fn error_word(k: ErrorKind) -> &'static str {
-    match k {
-        ErrorKind::Auth => "auth",
-        ErrorKind::RateLimit => "rate",
-        ErrorKind::Network => "network",
-        ErrorKind::ModelNotFound => "model",
-        ErrorKind::ContextTooLong => "context",
-        ErrorKind::Server => "server",
-        ErrorKind::BadRequest => "bad_request",
-        ErrorKind::Cancelled => "cancelled",
-        ErrorKind::Engine => "engine",
-        ErrorKind::ToolsUnsupported => "tools",
-    }
-}
-
-/// [`error_word`] read back (a stored failed answer).
-pub(crate) fn error_from_word(w: &str) -> Option<ErrorKind> {
-    [
-        ErrorKind::Auth,
-        ErrorKind::RateLimit,
-        ErrorKind::Network,
-        ErrorKind::ModelNotFound,
-        ErrorKind::ContextTooLong,
-        ErrorKind::Server,
-        ErrorKind::BadRequest,
-        ErrorKind::Cancelled,
-        ErrorKind::Engine,
-        ErrorKind::ToolsUnsupported,
-    ]
-    .into_iter()
-    .find(|k| error_word(*k) == w)
-}
-
-/// A conversation's first title: the start of its first question.
-pub fn title_from(q: &str) -> String {
-    let one = q.split_whitespace().collect::<Vec<_>>().join(" ");
-    if one.chars().count() <= 60 {
-        return one;
-    }
-    let cut: String = one.chars().take(58).collect();
-    let cut = cut.rsplit_once(' ').map(|(a, _)| a.to_string()).filter(|a| a.chars().count() > 30).unwrap_or(cut);
-    format!("{cut}…")
 }
 
 fn fold(s: &str) -> String {
@@ -1863,7 +1891,7 @@ struct Past {
 
 /// The question's thread: retrieve, start the model if needed, stream the answer.
 #[allow(clippy::too_many_arguments)]
-fn ask_thread(
+async fn ask_thread(
     turn: u64,
     task: &'static str,
     db: PathBuf,
@@ -1880,7 +1908,7 @@ fn ask_thread(
     cancel: CancelToken,
     tx: UnboundedSender<AskMsg>,
 ) {
-    let t_all = std::time::Instant::now();
+    let t_all = web_time::Instant::now();
     // everything this thread asks the model for this turn (summaries, tool rounds, the answer)
     let tally = super::usage::TurnTally::start();
     let send = |m: AskMsg| {
@@ -1914,10 +1942,12 @@ fn ask_thread(
     // Tools, cards and changes go to the hub through the same channel as the text.
     let (htx, mut hrx) = unbounded::<super::host::HostMsg>();
     let fwd = tx.clone();
-    let pump = std::thread::spawn(move || {
-        while let Some(m) = futures::executor::block_on(hrx.next()) {
+    let (over, pumped) = futures::channel::oneshot::channel::<()>();
+    crate::threads::job("folio-quill-cards", move || async move {
+        while let Some(m) = hrx.next().await {
             let _ = fwd.unbounded_send(AskMsg::Host(m));
         }
+        drop(over);
     });
     let mut step = |s: &str| send(AskMsg::Step(s.to_string()));
     let agent_tools = host.copilot_tools;
@@ -1944,7 +1974,7 @@ fn ask_thread(
         Ok(p) => p,
         Err(e) => {
             drop(htx);
-            let _ = pump.join();
+            let _ = pumped.await;
             return fail("provider", e);
         }
     };
@@ -1954,7 +1984,7 @@ fn ask_thread(
     }
     send(AskMsg::Step(tr!("quillset-service-searching")));
     let embedder = if embed { engine.embedder() } else { None };
-    let t_retrieve = std::time::Instant::now();
+    let t_retrieve = web_time::Instant::now();
     let mut sources = match backend::retrieve(&db, embedder.as_deref(), &vcache, &question, open.as_ref(), &attached, &setup, &cancel) {
         Ok(s) => s,
         Err(e) => return fail("retrieve", e),
@@ -2014,9 +2044,9 @@ fn ask_thread(
         folio_quill::budget::Plan::Compact { fold, sources: keep } => {
             send(AskMsg::Step(super::context::compacting()));
             let fold = fold.min(titled.len());
-            let t_compact = std::time::Instant::now();
+            let t_compact = web_time::Instant::now();
             crate::diag::info("quill: compacting the chat", &[("turn", turn.into()), ("turns_to_summarize", fold.into()), ("already_summarized", covers.into()), ("has_summary", summary.is_some().into()), ("provider", provider.kind().id().into())]);
-            match folio_quill::budget::summarize(provider.as_ref(), summary.as_deref(), &titled[..fold], Some(context as u32), &cancel) {
+            match folio_quill::budget::summarize_later(provider.as_ref(), summary.as_deref(), &titled[..fold], Some(context as u32), &cancel).await {
                 Ok(text) => {
                     crate::diag::info("quill: chat compacted", &[("turn", turn.into()), ("summary_chars", text.chars().count().into()), ("turns", fold.into()), ("ms", crate::diag::since(t_compact))]);
                     send(AskMsg::Compacted { text: text.clone(), covers: covers + fold, egress: provider.egress() });
@@ -2038,7 +2068,7 @@ fn ask_thread(
         None => send(AskMsg::Step(tr!("quillset-service-nothing-found"))),
     }
     // Time to the first token and to the whole answer, for the log (numbers only, never text).
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let mut first: Option<u128> = None;
     let mut on_token = |tok: &str| {
         first.get_or_insert_with(|| t0.elapsed().as_millis());
@@ -2065,6 +2095,9 @@ fn ask_thread(
     }
     let mut ext_specs = external.specs.clone();
     ext_specs.extend(web.specs());
+    if tools && !agent_tools && host.pictures {
+        ext_specs.push(folio_quill::pictures::spec());
+    }
     let chat_host = super::host::ChatHost {
         db: db.clone(),
         writer: host.writer,
@@ -2102,7 +2135,7 @@ fn ask_thread(
             Some(h) => h,
             None => &mut no_tools,
         };
-        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host, &cancel, &mut on_token, &mut on_event)
+        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host, &cancel, &mut on_token, &mut on_event).await
     };
     // the grounded searches' pages are always listed with the answer (Google's terms), and its suggestions shown
     let grounded = local.as_mut().and_then(|h| h.web.grounded.take());
@@ -2125,9 +2158,12 @@ fn ask_thread(
         drop(b.finish());
     }
     drop(ev_tx);
+    if let Some(who) = provider.answered_by() {
+        send(AskMsg::By(who));
+    }
     // Copilot with tools keeps senders in its callbacks: the pump only ends once the provider is gone too
     drop(provider);
-    let _ = pump.join();
+    let _ = pumped.await;
     crate::diag::info("quill: timings", &[("turn", turn.into()), ("first_token_ms", first.map(|f| f as u64).into()), ("model_ms", crate::diag::since(t0)), ("total_ms", crate::diag::since(t_all)), ("sources", sources.len().into()), ("vectors", embedder.is_some().into()), ("ok", res.is_ok().into())]);
     send(AskMsg::Usage(tally.total()));
     match res {

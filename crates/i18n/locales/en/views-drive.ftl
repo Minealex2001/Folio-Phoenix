@@ -29,16 +29,8 @@ views-drive-contains = { $files ->
     }
 views-drive-copy-saved = Copy saved: { $name }
 views-drive-default = Default
-views-drive-del-folders-note = Whatever is in the folders moves to “All files”.
-views-drive-del-msg = { $count ->
-        [one] The file is removed from this block.
-       *[other] The { $count } files are removed from this block.
-    }
 views-drive-del-n = Delete { $count } items
-views-drive-del-title-many = Delete { $count } items?
-views-drive-del-title-one = Delete “{ $name }”?
-views-drive-del-undo-note = You can undo it right afterwards.
-views-drive-delete-ellipsis = Delete…
+views-drive-delete-ellipsis = Delete
 views-drive-delete-folder = Delete folder
 views-drive-deleted-many = { $count } items deleted
 views-drive-deleted-one = “{ $name }” deleted
@@ -60,6 +52,7 @@ views-drive-folder-color = Folder color
 views-drive-folder-color-ellipsis = Folder color…
 views-drive-folder-del-note = Its files move to the root.
 views-drive-from-notebook = From notebook
+views-drive-awaited = “{ $name }” has not reached this device yet
 views-drive-gone = “{ $name }” is no longer in the notebook
 views-drive-hist-added = added { $names }
 views-drive-hist-and-more = { $list } and { $count } more

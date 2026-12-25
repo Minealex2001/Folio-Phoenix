@@ -123,10 +123,7 @@ pub fn start(req: Request, cx: &mut App) -> Result<Started, Blocked> {
     let (tx, rx) = unbounded::<Msg>();
     let job = cancel.clone();
     let db = nb.db.clone();
-    std::thread::Builder::new()
-        .name("folio-quill-inline".into())
-        .spawn(move || super::inline::run(db, setup, engine, req, job, tx))
-        .ok();
+    crate::threads::job("folio-quill-inline", move || super::inline::run(db, setup, engine, req, job, tx));
     crate::diag::debug("quill: editor: request thread spawned", &[]);
     Ok(Started { rx, cancel, place: Place { region, via } })
 }
@@ -162,6 +159,7 @@ pub struct SentWith {
 /// The egress icon of a finished proposal: shield (nothing left the computer) or cloud, with the chat's hover card.
 pub fn egress_icon(id: impl Into<SharedString>, fin: &Finished, place: &Place, sent: &SentWith, cx: &App) -> AnyElement {
     let t = folio_ui::tokens(cx);
+    let place = &Place { region: place.region, via: fin.by.clone().or_else(|| place.via.clone()) };
     let (icon, label, color) = egress_label(&fin.egress, place, t);
     let model = model_name(fin);
     let left = fin.egress.left_machine();
@@ -172,7 +170,7 @@ pub fn egress_icon(id: impl Into<SharedString>, fin: &Finished, place: &Place, s
             Egress::Network { host } => folio_i18n::tr!("quillui-misc-iv-network", host = host.as_str()),
             Egress::Local => String::new(),
         };
-        if let (Egress::Cloud { .. }, Some(host)) = (&fin.egress, &place.via) {
+        if let (Egress::Cloud { .. }, Some(host)) = (&fin.egress, &place.via.clone().filter(|_| fin.by.is_none())) {
             lines.push(folio_i18n::tr!("quillui-misc-iv-via", host = host.as_str()));
         }
         lines.push(if sent.blocks > 0 {

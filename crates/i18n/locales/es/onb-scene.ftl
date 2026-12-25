@@ -2,6 +2,7 @@
 onb-scene-unencrypted = Sin cifrar
 onb-scene-locked = Cerrada con llave
 onb-scene-your-computer = Tu equipo
+onb-scene-cloud-ready = Se va a sincronizar
 onb-scene-sheet-title = Clave de recuperación
 onb-scene-ago-today = Hoy
 onb-scene-ago-yesterday = Ayer

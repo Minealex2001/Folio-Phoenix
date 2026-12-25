@@ -64,6 +64,33 @@ pub fn legacy_entry(kind: ProviderKind) -> String {
     format!("quill/provider/{}", kind.id())
 }
 
+/// The entries taken away on purpose since Folio started: a key that is only missing is not one of them.
+static GONE: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+type Tell = Box<dyn Fn() + Send>;
+static TELL: Mutex<Option<Tell>> = Mutex::new(None);
+
+pub(crate) fn taken_away() -> std::collections::BTreeSet<String> {
+    GONE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Call `f`, on whatever thread, when a key is saved or taken away (`cloud/prefs_sync.rs`).
+pub(crate) fn on_change(f: impl Fn() + Send + 'static) {
+    *TELL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
+}
+
+fn changed(name: &str, gone: bool) {
+    {
+        let mut g = GONE.lock().unwrap_or_else(|e| e.into_inner());
+        if gone { g.insert(name.to_string()) } else { g.remove(name) };
+    }
+    if gone && let Some(id) = name.strip_prefix("quill/connection/") {
+        remember(id, None);
+    }
+    if let Some(f) = &*TELL.lock().unwrap_or_else(|e| e.into_inner()) {
+        f();
+    }
+}
+
 fn keyring_ok() -> bool {
     probe_keyring() == KeyringState::Available
 }
@@ -107,6 +134,7 @@ fn put(name: &str, key: &str) -> Result<KeyPlace, String> {
     if place == KeyPlace::Keyring {
         let _ = s.session.delete(name); // memory only: nothing to report
     }
+    changed(name, false);
     Ok(place)
 }
 
@@ -143,11 +171,16 @@ fn erase(name: &str) {
     {
         crate::diag::warn("keyring: could not delete a key", &[("entry", crate::diag::text(name_kind(name))), ("error", crate::diag::err(&e))]);
     }
+    changed(name, true);
 }
 
 /// Save any secret of Quill under its own entry name (blocking): external MCP servers (`ext_mcp.rs`).
 pub fn put_named(name: &str, value: &str) -> Result<KeyPlace, String> {
-    put(name, value)
+    let place = put(name, value)?;
+    if let Some(id) = name.strip_prefix("quill/connection/") {
+        remember(id, Some(place));
+    }
+    Ok(place)
 }
 
 /// Read a secret saved with [`put_named`] (blocking).

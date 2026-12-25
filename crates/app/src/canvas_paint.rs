@@ -6,7 +6,7 @@
 use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Instant;
+use web_time::Instant;
 
 use folio_core::canvas::{self as cv, Camera, CanvasData, EdgePath, Node, NodeType, Rect, ShapeType, Side, StrokeKind, md};
 use folio_ui::Tokens;
@@ -279,21 +279,23 @@ pub fn paint_scene(s: &Scene, bounds: Bounds<Pixels>, pal: &Pal, window: &mut Wi
             if s.fading.contains(&st.id) {
                 c = alpha(c, 0.25);
             }
-            // Points closer than about a pixel on screen add nothing (zoomed out, most of them).
-            let mut pts: Vec<Point<Pixels>> = Vec::with_capacity(st.points.len());
-            for (j, p) in st.points.iter().enumerate() {
-                let q = sp(&s.cam, origin, (p.x, p.y));
-                let last = j + 1 == st.points.len();
-                if pts.last().is_none_or(|l: &Point<Pixels>| last || f32::from((q.x - l.x).abs() + (q.y - l.y).abs()) >= 1.5) {
-                    pts.push(q);
+            for (w, run) in st.runs() {
+                // Points closer than about a pixel on screen add nothing (zoomed out, most of them).
+                let mut pts: Vec<Point<Pixels>> = Vec::with_capacity(run.len());
+                for (j, p) in run.iter().enumerate() {
+                    let q = sp(&s.cam, origin, (p.x, p.y));
+                    let last = j + 1 == run.len();
+                    if pts.last().is_none_or(|l: &Point<Pixels>| last || f32::from((q.x - l.x).abs() + (q.y - l.y).abs()) >= 1.5) {
+                        pts.push(q);
+                    }
                 }
-            }
-            let wpx = (st.stroke_width as f32 * k).max(0.6);
-            if pts.len() == 1 {
-                let r = wpx / 2.;
-                window.paint_quad(gpui::quad(Bounds::new(pts[0] - point(px(r), px(r)), size(px(wpx), px(wpx))), px(r), c, px(0.), gpui::transparent_black(), BorderStyle::Solid));
-            } else {
-                stroke_poly(window, &pts, false, wpx, c);
+                let wpx = (w as f32 * k).max(0.6);
+                if pts.len() == 1 {
+                    let r = wpx / 2.;
+                    window.paint_quad(gpui::quad(Bounds::new(pts[0] - point(px(r), px(r)), size(px(wpx), px(wpx))), px(r), c, px(0.), gpui::transparent_black(), BorderStyle::Solid));
+                } else {
+                    stroke_poly(window, &pts, false, wpx, c);
+                }
             }
         }
         // Connectors.

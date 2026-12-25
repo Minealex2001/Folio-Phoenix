@@ -41,7 +41,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_core::Block;
 use folio_ui::motion::{Edge, Presence, fade_color, glided, replay_id, slide_in};
@@ -936,7 +936,7 @@ impl PageEmbedView {
             .ml_auto()
             .flex()
             .gap(px(2.))
-            .when(!shown, |d| d.invisible().group_hover("page-embed", |s| s.visible()))
+            .when(!shown, |d| d.map(folio_ui::touch::hidden).group_hover("page-embed", |s| s.visible()))
             .when(can_open, |d| {
                 d.child(self.icon_button("pe-open", IconName::ArrowUpRight, theme).on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                     let new_tab = ev.modifiers().control || ev.modifiers().platform;
@@ -1069,7 +1069,7 @@ impl PageEmbedView {
                         .rounded(theme.radius_small)
                         .text_size(theme.small_size)
                         .text_color(theme.text_faint)
-                        .invisible()
+                        .map(folio_ui::touch::hidden)
                         .group_hover(SharedString::from(format!("pe-hit-{i}")), |s| s.visible())
                         .hover(|s| s.bg(theme.chip).text_color(theme.text))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1153,7 +1153,7 @@ impl PageEmbedView {
             .when(self.opts.block_menu, |d| {
                 d.child(
                     self.icon_button("pe-more", IconName::Ellipsis, theme)
-                        .invisible()
+                        .map(folio_ui::touch::hidden)
                         .group_hover("page-embed", |s| s.visible())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
@@ -1391,7 +1391,7 @@ mod tests {
         let ids: Vec<&str> = full.iter().map(|b| b.id.as_str()).collect();
         assert_eq!(ids, ["a", "b", "c", "d", "n", "e"]);
         use crate::edit::BlockOp;
-        assert!(ops.iter().any(|o| matches!(o, BlockOp::Text { id, text } if id == "d" && text == "y!")));
+        assert!(ops.iter().any(|o| matches!(o, BlockOp::Text { id, text, .. } if id == "d" && text == "y!")));
         assert!(ops.iter().any(|o| matches!(o, BlockOp::Insert { prev: Some(p), block, .. } if p == "d" && block.id == "n")));
         assert!(!ops.iter().any(|o| matches!(o.block_id(), "a" | "b" | "e")));
     }

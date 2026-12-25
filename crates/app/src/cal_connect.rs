@@ -665,7 +665,7 @@ impl ConnectDialog {
                             }
                             put
                         })
-                        .recv_timeout(std::time::Duration::from_secs(30))
+                        .recv_timeout(web_time::Duration::from_secs(30))
                         .map_err(|_| tr!("cal-connect-timeout"))?
                 })
                 .await;
@@ -1226,7 +1226,7 @@ impl ConnectDialog {
                     p => this.connect_account(p, window, cx),
                 }));
         }
-        folio_ui::motion::stagger(row, replay_id(format!("cx-choice-{provider}"), self.mode_epoch), t, index, std::time::Duration::from_millis(35), t.motion_base)
+        folio_ui::motion::stagger(row, replay_id(format!("cx-choice-{provider}"), self.mode_epoch), t, index, web_time::Duration::from_millis(35), t.motion_base)
             .into_any_element()
     }
 
@@ -1334,7 +1334,8 @@ impl Render for ConnectDialog {
                 .layer(true)
                 .leaving(self.leaving)
                 .epoch(self.epoch)
-                .width(t.dialog_width + px(60.))
+                .width(t.dialog_width + px(20.))
+                .side(t.space_2, t.space_2)
                 .on_backdrop_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close)))
                 .child(body)
                 .action(div().flex_1())
@@ -1356,7 +1357,8 @@ impl Render for ConnectDialog {
             .layer(true)
             .leaving(self.leaving)
             .epoch(self.epoch)
-            .width(t.dialog_width + px(160.))
+            .width(t.dialog_width + px(60.))
+            .side(t.space_2, t.space_2)
             .on_backdrop_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close)))
             .child(body);
         if !self.in_settings {

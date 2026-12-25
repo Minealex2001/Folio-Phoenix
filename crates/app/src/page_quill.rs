@@ -17,7 +17,7 @@
 //! open page). The model, provider and consent are Quill's (`quill/inline_view.rs`).
 
 use std::ops::Range;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::Block;
 use folio_i18n::tr;
@@ -136,7 +136,7 @@ enum PState {
 impl InlineState {
     /// Quill has something of its own up (menu, prompt bar or a proposal): the floating format bar steps aside.
     pub(crate) fn busy(&self) -> bool {
-        self.menu_presence.is_open() || self.bar.is_some() || self.prop.is_some()
+        self.menu_presence.is_open() || self.bar.is_some() || self.prop.is_some() || self.draw.is_some()
     }
 }
 
@@ -150,6 +150,10 @@ pub struct InlineState {
     bar: Option<u64>,
     bar_epoch: usize,
     prop: Option<Prop>,
+    /// A picture being asked for on an empty line (`page_draw.rs`).
+    pub(crate) draw: Option<crate::page_draw::PageDraw>,
+    /// Somebody could draw it (cached like `on`).
+    pub draws: bool,
     epoch: usize,
     /// The field of the menu, the bar or «Ajustar…» (one at a time).
     field: Option<(Entity<TextField>, Subscription)>,
@@ -169,6 +173,8 @@ impl Default for InlineState {
             bar: None,
             bar_epoch: 0,
             prop: None,
+            draw: None,
+            draws: false,
             epoch: 0,
             field: None,
             flash: None,
@@ -200,8 +206,8 @@ fn quick_action(i: usize) -> Option<Action> {
     })
 }
 
-fn wall_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+pub(crate) fn wall_ms() -> i64 {
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 /// «hace un momento», «hace 5 min», «hace 2 h», «hace 3 días» (or “just now”, “5 min ago”…).
@@ -237,7 +243,7 @@ fn block_line(b: &DocBlock) -> Option<String> {
 }
 
 /// The page as text (at most `budget` characters, around block `around`), with `<here/>` at block `here`.
-fn page_text(blocks: &[DocBlock], around: Option<usize>, here: Option<usize>, budget: usize) -> String {
+pub(crate) fn page_text(blocks: &[DocBlock], around: Option<usize>, here: Option<usize>, budget: usize) -> String {
     let lines: Vec<(usize, String)> = blocks
         .iter()
         .enumerate()
@@ -356,6 +362,7 @@ impl PageView {
     pub(crate) fn quill_refresh_on(&mut self, cx: &App) -> Status {
         let st = iv::status(cx);
         self.quill.on = st.on();
+        self.quill.draws = crate::quill::draw::offered(cx);
         st
     }
 
@@ -638,8 +645,9 @@ impl PageView {
             }
             _ => {
                 let empty = self.doc.index_of(uid).is_some_and(|i| self.doc.blocks[i].source.trim().is_empty());
+                let open = if action == Some(crate::slash::SlashAction::QuillImage) { Self::draw_open } else { Self::quill_open_bar };
                 if empty {
-                    self.quill_open_bar(uid, window, cx);
+                    open(self, uid, window, cx);
                 } else {
                     // text before the `/`: write on a new line under it
                     let made = std::rc::Rc::new(std::cell::Cell::new(None));
@@ -652,7 +660,7 @@ impl PageView {
                         doc.insert_after(Some(ix), b, now)
                     });
                     if let Some(n) = made.get() {
-                        self.quill_open_bar(n, window, cx);
+                        open(self, n, window, cx);
                     }
                 }
             }
@@ -845,6 +853,7 @@ impl PageView {
     /// A new page is shown: nothing of Quill's stays.
     pub(crate) fn quill_reset(&mut self, cx: &mut Context<Self>) {
         self.quill_discard(cx);
+        self.draw_drop();
         self.quill.menu = None;
         self.quill.bar = None;
         self.quill.field = None;
@@ -853,6 +862,9 @@ impl PageView {
 
     /// After any change of the page: a proposal whose place was deleted goes away.
     pub(crate) fn quill_check(&mut self, cx: &mut Context<Self>) {
+        if self.quill.draw.as_ref().is_some_and(|d| self.doc.index_of(d.uid()).is_none()) {
+            self.draw_drop();
+        }
         if let Some(uid) = self.quill.bar
             && self.doc.index_of(uid).is_none()
         {
@@ -1145,7 +1157,7 @@ impl PageView {
         if block.extra.get(MARK) == Some(&Value::Bool(true)) && self.quill.on {
             let model = block.extra.get(MARK_MODEL).and_then(Value::as_str).unwrap_or("").to_string();
             let when = block.extra.get(MARK_AT).and_then(Value::as_i64).map(|at| ago(at, wall_ms()));
-            let mut tip = tr!("quillui-inline-written-by");
+            let mut tip = if matches!(block.kind, Kind::Image) { tr!("quillui-draw-badge") } else { tr!("quillui-inline-written-by") };
             if !model.is_empty() {
                 tip.push_str(&format!(" · {model}"));
             }
@@ -1181,12 +1193,16 @@ impl PageView {
             t => t.uid() == Some(uid),
         });
         // an empty line with the bar (or its proposal) shows only that
-        let line_only = (bar_here || prop_here.is_some_and(|p| matches!(p.target, Target::Line { .. }))) && block.source.trim().is_empty();
+        let draw_here = self.quill.draw.as_ref().filter(|d| d.uid() == uid);
+        let line_only = (bar_here || draw_here.is_some() || prop_here.is_some_and(|p| matches!(p.target, Target::Line { .. }))) && block.source.trim().is_empty();
         if !line_only {
             col.push(el);
         }
         if bar_here {
             col.push(self.quill_bar_el(&t, weak, cx));
+        }
+        if let Some(d) = draw_here {
+            col.push(self.draw_el(d, weak, cx));
         }
         if let Some(p) = prop_here {
             col.push(self.quill_prop_el(p, uid, &t, weak, cx));

@@ -12,8 +12,8 @@ pub fn uuid_v4() -> String {
         h.write_u64(salt);
         h.finish()
     };
-    let t = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let t = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0);
     let hi = rand64(t);

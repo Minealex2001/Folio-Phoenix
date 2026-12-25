@@ -3,7 +3,7 @@
 //! subpages are never offered (a page cannot go inside itself). Arrows choose, Enter moves, Escape closes.
 //! The previous Folio had the same dialog («Mover», with the list of destinations).
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::motion::Presence;
 use folio_ui::overlays::{Dialog, DialogButton, DialogButtonKind};
@@ -225,8 +225,9 @@ impl Render for MoveDialog {
             DialogButton::new(folio_i18n::tr!("data-notebooks-move-here")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.pick_selected(cx)));
         Dialog::new(folio_i18n::tr!("data-notebooks-move-title", title = self.page_title.as_str()))
             .subtitle(folio_i18n::tr!("data-notebooks-move-sub"))
-            .width(px(480.))
+            .width(px(400.))
             .layer(true)
+            .beside()
             .leaving(!self.presence.is_open())
             .epoch(self.presence.epoch())
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.close(cx)))

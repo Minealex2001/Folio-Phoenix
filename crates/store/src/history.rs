@@ -28,6 +28,7 @@
 //! `interval` old. [`Store::maybe_auto_snapshot_at`] applies it (the caller
 //! passes the clock). [`plan_prune`] (pure) decides what retention deletes.
 
+use crate::roles::Action;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -68,7 +69,7 @@ impl SnapshotReason {
             SnapshotReason::Quill => "quill",
         }
     }
-    fn parse(s: &str) -> Self {
+    pub(crate) fn parse(s: &str) -> Self {
         match s {
             "auto" => SnapshotReason::Auto,
             "before_restore" => SnapshotReason::BeforeRestore,
@@ -92,6 +93,9 @@ pub struct SnapshotInfo {
     pub title: String,
     /// Highest `ops.id` of the page when the snapshot was taken (for "edited since").
     pub op_mark: i64,
+    /// The device it was taken on, if it was another one (`history_share.rs`). One that is only in the cloud has a
+    /// negative `id`.
+    pub origin: Option<String>,
 }
 
 /// Page meta kept in a snapshot.
@@ -361,7 +365,7 @@ fn meta_to_json(m: &SnapshotMeta) -> String {
     serde_json::json!({"title": m.title, "emoji": m.emoji, "parentId": m.parent_id, "extra": m.extra}).to_string()
 }
 
-fn meta_from_json(s: &str) -> Result<SnapshotMeta> {
+pub(crate) fn meta_from_json(s: &str) -> Result<SnapshotMeta> {
     let v: Value = serde_json::from_str(s)?;
     Ok(SnapshotMeta {
         title: v["title"].as_str().unwrap_or("").to_string(),
@@ -400,7 +404,7 @@ fn op_mark(conn: &Connection, page_id: &str) -> Result<i64> {
     )?)
 }
 
-const SNAP_COLS: &str = "id, page_id, created_at, reason, label, pinned, n_blocks, meta, op_mark";
+const SNAP_COLS: &str = "id, page_id, created_at, reason, label, pinned, n_blocks, meta, op_mark, origin";
 
 fn row_to_snapshot_info(r: &rusqlite::Row) -> rusqlite::Result<SnapshotInfo> {
     let meta: String = r.get(7)?;
@@ -418,6 +422,7 @@ fn row_to_snapshot_info(r: &rusqlite::Row) -> rusqlite::Result<SnapshotInfo> {
         n_blocks: r.get::<_, i64>(6)?.max(0) as usize,
         title,
         op_mark: r.get(8)?,
+        origin: r.get(9)?,
     })
 }
 
@@ -431,9 +436,9 @@ fn snapshot_info_in(conn: &Connection, id: i64) -> Result<Option<SnapshotInfo>> 
 fn latest_in(conn: &Connection, page_id: &str) -> Result<Option<(SnapshotInfo, Vec<u8>)>> {
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT {SNAP_COLS}, content_hash FROM snapshots WHERE page_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 1"
+            "SELECT {SNAP_COLS}, content_hash FROM snapshots WHERE page_id = ?1 AND origin IS NULL ORDER BY created_at DESC, id DESC LIMIT 1"
         ))?
-        .query_row([page_id], |r| Ok((row_to_snapshot_info(r)?, r.get::<_, Vec<u8>>(9)?)))
+        .query_row([page_id], |r| Ok((row_to_snapshot_info(r)?, r.get::<_, Vec<u8>>(10)?)))
         .optional()?)
 }
 
@@ -442,7 +447,7 @@ fn latest_in(conn: &Connection, page_id: &str) -> Result<Option<(SnapshotInfo, V
 /// the latest snapshot's.
 fn create_in(
     conn: &Connection,
-    actor: &str,
+    actor: &crate::store::OpActor,
     page_id: &str,
     reason: SnapshotReason,
     label: Option<&str>,
@@ -452,9 +457,34 @@ fn create_in(
     let meta = current_meta(conn, page_id)?;
     let mark = op_mark(conn, page_id)?;
     let blocks = load_blocks_in(conn, page_id)?;
+    let Some(id) = write_in(conn, page_id, reason, label, now, mark, &meta, &blocks, skip_if_same)? else { return Ok(None) };
+    log_op(
+        conn,
+        actor,
+        Some(page_id),
+        None,
+        "history.snapshot",
+        Some(&serde_json::json!({"snapshot": id, "reason": reason.as_str(), "blocks": blocks.len()}).to_string()),
+    )?;
+    Ok(Some(snapshot_info_in(conn, id)?.expect("just inserted")))
+}
+
+/// The rows of a snapshot with this content. `None`: skipped, see [`create_in`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_in(
+    conn: &Connection,
+    page_id: &str,
+    reason: SnapshotReason,
+    label: Option<&str>,
+    now: i64,
+    mark: i64,
+    meta: &SnapshotMeta,
+    blocks: &[Block],
+    skip_if_same: bool,
+) -> Result<Option<i64>> {
     let lines: Vec<String> = blocks.iter().map(block_to_canonical_json).collect();
     let ends = chunk_ends(&lines);
-    let meta_json = meta_to_json(&meta);
+    let meta_json = meta_to_json(meta);
     let mut manifest: Vec<u8> = Vec::with_capacity(ends.len() * 32);
     let mut chunks: Vec<(Vec<u8>, usize, String)> = Vec::with_capacity(ends.len());
     let mut start = 0;
@@ -488,22 +518,25 @@ fn create_in(
          VALUES (?1,?2,?3,?4,0,?5,?6,?7,?8,?9)",
     )?
     .execute(params![page_id, now, reason.as_str(), label, blocks.len() as i64, meta_json, manifest, content_hash, mark])?;
-    let id = conn.last_insert_rowid();
-    log_op(
-        conn,
-        actor,
-        Some(page_id),
-        None,
-        "history.snapshot",
-        Some(&serde_json::json!({"snapshot": id, "reason": reason.as_str(), "blocks": blocks.len()}).to_string()),
-    )?;
-    Ok(Some(snapshot_info_in(conn, id)?.expect("just inserted")))
+    Ok(Some(conn.last_insert_rowid()))
+}
+
+/// A snapshot's meta on the first line and a block on each of the others.
+pub(crate) fn content_in(conn: &Connection, id: i64) -> Result<Option<Vec<u8>>> {
+    // Read whole first: what is damaged here is not passed on.
+    let Some(s) = load_in(conn, id)? else { return Ok(None) };
+    let mut out = meta_to_json(&s.meta);
+    for b in &s.blocks {
+        out.push('\n');
+        out.push_str(&block_to_canonical_json(b));
+    }
+    Ok(Some(out.into_bytes()))
 }
 
 fn load_in(conn: &Connection, id: i64) -> Result<Option<PageSnapshot>> {
     let row: Option<(SnapshotInfo, String, Vec<u8>)> = conn
         .prepare_cached(&format!("SELECT {SNAP_COLS}, manifest FROM snapshots WHERE id = ?1"))?
-        .query_row([id], |r| Ok((row_to_snapshot_info(r)?, r.get::<_, String>(7)?, r.get::<_, Vec<u8>>(9)?)))
+        .query_row([id], |r| Ok((row_to_snapshot_info(r)?, r.get::<_, String>(7)?, r.get::<_, Vec<u8>>(10)?)))
         .optional()?;
     let Some((info, meta_json, manifest)) = row else { return Ok(None) };
     if manifest.len() % 32 != 0 {
@@ -578,6 +611,7 @@ pub(crate) fn sweep_unreferenced_chunks(conn: &Connection) -> Result<(usize, u64
 impl Store {
     /// Snapshot the page now, with an optional label.
     pub fn create_snapshot(&mut self, page_id: &str, reason: SnapshotReason, label: Option<&str>) -> Result<SnapshotInfo> {
+        self.require(Action::Edit)?;
         self.create_snapshot_at(page_id, reason, label, now_ms())
     }
 
@@ -589,10 +623,11 @@ impl Store {
         label: Option<&str>,
         now_ms: i64,
     ) -> Result<SnapshotInfo> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let info = create_in(&tx, &actor, page_id, reason, label, now_ms, false)?.expect("not skipped");
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(info)
     }
 
@@ -600,6 +635,7 @@ impl Store {
     /// operations newer than its last snapshot and that snapshot is at least
     /// `interval` old) and the content differs from the last snapshot.
     pub fn maybe_auto_snapshot_at(&mut self, page_id: &str, now_ms: i64, interval: Duration) -> Result<Option<SnapshotInfo>> {
+        self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let last = latest_in(&tx, page_id)?.map(|(i, _)| i);
@@ -614,21 +650,27 @@ impl Store {
             return Ok(None);
         }
         let info = create_in(&tx, &actor, page_id, SnapshotReason::Auto, None, now_ms, true)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(info)
     }
 
     /// [`Store::maybe_auto_snapshot_at`] with the current time.
     pub fn maybe_auto_snapshot(&mut self, page_id: &str, interval: Duration) -> Result<Option<SnapshotInfo>> {
+        self.require(Action::Edit)?;
         self.maybe_auto_snapshot_at(page_id, now_ms(), interval)
     }
 
-    /// A page's snapshots, newest first.
+    /// A page's snapshots, newest first, with those of other devices that are only in the cloud.
     pub fn list_snapshots(&self, page_id: &str) -> Result<Vec<SnapshotInfo>> {
         let mut st = self.conn.prepare_cached(&format!(
             "SELECT {SNAP_COLS} FROM snapshots WHERE page_id = ?1 ORDER BY created_at DESC, id DESC"
         ))?;
-        let v = st.query_map([page_id], row_to_snapshot_info)?.collect::<rusqlite::Result<_>>()?;
+        let mut v: Vec<SnapshotInfo> = st.query_map([page_id], row_to_snapshot_info)?.collect::<rusqlite::Result<_>>()?;
+        let there = crate::history_share::only_there(&self.conn, page_id)?;
+        if !there.is_empty() {
+            v.extend(there);
+            v.sort_by_key(|s| std::cmp::Reverse((s.created_at_ms, s.id)));
+        }
         Ok(v)
     }
 
@@ -642,21 +684,24 @@ impl Store {
     }
 
     pub fn set_snapshot_pinned(&mut self, id: i64, pinned: bool) -> Result<bool> {
+        self.require(Action::Edit)?;
         Ok(self.conn.execute("UPDATE snapshots SET pinned = ?2 WHERE id = ?1", params![id, pinned as i64])? > 0)
     }
 
     pub fn set_snapshot_label(&mut self, id: i64, label: Option<&str>) -> Result<bool> {
+        self.require(Action::Edit)?;
         Ok(self.conn.execute("UPDATE snapshots SET label = ?2 WHERE id = ?1", params![id, label])? > 0)
     }
 
     /// Delete one snapshot (and the chunks nothing else uses).
     pub fn delete_snapshot(&mut self, id: i64) -> Result<bool> {
+        self.require(Action::DeleteForever)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let n = tx.execute("DELETE FROM snapshots WHERE id = ?1", [id])?;
         if n > 0 {
             sweep_chunks(&tx)?;
         }
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(n > 0)
     }
 
@@ -687,10 +732,12 @@ impl Store {
     /// their neighbours (`order::spread_between`), or the whole page is re-spread
     /// if that would make keys longer than `MAX_KEY_LEN`.
     pub fn restore_snapshot(&mut self, id: i64) -> Result<RestoreReport> {
+        self.require(Action::Edit)?;
         self.restore_snapshot_at(id, now_ms())
     }
 
     pub fn restore_snapshot_at(&mut self, id: i64, now: i64) -> Result<RestoreReport> {
+        self.require(Action::Edit)?;
         let r = self.restore_snapshot_inner(id, now);
         match &r {
             Ok(x) => folio_log::info("history: version restored", &[("version", id.into()), ("inserted", x.inserted.into()), ("updated", x.updated.into()), ("deleted", x.deleted.into())]),
@@ -903,18 +950,20 @@ impl Store {
             ),
         )?;
         crate::links::process_dirty(&tx)?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(rep)
     }
 
     /// [`Store::prune_snapshots_at`] with the current time.
     pub fn prune_snapshots(&mut self, page_id: Option<&str>, retention: &Retention) -> Result<PruneReport> {
+        self.require(Action::DeleteForever)?;
         self.prune_snapshots_at(page_id, now_ms(), retention)
     }
 
     /// Apply [`plan_prune`] to one page (or every page with `None`), then drop
     /// the chunks nothing references. One transaction.
     pub fn prune_snapshots_at(&mut self, page_id: Option<&str>, now_ms: i64, retention: &Retention) -> Result<PruneReport> {
+        self.require(Action::DeleteForever)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let pages: Vec<String> = match page_id {
             Some(p) => vec![p.to_string()],
@@ -925,14 +974,20 @@ impl Store {
         };
         let mut rep = PruneReport::default();
         for p in &pages {
-            let items: Vec<PruneItem> = {
-                let mut st = tx.prepare_cached("SELECT id, created_at, pinned FROM snapshots WHERE page_id = ?1")?;
-                st.query_map([p], |r| Ok(PruneItem { id: r.get(0)?, ts_ms: r.get(1)?, pinned: r.get::<_, i64>(2)? != 0 }))?
-                    .collect::<rusqlite::Result<_>>()?
-            };
-            for id in plan_prune(&items, now_ms, retention) {
-                tx.execute("DELETE FROM snapshots WHERE id = ?1", [id])?;
-                rep.snapshots_deleted += 1;
+            // Those fetched from other devices apart: they take no place from the ones taken here.
+            for cond in ["origin IS NULL", "origin IS NOT NULL"] {
+                let items: Vec<PruneItem> = {
+                    let mut st = tx.prepare_cached(&format!("SELECT id, created_at, pinned FROM snapshots WHERE page_id = ?1 AND {cond}"))?;
+                    st.query_map([p], |r| Ok(PruneItem { id: r.get(0)?, ts_ms: r.get(1)?, pinned: r.get::<_, i64>(2)? != 0 }))?
+                        .collect::<rusqlite::Result<_>>()?
+                };
+                // What only got too old stays in the cloud for as long as its plan says.
+                let cut = now_ms.saturating_sub(retention.max_age_ms);
+                for id in plan_prune(&items, now_ms, retention) {
+                    tx.prepare_cached("UPDATE snapshots SET sent = 0 WHERE id = ?1 AND created_at <= ?2")?.execute(params![id, cut])?;
+                    tx.execute("DELETE FROM snapshots WHERE id = ?1", [id])?;
+                    rep.snapshots_deleted += 1;
+                }
             }
         }
         if rep.snapshots_deleted > 0 {
@@ -940,7 +995,7 @@ impl Store {
             rep.chunks_deleted = n;
             rep.bytes_freed = b;
         }
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(rep)
     }
 }

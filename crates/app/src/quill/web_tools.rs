@@ -59,7 +59,8 @@ impl WebPrefs {
 
     /// «La búsqueda de tu proveedor de Quill» is chosen.
     pub fn provider_search(&self) -> bool {
-        self.engine.as_deref() == Some(PROVIDER)
+        // a page cannot read others, nor ask the search engines
+        cfg!(target_arch = "wasm32") || self.engine.as_deref() == Some(PROVIDER)
     }
 }
 
@@ -108,7 +109,7 @@ pub fn search_config(p: &WebPrefs) -> Option<SearchConfig> {
 
 /// «Probar» in Ajustes: one search for "Folio" (blocking). The number of results, or the reason in Spanish.
 pub fn try_engine(cfg: &SearchConfig) -> Result<usize, String> {
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let r = folio_web::search::search(cfg, "Folio", 3, &|| false);
     crate::diag::info("quill: web: engine tried", &[("engine", cfg.engine.id().into()), ("ok", r.is_ok().into()), ("results", r.as_ref().map(|h| h.len()).unwrap_or(0).into()), ("ms", crate::diag::since(started))]);
     r.map(|h| h.len()).map_err(|e| e.message())
@@ -171,11 +172,19 @@ impl WebTurn {
     }
 
     pub fn specs(&self) -> Vec<ToolSpec> {
-        if self.on { qweb::specs(self.search.is_some() || self.grounded_by.is_some()) } else { Vec::new() }
+        if !self.on {
+            return Vec::new();
+        }
+        let mut specs = qweb::specs(self.search.is_some() || self.grounded_by.is_some());
+        // A browser reads no page of another site, nor asks a search engine: only the provider's own search.
+        if cfg!(target_arch = "wasm32") {
+            specs.retain(|s| s.name == T_WEB_SEARCH && self.grounded_by.is_some());
+        }
+        specs
     }
 
     /// Run `web_search` or `read_web`. `used` hears every search sent and page downloaded.
-    pub fn call(&mut self, call: &ToolCall, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
+    pub async fn call_later(&mut self, call: &ToolCall, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
         if !self.on {
             return ToolOutcome::error("The web is turned off in Settings › Quill › Web.");
         }
@@ -183,9 +192,10 @@ impl WebTurn {
             Ok(a) => a.clone(),
             Err(e) => return ToolOutcome::error(e),
         };
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let out = match call.name.as_str() {
             T_READ_WEB => self.read(&args, cancel, used),
+            T_WEB_SEARCH if self.grounded_by.is_some() => self.grounded_search(&args, cancel, used).await,
             T_WEB_SEARCH => self.search(&args, cancel, used),
             _ => ToolOutcome::error(format!("There is no tool \"{}\".", call.name)),
         };
@@ -231,9 +241,6 @@ impl WebTurn {
     }
 
     fn search(&mut self, args: &serde_json::Map<String, Value>, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
-        if self.grounded_by.is_some() {
-            return self.grounded_search(args, cancel, used);
-        }
         let Some(cfg) = self.search.clone() else {
             return ToolOutcome::error("No search engine is chosen: you can only read the addresses the user gives you.");
         };
@@ -277,7 +284,7 @@ impl WebTurn {
 
 impl WebTurn {
     /// `web_search` through the chat provider's own search (Gemini's Google Search), as a request of its own.
-    fn grounded_search(&mut self, args: &serde_json::Map<String, Value>, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
+    async fn grounded_search(&mut self, args: &serde_json::Map<String, Value>, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
         let Some(provider) = self.grounded_by.as_deref() else { return ToolOutcome::error("No search engine is chosen.") };
         let q = args.get("query").and_then(Value::as_str).map(str::trim).unwrap_or("");
         if q.is_empty() {
@@ -289,7 +296,7 @@ impl WebTurn {
         self.searches += 1;
         let name = self.native.clone().unwrap_or_default();
         used(WebUse::Search(name.clone()));
-        let r = match qweb::research(provider, q, cancel) {
+        let r = match qweb::research_later(provider, q, cancel).await {
             Ok(r) => r,
             Err(e) => {
                 crate::diag::warn("quill: web: provider search failed", &[("provider", provider.kind().id().into()), ("kind", crate::diag::text(&format!("{:?}", e.kind))), ("detail", e.detail.as_deref().map(crate::diag::text).into())]);
@@ -348,12 +355,12 @@ pub fn search_refused(key_id: &str) -> bool {
     REFUSED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|k| k == key_id)
 }
 
-/// «Comprobar de nuevo» in Ajustes › Quill › Web (blocking): one grounded search with the chat's connection.
+/// «Comprobar de nuevo» in Ajustes › Quill › Web: one grounded search with the chat's connection.
 /// `Ok` clears the mark; `Err` is the reason in the interface language (and keeps or sets the mark).
-pub fn recheck_search(setup: &super::backend::ProviderSetup) -> Result<(), String> {
-    let started = std::time::Instant::now();
-    let provider = super::backend::counted_remote_provider(setup).map_err(|e| e.message)?;
-    let r = qweb::research(provider.as_ref(), "Folio", &CancelToken::new());
+pub async fn recheck_search(setup: super::backend::ProviderSetup) -> Result<(), String> {
+    let started = web_time::Instant::now();
+    let provider = super::backend::counted_remote_provider(&setup).map_err(|e| e.message)?;
+    let r = qweb::research_later(provider.as_ref(), "Folio", &CancelToken::new()).await;
     crate::diag::info("quill: web: gemini search rechecked", &[("ok", r.is_ok().into()), ("ms", crate::diag::since(started))]);
     match r {
         Ok(_) => {
@@ -401,6 +408,11 @@ fn web_error_word(e: &folio_web::WebError) -> &'static str {
 mod tests {
     use super::*;
 
+    /// None of these waits for anything.
+    fn at(f: impl Future<Output = ToolOutcome>) -> ToolOutcome {
+        folio_llm::at_once(f).expect("answers at once")
+    }
+
     #[test]
     fn prefs_load_old_files_and_round_trip() {
         assert_eq!(WebPrefs::from_json(None), WebPrefs::default());
@@ -436,13 +448,13 @@ mod tests {
         let mut t = WebTurn { on: true, ..Default::default() };
         t.reads = MAX_READS;
         let call = ToolCall { id: "c".into(), name: T_READ_WEB.into(), raw: String::new(), arguments: json!({"url": "https://example.org"}), valid_json: true };
-        let out = t.call(&call, &CancelToken::new(), &mut |_| panic!("nothing downloaded"));
+        let out = at(t.call_later(&call, &CancelToken::new(), &mut |_| panic!("nothing downloaded")));
         assert!(!out.ok && out.content.contains("the maximum"));
         let call = ToolCall { name: T_WEB_SEARCH.into(), arguments: json!({"query": "x"}), ..call };
-        let out = t.call(&call, &CancelToken::new(), &mut |_| panic!("nothing sent"));
+        let out = at(t.call_later(&call, &CancelToken::new(), &mut |_| panic!("nothing sent")));
         assert!(!out.ok && out.content.contains("No search engine"));
         let mut off = WebTurn::default();
-        assert!(!off.call(&call, &CancelToken::new(), &mut |_| {}).ok);
+        assert!(!at(off.call_later(&call, &CancelToken::new(), &mut |_| {})).ok);
     }
 
     /// A Gemini stand-in: a grounded answer with two pages, or Google's free-tier refusal.
@@ -487,13 +499,13 @@ mod tests {
         assert!(t.grounded.is_none(), "nothing searched before a call");
         let call = ToolCall { id: "c".into(), name: T_WEB_SEARCH.into(), raw: String::new(), arguments: json!({"query": "x"}), valid_json: true };
         let mut sent = Vec::new();
-        let out = t.call(&call, &CancelToken::new(), &mut |u| sent.push(u));
+        let out = at(t.call_later(&call, &CancelToken::new(), &mut |u| sent.push(u)));
         assert!(out.ok && out.sources.len() == 2 && out.content.contains("summary"), "{}", out.content);
         assert_eq!(sent.len(), 1);
         let g = t.grounded.as_ref().unwrap();
         assert_eq!((g.searches, g.pages.len()), (1, 2));
         assert!(g.entry_point_html.is_some());
-        t.call(&call, &CancelToken::new(), &mut |_| {});
+        at(t.call_later(&call, &CancelToken::new(), &mut |_| {}));
         assert_eq!(t.grounded.as_ref().unwrap().pages.len(), 2, "a page found twice is listed once");
     }
 
@@ -502,7 +514,7 @@ mod tests {
         let mut t = gemini_turn(false, "conn-free");
         assert!(!search_refused("conn-free"));
         let call = ToolCall { id: "c".into(), name: T_WEB_SEARCH.into(), raw: String::new(), arguments: json!({"query": "x"}), valid_json: true };
-        let out = t.call(&call, &CancelToken::new(), &mut |_| {});
+        let out = at(t.call_later(&call, &CancelToken::new(), &mut |_| {}));
         assert!(!out.ok);
         let v: Value = serde_json::from_str(&out.content).unwrap();
         assert_eq!(v["user"].as_str(), Some(tr!("quillset-web-gemini-no-grounding").as_str()));

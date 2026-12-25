@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use folio_i18n::tr;
@@ -37,6 +37,14 @@ pub struct ProviderSetup {
     /// The context level chosen for the connection (Folio's engine: llama-server `-c`; Ollama: `options.num_ctx`).
     /// `None`: the default (see `context::context_tokens`).
     pub context: Option<u32>,
+    /// Quill Cloud: only the European Union, and who may be asked ([`folio_quill::cloud::needed`]).
+    pub cloud: (bool, Vec<String>),
+}
+
+/// What [`ProviderSetup::cloud`] is with these preferences.
+pub fn cloud_of(p: &QuillPrefs, kind: ProviderKind) -> (bool, Vec<String>) {
+    let given = if kind == ProviderKind::Cloud { p.consent.iter().filter(|c| folio_quill::cloud::is_permission(c)).cloned().collect() } else { Vec::new() };
+    (p.cloud_eu, given)
 }
 
 impl ProviderSetup {
@@ -64,7 +72,7 @@ impl ProviderSetup {
         let model = if kind == ProviderKind::Fake && model.is_empty() { fake_model() } else { model.to_string() };
         let key = super::keys::KeyRef::of(c);
         let context = if super::context::has_levels(kind) || kind == ProviderKind::Fake { super::context::chosen_level(p, &c.id) } else { None };
-        Some(Self { kind, base_url: c.base_url(), model, key, context })
+        Some(Self { kind, base_url: c.base_url(), model, key, context, cloud: cloud_of(p, kind) })
     }
 
     /// The active connection and model.
@@ -77,7 +85,7 @@ impl ProviderSetup {
             None => super::keys::KeyRef { id: String::new(), kind, legacy: true },
         };
         let context = if super::context::has_levels(kind) || kind == ProviderKind::Fake { super::context::chosen_level(p, &key.id) } else { None };
-        Some(Self { kind, base_url: p.base_url_for(kind), model, key, context })
+        Some(Self { kind, base_url: p.base_url_for(kind), model, key, context, cloud: cloud_of(p, kind) })
     }
 }
 
@@ -105,7 +113,7 @@ pub fn fake_model_for_question(kind: ProviderKind) -> Option<String> {
         return None;
     }
     let file = super::service::debug_env("FOLIO_QUILL_FAKE_MODELS")?;
-    let text = std::fs::read_to_string(file).ok()?;
+    let text = folio_store::fs::read_to_string(file).ok()?;
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let n = ASKED.fetch_add(1, Ordering::Relaxed);
     lines.get(n.min(lines.len().checked_sub(1)?)).map(|l| l.to_string())
@@ -129,6 +137,9 @@ fn make_provider_uncounted(setup: &ProviderSetup, engine: &EngineHandle, cancel:
     if setup.model.trim().is_empty() {
         crate::diag::warn("quill: no model chosen", &[("provider", kind.id().into())]);
         return Err(LlmError::new(ErrorKind::ModelNotFound, tr!("quillset-backend-no-model")).with_detail(format!("provider {} with no model in the preferences", kind.id())));
+    }
+    if kind == ProviderKind::Cloud {
+        return Ok(Box::new(folio_quill::cloud::Cloud::new(&setup.model, setup.cloud.0, &setup.cloud.1)));
     }
     if kind == ProviderKind::Embedded {
         return engine.chat_provider(&setup.model, super::context::context_tokens(setup) as u32, cancel, step);
@@ -183,9 +194,17 @@ impl ChatProvider for WithContext {
         self.inner.model()
     }
     fn chat(&self, req: &folio_llm::ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(folio_llm::ChatEvent)) -> Result<folio_llm::ChatDone, LlmError> {
-        let mut req = req.clone();
-        req.context_tokens = Some(self.context);
-        self.inner.chat(&req, cancel, on_event)
+        folio_llm::now(self.chat_later(req, cancel, on_event))
+    }
+    fn chat_later<'a>(&'a self, req: &'a folio_llm::ChatRequest, cancel: &'a CancelToken, on_event: &'a mut dyn FnMut(folio_llm::ChatEvent)) -> folio_llm::Later<'a, folio_llm::ChatDone> {
+        Box::pin(async move {
+            let mut req = req.clone();
+            req.context_tokens = Some(self.context);
+            self.inner.chat_later(&req, cancel, on_event).await
+        })
+    }
+    fn list_models_later(&self) -> folio_llm::Later<'_, Vec<String>> {
+        self.inner.list_models_later()
     }
     fn list_models(&self) -> Result<Vec<String>, LlmError> {
         self.inner.list_models()
@@ -253,8 +272,8 @@ impl ChatProvider for Posing {
     }
 }
 
-/// The models a server or provider offers (for the pickers). Blocking.
-pub fn list_models(kind: ProviderKind, base_url: &str, key: Option<&str>) -> Result<Vec<String>, LlmError> {
+/// The models a server or provider offers (for the pickers). In a [`crate::threads::job`].
+pub async fn list_models(kind: ProviderKind, base_url: &str, key: Option<&str>) -> Result<Vec<String>, LlmError> {
     if kind == ProviderKind::Fake {
         return if super::service::fake_mode() { Ok(fake_models()) } else { Err(LlmError::new(ErrorKind::ModelNotFound, tr!("quillset-backend-no-such-provider"))) };
     }
@@ -266,7 +285,7 @@ pub fn list_models(kind: ProviderKind, base_url: &str, key: Option<&str>) -> Res
         // Copilot starts its CLI (and a session) to answer
         timeout: Duration::from_secs(if kind == ProviderKind::Copilot { 30 } else { 8 }),
     };
-    let mut list = folio_llm::provider_for(cfg).list_models()?; // the provider logs the request and its failure
+    let mut list = folio_llm::provider_for(cfg).list_models_later().await?; // the provider logs the request and its failure
     list.sort();
     list.dedup();
     Ok(list)
@@ -280,7 +299,7 @@ pub fn fake_models() -> Vec<String> {
 }
 
 /// A tiny request that proves the provider answers (the set-up flow's «Probar»). Sends nothing of the notebook.
-pub fn test_provider(setup: &ProviderSetup, engine: &EngineHandle, step: &mut dyn FnMut(&str)) -> Result<String, LlmError> {
+pub async fn test_provider(setup: &ProviderSetup, engine: &EngineHandle, step: &mut dyn FnMut(&str)) -> Result<String, LlmError> {
     let cancel = CancelToken::new();
     let provider = make_provider(setup, engine, &cancel, step)?;
     step(&tr!("quillset-backend-waiting"));
@@ -292,11 +311,13 @@ pub fn test_provider(setup: &ProviderSetup, engine: &EngineHandle, step: &mut dy
     };
     let t0 = Instant::now();
     let mut text = String::new();
-    provider.chat(&req, &cancel, &mut |ev| {
-        if let folio_llm::ChatEvent::Token(t) = ev {
-            text.push_str(&t);
-        }
-    })?;
+    provider
+        .chat_later(&req, &cancel, &mut |ev| {
+            if let folio_llm::ChatEvent::Token(t) = ev {
+                text.push_str(&t);
+            }
+        })
+        .await?;
     let ms = t0.elapsed().as_millis();
     let said = text.trim().chars().take(40).collect::<String>();
     Ok(if said.is_empty() {
@@ -372,6 +393,8 @@ pub struct HostSetup {
     pub copilot_tools: bool,
     /// Ajustes › Quill › Web: `buscar_web` / `leer_web` for Quill's own loop (`web_tools.rs`).
     pub web: super::web_tools::WebPrefs,
+    /// Somebody can draw: `create_image` is offered.
+    pub pictures: bool,
 }
 
 /// No tools here: GitHub Copilot with tools reaches Quill's through the bridge, not through `answer`'s loop.
@@ -457,14 +480,14 @@ pub fn copilot_with_tools(
                 true
             }
             Gate::Ask { can_always, tainted } => {
-                let (reply, rx) = std::sync::mpsc::channel();
+                let (reply, rx) = crate::threads::channel();
                 let from = super::host::TaintFrom::of(taint);
                 send(HostMsg::AskExternal(ExtPermAsk { call_id, ask, tainted, from, can_always, reply }));
                 let d = loop {
                     if cancel_p.is_cancelled() {
                         break folio_quill::tools::Decision::No;
                     }
-                    match rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                    match rx.recv_timeout(web_time::Duration::from_millis(100)) {
                         Ok(d) => break d,
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                         Err(_) => break folio_quill::tools::Decision::No,
@@ -545,7 +568,7 @@ pub fn copilot_with_tools(
 /// Ask the model with those passages and the registry's tools (reads and changes through `host`), streaming the
 /// visible text. A model without tools answers without them and says so (`agent::NOTE_NO_TOOLS`).
 #[allow(clippy::too_many_arguments)]
-pub fn answer(
+pub async fn answer(
     provider: &dyn ChatProvider,
     question: &str,
     history: &[Turn],
@@ -580,12 +603,12 @@ pub fn answer(
         // with tools (Copilot) uses them itself: Quill's own through the bridge (`agent_folio`: what its reads found,
         // for the citations).
         let none = Vec::new;
-        return folio_quill::ask::answer_with_more(provider, question, history, sources, today, &opts, agent_folio.unwrap_or(&none), cancel, on_token);
+        return folio_quill::ask::answer_with_more_later(provider, question, history, sources, today, &opts, agent_folio.unwrap_or(&none), cancel, on_token).await;
     }
     // The same set the context meter counts (`context.rs`): a small context gets the compact one.
     let mut specs = folio_quill::tools::specs_for_context(context_tokens);
     specs.extend(external);
-    let r = folio_quill::ask::answer_with_tools(provider, question, history, sources, today, &opts, &specs, host, cancel, on_token, on_event)?;
+    let r = folio_quill::ask::answer_with_tools_later(provider, question, history, sources, today, &opts, &specs, host, cancel, on_token, on_event).await?;
     if r.tools_unavailable {
         crate::diag::info("quill: model without tools", &[]);
     }
@@ -631,6 +654,8 @@ pub struct StoredTurn {
     pub images: Vec<super::attachments::ChatImage>,
     pub pages: Vec<OpenPage>,
     pub open_page: Option<String>,
+    /// Those made in the answer.
+    pub drawn: Vec<super::draw::Drawing>,
     /// How the answer ended (a stopped or failed one is kept too: the question is stored as soon as it is sent).
     pub ended: Ended,
 }
@@ -682,6 +707,7 @@ impl StoredTurn {
             images: t.images.clone(),
             pages: t.pages.clone(),
             open_page: t.open_page.clone(),
+            drawn: Vec::new(),
             ended: Ended::Cancelled,
         }
     }
@@ -713,6 +739,7 @@ impl StoredTurn {
             images: Vec::new(),
             pages: Vec::new(),
             open_page: None,
+            drawn: Vec::new(),
             ended: Ended::Done,
         }
     }
@@ -734,6 +761,7 @@ impl StoredTurn {
             images: self.images,
             pages: self.pages,
             open_page: self.open_page,
+            drawn: self.drawn,
             slot: Default::default(),
         }
     }
@@ -935,7 +963,7 @@ pub fn end_turn(writer: &WriterHandle, conv: Option<String>, meta: ConvNew, t: S
         }
     };
     let change_ids = t.acts.change_ids();
-    let patch = folio_store::QuillMessagePatch {
+    let mut patch = folio_store::QuillMessagePatch {
         text: Some(t.answer.clone()),
         citations: Some(folio_quill::ask::citations_to_json(&t.citations)),
         egress: Some(Some(folio_quill::ask::egress_to_json(&t.egress))),
@@ -946,11 +974,46 @@ pub fn end_turn(writer: &WriterHandle, conv: Option<String>, meta: ConvNew, t: S
     };
     job(writer, move |s| {
         let (conv, id) = begin_in(s, conv, &meta, &t, &slot)?;
+        // (the pictures made meanwhile are there already)
+        if let (Some(old), Some(x)) = (s.quill_message(id)?.and_then(|m| m.extra.get("images").cloned()), patch.extra.as_mut()) {
+            x.insert("images".into(), old);
+        }
         s.quill_update_message(id, &patch)?;
         if !change_ids.is_empty() {
             s.quill_changes_set_message(&change_ids, id)?;
         }
         Ok((conv, id))
+    })
+}
+
+/// Keeps a picture of a turn, or what changed of it, with the answer. Gives its hash.
+pub fn keep_picture(writer: &WriterHandle, slot: TurnSlot, msg: Option<i64>, d: super::draw::Drawing) -> Result<String> {
+    job(writer, move |s| {
+        // (a turn read from the notebook has no slot)
+        let at = slot.lock().map_err(|_| anyhow!("Quill state is locked"))?.clone();
+        let id = at.as_ref().map(|(_, id)| *id).or(msg).ok_or_else(|| anyhow!("the answer is not kept"))?;
+        let mut m = s.quill_message(id)?.ok_or_else(|| anyhow!("the answer is gone"))?;
+        let img = d.image.as_ref().ok_or_else(|| anyhow!("no picture"))?;
+        let hash = match &img.hash {
+            Some(h) => h.clone(),
+            None => s.quill_add_chat_image(&m.conversation_id, &img.data, &img.mime)?.hash,
+        };
+        let k = d.kept(&hash);
+        folio_quill::pictures::keep(&mut m.extra, &k);
+        s.quill_update_message(id, &folio_store::QuillMessagePatch { extra: Some(m.extra), ..Default::default() })?;
+        Ok(hash)
+    })
+}
+
+/// A picture at the end of a page, marked as Quill's.
+pub fn put_picture(writer: &WriterHandle, page: String, img: super::attachments::ChatImage, by: String) -> Result<()> {
+    job(writer, move |s| {
+        let at = crate::attach::add_bytes(s, &img.data, Some(&super::draw::file_name(&img.mime)))?;
+        let last = s.load_blocks(&page)?.last().map(|b| b.id.clone());
+        let b = folio_quill::pictures::block(&at.path, &by, crate::page_quill::wall_ms());
+        let put = s.insert_block(&page, last.as_deref(), None, &b)?;
+        s.add_attachment_ref(&at.hash, &page, &put.id)?;
+        Ok(())
     })
 }
 
@@ -996,7 +1059,16 @@ pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
                     let title = c.page_id.as_deref().and_then(|p| store.quill_page_source(p).ok().flatten()).map(|p| super::host::title_or(&p.title));
                     acts.changes.extend(super::changes::row_from_store(&c, title));
                 }
+                let mut drawn = Vec::new();
+                for k in folio_quill::pictures::kept(&m.extra) {
+                    key += 1;
+                    // one that has not come from another device yet is only not there
+                    if let Some(img) = store.read_attachment(&k.hash).ok().and_then(|b| super::attachments::ChatImage::stored(key, b, &k.mime, k.hash.clone(), &super::draw::file_name(&k.mime))) {
+                        drawn.push(super::draw::Drawing::from_kept(key, k, img));
+                    }
+                }
                 out.push(StoredTurn {
+                    drawn,
                     question: q,
                     answer: m.text,
                     citations: folio_quill::ask::citations_from_json(&m.citations),
@@ -1068,12 +1140,12 @@ pub struct IndexReport {
 /// still indexed, the embedding model is not used); idle when there is nothing to do. Ends when `stop` is set.
 /// Nothing leaves the computer.
 #[allow(clippy::too_many_arguments)]
-pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: EngineHandle, stop: Arc<AtomicBool>, pause: Arc<AtomicBool>, pc_pause: Arc<AtomicBool>, tx: UnboundedSender<IndexReport>) {
+pub async fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: EngineHandle, stop: Arc<AtomicBool>, pause: Arc<AtomicBool>, pc_pause: Arc<AtomicBool>, tx: UnboundedSender<IndexReport>) {
     let report = |r: IndexReport| {
         let _ = tx.unbounded_send(r);
     };
     let indexer = Arc::new(folio_quill::index::Indexer::with_offset(crate::cal_data::offset_at));
-    let mut last_report = Instant::now() - Duration::from_secs(10);
+    let mut last_report = crate::clock::ago(Duration::from_secs(10));
     let mut first = true;
     let cancel = CancelToken::new();
     let mut was_paused = false;
@@ -1093,7 +1165,7 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
             was_paused = paused;
         }
         if paused {
-            sleep_unless(&stop, Duration::from_millis(500));
+            sleep_unless(&stop, Duration::from_millis(500)).await;
             continue;
         }
         let pc_paused = pc_pause.load(Ordering::SeqCst);
@@ -1150,16 +1222,16 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
                 first = false;
                 if busy {
                     // A short breath between steps keeps the writer free for the editor.
-                    std::thread::sleep(Duration::from_millis(40));
+                    crate::threads::pause(Duration::from_millis(40)).await;
                 } else {
-                    sleep_unless(&stop, Duration::from_secs(3));
+                    sleep_unless(&stop, Duration::from_secs(3)).await;
                 }
             }
             Err(e) => {
                 crate::diag::warn("quill: index step failed", &[("error", crate::diag::err(&e))]);
                 report(IndexReport { error: Some(tr!("quillset-backend-index-failed")), ..Default::default() });
                 last_report = Instant::now();
-                sleep_unless(&stop, Duration::from_secs(15));
+                sleep_unless(&stop, Duration::from_secs(15)).await;
             }
         }
     }
@@ -1170,10 +1242,10 @@ fn embed_backoff(failures: u32) -> Duration {
     Duration::from_secs((3u64 << failures.saturating_sub(1).min(8)).min(600))
 }
 
-fn sleep_unless(stop: &AtomicBool, d: Duration) {
+async fn sleep_unless(stop: &AtomicBool, d: Duration) {
     let until = Instant::now() + d;
     while Instant::now() < until && !stop.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(100));
+        crate::threads::pause(Duration::from_millis(100)).await;
     }
 }
 
@@ -1264,7 +1336,7 @@ mod tests {
         let (stop, pause) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(true)));
         let (tx, rx) = futures::channel::mpsc::unbounded::<IndexReport>();
         let (db, w, s2, p2) = (info.db.clone(), writer.clone(), stop.clone(), pause.clone());
-        let th = std::thread::spawn(move || index_loop(db, w, false, EngineHandle::default(), s2, p2, Arc::new(AtomicBool::new(false)), tx));
+        let th = std::thread::spawn(move || futures::executor::block_on(index_loop(db, w, false, EngineHandle::default(), s2, p2, Arc::new(AtomicBool::new(false)), tx)));
         let mut rx = rx;
         // recording: nothing is indexed and nothing is reported
         std::thread::sleep(Duration::from_millis(1500));

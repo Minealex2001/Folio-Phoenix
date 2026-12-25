@@ -234,10 +234,10 @@ fn html_and_pdf_exports() {
     let h = dir.path().join("p.html");
     export_to(&a, ExportFormat::Html, ExportScope::Page("raiz".into()), &h, false);
     let html = std::fs::read_to_string(&h).unwrap();
-    assert!(html.contains("<mark style=\"background: #FFF3A3\">resaltado</mark>") && html.contains("<mark style=\"background: #BBFABB\">verde</mark>"), "{html}");
+    assert!(html.contains("<mark class=\"hl-yellow\">resaltado</mark>") && html.contains("<mark class=\"hl-green\">verde</mark>"), "{html}");
     assert!(html.contains("<h1") && html.contains("data:image/png;base64,") && !html.contains("<script"), "{html}");
     // Equations and diagrams are drawn (SVG), with their source as the alternative text.
-    assert!(html.contains("class=\"equation\"") && html.contains("class=\"mermaid\"") && html.contains("data:image/svg+xml;base64,"), "{html}");
+    assert!(html.contains("class=\"equation drawn\"") && html.contains("class=\"mermaid drawn\"") && html.contains("data:image/svg+xml;base64,"), "{html}");
     let p = dir.path().join("p.pdf");
     export_to(&a, ExportFormat::Pdf, ExportScope::Page("raiz".into()), &p, false);
     let pdf = std::fs::read(&p).unwrap();
@@ -676,14 +676,14 @@ fn measure_2000_pages() {
         pages.push(page(&format!("p{i}"), parent.as_deref(), &format!("Página {i}"), blocks));
     }
     a.insert_pages(&pages, &|| false).unwrap();
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     let r = export_to(&a, ExportFormat::Markdown, ExportScope::Notebook, &dir.path().join("out"), false);
     let te = t.elapsed();
     let mut b2 = store(dir.path(), "b.folio");
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     let ri = import_from(&mut b2, vec![r.output.clone()], dir.path()).unwrap();
     let ti = t.elapsed();
-    let tz = std::time::Instant::now();
+    let tz = web_time::Instant::now();
     let rz = export_to(&a, ExportFormat::Markdown, ExportScope::Notebook, &dir.path().join("out.zip"), true);
     let tze = tz.elapsed();
     println!("MEASURE export {} pages / {} blocks / {:.1} MB in {te:?}; zip in {tze:?}; import {} pages / {} blocks in {ti:?}", r.pages, r.blocks, r.bytes as f64 / 1e6, ri.pages, ri.blocks);

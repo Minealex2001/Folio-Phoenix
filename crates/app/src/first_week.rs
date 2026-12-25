@@ -6,7 +6,7 @@
 //! background executor; nothing here reads text beyond comparing it with what was seeded.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use anyhow::Result;
 use folio_core::Block;
@@ -48,7 +48,9 @@ fn starter_in(lang: folio_i18n::Lang, encrypted: bool) -> Vec<Block> {
     v.push(blk("h2", &t("onb-start-next")));
     v.push(blk("bullet", &t("onb-start-bullet-pages")));
     v.push(blk("bullet", &t("onb-start-bullet-tasks")));
-    v.push(blk("bullet", &t("onb-start-bullet-meetings")));
+    if cfg!(not(target_arch = "wasm32")) {
+        v.push(blk("bullet", &t("onb-start-bullet-meetings")));
+    }
     v
 }
 
@@ -129,7 +131,9 @@ fn evaluate(db: &Path, searched: bool, meetings: bool) -> Result<Option<(Snapsho
     push("task", folio_i18n::tr_static!("onb-week-task"), task);
     push("search", search_label(), searched);
     push("link", folio_i18n::tr_static!("onb-week-link"), link);
-    push("meetings", folio_i18n::tr_static!("onb-week-meetings"), meetings);
+    if cfg!(not(target_arch = "wasm32")) {
+        push("meetings", folio_i18n::tr_static!("onb-week-meetings"), meetings);
+    }
     let done: Vec<&str> = items.iter().filter(|i| i.done).map(|i| i.key).collect();
     if done.len() != snap.done.len() {
         let mut v = v.clone();
@@ -162,6 +166,8 @@ pub struct FirstWeek {
     next_check: Option<Instant>,
     job: Option<Task<()>>,
     epoch: usize,
+    /// On a phone it is one line that opens when it is touched.
+    open: bool,
 }
 
 impl FolioApp {
@@ -265,6 +271,11 @@ impl FolioApp {
             return None;
         }
         let t = tokens(cx).clone();
+        let phone = t.phone.is_some();
+        if phone && !self.phone_at_home() {
+            return None;
+        }
+        let shut = phone && !fw.open;
         let done = fw.items.iter().filter(|i| i.done).count();
         let total = fw.items.len();
         let finished = fw.finished_until.is_some();
@@ -285,7 +296,7 @@ impl FolioApp {
             if it.done {
                 label = label.line_through();
             }
-            list = list.child(div().flex().items_center().gap(t.space_2).child(check).child(label.child(it.label)));
+            list = list.child(div().flex().items_center().gap(t.space_2).child(check).child(label.child(if phone && it.label == search_label() { folio_i18n::tr_static!("onb-week-search-phone") } else { it.label })));
         }
         let head = div()
             .flex()
@@ -312,13 +323,19 @@ impl FolioApp {
             .rounded(t.radius_full)
             .bg(t.chip)
             .child(div().h_full().rounded(t.radius_full).bg(t.accent).w(gpui::relative(done as f32 / total.max(1) as f32)));
+        let toggle = cx.listener(|this, _, _, cx| {
+            this.sec.first_week.open = !this.sec.first_week.open;
+            cx.notify();
+        });
         let card = div()
             .id("first-week")
             .flex()
             .flex_col()
             .gap(t.space_3)
-            .w(px(280.))
-            .p(t.space_4)
+            .w(t.phone.map_or(px(280.), |w| w - t.space_4 * 2.))
+            .px(t.space_4)
+            .py(if shut { t.space_2_5 } else { t.space_4 })
+            .when(phone, |d| d.on_click(toggle))
             .rounded(t.radius_lg)
             .border_1()
             .border_color(t.border)
@@ -326,8 +343,8 @@ impl FolioApp {
             .shadow_lg()
             .occlude()
             .child(head)
-            .child(bar)
-            .child(list);
+            .children((!shut).then_some(bar))
+            .children((!shut).then_some(list));
         Some(slide_in(card, "fw-in", &t, Edge::Bottom, px(16.), t.motion_slower).into_any_element())
     }
 }

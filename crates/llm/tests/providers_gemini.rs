@@ -32,7 +32,7 @@ fn streams_text_thoughts_and_usage() {
     let done = r.unwrap();
     assert_eq!(text, "Hola [1].");
     assert_eq!(reasoning, "Pensando…");
-    assert_eq!(done.usage, Some(Usage { prompt_tokens: 9, completion_tokens: 5 }));
+    assert_eq!(done.usage, Some(Usage { prompt_tokens: 9, completion_tokens: 5, ..Default::default() }));
     assert!(!done.truncated);
 
     let req = server.request(0);

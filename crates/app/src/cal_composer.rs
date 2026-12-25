@@ -78,7 +78,7 @@ impl Focusable for Composer {
 impl Composer {
     /// A card for `day` (and the clicked time slot, if any). `calendars`: where an event may go.
     pub fn new(day: i64, slot_min: Option<u32>, calendars: Vec<Calendar>, mode: Mode, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextArea::new("cal-composer", "", cx).max_chars(240));
+        let field = cx.new(|cx| TextArea::new("cal-composer", &folio_i18n::tr!("cal-composer-placeholder"), cx).max_chars(240));
         let sub = cx.subscribe(&field, |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Changed => this.reparse(cx),
             FieldEvent::Submit => this.submit(cx),
@@ -329,10 +329,12 @@ impl Render for Composer {
             .gap(t.space_2)
             .text_size(t.text_xs)
             .text_color(t.text_faint)
-            .child(Kbd::new(tr!("cal-composer-key-enter")))
-            .child(tr!("cal-composer-create-hint"))
-            .child(Kbd::new("Esc"))
-            .child(tr!("cal-composer-close-hint"))
+            .when(t.phone.is_none(), |d| {
+                d.child(Kbd::new(tr!("cal-composer-key-enter")))
+                    .child(tr!("cal-composer-create-hint"))
+                    .child(Kbd::new("Esc"))
+                    .child(tr!("cal-composer-close-hint"))
+            })
             .child(div().flex_1())
             .when(mode == Mode::Event && !editing, |d| {
                 d.child(Button::new("cc-more", tr!("cal-composer-more")).ghost().sm().on_click(cx.listener(|this, _, _, cx| this.more(cx))))
@@ -342,7 +344,7 @@ impl Render for Composer {
         div()
             .id("cal-composer-card")
             .occlude()
-            .w(t.toast_width + t.space_8)
+            .w(t.phone.map_or(t.toast_width + t.space_8, |w| w - t.space_6))
             .flex()
             .flex_col()
             .gap(t.space_3)
@@ -396,7 +398,7 @@ pub fn make_task(raw: &str, today: i64, skip: &[String], day: i64, slot_min: Opt
         }
     }
     let title = if p.title.is_empty() { raw.to_string() } else { p.title.clone() };
-    Some(NewTask { kind: "task", text: p.task_json(&title) })
+    Some(NewTask { kind: "task", text: p.task_json(&title), page: None })
 }
 
 #[cfg(test)]

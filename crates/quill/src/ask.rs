@@ -5,10 +5,10 @@
 //! Note: `on_token` receives the raw stream (it may contain a marker that is dropped at the end); the
 //! app shows [`Answer::text`] once the answer ends.
 
-use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, Egress, LlmError, ProviderKind, ToolSpec};
+use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, Egress, LlmError, ProviderKind, ToolSpec, now};
 use serde_json::{Value, json};
 
-use crate::agent::{AgentEvent, ToolHost, TurnInput, TurnResult, run_turn};
+use crate::agent::{AgentEvent, ToolHost, TurnInput, TurnResult, run_turn_later};
 use crate::prompt::{UNKNOWN, build_messages, build_messages_tools, system_prompt};
 use crate::tools::Taint;
 use crate::{Answer, Citation, Source, SourceKind, Turn};
@@ -95,6 +95,22 @@ pub fn answer_with_more(
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
 ) -> Result<Answer, LlmError> {
+    now(answer_with_more_later(provider, question, history, sources, today, opts, more, cancel, on_token))
+}
+
+/// [`answer_with_more`], waited for (the only way in a browser).
+#[allow(clippy::too_many_arguments)]
+pub async fn answer_with_more_later(
+    provider: &dyn ChatProvider,
+    question: &str,
+    history: &[Turn],
+    sources: &[Source],
+    today: i64,
+    opts: &AskOptions,
+    more: &dyn Fn() -> Vec<Source>,
+    cancel: &CancelToken,
+    on_token: &mut dyn FnMut(&str),
+) -> Result<Answer, LlmError> {
     let mut messages = build_messages(question, history, sources, today, opts.history_chars);
     if opts.agent_tools
         && let Some(sys) = messages.first_mut().filter(|m| m.role == folio_llm::Role::System)
@@ -116,12 +132,13 @@ pub fn answer_with_more(
     let mut continued = 0usize;
     let done = loop {
         let before = raw.len();
-        let done = provider.chat(&req, cancel, &mut |ev| {
+        let done = provider.chat_later(&req, cancel, &mut |ev| {
             if let ChatEvent::Token(t) = ev {
                 raw.push_str(&t);
                 on_token(&t);
             }
-        })?;
+        })
+        .await?;
         if done.truncated && continued < crate::agent::MAX_CONTINUATIONS && !cancel.is_cancelled() {
             crate::agent::push_continuation(&mut req, provider.kind(), &raw, &raw[before..], continued == 0);
             continued += 1;
@@ -143,6 +160,24 @@ pub fn answer_with_more(
 /// are off); `host` runs the calls. A model without tools is retried with the read-only prompt.
 #[allow(clippy::too_many_arguments)]
 pub fn answer_with_tools(
+    provider: &dyn ChatProvider,
+    question: &str,
+    history: &[Turn],
+    sources: &[Source],
+    today: i64,
+    opts: &AskOptions,
+    tools: &[ToolSpec],
+    host: &mut dyn ToolHost,
+    cancel: &CancelToken,
+    on_token: &mut dyn FnMut(&str),
+    on_event: &mut dyn FnMut(AgentEvent),
+) -> Result<TurnResult, LlmError> {
+    now(answer_with_tools_later(provider, question, history, sources, today, opts, tools, host, cancel, on_token, on_event))
+}
+
+/// [`answer_with_tools`], waited for (the only way in a browser).
+#[allow(clippy::too_many_arguments)]
+pub async fn answer_with_tools_later(
     provider: &dyn ChatProvider,
     question: &str,
     history: &[Turn],
@@ -185,7 +220,7 @@ pub fn answer_with_tools(
         taint: Taint::default(),
         read_only_system: Some(system_prompt(today) + &crate::prompt::profile_block(&opts.profile) + &summary),
     };
-    run_turn(provider, &input, tools, host, cancel, on_token, on_event)
+    run_turn_later(provider, &input, tools, host, cancel, on_token, on_event).await
 }
 
 /// Append the conversation's summary to the system message.

@@ -514,13 +514,15 @@ impl Store {
 
     // ------------------------------------------------------------ lookups
 
-    /// The first live top-level page with exactly this title.
+    /// The first live page with exactly this title at the top: with no parent, or right in a section.
     pub fn find_root_page_by_title(&self, title: &str) -> Result<Option<String>> {
         use rusqlite::OptionalExtension;
         Ok(self
             .conn
             .prepare_cached(
-                "SELECT id FROM pages WHERE title = ?1 AND (parent_id IS NULL OR parent_id = '') AND trashed_at IS NULL
+                "SELECT id FROM pages WHERE title = ?1 AND trashed_at IS NULL AND IFNULL(json_extract(extra, '$.isSection'), 0) != 1
+                    AND (parent_id IS NULL OR parent_id = ''
+                      OR parent_id IN (SELECT id FROM pages WHERE trashed_at IS NULL AND json_extract(extra, '$.isSection') = 1))
                   ORDER BY sort_key LIMIT 1",
             )?
             .query_row([title], |r| r.get(0))
@@ -770,5 +772,11 @@ mod tests {
         s.trash_page(&root.id).unwrap();
         assert_eq!(s.find_root_page_by_title("Bandeja de entrada").unwrap(), None);
         let _ = child;
+        // With sections, what was at the top is in one.
+        let section = s.create_section("Trabajo").unwrap();
+        let inbox = s.create_page(Some(&section.id), "Bandeja de entrada").unwrap();
+        s.create_page(Some(&inbox.id), "Bandeja de entrada").unwrap();
+        assert_eq!(s.find_root_page_by_title("Bandeja de entrada").unwrap().as_deref(), Some(inbox.id.as_str()));
+        assert_eq!(s.find_root_page_by_title("Trabajo").unwrap(), None, "a section is not a page");
     }
 }

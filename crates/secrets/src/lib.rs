@@ -13,8 +13,10 @@
 //! - macOS: `apple-native-keyring-store`, legacy `keychain` feature (https://docs.rs/apple-native-keyring-store)
 //! - Linux: `zbus-secret-service-keyring-store` (https://docs.rs/zbus-secret-service-keyring-store), no libdbus.
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // only for the system's
 mod chunked;
 mod error;
+#[cfg_attr(target_arch = "wasm32", path = "browser.rs")]
 mod keyring;
 mod memory;
 

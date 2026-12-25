@@ -84,7 +84,7 @@ pub fn start(src: PathBuf) {
         return;
     }
     let name = src.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let target = std::fs::metadata(&src).map_err(|e| folio_i18n::tr!("meet-lib-import-read", kind = e.kind().to_string())).and_then(|m| identify(&name, m.len()));
+    let target = folio_store::fs::metadata(&src).map_err(|e| folio_i18n::tr!("meet-lib-import-read", kind = e.kind().to_string())).and_then(|m| identify(&name, m.len()));
     let target = match target {
         Ok(t) => t,
         Err(e) => {
@@ -108,7 +108,7 @@ pub fn start(src: PathBuf) {
     let (d2, c2, e2) = (done.clone(), cancel.clone(), end.clone());
     *lock(&LAST) = None;
     *lock(&JOB) = Some(Job { target, done, cancel, end });
-    std::thread::Builder::new()
+    crate::threads::Builder::new()
         .name("folio-model-import".into())
         .spawn(move || {
             let r = run(target, &models, &src, &d2, &c2);
@@ -121,7 +121,7 @@ fn run(target: Target, models: &Path, src: &Path, done: &AtomicU64, cancel: &Ato
     match target {
         Target::Llm(m) => folio_llm::download::import(&folio_llm::download::dir(models), m, src, done, cancel),
         Target::Meeting(m) => {
-            let started = std::time::Instant::now();
+            let started = web_time::Instant::now();
             let r = folio_meeting::models::import(models, m, src, done, cancel);
             match &r {
                 Ok(true) => crate::diag::info("models: meetings model import done", &[("model", crate::diag::text(m.name)), ("ms", started.elapsed().into())]),

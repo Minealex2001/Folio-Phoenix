@@ -13,7 +13,7 @@
 
 use folio_i18n::tr;
 use std::ops::Range;
-use std::time::Instant;
+use web_time::Instant;
 
 use folio_core::Block;
 use folio_interop::composite::{self, Columns, Template};
@@ -560,6 +560,7 @@ impl CompositeView {
             // No nesting, pictures, menus or block selection inside these blocks.
             EditorEvent::Indent { .. }
             | EditorEvent::PasteImage { .. }
+            | EditorEvent::PasteFiles { .. }
             | EditorEvent::SelectBlocks { .. }
             | EditorEvent::DragOutOfText(_) => {}
             EditorEvent::ReadOnly => cx.emit(CompositeEvent::ReadOnly),
@@ -918,7 +919,7 @@ impl CompositeView {
                     cx.stop_propagation();
                 })
                 .child(preview);
-            let ms = if still { std::time::Duration::from_millis(90) } else { motion };
+            let ms = if still { web_time::Duration::from_millis(90) } else { motion };
             return div()
                 .id(("inner-eq-edit", uid as usize))
                 .w_full()
@@ -1097,7 +1098,7 @@ impl CompositeView {
             .justify_center()
             .rounded(theme.radius_small)
             .cursor_pointer()
-            .invisible()
+            .map(folio_ui::touch::hidden)
             .group_hover(group.clone(), |s| s.visible())
             .hover(|s| s.bg(theme.divider))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1144,7 +1145,7 @@ impl CompositeView {
             .cursor_pointer()
             .text_size(theme.small_size)
             .text_color(theme.text_faint)
-            .invisible()
+            .map(folio_ui::touch::hidden)
             .group_hover(group, |s| s.visible())
             .hover(|s| s.bg(theme.divider).text_color(theme.text))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1187,7 +1188,7 @@ impl CompositeView {
                     .absolute()
                     .top(px(2.))
                     .right(px(2.))
-                    .invisible()
+                    .map(folio_ui::touch::hidden)
                     .group_hover(group.clone(), |s| s.visible())
                     .id(("col-remove-wrap", l))
                     .rounded(theme.radius_small)
@@ -1242,7 +1243,7 @@ impl CompositeView {
                 .absolute()
                 .top(px(4.))
                 .right(px(-30.))
-                .invisible()
+                .map(folio_ui::touch::hidden)
                 .group_hover("composite", |s| s.visible())
                 .child(
                     div()
@@ -1336,7 +1337,7 @@ impl CompositeView {
             .child(button)
             .child(hint)
             .child(div().flex_1())
-            .child(if self.tpl_open { edit_btn.into_any_element() } else { div().invisible().group_hover("composite", |s| s.visible()).child(edit_btn).into_any_element() });
+            .child(if self.tpl_open { edit_btn.into_any_element() } else { div().map(folio_ui::touch::hidden).group_hover("composite", |s| s.visible()).child(edit_btn).into_any_element() });
         let mut root = div().w_full().flex().flex_col().gap(px(8.)).child(top);
         if self.tpl_open {
             let _ = window;
@@ -1624,34 +1625,7 @@ pub fn shape(b: &DocBlock, m: &crate::heights::Metrics, gap2: f32) -> crate::hei
     crate::heights::Shape::Fixed(gap2 + 8. + h)
 }
 
-/// One inner block as a Markdown line (copying, history).
-fn inner_line(b: &Block, num: u32) -> String {
-    let t = &b.text;
-    match composite::canonical(&b.kind) {
-        "h1" => format!("# {t}"),
-        "h2" => format!("## {t}"),
-        "h3" => format!("### {t}"),
-        "bullet" => format!("- {t}"),
-        "numbered" => format!("{num}. {t}"),
-        "todo" => format!("- [{}] {t}", if b.checked == Some(true) { 'x' } else { ' ' }),
-        "quote" | "callout" => format!("> {t}"),
-        "divider" => "---".into(),
-        "code" => format!("```{}\n{t}\n```", b.extra.get("codeLanguage").and_then(Value::as_str).unwrap_or("")),
-        "equation" => format!("$$\n{t}\n$$"),
-        _ => t.clone(),
-    }
-}
-
-pub(crate) fn inner_lines(blocks: &[Block]) -> Vec<String> {
-    let mut num = 0;
-    blocks
-        .iter()
-        .map(|b| {
-            num = if composite::canonical(&b.kind) == "numbered" { num + 1 } else { 0 };
-            inner_line(b, num)
-        })
-        .collect()
-}
+pub(crate) use folio_interop::composite::inner_lines;
 
 /// What copying the block puts on the clipboard as text: the inner blocks as Markdown, column
 /// after column; a template's label and the blocks it inserts. `pad` indents every line.

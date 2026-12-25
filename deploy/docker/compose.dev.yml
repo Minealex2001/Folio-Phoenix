@@ -1,0 +1,31 @@
+# A second server for trying things, next to the first and with its own data: Folio Nightly uses it.
+#   docker compose -f compose.yml -f compose.dev.yml up -d
+services:
+  folio-cloud-dev:
+    extends:
+      file: compose.yml
+      service: folio-cloud
+    command:
+      - --data-dir=/data
+      - --listen=0.0.0.0:23650
+      - --public-url=https://${FOLIO_DEV_DOMAIN:?}
+      - --trusted-proxy=private
+      - --admin-listen=0.0.0.0:23652
+      - --smtp-host=${SMTP_HOST:-}
+      - --smtp-port=${SMTP_PORT:-587}
+      - --smtp-user=${SMTP_USER:-}
+      - --mail-from=${MAIL_FROM:-}
+      - --admin-email=${ADMIN_EMAIL:?}
+    volumes: !override
+      - data-dev:/data
+    ports: !override
+      - 127.0.0.1:23652:23652
+
+  caddy:
+    environment:
+      FOLIO_DEV_DOMAIN: ${FOLIO_DEV_DOMAIN:?}
+    volumes:
+      - ./dev.caddy:/etc/caddy/more/dev.caddy:ro
+
+volumes:
+  data-dev:

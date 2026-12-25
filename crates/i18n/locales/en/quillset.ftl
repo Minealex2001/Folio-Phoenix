@@ -117,7 +117,7 @@ quillset-conn-now-using = Your next questions use { $model } · { $name }.
 quillset-conn-removed-now = “{ $name }” removed. Quill now uses { $other }.
 quillset-conn-removed-pick = “{ $name }” removed. Pick another model to keep asking.
 quillset-conn-removed = “{ $name }” removed.
-quillset-conn-delete-key =  Its key is deleted from { $store }.
+quillset-conn-delete-key = { " " }Its key is deleted from { $store }.
 quillset-conn-delete-title = Remove “{ $name }”?
 quillset-conn-delete-body = Quill stops offering its models.{ $key } Saved conversations don’t change.
 quillset-conn-switch-model = Switch model
@@ -280,7 +280,7 @@ quillset-extset-error = Error
 quillset-extset-needs-signin = Sign-in needed
 quillset-extset-connected-none = { $about }, no tools.
 quillset-extset-press-signin = Press “Sign in”: your browser opens.
-quillset-extset-in-use =  · { $used } of { $total } tools in use
+quillset-extset-in-use = { " " }· { $used } of { $total } tools in use
 quillset-extset-test = Test
 quillset-extset-cancel-signin = Cancel sign-in
 quillset-extset-signin = Sign in
@@ -452,8 +452,8 @@ quillset-set-index-pending = { $count ->
     *[other] { $count } excerpts · { $pending } items left to read.
     }
 quillset-set-index-done = { $count ->
-    [one] { $count } excerpt, up to date. It’s built on this computer and saved inside the notebook.
-    *[other] { $count } excerpts, up to date. It’s built on this computer and saved inside the notebook.
+    [one] { $count } excerpt, up to date. It’s saved inside the notebook.
+    *[other] { $count } excerpts, up to date. It’s saved inside the notebook.
     }
 quillset-set-indexing = Indexing
 quillset-set-index = Notebook index
@@ -490,7 +490,7 @@ quillset-tasks-no-model = No model
 quillset-tasks-same-as-chat = Same as chat
 quillset-tasks-local = On this computer
 quillset-tasks-leaves = Leaves this computer
-quillset-tasks-memory-local-only = Only models on this computer: what Quill learns never leaves it.
+quillset-tasks-memory-local-only = Only models on this computer: Quill sends no provider what it reads to learn.
 quillset-tasks-needs-local = Needs a local model
 quillset-tasks-add-local = Add a model on this computer
 quillset-tasks-meetings-sent = Meetings are sent to { $name } when you ask; never on their own.
@@ -505,8 +505,8 @@ quillset-tasks-same-as-chat-now = Same as chat ({ $now })
 quillset-tasks-needs-local-none = Needs a local model: there’s none on this computer.
 quillset-tasks-local-only = Only models on this computer.
 quillset-tasks-add-local-menu = Add a model on this computer…
-quillset-usageset-price-eur =  Euros at the day’s European Central Bank rate.
-quillset-usageset-price-short =  Some questions are missing: the price couldn’t be read at the time.
+quillset-usageset-price-eur = { " " }Euros at the day’s European Central Bank rate.
+quillset-usageset-price-short = { " " }Some questions are missing: the price couldn’t be read at the time.
 quillset-usageset-price-note = Tokens counted by Folio × the price { $who } publishes for the model, without cache or batch discounts.{ $eur }{ $short }
 quillset-usageset-no-estimate = No cost estimate: the price { $who } publishes for this model couldn’t be read.
 quillset-usageset-bill-nobody = Folio’s own count on this computer; it’s nobody’s bill: everything happens on your computer.
@@ -527,7 +527,7 @@ quillset-usageset-free = Free
 quillset-usageset-copilot-month = This month, according to Copilot: { $cost }. The premium requests quota is only on GitHub.
 quillset-usageset-copilot-maybe = If it reports it in a session, it’s added here (sometimes in “credits”). The premium requests quota is only on GitHub.
 quillset-usageset-none-yet = No usage counted yet.
-quillset-usageset-free-suffix =  · free
+quillset-usageset-free-suffix = { " " }· free
 quillset-usageset-today = Today
 quillset-usageset-month = This month
 quillset-usageset-tokens-line = { $tokens } tokens{ $free }
@@ -577,7 +577,7 @@ quillset-webset-get-key = Get a key
 quillset-webset-how-enable = How to turn it on
 quillset-webset-searxng-hint = Your SearXNG server’s address. No key is needed; the server must have the JSON format enabled.
 quillset-webset-key-saved-hint = A key is saved in the keychain. Paste another to change it.
-quillset-webset-key-hint = Your { $name } API key. It’s saved only in the system keychain.
+quillset-webset-key-hint = Your { $name } API key. It’s saved in the system keychain.
 quillset-webtool-empty-key = The key is empty.
 quillset-copilot-domain-only = Enter only the domain, for example “company.ghe.com”.
 quillset-copilot-signin-failed = Couldn’t start Copilot’s sign-in.
@@ -677,7 +677,7 @@ quillset-memimp-saving = Saving to the notebook…
 quillset-memimp-read-memory-failed = Couldn’t read the notebook’s memory.
 quillset-memset-off = Quill is off or has no model: it learns nothing until you set it up.
 quillset-memset-no-model = Quill isn’t learning: “Memory” has no model on this computer. Choose one in Model and provider › What each thing uses.
-quillset-memset-learning = Quill learns with a model on this computer: nothing leaves the computer.
+quillset-memset-learning = Quill learns with a model on this computer: it sends nothing to any provider.
 quillset-memset-open-nb = Open a notebook: each one has its own memory.
 quillset-memset-locked = Unlock the notebook to see its memory.
 quillset-memset-empty = It doesn’t remember anything about this notebook yet.
@@ -698,3 +698,46 @@ quillset-webset-gemini-refused = Not available with your Gemini key (free tier).
 quillset-webset-gemini-recheck = Check again
 quillset-webset-gemini-billing-open = Gemini plans and pricing
 quillset-webset-gemini-works = It works.
+
+quillset-cloud-yours = With your Folio account
+quillset-cloud-server = With your server’s models
+quillset-cloud-away = Not available now
+quillset-cloud-buy = Buy ink
+quillset-cloud-ask-other = Ask with { $name }
+quillset-cloud-eu = European Union providers only
+quillset-cloud-eu-desc = If none is free, Quill says so and does not ask outside.
+quillset-cloud-nobody-eu = Nobody in the European Union
+quillset-cloud-drops = { $n ->
+    [one] drop
+   *[other] drops
+}
+quillset-cloud-n-drops = { $n ->
+    [one] 1 drop
+   *[other] { $shown } drops
+}
+quillset-cloud-month = This month
+quillset-cloud-renews = Renews on { $date }
+quillset-cloud-of = { $left } of { $all }
+quillset-cloud-bought = Bought
+quillset-cloud-keeps = Never expires
+quillset-cloud-no-limit = No limit
+quillset-cloud-answers = { $n ->
+    [one] 1 answer this month
+   *[other] { $n } answers this month
+}
+quillset-cloud-before = Before using Quill Cloud
+quillset-cloud-sent = Your question, the passages of your notes it needs and the pictures you attach are sent.
+quillset-cloud-sent-meeting = The meeting’s transcript, its notes and the attendees’ names are sent.
+quillset-cloud-sent-audio = The audio of the meeting is sent.
+quillset-cloud-sent-picture = What you ask for is sent.
+quillset-cloud-sent-picture-page = What you ask for is sent and, if you use the page, its text.
+quillset-cloud-one-does = One of these does it:
+quillset-cloud-one-of = One of these answers:
+quillset-cloud-through = If another is added, Quill asks you again. It goes through Folio’s server, which does not keep it.
+quillset-cloud-through-own = If another is added, Quill asks you again. It goes through your server, which does not keep it.
+quillset-cloud-key-changed = The server’s key has changed. Accept only if you expected it.
+quillset-cloud-not-now = Not now
+quillset-cloud-allow = Allow
+quillset-cloud-use = Use Quill Cloud
+quillset-cloud-other-model = Another model
+quillset-cloud-gate = With your Folio account, nothing to set up.

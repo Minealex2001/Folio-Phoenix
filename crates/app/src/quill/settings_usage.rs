@@ -11,7 +11,7 @@
 //! The meter's card (`context.rs`) adds its own line with the conversation's tokens.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_i18n::tr;
 use folio_llm::ProviderKind;
@@ -348,11 +348,17 @@ impl QuillHub {
     /// Ajustes › Quill › Consumo (mockup frame 3).
     pub(crate) fn settings_usage(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
-        let conns = self.prefs.all_connections();
+        let ink = self.cloud_usage(&t, cx);
+        let conns = self.prefs.all_connections().into_iter().filter(|c| c.kind != ProviderKind::Cloud).collect::<Vec<_>>();
         let rows: Vec<(Connection, Tally, Tally)> = conns.into_iter().map(|c| (usage::today(&c.id), usage::this_month(&c.id), c)).map(|(d, m, c)| (c, d, m)).collect();
         let scale = common_scale(rows.iter().map(|(_, _, m)| m.tokens()));
         let nothing = rows.iter().all(|(_, d, m)| d.is_empty() && m.is_empty());
 
+        // Quill Cloud counts its own: with nothing else asked, there is nothing more to say.
+        let ink = match ink {
+            Some(ink) if nothing => return ink,
+            ink => ink,
+        };
         let honest = div()
             .flex()
             .items_start()
@@ -384,6 +390,7 @@ impl QuillHub {
             .flex_col()
             .gap(t.space_4)
             .w_full()
+            .children(ink)
             .child(div().text_size(t.text_sm).text_color(t.text_muted).child(tr!("quillset-usageset-heading")))
             .child(honest);
         if nothing {
@@ -538,7 +545,12 @@ impl QuillHub {
         };
         let action = div().flex_none().flex().justify_end().child(action);
 
-        let mut row = div().flex().flex_col().gap(t.space_2).py(t.space_3).px(t.space_2).child(div().flex().items_start().gap(t.space_4).child(name).child(body).child(action));
+        let mut row = div().flex().flex_col().gap(t.space_2).py(t.space_3).px(t.space_2).child(if t.phone.is_some() {
+            // (three columns do not fit in a phone)
+            div().flex().flex_col().gap(t.space_1_5).child(div().flex().items_start().justify_between().gap(t.space_3).child(name).child(action)).child(body)
+        } else {
+            div().flex().items_start().gap(t.space_4).child(name).child(body).child(action)
+        });
 
         // -- the soft limit (connections with a key)
         if with_key {
@@ -550,9 +562,10 @@ impl QuillHub {
             row = row.child(
                 div()
                     .flex()
+                    .when(t.phone.is_some(), |d| d.flex_wrap())
                     .items_center()
                     .gap(t.space_2)
-                    .pl(NAME_W + t.space_4)
+                    .when(t.phone.is_none(), |d| d.pl(NAME_W + t.space_4))
                     .text_size(t.text_sm)
                     .text_color(t.text_secondary)
                     .child(Switch::new(SharedString::from(format!("quill-usage-limit-on-{}", c.id)), on).on_change(move |on, _, cx| hub.update(cx, |this, cx| this.set_usage_limit(&id, on, cx))))

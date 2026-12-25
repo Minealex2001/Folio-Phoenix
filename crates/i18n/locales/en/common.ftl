@@ -112,3 +112,5 @@ common-pages = { $count ->
     [one] { $count } page
    *[other] { $count } pages
 }
+
+common-file = File

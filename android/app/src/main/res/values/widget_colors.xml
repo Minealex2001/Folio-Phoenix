@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- One of each for a widget that is always light, or always dark. -->
+    <color name="w_back_light">#FBFAF6</color>
+    <color name="w_strong_light">#191A16</color>
+    <color name="w_second_light">#5C5D55</color>
+    <color name="w_late_light">#B4412E</color>
+    <color name="w_accent_light">#61703C</color>
+    <color name="w_on_light">#FFFFFF</color>
+    <color name="w_soft_light">#E6E8DA</color>
+    <color name="w_back_dark">#1E1F1C</color>
+    <color name="w_strong_dark">#F4F3ED</color>
+    <color name="w_second_dark">#A3A49B</color>
+    <color name="w_late_dark">#E5735F</color>
+    <color name="w_accent_dark">#A9C06A</color>
+    <color name="w_on_dark">#161A0C</color>
+    <color name="w_soft_dark">#2C3023</color>
+</resources>

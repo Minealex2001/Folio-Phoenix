@@ -59,7 +59,7 @@ pub(crate) fn fontdb() -> Arc<usvg::fontdb::Database> {
 pub fn warm_up() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        std::thread::Builder::new().name("canvas-fonts".into()).spawn(|| drop(fontdb())).ok();
+        crate::threads::Builder::new().name("canvas-fonts".into()).spawn(|| drop(fontdb())).ok();
     });
 }
 

@@ -1,0 +1,26 @@
+# Pictures Quill draws (quill/draw.rs, page_draw.rs)
+quillui-draw-menu = Create a picture
+quillui-draw-menu-sub = Quill draws it
+quillui-draw-ask = Create this picture?
+quillui-draw-no = No
+quillui-draw-create = Create
+quillui-draw-drawing = Drawing… it usually takes half a minute
+quillui-draw-stop = Stop
+quillui-draw-badge = Made by AI
+quillui-draw-put = Insert into the page
+quillui-draw-put-in = Inserted into “{ $title }”
+quillui-draw-put-failed = The picture could not be inserted.
+quillui-draw-more = Another
+quillui-draw-save = Save…
+quillui-draw-save-failed = The picture could not be saved.
+quillui-draw-left = Left this device · { $who }
+quillui-draw-own-key = With your { $name } key
+quillui-draw-nobody = Nobody can draw right now.
+quillui-draw-unreadable = The picture arrived damaged.
+quillui-draw-none = The picture was not created
+quillui-draw-file = picture
+quillui-draw-what = What should Quill draw?
+quillui-draw-use-page = Use this page
+quillui-draw-esc = { $cost } · Esc to leave it
+quillui-draw-keep = Keep it
+quillui-draw-remove = Remove

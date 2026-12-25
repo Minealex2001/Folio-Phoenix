@@ -8,12 +8,18 @@ publish = false
 # No GPUI: the app calls it from a background thread (export: a read connection; import: the writer).
 
 [dependencies]
+# The clock: std's on a computer, the browser's on the web.
+web-time.workspace = true
 folio-i18n.workspace = true
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
 folio-core.workspace = true
 folio-store = { path = "../store" }
+# What a published page is made of (`web.rs`).
+folio-cloud-proto = { path = "../cloud-proto" }
+serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.11"
 anyhow.workspace = true
 uuid = { version = "1", features = ["v4"] }
 # CommonMark + GFM parser (tables, task lists, strikethrough, alerts, wikilinks). MIT.
@@ -32,9 +38,12 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "pn
 folio-formula = { path = "../formula" }
 # OneNote notebooks (.one, .onetoc2, .onepkg through the `cab` crate), read only. MPL-2.0: file-level
 # copyleft, used unmodified as a dependency. typed-path and time: the types its API takes and returns.
-onenote_parser = { version = "2.1", features = ["onepkg"] }
 typed-path = "0.12"
 time = "0.3"
 
 [dev-dependencies]
 tempfile = "3"
+
+# OneNote reads files of the computer.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+onenote_parser = { version = "2.1", features = ["onepkg"] }

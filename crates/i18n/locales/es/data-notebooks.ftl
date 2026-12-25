@@ -58,3 +58,5 @@ data-notebooks-trash-confirm-empty = { $count ->
         [one] Se eliminarán definitivamente { $count } página de la papelera, con sus versiones. Esta acción no se puede deshacer.
        *[other] Se eliminarán definitivamente { $count } páginas de la papelera, con sus versiones. Esta acción no se puede deshacer.
     }
+
+data-notebooks-synced-name = Libreta sincronizada

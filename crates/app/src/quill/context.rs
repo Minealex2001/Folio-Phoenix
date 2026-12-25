@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_i18n::{tr, tr_static};
 use folio_llm::hardware::{self, ContextModel, LevelFit, Machine};
@@ -96,6 +96,9 @@ pub fn cloud_level_index(chosen: Option<u32>) -> usize {
 pub fn cloud_max(setup: &ProviderSetup) -> Option<u32> {
     if setup.kind == ProviderKind::Copilot {
         return folio_llm::acp::reported_context(&setup.model);
+    }
+    if setup.kind == ProviderKind::Cloud {
+        return folio_quill::cloud::context_of(&setup.model);
     }
     server_ctx(setup).and_then(|s| s.max)
 }
@@ -221,12 +224,12 @@ fn server_stale(setup: &ProviderSetup) -> bool {
 /// Whether Folio asks the provider about the model's context (Ollama, LM Studio, and the cloud providers whose model
 /// list says it: Anthropic, Gemini, Mistral).
 pub fn asks_server(kind: ProviderKind) -> bool {
-    matches!(kind, ProviderKind::Ollama | ProviderKind::LmStudio) || kind.is_cloud()
+    matches!(kind, ProviderKind::Ollama | ProviderKind::LmStudio) || (kind.is_cloud() && kind != ProviderKind::Cloud)
 }
 
 /// Ask Ollama (`/api/show`), LM Studio (its REST API) or a cloud provider's model list about the model. Blocking; a
 /// failure keeps the default.
-pub fn refresh_server_ctx(setup: &ProviderSetup) {
+pub async fn refresh_server_ctx(setup: &ProviderSetup) {
     if !asks_server(setup.kind) || setup.model.trim().is_empty() {
         return;
     }
@@ -239,7 +242,7 @@ pub fn refresh_server_ctx(setup: &ProviderSetup) {
         } else {
             let timeout = Duration::from_secs(if setup.kind == ProviderKind::Copilot { 60 } else { 8 });
             let cfg = folio_llm::ProviderConfig { kind: setup.kind, base_url: backend::test_wire_url(&setup.base_url), model: setup.model.clone(), api_key: key, timeout };
-            match folio_llm::provider_for(cfg).model_context_max() {
+            match folio_llm::provider_for(cfg).model_context_max_later().await {
                 Ok(m) => m,
                 Err(e) => {
                     crate::diag::info("quill: model context not read", &[("provider", setup.kind.id().into()), ("why", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]);
@@ -354,7 +357,7 @@ pub fn in_history(t: &UiTurn) -> bool {
 }
 
 pub fn turn_of(t: &UiTurn) -> Turn {
-    Turn { question: t.question.clone(), answer: t.text.clone() }
+    Turn { question: t.question.clone(), answer: super::draw::answer_for_model(t, t.text.clone()) }
 }
 
 /// The turn with its markers replaced by its sources' titles (for the summary).
@@ -363,7 +366,7 @@ pub fn titled_turn_of(t: &UiTurn) -> Turn {
         TurnState::Done { citations, .. } => citations,
         _ => &[],
     };
-    Turn { question: t.question.clone(), answer: budget::answer_with_titles(&t.text, cites) }
+    Turn { question: t.question.clone(), answer: super::draw::answer_for_model(t, budget::answer_with_titles(&t.text, cites)) }
 }
 
 impl QuillHub {
@@ -467,12 +470,12 @@ impl QuillHub {
         }
         if !self.ctx.machine_task && !machine_asked() && has_levels(setup.kind) {
             self.ctx.machine_task = true;
-            std::thread::Builder::new().name("folio-quill-machine".into()).spawn(probe_machine).ok();
+            crate::threads::Builder::new().name("folio-quill-machine".into()).spawn(probe_machine).ok();
         }
         if asks_server(setup.kind) && !self.ctx.server_task && server_stale(setup) {
             self.ctx.server_task = true;
             let s = setup.clone();
-            let task = cx.background_spawn(async move { refresh_server_ctx(&s) });
+            let task = crate::threads::job_for("folio-quill-io", move || async move { refresh_server_ctx(&s).await });
             cx.spawn(async move |this, cx| {
                 task.await;
                 this.update(cx, |this, cx| {
@@ -603,10 +606,10 @@ impl QuillHub {
         let job_cancel = cancel.clone();
         let engine = self.engine.handle();
         let epoch = self.chat.epoch;
-        let task = cx.background_spawn(async move {
+        let task = crate::threads::job_for("folio-quill-io", move || async move {
             let provider = backend::make_provider(&setup, &engine, &job_cancel, &mut |_| {})?;
             let ctx = context_tokens(&setup) as u32;
-            let text = budget::summarize(provider.as_ref(), prev.as_deref(), &to_fold, Some(ctx), &job_cancel)?;
+            let text = budget::summarize_later(provider.as_ref(), prev.as_deref(), &to_fold, Some(ctx), &job_cancel).await?;
             Ok::<_, LlmError>((text, provider.egress()))
         });
         let t = cx.spawn(async move |this, cx| {
@@ -751,13 +754,17 @@ impl QuillHub {
     /// The «Contexto» block of a connection's card (mockup frame 3): engine and Ollama get the four levels, LM Studio
     /// says what it loaded.
     pub(crate) fn render_context_card(&mut self, c: &super::prefs::Connection, model: &str, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // (its context is of whoever runs the server)
+        if c.kind == ProviderKind::Cloud {
+            return None;
+        }
         if has_cloud_levels(c.kind) {
             return self.render_cloud_context_card(c, model, t, cx);
         }
         if !(has_levels(c.kind) || c.kind == ProviderKind::LmStudio) || model.trim().is_empty() {
             return None;
         }
-        let setup = ProviderSetup { kind: c.kind, base_url: c.base_url(), model: model.to_string(), key: super::keys::KeyRef::of(c), context: chosen_level(&self.prefs, &c.id) };
+        let setup = ProviderSetup { kind: c.kind, base_url: c.base_url(), model: model.to_string(), key: super::keys::KeyRef::of(c), context: chosen_level(&self.prefs, &c.id), cloud: Default::default() };
         self.ctx_refresh(&setup, cx);
         let head = div()
             .flex()
@@ -908,7 +915,7 @@ impl QuillHub {
         } else {
             model
         };
-        let setup = ProviderSetup { kind: c.kind, base_url: c.base_url(), model: model.to_string(), key: super::keys::KeyRef::of(c), context: chosen_level(&self.prefs, &c.id) };
+        let setup = ProviderSetup { kind: c.kind, base_url: c.base_url(), model: model.to_string(), key: super::keys::KeyRef::of(c), context: chosen_level(&self.prefs, &c.id), cloud: Default::default() };
         self.ctx_refresh(&setup, cx);
         let max = cloud_max(&setup);
         let levels = cloud_levels(max.unwrap_or(CLOUD_UNKNOWN_MAX));
@@ -988,47 +995,20 @@ impl QuillHub {
         Some(card.into_any_element())
     }
 }
-
 /// What a question takes, part by part, for the plan (`folio_quill::budget`): the system prompt with its tools and the
 /// profile, the question with its images, each source, the summary and each earlier turn.
 #[allow(clippy::too_many_arguments)]
 pub fn need_for(context: usize, question: &str, sources: &[folio_quill::Source], images: usize, kind: ProviderKind, profile: &[folio_quill::memory::ProfileFact], summary: Option<&str>, history: &[Turn], tools: bool) -> Need {
-    let mut fixed = instructions_tokens(tools, context);
-    if !profile.is_empty() {
-        fixed += budget::tokens(&folio_quill::prompt::profile_block(profile)) + budget::tokens(&folio_quill::prompt::reminder());
-    }
-    fixed += budget::tokens(question) + budget::tokens(&format!("<sources>\n</sources>\n\n{}: ", folio_quill::prompt::QUESTION_LABEL)) + budget::MESSAGE_OVERHEAD;
     let kind = if kind == ProviderKind::Fake { backend::fake_as().unwrap_or(kind) } else { kind };
-    fixed += images * budget::image_tokens(kind);
-    Need {
-        context,
-        reserve: folio_quill::ask::AskOptions::for_context(context).max_tokens as usize,
-        fixed,
-        sources: sources.iter().map(|s| budget::tokens(&folio_quill::prompt::source_element(s, true))).collect(),
-        summary: summary.map(budget::summary_tokens).unwrap_or(0),
-        turns: history.iter().map(budget::turn_tokens).collect(),
-    }
+    budget::need_for(context, question, sources, images, kind, profile, summary, history, tools, crate::clock::Clock::now().today())
 }
 
-/// The system prompt (with the descriptions of the tools a turn offers at this context, or without tools) in tokens.
-/// The tools are those of `folio_quill::tools::specs_for_context`: a small context gets the compact set.
+/// [`budget::instructions_tokens`] today.
 pub fn instructions_tokens(tools: bool, context: usize) -> usize {
-    let today = crate::clock::Clock::now().today();
-    if tools {
-        budget::tokens(&folio_quill::prompt::system_prompt_tools(today)) + budget::tools_tokens(&folio_quill::tools::specs_for_context(context)) + budget::MESSAGE_OVERHEAD
-    } else {
-        budget::tokens(&folio_quill::prompt::system_prompt(today)) + budget::MESSAGE_OVERHEAD
-    }
+    budget::instructions_tokens(tools, context, crate::clock::Clock::now().today())
 }
 
-/// What must stay for sources and the conversation for the tools to be worth their room.
-pub const TOOLS_MIN_FREE: usize = 1500;
-
-/// Whether the tools fit: with them, at least [`TOOLS_MIN_FREE`] tokens stay for sources and conversation. In a
-/// small context (Bajo, 4K) Quill answers without them (it cannot change anything then; the level says so).
-pub fn tools_fit(need: &Need) -> bool {
-    need.fixed + need.reserve + TOOLS_MIN_FREE <= need.context
-}
+pub use folio_quill::budget::{TOOLS_MIN_FREE, tools_fit};
 
 /// A provider's «context too long» said like the meter says it (the provider's own words are technical).
 pub fn too_long_message(message: &str, _question: &str) -> String {
@@ -1048,7 +1028,7 @@ pub fn compacting() -> String {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 /// Green up to 70 %, amber up to 90 %, red after; blended over a few points so the colour glides with the ring.
@@ -1287,7 +1267,7 @@ mod tests {
     }
 
     fn setup(kind: ProviderKind, model: &str, context: Option<u32>) -> ProviderSetup {
-        ProviderSetup { kind, base_url: String::new(), model: model.into(), key: super::super::keys::KeyRef { id: String::new(), kind, legacy: false }, context }
+        ProviderSetup { kind, base_url: String::new(), model: model.into(), key: super::super::keys::KeyRef { id: String::new(), kind, legacy: false }, context, cloud: Default::default() }
     }
 
     #[test]

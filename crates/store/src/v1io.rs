@@ -1,9 +1,11 @@
 //! Import a v1 vault into a store and export a store back to v1 files.
 
+use crate::roles::Action;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use anyhow::{Context, Result, bail};
 use folio_core::{
@@ -162,12 +164,14 @@ impl Store {
     /// source is opened read-only through folio-core. FTS triggers are dropped
     /// for the load and the index is rebuilt in a single pass at the end.
     pub fn import_v1(&mut self, repo: &Path) -> Result<ImportReport> {
+        self.require(Action::Edit)?;
         self.import_v1_with(repo, &mut |_, _| true)
     }
 
     /// [`Self::import_v1`] with progress and cancel (a cancel rolls the pages back and
     /// returns [`Cancelled`]; attachments are imported after the pages' commit).
     pub fn import_v1_with(&mut self, repo: &Path, progress: PageProgress) -> Result<ImportReport> {
+        self.require(Action::Edit)?;
         let t0 = Instant::now();
         folio_log::info("import: old-app notebook import started", &[("source", repo.into())]);
         let r = self.import_v1_inner(repo, progress);
@@ -251,8 +255,11 @@ impl Store {
             let mut owner: HashMap<String, usize> = HashMap::new();
             let ts = now_ms();
             let mut ins_op = tx.prepare(
-                "INSERT INTO ops(ts, actor, page_id, block_id, kind, payload) VALUES (?1,?2,?3,NULL,'page.import',?4)",
+                "INSERT INTO ops(ts, actor, page_id, block_id, kind, payload, member, device, hlc)
+                 VALUES (?1,?2,?3,NULL,'page.import',?4,?5,?6,?7)",
             )?;
+            // One clock for the whole import, stored once at the end (same transaction).
+            let mut clock = crate::hlc::Clock::new(crate::hlc::load(&tx)?);
             for (page_no, m) in metas.iter().enumerate() {
                 if page_no % 64 == 0 && !progress(page_no, metas.len()) {
                     return Err(Cancelled.into());
@@ -305,8 +312,10 @@ impl Store {
                     ])?;
                 }
                 blocks_total += blocks.len();
-                ins_op.execute(params![ts, actor, m.id, format!("{{\"blocks\":{}}}", blocks.len())])?;
+                let hlc = clock.now().encode();
+                ins_op.execute(params![ts, actor.app, m.id, format!("{{\"blocks\":{}}}", blocks.len()), actor.member, actor.device, hlc])?;
             }
+            crate::hlc::store(&tx, clock.last)?;
         }
         if let Some(bytes) = src.vault_meta_json() {
             tx.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('vault_meta_json', ?1)", [bytes])?;
@@ -321,7 +330,7 @@ impl Store {
         // bypassed them (now or in a later change) must still leave the whole notebook to index.
         crate::quill::mark_all_dirty(&tx)?;
         log_op(&tx, &actor, None, None, "vault.import", Some(&serde_json::json!({"pages": metas.len(), "blocks": blocks_total, "ids_replaced": n_empty + n_dup_page + n_dup_other}).to_string()))?;
-        tx.commit()?;
+        crate::crdt::commit_bulk(tx, &mut self.crdt)?;
         Ok(ImportReport {
             pages: metas.len(),
             blocks: blocks_total,

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use web_time::Duration;
 
 use gpui::{
     AnimationExt, AnyElement, App, Bounds, Context, FocusHandle, Hsla, IntoElement, MouseButton, ParentElement, Pixels,
@@ -213,7 +213,7 @@ struct Cache {
     width: f32,
     /// The block whose drawing was just copied as an image, until when its button says so, and
     /// whether the copy worked.
-    copied: Option<(u64, std::time::Instant, bool)>,
+    copied: Option<(u64, web_time::Instant, bool)>,
 }
 
 thread_local! {
@@ -397,7 +397,7 @@ fn start(job: Job, notify: impl Fn(&mut App) + 'static, cx: &mut App) {
         }
         let (key, uid) = (job.key, job.uid);
         let lang = job.key.lang;
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let result = bg
             .spawn(async move {
                 let dark = job.pal.dark;
@@ -554,7 +554,7 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
 mod stats {
     use std::cell::RefCell;
     use std::sync::OnceLock;
-    use std::time::{Duration, Instant};
+    use web_time::{Duration, Instant};
 
     fn on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
@@ -764,8 +764,8 @@ fn header_button(id: (&'static str, usize), icon: IconName, tip: &'static str, t
         .text_size(theme.small_size)
         .text_color(theme.text_muted)
         .hover(|s| s.bg(theme.divider).text_color(theme.text))
-        .child(Icon::new(icon).size(theme.icon_size * 0.85).color(theme.text_faint))
-        .child(tip)
+        .child(Icon::new(icon).size(theme.icon_size * if theme.phone { 1. } else { 0.85 }).color(theme.text_faint))
+        .children((!theme.phone).then_some(tip))
 }
 
 fn mermaid_header(v: &View<'_>, editing: bool) -> gpui::Div {
@@ -783,7 +783,7 @@ fn mermaid_header(v: &View<'_>, editing: bool) -> gpui::Div {
         .border_b_1()
         .border_color(t.border)
         .child(Icon::new(IconName::GitBranch).size(t.icon_size * 0.85).color(t.accent))
-        .child(div().flex_1().text_size(t.small_size).text_color(t.text_muted).child(v.kind.label()));
+        .child(div().flex_1().min_w_0().truncate().text_size(t.small_size).text_color(t.text_muted).child(v.kind.label()));
     if v.pending && editing {
         row = row.child(div().text_size(t.small_size).text_color(t.text_faint).child(tr!("editor-formula-updating")));
     }
@@ -977,7 +977,7 @@ impl PageView {
                     false
                 }
             };
-            let until = std::time::Instant::now() + COPIED_FOR;
+            let until = web_time::Instant::now() + COPIED_FOR;
             CACHE.with(|c| c.borrow_mut().copied = Some((uid, until, ok)));
             this.update(cx, |_, cx| cx.notify()).ok();
             cx.background_executor().timer(COPIED_FOR + Duration::from_millis(50)).await;
@@ -1030,7 +1030,7 @@ const COPIED_FOR: Duration = Duration::from_secs(2);
 
 fn copy_state(uid: u64) -> Option<bool> {
     CACHE.with(|c| match c.borrow().copied {
-        Some((u, until, ok)) if u == uid && std::time::Instant::now() < until => Some(ok),
+        Some((u, until, ok)) if u == uid && web_time::Instant::now() < until => Some(ok),
         _ => None,
     })
 }
@@ -1483,7 +1483,7 @@ pub fn inline_view(uid: u64, src: &str, d: &InlineDraw, theme: &Theme, still: bo
             div().text_size(t.small_size).text_color(t.text_faint).child(tr!("editor-formula-equation-empty")).into_any_element()
         }
         (_, Some(p)) => problem_block(FKind::Equation, src, t, p, true),
-        (Some(dr), None) => fade_in(div().id(("inline-eq-scroll", uid as usize)).w_full().flex().overflow_x_scroll().child(div().flex_none().mx_auto().child(picture(dr, None))), dr, uid, still, motion),
+        (Some(dr), None) => fade_in(div().id(("inline-eq-scroll", uid as usize)).w_full().flex().map(folio_ui::touch::sideways).child(div().flex_none().mx_auto().child(picture(dr, None))), dr, uid, still, motion),
         (None, None) => div().h(px(em_for(t) * 1.6)).text_size(t.small_size).text_color(t.text_faint).child(if d.pending { "Dibujando…" } else { "" }).into_any_element(),
     }
 }
@@ -1495,7 +1495,7 @@ pub fn inline_preview(uid: u64, src: &str, d: &InlineDraw, theme: &Theme, still:
     let mut p = div().w_full().px(px(10.)).py(px(8.)).flex().flex_col().items_center().gap(px(6.)).border_t_1().border_color(t.border).bg(t.bg);
     if let Some(dr) = &d.drawn {
         let stale = d.problem.is_some();
-        let pic = fade_in(div().id(("inline-eq-prev", uid as usize)).max_w_full().flex().overflow_x_scroll().child(div().flex_none().child(picture(dr, None))), dr, uid, still, motion);
+        let pic = fade_in(div().id(("inline-eq-prev", uid as usize)).max_w_full().flex().map(folio_ui::touch::sideways).child(div().flex_none().child(picture(dr, None))), dr, uid, still, motion);
         p = p.child(div().when(stale, |e| e.opacity(0.35)).child(pic));
     }
     match &d.problem {

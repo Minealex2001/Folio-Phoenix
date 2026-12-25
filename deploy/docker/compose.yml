@@ -1,0 +1,65 @@
+# Folio Cloud with Caddy in front (it gets and renews the certificate).
+name: folio-cloud
+
+services:
+  folio-cloud:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: folio-cloud
+    restart: unless-stopped
+    command:
+      - --data-dir=/data
+      - --backup-dir=/backups
+      - --listen=0.0.0.0:23650
+      - --public-url=https://${FOLIO_DOMAIN:?}
+      - --rp-id=${FOLIO_RP_ID:-${FOLIO_DOMAIN}}
+      - --trusted-proxy=private
+      - --admin-listen=0.0.0.0:23651
+      - --admin-url=${FOLIO_PANEL_DOMAIN:+https://}${FOLIO_PANEL_DOMAIN:-}
+      - --pages-domain=${FOLIO_PAGES_DOMAIN:-}
+      # The mail is set up in the panel. These are for whoever would rather have it here.
+      - --smtp-host=${SMTP_HOST:-}
+      - --smtp-port=${SMTP_PORT:-587}
+      - --smtp-user=${SMTP_USER:-}
+      - --mail-from=${MAIL_FROM:-}
+      - --admin-email=${ADMIN_EMAIL:?}
+    environment:
+      FOLIO_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    volumes:
+      - data:/data
+      - ${FOLIO_BACKUPS:-backups}:/backups
+    ports:
+      # The panel, only from this machine (from yours, an SSH tunnel), unless FOLIO_PANEL_DOMAIN gives it a name.
+      - 127.0.0.1:23651:23651
+    read_only: true
+    tmpfs: [/tmp]
+    # It starts as root only to make the two folders its own, and then stops being root.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      folio-cloud:
+        condition: service_healthy
+    environment:
+      FOLIO_DOMAIN: ${FOLIO_DOMAIN:?}
+      FOLIO_PANEL_DOMAIN: ${FOLIO_PANEL_DOMAIN:-http://panel.invalid}
+      FOLIO_PAGES_DOMAIN: ${FOLIO_PAGES_DOMAIN:-http://pages.invalid}
+    ports:
+      # Ports nothing else uses. The router sends its 80 and 443 to them: the certificate is asked for through those.
+      - ${HTTP_PORT:-23653}:80
+      - ${HTTPS_PORT:-23654}:443
+      - ${HTTPS_PORT:-23654}:443/udp
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+volumes:
+  data:
+  backups:
+  caddy:

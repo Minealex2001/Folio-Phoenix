@@ -1,13 +1,13 @@
 meet-voices-remember-card = Recordar las voces que nombre
 meet-voices-remember-card-sub = Solo en esta libreta, cifradas
 meet-voices-remember-pop = Recordar esta voz
-meet-voices-remember-pop-sub = Para reconocerla en otras reuniones. Solo en esta libreta, cifrada; no sale del equipo.
+meet-voices-remember-pop-sub = Para reconocerla en otras reuniones de esta libreta. Si la sincronizas, va cifrada y solo a tus equipos.
 meet-voices-section = Pone el nombre de las personas que ya nombraste en otras reuniones de esta libreta. Cada libreta tiene sus voces.
 meet-voices-privacy-title = Qué se guarda y dónde.
-meet-voices-privacy-body = De cada voz, una huella: una lista de números que sirve para compararla y no permite volver a oírla. Vive dentro de la libreta, cifrada con ella, y va en sus copias de seguridad; no sale del equipo, no va en las exportaciones ni se usa entre libretas.
+meet-voices-privacy-body = De cada voz, una huella: una lista de números que sirve para compararla y no permite volver a oírla. Vive dentro de la libreta y va en sus copias de seguridad. Si sincronizas la libreta, va cifrada a tus otros equipos y nadie más puede leerla. No va en las exportaciones ni se usa entre libretas.
 meet-voices-privacy-biometric = Una huella de voz es un dato biométrico: recuerda solo a personas que estén de acuerdo.
 meet-voices-privacy-listen = «Escuchar» usa el audio de su última reunión mientras se conserve; no se guarda audio aparte.
-meet-voices-processing = Las voces se comparan en este equipo. Ni el audio ni las huellas salen de aquí.
+meet-voices-processing = Las voces se comparan en este equipo.
 meet-voices-live = Los nombres de quién habla llegan al detener: entonces se separan las voces y se reconocen las conocidas.
 meet-voices-known-one = { $names } reconocido por la voz
 meet-voices-known-many = { $names } reconocidos

@@ -10,13 +10,13 @@
 //! - the questions «sobre esta reunión» are ordinary questions of the panel's conversation with the meeting's
 //!   page as context, shown in «Quill en la esquina» ([`FolioApp::quill_ask_meeting`]).
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::Block;
 use folio_i18n::tr;
 use folio_llm::{CancelToken, ChatDone, ChatEvent, ChatProvider, ChatRequest, Egress, ErrorKind, LlmError, ProviderKind};
 use folio_quill::OpenPage;
-use folio_quill::meeting_ai::{self, MeetingInput, SummaryOut};
+use folio_quill::meeting_ai::{self, MeetingInput, SummaryOut, hints_of, summary_of};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{AppContext as _, Context, Task};
@@ -26,7 +26,7 @@ use super::prefs::Task as QTask;
 use super::service::{AfterConsent, QuillEvent, QuillHub, Surface, needs_consent};
 use crate::app::FolioApp;
 use crate::clock::Clock;
-use crate::meeting::{self, Meeting, SpeakerHint, Summary, SummaryBy};
+use crate::meeting::{self, Meeting, SummaryBy};
 use crate::screens::MainView;
 
 /// How a meeting's summary is going (what the meeting screen shows).
@@ -45,7 +45,8 @@ pub(crate) struct MeetJob {
 
 enum Msg {
     Progress(usize, usize),
-    Done(SummaryOut, Egress),
+    /// (and who answered, of Quill Cloud)
+    Done(SummaryOut, Egress, Option<String>),
     Failed(LlmError),
 }
 
@@ -197,38 +198,35 @@ impl QuillHub {
         let url = setup.base_url.clone();
         let (model_log, task_id) = (setup.model.clone(), task.id());
         let model_start = model_log.clone();
-        std::thread::Builder::new()
-            .name("folio-quill-meeting".into())
-            .spawn(move || {
-                let t0 = std::time::Instant::now();
-                let r = run(&nb.writer, &p2, &b2, &t2, &setup, &engine, &c2, &tx);
-                match &r {
-                    Ok((out, egress)) => crate::diag::info(
-                        "quill: meeting: finished",
-                        &[("part", task_id.into()), ("block", crate::diag::text(&b2)), ("provider", setup.kind.id().into()), ("model", crate::diag::text(&model_log)), ("left_device", egress.left_machine().into()), ("points", out.key_points.len().into()), ("decisions", out.decisions.len().into()), ("actions", out.actions.len().into()), ("speakers", out.speakers.len().into()), ("ms", crate::diag::since(t0))],
-                    ),
-                    Err(e) if e.kind == ErrorKind::Cancelled => crate::diag::info("quill: meeting: cancelled", &[("part", task_id.into()), ("block", crate::diag::text(&b2)), ("ms", crate::diag::since(t0))]),
-                    Err(e) => crate::diag::warn(
-                        "quill: meeting: failed",
-                        &[
-                            ("part", task_id.into()),
-                            ("block", crate::diag::text(&b2)),
-                            ("page", crate::diag::text(&p2)),
-                            ("kind", super::service::error_word(e.kind).into()),
-                            ("provider", setup.kind.id().into()),
-                            ("model", crate::diag::text(&model_log)),
-                            ("message", crate::diag::text(&e.message)),
-                            ("detail", e.detail.as_deref().map(crate::diag::text).into()),
-                            ("ms", crate::diag::since(t0)),
-                        ],
-                    ),
-                }
-                let _ = tx.unbounded_send(match r {
-                    Ok((out, egress)) => Msg::Done(out, egress),
-                    Err(e) => Msg::Failed(e),
-                });
-            })
-            .ok();
+        crate::threads::job("folio-quill-meeting", move || async move {
+            let t0 = web_time::Instant::now();
+            let r = run(&nb.writer, &p2, &b2, &t2, &setup, &engine, &c2, &tx).await;
+            match &r {
+                Ok((out, egress, _)) => crate::diag::info(
+                    "quill: meeting: finished",
+                    &[("part", task_id.into()), ("block", crate::diag::text(&b2)), ("provider", setup.kind.id().into()), ("model", crate::diag::text(&model_log)), ("left_device", egress.left_machine().into()), ("points", out.key_points.len().into()), ("decisions", out.decisions.len().into()), ("actions", out.actions.len().into()), ("speakers", out.speakers.len().into()), ("ms", crate::diag::since(t0))],
+                ),
+                Err(e) if e.kind == ErrorKind::Cancelled => crate::diag::info("quill: meeting: cancelled", &[("part", task_id.into()), ("block", crate::diag::text(&b2)), ("ms", crate::diag::since(t0))]),
+                Err(e) => crate::diag::warn(
+                    "quill: meeting: failed",
+                    &[
+                        ("part", task_id.into()),
+                        ("block", crate::diag::text(&b2)),
+                        ("page", crate::diag::text(&p2)),
+                        ("kind", super::service::error_word(e.kind).into()),
+                        ("provider", setup.kind.id().into()),
+                        ("model", crate::diag::text(&model_log)),
+                        ("message", crate::diag::text(&e.message)),
+                        ("detail", e.detail.as_deref().map(crate::diag::text).into()),
+                        ("ms", crate::diag::since(t0)),
+                    ],
+                ),
+            }
+            let _ = tx.unbounded_send(match r {
+                Ok((out, egress, who)) => Msg::Done(out, egress, who),
+                Err(e) => Msg::Failed(e),
+            });
+        });
         crate::diag::info("quill: meeting: starting", &[("provider", kind.id().into()), ("part", task_id.into()), ("page", crate::diag::text(&page_id)), ("block", crate::diag::text(&block_id)), ("model", crate::diag::text(&model_start))]);
         let (p3, b3) = (page_id.clone(), block_id.clone());
         let task = cx.spawn(async move |this, cx| {
@@ -258,9 +256,9 @@ impl QuillHub {
                 cx.notify();
                 true
             }
-            Msg::Done(out, egress) => {
+            Msg::Done(out, egress, who) => {
                 self.meet_jobs.remove(&key);
-                let by = SummaryBy { provider: kind.id().to_string(), label: who_wrote(kind, &egress, url), local: !egress.left_machine(), at_ms: Clock::now().now_ms };
+                let by = SummaryBy { provider: kind.id().to_string(), label: who.unwrap_or_else(|| who_wrote(kind, &egress, url)), local: !egress.left_machine(), at_ms: Clock::now().now_ms };
                 cx.emit(QuillEvent::MeetingSummary { page_id: page_id.to_string(), block_id: block_id.to_string(), out, by, part });
                 self.look_happy(cx);
                 cx.notify();
@@ -286,7 +284,7 @@ impl QuillHub {
 
 /// The job's thread: read the meeting, build the provider, summarise.
 #[allow(clippy::too_many_arguments)]
-fn run(
+async fn run(
     writer: &crate::writer::WriterHandle,
     page_id: &str,
     block_id: &str,
@@ -295,7 +293,7 @@ fn run(
     engine: &super::engine_glue::EngineHandle,
     cancel: &CancelToken,
     tx: &UnboundedSender<Msg>,
-) -> Result<(SummaryOut, Egress), LlmError> {
+) -> Result<(SummaryOut, Egress, Option<String>), LlmError> {
     let input = read_input(writer, page_id, block_id, page_title)?;
     crate::diag::debug("quill: meeting: read from the notebook", &[("block", crate::diag::text(block_id)), ("lines", input.lines.len().into()), ("attendees", input.attendees.len().into()), ("bookmarks", input.bookmarks.len().into()), ("notes_chars", input.prep_notes.chars().count().into())]);
     if input.lines.is_empty() {
@@ -311,10 +309,11 @@ fn run(
     };
     let egress = provider.egress();
     let chars = backend::context_tokens(setup).saturating_sub(ANSWER_ROOM).max(1024) * 3;
-    let out = meeting_ai::summarize(provider.as_ref(), &input, chars, cancel, &mut |done, total| {
+    let out = meeting_ai::summarize_later(provider.as_ref(), &input, chars, cancel, &mut |done, total| {
         let _ = tx.unbounded_send(Msg::Progress(done, total));
-    })?;
-    Ok((out, egress))
+    })
+    .await?;
+    Ok((out, egress, provider.answered_by()))
 }
 
 /// The meeting as Quill reads it, from the block as stored after everything queued so far.
@@ -343,40 +342,9 @@ fn read_input(writer: &crate::writer::WriterHandle, page_id: &str, block_id: &st
     }
 }
 
-/// What Quill reads of a meeting: title, when, the turns, the notes prepared, the bookmarks, the event's guests.
+/// What Quill reads of a meeting ([`meeting_ai::input_for`]).
 pub fn input_for(m: &Meeting, page_title: &str, attendees: Vec<String>, clock: Clock) -> MeetingInput {
-    let title = m.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| page_title.trim().to_string());
-    let when = m
-        .started_at_ms
-        .map(|ms| {
-            let local = ms + clock.offset_ms;
-            let day = local.div_euclid(crate::clock::DAY_MS);
-            let mins = local.rem_euclid(crate::clock::DAY_MS) / 60_000;
-            // for the model: English, like the rest of the prompt
-            format!("{} at {:02}:{:02}", folio_quill::chunk::day_en(day), mins / 60, mins % 60)
-        })
-        .unwrap_or_default();
-    MeetingInput {
-        title,
-        when,
-        lines: m.segments.iter().filter(|s| !s.text.trim().is_empty()).map(|s| meeting_ai::Line { start_ms: s.start_ms.unwrap_or(0), speaker: s.speaker.clone(), text: s.text.clone() }).collect(),
-        attendees,
-        prep_notes: m.prep_notes.clone().unwrap_or_default(),
-        bookmarks: m.bookmarks.iter().map(|b| (b.at_ms, bookmark_kind_en(b.kind).to_string(), b.label.clone())).collect(),
-        today: clock.today_iso(),
-    }
-}
-
-/// A bookmark's type as the model reads it (English, like the prompt).
-fn bookmark_kind_en(k: crate::meeting::BookmarkType) -> &'static str {
-    use crate::meeting::BookmarkType as B;
-    match k {
-        B::Important => "Important",
-        B::Decision => "Decision",
-        B::ActionItem => "Action item",
-        B::Question => "Question",
-        B::Note => "Note",
-    }
+    meeting_ai::input_for(m, page_title, attendees, clock.offset_ms, clock.today_iso())
 }
 
 /// «Motor de Folio», «Ollama», «Mistral AI (UE)», «GitHub Copilot (empresa.ghe.com)», «proxy.empresa.com».
@@ -397,33 +365,6 @@ pub fn who_wrote(kind: ProviderKind, egress: &Egress, base_url: &str) -> String 
             super::chat::cloud_who(*provider, &super::chat::Place { region, via })
         }
     }
-}
-
-/// The summary as the block keeps it, and the guesses for generic speakers still in the transcript.
-pub fn summary_of(out: &SummaryOut) -> Summary {
-    Summary {
-        narrative: out.narrative.trim().to_string(),
-        key_points: out.key_points.iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect(),
-        decisions: out.decisions.iter().filter(|d| !d.text.trim().is_empty()).map(|d| meeting::Decision { text: d.text.trim().to_string(), at_ms: d.at_ms }).collect(),
-        actions: out
-            .actions
-            .iter()
-            .filter(|a| !a.title.trim().is_empty())
-            .map(|a| meeting::ActionItem { title: a.title.trim().to_string(), task_block_id: None, assignee: a.assignee.clone(), due: a.due.clone(), at_ms: a.at_ms })
-            .collect(),
-    }
-}
-
-pub fn hints_of(out: &SummaryOut, m: &Meeting) -> Vec<SpeakerHint> {
-    let speakers = m.speakers();
-    let mut v: Vec<SpeakerHint> = Vec::new();
-    for g in &out.speakers {
-        let (label, name) = (g.label.trim(), g.name.trim());
-        if meeting_ai::is_generic_speaker(label) && speakers.iter().any(|s| s == label) && !name.is_empty() && !meeting_ai::is_generic_speaker(name) && !v.iter().any(|h| h.label == label) {
-            v.push(SpeakerHint { label: label.to_string(), name: name.to_string(), why: g.why.trim().to_string() });
-        }
-    }
-    v
 }
 
 /// Write Quill's summary into the block (only the summary keys and the guesses).
@@ -610,8 +551,9 @@ impl FolioApp {
         }
         // «Al resumir»: what the user chose; nothing to ask.
         let after = crate::meeting_prefs::get(cx).retention == crate::meeting_prefs::Retention::AfterSummary;
-        let recording_it = self.meet.live.as_ref().is_some_and(|l| l.page_id == page_id && (l.is_active() || l.phase == crate::meeting_live::Phase::Processing));
-        if after && !recording_it && Meeting::from_block(&b).is_some_and(|m| m.audio.is_some()) && self.meet_remove_audio(page_id, b, cx).is_some() {
+        let recording_it = self.meet.live.as_ref().is_some_and(|l| l.page_id == page_id && (l.is_active() || l.is_processing()));
+        let here = |url: String| self.db.as_ref().is_some_and(|db| crate::opener::open_reader(db).is_ok_and(|s| crate::meetings_glue::audio_here(&s, &url)));
+        if after && !recording_it && Meeting::from_block(&b).and_then(|m| m.audio).is_some_and(here) && self.meet_remove_audio(page_id, b, cx).is_some() {
             self.toast_info("Se borró el audio: ya está el resumen.", cx);
         } else if !(shown && self.screens.main == MainView::Meeting) {
             self.toast_info("Quill escribió el resumen de la reunión.", cx);
@@ -720,7 +662,7 @@ mod tests {
         assert_eq!(m.summary.decisions[0].text, "Seguir");
         assert_eq!(m.summary.actions[0].assignee.as_deref(), Some("Luis"));
         assert_eq!(m.summary_by.as_ref().unwrap().label, "Proveedor de prueba");
-        assert_eq!(m.live_hints(), vec![SpeakerHint { label: "Hablante 1".into(), name: "Luis".into(), why: "Se presenta".into() }]);
+        assert_eq!(m.live_hints(), vec![folio_core::meeting::SpeakerHint { label: "Hablante 1".into(), name: "Luis".into(), why: "Se presenta".into() }]);
         // the transcript is untouched until the user accepts
         assert_eq!(m.speakers(), vec!["Hablante 1".to_string(), "Hablante 2".to_string(), "Tú".to_string()]);
     }

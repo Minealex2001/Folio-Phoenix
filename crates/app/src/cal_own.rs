@@ -3,16 +3,19 @@
 //!
 //! A child module of `calendar_view` (it reads the screen's state directly).
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use folio_i18n::tr;
 use folio_core::calendar::{Calendar, model::PALETTE};
 use folio_ui::motion::{Presence, pop_in, replay_id, slide_in};
 use folio_ui::motion::Edge;
-use folio_ui::overlays::{Dialog, floating_presence};
+use folio_ui::overlays::floating_presence;
 use folio_ui::prelude::*;
 use folio_ui::{Tokens, tokens};
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, point, px,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, canvas, div, point, px,
 };
 use gpui::{AppContext as _, prelude::FluentBuilder as _};
 
@@ -82,9 +85,11 @@ pub(super) struct Own {
     menu_presence: Presence,
     menu_colors: bool,
     del: Option<Deleting>,
-    del_presence: Presence,
     /// A calendar just created: its row slides in.
     fresh: Option<String>,
+    /// The side column, and whether the question just opened still has to be brought into sight.
+    pub(super) scroll: ScrollHandle,
+    reveal: Rc<Cell<bool>>,
     epoch: usize,
 }
 
@@ -99,8 +104,9 @@ impl Default for Own {
             menu_presence: Presence::new(false),
             menu_colors: false,
             del: None,
-            del_presence: Presence::new(false),
             fresh: None,
+            scroll: ScrollHandle::new(),
+            reveal: Rc::default(),
             epoch: 0,
         }
     }
@@ -109,7 +115,7 @@ impl Default for Own {
 impl Own {
     /// A field of the section has the keyboard, or a layer is open: the calendar's own keys wait.
     pub fn busy(&self) -> bool {
-        self.creating.is_some() || self.renaming.is_some() || self.menu_presence.is_open() || self.del_presence.is_open()
+        self.creating.is_some() || self.renaming.is_some() || self.menu_presence.is_open() || self.del.is_some()
     }
 }
 
@@ -120,7 +126,7 @@ impl CalendarScreen {
 
     /// Escape inside the section: the innermost thing closes. Returns whether something did.
     pub(super) fn own_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.own.del_presence.is_open() {
+        if self.own.del.is_some() {
             self.close_cal_delete(cx);
         } else if self.own.menu_presence.is_open() {
             self.close_cal_menu(cx);
@@ -396,8 +402,8 @@ impl CalendarScreen {
         let cals = self.cals();
         let move_to = cals.iter().find(|c| c.id != id).map(|c| c.id.clone());
         self.own.del = Some(Deleting { id: id.to_string(), move_to, count: None });
-        let hold = tokens(cx).motion_base;
-        self.own.del_presence.set(true, hold, cx);
+        self.own.reveal.set(true);
+        cx.notify();
         // How many events it has (all of them, not only the ones on screen).
         let (db, target) = (self.db.clone(), id.to_string());
         cx.spawn(async move |this, cx| {
@@ -412,6 +418,7 @@ impl CalendarScreen {
             this.update(cx, |this, cx| {
                 if let (Ok(n), Some(d)) = (res, &mut this.own.del) {
                     d.count = Some(n);
+                    this.own.reveal.set(true);
                     cx.notify();
                 }
             })
@@ -421,8 +428,8 @@ impl CalendarScreen {
     }
 
     fn close_cal_delete(&mut self, cx: &mut Context<Self>) {
-        let hold = tokens(cx).motion_base;
-        self.own.del_presence.set(false, hold, cx);
+        self.own.del = None;
+        cx.notify();
     }
 
     fn confirm_cal_delete(&mut self, cx: &mut Context<Self>) {
@@ -458,30 +465,41 @@ impl CalendarScreen {
         .detach();
     }
 
-    pub(super) fn render_cal_delete(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.own.del_presence.mounted() {
-            return None;
-        }
+    /// What happens with its events, asked under the calendar's own row.
+    fn cal_delete_box(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
         let d = self.own.del.as_ref()?;
         let cals = self.cals();
         let cal = cals.iter().find(|c| c.id == d.id)?;
         let others: Vec<&Calendar> = cals.iter().filter(|c| c.id != d.id).collect();
-        let leaving = !self.own.del_presence.is_open();
-        let epoch = self.own.del_presence.epoch();
         let close = cx.listener(|this, _: &ClickEvent, _, cx| this.close_cal_delete(cx));
-        let dlg = if others.is_empty() {
-            Dialog::new(tr!("cal-own-cant-delete", name = cal.name.as_str()))
-                .subtitle(tr!("cal-own-only-one"))
-                .icon(IconName::Info, false)
-                .width(px(500.))
-                .child(div().text_size(t.text_sm).text_color(t.text_muted).child(
-                    tr!("cal-own-keep-one"),
-                ))
-                .action(Button::new("cdel-ok", tr!("cal-own-understood")).outline().on_click(close))
-                .action(Button::new("cdel-new", tr!("cal-own-create-another")).primary().icon(IconName::Plus).on_click(cx.listener(|this, _, window, cx| {
+        let card = |title: String, sub: String, body: AnyElement, no: Button, yes: Button| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(t.space_2)
+                .mx(t.space_1)
+                .mb(t.space_1)
+                .p(t.space_2_5)
+                .rounded(t.radius_md)
+                .bg(t.surface_hover)
+                .border_1()
+                .border_color(t.border_subtle)
+                .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(title))
+                .child(div().text_size(t.text_xs).text_color(t.text_muted).child(sub))
+                .child(body)
+                .child(div().flex().flex_wrap().justify_end().gap(t.space_1_5).child(no).child(yes))
+        };
+        let el = if others.is_empty() {
+            card(
+                tr!("cal-own-cant-delete", name = cal.name.as_str()),
+                tr!("cal-own-only-one"),
+                div().text_size(t.text_sm).text_color(t.text_muted).child(tr!("cal-own-keep-one")).into_any_element(),
+                Button::new("cdel-ok", tr!("cal-own-understood")).sm().ghost().on_click(close),
+                Button::new("cdel-new", tr!("cal-own-create-another")).sm().primary().on_click(cx.listener(|this, _, window, cx| {
                     this.close_cal_delete(cx);
                     this.open_creator(window, cx);
-                })))
+                })),
+            )
         } else {
             let sub = match d.count {
                 None => tr!("cal-own-counting"),
@@ -587,17 +605,33 @@ impl CalendarScreen {
             };
             let ok = Button::new("cdel-go", if moving || !has { tr!("cal-own-delete-calendar") } else { tr!("cal-own-delete-calendar-events") });
             let ok = if moving || !has { ok.primary() } else { ok.danger() };
-            Dialog::new(tr!("cal-own-delete-title", name = cal.name.as_str()))
-                .subtitle(sub)
-                .icon(IconName::Trash2, true)
-                .width(px(500.))
-                .child(body)
-                .child(div().pt(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(tr!("cal-own-untouched")))
-                .action(Button::new("cdel-cancel", tr!("common-cancel")).outline().on_click(close))
-                .action(ok.disabled(d.count.is_none()).on_click(cx.listener(|this, _, _, cx| this.confirm_cal_delete(cx))))
+            card(
+                tr!("cal-own-delete-title", name = cal.name.as_str()),
+                sub,
+                div().flex().flex_col().gap(t.space_2).child(body).child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("cal-own-untouched"))).into_any_element(),
+                Button::new("cdel-cancel", tr!("common-cancel")).sm().ghost().on_click(close),
+                ok.sm().disabled(d.count.is_none()).on_click(cx.listener(|this, _, _, cx| this.confirm_cal_delete(cx))),
+            )
         };
-        let dlg = dlg.layer(true).leaving(leaving).epoch(epoch).on_backdrop_click(cx.listener(|this, _, _, cx| this.close_cal_delete(cx)));
-        Some(div().absolute().top_0().left_0().size_full().child(dlg).into_any_element())
+        let (scroll, reveal) = (self.own.scroll.clone(), self.own.reveal.clone());
+        let el = el.relative().child(
+            canvas(
+                move |b, window, _| {
+                    let view = scroll.bounds();
+                    if reveal.take() && b.bottom() > view.bottom() {
+                        let down = (b.bottom() - view.bottom() + px(8.)).min(b.top() - view.top());
+                        scroll.set_offset(scroll.offset() - point(px(0.), down));
+                        window.request_animation_frame();
+                    }
+                },
+                |_, _, _, _| (),
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        );
+        Some(slide_in(el, SharedString::from(format!("cal-own-del-{}", d.id)), t, Edge::Top, px(6.), t.motion_base).into_any_element())
     }
 
     // ------------------------------------------------------------ the section
@@ -703,7 +737,7 @@ impl CalendarScreen {
                 .justify_center()
                 .rounded(t.radius_sm)
                 .cursor_pointer()
-                .when(!menu_open, |d| d.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)))
+                .when(!menu_open, |d| d.opacity(folio_ui::touch::faint()).group_hover(group.clone(), |s| s.opacity(1.)))
                 .hover(|s| s.bg(t.surface_hover))
                 .child(Icon::new(IconName::Ellipsis).size(t.icon_sm).color(t.text_muted))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -715,6 +749,9 @@ impl CalendarScreen {
                 out.push(pop_in(line, SharedString::from(format!("own-fresh-{}", c.id)), t).into_any_element());
             } else {
                 out.push(line.into_any_element());
+            }
+            if self.own.del.as_ref().is_some_and(|d| d.id == c.id) {
+                out.extend(self.cal_delete_box(t, cx));
             }
         }
         out

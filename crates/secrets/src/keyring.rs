@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use web_time::Duration;
 
 use keyring_core::{CredentialStore, Entry, Error as KrError};
 use zeroize::Zeroizing;
@@ -92,7 +92,7 @@ impl KeyringRaw {
         let log_service = service.clone();
         // Only the kind of entry (`account`, `quill`…), never the rest of the key.
         let area = key.split('/').next().unwrap_or("").to_string();
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let r = with_timeout(self.timeout, move || {
             let store = slot.get()?;
             let entry = Entry::new_in_store(&store, &service, &key).map_err(|e| {
@@ -187,7 +187,7 @@ impl SystemKeyring {
 }
 
 fn now_nanos() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
 }
 
 impl SecretStore for SystemKeyring {
@@ -208,7 +208,7 @@ impl SecretStore for SystemKeyring {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
+    use web_time::Instant;
 
     /// macOS runners: the login keychain may be locked or prompt, so CI sets FOLIO_TEST_KEYRING=1 only
     /// where it is known to work. Windows and Linux run whenever probe() succeeds.

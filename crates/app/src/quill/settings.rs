@@ -43,6 +43,7 @@ impl QuillHub {
         let hub = cx.entity();
         let p = self.prefs.clone();
         let fake = super::service::fake_mode();
+        let phone = tokens(cx).phone.is_some();
         SettingsGroup::new()
             .row(
                 SettingsRow::new(tr!("quillset-set-enable"))
@@ -50,13 +51,16 @@ impl QuillHub {
                     .control(Switch::new("quill-set-on", p.enabled).disabled(fake).on_change(move |on, _, cx| hub.update(cx, |this, cx| this.change_prefs(|p| p.enabled = on, cx)))),
             )
             // «Quill en la esquina» (corner.rs): «Ocultar siempre» and «Ocultar en esta página» are undone here
-            .row({
+            // (a phone has Quill in its bar, not in a corner)
+            .when(!phone, |g| {
                 let h = cx.entity();
-                SettingsRow::new(tr!("quillset-set-corner"))
-                    .description(tr!("quillset-set-corner-desc"))
-                    .control(Switch::new("quill-set-corner", p.corner.shown).on_change(move |on, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.corner.shown = on, cx))))
+                g.row(
+                    SettingsRow::new(tr!("quillset-set-corner"))
+                        .description(tr!("quillset-set-corner-desc"))
+                        .control(Switch::new("quill-set-corner", p.corner.shown).on_change(move |on, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.corner.shown = on, cx)))),
+                )
             })
-            .when(p.corner.shown, |g| {
+            .when(!phone && p.corner.shown, |g| {
                 let h = cx.entity();
                 g.row(
                     SettingsRow::new(tr!("quillset-set-corner-where"))
@@ -66,7 +70,7 @@ impl QuillHub {
                         })),
                 )
             })
-            .when(!p.corner.hidden_pages.is_empty(), |g| {
+            .when(!phone && !p.corner.hidden_pages.is_empty(), |g| {
                 let h = cx.entity();
                 let n = p.corner.hidden_pages.len();
                 g.row(
@@ -225,7 +229,7 @@ impl QuillHub {
 
         // -- consent per cloud provider
         let mut privacy = SettingsGroup::new();
-        let consented: Vec<ProviderKind> = p.consent.iter().filter_map(|id| ProviderKind::from_id(id)).filter(|k| needs_consent(*k)).collect();
+        let consented: Vec<ProviderKind> = p.consent.iter().filter_map(|id| ProviderKind::from_id(id)).filter(|k| needs_consent(*k)).chain(p.consent.iter().any(|c| folio_quill::cloud::is_permission(c)).then_some(ProviderKind::Cloud)).collect();
         if consented.is_empty() {
             privacy = privacy.row(SettingsRow::new(tr!("quillset-set-no-consent")).badge(crate::notebook_prefs::chip()).description(tr!("quillset-set-no-consent-desc")));
         }
@@ -243,6 +247,9 @@ impl QuillHub {
 
     /// One connection in Ajustes: name, provider, where it sends, key, models; «Usar», «Cambiar…», «Eliminar».
     fn connection_card(&mut self, c: &Connection, engine_models: &[String], t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        if c.id == super::prefs::CLOUD_ID {
+            return self.cloud_card(c, t, cx);
+        }
         let p = &self.prefs;
         let active = p.active.as_ref().filter(|a| a.connection == c.id);
         let is_engine = c.id == ENGINE_ID;
@@ -339,7 +346,8 @@ impl QuillHub {
             .border_1()
             .border_color(if on { t.accent_soft } else { t.border })
             .bg(if on { t.surface_sunken } else { t.bg_content })
-            .child(head);
+            .child(head)
+            .children(self.conn_question(c, t, cx));
         // Where it sends, said where it is seen: the notice of a provider with no EU option, the region's note.
         if c.custom_url().is_none() || c.kind == ProviderKind::Copilot {
             if let Some(n) = super::service::no_eu_notice(c.kind) {

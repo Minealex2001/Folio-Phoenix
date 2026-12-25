@@ -10,7 +10,7 @@
 use std::io::{BufRead, BufReader};
 use std::process::Child;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_i18n::tr;
 use folio_llm::{ErrorKind, ProviderKind};
@@ -169,14 +169,16 @@ impl QuillHub {
         let check = self.setup.copilot.check_epoch;
         let host = self.setup.copilot.host.clone();
         self.setup.work = Some(cx.spawn(async move |this, cx| {
-            let res = run_blocking(move || match folio_llm::acp::find_cli() {
+            let res = crate::threads::job_for("folio-quill-io", move || async move {
+                match folio_llm::acp::find_cli() {
                 None => {
                     crate::diag::warn("quill: GitHub Copilot CLI not found", &[("env_FOLIO_COPILOT_CLI", std::env::var_os("FOLIO_COPILOT_CLI").is_some().into())]);
                     Err(None)
                 }
                 Some(cli) => {
                     crate::diag::info("quill: check GitHub Copilot", &[("cli", (&cli).into()), ("version", folio_llm::acp::cli_version(&cli).map(|v| crate::diag::text(v)).into()), ("enterprise", (!host.is_empty()).into())]);
-                    backend::list_models(ProviderKind::Copilot, &host, None).map_err(Some)
+                    backend::list_models(ProviderKind::Copilot, &host, None).await.map_err(Some)
+                }
                 }
             })
             .await;
@@ -230,7 +232,7 @@ impl QuillHub {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<LoginMsg>();
         if let Some(out) = child.stdout.take() {
             let tx = tx.clone();
-            std::thread::spawn(move || {
+            crate::threads::spawn(move || {
                 for l in BufReader::new(out).lines().map_while(Result::ok) {
                     let l = l.trim();
                     if l.starts_with("https://github.com/") || l.starts_with("https://") && l.contains("/login/") {
@@ -241,7 +243,7 @@ impl QuillHub {
         }
         let slot = Arc::new(Mutex::new(Some(child)));
         let waiter = slot.clone();
-        std::thread::spawn(move || {
+        crate::threads::spawn(move || {
             loop {
                 let done = match waiter.lock() {
                     Ok(mut g) => match g.as_mut() {

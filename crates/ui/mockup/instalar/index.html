@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Instalar y conectar tu servidor</title>
+<meta name="claude:search" content="Maqueta interactiva de cómo se instala un servidor propio de Folio y cómo lo encuentra la app: pegar el compose, abrir el panel, y conectar desde Ajustes sin copiar códigos. Incluye los estados de error. Datos de ejemplo.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="../../../cloud-server/src/web/admin/admin.css">
+<style>
+html,body{height:auto;overflow:auto}body{display:block;background:var(--bg);color:var(--text)}
+.mk{position:sticky;top:0;z-index:9;display:flex;gap:6px;overflow-x:auto;padding:8px 12px;background:#111;font-size:13px}
+.mk button{flex:none;padding:10px 12px;border-radius:7px;color:#bbb}.mk button.on{background:#333;color:#fff}.mk i{flex:none;width:1px;background:#333;margin:6px 4px}
+main{max-width:720px;margin:0 auto;padding:40px 16px 80px;display:block;overflow:visible}
+.in{display:flex;flex-direction:column;gap:22px;animation:in .28s cubic-bezier(.2,0,0,1) both}@keyframes in{from{opacity:0;transform:translateY(8px)}}
+h1{font-size:32px}.lead{color:var(--text-muted);margin-top:6px}
+pre{margin:0;padding:16px;border-radius:12px;border:1px solid var(--border);background:var(--surface-sunken);font:13px/1.65 var(--mono);overflow-x:auto}
+.r{display:flex;align-items:center;gap:14px;padding:14px 16px;border-top:1px solid var(--border)}.r:first-child{border-top:0}
+.r>span:not(.chip){flex:1;min-width:0;text-align:left}.r>.chip{flex:none}.r b{display:block;font-weight:500;color:var(--text-strong)}.r small{font-size:13px;color:var(--text-muted);overflow-wrap:anywhere}
+.seg2{display:flex;gap:2px;padding:3px;border-radius:9px;background:var(--surface-sunken)}.seg2 button{padding:6px 14px;border-radius:7px;color:var(--text-muted)}.seg2 .on{background:var(--surface);color:var(--text-strong);box-shadow:0 1px 2px #0002}
+.go{display:flex;gap:8px;padding:14px 16px;border-top:1px solid var(--border)}.go input{flex:1;min-width:0;height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--border);background:var(--surface-sunken);font:inherit;color:inherit}
+.code{font:600 clamp(17px,5vw,24px) var(--mono);letter-spacing:.06em;color:var(--text-strong);text-align:center;padding:16px;border-radius:12px;background:var(--surface-sunken)}
+.dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--accent)}.dot.w{background:var(--warning,#b4690e)}
+.sp{flex:none;width:16px;height:16px;border:2px solid var(--border-strong);border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite}@keyframes sp{to{transform:rotate(1turn)}}
+.two{display:flex;gap:8px;justify-content:flex-end}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+@media(max-width:560px){.r{flex-wrap:wrap}h1{font-size:27px}}
+</style>
+</head>
+<body>
+<nav class="mk" id="mk" aria-label="Controles de la maqueta"></nav>
+<main id="v"></main>
+<script>
+{
+const C = `services:
+  folio:
+    image: ghcr.io/minealex2001/folio-cloud:latest
+    pull_policy: always
+    restart: unless-stopped
+    ports:
+      - 23650:23650
+      - 23651:23651
+    volumes:
+      - ./datos:/data
+      - ./copias:/copias`;
+const r = (b, s, x = '', pre = '') => `<div class="r">${pre}<span><b>${b}</b>${s ? `<small>${s}</small>` : ''}</span>${x}</div>`;
+const g = (...x) => `<div class="grp">${x.join('')}</div>`, b = (t, to = '', c = '') => `<button class="btn ${c}" data-to="${to}">${t}</button>`;
+const seg = '<div class="seg2"><button data-to="folio">Folio</button><button class="on">Propio</button></div>';
+const app = (...x) => `<h1>Servidor</h1>` + g(r('Servidor', 'Dónde se guardan tus libretas cifradas.', seg), ...x);
+const type = '<div class="go"><input aria-label="Dirección" placeholder="192.168.1.2" value=""><button class="btn" data-to="confirm">Conectar</button></div>';
+const typed = '<div class="go"><input aria-label="Dirección" value="192.168.1.2"><button class="btn" data-to="confirm">Probar otra vez</button></div>';
+const V = {
+  compose: ['1 · Docker', () => `<div><h1>Pega esto en Docker</h1><p class="lead">Tal cual. No hay nada que rellenar.</p></div><pre>${C}</pre>` + g(r('Abre http://192.168.1.2:23651', 'La dirección de tu NAS y ese puerto', b('Abrir', 'wizard')))],
+  wizard: ['2 · Navegador', () => `<div><h1>Elige una contraseña</h1><p class="lead">Para entrar en este panel.</p></div>` + g('<div class="go"><input type="password" aria-label="Contraseña" value="maqueta-maqueta"></div>') + `<div class="two">${b('Personalizar', 'wizard')}${b('Usar lo recomendado', 'panel', 'pri')}</div><p class="lead">Personalizar: dirección, espacio, copias y correo, como en el asistente ya aprobado.</p>`],
+  panel: ['3 · Panel', () => `<h1>Todo bien</h1>` + g(r('Conecta Folio', 'En Folio: Ajustes › Folio Cloud › Servidor › Propio', b('Ver en Folio', 'search', 'pri')), r('Dirección', '192.168.1.2', b('Copiar', 'panel')), r('Código', 'K7QM-2XVD-9RTH-4WPA', ''), r('Versión', 'Folio Cloud 0.1.0 · Al día')) + g(r('Quedan 6 sitios', '', b('Invitar', 'panel')), r('Espacio', '0 MB de 500 GB'), r('Última copia', 'Hoy, 4:00'))],
+  search: ['4 · Folio busca', () => app(r('Buscando en tu red…', '', '', '<i class="sp"></i>'), type)],
+  found: ['Encontrado', () => app(r('Folio', '192.168.1.2 · Folio Cloud 0.1.0', b('Conectar', 'confirm', 'pri'), '<i class="dot"></i>'), type)],
+  confirm: ['Confirmar', () => app(r('¿Es este tu servidor?', 'Mira que el panel enseñe el mismo código. Solo se pregunta una vez.')) + '<div class="code">K7QM-2XVD-9RTH-4WPA</div>' + `<div class="two">${b('No es este', 'found')}${b('Sí, conectar', 'done', 'pri')}</div>`],
+  done: ['Conectado', () => app(r('Folio', '192.168.1.2 · Folio Cloud 0.1.0', '<span class="chip acc">Conectado</span>', '<i class="dot"></i>')) + `<div class="two">${b('Crear cuenta', 'done')}${b('Iniciar sesión', 'done', 'pri')}</div>`],
+  none: ['Error: no contesta', () => app(r('En 192.168.1.2 no hay ningún Folio', 'Mira en Docker que esté encendido y con el puerto 23650.', '', '<i class="dot w"></i>'), typed)],
+  old: ['Error: versión antigua', () => app(r('Ese servidor es de una versión antigua', 'Tiene la 0.0.9. En Docker, para el proyecto y vuelve a arrancarlo.', '', '<i class="dot w"></i>'), typed)],
+  changed: ['Error: ha cambiado', () => app(r('Este servidor no es el de siempre', 'Si lo has reinstalado, compara el código con el del panel.', b('Ver código', 'confirm'), '<i class="dot w"></i>'))],
+  folio: ['', () => `<h1>Servidor</h1>` + g(r('Servidor', 'Dónde se guardan tus libretas cifradas.', '<div class="seg2"><button class="on">Folio</button><button data-to="search">Propio</button></div>'))],
+};
+let at = 'compose', tm;
+const el = id => document.getElementById(id);
+const show = k => {
+  clearTimeout(tm); at = k; el('v').innerHTML = `<div class="in">${V[k][1]()}</div>`;
+  el('mk').innerHTML = Object.entries(V).filter(([, x]) => x[0]).map(([n, x]) => (n === 'none' ? '<i></i>' : '') + `<button data-to="${n}" class="${n === k ? 'on' : ''}">${x[0]}</button>`).join('') + '<i></i><button id="th">Tema</button>';
+  if (k === 'search') tm = setTimeout(() => show('found'), 1800);
+};
+document.addEventListener('click', e => { const t = e.target.closest('button'); if (!t) return; if (t.id === 'th') { const h = document.documentElement; h.dataset.theme = h.dataset.theme === 'dark' ? 'light' : 'dark'; } else if (t.dataset.to) show(t.dataset.to); });
+show(at);
+}
+</script>
+</body>
+</html>

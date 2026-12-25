@@ -72,7 +72,7 @@ impl Monitor {
                         let (mic, system) = src.names();
                         emit(Event::Monitoring { mic, system });
                         while !st.load(Ordering::SeqCst) {
-                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            std::thread::sleep(web_time::Duration::from_millis(100));
                             // problems (privacy switch, lost device) are the recording's business
                             let p = src.pull();
                             emit(Event::MonitorLevel { mic: crate::dsp::meter(crate::dsp::rms(&p.mic)), system: crate::dsp::meter(crate::dsp::rms(&p.system)) });
@@ -95,6 +95,16 @@ impl Drop for Monitor {
             let _ = t.join();
         }
     }
+}
+
+/// Who hears that it ended may ask for another at once: by then nothing is going on.
+fn free_at_end(emit: Emit, busy: Arc<AtomicBool>) -> Emit {
+    Arc::new(move |e| {
+        if matches!(e, Event::Recorded { .. } | Event::Finished { .. }) {
+            busy.store(false, Ordering::SeqCst);
+        }
+        emit(e)
+    })
 }
 
 /// Serve commands until `shutdown` or the end of `input`. On the end of input a recording is finished
@@ -129,7 +139,7 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                     emit(Event::Failed { kind: ProblemKind::Unexpected, message: folio_i18n::tr!("meet-lib-already-recording") });
                     continue;
                 }
-                if !a.model.is_file() {
+                if !a.far && !a.model.is_file() {
                     emit(Event::Failed { kind: ProblemKind::ModelMissing, message: folio_i18n::tr!("meet-lib-model-missing", path = a.model.display().to_string()) });
                     continue;
                 }
@@ -157,12 +167,15 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                     mic: mic && names.0.is_some(),
                     system: system && names.1.is_some(),
                     speakers: diar(&backend, a.speakers.clone()),
+                    patient: false,
+                    far: a.far,
                 };
                 let loader = (backend.loader)(a.model.clone(), a.gpu);
                 let (tx, rx) = std::sync::mpsc::channel();
-                let busy = run.busy.clone();
-                busy.store(true, Ordering::SeqCst);
-                let e = emit.clone();
+                // its own: the one before cannot say that this one ended
+                let busy = Arc::new(AtomicBool::new(true));
+                run.busy = busy.clone();
+                let e = free_at_end(emit.clone(), busy.clone());
                 let t = std::thread::Builder::new()
                     .name("folio-session".into())
                     .spawn(move || {
@@ -180,9 +193,10 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                 }
                 let loader = (backend.loader)(a.model.clone(), a.gpu);
                 let speakers = diar(&backend, a.speakers.clone());
-                let busy = run.busy.clone();
-                busy.store(true, Ordering::SeqCst);
-                let e = emit.clone();
+                // its own: the one before cannot say that this one ended
+                let busy = Arc::new(AtomicBool::new(true));
+                run.busy = busy.clone();
+                let e = free_at_end(emit.clone(), busy.clone());
                 run.ctl = None;
                 run.thread = Some(std::thread::spawn(move || {
                     session::recover(&a.dir, loader, a.language.clone(), a.model_name.clone(), speakers, e);

@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use folio_ui::IconName;
 use folio_ui::primitives::Chip;
@@ -25,14 +26,20 @@ pub const KEY: &str = "settings.notebook";
 pub struct NotebookPrefs {
     pub auto_lock_minutes: Option<u32>,
     pub lock_on_minimize: bool,
+    /// «Subir copias a Folio Cloud» (`cloud/copies.rs`).
+    pub cloud_copies: bool,
     /// «Grabar sin preguntar», and the calendars it applies to (they are the notebook's anyway).
     pub cal_auto: bool,
     pub cal_auto_calendars: Vec<String>,
+    /// «Subir el audio de las reuniones» (`Store::sync_meeting_audio` reads it too).
+    pub meeting_audio: bool,
     /// Cloud providers Quill may send passages of this notebook to.
     pub consent: Vec<String>,
     pub memory: MemoryPrefs,
     /// Ids of the other apps' MCP servers Quill uses here.
     pub ext_enabled: Vec<String>,
+    /// The person's favourite pages: chosen on the phone for now, kept here as they are.
+    pub favorites: Vec<String>,
 }
 
 impl NotebookPrefs {
@@ -40,11 +47,14 @@ impl NotebookPrefs {
         json!({
             "autoLockMinutes": self.auto_lock_minutes.unwrap_or(0),
             "lockOnMinimize": self.lock_on_minimize,
+            "cloudCopies": self.cloud_copies,
             "calAuto": self.cal_auto,
             "calAutoCalendars": self.cal_auto_calendars,
+            (folio_store::KEY_MEETING_AUDIO): self.meeting_audio,
             "consent": self.consent,
             "memory": self.memory.to_json(),
             "extEnabled": self.ext_enabled,
+            "favorites": self.favorites,
         })
     }
 
@@ -58,11 +68,14 @@ impl NotebookPrefs {
                 None => d.auto_lock_minutes,
             },
             lock_on_minimize: v.get("lockOnMinimize").and_then(Value::as_bool).unwrap_or(d.lock_on_minimize),
+            cloud_copies: v.get("cloudCopies").and_then(Value::as_bool).unwrap_or(d.cloud_copies),
             cal_auto: v.get("calAuto").and_then(Value::as_bool).unwrap_or(d.cal_auto),
             cal_auto_calendars: list("calAutoCalendars", &d.cal_auto_calendars),
+            meeting_audio: v.get(folio_store::KEY_MEETING_AUDIO).and_then(Value::as_bool).unwrap_or(d.meeting_audio),
             consent: list("consent", &d.consent),
             memory: v.get("memory").map(|m| MemoryPrefs::from_json(Some(m))).unwrap_or_else(|| d.memory.clone()),
             ext_enabled: list("extEnabled", &d.ext_enabled),
+            favorites: list("favorites", &d.favorites),
         }
     }
 }
@@ -79,10 +92,12 @@ impl Part for Settings {
     fn take(&self, np: &mut NotebookPrefs) {
         np.auto_lock_minutes = self.auto_lock_minutes;
         np.lock_on_minimize = self.lock_on_minimize;
+        np.cloud_copies = self.cloud_copies;
     }
     fn put(&mut self, np: &NotebookPrefs) {
         self.auto_lock_minutes = np.auto_lock_minutes;
         self.lock_on_minimize = np.lock_on_minimize;
+        self.cloud_copies = np.cloud_copies;
     }
 }
 
@@ -90,10 +105,12 @@ impl Part for MeetingPrefs {
     fn take(&self, np: &mut NotebookPrefs) {
         np.cal_auto = self.cal_auto;
         np.cal_auto_calendars = self.cal_auto_calendars.clone();
+        np.meeting_audio = self.upload_audio;
     }
     fn put(&mut self, np: &NotebookPrefs) {
         self.cal_auto = np.cal_auto;
         self.cal_auto_calendars = np.cal_auto_calendars.clone();
+        self.upload_audio = np.meeting_audio;
     }
 }
 
@@ -123,6 +140,8 @@ struct State {
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// One write to a notebook at a time, each with the latest values.
 static WRITING: Mutex<()> = Mutex::new(());
+/// Writes that have not finished: what the notebook holds is older than what is in force.
+static UNSAVED: AtomicUsize = AtomicUsize::new(0);
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -177,11 +196,38 @@ pub fn for_file<T: Part>(p: &T) -> T {
     out
 }
 
+/// What is in force is what the notebook holds.
+pub fn saved() -> bool {
+    UNSAVED.load(Ordering::SeqCst) == 0
+}
+
+/// Change one field of a notebook that is not open in the window. One without its own settings has the defaults,
+/// and takes them when it opens.
+pub fn set_closed(db: &Path, field: &str, to: Value) -> anyhow::Result<()> {
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = crate::opener::open_reader(db)?;
+    let Some(mut v) = s.kv_get(KEY)?.and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object) else { return Ok(()) };
+    if v.get(field) != Some(&to) {
+        v[field] = to;
+        s.kv_set(KEY, v.to_string().as_bytes())?;
+    }
+    Ok(())
+}
+
 fn write(db: PathBuf) {
-    std::thread::spawn(move || {
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            UNSAVED.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    UNSAVED.fetch_add(1, Ordering::SeqCst);
+    let done = Done;
+    crate::threads::spawn(move || {
+        let _done = done;
         let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         // a notebook deleted meanwhile is not created again
-        let Some(bytes) = state().as_ref().filter(|st| st.db.as_ref() == Some(&db) && db.is_file()).map(|st| st.current.to_json().to_string()) else { return };
+        let Some(bytes) = state().as_ref().filter(|st| st.db.as_ref() == Some(&db) && folio_store::fs::is_file(&db)).map(|st| st.current.to_json().to_string()) else { return };
         if let Err(e) = crate::opener::open_reader(&db).and_then(|mut s| s.kv_set(KEY, bytes.as_bytes()).map_err(Into::into)) {
             crate::diag::warn("settings: could not save the notebook's settings", &[("error", crate::diag::err(&e))]);
         }
@@ -208,6 +254,45 @@ impl crate::app::FolioApp {
     }
 }
 
+impl crate::app::FolioApp {
+    /// Another device of this person changed these settings: read them again and put them in force.
+    pub(crate) fn notebook_prefs_reload(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(db) = self.db.clone() else { return };
+        cx.spawn(async move |this, cx| {
+            let in_force = || state().as_ref().map(|st| st.current.clone());
+            loop {
+                let before = in_force();
+                let path = db.clone();
+                let read = cx.background_executor().spawn(async move { crate::opener::open_reader(&path).and_then(|s| s.kv_get(KEY)) }).await;
+                let stored = match read {
+                    Ok(Some(stored)) => stored,
+                    Ok(None) => return,
+                    Err(e) => {
+                        crate::diag::warn("settings: could not read the notebook's settings again", &[("error", crate::diag::err(&e))]);
+                        return;
+                    }
+                };
+                let done = this.update(cx, |app, cx| {
+                    if app.db.as_ref() != Some(&db) {
+                        return true;
+                    }
+                    // Changed here meanwhile: what was read lacks it.
+                    if UNSAVED.load(Ordering::SeqCst) > 0 || in_force() != before {
+                        return false;
+                    }
+                    app.notebook_prefs_opened(&db, Some(&stored), cx);
+                    true
+                });
+                if done.unwrap_or(true) {
+                    return;
+                }
+                cx.background_executor().timer(web_time::Duration::from_millis(50)).await;
+            }
+        })
+        .detach();
+    }
+}
+
 /// The mark of these rows in Ajustes.
 pub fn chip() -> Chip {
     Chip::new(folio_i18n::tr!("data-prefs-notebook-only")).icon(IconName::BookOpen)
@@ -228,11 +313,14 @@ mod tests {
         let np = NotebookPrefs {
             auto_lock_minutes: Some(5),
             lock_on_minimize: true,
+            cloud_copies: true,
             cal_auto: true,
             cal_auto_calendars: vec!["c".into()],
+            meeting_audio: true,
             consent: vec!["openai".into()],
             memory: MemoryPrefs { pages: false, ..MemoryPrefs::default() },
             ext_enabled: vec!["jira".into()],
+            favorites: vec!["p1".into()],
         };
         assert_eq!(NotebookPrefs::from_json(&np.to_json(), &NotebookPrefs::default()), np);
         let never = NotebookPrefs { auto_lock_minutes: None, ..np.clone() };

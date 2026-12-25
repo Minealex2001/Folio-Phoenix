@@ -5,7 +5,7 @@
 
 use folio_i18n::tr;
 use std::collections::HashMap;
-use std::time::Duration;
+use web_time::Duration;
 
 use anyhow::{Result, anyhow};
 use folio_store::Store;
@@ -28,7 +28,7 @@ pub struct Saved {
 /// Download `url`, keep its article and make it a page under `parent` (`None` = top level). Errors are Spanish
 /// sentences for the user.
 pub fn save_web_page(writer: &WriterHandle, parent: Option<&str>, url: &str, cancel: &dyn Fn() -> bool) -> Result<Saved, String> {
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let art = folio_web::fetch::page(url, cancel).map_err(|e| e.message())?;
     let mut images: HashMap<String, Vec<u8>> = HashMap::new();
     for u in art.images.iter().take(MAX_IMAGES) {
@@ -52,7 +52,7 @@ pub fn save_web_page(writer: &WriterHandle, parent: Option<&str>, url: &str, can
 }
 
 fn today_ms() -> i64 {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     now.div_euclid(86_400_000) * 86_400_000
 }
 

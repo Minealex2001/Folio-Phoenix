@@ -30,7 +30,7 @@
 //! «Solo compila» on the owner's PC until he tries it; the CI probe only shows whether the store opens.
 
 use std::sync::mpsc;
-use std::time::Duration;
+use web_time::Duration;
 
 use windows::ApplicationModel::Appointments::{
     Appointment, AppointmentCalendar, AppointmentDetailsKind, AppointmentManager, AppointmentParticipantRole, AppointmentProperties, AppointmentStore, AppointmentStoreAccessType, FindAppointmentsOptions,
@@ -510,7 +510,7 @@ mod tests {
     #[test]
     fn local_dates_round_trip_today() {
         // Whatever the runner's zone, the local date of «now» is within a day of the UTC date.
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).unwrap().as_millis() as i64;
         let (day, minute) = local_day_minute(ms_to_ticks(now)).expect("the conversion works");
         assert!((day - now.div_euclid(86_400_000)).abs() <= 1);
         assert!(minute < 1440);
@@ -553,7 +553,7 @@ mod tests {
         match sys.calendars() {
             Ok(cals) => {
                 println!("syscal probe: calendars: {}", cals.len());
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+                let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).unwrap().as_millis() as i64;
                 let mut total = 0;
                 for c in &cals {
                     match sys.events(&c.id, now, now + 30 * 86_400_000) {

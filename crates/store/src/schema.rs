@@ -525,6 +525,336 @@ CREATE TABLE voice_meeting (
 CREATE INDEX voice_meeting_voice ON voice_meeting(voice_id);
 ";
 
+/// Version 11: who wrote each operation and when, in logical time (docs/PLAN_FOLIO_CLOUD.md 4.3, 4.4;
+/// issue #59). `ops` rows record the member, the device and a hybrid logical clock (`hlc.rs`); rows
+/// written before keep NULLs. `members` holds the notebook's members and roles; a notebook that is not
+/// shared has one, `local`, its owner. The device id and the clock live in `kv` (`local.device_id`,
+/// `local.hlc`), written by the store.
+const MEMBERS_AND_CLOCK: &str = "
+ALTER TABLE ops ADD COLUMN member TEXT;
+ALTER TABLE ops ADD COLUMN device TEXT;
+ALTER TABLE ops ADD COLUMN hlc TEXT;
+CREATE TABLE members (
+  member_id  TEXT PRIMARY KEY,          -- account id, or 'local' for the implicit owner
+  role       TEXT NOT NULL,             -- owner | editor | reader
+  name       TEXT,                      -- display name
+  sign_key   BLOB,                      -- account's Ed25519 public key (NULL for 'local')
+  added_by   TEXT,
+  added_at   INTEGER NOT NULL,
+  removed_at INTEGER                    -- NULL = active
+) WITHOUT ROWID;
+INSERT INTO members(member_id, role, name, sign_key, added_by, added_at, removed_at)
+  VALUES ('local', 'owner', NULL, NULL, NULL, CAST(strftime('%s','now') AS INTEGER) * 1000, NULL);
+";
+
+/// Migration 12 (Folio Cloud C1b, `crdt/mod.rs`): CRDT documents beside the tables, the outbox for
+/// sync, the authors of changes, conflicts waiting for a person, and the dirty marks that triggers
+/// leave on every touched page and block (with the row as it was before, the first time it is
+/// touched since the last flush). Documents are built lazily: nothing is converted here.
+const CRDT: &str = "
+CREATE TABLE crdt_docs (
+  doc_id       TEXT PRIMARY KEY,           -- 'nb' or 'page:<id>'
+  snapshot     BLOB NOT NULL,              -- Loro snapshot
+  version      BLOB NOT NULL,              -- encoded version vector of the snapshot
+  updated_at   INTEGER NOT NULL,
+  snapshot_seq INTEGER NOT NULL DEFAULT 0  -- outbox entries after this are not in the snapshot
+) WITHOUT ROWID;
+-- What changes on every write, apart from the snapshot (rewriting a row rewrites its blob).
+CREATE TABLE crdt_heads (
+  doc_id     TEXT PRIMARY KEY,
+  version    BLOB NOT NULL,                -- encoded version vector of snapshot + outbox tail
+  gen        INTEGER NOT NULL DEFAULT 0,   -- bumped by every write (in-memory copies check it)
+  tail_count INTEGER NOT NULL DEFAULT 0,   -- outbox entries after the snapshot
+  tail_bytes INTEGER NOT NULL DEFAULT 0,
+  snapshot_bytes INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+) WITHOUT ROWID;
+-- Versions of documents dropped here (pages deleted for ever): this device's own changes in them may
+-- come back from others without being mistaken for a copied file writing as this device.
+CREATE TABLE crdt_dropped (
+  doc_id  TEXT PRIMARY KEY,
+  version BLOB NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE sync_outbox (
+  seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+  doc_id     TEXT NOT NULL,
+  change     BLOB NOT NULL,                -- Loro update
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX sync_outbox_doc ON sync_outbox(doc_id, seq);
+CREATE TABLE crdt_peers (
+  peer     INTEGER PRIMARY KEY,            -- Loro peer id (as i64)
+  member   TEXT NOT NULL,
+  device   TEXT NOT NULL,
+  added_at INTEGER NOT NULL
+);
+CREATE TABLE crdt_conflicts (
+  id          INTEGER PRIMARY KEY,
+  kind        TEXT NOT NULL,               -- 'block' | 'page'
+  page_id     TEXT NOT NULL,
+  block_id    TEXT NOT NULL DEFAULT '',
+  detected_at INTEGER NOT NULL,
+  UNIQUE(kind, page_id, block_id)
+);
+CREATE TABLE crdt_dirty_blocks (
+  page_id  TEXT NOT NULL,
+  block_id TEXT NOT NULL,
+  existed  INTEGER NOT NULL,               -- 0: the row did not exist before
+  ord TEXT, kind TEXT, text TEXT, depth INTEGER, checked INTEGER, extra TEXT,
+  PRIMARY KEY(page_id, block_id)
+) WITHOUT ROWID;
+CREATE TABLE crdt_dirty_pages (
+  page_id  TEXT PRIMARY KEY,
+  existed  INTEGER NOT NULL,
+  parent_id TEXT, sort_key TEXT, title TEXT, emoji TEXT, trashed_at TEXT, extra TEXT
+) WITHOUT ROWID;
+CREATE TRIGGER crdt_blocks_ai AFTER INSERT ON blocks BEGIN
+  INSERT OR IGNORE INTO crdt_dirty_blocks(page_id, block_id, existed) VALUES (new.page_id, new.id, 0);
+END;
+CREATE TRIGGER crdt_blocks_ad AFTER DELETE ON blocks BEGIN
+  INSERT OR IGNORE INTO crdt_dirty_blocks(page_id, block_id, existed, ord, kind, text, depth, checked, extra)
+    VALUES (old.page_id, old.id, 1, old.ord, old.kind, old.text, old.depth, old.checked, old.extra);
+END;
+CREATE TRIGGER crdt_blocks_au AFTER UPDATE ON blocks BEGIN
+  INSERT OR IGNORE INTO crdt_dirty_blocks(page_id, block_id, existed, ord, kind, text, depth, checked, extra)
+    VALUES (old.page_id, old.id, 1, old.ord, old.kind, old.text, old.depth, old.checked, old.extra);
+  INSERT OR IGNORE INTO crdt_dirty_blocks(page_id, block_id, existed) VALUES (new.page_id, new.id, 0);
+END;
+CREATE TRIGGER crdt_pages_ai AFTER INSERT ON pages BEGIN
+  INSERT OR IGNORE INTO crdt_dirty_pages(page_id, existed) VALUES (new.id, 0);
+END;
+CREATE TRIGGER crdt_pages_ad AFTER DELETE ON pages BEGIN
+  INSERT OR IGNORE INTO crdt_dirty_pages(page_id, existed, parent_id, sort_key, title, emoji, trashed_at, extra)
+    VALUES (old.id, 1, old.parent_id, old.sort_key, old.title, old.emoji, old.trashed_at, old.extra);
+END;
+CREATE TRIGGER crdt_pages_au AFTER UPDATE ON pages BEGIN
+  INSERT OR IGNORE INTO crdt_dirty_pages(page_id, existed, parent_id, sort_key, title, emoji, trashed_at, extra)
+    VALUES (old.id, 1, old.parent_id, old.sort_key, old.title, old.emoji, old.trashed_at, old.extra);
+  INSERT OR IGNORE INTO crdt_dirty_pages(page_id, existed) VALUES (new.id, 0);
+END;
+";
+
+/// Migration 13 (Folio Cloud C3c, `crdt/values.rs`): conflicts between values (`kind` = 'value',
+/// `block_id` = block, place and field joined by U+001F) and who is on the other side of the others.
+const CONFLICT_VALUES: &str = "
+ALTER TABLE crdt_conflicts ADD COLUMN peer INTEGER;  -- the device that deleted it (crdt_peers)
+ALTER TABLE crdt_conflicts ADD COLUMN data TEXT;     -- 'value': the values and who wrote each (JSON)
+";
+
+/// Migration 14 (Folio Cloud C3e, `crdt/rec.rs`): marks for what is not a page nor a block and is synced too: the
+/// own calendars and events, and the notebook's settings.
+/// It also reads the server's history again: another device may have sent these documents already, and the
+/// version before refused them. What was applied before changes nothing.
+const DIRTY_RECORDS: &str = "
+DELETE FROM kv WHERE key IN ('local.sync.cursor', 'local.sync.counters');
+CREATE TABLE crdt_dirty_recs (
+  kind TEXT NOT NULL,                      -- calendar | event | flag | pref
+  id   TEXT NOT NULL,
+  PRIMARY KEY(kind, id)
+) WITHOUT ROWID;
+-- (`ON CONFLICT`, not `OR IGNORE`: the policy of the statement that fires a trigger replaces the latter.)
+CREATE TRIGGER crdt_calendars_ai AFTER INSERT ON cal_calendars BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('calendar', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_calendars_ad AFTER DELETE ON cal_calendars BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('calendar', old.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_calendars_au AFTER UPDATE ON cal_calendars BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('calendar', old.id), ('calendar', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_events_ai AFTER INSERT ON cal_events BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('event', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_events_ad AFTER DELETE ON cal_events BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('event', old.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_events_au AFTER UPDATE ON cal_events BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('event', old.id), ('event', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_kv_ai AFTER INSERT ON kv WHEN new.key IN ('settings.notebook', 'cal.seeded') BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES (CASE new.key WHEN 'cal.seeded' THEN 'flag' ELSE 'pref' END, new.key) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_kv_au AFTER UPDATE ON kv WHEN new.key IN ('settings.notebook', 'cal.seeded') BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES (CASE new.key WHEN 'cal.seeded' THEN 'flag' ELSE 'pref' END, new.key) ON CONFLICT DO NOTHING;
+END;
+";
+
+/// Migration 15 (Folio Cloud C3e, `crdt/own.rs`): Quill's messages and memories get an id that is the same on every
+/// device, messages their place in the conversation (a clock, as text; an answer goes right after its question), and
+/// marks for what changed.
+const QUILL_SYNC: &str = "
+ALTER TABLE quill_messages ADD COLUMN uid TEXT NOT NULL DEFAULT '';
+ALTER TABLE quill_messages ADD COLUMN pos TEXT NOT NULL DEFAULT '';
+UPDATE quill_messages SET uid = lower(hex(randomblob(16))), pos = printf('%012x%08x',
+  (SELECT MAX(max(m.created_at, 0)) FROM quill_messages m WHERE m.conversation_id = quill_messages.conversation_id AND m.seq <= quill_messages.seq), seq);
+CREATE UNIQUE INDEX quill_messages_uid ON quill_messages(uid);
+ALTER TABLE quill_memories ADD COLUMN uid TEXT NOT NULL DEFAULT '';
+UPDATE quill_memories SET uid = lower(hex(randomblob(16)));
+CREATE UNIQUE INDEX quill_memories_uid ON quill_memories(uid);
+CREATE TABLE crdt_dirty_own (
+  conversation TEXT NOT NULL,              -- '' for the memory
+  kind         TEXT NOT NULL,              -- conversation | message | memory | learnt
+  id           TEXT NOT NULL,              -- conversation id, uid, or source_kind/source_id
+  PRIMARY KEY(conversation, kind, id)
+) WITHOUT ROWID;
+CREATE TRIGGER crdt_conversations_ai AFTER INSERT ON quill_conversations BEGIN
+  INSERT INTO crdt_dirty_own VALUES (new.id, 'conversation', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_conversations_au AFTER UPDATE ON quill_conversations BEGIN
+  INSERT INTO crdt_dirty_own VALUES (new.id, 'conversation', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_conversations_ad AFTER DELETE ON quill_conversations BEGIN
+  INSERT INTO crdt_dirty_own VALUES (old.id, 'conversation', old.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_messages_ai AFTER INSERT ON quill_messages BEGIN
+  INSERT INTO crdt_dirty_own VALUES (new.conversation_id, 'message', new.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_messages_au AFTER UPDATE OF role, text, citations, egress, provider, model, status, extra ON quill_messages BEGIN
+  INSERT INTO crdt_dirty_own VALUES (new.conversation_id, 'message', new.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_memories_ai AFTER INSERT ON quill_memories BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('', 'memory', new.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_memories_au AFTER UPDATE OF text, source_kind, source_id, source_label, updated_at, pinned, edited, deleted_at, provider, model, extra ON quill_memories BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('', 'memory', new.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_memories_ad AFTER DELETE ON quill_memories BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('', 'memory', old.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_learnt_ai AFTER INSERT ON quill_learnt BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('', 'learnt', new.source_kind || '/' || new.source_id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_learnt_au AFTER UPDATE ON quill_learnt BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('', 'learnt', new.source_kind || '/' || new.source_id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_learnt_ad AFTER DELETE ON quill_learnt BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('', 'learnt', old.source_kind || '/' || old.source_id) ON CONFLICT DO NOTHING;
+END;
+";
+
+/// Migration 16 (Folio Cloud C3e, `crdt/own.rs`): marks for the calendar accounts, the subscriptions and the known
+/// voices, which travel as Quill's memory does. Voices get an id that is the same on every device. How a fetch went
+/// and the events it brought are of each device: they leave no marks. This person's documents are read again: another
+/// device may have sent these already.
+const OWN_RECORDS: &str = "
+DELETE FROM kv WHERE key = 'local.sync.own';
+ALTER TABLE voices ADD COLUMN uid TEXT NOT NULL DEFAULT '';
+UPDATE voices SET uid = lower(hex(randomblob(16)));
+CREATE UNIQUE INDEX voices_uid ON voices(uid);
+INSERT INTO crdt_dirty_own SELECT 'c', 'account', id FROM cal_accounts;
+INSERT INTO crdt_dirty_own SELECT 'c', 'source', id FROM cal_sources;
+INSERT INTO crdt_dirty_own SELECT 'v', 'voice', uid FROM voices;
+INSERT INTO crdt_dirty_own SELECT 'v', 'speaker', meeting || '/' || speaker FROM voice_meeting;
+CREATE TRIGGER crdt_accounts_ai AFTER INSERT ON cal_accounts BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'account', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_accounts_au AFTER UPDATE OF provider, display, config, sort ON cal_accounts BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'account', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_accounts_ad AFTER DELETE ON cal_accounts BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'account', old.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_sources_ai AFTER INSERT ON cal_sources BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'source', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_sources_au AFTER UPDATE OF provider, name, config, color, visible, interval_min, sort, account_id, remote_id ON cal_sources BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'source', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_sources_ad AFTER DELETE ON cal_sources BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'source', old.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_voices_ai AFTER INSERT ON voices BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('v', 'voice', new.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_voices_au AFTER UPDATE OF name, model, vec, weight_ms, prints, meetings, speech_ms, heard_at, last_meeting, last_page, sample_from, sample_to ON voices BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('v', 'voice', new.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_voices_ad AFTER DELETE ON voices BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('v', 'voice', old.uid) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_speakers_ai AFTER INSERT ON voice_meeting BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('v', 'speaker', new.meeting || '/' || new.speaker) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_speakers_au AFTER UPDATE OF ord, page, label, model, vec, speech_ms, sample_from, sample_to, state, voice_id, rejected, touch ON voice_meeting BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('v', 'speaker', new.meeting || '/' || new.speaker) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER crdt_speakers_ad AFTER DELETE ON voice_meeting BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('v', 'speaker', old.meeting || '/' || old.speaker) ON CONFLICT DO NOTHING;
+END;
+";
+
+/// Version 17: Quill's vectors between the devices of a notebook (`quill_share.rs`). `asked`: the embedding model the
+/// server was asked about; `sent`: the file there is on the server; `seen`, `seen_at`: the page's last state and since
+/// when. The index by source carries the hash, so going over every page does not read its text.
+const QUILL_SHARED: &str = "
+CREATE TABLE quill_shared (
+  page_id TEXT PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,
+  asked TEXT, sent BLOB, seen BLOB, seen_at INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+DROP INDEX quill_chunks_source;
+CREATE INDEX quill_chunks_source ON quill_chunks(source_kind, source_id, ord, hash);
+";
+
+/// Version 18: versions between devices (`history_share.rs`).
+const CLOUD_VERSIONS: &str = "
+ALTER TABLE snapshots ADD COLUMN uid TEXT;                       -- its id in the cloud
+ALTER TABLE snapshots ADD COLUMN origin TEXT;                    -- the device it came from; NULL: taken here
+ALTER TABLE snapshots ADD COLUMN sent INTEGER NOT NULL DEFAULT 0; -- the server has it
+CREATE UNIQUE INDEX snapshots_uid ON snapshots(uid) WHERE uid IS NOT NULL;
+CREATE INDEX snapshots_unsent ON snapshots(created_at) WHERE sent = 0 AND origin IS NULL;
+CREATE TABLE cloud_versions (                -- what the server has of the other devices, and of this one
+  n       INTEGER PRIMARY KEY AUTOINCREMENT,
+  uid     TEXT NOT NULL UNIQUE,
+  page_id TEXT NOT NULL,
+  at      INTEGER NOT NULL,                  -- unix ms
+  reason  TEXT NOT NULL,
+  label   TEXT,
+  blocks  INTEGER NOT NULL,
+  title   TEXT NOT NULL,
+  device  TEXT NOT NULL
+);
+CREATE INDEX cloud_versions_page ON cloud_versions(page_id, at);
+CREATE TABLE cloud_drops (uid TEXT PRIMARY KEY) WITHOUT ROWID; -- sent from here and deleted since: still to be deleted there
+CREATE TRIGGER snapshots_gone AFTER DELETE ON snapshots WHEN OLD.sent = 1 AND OLD.origin IS NULL AND OLD.uid IS NOT NULL
+BEGIN INSERT OR IGNORE INTO cloud_drops(uid) VALUES (OLD.uid); END;
+";
+
+/// Version 20: the calendars people show to the others in the notebook (`calendar/joint.rs`). `seen`: the last_ok_ms of the
+/// source already looked at, on the device that reads it.
+const CAL_JOINT: &str = "
+CREATE TABLE cal_joint (id TEXT PRIMARY KEY, member TEXT NOT NULL, name TEXT NOT NULL, color TEXT NOT NULL, digest TEXT NOT NULL, at INTEGER NOT NULL, seen INTEGER) WITHOUT ROWID;
+CREATE TRIGGER cal_joint_ai AFTER INSERT ON cal_joint BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('joint', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER cal_joint_au AFTER UPDATE OF member, name, color, digest, at ON cal_joint BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('joint', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER cal_joint_ad AFTER DELETE ON cal_joint BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('joint', old.id) ON CONFLICT DO NOTHING;
+END;
+";
+
+/// Version 19: what each calendar brought, between devices (`calendar/shared.rs`).
+const CAL_SHARED: &str = "
+CREATE TABLE cal_shared (
+  source_id TEXT PRIMARY KEY,
+  digest    TEXT,                            -- the file the person's document names
+  at        INTEGER,                         -- when that was read (unix ms)
+  sent      TEXT,                            -- the file the server has with what is here; NULL: to be sent; '': none
+  took      INTEGER,                         -- the source's last_ok_ms, when it came from another device
+  seen      INTEGER                          -- the last_ok_ms already looked at
+) WITHOUT ROWID;
+CREATE TRIGGER cal_shared_ai AFTER INSERT ON cal_shared WHEN new.digest IS NOT NULL BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'events', new.source_id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER cal_shared_au AFTER UPDATE OF digest, at ON cal_shared WHEN new.digest IS NOT NULL BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'events', new.source_id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER cal_shared_ad AFTER DELETE ON cal_shared WHEN old.digest IS NOT NULL BEGIN
+  INSERT INTO crdt_dirty_own VALUES ('c', 'events', old.source_id) ON CONFLICT DO NOTHING;
+END;
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -536,6 +866,16 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "quill", sql: QUILL },
     Migration { name: "quill_memory", sql: QUILL_MEMORY },
     Migration { name: "voices", sql: VOICES },
+    Migration { name: "members_and_clock", sql: MEMBERS_AND_CLOCK },
+    Migration { name: "crdt", sql: CRDT },
+    Migration { name: "conflict_values", sql: CONFLICT_VALUES },
+    Migration { name: "dirty_records", sql: DIRTY_RECORDS },
+    Migration { name: "quill_sync", sql: QUILL_SYNC },
+    Migration { name: "own_records", sql: OWN_RECORDS },
+    Migration { name: "quill_shared", sql: QUILL_SHARED },
+    Migration { name: "cloud_versions", sql: CLOUD_VERSIONS },
+    Migration { name: "cal_shared", sql: CAL_SHARED },
+    Migration { name: "cal_joint", sql: CAL_JOINT },
 ];
 
 pub fn latest_version() -> i64 {
@@ -579,7 +919,7 @@ pub(crate) fn migrate_with(conn: &mut Connection, migrations: &[Migration]) -> R
         bail!("database schema version {cur} is newer than this build supports ({})", migrations.len());
     }
     for (i, m) in migrations.iter().enumerate().skip(cur as usize) {
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let step = (|| -> Result<()> {
             let tx = conn.transaction()?;
             tx.execute_batch(m.sql)?;

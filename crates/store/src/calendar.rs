@@ -8,16 +8,35 @@
 //!
 //! Writes go through the app's writer thread (`run_job`); reads use any connection.
 
+use crate::roles::Action;
 use anyhow::Result;
 use folio_core::calendar::{Calendar, ExternalItem, ItemData, ItemKind, OwnEvent, Source, SyncStatus};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::store::{Store, now_ms};
 
 mod accounts;
+mod joint;
+mod shared;
+pub(crate) use accounts::delete_account;
+pub(crate) use joint::{ALLOWED as JOINT_ALLOWED, is_joint, settle as settle_joint};
+pub use joint::{CAL_JOINT, JointEvents};
 pub use accounts::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
 
-const SEEDED_KEY: &str = "cal.seeded";
+pub use shared::{CAL_SYSTEM_FAR, EVENTS_MAX, SharedEvents};
+pub(crate) use shared::{MAY_SHARE, SHARE};
+use crate::crdt::rec::KV_SEEDED as SEEDED_KEY;
+
+/// Write the row of an own event.
+pub(crate) fn write_event(conn: &rusqlite::Connection, id: &str, calendar: &str, data: &ItemData) -> Result<()> {
+    let (first, last) = bounds(data);
+    conn.prepare_cached(
+        "INSERT INTO cal_events(id, calendar_id, first_day, last_day, data, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO UPDATE SET calendar_id = ?2, first_day = ?3, last_day = ?4, data = ?5, updated_at = ?6",
+    )?
+    .execute(params![id, calendar, first, last, serde_json::to_string(data)?, now_ms()])?;
+    Ok(())
+}
 
 fn bounds(d: &ItemData) -> (i64, Option<i64>) {
     let first = d.start.rough_day() - 1;
@@ -59,6 +78,16 @@ fn source_from_row(r: &Row) -> rusqlite::Result<Source> {
 
 const SOURCE_COLS: &str = "id, provider, name, config, color, visible, interval_min, last_attempt_ms, last_ok_ms, last_error, sort";
 
+/// A source's rows: itself, its items and what was waiting to be sent.
+pub(crate) fn delete_source(conn: &rusqlite::Connection, id: &str) -> Result<()> {
+    conn.execute("DELETE FROM cal_outbox WHERE source_id = ?1", [id])?;
+    conn.execute("DELETE FROM cal_source_items WHERE source_id = ?1", [id])?;
+    conn.execute("DELETE FROM cal_shared WHERE source_id = ?1", [id])?;
+    conn.execute("DELETE FROM cal_joint WHERE id = ?1", [id])?;
+    conn.execute("DELETE FROM cal_sources WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 impl Store {
     // ------------------------------------------------------------ calendars
 
@@ -74,6 +103,7 @@ impl Store {
         if self.kv_get(SEEDED_KEY)?.is_some() {
             return Ok(());
         }
+        self.require(Action::Edit)?;
         let tx = self.conn.transaction()?;
         let now = now_ms();
         for (i, (id, name, color)) in [("cal_personal", "Personal", "info"), ("cal_trabajo", "Trabajo", "warning")].into_iter().enumerate() {
@@ -83,45 +113,47 @@ impl Store {
             )?;
         }
         tx.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![SEEDED_KEY, b"1".as_slice()])?;
-        tx.commit()?;
-        Ok(())
+        crate::crdt::commit(tx, &mut self.crdt)
     }
 
     /// Create or update a calendar.
     pub fn cal_put_calendar(&mut self, c: &Calendar) -> Result<()> {
-        self.conn.execute(
+        self.require(Action::Edit)?;
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
             "INSERT INTO cal_calendars(id, name, color, visible, sort, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(id) DO UPDATE SET name = ?2, color = ?3, visible = ?4, sort = ?5",
             params![c.id, c.name, c.color, c.visible as i64, c.sort, now_ms()],
         )?;
-        Ok(())
+        crate::crdt::commit(tx, &mut self.crdt)
     }
 
     /// Delete a calendar and every event in it.
     pub fn cal_delete_calendar(&mut self, id: &str) -> Result<()> {
+        self.require(Action::Edit)?;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM cal_events WHERE calendar_id = ?1", [id])?;
         tx.execute("DELETE FROM cal_calendars WHERE id = ?1", [id])?;
-        tx.commit()?;
-        Ok(())
+        crate::crdt::commit(tx, &mut self.crdt)
     }
 
     // ------------------------------------------------------------ own events
 
     /// Create or update an own event.
     pub fn cal_put_event(&mut self, e: &OwnEvent) -> Result<()> {
-        let (first, last) = bounds(&e.data);
-        self.conn.execute(
-            "INSERT INTO cal_events(id, calendar_id, first_day, last_day, data, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(id) DO UPDATE SET calendar_id = ?2, first_day = ?3, last_day = ?4, data = ?5, updated_at = ?6",
-            params![e.id, e.calendar_id, first, last, serde_json::to_string(&e.data)?, now_ms()],
-        )?;
-        Ok(())
+        self.require(Action::Edit)?;
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        write_event(&tx, &e.id, &e.calendar_id, &e.data)?;
+        crate::crdt::commit(tx, &mut self.crdt)
     }
 
     /// Delete an own event; true if it existed.
     pub fn cal_delete_event(&mut self, id: &str) -> Result<bool> {
-        Ok(self.conn.execute("DELETE FROM cal_events WHERE id = ?1", [id])? > 0)
+        self.require(Action::Edit)?;
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let there = tx.execute("DELETE FROM cal_events WHERE id = ?1", [id])? > 0;
+        crate::crdt::commit(tx, &mut self.crdt)?;
+        Ok(there)
     }
 
     /// One own event.
@@ -172,6 +204,12 @@ impl Store {
 
     /// Create or update a subscription's settings (not its fetch status).
     pub fn cal_put_source(&mut self, s: &Source) -> Result<()> {
+        if s.provider == CAL_JOINT {
+            // (its color and whether it is seen, on this device)
+            self.require(Action::LocalDevice)?;
+        } else {
+            self.require(Action::OwnCalendars)?;
+        }
         self.conn.execute(
             "INSERT INTO cal_sources(id, provider, name, config, color, visible, interval_min, sort, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -183,10 +221,9 @@ impl Store {
 
     /// Delete a subscription, its cached items and its queued changes.
     pub fn cal_delete_source(&mut self, id: &str) -> Result<()> {
+        self.require(Action::OwnCalendars)?;
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM cal_outbox WHERE source_id = ?1", [id])?;
-        tx.execute("DELETE FROM cal_source_items WHERE source_id = ?1", [id])?;
-        tx.execute("DELETE FROM cal_sources WHERE id = ?1", [id])?;
+        delete_source(&tx, id)?;
         tx.commit()?;
         Ok(())
     }
@@ -194,6 +231,7 @@ impl Store {
     /// Record the outcome of a fetch attempt: on success `ok_ms` is the new age of the copy and the
     /// error is cleared; on failure the copy (and its age) stay as they were.
     pub fn cal_set_source_status(&mut self, id: &str, attempt_ms: i64, ok_ms: Option<i64>, error: Option<&str>) -> Result<()> {
+        self.require(Action::OwnCalendars)?;
         self.conn.execute(
             "UPDATE cal_sources SET last_attempt_ms = ?2, last_ok_ms = COALESCE(?3, last_ok_ms), last_error = ?4 WHERE id = ?1",
             params![id, attempt_ms, ok_ms, error],
@@ -203,6 +241,7 @@ impl Store {
 
     /// Replace the cached items of a source by a fresh fetch, in one transaction.
     pub fn cal_replace_items(&mut self, source_id: &str, items: &[ExternalItem]) -> Result<()> {
+        self.require(Action::OwnCalendars)?;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM cal_source_items WHERE source_id = ?1", [source_id])?;
         {

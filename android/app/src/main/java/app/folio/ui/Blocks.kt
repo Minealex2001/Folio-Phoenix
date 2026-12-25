@@ -1,0 +1,288 @@
+package app.folio.ui
+
+import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.setValue
+import android.view.inputmethod.InputConnectionWrapper
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.folio.Line
+import app.folio.PageState
+import app.folio.Phone
+import app.folio.Place
+import app.folio.core.pieces
+import app.folio.core.tr
+import kotlinx.coroutines.withContext
+
+@Composable
+fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
+    val r = l.row
+    val left by animateDpAsState((r.depth.toInt().coerceAtMost(8) * 22).dp, label = "depth")
+    Row(Modifier.fillMaxWidth().padding(start = left)) {
+        when (r.kind) {
+            "divider" -> androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 14.dp), color = colors.lineStrong)
+            "image" -> Picture(phone, r.picture, r.label)
+            "bullet" -> { Mark { Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(colors.second)) }; Words(phone, page, l) }
+            "numbered" -> { Mark { Text("${r.number}.", color = colors.second, style = MaterialTheme.typography.bodyMedium) }; Words(phone, page, l) }
+            "toggle" -> { Mark { Glyph("chevron-down", null, size = 16.dp, tint = colors.faint) }; Words(phone, page, l) }
+            "todo", "task" -> {
+                Tick(r.done, l.text, Modifier.offset(x = (-9).dp).padding(end = 0.dp), r.kind == "task", page.writable && !still) { page.tick(l) }
+                Column(Modifier.weight(1f).offset(x = (-9).dp).padding(top = 5.dp)) {
+                    Words(phone, page, l)
+                    r.task?.due?.let { Text(dayText(it), color = colors.faint, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            "quote" -> { val c = colors.accent; Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).drawBehind { drawRoundRect(c, Offset.Zero, androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())) }.padding(start = 14.dp)) { Words(phone, page, l) } }
+            "callout" -> Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.accentSoft).padding(14.dp, 8.dp)) {
+                Box(Modifier.width(28.dp).padding(top = 5.dp)) { r.icon?.takeIf { i -> i.none { it in 'a'..'z' } }?.let { Text(it) } ?: Glyph("info", null, size = 18.dp, tint = colors.accent) }
+                Words(phone, page, l)
+            }
+            "code" -> Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.sunken).border(1.dp, colors.line, RoundedCornerShape(12.dp)).padding(14.dp, 8.dp)) { Words(phone, page, l) }
+            "canvas" -> if (still) Told(r) else BoardCard(phone, page, l.id)
+            "meeting_note" -> if (still) Told(r) else MeetingCard(phone, page, l.id)
+            "table" -> if (still) Told(r) else GridCard(phone, page, l)
+            "kanban" -> if (still) Told(r) else KanbanBlock(phone, page, l)
+            "database" -> if (still) Told(r) else DataCard(phone, page, l)
+            "equation", "mermaid" -> Drawn(phone, page, l, still)
+            "column_list" -> if (still) Told(r) else Columns(phone, page, l)
+            "template_button" -> if (still) Told(r) else TemplateButton(phone, page, l)
+            "file", "audio", "video" -> if (r.file == null && r.way != null) Way(phone, r) else FileCard(phone, r)
+            else -> if (r.way != null) Way(phone, r) else if (r.writable || r.label.isEmpty()) Words(phone, page, l) else Told(r)
+        }
+    }
+}
+
+/** What the phone does not show yet: what it is. */
+@Composable
+private fun Told(r: app.folio.core.BlockRow) = Row(
+    Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.surface).border(1.dp, colors.line, RoundedCornerShape(12.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    Glyph("layers", null, size = 18.dp, tint = colors.faint)
+    Text(r.label, Modifier.padding(start = 10.dp), colors.second, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+private fun Mark(content: @Composable () -> Unit) = Box(Modifier.width(26.dp).height(34.dp), Alignment.CenterStart) { content() }
+
+@Composable
+private fun style(l: Line): TextStyle {
+    val t = MaterialTheme.typography
+    val base = when (l.row.kind) {
+        "h1" -> t.headlineMedium.copy(fontSize = 25.sp, lineHeight = 32.sp, color = colors.strong)
+        "h2" -> t.titleLarge.copy(fontSize = 21.sp, lineHeight = 28.sp, color = colors.strong)
+        "h3" -> t.titleLarge.copy(fontSize = 18.sp, lineHeight = 25.sp, color = colors.strong)
+        "code" -> t.bodyMedium.copy(fontFamily = mono, fontSize = 13.5.sp, color = colors.text)
+        else -> t.bodyLarge.copy(color = colors.text)
+    }
+    return if (l.row.done) base.copy(color = colors.faint, textDecoration = TextDecoration.LineThrough) else base
+}
+
+/** Hears the Backspace of the keyboard at the start of a block, where there is nothing for the field to delete. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun Backspace(page: PageState, l: Line, content: @Composable () -> Unit) {
+    val hear = remember(l) {
+        PlatformTextInputInterceptor { request, next ->
+            next.startInputMethod { attrs ->
+                object : InputConnectionWrapper(request.createInputConnection(attrs), false) {
+                    override fun deleteSurroundingText(before: Int, after: Int) = before > 0 && after == 0 && page.backspace(l) || super.deleteSurroundingText(before, after)
+                    override fun deleteSurroundingTextInCodePoints(before: Int, after: Int) = before > 0 && after == 0 && page.backspace(l) || super.deleteSurroundingTextInCodePoints(before, after)
+                }
+            }
+        }
+    }
+    InterceptPlatformTextInput(hear, content)
+}
+
+/** The text of a block: as it looks, or as it is written once it is touched. */
+@Composable
+private fun Words(phone: Phone, page: PageState, l: Line) {
+    val style = style(l)
+    val top = when (l.row.kind) { "h1" -> 20.dp; "h2" -> 16.dp; "h3" -> 12.dp; else -> 5.dp }
+    val around = Modifier.fillMaxWidth().padding(top = top, bottom = 5.dp).heightIn(min = 24.dp)
+    if (page.focus != l.id || !l.row.writable) {
+        val code = l.row.kind == "code"
+        val shown = if (code) AnnotatedString(l.text) else rich(l.text) { link -> open(phone, link) }
+        val laid = remember { arrayOfNulls<TextLayoutResult>(1) }
+        val write = { at: Offset? ->
+            if (l.row.writable) {
+                val n = at?.let { laid[0]?.getOffsetForPosition(it) } ?: shown.length
+                val raw = rawOffset(l.text, shown.text, n)
+                l.field = l.field.copy(selection = TextRange(raw.coerceAtMost(l.field.text.length)))
+                page.focus = l.id
+            }
+        }
+        Text(
+            // What is only read leaves the touch to what it is in.
+            shown, if (l.row.writable) around.pointerInput(l) { detectTapGestures { write(it - Offset(0f, top.toPx())) } }.semantics { onClick { write(null); true } } else around,
+            style = style, onTextLayout = { laid[0] = it },
+        )
+        return
+    }
+    val r = remember { FocusRequester() }
+    LaunchedEffect(Unit) { r.requestFocus() }
+    val changed = remember(l) { InputTransformation { page.typed(l, this) } }
+    val say = tr("mobile-write-hint")
+    Backspace(page, l) { BasicTextField(
+        l.state, around.onPreviewKeyEvent { it.key == Key.Backspace && it.type == KeyEventType.KeyDown && page.backspace(l) }.focusRequester(r).onFocusChanged { if (!it.isFocused) page.flush() }.semantics { contentDescription = say },
+        inputTransformation = changed, textStyle = style, cursorBrush = SolidColor(colors.accent),
+        keyboardOptions = KeyboardOptions(if (l.row.kind == "code") KeyboardCapitalization.None else KeyboardCapitalization.Sentences, autoCorrectEnabled = l.row.kind != "code"),
+        decorator = { inner -> Box { if (l.text.isEmpty()) Text(say, style = style.copy(color = colors.faint, textDecoration = null)); inner() } },
+    ) }
+}
+
+/** Where the [n]th letter of [shown] is in [raw], which has the marks too. */
+internal fun rawOffset(raw: String, shown: String, n: Int): Int {
+    if (n >= shown.length) return raw.length
+    var i = 0
+    for (k in 0 until n) {
+        val at = raw.indexOf(shown[k], i)
+        if (at < 0) return raw.length
+        i = at + 1
+    }
+    return i
+}
+
+internal fun open(phone: Phone, link: String) {
+    val page = link.removePrefix("folio://open/")
+    if (page != link) return phone.go(Place.Page(page.substringBefore('#')))
+    // Only what a browser or the mail opens: a link in a note cannot start any other app.
+    if (link.startsWith("https://") || link.startsWith("http://") || link.startsWith("mailto:")) runCatching {
+        phone.getApplication<android.app.Application>().startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+val MARKER = mapOf("yellow" to Color(0xFFE8C84A), "green" to Color(0xFF7DBE6E), "blue" to Color(0xFF6FA8DC), "pink" to Color(0xFFE08BB0), "orange" to Color(0xFFE5A05C))
+
+/** Folio's inline Markdown, as it looks. */
+@Composable
+fun rich(text: String, onLink: ((String) -> Unit)? = null): AnnotatedString {
+    val c = colors
+    val mono = mono
+    return remember(text, c) {
+        buildAnnotatedString {
+            for (p in pieces(text)) {
+                val lines = listOfNotNull(if (p.strike) TextDecoration.LineThrough else null, if (p.underline) TextDecoration.Underline else null)
+                val s = SpanStyle(
+                    fontWeight = if (p.bold) FontWeight.Bold else null,
+                    fontStyle = if (p.italic) FontStyle.Italic else null,
+                    fontFamily = if (p.code) mono else null,
+                    background = if (p.code) c.chip else p.highlight?.let { (MARKER[it] ?: Color(0xFFE8C84A)).copy(alpha = .32f) } ?: Color.Unspecified,
+                    color = if (p.link != null) c.accent else Color.Unspecified,
+                    textDecoration = if (lines.isEmpty()) null else TextDecoration.combine(lines),
+                )
+                val link = p.link
+                if (link != null && onLink != null) withLink(LinkAnnotation.Clickable(link, TextLinkStyles(s)) { onLink(link) }) { append(p.text) }
+                else withStyle(s) { append(p.text) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Picture(phone: Phone, hash: String?, label: String) {
+    val nb = phone.notebook
+    val bitmap by produceState<ImageBitmap?>(null, hash, phone.files) {
+        if (value == null && hash != null && nb != null) value = withContext(phone.calls) { runCatching { nb.picture(hash) }.getOrNull()?.let(::decode) }
+    }
+    val b = bitmap
+    if (b != null) Image(b, label, Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillWidth)
+    else Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(colors.surface).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Glyph("image", null, tint = colors.faint)
+        Text(tr("mobile-picture-coming"), Modifier.padding(top = 8.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Not larger than a screen needs: a photograph whole would fill the memory. */
+fun decode(bytes: ByteArray): ImageBitmap? {
+    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+    var by = 1
+    while (maxOf(o.outWidth, o.outHeight) / (by * 2) >= 1400) by *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = by })?.asImageBitmap()
+}

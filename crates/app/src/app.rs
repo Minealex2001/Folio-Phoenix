@@ -13,7 +13,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_core::PageTreeEntry;
 use folio_store::Store;
@@ -82,8 +82,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::keys::cmd!("j"), ToggleQuill, Some(ROOT_CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("w"), CloseTab, Some(ROOT_CONTEXT)),
         KeyBinding::new("f11", ToggleZen, Some(ROOT_CONTEXT)),
-        KeyBinding::new(crate::nav_history::keys(cfg!(target_os = "macos")).0, NavBack, Some(ROOT_CONTEXT)),
-        KeyBinding::new(crate::nav_history::keys(cfg!(target_os = "macos")).1, NavForward, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::nav_history::keys(crate::keys::mac()).0, NavBack, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::nav_history::keys(crate::keys::mac()).1, NavForward, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-tab", NextTab, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-shift-tab", PrevTab, Some(ROOT_CONTEXT)),
         KeyBinding::new("delete", TrashSelected, Some(SIDEBAR_CONTEXT)),
@@ -174,6 +174,10 @@ pub enum Dest {
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuKind {
     Notebooks,
+    /// The «…» of a row of «Libretas»: its id here and in the account.
+    NotebookRow { local: Option<String>, cloud: Option<folio_cloud_proto::Uuid> },
+    /// «Importar» of «Libretas».
+    NotebookImport,
     /// Context menu of a tree row (page id).
     Tree(String),
     /// The «+» of the «Notas» header: a page or a folder at the root, or a section.
@@ -201,6 +205,9 @@ pub struct FolioApp {
     pub(crate) meet: crate::meetings_glue::Meet,
     /// Quill: the hub and its views (`quill/`).
     pub(crate) quill: crate::quill::Quill,
+    /// Folio Cloud: the account, its sync engine and their state (`cloud/`).
+    pub(crate) cloud: gpui::Entity<crate::cloud::Cloud>,
+    pub(crate) cloud_ui: crate::cloud::ui::CloudUi,
     /// Meetings from the calendar: notices, prepared notes, the end-of-event question (`cal_meet.rs`).
     pub(crate) calmeet: crate::cal_meet::CalMeet,
     pub(crate) calls: crate::call_detect::Calls,
@@ -208,6 +215,8 @@ pub struct FolioApp {
     pub(crate) history: Entity<HistoryPanel>,
     /// The "Enlaces" tab of the right panel (see `links_view.rs`).
     pub(crate) links: Entity<LinksPanel>,
+    /// Bringing a version from the cloud.
+    pub(crate) version_task: Option<gpui::Task<()>>,
     pub(crate) preview: Option<Entity<PreviewView>>,
     pub(crate) preview_sub: Option<gpui::Subscription>,
     pub(crate) trash_view: Option<Entity<TrashView>>,
@@ -249,6 +258,8 @@ pub struct FolioApp {
     pub(crate) sidebar_scroll: UniformListScrollHandle,
     pub(crate) sidebar_message: Option<(SharedString, bool)>,
     pub(crate) sidebar_focus: FocusHandle,
+    /// Has the keys when what had them is gone (a menu, a dialog): the shortcuts and Escape still arrive.
+    pub(crate) keys_focus: FocusHandle,
     /// Drag and drop, inline rename and «Mover a…» in the page tree (`tree_ui.rs`).
     pub(crate) tree_ui: crate::tree_ui::TreeUi,
     pub(crate) tabs: Tabs,
@@ -270,6 +281,9 @@ pub struct FolioApp {
     pub(crate) panel_auto_closed: bool,
     /// Whether the window was too narrow for the side panel, the last time it was drawn.
     pub(crate) was_narrow: Option<bool>,
+    pub(crate) phone: crate::phone::Phone,
+    /// The edge of a side column being dragged (`side_resize.rs`).
+    pub(crate) resize: Option<crate::side_resize::Resize>,
     pub(crate) current_heading: Option<usize>,
     pub(crate) settings: Settings,
     pub(crate) settings_dir: Option<PathBuf>,
@@ -283,11 +297,12 @@ pub struct FolioApp {
     pub(crate) upd: crate::updates::UpdateGlue,
     /// The crash report offered on this start, while its dialog is up (`crash_ui.rs`).
     pub(crate) crash: Option<(Entity<crate::crash_ui::CrashDialog>, gpui::Subscription)>,
+    /// What a browser cannot do, being said (`desktop_only.rs`).
+    pub(crate) desktop_only: Option<crate::desktop_only::Open>,
     pub(crate) save_state: SaveState,
     pub(crate) perf: Rc<RefCell<Perf>>,
     /// Stress mode: nothing is stored.
     pub(crate) in_memory: bool,
-    open_largest: bool,
     bench_round: u32,
     bench_blocks: usize,
     _startup_task: Option<Task<()>>,
@@ -304,6 +319,8 @@ pub struct FolioApp {
     nav_block: Option<(String, String)>,
     /// Modo zen: only the page, full screen (never kept across restarts).
     pub(crate) zen: Option<Zen>,
+    /// Cut, copy and paste with the right button or a finger (`text_menu.rs`).
+    pub(crate) text_menu: Entity<crate::text_menu::TextMenu>,
     /// Last time the mouse moved in zen: the exit button shows for a moment after it.
     pub(crate) zen_moved: Option<Instant>,
     /// The pointer is over the exit button (it does not fade then).
@@ -419,6 +436,9 @@ impl FolioApp {
                 this.toast(message.clone(), tone, action, cx);
             }
             // an edit was tried on a locked page: say so, and offer to unlock it
+            PageEvent::Locked if this.page.read(cx).is_reader() => this.toast_info(folio_i18n::tr!("cloud-share-read-only"), cx),
+            PageEvent::Caret => this.cloud_here(cx),
+            PageEvent::Published => this.publish_page_open(cx),
             PageEvent::Locked => {
                 let unlock: crate::toasts::ToastFn = Rc::new(|this: &mut FolioApp, cx: &mut Context<FolioApp>| {
                     this.page.update(cx, |p, cx| p.set_locked(false, cx));
@@ -469,13 +489,21 @@ impl FolioApp {
         crate::notified::init(settings_dir.as_deref(), crate::clock::Clock::now().now_ms);
         let meet = crate::meetings_glue::Meet::new(page.clone(), cx);
         let upd = crate::updates::UpdateGlue::new(settings_dir.as_deref());
+        let data = startup.data_dir.clone().or_else(|| crate::paths::data_dir().ok()).unwrap_or_default();
+        let cloud = cx.new(|cx| crate::cloud::Cloud::new(data, cx));
+        cx.subscribe(&cloud, |this, _, ev, cx| this.on_cloud_event(ev, cx)).detach();
+        #[cfg(debug_assertions)]
+        cx.spawn(async |this, cx| this.update(cx, |app, cx| app.cloud_test_remote(cx)).ok()).detach();
         let mut this = Self {
             quill,
+            cloud,
+            cloud_ui: Default::default(),
             screens,
             meet,
             page,
             history,
             links,
+            version_task: None,
             preview: None,
             preview_sub: None,
             trash_view: None,
@@ -504,6 +532,7 @@ impl FolioApp {
             sidebar_scroll: UniformListScrollHandle::new(),
             sidebar_message: None,
             sidebar_focus: cx.focus_handle(),
+            keys_focus: cx.focus_handle(),
             tree_ui: Default::default(),
             tabs: Tabs::new(),
             trash_target: None,
@@ -519,6 +548,8 @@ impl FolioApp {
             panel: Presence::new(true),
             panel_auto_closed: false,
             was_narrow: None,
+            phone: crate::phone::Phone::new(),
+            resize: None,
             current_heading: None,
             settings,
             settings_dir,
@@ -529,10 +560,10 @@ impl FolioApp {
             impex: Default::default(),
             upd,
             crash: None,
+            desktop_only: None,
             save_state: SaveState::Saved,
             perf,
             in_memory: false,
-            open_largest: startup.open_largest,
             bench_round: 0,
             bench_blocks: 0,
             _startup_task: None,
@@ -544,6 +575,7 @@ impl FolioApp {
             nav_pending: false,
             nav_block: None,
             zen: None,
+            text_menu: crate::text_menu::TextMenu::new(cx),
             zen_moved: None,
             zen_hover: false,
             zen_fade: None,
@@ -556,6 +588,8 @@ impl FolioApp {
         this.quill_subscribe(cx);
         this.offer_crash_report(cx);
         this.offer_relocate(cx);
+        #[cfg(debug_assertions)]
+        this.cloud_start_dialog(cx);
         this._status_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(120)).await;
@@ -627,11 +661,11 @@ impl FolioApp {
         self.history_tick(cx);
         self.security_tick(cx);
         self.links_tick(cx);
-        self.graph_panel_tick(cx);
         self.backup_tick(cx);
         self.update_tick(cx);
         self.crash_tick(cx);
         self.quill_tick(cx);
+        self.publish_tick(cx);
         self.voices_settings_tick(cx);
         if self.page.update(cx, |p, _| p.refresh_stats()) {
             cx.notify();
@@ -655,7 +689,7 @@ impl FolioApp {
             if st == SaveState::Saved {
                 self.screens_dirty(cx);
                 self.links.update(cx, |l, _| l.mark_dirty());
-                self.screens.graph_panel.update(cx, |g, _| g.mark_dirty());
+                self.publish_changed();
             }
             self.save_state = st;
             cx.notify();
@@ -737,15 +771,18 @@ impl FolioApp {
                 self.expanded = n.expanded.iter().cloned().collect();
                 self.expanded_stored = Some(n.expanded.clone());
                 self.rows_changed();
+                crate::capture_into::opened(n.tasks_into, n.writer.clone(), cx);
                 self.push_directory(cx);
                 self.sidebar_message =
                     if self.rows.is_empty() { Some((folio_i18n::tr!("shell-app-no-pages", shortcut = crate::wording::shortcut("Mod+N")).into(), false)) } else { None };
                 self.db = Some(n.info.db.clone());
+                if let Ok(s) = n.reader.lock() {
+                    crate::meetings_glue::set_this_device(s.actor().device);
+                }
                 self.notebook_prefs_opened(&n.info.db, n.notebook_prefs.as_deref(), cx);
                 self.backup_notebook_opened(cx);
                 self.history.update(cx, |h, _| h.set_context(Some(n.info.db.clone()), Some(n.writer.clone())));
                 self.links.update(cx, |l, cx| l.set_context(Some(n.info.db.clone()), Some(n.writer.clone()), cx));
-                self.screens.graph_panel.update(cx, |g, cx| g.set_db(Some(n.info.db.clone()), cx));
                 self.refresh_trash_count(cx);
                 self.refresh_screens(Duration::ZERO, cx);
                 self.reader = Some(n.reader);
@@ -754,21 +791,22 @@ impl FolioApp {
                 self.writer = Some(n.writer);
                 self.quill_notebook(cx);
                 self.start_cal_sync(cx);
+                if !self.in_memory {
+                    self.cloud.update(cx, |c, cx| c.opened(n.info.db.clone(), cx));
+                }
                 if let Some(open) = n.panel_open {
                     self.panel = Presence::new(open);
                 }
-                self.page.update(cx, |p, cx| p.set_empty(folio_i18n::tr!("shell-app-select-page"), cx));
-                if self.open_largest {
-                    match n.largest_page.and_then(|id| self.rows.iter().position(|r| r.id == id)) {
-                        Some(ix) => {
-                            let id = self.rows[ix].id.clone();
-                            self.go_to(&id, Dest::Current, None, false, cx);
-                        }
-                        None => self.page.update(cx, |p, cx| p.set_empty(folio_i18n::tr!("shell-app-no-blocks"), cx)),
-                    }
-                } else if let Some(first) = self.rows.iter().find(|r| !r.folder) {
-                    let id = first.id.clone();
-                    self.go_to(&id, Dest::Current, None, false, cx);
+                self.page.update(cx, |p, cx| p.set_empty("", cx));
+                // (only when starting with `--open-largest`)
+                match n.largest_page.and_then(|id| self.rows.iter().find(|r| r.id == id)).map(|r| r.id.clone()) {
+                    Some(id) => self.go_to(&id, Dest::Current, None, false, cx),
+                    // A notebook opens at its Home, whether Folio starts, it is unlocked or another one was open.
+                    None => self.show_main(crate::screens::MainView::Home, cx),
+                }
+                #[cfg(target_family = "wasm")]
+                if let Some(link) = crate::web::to_copy() {
+                    self.cloud_page_open(link, cx);
                 }
             }
         }
@@ -782,7 +820,14 @@ impl FolioApp {
         if self.in_memory || self.notebook_id.as_deref() == Some(id) {
             return;
         }
+        // The rest of the app can be used while something is imported or exported: it needs this notebook.
+        if self.impex_running(cx) {
+            self.toast_info(folio_i18n::tr!("data-impex-wait"), cx);
+            return;
+        }
+        self.impex_leave(cx);
         let leaving = self.backup_target();
+        self.close_settings_tab(cx);
         self.close_notebook(cx);
         self.backup_on_leave(leaving, cx);
         let startup = Startup { source: Source::Notebook(id.to_string()), open_largest: false, data_dir: self.data_dir.clone() };
@@ -792,6 +837,7 @@ impl FolioApp {
 
     /// Write everything out and close the open notebook (the window is left empty).
     pub(crate) fn close_notebook(&mut self, cx: &mut Context<Self>) {
+        self.cloud.update(cx, |c, _| c.release());
         // Quill lets go of the notebook (its indexer and conversation) before the writer shuts down.
         self.quill.hub.update(cx, |h, cx| h.set_notebook(None, cx));
         self.bk.prefs = None;
@@ -845,6 +891,7 @@ impl FolioApp {
     pub(crate) fn push_directory(&mut self, cx: &mut Context<Self>) {
         let pages: Vec<(String, String, Option<String>)> =
             self.rows.iter().map(|r| (r.id.clone(), r.title.to_string(), r.emoji.as_ref().map(|e| e.to_string()))).collect();
+        let sections = self.rows.iter().filter(|r| r.section).map(|r| r.id.clone()).collect();
         let page = self.page.clone();
         self.dir_task = Some(cx.spawn(async move |_, cx| {
             cx.background_executor().timer(Duration::from_millis(200)).await;
@@ -853,6 +900,8 @@ impl FolioApp {
                     crate::mention::Directory::new(pages.into_iter().map(|(i, t, e)| crate::mention::Entry::new(i, t, e)).collect())
                 })
                 .await;
+            let dir = Arc::new(dir);
+            cx.update(|cx| crate::capture_into::directory(dir.clone(), sections, cx));
             page.update(cx, |p, cx| p.set_directory(dir, cx));
         }));
     }
@@ -951,7 +1000,7 @@ impl FolioApp {
             at,
             count: before.abs_diff(after),
             opening: after > before,
-            since: std::time::Instant::now(),
+            since: web_time::Instant::now(),
         });
         cx.notify();
     }
@@ -1091,18 +1140,20 @@ impl FolioApp {
         }
     }
 
-    /// No tab is open: the page area shows its empty state.
+    /// No tab is open: Home.
     pub(crate) fn show_no_page(&mut self, cx: &mut Context<Self>) {
         self.leave_screens(cx);
         self.history.update(cx, |h, cx| h.show_page(None, cx));
         self.links.update(cx, |l, cx| l.show_page(None, cx));
-        self.screens.graph_panel.update(cx, |g, cx| g.show_page(None, cx));
         self.selected = None;
         self.load_task = None;
         self.page.update(cx, |p, cx| {
             p.set_loading("".into(), None, None, cx);
-            p.set_empty(folio_i18n::tr!("shell-app-select-page"), cx);
+            p.set_empty("", cx);
         });
+        if self.screens.main == crate::screens::MainView::Page {
+            self.show_main(crate::screens::MainView::Home, cx);
+        }
         cx.notify();
     }
 
@@ -1128,7 +1179,6 @@ impl FolioApp {
         self.leave_screens(cx);
         self.history.update(cx, |h, cx| h.show_page(Some(id.clone()), cx));
         self.links.update(cx, |l, cx| l.show_page(Some(id.clone()), cx));
-        self.screens.graph_panel.update(cx, |g, cx| g.show_page(Some(id.clone()), cx));
         self.selected = Some(ix);
         self.reveal(ix, false);
         self.scroll_to_row(ix);
@@ -1221,6 +1271,9 @@ impl FolioApp {
     // -- pages: create / trash ---------------------------------------------------------
 
     pub(crate) fn new_page(&mut self, parent: Option<String>, dest: Dest, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let Some(writer) = self.writer.clone() else { return };
         let rx = writer.create_page(parent.as_deref(), "");
         self.op_task = Some(cx.spawn(async move |this, cx| {
@@ -1240,6 +1293,9 @@ impl FolioApp {
     }
 
     pub(crate) fn ask_trash(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         let Some(row) = self.rows.get(ix) else { return };
         if self.writer.is_none() {
             return;
@@ -1247,11 +1303,17 @@ impl FolioApp {
         let (id, title, section) = (row.id.clone(), row.display_title(), row.section);
         // A section asks where its pages go: another section first, else out of sections, else nothing to ask.
         self.tree_ui.section_fate = section.then(|| match self.other_sections(&id).first() {
+            _ if self.section_pages(ix).is_empty() => crate::tree_ui::SectionFate::Trash,
             Some(&r) => crate::tree_ui::SectionFate::To(self.rows[r].id.clone()),
-            None if !self.section_pages(ix).is_empty() => crate::tree_ui::SectionFate::Loose,
-            None => crate::tree_ui::SectionFate::Trash,
+            None => crate::tree_ui::SectionFate::Loose,
         });
         self.trash_target = Some((id, title));
+        // Asked only where there is something to choose: the rest is taken back with «Deshacer».
+        let choose = self.trash_target_is_full_folder() || !matches!(self.tree_ui.section_fate, None | Some(crate::tree_ui::SectionFate::Trash));
+        if !choose {
+            window.focus(&self.sidebar_focus, cx);
+            return self.trash_now(cx);
+        }
         let hold = tokens(cx).motion_base;
         self.trash_dialog.set(true, hold, cx);
         window.focus(&self.confirm_focus, cx);
@@ -1274,6 +1336,10 @@ impl FolioApp {
         let hold = tokens(cx).motion_base;
         self.trash_dialog.set(false, hold, cx);
         window.focus(&self.sidebar_focus, cx);
+        self.trash_now(cx);
+    }
+
+    fn trash_now(&mut self, cx: &mut Context<Self>) {
         let (Some(writer), Some((id, title))) = (self.writer.clone(), self.trash_target.clone()) else { return };
         if let Some(fate) = self.tree_ui.section_fate.take() {
             self.delete_section(&id, fate, cx);
@@ -1350,7 +1416,7 @@ impl FolioApp {
         cx.notify();
     }
 
-    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.is_some() && self.search_presence.is_open() {
             if let Some(v) = &self.search {
                 v.update(cx, |v, cx| v.set_leaving(cx));
@@ -1501,7 +1567,7 @@ impl FolioApp {
 
 impl FolioApp {
     /// Where back and forward would come back to now (a version preview or a meeting are not places).
-    fn nav_here(&self) -> Option<crate::nav_history::Place> {
+    pub(crate) fn nav_here(&self) -> Option<crate::nav_history::Place> {
         use crate::nav_history::Place;
         use crate::screens::MainView;
         match self.screens.main {
@@ -1544,7 +1610,10 @@ impl FolioApp {
         if self.menu.is_open() || self.search.is_some() || self.trash_target.is_some() || folio_ui::overlays::modal_shown(window, cx) {
             return;
         }
-        let Some(place) = self.nav.step(delta).cloned() else { return };
+        // From a meeting or a preview, which are not places, back is where it was opened from.
+        let over = delta < 0 && self.nav_here().is_none();
+        let place = if over { self.nav.current() } else { self.nav.step(delta) };
+        let Some(place) = place.cloned() else { return };
         crate::diag::debug("nav: step", &[("delta", (delta as i64).into())]);
         match place {
             // (its tab, if it has one, remembers its scroll)

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use folio_core::Block;
@@ -161,7 +161,7 @@ impl Sink {
 }
 
 /// Attachments of the notebook by hash, original v1 name and canonical path.
-struct Assets {
+pub(crate) struct Assets {
     by_hash: HashMap<String, AttachmentInfo>,
     by_v1: HashMap<String, String>,
     /// hash → path components of the exported copy.
@@ -171,6 +171,20 @@ struct Assets {
 }
 
 impl Assets {
+    pub(crate) fn new(atts: Vec<AttachmentInfo>, taken: Taken, dir: Vec<String>) -> Assets {
+        Assets {
+            by_v1: atts.iter().filter_map(|a| a.original_name.clone().map(|n| (n, a.hash.clone()))).collect(),
+            by_hash: atts.into_iter().map(|a| (a.hash.clone(), a)).collect(),
+            chosen: HashMap::new(),
+            taken,
+            dir,
+        }
+    }
+
+    pub(crate) fn info_of(&self, address: &str) -> Option<&AttachmentInfo> {
+        self.by_hash.get(&self.hash_of(address)?)
+    }
+
     fn hash_of(&self, address: &str) -> Option<String> {
         if let Some(h) = folio_store::attachment_hash_from_path(address) {
             return self.by_hash.contains_key(&h).then_some(h);
@@ -213,6 +227,8 @@ pub(crate) struct PageLinks<'a> {
     stem: Option<&'a str>,
     /// The `.canvas` files of this page: path from the export root, JSON.
     canvases: Vec<(Vec<String>, String)>,
+    /// A page to publish (`web.rs`): its files, instead of paths.
+    pub(crate) web: Option<&'a mut crate::web::Files>,
 }
 
 impl crate::mdout::Links for PageLinks<'_> {
@@ -226,9 +242,15 @@ impl crate::mdout::Links for PageLinks<'_> {
         if !self.embedded.contains(block_id) {
             return None;
         }
+        if self.web.is_some() {
+            return Some(crate::web::anchor(block_id));
+        }
         Some(if self.stem.is_some() { format!("^{}", crate::obsidian::anchor_name(block_id)) } else { block_id.to_string() })
     }
     fn page(&self, id: &str) -> Option<String> {
+        if let Some(w) = &self.web {
+            return w.pages.get(id).map(|n| format!("page-{n}"));
+        }
         self.pages.get(id).map(|p| relative(self.dir, p))
     }
     fn canvas(&mut self, text: &str) -> Option<String> {
@@ -266,6 +288,10 @@ impl crate::mdout::Links for PageLinks<'_> {
         Some(shown)
     }
     fn asset(&mut self, address: &str) -> Option<String> {
+        if self.web.is_some() {
+            let info = &self.assets.by_hash[&self.assets.hash_of(address)?];
+            return self.web.as_mut()?.attachment(info).map(|n| format!("file-{n}"));
+        }
         match self.assets.path_of(address) {
             Some(p) => Some(relative(self.dir, &p)),
             None => {
@@ -276,10 +302,42 @@ impl crate::mdout::Links for PageLinks<'_> {
     }
 }
 
-impl PageLinks<'_> {
+impl<'a> PageLinks<'a> {
+    pub(crate) fn on_web(&self) -> bool {
+        self.web.is_some()
+    }
+
+    /// Is `u` a link out of the notebook that can be written?
+    pub(crate) fn outside(&self, u: &str) -> bool {
+        if self.web.is_some() { crate::web::outside(u) } else { crate::html::safe_href(u) }
+    }
+
+    /// What the `src` of a picture says: the picture itself, or its file among those of a published page.
+    pub(crate) fn picture(&mut self, address: Option<&str>, mime: &str, bytes: Vec<u8>) -> String {
+        use base64::Engine as _;
+        if self.web.is_some() {
+            let info = address.and_then(|a| self.assets.hash_of(a)).map(|h| &self.assets.by_hash[&h]);
+            let w = self.web.as_mut().expect("on the web");
+            let n = match info {
+                Some(i) => w.attachment(i),
+                None => w.add(String::new(), mime, crate::web::Data::Bytes(bytes)),
+            };
+            return format!("file-{}", n.unwrap_or(0));
+        }
+        format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+    }
+
+    /// For a page to publish.
+    pub(crate) fn for_web(store: &'a Store, web: &'a mut crate::web::Files, assets: &'a mut Assets, embedded: &'a std::collections::HashSet<String>, none: &'a HashMap<String, Vec<String>>, headings: &'a HashMap<String, String>, notes: &'a mut Tally) -> PageLinks<'a> {
+        PageLinks { dir: &[], pages: none, assets, store, embedded, headings, here: Default::default(), notes, stem: None, canvases: Vec::new(), web: Some(web) }
+    }
     /// Bytes of a picture (at most 40 MiB), for HTML and PDF.
     pub(crate) fn image_bytes(&mut self, address: &str) -> Option<Vec<u8>> {
         let h = self.assets.hash_of(address)?;
+        if self.web.is_some() && self.assets.by_hash[&h].size > crate::web::MAX_FILE as u64 {
+            self.web.as_mut()?.attachment(&self.assets.by_hash[&h]);
+            return None;
+        }
         if self.assets.by_hash[&h].size > 40 * 1024 * 1024 {
             self.notes.add(&tr!("store-export-note-big-images"), Some(address));
             return None;
@@ -288,7 +346,7 @@ impl PageLinks<'_> {
     }
 }
 
-fn collect(store: &Store, scope: &ExportScope) -> Result<Vec<(folio_core::PageTreeEntry, usize)>> {
+pub(crate) fn collect(store: &Store, scope: &ExportScope) -> Result<Vec<(folio_core::PageTreeEntry, usize)>> {
     let tree = store.page_tree()?;
     let pick = |id: &str| -> Result<Vec<(folio_core::PageTreeEntry, usize)>> {
         let start = tree.iter().position(|e| e.meta.id == id).ok_or_else(|| anyhow!("{}", tr!("store-export-err-page-missing")))?;
@@ -422,13 +480,7 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
             })
             .collect();
         let atts = store.list_attachments()?;
-        let mut assets = Assets {
-            by_v1: atts.iter().filter_map(|a| a.original_name.clone().map(|n| (n, a.hash.clone()))).collect(),
-            by_hash: atts.into_iter().map(|a| (a.hash.clone(), a)).collect(),
-            chosen: HashMap::new(),
-            taken: taken_by_dir.remove(&vec![att_dir.clone()]).unwrap_or_default(),
-            dir: vec![att_dir.clone()],
-        };
+        let mut assets = Assets::new(atts, taken_by_dir.remove(&vec![att_dir.clone()]).unwrap_or_default(), vec![att_dir.clone()]);
         let times = store.page_op_times().unwrap_or_default();
         let mut rep = ExportReport { output: output.clone(), ..Default::default() };
         let mut notes = Tally::default();
@@ -477,7 +529,7 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
                 blocks = crate::obsidian::expand_embeds(store, blocks, &mut vec![e.id.clone()]);
             }
             let stem = (opts.format == ExportFormat::Markdown).then_some(e.stem.as_str());
-            let mut links = PageLinks { dir: &e.dir, pages: &pages, assets: &mut assets, store, embedded: &embedded, headings: &headings, notes: &mut notes, stem, canvases: Vec::new(), here: Default::default() };
+            let mut links = PageLinks { dir: &e.dir, pages: &pages, assets: &mut assets, store, embedded: &embedded, headings: &headings, notes: &mut notes, stem, canvases: Vec::new(), here: Default::default(), web: None };
             let bytes: Vec<u8> = match opts.format {
                 ExportFormat::Markdown => {
                     let mut fm: Vec<(String, Value)> = vec![("title".into(), Value::String(e.title.clone())), ("id".into(), Value::String(e.id.clone()))];

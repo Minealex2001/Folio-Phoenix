@@ -98,6 +98,7 @@ data-security-dlg-no-match = Las dos contraseñas no coinciden.
 data-security-dlg-pw = Contraseña
 data-security-dlg-rep-pw = Repite la contraseña
 data-security-dlg-cant-recover = Folio no puede recuperar esta contraseña. Al terminar te ofreceremos una clave de recuperación.
+data-security-dlg-reseal = Volver a cifrar lo que ya está en la nube
 data-security-dlg-quick-note = La llave solo vale en este equipo y para esta libreta: no viaja en las copias de seguridad. Se apaga si cambias la contraseña o envías la libreta a la papelera.
 data-security-dlg-nb-pw = Contraseña de la libreta
 data-security-dlg-old-key = Si ya imprimiste o guardaste la clave anterior, destrúyela después de guardar la nueva.

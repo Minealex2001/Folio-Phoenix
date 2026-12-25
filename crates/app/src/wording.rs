@@ -26,6 +26,11 @@ pub const OS: Os = if cfg!(windows) {
     Os::Linux
 };
 
+/// The system whose keys are pressed: a browser on a Mac has a Mac's.
+fn keys_os() -> Os {
+    if crate::keys::mac() { Os::MacOs } else { OS }
+}
+
 /// «la bandeja» / «la barra de menús» (“the tray” / “the menu bar”): where Folio's icon lives, for the
 /// middle of a sentence.
 pub fn tray_for(os: Os) -> &'static str {
@@ -83,6 +88,9 @@ pub fn system_name_for(os: Os) -> &'static str {
 /// Where an API key is kept (Quill, `quill/keys.rs`), for the middle of a sentence: «el Administrador
 /// de credenciales de Windows» / «el Llavero de macOS» / «el llavero del sistema» (Secret Service).
 pub fn key_store() -> &'static str {
+    if cfg!(target_arch = "wasm32") {
+        return tr_static!("shell-wording-key-store-web");
+    }
     key_store_for(OS)
 }
 
@@ -177,7 +185,7 @@ pub fn open_in_file_manager_for(os: Os) -> &'static str {
 /// separators: Human Interface Guidelines › Keyboards). Key names are written in Spanish at the call
 /// site (`Mayús`, `Supr`, `Intro`, `clic`) and shown in the interface language («Shift», «Del»…).
 pub fn shortcut(keys: &str) -> String {
-    shortcut_for(OS, keys)
+    shortcut_for(keys_os(), keys)
 }
 
 pub fn shortcut_for(os: Os, keys: &str) -> String {
@@ -187,7 +195,7 @@ pub fn shortcut_for(os: Os, keys: &str) -> String {
 
 /// The same shortcut as separate key caps (for `Kbd` chips): `["Ctrl", "Mayús", "B"]` / `["⌘", "⇧", "B"]`.
 pub fn key_caps(keys: &str) -> Vec<&'static str> {
-    key_caps_for(OS, keys)
+    key_caps_for(keys_os(), keys)
 }
 
 pub fn key_caps_for(os: Os, keys: &str) -> Vec<&'static str> {
@@ -334,6 +342,9 @@ pub fn general_search_words_in(lang: folio_i18n::Lang) -> String {
 }
 
 pub fn system_theme_note() -> &'static str {
+    if cfg!(target_arch = "wasm32") {
+        return tr_static!("shell-wording-system-theme-note-web");
+    }
     system_theme_note_for(OS)
 }
 
@@ -405,7 +416,7 @@ pub fn no_devices_for(os: Os) -> String {
 
 /// The checklist item that teaches search.
 pub fn search_hint() -> &'static str {
-    match OS {
+    match keys_os() {
         Os::MacOs => tr_static!("shell-wording-search-hint-macos"),
         Os::Windows | Os::Linux => tr_static!("shell-wording-search-hint-other"),
     }
@@ -413,7 +424,7 @@ pub fn search_hint() -> &'static str {
 
 /// The task the first-week page seeds about search.
 pub fn search_task() -> &'static str {
-    match OS {
+    match keys_os() {
         Os::MacOs => tr_static!("shell-wording-search-task-macos"),
         Os::Windows | Os::Linux => tr_static!("shell-wording-search-task-other"),
     }
@@ -541,7 +552,7 @@ mod tests {
         let mut files = Vec::new();
         let mut stack = vec![dir.clone()];
         while let Some(d) = stack.pop() {
-            for e in std::fs::read_dir(&d).unwrap().flatten() {
+            for e in folio_store::fs::read_dir(&d).unwrap().flatten() {
                 let p = e.path();
                 if p.is_dir() {
                     stack.push(p);
@@ -556,7 +567,7 @@ mod tests {
             if rel == "wording.rs" {
                 continue;
             }
-            let src = std::fs::read_to_string(&f).unwrap();
+            let src = folio_store::fs::read_to_string(&f).unwrap();
             for (line_no, lit) in string_literals(&src) {
                 let line = src.lines().nth(line_no - 1).unwrap_or("");
                 if line.contains("eprintln!") || is_log_event(&lit) || ALLOWED.iter().any(|a| lit == *a) {
@@ -582,15 +593,15 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../i18n/locales");
         let mut bad = Vec::new();
         let mut n = 0;
-        for lang in std::fs::read_dir(&root).unwrap().flatten() {
+        for lang in folio_store::fs::read_dir(&root).unwrap().flatten() {
             let code = lang.file_name().to_string_lossy().to_string();
-            for e in std::fs::read_dir(lang.path()).unwrap().flatten() {
+            for e in folio_store::fs::read_dir(lang.path()).unwrap().flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
                 if !name.ends_with(".ftl") || name == "shell-wording.ftl" {
                     continue;
                 }
                 n += 1;
-                let text = std::fs::read_to_string(e.path()).unwrap();
+                let text = folio_store::fs::read_to_string(e.path()).unwrap();
                 for (i, line) in text.lines().enumerate() {
                     if line.trim_start().starts_with('#') {
                         continue;

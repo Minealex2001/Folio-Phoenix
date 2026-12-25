@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Instant;
+use web_time::Instant;
 
 use crate::proto::Lane;
 
@@ -84,11 +84,29 @@ pub struct Queue {
 
 impl Queue {
     pub fn start(loader: Loader, out: Sender<Out>) -> Self {
+        Self::open(loader, out, false)
+    }
+
+    /// The model is not loaded until there is something for it.
+    pub fn lazy(loader: Loader, out: Sender<Out>) -> Self {
+        Self::open(loader, out, true)
+    }
+
+    fn open(loader: Loader, out: Sender<Out>, lazy: bool) -> Self {
         let sh = Arc::new(Shared { q: Mutex::new(Q::default()), cv: Condvar::new(), abort: AtomicBool::new(false) });
         let s2 = sh.clone();
         let thread = std::thread::Builder::new()
             .name("folio-transcribe".into())
             .spawn(move || {
+                if lazy {
+                    let mut q = s2.q.lock().unwrap();
+                    while q.finals.is_empty() && q.partial.is_none() {
+                        if q.shutdown {
+                            return;
+                        }
+                        q = s2.cv.wait(q).unwrap();
+                    }
+                }
                 let mut model = match loader() {
                     Ok((m, r)) => {
                         let _ = out.send(Out::Ready(Ok(r)));
@@ -216,12 +234,12 @@ pub mod testing {
 
     impl Transcriber for Echo {
         fn run(&mut self, audio: &[f32], partial: bool, _: Option<&str>, _: Option<&str>, abort: Abort) -> Result<String, String> {
-            let end = Instant::now() + std::time::Duration::from_millis(self.delay_ms);
+            let end = Instant::now() + web_time::Duration::from_millis(self.delay_ms);
             while Instant::now() < end {
                 if abort() {
                     return Err("aborted".into());
                 }
-                std::thread::sleep(std::time::Duration::from_millis(2));
+                std::thread::sleep(web_time::Duration::from_millis(2));
             }
             Ok(format!("{}{} ms", if partial { "… " } else { "" }, audio.len() / 16))
         }
@@ -236,7 +254,7 @@ pub mod testing {
 mod tests {
     use super::*;
     use std::sync::mpsc::channel;
-    use std::time::Duration;
+    use web_time::Duration;
 
     fn req(start: i64, partial: bool) -> Request {
         Request { lane: Lane::Mic, start_ms: start, end_ms: start + 1000, audio: vec![0.0; 16_000], partial, prompt: None, language: None }

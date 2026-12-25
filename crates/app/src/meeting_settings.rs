@@ -287,7 +287,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
             };
             let me = cx.entity();
             models = models
-                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-model")).description(folio_i18n::tr!("meet-settings-model-desc")).control(ctl))
+                .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(folio_i18n::tr!("meet-settings-model")).description(folio_i18n::tr!("meet-settings-model-desc")).control(ctl), cx))
                 .row(
                     SettingsRow::new(folio_i18n::tr!("meet-settings-manage-models")).description(folio_i18n::tr!("meet-settings-manage-models-desc")).control(
                         Button::new("mt-all-models", if unfolded { folio_i18n::tr!("meet-settings-hide") } else { folio_i18n::tr!("meet-settings-show") }).ghost().sm().icon(if unfolded { IconName::ChevronUp } else { IconName::ChevronDown }).on_click(move |_, _, app| {
@@ -352,7 +352,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
         if crate::meeting_models::downloading() {
             // repaint the progress while a download runs
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                cx.background_executor().timer(web_time::Duration::from_millis(400)).await;
                 this.update(cx, |_, cx| cx.notify()).ok();
             })
             .detach();
@@ -414,12 +414,12 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
     col = col.child(
         SettingsSection::new(folio_i18n::tr!("meet-settings-section-devices")).child(
             SettingsGroup::new()
-                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-mic")).description(folio_i18n::tr!("meet-settings-mic-desc")).control(
+                .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(folio_i18n::tr!("meet-settings-mic")).description(folio_i18n::tr!("meet-settings-mic-desc")).control(
                     device_list(t, menu, "mt-mic", &p.mic, &status.mic_devices, installed, cx, |p, v| p.mic = v),
-                ))
-                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-system")).description(folio_i18n::tr!("meet-settings-system-desc")).control(
+                ), cx))
+                .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(folio_i18n::tr!("meet-settings-system")).description(folio_i18n::tr!("meet-settings-system-desc")).control(
                     device_list(t, menu, "mt-sys", &p.system, &status.system_devices, installed, cx, |p, v| p.system = v),
-                ))
+                ), cx))
                 .row(SettingsRow::new(folio_i18n::tr!("meet-settings-language")).description(folio_i18n::tr!("meet-settings-language-desc")).control(langs)),
         ),
     );
@@ -437,14 +437,20 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
         SettingsSection::new(folio_i18n::tr!("meet-settings-section-audio")).child(
             SettingsGroup::new()
                 .row(SettingsRow::new(folio_i18n::tr!("meet-settings-keep-audio")).description(p.retention.explain()).control(retention))
-                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-when-deleted")).description(folio_i18n::tr!("meet-settings-when-deleted-desc"))),
+                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-when-deleted")).description(folio_i18n::tr!("meet-settings-when-deleted-desc")))
+                .row(
+                    SettingsRow::new(folio_i18n::tr!("meet-settings-upload"))
+                        .badge(crate::notebook_prefs::chip())
+                        .description(folio_i18n::tr!("meet-settings-upload-desc"))
+                        .control(Switch::new("mt-upload", p.upload_audio).on_change(edit(cx, |p, v: bool| p.upload_audio = v))),
+                ),
         ),
     );
 
     }
 
-    // Shortcuts
-    if page == MeetingsPage::Recording {
+    // Shortcuts and the floating window: a phone has neither.
+    if page == MeetingsPage::Recording && t.phone.is_none() {
     col = col.child(
         SettingsSection::new(folio_i18n::tr!("meet-settings-section-shortcuts")).child(
             SettingsGroup::new()

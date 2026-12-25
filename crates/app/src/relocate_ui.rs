@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::guide::Guide;
 use folio_ui::mascot::{Gesture, Mode};
@@ -466,9 +466,6 @@ impl FolioApp {
         if self.sec.relocate.is_some() {
             return;
         }
-        // Ajustes closes: the screens cover the window.
-        self.sec.settings = None;
-        self.sec.settings_sub = None;
         self.show_relocate(move |cx| RelocateView::offer(cand, cx), cx);
     }
 

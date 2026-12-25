@@ -32,82 +32,14 @@ pub struct ImportDialog {
 impl DriveView {
     // ------------------------------------------------------------------ delete
 
-    /// Delete, asking first when files are involved (as the old app did; folders alone go at
-    /// once, their files are kept). «Deshacer» is offered afterwards either way.
-    pub(crate) fn request_delete(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Deletes at once: «Deshacer» is offered afterwards, so nothing is asked (the files of a folder are kept).
+    pub(crate) fn request_delete(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         let Some(d) = &self.data else { return };
         let ids: Vec<String> = ids.into_iter().filter(|i| d.entry(i).is_some() || d.folder(i).is_some()).collect();
         if ids.is_empty() {
             return;
         }
-        if ids.iter().any(|i| d.entry(i).is_some()) {
-            self.confirm = Some(ids);
-            self.confirm_presence.set(true, tokens(cx).motion_base, cx);
-            self.menu = None;
-            window.focus(&self.dialog_focus, cx);
-            cx.notify();
-        } else {
-            self.delete_items(ids, cx);
-        }
-    }
-
-    fn close_confirm(&mut self, delete: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let hold = tokens(cx).motion_base;
-        self.confirm_presence.set(false, hold, cx);
-        if let Some(ids) = self.confirm.clone()
-            && delete
-        {
-            self.delete_items(ids, cx);
-        }
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn render_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.confirm_presence.mounted() {
-            self.confirm = None;
-            return None;
-        }
-        let ids = self.confirm.clone()?;
-        let d = self.data.as_ref()?;
-        let files = ids.iter().filter(|i| d.entry(i).is_some()).count();
-        let folders = ids.iter().filter(|i| d.folder(i).is_some()).count();
-        let title = if ids.len() == 1 {
-            let name = d.entry(&ids[0]).map(|e| e.name.clone()).unwrap_or_default();
-            tr!("views-drive-del-title-one", name = name.as_str())
-        } else {
-            tr!("views-drive-del-title-many", count = ids.len())
-        };
-        let mut msg = tr!("views-drive-del-msg", count = files);
-        if folders > 0 {
-            msg.push_str(&format!(" {}", tr!("views-drive-del-folders-note")));
-        }
-        msg.push_str(&format!(" {}", tr!("views-drive-del-undo-note")));
-        let dialog = ConfirmDialog::new(title, msg)
-            .confirm_label(folio_i18n::tr_static!("common-delete"))
-            .cancel_label(folio_i18n::tr_static!("common-cancel"))
-            .danger(true)
-            .leaving(!self.confirm_presence.is_open())
-            .epoch(self.confirm_presence.epoch())
-            .on_confirm(cx.listener(|this, _, window, cx| this.close_confirm(true, window, cx)))
-            .on_cancel(cx.listener(|this, _, window, cx| this.close_confirm(false, window, cx)));
-        let layer = div()
-            .id("dv-confirm")
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| match ev.keystroke.key.as_str() {
-                "escape" => {
-                    cx.stop_propagation();
-                    this.close_confirm(false, window, cx);
-                }
-                "enter" => {
-                    cx.stop_propagation();
-                    this.close_confirm(true, window, cx);
-                }
-                _ => {}
-            }))
-            .size_full()
-            .child(dialog);
-        Some(window_layer(window, layer))
+        self.delete_items(ids, cx);
     }
 
     // ------------------------------------------------------------------ «Desde la libreta»
@@ -346,7 +278,7 @@ impl DriveView {
                 let hover = t.surface_hover;
                 list = list.child(
                     folio_ui::tap(("dv-imp", i))
-                        .h(px(34.))
+                        .min_h(px(34.))
                         .px(t.space_2)
                         .flex()
                         .flex_none()
@@ -382,7 +314,8 @@ impl DriveView {
         let dialog = Dialog::new(folio_i18n::tr_static!("views-drive-imp-title"))
             .icon(IconName::Link, false)
             .subtitle(tr!("views-drive-imp-subtitle", place = place.as_str()))
-            .width(px(540.))
+            .width(px(440.))
+            .beside()
             .leaving(!dlg.presence.is_open())
             .epoch(dlg.presence.epoch())
             .on_backdrop_click(cx.listener(|this, _, window, cx| this.close_import(window, cx)))
@@ -458,6 +391,7 @@ impl DriveView {
                 Source::Remote(u) => tr!("views-drive-loc-url", url = u.as_str()),
                 Source::File(p) => tr!("views-drive-loc-file", path = p.as_str()),
                 _ => match self.present.get(&e.url) {
+                    Some(false) if crate::attach::awaited(&e.url) => folio_i18n::tr!("editor-blocks-awaited").into(),
                     Some(false) => folio_i18n::tr!("views-drive-loc-missing").into(),
                     Some(true) => folio_i18n::tr!("views-drive-loc-saved").into(),
                     None => folio_i18n::tr!("views-drive-loc-checking").into(),

@@ -1,0 +1,4 @@
+[bindings.kotlin]
+package_name = "app.folio.core"
+cdylib_name = "folio_mobile"
+android = true

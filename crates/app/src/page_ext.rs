@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::Duration;
+use web_time::Duration;
 
 use gpui::{
     Anchor, AnyElement, App, Context, DispatchPhase, Edges, ExternalPaths, MouseButton, MouseMoveEvent,
@@ -42,6 +42,8 @@ pub enum ImgState {
     Loading,
     Ready { image: Arc<gpui::Image>, size: Option<(u32, u32)> },
     Broken(SharedString),
+    /// The notebook is synced and the picture has not come yet from the device that has it.
+    Awaited,
     /// A remote picture that is not downloaded (the setting is off and nobody asked for it).
     RemoteOff,
 }
@@ -135,6 +137,8 @@ pub struct DragState {
     pub roots: Vec<usize>,
     /// Where it would land: insertion index in `doc.blocks`, depth of the root, line position (window coords).
     pub target: Option<DropTarget>,
+    /// How far into the block a finger has it (see `hold_block_at`).
+    pub held_at: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,11 +168,15 @@ pub enum TableOp {
 }
 
 pub struct PageExt {
+    /// What the keyboard of the screen covered in the last frame.
+    pub keyboard: Pixels,
     pub editing_cell: Option<(usize, usize)>,
     pub table_scroll: RefCell<HashMap<u64, ScrollHandle>>,
     pub menu: Option<BlockMenu>,
     pub menu_presence: Presence,
     pub images: RefCell<HashMap<String, ImgState>>,
+    /// The attachments that came from other devices, seen so far.
+    pub arrivals: attach::Arrivals,
     pub pending_images: RefCell<Vec<(String, Source)>>,
     pub slash: Option<SlashState>,
     pub slash_presence: Presence,
@@ -212,11 +220,13 @@ pub struct PageExt {
 impl PageExt {
     pub fn new() -> Self {
         Self {
+            keyboard: px(0.),
             editing_cell: None,
             table_scroll: RefCell::new(HashMap::new()),
             menu: None,
             menu_presence: Presence::new(false),
             images: RefCell::new(HashMap::new()),
+            arrivals: attach::Arrivals::now(),
             pending_images: RefCell::new(Vec::new()),
             slash: None,
             slash_presence: Presence::new(false),
@@ -285,6 +295,26 @@ pub fn drop_depth(x: f32, col_left: f32, indent: f32, max_depth: u32) -> u32 {
 }
 
 impl PageView {
+    /// The keyboard of the screen came up: the line being written goes over it. (In the next frame, when the page
+    /// already has the height that is left.)
+    pub(crate) fn keep_over_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = folio_ui::touch::keyboard_height(window);
+        let before = std::mem::replace(&mut self.ext.keyboard, now);
+        if now <= before || self.editing.is_none() {
+            return;
+        }
+        cx.on_next_frame(window, |this, _, cx| {
+            let (Some(row), Some(editor)) = (this.editing_ix().and_then(|ix| this.row_for_block(ix)), this.editor.as_ref().map(|(e, _)| e.clone())) else { return };
+            this.sb.cause.set(this.sb.cause.get() | crate::page::CAUSE_OURS | crate::page::CAUSE_REVEAL);
+            this.list_state.scroll_to_reveal_item(row);
+            editor.update(cx, |e, cx| {
+                e.request_reveal();
+                cx.notify();
+            });
+            cx.notify();
+        });
+    }
+
     // -- tables ---------------------------------------------------------------
 
     /// Edit cell (`row`, `col`) of table block `uid`. `display_ix`: a click at that
@@ -417,6 +447,7 @@ impl PageView {
             | EditorEvent::DeleteAtEnd
             | EditorEvent::MenuKey(_)
             | EditorEvent::PasteImage { .. }
+            | EditorEvent::PasteFiles { .. }
             | EditorEvent::PasteUrl { .. }
             | EditorEvent::SelectBlocks { .. }
             | EditorEvent::DragOutOfText(_)
@@ -757,6 +788,7 @@ impl PageView {
         for (key, src) in reqs {
             let writer = self.writer.clone();
             let cache = self.ext.cache_dir.clone();
+            let since = attach::Arrivals::now();
             cx.spawn(async move |this, cx| {
                 let k = key.clone();
                 let result = cx
@@ -765,20 +797,34 @@ impl PageView {
                             Source::Remote(url) => attach::fetch_remote(url, cache.as_deref()),
                             _ => attach::fetch(&src, writer.as_ref()),
                         }
-                        .map_err(|e| format!("{e:#}"))
                     })
                     .await;
-                this.update(cx, |p, cx| p.image_loaded(k, result, cx)).ok();
+                this.update(cx, |p, cx| {
+                    p.image_loaded(k.clone(), result, cx);
+                    if since.stale() {
+                        p.forget_missing(Some(&k));
+                    }
+                })
+                .ok();
             })
             .detach();
         }
     }
 
-    pub(crate) fn image_loaded(&mut self, key: String, result: Result<Loaded, String>, cx: &mut Context<Self>) {
+    /// Forget the attachments not found (all, or only `key`): the next frame looks for them again.
+    pub(crate) fn forget_missing(&mut self, key: Option<&str>) {
+        let other = |k: &str| key.is_some_and(|key| key != k) || attach::is_http_url(k);
+        self.ext.images.borrow_mut().retain(|k, st| other(k) || !matches!(st, ImgState::Broken(_) | ImgState::Awaited));
+        self.ext.k.files.borrow_mut().retain(|k, st| other(k) || !matches!(st, crate::kinds::FileState::Missing));
+        self.rows_dirty = true;
+    }
+
+    pub(crate) fn image_loaded(&mut self, key: String, result: anyhow::Result<Loaded>, cx: &mut Context<Self>) {
         let state = match result {
             Ok(l) => ImgState::Ready { image: l.image, size: l.size },
+            Err(e) if e.is::<attach::Absent>() && attach::awaited(&format!("attachments/{key}")) => ImgState::Awaited,
             Err(e) => {
-                crate::trace!("image {key}: {e}");
+                crate::trace!("image {key}: {e:#}");
                 ImgState::Broken(folio_i18n::tr_static!("editor-blocks-image-failed").into())
             }
         };
@@ -853,14 +899,128 @@ impl PageView {
         attach::record_ref(writer, stored.hash, page, new_id);
     }
 
-    /// Drop of files onto the page: the pictures among them become image blocks.
+    /// Files let go over the page: they go where the line was (`set_tree_drop`).
     pub(crate) fn drop_files(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        for p in paths.paths() {
-            if p.file_name().and_then(|n| n.to_str()).is_some_and(image::is_image_name) {
-                self.insert_image(Incoming::File(p.clone()), window, cx);
+        let at = self.ext.tree_drop.take();
+        cx.notify();
+        self.add_files(paths.paths().to_vec(), at, window, cx);
+    }
+
+    /// Store `paths` and show them on the page, in their order and as one change: pictures as pictures, everything else as
+    /// a file. `at`: where; without it, after the block being edited (in it, if it is empty) or at the end.
+    pub(crate) fn add_files(&mut self, paths: Vec<std::path::PathBuf>, at: Option<DropTarget>, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(writer), Some(page)) = (self.writer.clone(), self.page_id.clone()) else { return };
+        if !matches!(self.state, PageState::Ready) {
+            return;
+        }
+        if self.hdr.locked {
+            return self.locked_notice(cx);
+        }
+        // The page can change while the files are read: remember the block above, not its number.
+        let above = match at {
+            Some(t) => t.to.checked_sub(1).and_then(|i| self.doc.blocks.get(i)).map(|b| b.uid),
+            None => self.editing_ix().or(self.doc.blocks.len().checked_sub(1)).map(|i| self.doc.blocks[i].uid),
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let w = writer.clone();
+            let (added, failed) = cx
+                .background_spawn(async move {
+                    let (mut added, mut failed) = (Vec::new(), 0);
+                    for p in paths {
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+                        if !folio_store::fs::is_file(&p) {
+                            failed += 1;
+                            continue;
+                        }
+                        // One that says it is a picture and cannot be shown is still a file.
+                        let picture = image::is_image_name(&name).then(|| attach::store_incoming(&w, Incoming::File(p.clone())).ok()).flatten();
+                        let r = match picture {
+                            Some((stored, loaded)) => Ok((stored, Ok(loaded))),
+                            None => attach::on_writer(&w, move |s| attach::add_any_file(s, &p)).map(|(stored, info)| (stored, Err(info))),
+                        };
+                        match r {
+                            Ok(a) => added.push(a),
+                            Err(e) => {
+                                failed += 1;
+                                crate::diag::warn("attachments: could not add a file to the page", &[("error", crate::diag::err(&e))]);
+                            }
+                        }
+                    }
+                    (added, failed)
+                })
+                .await;
+            this.update_in(cx, |p, window, cx| {
+                if failed > 0 {
+                    cx.emit(PageEvent::Notice { message: folio_i18n::tr!("editor-blocks-files-failed", count = failed), error: true, open: None });
+                }
+                if p.page_id.as_deref() == Some(page.as_str()) {
+                    p.place_files(added, above, at, &writer, page, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn place_files(
+        &mut self,
+        added: Vec<(attach::Stored, Result<Loaded, attach::FileInfo>)>,
+        above: Option<u64>,
+        at: Option<DropTarget>,
+        writer: &crate::writer::WriterHandle,
+        page: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if added.is_empty() {
+            return;
+        }
+        let mut blocks = Vec::new();
+        for (stored, what) in added {
+            match what {
+                Ok(l) => {
+                    self.ext.images.borrow_mut().insert(stored.hash.clone(), ImgState::Ready { image: l.image, size: l.size });
+                    blocks.push((stored, Kind::Image, None));
+                }
+                Err(info) => {
+                    self.ext.k.files.borrow_mut().insert(stored.path.clone(), crate::kinds::FileState::Ready(info.clone()));
+                    blocks.push((stored, Kind::Other(crate::file_block::kind_for_name(&info.name).into()), Some(info.name)));
+                }
             }
         }
-        self.drop_non_images(paths, window, cx);
+        // The block above may have been deleted meanwhile: at the end.
+        let above = match above {
+            Some(uid) => self.doc.index_of(uid).or(self.doc.blocks.len().checked_sub(1)),
+            None => None,
+        };
+        let mut refs = Vec::new();
+        self.structural(window, cx, |doc, now| {
+            let depth = at.map_or_else(|| above.and_then(|i| doc.blocks.get(i)).map_or(0, |b| b.depth), |t| t.depth);
+            let mut last = above;
+            for (stored, kind, name) in blocks {
+                let blank_here = at.is_none() && refs.is_empty() && kind == Kind::Image && last.and_then(|i| doc.blocks.get(i)).is_some_and(|b| b.kind.is_text() && text::is_blank(&b.source));
+                let j = if let (true, Some(i)) = (blank_here, last) {
+                    doc.convert_to(i, Kind::Image, stored.path.clone(), now)?;
+                    i
+                } else {
+                    let mut b = doc.new_block(kind, depth, name.clone().unwrap_or_else(|| stored.path.clone()));
+                    if name.is_some() {
+                        b.extra.insert("url".into(), Value::from(stored.path.clone()));
+                        b.refresh();
+                    }
+                    let j = last.map_or(0, |i| i + 1);
+                    doc.insert_after(last, b, now)?;
+                    j
+                };
+                refs.push((stored.hash, doc.blocks[j].id.clone()));
+                last = Some(j);
+            }
+            Some(trailing_paragraph(doc, last?, now))
+        });
+        for (hash, id) in refs {
+            attach::record_ref(writer, hash, page.clone(), id);
+        }
     }
 
     /// Set an image block's width share (menu, resize drop). One undo step.
@@ -916,8 +1076,8 @@ impl PageView {
 
     /// The notebook's pages changed (opened, renamed, created, trashed): chips and the `@`
     /// menu use the new list from the next frame.
-    pub fn set_directory(&mut self, dir: Directory, cx: &mut Context<Self>) {
-        self.ext.dir = Some(Arc::new(dir));
+    pub fn set_directory(&mut self, dir: Arc<Directory>, cx: &mut Context<Self>) {
+        self.ext.dir = Some(dir);
         self.canvas_context(cx);
         cx.notify();
     }
@@ -1134,7 +1294,7 @@ impl PageView {
         let Some(s) = self.ext.slash.as_ref() else { return Vec::new() };
         match &s.mode {
             // Quill's commands only while Quill is on
-            PopMode::Slash => slash::filter_where(slash::registry(), &s.query, &self.ext.slash_recent, |c| self.quill.on || !slash::needs_quill(&c.id))
+            PopMode::Slash => slash::filter_where(slash::registry(), &s.query, &self.ext.slash_recent, |c| (self.quill.on || !slash::needs_quill(&c.id)) && (self.quill.draws || slash::SlashAction::of_id(&c.id) != Some(SlashAction::QuillImage)))
                 .into_iter()
                 .map(|it| PopItem { label: it.label().to_string(), icon: it.icon, act: PopAct::Slash(it.id().to_string()) })
                 .collect(),
@@ -1408,8 +1568,8 @@ impl PageView {
         self.structural(window, cx, move |doc, now| match action {
             _ if text_kind.is_some() => doc.convert(ix, text_kind.unwrap(), false, Some(now_text), caret_start, at0, now),
             SlashAction::InsertDate => {
-                let secs = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
+                let secs = web_time::SystemTime::now()
+                    .duration_since(web_time::UNIX_EPOCH)
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or(0);
                 let date = slash::date_text(secs);
@@ -1525,16 +1685,26 @@ impl PageView {
     pub(crate) fn begin_block_drag(&mut self, uid: u64, cx: &mut Context<Self>) {
         let Some(from) = self.doc.index_of(uid) else { return };
         let roots = self.group_for(uid);
-        self.ext.drag = Some(DragState { uid, from, roots, target: None });
+        self.ext.drag = Some(DragState { uid, from, roots, target: None, held_at: 0. });
         cx.notify();
+    }
+
+    /// A finger has the block by any place of it, not by its grip: how deep it goes counts from there.
+    pub(crate) fn hold_block_at(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let m = self.page_metrics(cx);
+        let vp = self.list_state.viewport_bounds();
+        let (left, _) = column_geometry(&m, f32::from(vp.left()), f32::from(vp.size.width));
+        if let Some(d) = &mut self.ext.drag {
+            d.held_at = f32::from(x) - left - self.doc.blocks[d.from].depth as f32 * m.indent_per_depth;
+        }
     }
 
     /// Find where the pointer would drop the dragged block.
     fn drag_move(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(d) = self.ext.drag.as_ref() else { return };
-        let (uid, from, roots) = (d.uid, d.from, d.roots.clone());
-        let Some(target) = self.drop_target_at(pos, cx) else { return };
-        self.ext.drag = Some(DragState { uid, from, roots, target: Some(target) });
+        let (uid, from, roots, held_at) = (d.uid, d.from, d.roots.clone(), d.held_at);
+        let Some(target) = self.drop_target_at(point(pos.x - px(held_at), pos.y), cx) else { return };
+        self.ext.drag = Some(DragState { uid, from, roots, target: Some(target), held_at });
         self.sb.cause.set(self.sb.cause.get() | CAUSE_OURS | CAUSE_DRAG);
         cx.notify();
     }

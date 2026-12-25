@@ -6,7 +6,7 @@
 //! repository with the version and the system filled in: the user pastes the report there if they want to.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::forms::{SettingsGroup, SettingsRow, SettingsSection};
 use folio_ui::motion::{Edge, Presence, fade_in, replay_id, slide_in};
@@ -177,7 +177,7 @@ fn copy_text(text: &str, cx: &mut App) {
 fn save_report<V: 'static>(cx: &mut Context<V>, text: String, name: String, done: impl FnOnce(&mut V, Result<Option<PathBuf>, String>, &mut Context<V>) + 'static) {
     let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_TEST_SAVE_REPORT").map(PathBuf::from) } else { None };
     let dir = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("."));
-    let ask = forced.is_none().then(|| cx.prompt_for_new_path(&dir, Some(&name)));
+    let ask = forced.is_none().then(|| crate::picker::new_path(cx, &dir, Some(&name)));
     cx.spawn(async move |this, cx| {
         let path = match (forced, ask) {
             (Some(p), _) => Some(p),

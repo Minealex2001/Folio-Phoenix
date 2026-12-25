@@ -22,6 +22,7 @@ shell-wording-system-linux = Linux
 shell-wording-key-store-windows = el Administrador de credenciales de Windows
 shell-wording-key-store-macos = el Llavero de macOS
 shell-wording-key-store-linux = el llavero del sistema
+shell-wording-key-store-web = el almacén de este navegador
 
 shell-wording-calendar-name-windows = Calendario de Windows
 shell-wording-calendar-name-macos = Calendario de macOS
@@ -68,6 +69,7 @@ shell-wording-general-words-linux = bandeja segundo plano cerrar minimizar inici
 
 shell-wording-system-theme-note-windows = «Sistema» sigue el modo claro u oscuro de Windows.
 shell-wording-system-theme-note-macos = «Sistema» sigue el modo claro u oscuro de macOS.
+shell-wording-system-theme-note-web = «Sistema» sigue el modo claro u oscuro de tu dispositivo.
 shell-wording-system-theme-note-linux = «Sistema» sigue el modo claro u oscuro del escritorio.
 shell-wording-theme-note-windows = Sistema sigue el modo claro u oscuro de Windows.
 shell-wording-theme-note-macos = Sistema sigue el modo claro u oscuro de macOS.

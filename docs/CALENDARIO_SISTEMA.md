@@ -5,8 +5,13 @@ condicional), pero sí al Calendario del Mac. Folio lee el calendario que ya tie
 las cuentas que haya en él, en los tres sistemas («quiero que en todos se permita leer el calendario del
 sistema», aunque en Windows no lo alimente Outlook).
 
-**Solo lectura.** Folio nunca crea, cambia ni borra nada en los calendarios del sistema. Nada sale del
-equipo: se lee en local y se guarda en la libreta (cifrada si la libreta lo está), como las demás cuentas.
+**Solo lectura.** Folio nunca crea, cambia ni borra nada en los calendarios del sistema. Se lee en
+local y se guarda en la libreta (cifrada si la libreta lo está), como las demás cuentas. Por defecto **nada sale del equipo**, tampoco
+con Folio Cloud. El usuario puede cambiarlo (dueño, 2026-12-24): «Ver también en mis otros equipos», en «Configurar» del calendario;
+entonces sus eventos se ven, cifrados y en solo lectura, en los demás equipos y en la web. Al apagarlo desaparecen de ellos.
+
+En la libreta de los demás equipos la cuenta tiene el proveedor `system-far` (`Store::cal_account_share`, `crdt/own/things.rs`):
+se enseña y no se lee nunca allí, donde el calendario del sistema es otro.
 
 ## Cómo está hecho
 

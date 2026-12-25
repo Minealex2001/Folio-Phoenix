@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -50,6 +50,11 @@ pub struct Config {
     pub system: bool,
     /// Speaker separation at the end (`None`: off).
     pub speakers: Option<DiarLoader>,
+    /// The source can wait (audio recorded before): take no more while the transcription is behind, instead of holding
+    /// it all in memory.
+    pub patient: bool,
+    /// Only record ([`crate::proto::StartArgs::far`]).
+    pub far: bool,
 }
 
 /// Below this much free disk the warning is shown; below [`DISK_STOP`] recording stops.
@@ -59,7 +64,7 @@ pub const DISK_STOP: u64 = 300 * 1024 * 1024;
 pub const BYTES_PER_MINUTE: u64 = 16_000 * 2 * 3 * 60;
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 struct Core {
@@ -75,10 +80,16 @@ struct Core {
     finals_sent: u64,
     finals_done: u64,
     diar: Option<DiarLoader>,
+    far: bool,
+    /// Lines somebody else heard: they keep their words, whoever speaks.
+    whole: bool,
 }
 
 impl Core {
     fn submit(&mut self, lane: Lane, u: Utterance) {
+        if self.far {
+            return;
+        }
         let prompt = Some(self.last_text[lane.index()].clone()).filter(|p| !p.is_empty());
         self.queue.submit(Request { lane, start_ms: u.start_ms, end_ms: u.end_ms, audio: u.audio, partial: false, prompt, language: self.language.clone() });
         self.finals_sent += 1;
@@ -230,7 +241,7 @@ impl Core {
         }
         let plans: Vec<Vec<speakers::Piece>> = lines.iter().map(|l| if l.lane == Lane::System { speakers::plan_line(l.start_ms, l.end_ms, &turns) } else { Vec::new() }).collect();
         let mut asked = 0usize;
-        for p in plans.iter().filter(|p| p.len() > 1).flatten() {
+        for p in plans.iter().filter(|p| p.len() > 1 && !self.whole).flatten() {
             let audio = read_track(&self.dir, segs, Lane::System, p.start_ms, p.end_ms);
             self.queue.submit(Request { lane: Lane::System, start_ms: p.start_ms, end_ms: p.end_ms, audio, partial: false, prompt: None, language: self.language.clone() });
             asked += 1;
@@ -266,7 +277,7 @@ fn count_speakers(lines: &[Line]) -> usize {
 }
 
 /// One track of the stored segments between two recording times, 16 kHz (silence where nothing is stored).
-fn read_track(dir: &Path, segs: &[(u32, i64, u32)], lane: Lane, from_ms: i64, to_ms: i64) -> Vec<f32> {
+pub(crate) fn read_track(dir: &Path, segs: &[(u32, i64, u32)], lane: Lane, from_ms: i64, to_ms: i64) -> Vec<f32> {
     let per_ms = SEG_RATE as i64 / 1000;
     let mut out = vec![0f32; ((to_ms - from_ms).max(0) * per_ms) as usize];
     for (n, t0, frames) in segs {
@@ -339,7 +350,7 @@ fn write_final_audio(dir: &Path, segs: &[(u32, i64, u32)], emit: &Emit) -> std::
 /// Feed the parts of the stored segments not yet transcribed (per track, from where its last line ended)
 /// through fresh detectors and queue what they find. Used by recovery and by a resumed session.
 fn catch_up(core: &mut Core, dir: &Path, st: &journal::State) {
-    let from = [st.transcribed_until(Lane::Mic), st.transcribed_until(Lane::System)];
+    let from = [Lane::Mic, Lane::System].map(|l| st.transcribed_until(l).max(st.far_until));
     let mut tracks = [Track::new(from[0]), Track::new(from[1])];
     let on = [st.mic, st.system];
     for (n, t0, frames) in &st.segs {
@@ -378,8 +389,8 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
         }
     };
     let (tx, rx) = channel();
-    let queue = Queue::start(loader, tx);
-    let mut core = Core { dir: cfg.dir.clone(), journal, emit: emit.clone(), language: cfg.language.clone(), model_name: cfg.model_name.clone(), queue, results: rx, lines: Vec::new(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: cfg.speakers.take() };
+    let queue = if cfg.far { Queue::lazy(loader, tx) } else { Queue::start(loader, tx) };
+    let mut core = Core { dir: cfg.dir.clone(), journal, emit: emit.clone(), language: cfg.language.clone(), model_name: cfg.model_name.clone(), queue, results: rx, lines: Vec::new(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: cfg.speakers.take(), far: cfg.far, whole: false };
 
     let mut segs: Vec<(u32, i64, u32)> = Vec::new();
     let mut t_samples: u64 = 0;
@@ -458,7 +469,7 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
                 }
             }
         }
-        let mut pulled = source.pull();
+        let mut pulled = if cfg.patient && core.queue.pending_finals() > 6 { Default::default() } else { source.pull() };
         // a muted track records silence: zeroed here, before anything keeps, measures or transcribes it
         // (the muted microphone is only measured first, for "you are talking muted")
         if muted[0] && !paused {
@@ -516,7 +527,7 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
         }
         core.drain(cfg.live, None);
         // a partial line for the turn being spoken, when the model has nothing else to do
-        if cfg.live && last_partial.elapsed() >= Duration::from_millis(900) && core.queue.idle() {
+        if cfg.live && !cfg.far && last_partial.elapsed() >= Duration::from_millis(900) && core.queue.idle() {
             for (k, seg) in [(0usize, &seg_m), (1, &seg_s)] {
                 if let Some((start, audio)) = seg.current()
                     && audio.len() >= 16_000
@@ -587,10 +598,14 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
     }
     let duration_ms = (t_samples * 1000 / SEG_RATE as u64) as i64;
     let _ = core.journal.add(&Rec::Stopped { duration_ms }, true);
+    if cfg.far {
+        return emit(Event::Recorded { duration_ms });
+    }
     core.finish(duration_ms, &segs);
 }
 
-/// Finish a session from its folder alone (the worker or Folio died while it recorded or processed).
+/// Finish a session from its folder alone (the worker or Folio died while it recorded or processed, or somebody else
+/// heard it: only what they did not is transcribed).
 pub fn recover(dir: &Path, loader: Loader, language: Option<String>, model_name: String, speakers: Option<DiarLoader>, emit: Emit) {
     let st = match journal::read(dir) {
         Ok(s) if s.started => s,
@@ -615,11 +630,12 @@ pub fn recover(dir: &Path, loader: Loader, language: Option<String>, model_name:
     let (tx, rx) = channel();
     let language = language.or(st.language.clone());
     let model_name = if model_name.is_empty() { st.model.clone() } else { model_name };
-    let mut core = Core { dir: dir.to_path_buf(), journal, emit: emit.clone(), language, model_name, queue: Queue::start(loader, tx), results: rx, lines: st.texts.iter().filter(|l| !l.text.is_empty()).cloned().collect(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: None };
+    let mut core = Core { dir: dir.to_path_buf(), journal, emit: emit.clone(), language, model_name, queue: Queue::lazy(loader, tx), results: rx, lines: st.texts.iter().filter(|l| !l.text.is_empty()).cloned().chain(crate::far::lines(&st, &st.far)).collect(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: None, far: false, whole: st.far_until > 0 };
     // a crash during speaker separation is not repeated: the recording is finished without it
     if st.speakers_tried && st.finished.is_none() && speakers.is_some() {
         emit(Event::Log { message: "speakers: skipped (the previous attempt did not finish)".into() });
-    } else {
+    } else if st.far.iter().all(|b| b.who == 0) {
+        // else whoever heard it already said who speaks
         core.diar = speakers;
     }
     for m in &st.bookmarks {

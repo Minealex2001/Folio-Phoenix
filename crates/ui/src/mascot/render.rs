@@ -309,7 +309,7 @@ mod tests {
     fn a_frame_is_cheap() {
         let f = &frames()[2];
         let s = svg(f, &Palette::new(false), &Grid::new(92., 1.5));
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         for _ in 0..50 {
             image(&s, 180).expect("image");
         }

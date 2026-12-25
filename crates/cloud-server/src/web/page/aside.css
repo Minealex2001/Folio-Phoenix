@@ -1,0 +1,16 @@
+@font-face { font-family: "Folio Serif"; src: url(serif.woff2) format("woff2"); font-weight: 200 900; font-display: swap; }
+@font-face { font-family: "Folio Sans"; src: url(inter.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+body { font-family: "Folio Sans", system-ui, sans-serif; }
+h1 { font-family: "Folio Serif", Georgia, serif; }
+body[data-view="gone"] [data-is="gone"], body[data-view="copy"] [data-is="copy"], body[data-view^="report"] [data-is="report"],
+body[data-view="thanks"] [data-is="thanks"] { display: block; animation: enter .22s cubic-bezier(.2, .7, .2, 1); }
+label { display: block; margin: 14px 0 6px; }
+textarea {
+  width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent;
+  color: var(--strong); font: inherit; resize: vertical;
+}
+textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.check { display: none; gap: 9px; align-items: flex-start; }
+body[data-view~="sealed"] .check { display: flex; }
+.check input { flex: none; width: 17px; height: 17px; margin: 3px 0 0; accent-color: var(--accent); }
+#failed { margin-top: 14px; color: var(--danger); animation: enter .18s ease-out; }

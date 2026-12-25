@@ -20,7 +20,7 @@
 //! (the status bar shows it) and never blocks editing.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_store::{Retention, Store};
 
@@ -306,6 +306,10 @@ impl Runner {
         let t0 = Instant::now();
         let cfg = self.tracker.config().clone();
         let mut rep = SweepReport::default();
+        // A notebook that is only to read is tidied by those who write in it.
+        if !store.may(folio_store::roles::Action::DeleteForever) {
+            return Some(rep);
+        }
         let mut failed = false;
         match store.prune_snapshots_at(None, now_ms, &cfg.retention) {
             Ok(r) => {
@@ -521,7 +525,7 @@ mod tests {
         let mut r = Runner::new(cfg(), 0);
         let day = 86_400_000;
         // 31 days on: the trashed page is purged
-        let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        let real = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).unwrap().as_millis() as i64;
         let rep = r.sweep(&mut s, real + 31 * day).unwrap();
         assert_eq!(rep.trash_pages_purged, 1);
         assert_eq!(s.counts().unwrap().pages, 1);

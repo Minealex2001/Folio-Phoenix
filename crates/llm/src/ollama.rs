@@ -29,7 +29,7 @@
 use std::io::{self, BufRead};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::time::Instant;
+use web_time::Instant;
 
 use serde_json::{Value, json};
 
@@ -170,6 +170,7 @@ impl NdjsonParser {
                 self.usage = Some(Usage {
                     prompt_tokens: sse::as_u32(v.get("prompt_eval_count")).unwrap_or(0),
                     completion_tokens: sse::as_u32(v.get("eval_count")).unwrap_or(0),
+                    ..Default::default()
                 });
             }
         }

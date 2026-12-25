@@ -29,7 +29,7 @@
 //! `reduce_motion` (tokens) is honoured here: slides, springs and loops collapse to instant,
 //! fades shrink to `motion_fast`.
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, App, Context, ElementId, Hsla, InteractiveElement, IntoElement, Pixels, SharedString, SpringAnimation,

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Folio</title>
+<link rel="stylesheet" href="/auth/desktop/desktop.css">
+<link rel="stylesheet" href="/oauth/page.css">
+<script src="/auth/passkey.js" defer></script>
+<script src="/oauth/page.js" defer></script>
+</head>
+<body data-view="{{view}}" data-flow="{{flow}}">
+<main>
+  <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/>
+    <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+  </svg>
+
+  <section data-is="start">
+    <h1>{{start_title}}</h1>
+    <form id="ask">
+      <label for="email">{{email}}</label>
+      <input id="email" type="email" autocomplete="email" maxlength="254" required>
+      <div class="buttons wide"><button class="main" type="submit">{{continue}}</button></div>
+    </form>
+    <div class="or">{{or}}</div>
+    <div class="buttons wide"><button id="passkey" type="button">{{passkey}}</button></div>
+  </section>
+
+  <section data-is="code">
+    <h1>{{code_title}}</h1>
+    <p>{{code_text}} <span class="address"></span>.</p>
+    <form id="check">
+      <label for="code">{{code}}</label>
+      <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required>
+      <div class="buttons">
+        <button id="verify" class="main" type="submit" disabled>{{continue}}</button>
+        <button class="change" type="button">{{change}}</button>
+      </div>
+    </form>
+    <p class="again"><button id="resend" class="link" type="button">{{resend}}</button></p>
+  </section>
+
+  <section data-is="new">
+    <h1>{{new_title}}</h1>
+    <p><span class="address"></span> {{new_text}}</p>
+    <div class="buttons">
+      <button id="create" class="main" type="button">{{new_do}}</button>
+      <button class="change" type="button">{{change}}</button>
+    </div>
+  </section>
+
+  <section data-is="expired"><h1>{{expired_title}}</h1><p>{{expired_text}}</p></section>
+  <section data-is="suspended">
+    <h1>{{suspended_title}}</h1>
+    <p>{{suspended_text}}</p>
+    <div class="buttons"><button id="back" type="button">{{back}}</button></div>
+  </section>
+
+  <div id="errors" role="alert">
+    <p data-error="bad_email" hidden>{{bad_email}}</p>
+    <p data-error="wrong_code" hidden>{{wrong_code}}</p>
+    <p data-error="old_code" hidden>{{old_code}}</p>
+    <p data-error="not_sent" hidden>{{not_sent}}</p>
+    <p data-error="too_many" hidden>{{too_many}}</p>
+    <p data-error="no_passkey" hidden>{{no_passkey}}</p>
+    <p data-error="unsupported" hidden>{{unsupported}}</p>
+    <p data-error="refused" hidden>{{refused}}</p>
+    <p data-error="failed" hidden>{{failed}}</p>
+    <p data-error="offline" hidden>{{offline}}</p>
+    <p data-error="sent" class="fine" hidden>{{sent}}</p>
+  </div>
+  <p id="to">{{to}} <b>{{site}}</b></p>
+</main>
+</body>
+</html>

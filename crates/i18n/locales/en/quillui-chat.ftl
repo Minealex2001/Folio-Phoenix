@@ -16,6 +16,7 @@ quillui-chat-gate-server = Ollama or LM Studio
 quillui-chat-gate-key = Use my key
 quillui-chat-needs-model = Quill needs a model
 quillui-chat-needs-model-desc = Choose what it thinks with: a model on this computer (private, nothing to install) or your own key from a provider.
+quillui-chat-needs-key-desc = Choose a provider and add your key.
 quillui-chat-hello = How can I help?
 quillui-chat-ask-anything = Ask anything about “{ $name }”. Quill searches your pages, tasks, meetings and events, and tells you where it got it.
 quillui-chat-preparing = Preparing the answer…

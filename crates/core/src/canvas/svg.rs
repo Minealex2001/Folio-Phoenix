@@ -145,21 +145,23 @@ pub fn to_svg(d: &CanvasData, style: &SvgStyle, pad: f64, image: &dyn Fn(&str) -
         if st.points.is_empty() {
             continue;
         }
-        let mut dd = format!("M {} {}", fmt(st.points[0].x + ox), fmt(st.points[0].y + oy));
-        if st.points.len() == 1 {
-            dd.push_str(&format!(" L {} {}", fmt(st.points[0].x + ox + 0.01), fmt(st.points[0].y + oy)));
-        }
-        for p in st.points.iter().skip(1) {
-            let _ = write!(dd, " L {} {}", fmt(p.x + ox), fmt(p.y + oy));
-        }
         let op = if st.kind == StrokeKind::Highlighter { 0.35 } else { opacity(&st.color) };
-        let _ = writeln!(
-            s,
-            r#"<path d="{dd}" fill="none" stroke="{}" stroke-opacity="{}" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round"/>"#,
-            esc(&rgb(&ink(&st.color, style))),
-            fmt(op as f64),
-            fmt(st.stroke_width)
-        );
+        for (w, pts) in st.runs() {
+            let mut dd = format!("M {} {}", fmt(pts[0].x + ox), fmt(pts[0].y + oy));
+            if pts.len() == 1 {
+                dd.push_str(&format!(" L {} {}", fmt(pts[0].x + ox + 0.01), fmt(pts[0].y + oy)));
+            }
+            for p in pts.iter().skip(1) {
+                let _ = write!(dd, " L {} {}", fmt(p.x + ox), fmt(p.y + oy));
+            }
+            let _ = writeln!(
+                s,
+                r#"<path d="{dd}" fill="none" stroke="{}" stroke-opacity="{}" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round"/>"#,
+                esc(&rgb(&ink(&st.color, style))),
+                fmt(op as f64),
+                fmt(w)
+            );
+        }
     }
     for (i, p) in geom::edge_paths(d) {
         let e = &d.edges[i];

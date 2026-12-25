@@ -1,0 +1,1310 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Folio Cloud · administración (maqueta)</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../cloud/fonts.css">
+<style>
+/* Tokens de crates/ui/src/tokens.rs. Los derivados del acento usan la misma mezcla que set_accent(). */
+:root{
+  --sans:'Folio Inter','Inter',system-ui,sans-serif; --serif:'Folio Serif','Source Serif 4',Georgia,serif;
+  --mono:'JetBrains Mono','Cascadia Mono',Consolas,monospace;
+  --hover:120ms; --leave:200ms; --fast:90ms; --base:160ms; --slow:240ms; --slower:400ms;
+  --out:cubic-bezier(.22,1,.36,1); --in:cubic-bezier(.55,0,.85,.2); --emph:cubic-bezier(.34,1.45,.64,1);
+  --rise:6px; --slide:8px;
+}
+[data-theme=dark]{ color-scheme:dark;
+  --bg-chrome:#141513; --bg-content:#181917; --surface-sunken:#1b1c19; --surface:#1e1f1c; --surface-raised:#232421;
+  --surface-hover:#242522; --surface-raised-hover:#2c2d29; --chip:#262724; --border-subtle:#222320; --border:#2a2b27;
+  --border-strong:#33342f; --backdrop:rgba(0,0,0,.6);
+  --text-strong:#f4f3ed; --text:#ecebe5; --text-secondary:#b4b5ab; --text-muted:#a3a49b; --text-faint:#8a8b82;
+  --accent:#a9c06a; --on-accent:#161a0c; --accent-soft:color-mix(in srgb,var(--accent) 20%,var(--bg-chrome));
+  --accent-text:color-mix(in srgb,var(--accent) 55%,#fff);
+  --danger:#e5735f; --danger-soft:#2a1d1a; --danger-border:#4a2c26; --danger-text:#f0b3a6;
+  --warning:#d9a066; --warning-text:#d9a066; --info:#8fb6d9; --shadow:0 8px 24px rgba(0,0,0,.45);
+  --cat1:#7f9c46; --cat2:#4a8fd0; --cat3:#c4639a;
+}
+[data-theme=light]{ color-scheme:light;
+  --bg-chrome:#f1f0ea; --bg-content:#fbfaf6; --surface-sunken:#f7f6f1; --surface:#fff; --surface-raised:#fff;
+  --surface-hover:#e6e5dd; --surface-raised-hover:#f0efe8; --chip:#e4e3db; --border-subtle:#e2e1d9; --border:#d8d7ce;
+  --border-strong:#c4c3b9; --backdrop:rgba(43,44,39,.4);
+  --text-strong:#191a16; --text:#23241f; --text-secondary:#4b4c45; --text-muted:#5c5d55; --text-faint:#6c6d64;
+  --accent:#5f7a2e; --on-accent:#fff; --accent-soft:color-mix(in srgb,var(--accent) 18%,var(--bg-chrome));
+  --accent-text:color-mix(in srgb,var(--accent) 62%,#000);
+  --danger:#c2412d; --danger-soft:#fbe9e5; --danger-border:#f0c4bb; --danger-text:#9a2f1f;
+  --warning:#a86a1c; --warning-text:color-mix(in srgb,var(--warning) 72%,#000); --info:#2f6f9f; --shadow:0 8px 24px rgba(0,0,0,.16);
+  --cat1:#5f7a2e; --cat2:#2a6fb5; --cat3:#b0457f;
+}
+[data-theme]{
+  --accent-faint:color-mix(in srgb,var(--accent) 11%,var(--bg-content)); --accent-border:color-mix(in srgb,var(--accent) 32%,var(--bg-content));
+  --accent-hover:color-mix(in srgb,var(--text-strong) 14%,var(--accent)); --accent-active:color-mix(in srgb,var(--text-strong) 26%,var(--accent));
+  --warning-soft:color-mix(in srgb,var(--warning) 14%,var(--bg-content)); --warning-border:color-mix(in srgb,var(--warning) 35%,var(--bg-content));
+  --info-soft:color-mix(in srgb,var(--info) 14%,var(--bg-content)); --info-border:color-mix(in srgb,var(--info) 35%,var(--bg-content));
+}
+.reduce{ --hover:90ms; --leave:90ms; --base:90ms; --slow:90ms; --slower:90ms; --emph:linear; --out:linear; --in:linear; --rise:0px; --slide:0px; }
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{display:flex;flex-direction:column;height:100dvh;overflow:hidden;background:var(--bg-content);color:var(--text);font-family:var(--sans);font-size:13.5px;line-height:1.45;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+input{font:inherit;color:inherit} a{color:inherit;text-decoration:none}
+h1,h2,p{margin:0}
+:focus{outline:none} :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.btn.pri:focus-visible,.sw:focus-visible{outline-offset:2px}
+.ic{flex:none;display:block} .spin{animation:spin 1s linear infinite} @keyframes spin{to{transform:rotate(360deg)}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.num{font-variant-numeric:tabular-nums}
+
+/* tira de la maqueta (no es Folio) */
+.strip{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:6px 8px;font-size:11px;color:#9a9b92;background:#0a0a09;border-bottom:1px dashed #3a3b35}
+.strip b{color:#c9cabf;font-weight:600;margin-right:2px}
+.strip .sg{display:flex;align-items:center;gap:3px;white-space:nowrap}
+.strip button,.strip select{font-size:11px;color:#c9cabf;background:#171815;border:1px solid #2e2f2a;border-radius:6px;padding:2px 6px;white-space:nowrap}
+.strip button.on{background:#323724;border-color:#464e32;color:#d0dcad}
+.mock{border:1px dashed var(--text-faint);color:var(--text-muted);border-radius:6px;padding:3px 8px;font-size:11.5px}
+button.mock:hover{color:var(--text-strong);border-color:var(--text-muted)}
+
+/* armazón */
+#app{flex:1;min-height:0;display:grid;grid-template-columns:256px 1fr;position:relative}
+#app.out{display:block;overflow:auto}
+#app.out .side{display:none} #app.out #main{height:100%} #app.out #view{max-width:none;min-height:100%;padding:32px 16px;align-items:center;justify-content:center}
+.side{background:var(--bg-chrome);border-right:1px solid var(--border-subtle);display:flex;flex-direction:column;min-height:0;padding:16px 12px 12px}
+.brand{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;color:var(--text-strong)}
+.brand .ic{color:var(--accent)}
+.brand b{font-family:var(--serif);font-size:16px;font-weight:600;white-space:nowrap}
+.host{padding:0 8px 14px 38px;font-size:12px;color:var(--text-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav{position:relative;display:flex;flex-direction:column;gap:2px}
+.nav-pill{position:absolute;left:0;top:0;border-radius:9px;background:var(--accent-soft);pointer-events:none;
+  transition:transform var(--slow) cubic-bezier(.34,1.2,.64,1),width var(--slow) var(--out),height var(--slow) var(--out)}
+.navi{position:relative;height:36px;flex:none;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:9px;color:var(--text);
+  transition:background-color var(--leave) var(--out),color var(--base) var(--out)}
+.navi .ic{color:var(--text-muted);transition:color var(--base) var(--out)}
+.navi .t{flex:1}
+.navi:hover:not(.on){background:var(--surface-hover);transition-duration:var(--hover)}
+.navi.on,.navi.on .ic{color:var(--accent-text)}
+.navi .dot{width:7px;height:7px;border-radius:50%;background:var(--warning);animation:pop var(--slow) var(--emph)}
+.navsep{margin:12px 10px 4px;font-size:11.5px;color:var(--text-faint)}
+.me{margin-top:auto;display:flex;align-items:center;gap:10px;height:44px;padding:0 8px;border-radius:9px;min-width:0;transition:background-color var(--leave) var(--out)}
+.me:hover,.me.open{background:var(--surface-hover)}
+.me span:nth-child(2){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--text-secondary)}
+.me > .ic{color:var(--text-faint)}
+.avatar{width:26px;height:26px;border-radius:50%;background:var(--accent-soft);color:var(--accent-text);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;flex:none}
+.avatar.lg{width:44px;height:44px;font-size:17px}
+#main{overflow:auto;min-width:0;min-height:0;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+#view{max-width:880px;margin:0 auto;padding:44px 24px 96px;display:flex;flex-direction:column;gap:24px}
+#view.enter > *{animation:popin var(--slow) var(--out) both}
+#view.enter > :nth-child(2){animation-delay:30ms} #view.enter > :nth-child(3){animation-delay:60ms} #view.enter > :nth-child(n+4){animation-delay:90ms}
+.reduce #view.enter > *{animation-delay:0ms}
+.top{display:flex;align-items:flex-start;gap:16px}
+.top .tt{flex:1;min-width:0}
+h1{font-family:var(--serif);font-weight:600;font-size:38px;line-height:1.15;color:var(--text-strong);letter-spacing:-.2px;text-wrap:balance}
+h1.mail{font-size:26px;overflow-wrap:anywhere}
+h1:focus-visible{outline:none}
+.status{display:flex;align-items:center;gap:12px}
+.status .ic{color:var(--accent);animation:pop var(--slower) var(--emph)} .status.warn .ic{color:var(--warning)}
+.sub{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:13px;color:var(--text-muted);min-height:26px;flex-wrap:wrap}
+.top > .btn{margin-top:7px}
+
+/* filas, como Ajustes */
+.sec{display:flex;flex-direction:column;gap:8px}
+.sec-l{display:flex;align-items:center;gap:8px;padding:0 4px;font-size:11.5px;font-weight:400;color:var(--text-faint);text-transform:uppercase;letter-spacing:.2px;min-height:18px}
+.grp{display:flex;flex-direction:column;border-radius:12px;border:1px solid var(--border);background:var(--surface);overflow:hidden}
+.grp > * + *{border-top:1px solid var(--border-subtle)}
+.row{display:flex;flex-direction:column;gap:10px;padding:14px 16px;width:100%}
+.row-h{display:flex;align-items:center;gap:16px}
+.row-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.row-title{display:flex;align-items:center;gap:2px 8px;font-weight:500;color:var(--text-strong);min-width:0;flex-wrap:wrap}
+.row-title > span:first-child{min-width:0;overflow-wrap:anywhere}
+.row-d{font-size:13px;color:var(--text-muted)}
+.row-c{flex:none;display:flex;align-items:center;gap:8px;color:var(--text-secondary)}
+.row-v{color:var(--text);font-variant-numeric:tabular-nums}
+a.row,button.row{transition:background-color var(--leave) var(--out)}
+a.row:hover,button.row:hover{background:var(--surface-hover);transition-duration:var(--hover)}
+a.row .go{color:var(--text-faint);transition:transform var(--base) var(--out)} a.row:hover .go{transform:translateX(2px)}
+.reduce a.row:hover .go{transform:none}
+.row .lead{color:var(--text-muted)} .row.bad .lead{color:var(--warning)} .row.bad .row-v{color:var(--warning-text)}
+.collapse{animation:collapse var(--slow) var(--in) both;overflow:hidden;pointer-events:none}
+@keyframes collapse{to{opacity:0;max-height:0;padding-top:0;padding-bottom:0;margin-bottom:-24px}}
+.grp .collapse{animation-name:collapse2} @keyframes collapse2{to{opacity:0;max-height:0;padding-top:0;padding-bottom:0}}
+.born{animation:born var(--slow) var(--out) both}
+@keyframes born{from{opacity:0;transform:translateY(calc(var(--rise)*-1))}to{opacity:1;transform:none}}
+.chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:7px;background:var(--chip);color:var(--text-secondary);font-size:12px;font-weight:400;white-space:nowrap;line-height:16px}
+.chip.acc{background:var(--accent-soft);color:var(--accent-text)} .chip.warn{background:var(--warning-soft);color:var(--warning-text)} .chip.dang{background:var(--danger-soft);color:var(--danger-text)}
+.bar{height:4px;border-radius:99px;background:var(--border-strong);overflow:hidden}
+.bar > i{display:block;height:100%;background:var(--accent);border-radius:99px;transition:width var(--slower) var(--out),background-color var(--base)}
+.bar.warn > i{background:var(--warning)} .bar.dang > i{background:var(--danger)}
+.stack{display:flex;gap:2px;height:12px;border-radius:4px;overflow:hidden;background:var(--surface)}
+.stack i{display:block;transition:width var(--slower) var(--out);min-width:3px} .stack i:last-child{flex:1;background:var(--border-strong)}
+.legend{display:grid;grid-template-columns:repeat(4,1fr);gap:8px 16px}
+.legend div{display:flex;flex-direction:column;font-size:13px;color:var(--text-muted)}
+.legend span{display:flex;align-items:center;gap:6px} .legend span i{width:9px;height:9px;border-radius:3px}
+.legend b{font-weight:500;color:var(--text-strong);padding-left:15px;font-variant-numeric:tabular-nums}
+
+/* controles */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 12px;border-radius:7px;border:1px solid var(--border);background:var(--surface);color:var(--text);white-space:nowrap;flex:none;
+  transition:background-color var(--leave) var(--out),border-color var(--leave) var(--out),color var(--leave) var(--out),transform var(--fast) var(--out),opacity var(--base)}
+.btn:hover{background:var(--surface-hover);border-color:var(--border-strong);color:var(--text-strong);transition-duration:var(--hover)}
+.btn:active{background:var(--chip);transform:translateY(1px)}
+.btn.sm{height:26px;padding:0 10px;font-size:12px}
+.btn.lg{height:36px;padding:0 16px}
+.btn.pri{background:var(--accent);border-color:transparent;color:var(--on-accent)}
+.btn.pri:hover{background:var(--accent-hover)} .btn.pri:active{background:var(--accent-active)}
+.btn.dan{background:var(--danger-soft);border-color:var(--danger-border);color:var(--danger-text)}
+.btn.dan:hover{background:color-mix(in srgb,var(--danger) 12%,var(--danger-soft));border-color:var(--danger)}
+.btn:disabled{opacity:.45;pointer-events:none}
+.ib{display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:7px;color:var(--text-secondary);flex:none;
+  transition:background-color var(--leave) var(--out),color var(--leave) var(--out),transform var(--fast) var(--out)}
+.ib:hover{background:var(--surface-hover);color:var(--text-strong)} .ib:active{background:var(--chip);transform:translateY(1px)}
+.link{color:var(--accent-text);font-size:13px} .link:hover{text-decoration:underline}
+.sw{width:32px;height:18px;flex:none;border-radius:99px;border:1px solid var(--border-strong);background:var(--chip);padding:2px;display:flex;align-items:center;transition:background-color var(--slow) var(--out),border-color var(--slow) var(--out)}
+.sw:hover{border-color:var(--text-faint)}
+.sw i{display:block;width:14px;height:14px;margin-left:-1px;border-radius:99px;background:var(--text-secondary);transition:margin-left var(--slow) var(--emph),background-color var(--slow) var(--out),width var(--fast) var(--out)}
+.sw:active i{width:18px} .sw.on{background:var(--accent);border-color:var(--accent)} .sw.on i{margin-left:13px;background:var(--on-accent)} .sw.on:active i{margin-left:9px}
+.seg{position:relative;display:flex;height:32px;padding:2px;border-radius:9px;background:var(--surface-sunken);border:1px solid var(--border);flex:none;max-width:100%;align-self:flex-start}
+.seg .thumb{position:absolute;top:2px;bottom:2px;left:0;border-radius:7px;background:var(--surface-raised);border:1px solid var(--border);box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform var(--slow) cubic-bezier(.34,1.2,.64,1),width var(--slow) var(--out)}
+.seg button{position:relative;display:flex;align-items:center;gap:6px;padding:0 12px;border-radius:7px;font-size:13px;font-weight:500;color:var(--text-muted);white-space:nowrap;transition:color var(--base) var(--out)}
+.seg button:hover{color:var(--text)} .seg button.on{color:var(--text-strong)} .seg small{font-size:11.5px;font-weight:400;color:var(--text-faint)}
+.select{display:flex;align-items:center;justify-content:space-between;gap:8px;height:30px;padding:0 10px;border-radius:9px;background:var(--bg-content);border:1px solid var(--border);white-space:nowrap;transition:border-color var(--leave)}
+.select:hover,.select.open{border-color:var(--border-strong)} .select .ic{color:var(--text-faint)}
+.field{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 4px 0 10px;border-radius:9px;background:var(--surface-sunken);border:1px solid var(--border);transition:border-color var(--base) var(--out),box-shadow var(--base) var(--out)}
+.field:hover{border-color:var(--border-strong)} .field:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)} .field.bad{border-color:var(--danger)}
+.field input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--text)} .field input::placeholder{color:var(--text-muted);opacity:1}
+.field > .ic{color:var(--text-muted)}
+.phone{display:none}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center} .tools .field{flex:1;min-width:180px}
+.callout{display:flex;align-items:flex-start;gap:14px;padding:14px 16px;border-radius:12px;border:1px solid}
+.callout .cb{flex:1;min-width:0} .callout b{font-weight:600;color:var(--text-strong)} .callout p{color:var(--text-secondary);font-size:13px}
+.callout .btn{align-self:center}
+.callout.warn{background:var(--warning-soft);border-color:var(--warning-border)} .callout.warn > .ic{color:var(--warning)}
+.callout.info{background:var(--info-soft);border-color:var(--info-border)} .callout.info > .ic{color:var(--info)}
+.callout.dang{background:var(--danger-soft);border-color:var(--danger-border)} .callout.dang > .ic{color:var(--danger)}
+.empty{display:flex;flex-direction:column;align-items:center;gap:12px;padding:56px 24px;text-align:center;color:var(--text-muted);animation:popin var(--slow) var(--out) both}
+.empty > .ic{color:var(--text-faint)}
+.sk{height:12px;border-radius:5px;background:var(--chip);animation:pulse 1.2s ease-in-out infinite alternate} @keyframes pulse{to{opacity:.45}} .reduce .sk{animation:none}
+
+/* cuentas */
+.acols,.arow{display:grid;grid-template-columns:minmax(0,1fr) 112px 72px 72px 176px;gap:16px;align-items:center;padding:0 16px}
+.acols{height:34px;font-size:12px;color:var(--text-faint);background:var(--surface-sunken)}
+.acols button{display:flex;align-items:center;gap:4px;height:100%;color:inherit} .acols button:hover,.acols button.on{color:var(--text-strong)}
+.arow{min-height:48px;transition:background-color var(--fast)} .arow:hover{background:var(--surface-hover)}
+.arow .em{display:flex;align-items:center;gap:8px;min-width:0;font-weight:500;color:var(--text-strong)} .arow .em > span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arow > span{color:var(--text-secondary);font-size:13px} .arow .sp{display:flex;flex-direction:column;gap:5px} .arow .mm{display:none}
+.r{text-align:right;justify-content:flex-end}
+.back{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;height:26px;padding:0 8px 0 4px;margin:-14px 0 -12px -4px;border-radius:7px;color:var(--text-muted);font-size:13px} .back:hover{background:var(--surface-hover);color:var(--text)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;font-size:13px;color:var(--text-muted)} .kv dd{margin:0;color:var(--text);overflow-wrap:anywhere} .kv dd code{font-family:var(--mono);font-size:12px}
+.fold{display:grid;grid-template-rows:0fr;transition:grid-template-rows var(--slow) var(--out)} .fold > div{overflow:hidden;visibility:hidden;transition:visibility var(--slow)} .fold.open{grid-template-rows:1fr} .fold.open > div{visibility:visible}
+.fold .in{padding:0 16px 14px 48px;display:flex;flex-direction:column;gap:12px;align-items:flex-start}
+.chev{transition:transform var(--slow) var(--out);color:var(--text-faint)} .open > .row-h .chev{transform:rotate(180deg)}
+.lrow{display:flex;gap:12px;align-items:center;padding:10px 16px;min-height:42px} .lrow .ic{color:var(--text-muted)} .lrow .w{flex:1;min-width:0;overflow-wrap:anywhere} .lrow .w small{display:block;font-size:12px;color:var(--text-faint)} .lrow time{font-size:12.5px;color:var(--text-faint);font-variant-numeric:tabular-nums}
+
+/* entrar */
+.gate-in{width:340px;max-width:100%;display:flex;flex-direction:column;gap:20px}
+.gate-in .hd{display:flex;flex-direction:column;gap:6px} .gate-in .hd > .ic{color:var(--accent);margin-bottom:10px} .gate-in .hd p{color:var(--text-muted)}
+.gate-in h1{font-size:30px} .gate-in .btn{width:100%} .gate-in .link,.gate-in .mock{align-self:flex-start}
+.field.code{height:48px;padding:0 14px} .field.code input{font-family:var(--mono);font-size:20px;letter-spacing:2px;text-align:center;text-transform:uppercase}
+.err{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--danger-text);animation:born var(--slow) var(--out)} .err .ic{color:var(--danger)}
+
+/* capas */
+.backdrop{position:fixed;inset:0;z-index:20;background:var(--backdrop);display:flex;align-items:center;justify-content:center;padding:16px;animation:fade var(--base) var(--out) both}
+.backdrop.leaving{animation:fadeout var(--base) var(--in) both;pointer-events:none}
+.dlg{width:476px;max-width:100%;max-height:100%;overflow:auto;border-radius:12px;border:1px solid var(--border);background:var(--surface-raised);box-shadow:var(--shadow);padding:20px;display:flex;flex-direction:column;gap:14px;animation:popin var(--slow) var(--out) both}
+.leaving .dlg{animation:popout var(--base) var(--in) both}
+@keyframes fade{from{opacity:0}} @keyframes fadeout{to{opacity:0}}
+@keyframes popin{from{opacity:0;transform:translateY(var(--rise))}} @keyframes popout{to{opacity:0;transform:translateY(var(--rise))}}
+@keyframes pop{from{transform:scale(.6);opacity:.3}} .reduce .status .ic,.reduce .dot{animation:none}
+.dlg-head{display:flex;gap:12px} .dlg-head > div{flex:1;min-width:0}
+.tile{width:38px;height:38px;border-radius:9px;flex:none;display:flex;align-items:center;justify-content:center;background:var(--accent-soft);color:var(--accent-text)} .tile.dang{background:var(--danger-soft);color:var(--danger)}
+.dlg h2{font-family:var(--serif);font-size:16px;font-weight:600;color:var(--text-strong);overflow-wrap:anywhere} .dlg-sub{color:var(--text-muted);line-height:1.55}
+.dlg-actions{display:flex;justify-content:flex-end;gap:8px;padding-top:4px;flex-wrap:wrap} .dlg-actions .gap{flex:1}
+.lines{display:flex;flex-direction:column;gap:8px} .lines div{display:flex;gap:10px;color:var(--text-secondary)} .lines .ic{margin-top:2px;color:var(--danger)} .lines .keep .ic{color:var(--accent)}
+.lbl{font-size:13px;font-weight:500;color:var(--text-secondary)} .note{font-size:12.5px;color:var(--text-muted)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;padding:7px;align-content:flex-start;min-height:92px;max-height:220px;overflow:auto;border-radius:9px;background:var(--surface-sunken);border:1px solid var(--border);cursor:text;transition:border-color var(--base),box-shadow var(--base)}
+.chips:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.chips input{flex:1;min-width:160px;height:26px;border:0;outline:0;background:transparent;padding:0 4px} .chips input::placeholder{color:var(--text-muted);opacity:1}
+.tok{display:flex;align-items:center;height:26px;border-radius:7px;background:var(--chip);color:var(--text);font-size:13px;max-width:100%;animation:popin var(--base) var(--out) both} .tok > button:first-child,.tok > span{padding-left:9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tok .x{width:24px;height:26px;display:flex;align-items:center;justify-content:center;color:var(--text-faint);border-radius:7px;flex:none} .tok .x:hover{color:var(--text-strong)}
+.tok.bad{background:var(--danger-soft);color:var(--danger-text)} .tok.dup{opacity:.75}
+.radio{display:flex;align-items:center;gap:14px;width:100%;padding:12px 16px;border-radius:12px;border:1px solid var(--border);background:var(--surface);transition:background-color var(--leave),border-color var(--base)}
+.radio:hover:not(.on){background:var(--surface-hover);border-color:var(--border-strong)} .radio.on{background:var(--accent-faint);border-color:var(--accent)} .radio:disabled{opacity:.55;cursor:default}
+.radio .rt{flex:1} .radio b{display:block;font-weight:600;color:var(--text-strong)} .radio span span{font-size:13px;color:var(--text-muted)}
+.radio .dt{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--text-faint);display:flex;align-items:center;justify-content:center} .radio .dt i{width:8px;height:8px;border-radius:50%;background:var(--accent);transform:scale(0);transition:transform var(--slow) var(--emph)} .radio.on .dt{border-color:var(--accent)} .radio.on .dt i{transform:none}
+.bigcode{font-family:var(--mono);font-size:26px;letter-spacing:3px;font-weight:700;color:var(--text-strong);text-align:center;padding:14px;border-radius:12px;background:var(--surface);border:1px solid var(--border)}
+.wait{display:flex;align-items:center;gap:10px;color:var(--text-secondary)} .wait .ic{color:var(--accent)}
+.os{width:360px;max-width:100%;border-radius:8px;background:#f3f3f3;color:#1b1b1b;box-shadow:0 16px 48px rgba(0,0,0,.6);padding:20px;font-family:'Segoe UI',system-ui,sans-serif;font-size:13px;animation:popin var(--slow) var(--out) both}
+.os h2{font-size:15px;font-weight:600;margin-top:10px} .os .mock{color:#5a5a5a;border-color:#8a8a8a} .os .osb{display:flex;gap:14px;align-items:center;margin:16px 0} .os .osb .ic{color:#1b6ac9} .os .osa{display:flex;gap:8px;justify-content:flex-end}
+.os .osa button{min-width:92px;height:32px;border-radius:4px;border:1px solid #c8c8c8;background:#fff;text-align:center} .os .osa button.p{background:#1b6ac9;border-color:#1b6ac9;color:#fff} .os :focus-visible{outline-color:#1b1b1b}
+.menu{position:fixed;z-index:30;min-width:200px;padding:4px;border-radius:9px;background:var(--surface-raised);border:1px solid var(--border);box-shadow:var(--shadow);display:flex;flex-direction:column;animation:popin var(--slow) var(--out) both}
+.menu.leaving{animation:popout var(--base) var(--in) both;pointer-events:none}
+.menu .ml{padding:4px 8px 2px;font-size:12px;color:var(--text-faint)} .menu .ms{height:1px;margin:4px;background:var(--border-subtle)}
+.menu button{height:30px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:7px;font-size:13px;transition:background-color var(--leave)} .menu button:hover,.menu button:focus-visible{background:var(--surface-raised-hover)} .menu button span{flex:1;white-space:nowrap} .menu .ic{color:var(--text-secondary)} .menu .ck{color:var(--accent)}
+.toasts{position:fixed;right:20px;bottom:20px;z-index:40;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none;max-width:calc(100vw - 24px)}
+.toast{pointer-events:auto;width:380px;max-width:100%;display:flex;align-items:center;gap:10px;padding:10px 10px 10px 14px;border-radius:9px;background:var(--surface-raised);border:1px solid var(--border);box-shadow:var(--shadow);animation:toastin var(--slow) var(--out) both}
+.toast.leaving{animation:toastout var(--leave) var(--in) both} .toast > .ic{color:var(--accent)} .toast.bad > .ic{color:var(--danger)} .toast .m{flex:1;min-width:0;font-size:13px;overflow-wrap:anywhere}
+.toast .u{height:26px;padding:0 8px;border-radius:7px;font-size:13px;font-weight:600;color:var(--accent-text)} .toast .u:hover{background:var(--surface-raised-hover)}
+@keyframes toastin{from{opacity:0;transform:translateX(24px)}} @keyframes toastout{to{opacity:0;transform:translateX(24px)}}
+.reduce .toast{animation-name:fade} .reduce .toast.leaving{animation-name:fadeout}
+
+@media (max-width:760px){
+  .strip{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  #app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .side{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:8px 12px;gap:6px 8px;border-right:0;border-bottom:1px solid var(--border-subtle)}
+  .host,.navsep{display:none} .brand{padding:0 4px}
+  .me{margin:0;grid-column:2;grid-row:1;height:44px;padding:0 9px} .me span:nth-child(2),.me > .ic{display:none}
+  .nav{grid-column:1/3;flex-direction:row;gap:0;justify-content:space-between} .navi{height:44px;min-width:44px;justify-content:center;padding:0 11px;gap:7px} .navi .t{display:none} .navi.on .t{display:block;flex:none}
+  .navi .dot{position:absolute;top:9px;right:8px}
+  #view{padding:24px 16px 88px;gap:20px} h1{font-size:30px} h1.mail{font-size:22px}
+  .top{flex-wrap:wrap} .top .tt{flex-basis:200px} .top > .btn{margin-top:3px}
+  .phone{display:flex} .acols{display:none} .arow{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px 16px} .arow .c{display:none} .arow .mm{display:block;grid-column:1/3;order:3;color:var(--text-muted)} .arow .em{grid-column:1/3} .arow .sp{grid-column:1/3;order:4}
+  .legend{grid-template-columns:1fr 1fr} .seg{width:100%} .seg button{flex:1;justify-content:center;padding:0 6px;font-size:12.5px} .seg small{display:none}
+  .btn,.select{height:36px} .btn.sm{height:34px} .ib{width:34px;height:34px} .field{min-height:38px}
+  .row-h{gap:12px} .btn .hidem{display:none}
+  .callout{flex-wrap:wrap;gap:12px 14px} .callout .cb{flex-basis:calc(100% - 40px)} .callout .btn{margin-left:34px} .fold .in{padding-left:16px}
+  .toasts{left:12px;right:12px;bottom:12px;align-items:stretch} .toast{width:100%}
+  input,.field input,.chips input{font-size:16px}
+}
+
+/* planes, suscripciones y licencias (edición de Folio) */
+.stripnote{border:1px dashed #6b6c62;border-radius:6px;padding:2px 7px;color:#c9cabf;white-space:nowrap}
+.strip .sg[hidden]{display:none} @media (min-width:761px){ .strip .sg{flex-wrap:wrap} }
+.btn[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent-text)}
+.pcols,.prow{display:grid;grid-template-columns:minmax(0,1fr) 176px 72px 88px 112px;gap:16px;align-items:center;padding:0 16px}
+.pcols{height:34px;font-size:12px;color:var(--text-faint);background:var(--surface-sunken)}
+.prow{min-height:56px;padding-top:8px;padding-bottom:8px;transition:background-color var(--fast)} .prow:hover{background:var(--surface-hover)}
+.prow .em{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;min-width:0;font-weight:500;color:var(--text-strong);overflow-wrap:anywhere}
+.prow > span{font-size:13px;color:var(--text-secondary)} .prow .pr{display:flex;flex-direction:column;color:var(--text)} .prow small{font-size:12px;color:var(--text-muted)} .prow .mm{display:none} .prow .st{justify-self:end}
+.pgrid{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:24px;align-items:start} .pgrid > div{display:flex;flex-direction:column;gap:24px;min-width:0} .pgrid .side2{position:sticky;top:24px;gap:10px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px} .two.one{grid-template-columns:1fr} .fl{display:flex;flex-direction:column;gap:6px;min-width:0} .fl .field{padding-right:10px} .fl .suf{color:var(--text-muted);font-size:12.5px;white-space:nowrap}
+.fl .note{min-height:18px} .row-d:has(> span:empty){display:none} .note.w{color:var(--warning-text)}
+.pcard{display:flex;flex-direction:column;gap:14px;padding:20px;border-radius:12px;border:1px solid var(--border);background:var(--surface);transition:opacity var(--base)} .pcard.off{opacity:.6}
+.pcard b.n{font-family:var(--serif);font-size:20px;font-weight:600;color:var(--text-strong);overflow-wrap:anywhere} .pcard p{color:var(--text-muted);font-size:13px;overflow-wrap:anywhere}
+.pcard .big{font-size:26px;font-weight:600;color:var(--text-strong);line-height:1.2} .pcard .big small{font-size:13px;font-weight:400;color:var(--text-muted)}
+.pcard ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px;font-size:13px;color:var(--text-secondary)} .pcard li{display:flex;gap:8px} .pcard li .ic{color:var(--accent);margin-top:2px}
+.pcard .cta{display:flex;align-items:center;justify-content:center;height:34px;border-radius:7px;background:var(--accent);color:var(--on-accent)} .miss{color:var(--danger-text)}
+.dlg.wide{width:620px} .chg{display:flex;gap:10px;padding:10px 16px;font-size:13px;color:var(--text)} .chg .ic{margin-top:2px;color:var(--text-muted)} .chg.w .ic{color:var(--warning)} .chg small{display:block;font-size:12.5px;color:var(--text-muted)} .chg.w small{color:var(--warning-text)} .chg span{min-width:0;overflow-wrap:anywhere}
+.chg-h{padding:10px 16px;font-weight:600;color:var(--text-strong);background:var(--surface-sunken)} .choice{display:flex;flex-direction:column;gap:8px;padding:12px 16px} .choice .radio{padding:9px 12px} .choice .radio b{font-weight:500}
+.dlg .scroll{display:flex;flex-direction:column;gap:12px}
+.fold .in .kv{width:100%}
+.pcard .was{display:flex;align-items:center;gap:8px;color:var(--text-muted)} .pcard s,.chg s,.kv s{color:var(--text-muted);font-variant-numeric:tabular-nums} .chg code,.mono{font-family:var(--mono)}
+.field.dval{flex:none!important;min-width:0!important;width:96px;padding-right:10px} .field.day{padding-right:10px} #main{position:relative} .note.er{color:var(--danger-text)} .note[hidden]{display:none} .dm > .row + .row{border-top:1px solid var(--border)} .dm > .row:first-child{border-top:1px solid var(--border)} .row > .field{align-self:stretch;max-width:260px}
+.hl{margin:0;padding:0;list-style:none} .hl li + li{margin-top:2px} .way{display:flex;flex-direction:column;gap:10px;padding:14px 16px;border:1px solid var(--border);border-radius:12px;background:var(--surface)} .way b{color:var(--text-strong);font-weight:600} .way p{color:var(--text-muted);font-size:13px}
+/* particular o familia */
+.places{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.place{position:relative;display:flex;flex-direction:column;gap:10px;min-height:148px;padding:16px;border-radius:12px;border:1px solid var(--border);background:var(--surface);min-width:0;transition:background-color var(--leave) var(--out),border-color var(--leave) var(--out)}
+a.place:hover,button.place:hover{background:var(--surface-hover);border-color:var(--border-strong);transition-duration:var(--hover)}
+.place .avatar{width:34px;height:34px;font-size:14px} .place b{font-weight:500;color:var(--text-strong);overflow-wrap:anywhere} .place .d{font-size:12.5px;color:var(--text-muted)} .place .bt{margin-top:auto;display:flex;flex-direction:column;gap:6px}
+.place.free{align-items:center;justify-content:center;background:var(--surface-sunken);color:var(--text-muted)} .place.free:hover{color:var(--text-strong)}
+.place.pend .avatar{background:var(--chip);color:var(--text-muted)} .place .pa{position:absolute;top:12px;right:12px;display:flex;gap:2px}
+.acts{display:flex;flex-wrap:wrap;gap:6px}
+@media (max-width:1080px){ .pgrid{grid-template-columns:minmax(0,1fr)} .pgrid .side2{position:static;max-width:420px} }
+@media (min-width:761px) and (max-width:1040px){ .pcols,.prow{grid-template-columns:minmax(0,1fr) 128px 50px 64px 104px;gap:12px} .acols,.arow{grid-template-columns:minmax(0,1fr) 84px 60px 60px 124px;gap:10px} }
+@media (max-width:760px){
+  .pcols{display:none} .prow{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px 16px} .prow .c{display:none} .prow .em{grid-column:1/3} .prow .mm{display:block;color:var(--text-muted)} .prow .st{grid-row:2/4;grid-column:2;align-self:end} .prow .pr{grid-column:1}
+  .pgrid .side2{max-width:none} .places{grid-template-columns:1fr 1fr;gap:10px} .place{padding:14px 12px;min-height:140px}
+  .nav.many .navi{flex:1;min-width:0;padding:0} .nav.many .navi.on .t{display:none}
+  .top .tools{width:100%} .fold .in .btn{align-self:flex-start}
+}
+@media (max-width:760px){ .two-b .row-h{flex-wrap:wrap} .two-b .row-t{flex-basis:calc(100% - 40px)} .two-b .row-c{margin-left:30px} }
+@media (max-width:430px){ .two.txt{grid-template-columns:1fr} }
+@media (max-width:375px){ .nav:not(.many) .navi{padding:0 8px;min-width:40px} }
+</style>
+</head>
+<body>
+<div class="strip" id="strip"></div>
+<div id="app">
+  <aside class="side">
+    <div class="brand" id="brand"></div><div class="host" id="host"></div>
+    <nav class="nav" id="nav" aria-label="Secciones"></nav>
+    <button class="me" id="me" data-act="me" aria-haspopup="menu" aria-label="yo@ejemplo.com"></button>
+  </aside>
+  <main id="main"><div id="view"></div></main>
+</div>
+<div id="layers"></div><div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<script>
+const ICONS={"percent": "<line x1=\"19\" x2=\"5\" y1=\"5\" y2=\"19\" /><circle cx=\"6.5\" cy=\"6.5\" r=\"2.5\" /><circle cx=\"17.5\" cy=\"17.5\" r=\"2.5\" />", "copy": "<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\" /><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\" />", "activity": "<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\" />", "arrow-down": "<path d=\"M12 5v14\" /> <path d=\"m19 12-7 7-7-7\" />", "arrow-up": "<path d=\"m5 12 7-7 7 7\" /> <path d=\"M12 19V5\" />", "ban": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m4.9 4.9 14.2 14.2\"/>", "book-open": "<path d=\"M12 7v14\" /> <path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\" />", "check": "<path d=\"M20 6 9 17l-5-5\" />", "chevron-down": "<path d=\"m6 9 6 6 6-6\" />", "chevron-left": "<path d=\"m15 18-6-6 6-6\" />", "chevron-right": "<path d=\"m9 18 6-6-6-6\" />", "chevron-up": "<path d=\"m18 15-6-6-6 6\" />", "circle-alert": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\" /> <line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\" />", "circle-check": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"m9 12 2 2 4-4\" />", "cloud-off": "<path d=\"m2 2 20 20\" /> <path d=\"M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193\" /> <path d=\"M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07\" />", "code": "<path d=\"m16 18 6-6-6-6\" /> <path d=\"m8 6-6 6 6 6\" />", "download": "<path d=\"M12 15V3\" /> <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" /> <path d=\"m7 10 5 5 5-5\" />", "hard-drive": "<path d=\"M22 12H2\"/><path d=\"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\"/><path d=\"M6 16h.01\"/><path d=\"M10 16h.01\"/>", "history": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\" /> <path d=\"M3 3v5h5\" /> <path d=\"M12 7v5l4 2\" />", "house": "<path d=\"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8\" /> <path d=\"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\" />", "info": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M12 16v-4\" /> <path d=\"M12 8h.01\" />", "key-round": "<path d=\"M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z\" /> <circle cx=\"16.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\" />", "laptop": "<path d=\"M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z\"/><path d=\"M20.054 15.987H3.946\"/>", "layers": "<path d=\"M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z\" /> <path d=\"M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12\" /> <path d=\"M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17\" />", "leaf": "<path d=\"M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z\" /> <path d=\"M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12\" />", "link": "<path d=\"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71\" /> <path d=\"M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71\" />", "loader-circle": "<path d=\"M21 12a9 9 0 1 1-6.219-8.56\" />", "log-out": "<path d=\"m16 17 5-5-5-5\" /> <path d=\"M21 12H9\" /> <path d=\"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4\" />", "mail": "<path d=\"m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7\"/><rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"/>", "menu": "<path d=\"M4 5h16\" /> <path d=\"M4 12h16\" /> <path d=\"M4 19h16\" />", "monitor": "<rect width=\"20\" height=\"14\" x=\"2\" y=\"3\" rx=\"2\" /> <line x1=\"8\" x2=\"16\" y1=\"21\" y2=\"21\" /> <line x1=\"12\" x2=\"12\" y1=\"17\" y2=\"21\" />", "moon": "<path d=\"M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401\" />", "plus": "<path d=\"M5 12h14\" /> <path d=\"M12 5v14\" />", "refresh-cw": "<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\" /> <path d=\"M21 3v5h-5\" /> <path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\" /> <path d=\"M8 16H3v5\" />", "rocket": "<path d=\"M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z\" /> <path d=\"m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z\" /> <path d=\"M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0\" /> <path d=\"M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5\" />", "scan-face": "<path d=\"M3 7V5a2 2 0 0 1 2-2h2\" /> <path d=\"M17 3h2a2 2 0 0 1 2 2v2\" /> <path d=\"M21 17v2a2 2 0 0 1-2 2h-2\" /> <path d=\"M7 21H5a2 2 0 0 1-2-2v-2\" /> <path d=\"M8 14s1.5 2 4 2 4-2 4-2\" /> <path d=\"M9 9h.01\" /> <path d=\"M15 9h.01\" />", "search": "<path d=\"m21 21-4.34-4.34\" /> <circle cx=\"11\" cy=\"11\" r=\"8\" />", "send": "<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\" /> <path d=\"m21.854 2.147-10.94 10.939\" />", "server": "<rect width=\"20\" height=\"8\" x=\"2\" y=\"2\" rx=\"2\" ry=\"2\"/><rect width=\"20\" height=\"8\" x=\"2\" y=\"14\" rx=\"2\" ry=\"2\"/><line x1=\"6\" x2=\"6.01\" y1=\"6\" y2=\"6\"/><line x1=\"6\" x2=\"6.01\" y1=\"18\" y2=\"18\"/>", "shield-check": "<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\" /> <path d=\"m9 12 2 2 4-4\" />", "smartphone": "<rect width=\"14\" height=\"20\" x=\"5\" y=\"2\" rx=\"2\" ry=\"2\"/><path d=\"M12 18h.01\"/>", "sun": "<circle cx=\"12\" cy=\"12\" r=\"4\" /> <path d=\"M12 2v2\" /> <path d=\"M12 20v2\" /> <path d=\"m4.93 4.93 1.41 1.41\" /> <path d=\"m17.66 17.66 1.41 1.41\" /> <path d=\"M2 12h2\" /> <path d=\"M20 12h2\" /> <path d=\"m6.34 17.66-1.41 1.41\" /> <path d=\"m19.07 4.93-1.41 1.41\" />", "trash-2": "<path d=\"M10 11v6\" /> <path d=\"M14 11v6\" /> <path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\" /> <path d=\"M3 6h18\" /> <path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\" />", "credit-card": "<rect width=\"20\" height=\"14\" x=\"2\" y=\"5\" rx=\"2\"/><path d=\"M2 10h20\"/>", "tag": "<path d=\"M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z\"/><circle cx=\"7.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/>", "gift": "<rect x=\"3\" y=\"8\" width=\"18\" height=\"4\" rx=\"1\"/><path d=\"M12 8v13\"/><path d=\"M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7\"/><path d=\"M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5\"/>", "external-link": "<path d=\"M15 3h6v6\"/><path d=\"M10 14 21 3\"/><path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>", "pencil": "<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/>", "triangle-alert": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\" /> <path d=\"M12 9v4\" /> <path d=\"M12 17h.01\" />", "undo-2": "<path d=\"M9 14 4 9l5-5\" /> <path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\" />", "user": "<path d=\"M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2\" /> <circle cx=\"12\" cy=\"7\" r=\"4\" />", "user-plus": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M19 8v6\"/><path d=\"M22 11h-6\"/>", "users": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\" /> <path d=\"M16 3.128a4 4 0 0 1 0 7.744\" /> <path d=\"M22 21v-2a4 4 0 0 0-3-3.87\" /> <circle cx=\"9\" cy=\"7\" r=\"4\" />", "x": "<path d=\"M18 6 6 18\" /> <path d=\"m6 6 12 12\" />"};
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ic = (n, z = 16, c = '') => `<svg class="ic ${c}" width="${z}" height="${z}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+// ---------- formatos (por Intl, para traducir sin tocar la pantalla) ----------
+const LANG = 'es', NOW = Date.now(), MIN = 6e4, DAY = 864e5;
+const pl = (n, one, many) => (new Intl.PluralRules(LANG).select(n) === 'one' ? one : many).replace('{n}', n);
+const rtf = new Intl.RelativeTimeFormat(LANG, {numeric: 'auto', style: 'short'}), rtd = new Intl.RelativeTimeFormat(LANG, {numeric: 'auto'});
+function ago(t) {
+  const m = Math.round((Date.now() - t) / MIN);
+  if (m < 1) return 'ahora';
+  if (m < 60) return rtf.format(-m, 'minute');
+  if (m < 1440) return rtf.format(-Math.round(m / 60), 'hour');
+  const d = Math.round(m / 1440);
+  return d < 14 ? rtd.format(-d, 'day') : date(t);
+}
+const date = (t, long) => new Intl.DateTimeFormat(LANG, {day: 'numeric', month: long ? 'long' : 'short'}).format(t);
+const time = t => new Intl.DateTimeFormat(LANG, {hour: '2-digit', minute: '2-digit'}).format(t);
+const size = (mb, l = LANG) => { const g = mb >= 1000; return new Intl.NumberFormat(l, {maximumFractionDigits: g && mb < 1e4 ? 1 : 0}).format(g ? mb / 1000 : mb) + (g ? ' GB' : ' MB'); };
+const rnd = n => { const A = 'ABCDEFGHJKMNPQRSTVWXYZ23456789', a = new Uint32Array(n); crypto.getRandomValues(a); return [...a].map(x => A[x % A.length]).join(''); };
+const newCode = () => rnd(4) + '-' + rnd(4);
+
+// ---------- datos inventados ----------
+// ---------- ediciones ----------
+// Un solo servidor, tres paneles. Cada edición enseña solo lo suyo.
+const ME = 'yo@ejemplo.com', FULL = 40000, INVITE_DAYS = 14, GRACE = 30, PLACES = 6;
+const EDS = {
+  folio: {name: 'Folio', host: 'admin.folio.ejemplo.com', nav: ['home', 'invites', 'accounts', 'plans', 'subs', 'licenses', 'server', 'log']},
+  empresa: {name: 'Empresa', host: 'folio.empresa.ejemplo.com', nav: ['home', 'invites', 'accounts', 'license', 'server', 'log']},
+  familia: {name: 'Particular o familia', host: 'folio.casa.ejemplo.com', nav: ['home', 'server']},
+};
+const isF = () => S.ed === 'folio', isE = () => S.ed === 'empresa', isP = () => S.ed === 'familia';
+
+// ---------- planes: los datos que publica el servidor (docs/FOLIO_CLOUD_WEB.md, 5). Aquí, los de ejemplo del plan 9.2 ----------
+const FN = [ // id, español, inglés
+  ['share', 'Compartir libretas', 'Share notebooks'], ['backup', 'Copias en la nube', 'Cloud backups'], ['publish', 'Publicar en la web', 'Publish to the web'],
+  ['team', 'Libretas de equipo', 'Team notebooks'], ['audit', 'Registro de actividad', 'Activity log']];
+const fnOn = ids => Object.fromEntries(FN.map(f => [f[0], ids.includes(f[0])]));
+const mkPlan = (id, es, en, des, den, mon, yr, mb, fn, o = {}) => ({id, kind: 'plan', name: {es, en}, desc: {es: des, en: den}, mon, yr, seat: false, student: false, mb, hist: 7, fn: fnOn(fn), sale: true, ...o});
+const mkLic = (id, max, es, en, once, sale) => ({id, kind: 'license', max, major: 1, name: {es, en}, desc: {es: 'En vuestro propio servidor.', en: 'On your own server.'}, once, up: null, sale});
+const seedPlans = () => [
+  mkPlan('free', 'Gratis', 'Free', 'Tus notas en todos tus equipos.', 'Your notes on all your devices.', null, null, 1000, []),
+  mkPlan('personal', 'Personal', 'Personal', 'Sitio de sobra, copias y compartir.', 'Plenty of space, backups and sharing.', 800, 7200, 10000, ['share', 'backup', 'publish'], {hist: 180}),
+  mkPlan('student', 'Estudiante', 'Student', 'Lo mismo que Personal, por menos.', 'Everything in Personal, for less.', null, 3600, 10000, ['share', 'backup', 'publish'], {student: true, hist: 180}),
+  mkPlan('teams', 'Teams', 'Teams', 'Libretas de equipo y espacio común.', 'Team notebooks and shared space.', 1000, 9600, 10000, FN.map(f => f[0]), {seat: true, hist: 180}),
+  mkLic('selfhost-teams-10', 10, 'Teams autoalojado, hasta 10 editores', 'Self-hosted Teams, up to 10 editors', 20000, true),
+  mkLic('selfhost-teams-50', 50, 'Teams autoalojado, hasta 50 editores', 'Self-hosted Teams, up to 50 editors', null, false),
+  mkLic('selfhost-teams-unlimited', Infinity, 'Teams autoalojado, editores sin límite', 'Self-hosted Teams, unlimited editors', null, false)];
+const seedSubs = pay => pay === 'none' ? [] : [ // cents: lo que paga cada uno, que puede no ser el precio de hoy
+  {acc: 'c1', plan: 'personal', int: 'yr', cents: 5760, seats: 1, st: 'active', at: NOW + 347 * DAY, disc: {name: 'Navidad', type: 'pct', val: 20, normal: 7200, back: NOW + 347 * DAY}}, {acc: 'c2', plan: 'personal', int: 'mon', cents: 800, seats: 1, st: 'past_due', at: NOW - 2 * DAY},
+  {acc: 'c5', plan: 'teams', int: 'yr', cents: 6720, seats: 3, st: 'active', at: NOW + 351 * DAY, disc: {name: 'Primeros equipos', type: 'pct', val: 30, normal: 9600, back: +new Date(new Date(NOW + 351 * DAY).setFullYear(new Date(NOW + 351 * DAY).getFullYear() + 1))}}, {acc: 'c8', plan: 'student', int: 'yr', cents: 2700, seats: 1, st: 'active', at: NOW + 354 * DAY, disc: {name: 'Vuelta a clase', type: 'pct', val: 25, normal: 3600, back: 0}},
+  {acc: 'c9', plan: 'personal', int: 'mon', cents: 800, seats: 1, st: 'cancelled', at: NOW + 18 * DAY}];
+const seedSold = pay => pay === 'none' ? [] : [
+  {id: 'l4', acc: 'c5', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 15000, disc: 'Primer cliente', buy: NOW - 120 * DAY, on: NOW - 119 * DAY, inst: rnd(8), mv: 0, back: 0, cut: 0, req: NOW - 5 * 60 * MIN, hist: [[NOW - 119 * DAY, 'Activada']]},
+  {id: 'l2', acc: 'c9', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 11 * DAY, on: NOW - 3 * DAY, inst: rnd(8), mv: 0, back: 0, cut: 0, req: NOW - 26 * 60 * MIN, hist: [[NOW - 3 * DAY, 'Activada en otra máquina'], [NOW - 3.1 * DAY, 'Soltada desde su servidor'], [NOW - 11 * DAY, 'Activada']]},
+  {id: 'l1', acc: 'c3', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 2 * DAY, on: 0, inst: rnd(8), mv: 0, back: 0, cut: 0, req: 0, hist: []},
+  {id: 'l6', acc: 'c2', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 10 * DAY, on: NOW - 9 * DAY, inst: rnd(8), mv: NOW - .13 * DAY, back: 0, cut: 0, req: 0, hist: [[NOW - 0.13 * DAY, 'Soltada desde su servidor'], [NOW - 9 * DAY, 'Activada']]},
+  {id: 'l5', acc: 'c6', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 9 * DAY, on: NOW - 8 * DAY, inst: rnd(8), mv: 0, back: NOW - DAY, cut: 0, req: 0, hist: [[NOW - 8 * DAY, 'Activada']]},
+  {id: 'l3', acc: 'c8', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 12 * DAY, on: NOW - 12 * DAY, inst: rnd(8), mv: 0, back: NOW - 5 * DAY, cut: NOW - 4.5 * DAY, req: 0, hist: [[NOW - 4.5 * DAY, 'Servidor bloqueado'], [NOW - 12 * DAY, 'Activada']]},
+  {id: 'l8', acc: 'c1', prod: 'selfhost-teams-10', max: 10, major: 1, cents: 20000, buy: NOW - 125 * DAY, on: NOW - 124 * DAY, inst: rnd(8), mv: 0, back: NOW - 7 * DAY, cut: 0, req: 0, hist: [[NOW - 124 * DAY, 'Activada']]}];
+
+const P_ = id => S.plans.find(p => p.id === id);
+const plansL = k => S.plans.filter(p => p.kind === k && (S.data !== 'empty' || p.id === 'free'));
+const subsL = () => S.data === 'empty' ? [] : S.subs, soldL = () => S.data === 'empty' ? [] : S.sold;
+const subOf = a => subsL().find(s => s.acc === a.id);
+const grantOf = a => a.grant && (!a.grant.until || a.grant.until > Date.now()) ? a.grant : null;
+const planOf = a => (grantOf(a) || subOf(a) || {plan: 'free'}).plan;
+const seatsOf = a => (grantOf(a) || subOf(a) || {}).seats || 1;
+const quota = (p, a) => p.mb * (p.seat ? seatsOf(a) : 1);
+// El espacio de una cuenta sale de un solo sitio: su límite propio o, si no tiene, su plan (en Folio) o el del servidor (en los demás).
+const base = a => isF() ? quota(P_(planOf(a)), a) : S.def;
+const withLimit = a => { let own = a.limit; Object.defineProperty(a, 'limit', {get: () => a.own ? own : base(a), set: v => { own = v; }, enumerable: true}); return a; };
+const inPlan = id => accs().filter(a => planOf(a) === id), soldOf = id => soldL().filter(l => l.prod === id);
+const holders = p => p.kind === 'license' ? soldOf(p.id).length : inPlan(p.id).length;
+const who = p => { const n = holders(p); if (p.kind === 'license') return pl(n, '{n} vendida', '{n} vendidas');
+  return p.seat ? pl(n, '{n} equipo', '{n} equipos') : pl(n, '{n} persona', '{n} personas'); };
+const money = (c, l = LANG) => new Intl.NumberFormat(l === 'en' ? 'en-IE' : 'es-ES', {style: 'currency', currency: 'EUR', minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2}).format(c / 100);
+const dY = t => new Intl.DateTimeFormat(LANG, {day: 'numeric', month: 'short', ...(new Date(t).getFullYear() !== new Date().getFullYear() ? {year: 'numeric'} : {})}).format(t);
+
+// ---------- borradores ----------
+const D_ = id => S.drafts[id] || P_(id), clone = p => ({...p, name: {...p.name}, desc: {...p.desc}, ...(p.fn ? {fn: {...p.fn}} : {}), raw: {}});
+const same = (a, b) => { const f = p => JSON.stringify({...p, raw: 0, max: String(p.max)}); return f(a) === f(b); };
+function edit(id, path, v, raw) { // guarda en el borrador; si vuelve a lo publicado, el borrador desaparece
+  const d = S.drafts[id] || (S.drafts[id] = clone(P_(id))), [k, s] = path.split('.');
+  if (raw != null) d.raw[path] = raw; else { delete d.raw[path]; s ? d[k][s] = v : d[k] = v; }
+  if (P_(id) && !Object.keys(d.raw).length && same(d, P_(id))) delete S.drafts[id];
+}
+const days = (n, l) => l === 'en' ? `${n} day${n === 1 ? '' : 's'}` : pl(n, '{n} día', '{n} días');
+const PRICE = {mon: 'Precio al mes', yr: 'Precio al año', once: 'Precio', up: 'Precio viniendo de la anterior'};
+const planName = p => p.name.es.trim() || 'Sin nombre';
+function issues(d) {
+  if (d.del) return [];
+  const e = [], bad = Object.keys(d.raw || {});
+  if (!d.name.es.trim() || !d.name.en.trim()) e.push('Falta el nombre en ' + (!d.name.es.trim() ? 'español' : 'inglés'));
+  if (!d.desc.es.trim() || !d.desc.en.trim()) e.push('Falta la descripción en ' + (!d.desc.es.trim() ? 'español' : 'inglés'));
+  if (bad.length) e.push(bad.includes('mb') ? 'Revisa el espacio' : bad.includes('hist') ? 'Revisa el historial' : 'Revisa el precio');
+  else if (d.sale && d.id !== 'free' && d.mon == null && d.yr == null && d.once == null) e.push('Falta el precio para venderlo');
+  return e;
+}
+function diff(id) { // qué cambia y a quién afecta
+  const a = P_(id), b = S.drafts[id], C = [], add = (icon, t, d = '', w = 0) => C.push({icon, t, d, w});
+  if (!b) return C;
+  if (b.del) { add('trash-2', 'Se borra', 'No lo tiene nadie.'); return C; }
+  if (!a) { add('plus', b.kind === 'license' ? 'Licencia nueva' : 'Plan nuevo', b.sale ? 'Sale a la venta.' : 'Sin ponerlo a la venta todavía.'); return C; }
+  const n = holders(a), ppl = who(a), un = b.seat ? ' por editor' : '';
+  for (const k of ['mon', 'yr', 'once', 'up']) if ((a[k] ?? null) !== (b[k] ?? null)) {
+    const pay = subsL().filter(s => s.plan === id && s.int === k && s.st !== 'cancelled').length;
+    add('tag', `${PRICE[k]}: ${a[k] == null ? 'no había' : money(a[k])} → ${b[k] == null ? 'no se ofrece' : money(b[k]) + un}`,
+      a.kind === 'license' ? (n ? 'Quien ya la compró no paga nada más.' : '') : pay ? pl(pay, 'Lo paga {n} persona.', 'Lo pagan {n} personas.') : 'Nadie lo paga ahora.', b[k] > a[k] && pay ? 1 : 0);
+  }
+  for (const k of ['mon', 'yr', 'once']) if (b[k] != null && a[k] !== b[k]) discsL().filter(d => live(d) && covers(d, b) && ksOf(d, b).includes(k)).forEach(d => add('percent', `Con «${d.name}»${PER[k]}: ${a[k] != null ? money(cut(d, a[k])) + ' → ' : ''}${money(cut(d, b[k]))}`, cut(d, b[k]) === 0 ? 'Sale gratis.' : '', cut(d, b[k]) === 0));
+  if (a.seat !== b.seat) add('users', b.seat ? 'Pasa a cobrarse por editor' : 'Deja de cobrarse por editor', 'Solo para compras nuevas.');
+  if (a.student !== b.student) add('info', b.student ? 'Pide correo universitario' : 'Deja de pedir correo universitario');
+  if (a.mb !== b.mb) { const L = inPlan(id).filter(x => !x.own), over = L.filter(x => used(x) > quota(b, x)).length, own = n - L.length, unit = b.seat ? ' por editor' : '';
+    const m = pl(L.length, 'Afecta a {n} cuenta.', 'Afecta a {n} cuentas.') + (over ? ' ' + pl(over, '{n} ya ocupa más: no subirá nada nuevo. No se borra nada.', '{n} ya ocupan más: no subirán nada nuevo. No se borra nada.') : '') + (own ? ' ' + pl(own, '{n} con límite propio no cambia.', '{n} con límite propio no cambian.') : '');
+    add('hard-drive', `Espacio: ${size(a.mb)} → ${size(b.mb)}${unit}`, m, b.mb < a.mb && L.length); }
+  if (a.kind === 'plan' && a.hist !== b.hist) add('history', `Historial: ${days(a.hist)} → ${days(b.hist)}`, b.hist < a.hist ? (n ? `Se borran de la nube las versiones de más de ${days(b.hist)} de ${ppl}. En sus equipos siguen.` : '') : n ? 'Vale desde ahora: lo ya borrado no vuelve.' : '', b.hist < a.hist && n);
+  if (a.fn) for (const f of FN) if (a.fn[f[0]] !== b.fn[f[0]]) add(b.fn[f[0]] ? 'plus' : 'x', `${b.fn[f[0]] ? 'Incluye' : 'Ya no incluye'}: ${f[1]}`, b.fn[f[0]] ? (n ? `La gana${n > 1 ? 'n' : ''} ${ppl}.` : '') : n ? `La pierde${n > 1 ? 'n' : ''} ${ppl}.` : '', !b.fn[f[0]] && n);
+  if (a.name.es !== b.name.es || a.name.en !== b.name.en) add('pencil', `Nombre: ${b.name.es} · ${b.name.en}`);
+  if (a.desc.es !== b.desc.es || a.desc.en !== b.desc.en) add('pencil', 'Descripción nueva');
+  if (a.sale !== b.sale) add(b.sale ? 'check' : 'ban', b.sale ? 'Se pone a la venta' : 'Se quita de la venta', !b.sale && n ? (a.kind === 'license' ? 'Las vendidas siguen valiendo.' : `Lo conserva${n > 1 ? 'n' : ''} ${ppl}.`) : '');
+  return C;
+}
+const payersHit = id => { const a = P_(id), b = S.drafts[id]; return !a || !b || b.del ? [] : subsL().filter(s => s.plan === id && s.st !== 'cancelled' && b[s.int] != null && a[s.int] !== b[s.int]); };
+const drafts = () => Object.keys(S.drafts).filter(id => S.data !== 'empty' || !P_(id) || id === 'free');
+const touched = ids => new Set(ids.flatMap(id => { const a = P_(id), b = S.drafts[id]; if (!a || a.kind === 'license' || !b) return [];
+  const less = b.mb !== a.mb || b.hist !== a.hist || FN.some(f => a.fn[f[0]] !== b.fn[f[0]]); return less ? inPlan(id).map(x => x.id) : []; })).size;
+
+// ---------- descuentos (solo Folio) ----------
+const DAY30 = 30 * DAY, iso = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const PER = {mon: ' al mes', yr: ' al año', once: ''}, plName = p => p.kind === 'license' ? 'Licencia, ' + bandName(p.max).toLowerCase() : planName(p);
+const seedDiscs = pay => pay === 'none' ? [] : [
+  {id: 'd1', name: 'Navidad', to: ['personal'], type: 'pct', val: 20, code: '', from: NOW - 20 * DAY, until: NOW + 15 * DAY, max: 0, uses: 1, int: ['mon', 'yr'], dur: 'first', n: 0, stopped: 0},
+  {id: 'd2', name: 'Primeros equipos', to: ['teams'], type: 'pct', val: 30, code: newCode(), from: NOW - 30 * DAY, until: 0, max: 10, uses: 1, int: ['mon', 'yr'], dur: 'n', n: 2, stopped: 0},
+  {id: 'd3', name: 'Año nuevo, licencias', to: ['selfhost-teams-10'], type: 'eur', val: 4000, code: '', from: NOW + 10 * DAY, until: NOW + 24 * DAY, max: 0, uses: 0, int: ['mon', 'yr'], dur: 'first', n: 0, stopped: 0},
+  {id: 'd6', name: '5 € en Personal', to: ['personal'], type: 'eur', val: 500, code: newCode(), from: NOW - 9 * DAY, until: 0, max: 0, uses: 0, int: ['mon', 'yr'], dur: 'first', n: 0, stopped: NOW - 6 * DAY},
+  {id: 'd4', name: 'Vuelta a clase', to: ['student'], type: 'pct', val: 25, code: '', from: NOW - 40 * DAY, until: NOW - 10 * DAY, max: 0, uses: 1, int: ['mon', 'yr'], dur: 'always', n: 0, stopped: 0},
+  {id: 'd5', name: 'Primer cliente', to: ['selfhost-teams-10'], type: 'eur', val: 5000, code: newCode(), from: NOW - 130 * DAY, until: 0, max: 1, uses: 1, int: ['mon', 'yr'], dur: 'first', n: 0, stopped: 0, gone: NOW - 120 * DAY}];
+const discsL = () => S.data === 'empty' ? [] : S.discs, DI = id => S.discs.find(d => d.id === id);
+const onSale = () => plansL('plan').concat(plansL('license')).filter(p => p.sale && p.id !== 'free');
+const covers = (d, p) => p.id !== 'free' && (d.to === 'all' || d.to.includes(p.id)), tgts = d => onSale().filter(p => covers(d, p));
+const ksOf = (d, p) => (p.kind === 'license' ? ['once'] : d.int).filter(k => p[k] != null);
+const cut = (d, c) => d.type === 'pct' ? Math.round(c * (100 - d.val) / 100) : Math.max(0, c - d.val);
+const dst = d => { const t = Date.now(); return d.stopped ? 'stop' : d.until && d.until <= t ? 'end' : d.max && d.uses >= d.max ? 'out' : d.from > t ? 'next' : 'on'; };
+const DST = {on: ['Activo', 'acc'], next: ['Programado', 'warn'], out: ['Agotado', ''], stop: ['Parado', ''], end: ['Terminado', '']};
+const live = d => ['on', 'next'].includes(dst(d)), dEnd = d => Math.min(d.stopped || Infinity, d.until || Infinity, d.gone || Infinity);
+const dLab = (d, l) => d.type === 'pct' ? (l === 'en' ? `−${d.val}%` : `−${d.val} %`) : '−' + money(d.val, l);
+// Lo que se paga en m meses: con esto se decide cuál es mejor para quien compra.
+const cost = (d, k, c, m) => { const N = k === 'once' ? 1 : k === 'yr' ? m / 12 : m, n = Math.min(N, k === 'once' || d.dur === 'first' ? 1 : d.dur === 'n' ? d.n : Infinity); return cut(d, c) * n + c * (N - n); };
+const better = (k, c) => (a, b) => cost(a, k, c, 12) - cost(b, k, c, 12) || cost(a, k, c, 36) - cost(b, k, c, 36);
+const autos = (skip, t = Date.now()) => discsL().filter(d => d.id !== skip && !d.code && live(d) && d.from <= t && dEnd(d) > t);
+const priceKey = d => JSON.stringify([d.to, d.type, d.val, d.int, !!d.code]);
+const rest = (d, p, k) => { const x = autos(d.id).filter(y => covers(y, p) && ksOf(y, p).includes(k)).sort(better(k, p[k]))[0]; return x ? cut(x, p[k]) : p[k]; };
+// El precio tachado es el más bajo de los 30 días anteriores, contando otros descuentos sin código (NOTAS.md).
+function refPrice(p, k, d) {
+  const o = DI(d.id), re = o && dst(o) === 'on' && priceKey(o) !== priceKey(d), at = re ? Date.now() : d.ann || d.from || Date.now(), c0 = P_(p.id)?.[k] ?? p[k], L = [c0];
+  S.past.forEach(x => { if (x.plan === p.id && x.k === k && x.from < at && x.to > at - DAY30) L.push(x.cents); });
+  S.discs.forEach(x => { if (!x.code && covers(x, p) && x.int.concat('once').includes(k) && x.from < at && dEnd(x) > Math.max(x.from, at - DAY30) && (x.id !== d.id || re)) L.push(cut(x, c0)); });
+  return Math.min(...L);
+}
+function offer(p, k, extra) { // el descuento sin código que gana, y cómo se anuncia
+  if (p[k] == null || !p.sale) return null;
+  const L = [...autos(extra?.id, extra ? Math.max(Date.now(), extra.from) : undefined), ...(extra ? [extra] : [])].filter(d => covers(d, p) && ksOf(d, p).includes(k)).sort(better(k, p[k]));
+  if (!L.length || cut(L[0], p[k]) >= p[k]) return null;
+  const d = L[0], now = cut(d, p[k]), ref = Math.min(refPrice(p, k, d), p[k]); return {d, now, ref, base: p[k], pct: Math.floor((1 - now / ref) * 100 + 1e-6), shown: now < ref};
+}
+const dNames = d => d.to === 'all' ? 'todo lo que está a la venta' : d.to.map(i => P_(i)).filter(Boolean).map(plName).join(', ') || 'nada';
+const dWhat = d => `${d.type === 'pct' ? d.val + ' %' : money(d.val)} en ${dNames(d)}`;
+const dUnit = (int, n) => int.length === 2 ? pl(n, '{n} pago', '{n} pagos') : int[0] === 'yr' ? pl(n, '{n} año', '{n} años') : pl(n, '{n} mes', '{n} meses');
+const dDur = d => d.dur === 'first' ? 'Solo el primer pago' : d.dur === 'n' ? 'Los primeros ' + dUnit(d.int, d.n) : 'Mientras dure la suscripción';
+const dSubs = d => d.to === 'all' ? tgts(d).some(p => p.kind === 'plan') : d.to.some(i => P_(i)?.kind === 'plan');
+const dInt = i => i.length === 2 ? 'mensual y anual' : i[0] === 'mon' ? 'solo mensual' : i[0] === 'yr' ? 'solo anual' : 'ninguno';
+const dWhen = d => dst(d) === 'stop' ? `parado el ${dY(d.stopped)}` : dst(d) === 'end' ? `terminó el ${dY(d.until)}` : dst(d) === 'out' ? (d.gone ? `se agotó el ${dY(d.gone)}` : 'sin usos libres') : d.from > Date.now() ? `desde el ${dY(d.from)}${d.until ? ` hasta el ${dY(d.until)}` : ''}` : d.until ? `hasta el ${dY(d.until)}` : 'sin fecha de fin';
+const dUses = d => d.max ? `${d.uses} de ${d.max}` : d.uses ? pl(d.uses, '{n} uso', '{n} usos') : 'Sin usar';
+// borradores de descuento: lo escrito, tal cual, hasta crearlo
+const ddNew = o => ({name: '', to: [], type: 'pct', val: '', code: null, from: '', until: '', max: '', int: ['mon', 'yr'], dur: 'first', n: '3', ...o});
+const ddFrom = d => ddNew({name: d.name, to: d.to === 'all' ? 'all' : [...d.to], type: d.type, val: d.type === 'pct' ? '' + d.val : String(d.val / 100).replace('.', ','), code: d.code || null, from: d.from > Date.now() ? iso(d.from) : '', until: d.until ? iso(d.until) : '', max: d.max ? '' + d.max : '', int: [...d.int], dur: d.dur, n: '' + (d.n || 3)});
+const ddClean = () => Object.keys(S.dd).forEach(id => { const d = DI(id); if (JSON.stringify(S.dd[id]) === JSON.stringify(d ? ddFrom(d) : ddNew())) delete S.dd[id]; });
+const numOf = s => { const t = s.trim().replace(',', '.'); return /^\d+(\.\d{1,2})?$/.test(t) ? +t : NaN; };
+function build(id) {
+  const o = DI(id), f = S.dd[id] || ddFrom(o), v = numOf(f.val), started = o && o.from <= Date.now(), d = {id, name: f.name.trim(), to: f.to, type: f.type, val: f.type === 'pct' ? v : Math.round(v * 100), code: f.code === null ? '' : f.code,
+    from: started ? o.from : f.from && f.from !== iso(Date.now()) ? +new Date(f.from + 'T00:00:00') : Date.now(), until: f.until ? +new Date(f.until + 'T23:59:59') : 0, max: +f.max || 0, uses: o?.uses || 0, int: f.int, dur: f.dur, n: f.dur === 'n' ? +f.n : 0, stopped: 0, ann: o?.ann};
+  if (!d.name) d.name = v > 0 && d.to.length ? (d.to === 'all' ? `${dLab(d).slice(1)} en todo` : dWhat(d)) : ''; return d;
+}
+function dErrs(id) { // campo → qué falla; '' es «falta, pero aún no lo ha escrito»
+  const f = S.dd[id] || ddFrom(DI(id)), d = build(id), e = {}, T = tgts(d), v = numOf(f.val);
+  if (!d.to.length) e.to = ''; else if (!T.length) e.to = 'Eso ya no está a la venta.';
+  else if (!T.some(p => ksOf(d, p).length)) e.int = d.int.length ? `No se paga ${d.int[0] === 'mon' ? 'al mes' : 'al año'}.` : 'Elige al menos uno.';
+  if (!f.val.trim()) e.val = ''; else if (!(v > 0)) e.val = 'Escribe un número.'; else if (d.type === 'pct' && (v > 100 || v % 1)) e.val = 'Un número entero, del 1 al 100.';
+  else if (d.type === 'eur') { const m = T.flatMap(p => ksOf(d, p).map(k => [p, k])).filter(([p, k]) => p[k] < d.val); if (m.length) e.val = `Es más de lo que cuesta ${esc(plName(m[0][0]))}${PER[m[0][1]]} (${money(m[0][0][m[0][1]])}).`; }
+  if (f.code !== null) { const x = discsL().find(x => x.id !== id && x.code === d.code && live(x)); if (!d.code) e.code = ''; else if (d.code.replace(/-/g, '').length < 4) e.code = 'Al menos 4 letras o números.'; else if (x) e.code = `Ya lo usa «${esc(x.name)}».`; }
+  const today = iso(Date.now()); if (f.from && f.from < today) e.from = 'Ya ha pasado.';
+  if (f.until && f.until < today) e.until = 'Ya ha pasado.'; else if (f.until && f.from && f.until < f.from) e.until = 'Termina antes de empezar.';
+  if (f.max.trim() && !/^[1-9]\d{0,5}$/.test(f.max.trim())) e.max = 'Escribe un número entero.'; else if (d.max && d.max <= d.uses) e.max = pl(d.uses, 'Ya se ha usado una vez.', 'Ya se ha usado {n} veces.');
+  if (d.dur === 'n' && dSubs(d) && !(/^\d{1,2}$/.test(f.n.trim()) && +f.n > 1)) e.n = 'De 2 a 99.'; return e;
+}
+const dSame = id => { const o = DI(id); return o && (!S.dd[id] || JSON.stringify(ddFrom(o)) === JSON.stringify(S.dd[id])); };
+function dRows(d) { // antes y después de cada precio que toca, y con qué otro descuento coincide
+  const meets = discsL().filter(x => x.id !== d.id && !x.code && live(x) && x.from < dEnd(d) && dEnd(x) > d.from);
+  return tgts(d).flatMap(p => ksOf(d, p).map(k => { const now = cut(d, p[k]), rival = meets.filter(x => covers(x, p) && ksOf(x, p).includes(k)).sort(better(k, p[k]))[0], ref = d.code ? p[k] : Math.min(p[k], refPrice(p, k, d));
+    return {p, k, was: p[k], now, ref, win: rival && better(k, p[k])(rival, d) <= 0 ? rival : null, meet: rival}; }));
+}
+const chg = (icon, t, d = '', w = 0) => `<div class="chg ${w ? 'w' : ''}">${ic(w ? 'triangle-alert' : icon)}<span>${t}${d ? `<small>${d}</small>` : ''}</span></div>`;
+const winSay = r => { const x = r.win, till = dEnd(x) < Infinity ? ` hasta el ${dY(dEnd(x))}` : ''; return cut(x, r.was) === r.now ? `Ya lo tiene con «${esc(x.name)}»${till}.` : `Gana «${esc(x.name)}»${till}: ${money(cut(x, r.was))}.`; };
+const dRef = r => r.win ? ['', 0] : r.now >= r.ref && r.ref < r.was ? [`La web no lo anuncia como rebaja: hace menos de 30 días costó ${money(r.ref)}.`, 1] : r.ref < r.was ? [`Tachado en la web: ${money(r.ref)}, el más bajo de 30 días.`, 0] : ['', 0];
+const dLine = (r, from = r.was) => { const [t, w] = dRef(r), m = [r.now === 0 ? 'Sale gratis.' : '', r.win ? winSay(r) : '', t].filter(Boolean).join(' '); return chg('tag', `${esc(plName(r.p))}${PER[r.k]}${r.p.seat ? ', por editor' : ''}: ${from === r.now ? money(r.now) : `<s>${money(from)}</s> → ${money(r.now)}`}`, m, r.now === 0 || w); };
+const MEET = r => r ? `<div class="note" style="margin-top:8px">Coincide con «${esc(r.meet.name)}». No se suman: gana el que más ahorre en un año.</div>` : '';
+// Resumen, passkey y espera. El proveedor de pago tiene que aceptarlo: si no responde, no cambia nada.
+const commit_ = o => layer(`${head(o.icon, o.title, o.text)}<div class="scroll">${o.body}</div><div id="pe"></div><div class="dlg-actions"><button class="btn" data-x>${o.no}</button><button class="btn pri" id="ok">${ic('key-round')}${o.ok}</button></div>`, (d, close) => { d.classList.add('wide');
+  $('#ok', d).onclick = async () => { const b = $('#ok', d); $('#pe', d).innerHTML = ''; if (!await passkey(o.why)) return; b.disabled = true; b.innerHTML = ic('loader-circle', 16, 'spin') + o.busy; await wait(800); if (d.parentNode.gone) return;
+    if (S.pay === 'down') { b.disabled = false; b.innerHTML = ic('key-round') + o.ok; $('#pe', d).innerHTML = `<div class="err" role="alert">${ic('circle-alert', 14)}El proveedor de pago no responde. ${o.fail}</div>`; return b.focus(); } close(true); }; });
+const plTabs = i => seg('plT', [['Planes'], ['Descuentos', ['loading', 'error'].includes(S.data) ? null : discsL().filter(d => dst(d) === 'on').length || null]], i).replaceAll('data-act="seg"', 'data-act="plTab"');
+
+// ---------- licencias: una licencia, un servidor ----------
+// Se comprueba solo los primeros meses, mientras el pago se puede devolver; luego es fija (dueño, 2026-12-22). 90 días es un ejemplo: no está decidido.
+const CHK = 90 * DAY, OFFD = 12, chkOf = l => l.buy + CHK, fixed = l => l.on && chkOf(l) < Date.now();
+const licSt = l => l.back ? l.cut ? ['Bloqueada (devuelta)', 'dang'] : fixed(l) ? ['Devuelta, sigue activa', 'warn'] : l.on ? ['Se bloqueará al conectar', 'warn'] : ['Devuelta', 'dang'] : l.mv ? ['Migrando', 'warn'] : l.on ? fixed(l) ? ['Fija', 'acc'] : ['Activa', 'acc'] : ['Sin activar', 'warn'];
+const reqs = () => isF() && S.req ? soldL().filter(l => l.req) : [];
+const stopped = () => isE() && (S.lic === 'back' || S.lic === 'moved');
+
+// ---------- editores (empresa) ----------
+// Cuenta quien puede escribir en alguna libreta, una sola vez. No cuentan quien solo lee, las suspendidas ni las que se están borrando.
+const counts = a => a.w > 0 && a.state !== 'suspended' && !a.del;
+const editors = () => accs().filter(counts), freeSeats = () => S.lic === 'none' ? 0 : S.band - editors().length;
+const COMP = [['yo@ejemplo.com', 5], ['marta', 3], ['nacho', 2], ['olga', 4], ['pablo', 1], ['rocio', 2], ['sergio', 6], ['teresa', 1], ['ursula', 2], ['victor', 3], ['auditoria', 0], ['practicas', 0], ['gestoria', 0]];
+const LICN = {ok: 7, near: 9, full: 10, none: 1, fix: 7, off: 7, back: 7, moved: 7};
+
+const ACC = [ // correo, minutos desde la última conexión, equipos, libretas (MB), adjuntos (MB), límite (MB), estado
+  ['ana@ejemplo.com', 0, [['Portátil', 'laptop', 0], ['Teléfono', 'smartphone', 190], ['Sobremesa', 'monitor', 2900]], [212, 48, 9], 880, 5000],
+  ['bruno@ejemplo.com', 4, [['Sobremesa', 'monitor', 4]], [640, 77], 3700, 5000],
+  ['carla@ejemplo.com', 26, [['Portátil', 'laptop', 26], ['Trabajo', 'monitor', 300]], [96, 31, 18, 4], 412, 1000],
+  ['diego@ejemplo.com', 95, [['Portátil', 'laptop', 95]], [44], 0, 1000],
+  ['elena@ejemplo.com', 0, [['Sobremesa', 'monitor', 0], ['Portátil', 'laptop', 60]], [388, 120], 2300, 10000],
+  ['fran@ejemplo.com', 1500, [['Portátil', 'laptop', 1500]], [12, 6], 35, 1000],
+  ['gema@ejemplo.com', 7300, [['Sobremesa', 'monitor', 7300]], [71], 120, 1000, 'suspended'],
+  ['hugo@ejemplo.com', 12, [['Portátil', 'laptop', 12], ['Teléfono', 'smartphone', 12]], [150, 22], 640, 1000],
+  ['un.correo.bastante.largo.de.prueba@departamento.ejemplo.com', 3000, [['Portátil', 'laptop', 3000]], [18], 7, 1000],
+  ['yo@ejemplo.com', 0, [['Sobremesa', 'monitor', 0], ['Portátil', 'laptop', 1400], ['Teléfono', 'smartphone', 45]], [510, 230, 88, 14, 3], 1450, 25000],
+];
+const FAM = [['yo@ejemplo.com', 0, [['Sobremesa', 'monitor', 0], ['Teléfono', 'smartphone', 45]], [510, 88], 1450, 5000], ['ana@ejemplo.com', 12, [['Portátil', 'laptop', 12]], [212, 48], 880, 5000],
+  ['bruno@ejemplo.com', 190, [['Sobremesa', 'monitor', 190]], [640], 3700, 5000], ['lucas@ejemplo.com', 1500, [['Portátil', 'laptop', 1500]], [44], 12, 5000],
+  ['nora@ejemplo.com', 30, [['Portátil', 'laptop', 30]], [90], 210, 5000], ['marga@ejemplo.com', 4300, [['Teléfono', 'smartphone', 4300]], [18], 7, 5000]];
+const COMPA = COMP.map((c, i) => [c[0].includes('@') ? c[0] : c[0] + '@empresa.ejemplo.com', [0, 3, 0, 41, 130, 9, 1500, 0, 260, 75, 2900, 18, 4400][i], [[i % 3 ? 'Portátil' : 'Sobremesa', i % 3 ? 'laptop' : 'monitor', [0, 3, 0, 41, 130, 9, 1500, 0, 260, 75, 2900, 18, 4400][i]]], c[1] ? Array.from({length: Math.min(3, c[1])}, (_, j) => 40 + (i * 37 + j * 61) % 300) : [], c[1] ? (i * 311) % 1900 : 0, 5000]);
+function seedAccounts(ed = 'folio', pay = 'ok') {
+  const src = ed === 'empresa' ? COMPA : ed === 'familia' ? FAM : ACC, L = src.map((a, i) => ({id: 'c' + (i + 1), email: a[0], last: NOW - a[1] * MIN, on: a[1] === 0, since: NOW - (ed === 'folio' && (i === 0 || i === 4) ? 140 : 20 - i) * DAY,
+    devices: a[2].map((d, j) => ({id: 'd' + j, name: d[0], icon: d[1], last: NOW - d[2] * MIN})),
+    books: a[3].map((mb, j) => ({mb, last: NOW - (a[1] + j * 2100) * MIN})), files: a[4], limit: a[5], own: ed === 'folio' && a[5] !== 1000 && !(pay !== 'none' && ['c1', 'c2', 'c5'].includes('c' + (i + 1))), state: a[6] || 'active', del: 0, w: ed === 'empresa' ? COMP[i][1] : 0, grant: ed === 'folio' && i === 3 ? {plan: 'personal', seats: 1, until: 0} : null}));
+  return L.map(withLimit);
+}
+const seedInvites = ed => ed === 'familia' ? [{id: 'i1', email: 'marga@ejemplo.com', at: NOW - DAY, st: 'sent'}] : ed === 'empresa' ? [{id: 'i1', email: 'irene@empresa.ejemplo.com', at: NOW - 3 * 60 * MIN, st: 'sent'}, {id: 'i2', email: 'marta@empresa.ejemplo.com', at: NOW - 13 * DAY, st: 'ok'}] : [
+  {id: 'i1', email: 'irene@ejemplo.com', at: NOW - 3 * 60 * MIN, st: 'sent'}, {id: 'i2', email: 'javier@ejemplo.com', at: NOW - 2 * DAY, st: 'sent'},
+  {id: 'i3', email: 'laura@ejemplo.com', at: NOW - 6 * DAY, st: 'sent'}, {id: 'i4', email: 'hugo@ejemplo.com', at: NOW - 13 * DAY, st: 'ok'},
+  {id: 'i5', email: 'fran@ejemplo.com', at: NOW - 15 * DAY, st: 'ok'}, {id: 'i6', email: 'ana@ejemplo.com', at: NOW - 20 * DAY, st: 'ok'},
+  {id: 'i7', email: 'marcos@ejemplo.com', at: NOW - 17 * DAY, st: 'old'}];
+const seedLog = ed => (ed !== 'folio' ? [['srv', 'send', 'Envió un correo de prueba', 200], ['srv', 'download', 'Hizo una copia del servidor', 4400], ...(ed === 'empresa' ? [['inv', 'mail', 'Invitó a irene@empresa.ejemplo.com', 180], ['srv', 'shield-check', 'Activó la licencia', 28800]] : [['acc', 'user-plus', 'Añadió a marga@ejemplo.com', 1440]]), ['srv', 'key-round', 'Registró una passkey', 28810], ['srv', 'user-plus', 'Creó al administrador yo@ejemplo.com', 28830, 'Terminal']].sort((a, b) => a[3] - b[3]) : [
+  ['plan', 'gift', 'Dio Personal a diego@ejemplo.com sin fecha de fin', 1300],
+  ['inv', 'mail', 'Invitó a irene@ejemplo.com', 180], ['srv', 'send', 'Envió un correo de prueba', 200], ['acc', 'ban', 'Suspendió a gema@ejemplo.com', 1560],
+  ['inv', 'mail', 'Invitó a javier@ejemplo.com', 2880], ['acc', 'hard-drive', 'Cambió el límite de elena@ejemplo.com a 10 GB', 2990],
+  ['srv', 'download', 'Hizo una copia del servidor', 4400], ['inv', 'mail', 'Invitó a laura@ejemplo.com', 8640], ['srv', 'key-round', 'Registró una passkey', 28810],
+  ['srv', 'user-plus', 'Creó al administrador yo@ejemplo.com', 28830, 'Terminal']].sort((a, b) => a[3] - b[3])).map(l => ({k: l[0], ic: l[1], text: l[2], at: NOW - l[3] * MIN, who: l[4] || ME}));
+const seedErrors = () => [
+  {id: 'e1', title: 'Un equipo envió datos demasiado grandes', n: 3, first: NOW - 2 * DAY, last: NOW - 5 * 60 * MIN, code: 'batch_too_large 413', acc: 1, fix: 'Folio lo reintenta en trozos.'},
+  {id: 'e2', title: 'Conexión cortada a medias', n: 41, first: NOW - 6 * DAY, last: NOW - 38 * MIN, code: 'ws_closed 1006', acc: 7, fix: 'Es normal con redes móviles.'}];
+const seedBackups = () => [0, 1, 2, 3, 4, 5, 6, 7].map(i => ({at: NOW - (3 * 60 + i * 1440) * MIN, mb: 3860 - i * 60, ok: i > 0}));
+
+const S = {
+  ed: 'folio', pay: 'ok', payCheck: false, plans: seedPlans(), drafts: {}, subs: seedSubs('ok'), sold: seedSold('ok'), discs: seedDiscs('ok'), dd: {}, past: [], dMore: false, req: true, licCheck: false, exping: false, jump: '', subF: 0, solF: 0, pvL: 0, planF: '', fam: 'ok', whoOpen: false, gateAct: 'wait', gateCode: newCode(),
+  route: 'home', arg: '', data: 'ok', bad: new Set(), theme: 'dark', reduce: matchMedia('(prefers-reduced-motion:reduce)').matches,
+  accounts: seedAccounts(), invites: seedInvites('folio'), log: seedLog('folio'), errors: seedErrors(), backups: seedBackups(), keep: 30, def: 1000,
+  open: false, invF: 0, accF: 0, logF: 0, q: '', sort: 'last', desc: true, openErr: '', checked: NOW - MIN, checking: false, backing: 0, mailing: false, trim: 0, mailTries: 0,
+  passkeys: [{id: 'p1', name: 'Windows Hello', at: NOW - 20 * DAY}], lic: 'ok', band: 10, ver: 1, major: false,
+  code: newCode(), step: 'code', gateErr: '', busy: false,
+};
+const used = a => a.books.reduce((s, b) => s + b.mb, 0) + a.files;
+const near = a => used(a) / a.limit >= .8;
+const noLic = () => isE() && S.lic === 'none';
+const accs = () => { const L = S.accounts; if (S.data === 'empty' || noLic()) return L.filter(a => a.email === ME); return isE() ? L.filter((a, i) => !a.w || i < LICN[S.lic]) : isP() && S.fam !== 'full' ? L.slice(0, 4) : L; };
+const invs = () => S.data === 'empty' || noLic() || (isP() && S.fam === 'full') ? [] : S.invites;
+function settle() { // la primera vez que se cambia algo estando «vacío», lo vacío pasa a ser lo real
+  if (S.data !== 'empty') return; S.accounts = accs(); S.invites = []; S.subs = []; S.sold = []; S.discs = []; S.log = S.log.filter(l => l.at >= NOW); S.data = 'ok'; S.trim = 1; }
+function setEd(ed, keep) { // cambia de panel: cada uno con sus propios datos
+  Object.assign(S, {ed, accounts: seedAccounts(ed, S.pay), invites: seedInvites(ed), log: seedLog(ed), errors: seedErrors(), plans: seedPlans(), drafts: {}, subs: seedSubs(S.pay), sold: seedSold(S.pay), discs: seedDiscs(S.pay), dd: {}, past: [], dMore: false, req: true, def: ed === 'folio' ? 1000 : 5000,
+    lic: 'ok', band: 10, ver: 1, major: false, fam: 'ok', open: false, invF: 0, accF: 0, logF: 0, subF: 0, solF: 0, planF: '', q: '', openErr: '', whoOpen: false, trim: 0}); if (!keep) S.data = 'ok'; }
+function disk() {
+  const books = accs().reduce((s, a) => s + used(a) - a.files, 0), files = accs().reduce((s, a) => s + a.files, 0);
+  const sys = 2100, sum = books + files + sys;
+  // Casi lleno: el mismo uso en un disco más pequeño. Las copias van a otro sitio.
+  return {books, files, sys, sum, cap: S.bad.has('disk') ? sum / .94 : FULL};
+}
+const lastBackup = () => S.bad.has('backup') ? NOW - 4 * DAY : S.backups[0].at;
+function act(k, icon, text, who = ME) { S.log.unshift({k, ic: icon, text, at: Date.now(), who}); }
+
+// ---------- piezas ----------
+const btn = (label, a, o = {}) => `<button class="btn ${o.v || ''}" ${a ? `data-act="${a}"` : ''} ${o.arg != null ? `data-arg="${esc(o.arg)}"` : ''} ${o.id ? `id="${o.id}"` : ''} ${o.dis ? 'disabled' : ''} ${o.al ? `aria-label="${esc(o.al)}"` : ''}>${o.icon ? ic(o.icon, o.v && o.v.includes('sm') ? 14 : 16, o.spin ? 'spin' : '') : ''}<span class="${o.hidem ? 'hidem' : ''}">${esc(label)}</span></button>`;
+const row = (title, desc, ctl = '', o = {}) => { const T = o.href ? 'a' : 'div';
+  return `<${T} class="row ${o.cls || ''}" ${o.href ? `href="${o.href}"` : ''} ${o.id ? `data-row="${o.id}"` : ''}><div class="row-h">${o.icon ? ic(o.icon, 18, 'lead') : ''}<div class="row-t"><div class="row-title"><span>${esc(title)}</span>${o.badge || ''}</div>${desc ? `<div class="row-d">${desc}</div>` : ''}</div><div class="row-c">${ctl}${o.href ? ic('chevron-right', 16, 'go') : ''}</div></div>${o.below || ''}</${T}>`; };
+const val = v => `<span class="row-v">${v}</span>`;
+const grp = rows => `<div class="grp">${rows.join('')}</div>`;
+const sec = (l, inner) => `<section class="sec"><h2 class="sec-l">${l}</h2>${inner}</section>`;
+const chip = (t, c = '') => `<span class="chip ${c}">${esc(t)}</span>`;
+const bar = (f, c) => `<div class="bar ${c || ''}"><i style="width:${Math.min(100, f * 100)}%"></i></div>`;
+const seg = (key, opts, sel) => `<div class="seg" data-seg="${key}" role="group"><span class="thumb"></span>${opts.map((o, i) => `<button class="${i === sel ? 'on' : ''}" aria-pressed="${i === sel}" data-act="seg" data-arg="${key}:${i}">${o[0]}${o[1] != null ? `<small class="num">${o[1]}</small>` : ''}</button>`).join('')}</div>`;
+const callout = (tone, icon, b, p, b2 = '', id = '') => `<div class="callout ${tone}" ${id ? `data-row="${id}"` : ''}>${ic(icon, 20)}<div class="cb"><b>${b}</b>${p ? `<p>${p}</p>` : ''}</div>${b2}</div>`;
+const top_ = (title, right = '', sub = '') => `<header class="top"><div class="tt"><h1 tabindex="-1">${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>${right}</header>`;
+const empty = (icon, text, b = '') => `<div class="grp"><div class="empty">${ic(icon, 28)}<div>${text}</div>${b}</div></div>`;
+const skeleton = n => `<div class="grp" role="status"><span class="sr">Cargando</span>${Array.from({length: n}, (_, i) => `<div class="row"><div class="sk" style="width:${[42, 55, 36, 48][i % 4]}%"></div><div class="sk" style="width:${[24, 30, 20][i % 3]}%"></div></div>`).join('')}</div>`;
+const failed = () => empty('cloud-off', 'No se ha podido cargar.', btn('Reintentar', 'retry', {icon: 'refresh-cw'}));
+const guard = (n, f) => S.data === 'loading' ? skeleton(n) : S.data === 'error' ? failed() : f();
+const inviteBtn = () => noLic() ? '' : btn('Invitar', 'invite', {v: 'pri', icon: 'user-plus'});
+
+// ---------- pantallas ----------
+const NAV = [['home', 'house', 'Resumen'], ['invites', 'mail', 'Invitaciones'], ['accounts', 'users', 'Cuentas'], ['plans', 'tag', 'Planes'], ['subs', 'credit-card', 'Suscripciones'], ['licenses', 'shield-check', 'Licencias'], ['server', 'server', 'Servidor'], ['log', 'history', 'Registro'], ['license', 'shield-check', 'Licencia']];
+const navK = () => stopped() ? ['home', 'server', 'log'] : EDS[S.ed].nav;
+const nav = () => navK().map(k => NAV.find(n => n[0] === k));
+const SUBST = {active: null, past_due: ['Pago fallido', 'warn'], cancelled: ['Cancelada', '']};
+const subPrice = s => `${money(s.cents * s.seats)}${s.int === 'yr' ? ' al año' : ' al mes'}`;
+const subWhen = s => { const D = s.disc, live = s.st !== 'cancelled', eq = D && live && D.back && D.back === s.at, then = c => money(c * s.seats); // con descuento: cuándo vuelve el precio normal
+  return [s.seats > 1 ? s.seats + ' editores' : '', s.st === 'past_due' ? `falló el ${dY(s.at)}, se reintenta` : !live ? `activa hasta el ${dY(s.at)}` : `se renueva el ${dY(s.at)}${eq ? ` por ${then(s.next ?? D.normal)}` : ''}`,
+    D && live && !eq ? D.back ? `desde el ${dY(D.back)}, ${then(s.next ?? D.normal)}` : 'con descuento mientras dure' : '', s.next != null && !(D && D.back) ? `luego ${then(D ? cut(D, s.next) : s.next)}` : ''].filter(Boolean).join(' · '); };
+const subBadge = s => (SUBST[s.st] ? chip(...SUBST[s.st]) : '') + (s.disc ? `<span class="chip acc" title="${esc(s.disc.name)}">${dLab(s.disc)}</span>` : '');
+const TITLES = Object.fromEntries(NAV.map(n => [n[0], n[2]]));
+const homeWarn = () => (S.bad.has('disk') ? callout('warn', 'hard-drive', 'El disco está casi lleno', 'Amplía el disco del servidor.', `<a class="btn" href="#/server">Ver el disco</a>`, 'b-disk') : '')
+      + (S.bad.has('backup') ? callout('warn', 'download', `La última copia es de ${ago(lastBackup())}`, S.backing ? 'Copiando…' : 'El destino no respondía. Haz una ahora.', btn(S.backing ? 'Copiando' : 'Copiar ahora', 'backup', {dis: S.backing, icon: S.backing ? 'loader-circle' : '', spin: 1}), 'b-backup') : '')
+      + (S.bad.has('mail') ? callout('warn', 'mail', 'El correo no sale', 'El proveedor rechaza la contraseña. Cámbiala en la configuración del servidor y prueba.', btn(S.mailing ? 'Enviando' : 'Enviar prueba', 'mail', {dis: S.mailing, icon: S.mailing ? 'loader-circle' : '', spin: 1}), 'b-mail') : '');
+const V = {
+  // ---------- planes ----------
+  plans() {
+    const right = btn('Nuevo…', 'newPlan', {icon: 'plus', id: 'newB'});
+    return top_('Planes', right) + plTabs(0) + guard(6, () => { const ids = drafts(), n = ids.length;
+      const cols = l => `<div class="pcols"><span>${l}</span><span>Precio</span><span class="r">${l === 'Plan' ? 'Espacio' : 'Versión'}</span><span class="r">${l === 'Plan' ? 'Lo tienen' : 'Vendidas'}</span><span class="r">Venta</span></div>`;
+      const list = k => [...plansL(k), ...Object.values(S.drafts).filter(d => d.kind === k && !P_(d.id))];
+      const table = (l, L) => `<div class="grp">${cols(l)}${L.map(V.prow).join('')}</div>`, lic = list('license');
+      return (n ? callout('info', 'pencil', pl(n, 'Un cambio sin publicar', '{n} con cambios sin publicar'), ids.map(i => esc(planName(S.drafts[i]))).join(', '), btn('Revisar y publicar…', 'publish', {v: 'pri'}), 'b-draft') : '')
+        + (S.pay === 'none' ? callout('warn', 'credit-card', 'Los cobros no están conectados', 'Nadie puede comprar todavía.', '<a class="btn" href="#/subs">Ver</a>') : '')
+        + sec('Folio Cloud', table('Plan', list('plan'))) + sec('Licencias de empresa', lic.length ? table('Licencia', lic) : empty('shield-check', 'Aún no hay licencias.'));
+    });
+  },
+  prow(p0) {
+    const p = S.drafts[p0.id] || p0, dr = S.drafts[p.id], lic = p.kind === 'license', un = p.seat ? ' por editor' : '';
+    const st = dr && dr.del ? chip('Se borra', 'dang') : p.sale ? chip('En venta', 'acc') : chip('Fuera de venta'), h = holders(p);
+    const price = p.id === 'free' ? '<span>0 €</span>' : lic ? (p.once == null ? '<span class="d">Sin precio</span>' : `<span>${money(p.once)}</span><small>Pago único</small>`)
+      : p.yr == null && p.mon == null ? '<span>Sin precio</span>' : `<span>${p.yr != null ? money(p.yr) + ' al año' : money(p.mon) + ' al mes'}</span>${p.yr != null && p.mon != null ? `<small>${money(p.mon)} al mes${un && ',' + un}</small>` : un ? `<small>${un.trim()}</small>` : ''}`;
+    const DD = P_(p.id) && p.sale ? discsL().filter(d => dst(d) === 'on' && covers(d, p) && ksOf(d, p).length).sort((a, b) => !!a.code - !!b.code) : [];
+    return `<a class="prow" href="#/plan/${p.id}" data-row="${p.id}"><span class="em"><span>${esc(lic ? bandName(p.max) : planName(p))}</span>${dr ? chip('Borrador', 'warn') : ''}${DD.length ? chip(dLab(DD[0]) + (DD[0].code ? ' con código' : ''), 'acc') : ''}</span><span class="pr num">${price}</span><span class="c r num">${lic ? p.major + '.x' : size(p.mb)}</span><span class="c r num">${h}</span><span class="mm">${lic ? p.major + '.x' : size(p.mb) + un} · ${who(p)}</span><span class="st">${st}</span></a>`;
+  },
+  plan() {
+    const p = D_(S.arg), back = `<a class="back" href="#/plans">${ic('chevron-left')}Planes</a>`;
+    if (S.data === 'loading') return back + skeleton(2) + skeleton(3);
+    if (S.data === 'error') return back + failed();
+    if (!p) return back + empty('tag', 'Este plan ya no existe.');
+    const lic = p.kind === 'license', isNew = !P_(p.id), free = p.id === 'free', n = holders(p), eur = c => p.raw?.[c] ?? (p[c] == null ? '' : String(p[c] / 100).replace('.', ','));
+    const fld = (l, f, v, o = {}) => `<label class="fl"><span class="lbl">${l}</span><span class="field" data-fw="${f}"><input data-f="${f}" value="${esc(v)}" ${o.num ? 'inputmode="decimal"' : `maxlength="${o.max || 40}"`} autocomplete="off" spellcheck="${!o.num}" placeholder="${o.ph || ''}">${o.suf ? `<span class="suf" ${o.sid ? `id="${o.sid}"` : ''}>${o.suf}</span>` : ''}</span>${o.h ? `<span class="note" data-h="${f}"></span>` : ''}</label>`;
+    const box = inner => `<div class="grp"><div class="row">${inner}</div></div>`;
+    const sw = (l, f, on, d = '') => row(l, `<span data-h="${f}">${d}</span>`, `<button class="sw ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="${l}" data-act="psw" data-arg="${f}"><i></i></button>`);
+    const form = sec('Nombre', box(`<div class="two txt">${fld('Español', 'name.es', p.name.es)}${fld('Inglés', 'name.en', p.name.en)}</div>`))
+      + sec('Descripción', box(`<div class="two one">${fld('Español', 'desc.es', p.desc.es, {max: 70})}${fld('Inglés', 'desc.en', p.desc.en, {max: 70})}</div>`))
+      + (lic ? sec('Precio', box(`<div class="two">${fld('Pago único', 'once', eur('once'), {num: 1, suf: '€', h: 1, ph: 'Sin precio'})}${p.major > 1 ? fld(`Viniendo de la ${p.major - 1}.x`, 'up', eur('up'), {num: 1, suf: '€', h: 1, ph: 'Igual'}) : ''}</div>`))
+          + sec('Licencia', grp(isNew ? [`<div class="row"><span class="lbl">Editores</span><div class="tools">${[10, 50, Infinity].map(b => `<button class="btn sm" aria-pressed="${p.max === b}" data-act="pband" data-arg="${b}">${b === Infinity ? 'Sin límite' : 'Hasta ' + b}</button>`).join('')}</div></div>`, row('Versión', 'Se paga una vez por versión mayor.', val(p.major + '.x'))]
+            : [row('Editores', '', val(bandName(p.max))), row('Versión', 'Se paga una vez por versión mayor.', val(p.major + '.x'))]))
+        : (free ? '' : sec('Precio', grp([`<div class="row"><div class="two">${fld('Al mes', 'mon', eur('mon'), {num: 1, suf: '€', h: 1, ph: 'No se ofrece'})}${fld('Al año', 'yr', eur('yr'), {num: 1, suf: '€', h: 1, ph: 'No se ofrece'})}</div></div>`, sw('Por editor', 'seat', p.seat)])))
+          + sec('Espacio', box(`<div class="two">${fld(free ? 'Por cuenta' : `<span id="mbl">${p.seat ? 'Por editor' : 'Por cuenta'}</span>`, 'mb', p.raw?.mb ?? String(p.mb / 1000).replace('.', ','), {num: 1, suf: 'GB'})}</div><span class="note" data-h="mb"></span>`))
+          + sec('Historial en la nube', box(`<div class="two">${fld('Se guarda', 'hist', p.raw?.hist ?? String(p.hist), {num: 1, suf: 'días'})}</div><span class="note" data-h="hist"></span>`))
+          + sec('Incluye', grp(FN.map(f => sw(f[1], 'fn.' + f[0], p.fn[f[0]])))))
+      + (free ? '' : sec('Venta', grp([sw('En venta', 'sale', p.sale), ...(lic ? [] : [sw('Pide correo universitario', 'student', p.student)]),
+        ...(isNew ? [] : [row('Borrar', n ? (lic ? `Hay ${who(p)}. Solo se puede quitar de la venta.` : `Lo tiene${n > 1 ? 'n' : ''} ${who(p)}. Solo se puede quitar de la venta.`) : 'No lo tiene nadie.', btn('Borrar', 'delPlan', {v: 'dan', dis: n > 0}))])])));
+    const link = n && !isNew ? lic ? `<a class="link" href="#/licenses">${who(p)}</a>` : `<button class="link" data-act="seePlan" data-arg="${p.id}">${p.seat ? who(p) : pl(n, 'Lo tiene {n} persona', 'Lo tienen {n} personas')}</button>` : `<span>${lic ? 'Ninguna vendida' : 'No lo tiene nadie'}</span>`;
+    return back + `<header class="top"><div class="tt"><h1 tabindex="-1" id="pname">${esc(planName(p))}</h1><div class="sub"><span id="pst" class="tools"></span>${link}</div></div><div class="tools" id="phb"></div></header>`
+      + `<div class="pgrid"><div>${form}</div><div class="side2"><h2 class="sec-l">En la web</h2>${seg('pvL', [['Español'], ['English']], S.pvL)}<div id="pv"></div></div></div>`;
+  },
+  card(p, l, of = k => offer(p, k)) { // cómo saldrá en la página de planes; el diseño final es de la web
+    const en = l === 'en', T = (es, e) => en ? e : es, lic = p.kind === 'license', sz = size(p.mb || 0, l), miss = `<span class="miss">${T('Falta el nombre', 'Missing name')}</span>`;
+    const per = p.seat ? T(' por editor', ' per editor') : '', noP = `<span class="miss">${T('Sin precio', 'No price')}</span>`;
+    const O = {yr: of('yr'), mon: of('mon'), once: of('once')}, m = c => money(c, l), was = (o, x = 1) => o && o.shown ? `<div class="was num"><s>${m(Math.round(o.ref / x))}</s><span class="chip acc">${en ? `−${o.pct}%` : `−${o.pct} %`}</span></div>` : '';
+    const dt = t => new Intl.DateTimeFormat(en ? 'en-GB' : 'es-ES', {day: 'numeric', month: 'long'}).format(t), L = Object.values(O).filter(Boolean), ends = new Set(L.map(o => o.d.until)), til = o => ends.size > 1 && o.d.until ? T(`, hasta el ${dt(o.d.until)}`, `, until ${dt(o.d.until)}`) : '';
+    const pay = (k, o) => { const n = o.d.dur === 'n' ? o.d.n : 1, y = k === 'yr', a = `${o.shown ? `<s>${m(o.ref)}</s> ` : ''}${m(o.now)} `; // lo que se paga y cuándo vuelve al normal
+      return o.d.dur === 'always' ? a + (y ? T('al año', 'a year') : T('al mes', 'a month')) : a + (n > 1 ? T(`${y ? 'al año' : 'al mes'} los ${n} primeros ${y ? 'años' : 'meses'}`, `a ${y ? 'year' : 'month'} for ${n} ${y ? 'years' : 'months'}`) : T(`el primer ${y ? 'año' : 'mes'}`, `for the first ${y ? 'year' : 'month'}`)) + T(`; luego, ${m(o.base)}`, `, then ${m(o.base)}`); };
+    const end = L.length && ends.size === 1 && L[0].d.until ? `<p>${T('Hasta el ', 'Until ')}${dt(L[0].d.until)}</p>` : '';
+    const price = p.id === 'free' ? `<div class="big">${T('Gratis', 'Free')}</div>` : lic ? `<div>${was(O.once)}<div class="big num">${p.once == null ? noP : m(O.once ? O.once.now : p.once)}</div><p>${T('Pago único', 'One-time payment')}${p.up != null && !(O.once && O.once.now <= p.up) ? T(` · ${m(p.up)} viniendo de la ${p.major - 1}.x`, ` · ${m(p.up)} from ${p.major - 1}.x`) : ''}</p>${end}</div>`
+      : p.yr != null ? `<div>${was(O.yr, 12)}<div class="big num">${m(Math.round((O.yr ? O.yr.now : p.yr) / 12))}<small>${T('/mes', '/month')}${per}</small></div><p>${O.yr ? pay('yr', O.yr) + til(O.yr) : T(`${m(p.yr)} al año`, `${m(p.yr)} a year`)}${p.mon != null && !O.mon && !O.yr ? T(`, o ${m(p.mon)} mes a mes`, `, or ${m(p.mon)} monthly`) : ''}</p>${p.mon != null && (O.mon || O.yr) ? `<p>${T('Mes a mes: ', 'Monthly: ')}${O.mon ? pay('mon', O.mon) + til(O.mon) : m(p.mon)}</p>` : ''}${end}</div>`
+      : p.mon != null ? `<div>${was(O.mon)}<div class="big num">${m(O.mon ? O.mon.now : p.mon)}<small>${T('/mes', '/month')}${per}</small></div>${O.mon ? `<p>${pay('mon', O.mon)}</p>${end}` : ''}</div>` : `<div class="big">${noP}</div>`;
+    const items = lic ? [p.max === Infinity ? T('Editores sin límite', 'Unlimited editors') : T(`Hasta ${p.max} editores`, `Up to ${p.max} editors`), T('Lectores gratis', 'Free readers'), T(`Todas las versiones ${p.major}.x`, `All ${p.major}.x versions`)]
+      : [sz + (p.seat ? T(' por editor', ' per editor') : ''), T('Equipos sin límite', 'Unlimited devices'), T(`Historial de ${days(p.hist)}`, `${days(p.hist, 'en')} of history`), ...FN.filter(f => p.fn[f[0]]).map(f => f[en ? 2 : 1]), ...(p.student ? [T('Con correo universitario', 'University email needed')] : [])];
+    return `<div class="pcard ${p.sale ? '' : 'off'}" lang="${l}"><div><b class="n">${esc(p.name[l].trim()) || miss}</b><p>${esc(p.desc[l].trim()) || `<span class="miss">${T('Falta la descripción', 'Missing description')}</span>`}</p></div>${price}<ul>${items.map(i => `<li>${ic('check', 14)}<span>${i}</span></li>`).join('')}</ul><span class="cta" aria-hidden="true">${p.id === 'free' ? T('Empezar', 'Get started') : lic ? T('Comprar', 'Buy') : T('Elegir', 'Choose') + ' ' + esc(p.name[l].trim())}</span></div>${p.sale ? '' : '<div class="note">Fuera de venta: no sale en la web.</div>'}`;
+  },
+  // ---------- descuentos ----------
+  discounts() {
+    return top_('Planes', btn('Nuevo descuento', 'dnew', {icon: 'plus', id: 'dnewB'})) + plTabs(1) + guard(5, () => { ddClean();
+      const A = discsL(), now = A.filter(live), old = A.filter(d => !live(d)), nw = Object.keys(S.dd).filter(id => !DI(id));
+      const line = d => { const o = S.openErr === d.id, st = dst(d), R = live(d) ? dRows(d) : [];
+        return `<div data-row="${d.id}"><button class="row ${o ? 'open' : ''}" data-act="err" data-arg="${d.id}" aria-expanded="${o}"><span class="row-h">${ic('percent', 18, 'lead')}<span class="row-t"><span class="row-title"><span>${esc(d.name)}</span>${chip(...DST[st])}${S.dd[d.id] ? chip('Borrador', 'warn') : ''}</span><span class="row-d">${esc(dWhat(d))} · ${dWhen(d)}${d.code ? ' · con código' : ''}</span></span><span class="row-c row-v num">${dUses(d)}</span>${ic('chevron-down', 16, 'chev')}</span></button>
+          <div class="fold ${o ? 'open' : ''}"><div><div class="in">${live(d) && !R.length ? '<span class="note w">Nada de esto está a la venta.</span>' : ''}
+            <dl class="kv" style="margin:0">${R.length ? `<dt>Precios</dt><dd class="num"><ul class="hl">${R.map(r => `<li>${esc(plName(r.p))}${PER[r.k]}: <s>${money(r.was)}</s> ${money(r.now)}${r.win ? `. Gana «${esc(r.win.name)}»` : ''}</li>`).join('')}</ul></dd>` : ''}${d.code ? `<dt>Código</dt><dd><code>${d.code}</code></dd>` : ''}${dSubs(d) ? `<dt>Dura</dt><dd>${dDur(d)}</dd><dt>Pago</dt><dd>${dInt(d.int).replace(/^./, c => c.toUpperCase())}</dd>` : ''}<dt>Usos</dt><dd>${d.max ? `${d.uses} de ${d.max}` : `${d.uses}, sin límite`}</dd></dl>
+            <div class="acts">${live(d) || st === 'out' ? btn(S.dd[d.id] ? 'Seguir editando' : 'Editar', 'dedit', {v: 'sm', arg: d.id, icon: 'pencil'}) : ''}${btn('Duplicar', 'ddup', {v: 'sm', arg: d.id, icon: 'copy'})}${live(d) ? btn('Parar…', 'dstop', {v: 'sm', arg: d.id}) : ''}${!d.uses && st !== 'on' ? btn('Borrar…', 'ddel', {v: 'sm dan', arg: d.id}) : ''}</div>${d.uses && !live(d) ? '<span class="note">Ya se ha usado: no se puede borrar.</span>' : ''}</div></div></div></div>`; };
+      const news = nw.map(id => { const d = build(id); return row(d.name || 'Descuento nuevo', 'Sin crear', btn('Descartar', 'ddrop', {v: 'sm', arg: id}) + `<a class="btn sm" href="#/discount/${id}">Seguir</a>`, {icon: 'percent', badge: chip('Borrador', 'warn'), id, cls: 'two-b'}); });
+      return (S.pay === 'down' ? callout('warn', 'credit-card', 'El proveedor de pago no responde', 'Los descuentos siguen como estaban. Ahora no se pueden crear, cambiar ni parar.', btn(S.payCheck ? 'Comprobando' : 'Comprobar', 'payTry', {dis: S.payCheck, icon: S.payCheck ? 'loader-circle' : '', spin: 1}), 'b-pay') : '')
+        + (S.pay === 'none' ? callout('warn', 'credit-card', 'Los cobros no están conectados', 'Nadie puede comprar todavía.', '<a class="btn" href="#/subs">Ver</a>') : '')
+        + (!A.length && !nw.length ? empty('percent', 'Aún no hay descuentos.') : (now.length + nw.length ? sec('Ahora', `<div class="grp">${news.join('')}${now.map(line).join('')}</div>`) : '') + (now.length > 1 ? '<div class="note" style="padding:0 4px">No se suman: gana el que más ahorre en un año.</div>' : '') + (old.length ? sec('Antes', `<div class="grp">${old.map(line).join('')}</div>`) : '')); });
+  },
+  discount() {
+    const id = S.arg, o = DI(id), f = S.dd[id] || (o && ddFrom(o)), back = `<a class="back" href="#/discounts">${ic('chevron-left')}Descuentos</a>`;
+    if (S.data === 'loading') return back + skeleton(2) + skeleton(3);
+    if (S.data === 'error') return back + failed();
+    if (!f || (o && ['stop', 'end'].includes(dst(o)))) return back + empty('percent', o ? 'Ya ha terminado. Puedes duplicarlo.' : 'Este descuento ya no existe.', o ? btn('Duplicar', 'ddup', {arg: id}) : '');
+    const P = onSale(); if (!P.length) return back + empty('tag', 'No hay nada a la venta.', '<a class="btn" href="#/plans">Ver planes</a>');
+    const tg = (l, a, on, x = '') => `<button class="btn sm" aria-pressed="${!!on}" data-act="dset" data-arg="${a}" ${x}>${l}</button>`, n = k => `<span class="note" data-dh="${k}" role="status"></span>`, started = o && o.from <= Date.now(), subs = f.to === 'all' || !f.to.length || f.to.some(i => P_(i)?.kind === 'plan');
+    const inp = (k, v, x = '') => `<span class="field" data-dw="${k}"><input data-dg="${k}" value="${esc(v)}" autocomplete="off" ${x}></span>`, line = (l, inner) => `<div class="row"><span class="lbl">${l}</span>${inner}</div>`;
+    const day = (k, l) => `<label class="field day" data-dw="${k}"><span class="sr">${l}</span><input data-dg="${k}" type="date" min="${iso(Date.now())}" value="${f[k]}"></label>`;
+    const base = f.from ? +new Date(f.from + 'T12:00:00') : Date.now();
+    return back + `<header class="top"><div class="tt"><h1 tabindex="-1" id="dname">${esc(o ? o.name : 'Nuevo descuento')}</h1><div class="sub">${o ? chip(...DST[dst(o)]) + `<span>${o.uses ? pl(o.uses, 'Quien ya lo usó conserva su precio.', 'Los {n} que ya lo usaron conservan su precio.') : 'Nadie lo ha usado.'}</span>` : '<span>Solo para compras nuevas.</span>'}</div></div><div class="tools" id="dhb"></div></header>`
+      + `<div class="pgrid"><div>`
+      + sec('Para', grp([`<div class="row"><div class="tools">${tg('Todo', 'to:all', f.to === 'all')}${P.map(p => tg(esc(plName(p)), 'to:' + p.id, f.to === 'all' || f.to.includes(p.id))).join('')}</div>${n('to')}</div>`]))
+      + sec('Descuento', grp([`<div class="row"><div class="tools"><span class="field dval" data-dw="val"><input data-dg="val" id="dval" inputmode="decimal" autocomplete="off" aria-label="Cuánto" placeholder="${f.type === 'pct' ? '20' : '5'}" value="${esc(f.val)}"></span>${tg('%', 'type:pct', f.type === 'pct', 'aria-label="Porcentaje"')}${tg('€', 'type:eur', f.type === 'eur', 'aria-label="Euros"')}</div>${n('val')}</div>`]))
+      + sec('Hasta', grp([`<div class="row"><div class="tools">${[['', 'Sin fecha'], ['7', '1 semana'], ['30', '1 mes']].map(q => tg(q[1], 'until:' + q[0], f.until === (q[0] ? iso(base + q[0] * DAY) : ''))).join('')}${day('until', 'Fecha de fin')}</div>${n('until')}</div>`]))
+      + `<div class="grp" data-row="dmore"><button class="row ${S.dMore ? 'open' : ''}" data-act="dmore" aria-expanded="${S.dMore}"><span class="row-h"><span class="row-t"><span class="row-title"><span>Más opciones</span></span><span class="row-d" id="dsum"></span></span>${ic('chevron-down', 16, 'chev')}</span></button><div class="fold ${S.dMore ? 'open' : ''}"><div class="dm">`
+        + line('Quién', `<div class="tools">${tg('Todos', 'code:0', f.code === null)}${tg('Con un código', 'code:1', f.code !== null)}</div>${f.code !== null ? `<div class="tools">${inp('code', f.code, 'maxlength="20" spellcheck="false" autocapitalize="characters" aria-label="Código" class="mono" placeholder="FOLIO-2027"')}${btn('Generar', 'dgen', {v: 'sm', icon: 'refresh-cw'})}</div>${n('code')}` : ''}`)
+        + (subs ? line('Cuánto dura en una suscripción', `<div class="tools">${tg('Primer pago', 'dur:first', f.dur === 'first')}${tg('Varios pagos', 'dur:n', f.dur === 'n')}${tg('Siempre', 'dur:always', f.dur === 'always')}</div>${f.dur === 'n' ? `<div class="tools"><span class="field dval" data-dw="n"><input data-dg="n" inputmode="numeric" maxlength="2" autocomplete="off" aria-label="Cuántos" value="${esc(f.n)}"></span><span class="note">${f.int.length === 2 ? 'pagos: meses o años, según pague' : f.int[0] === 'yr' ? 'años' : 'meses'}</span></div>${n('n')}` : ''}`)
+          + line('Al pagar', `<div class="tools">${tg('Cada mes', 'int:mon', f.int.includes('mon'))}${tg('Cada año', 'int:yr', f.int.includes('yr'))}</div>${n('int')}`) : '')
+        + (started ? row('Empezó', '', val(dY(o.from))) : line('Empieza', `<div class="tools">${tg('Ahora', 'from:', !f.from)}${day('from', 'Fecha de inicio')}</div>${n('from')}`))
+        + line('Máximo de usos', `<span class="field" data-dw="max"><input data-dg="max" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="Máximo de usos" placeholder="Sin límite" value="${esc(f.max)}"></span>${n('max')}`)
+        + line('Nombre', inp('name', f.name, 'id="dnm" maxlength="40" aria-label="Nombre"'))
+      + `</div></div></div></div><div class="side2"><h2 class="sec-l">Precios</h2><div id="dpr"></div><h2 class="sec-l" style="margin-top:14px">En la web</h2>${seg('pvL', [['Español'], ['English']], S.pvL)}<div id="dcard"></div></div></div>`;
+  },
+  // ---------- suscripciones ----------
+  subs() {
+    const conn = S.pay !== 'none', open = conn ? btn('Abrir el proveedor', 'ext', {icon: 'external-link'}) : '';
+    return top_('Suscripciones', open) + guard(5, () => {
+      const L = subsL(), F = [null, 'active', 'past_due', 'cancelled'], c = s => L.filter(x => x.st === s).length, list = L.filter(s => !F[S.subF] || s.st === F[S.subF]);
+      const by = S.plans.filter(p => L.some(s => s.plan === p.id)).map((p, i) => [planName(p), L.filter(s => s.plan === p.id).length, `var(--${['cat1', 'cat2', 'cat3', 'warning', 'info'][i % 5]})`]), G = accs().filter(grantOf);
+      return (S.pay === 'down' ? callout('warn', 'credit-card', 'El proveedor de pago no avisa', 'Los planes siguen como estaban. Los cambios llegarán después.', btn(S.payCheck ? 'Comprobando' : 'Comprobar', 'payTry', {dis: S.payCheck, icon: S.payCheck ? 'loader-circle' : '', spin: 1}), 'b-pay') : '')
+        + (!conn ? empty('credit-card', 'Los cobros no están conectados.<br>Se configuran en el servidor, no aquí.', btn(S.payCheck ? 'Comprobando' : 'Comprobar', 'payTry', {dis: S.payCheck, icon: S.payCheck ? 'loader-circle' : 'refresh-cw', spin: S.payCheck}))
+          : !L.length ? empty('credit-card', 'Aún no paga nadie.')
+          : grp([`<div class="row"><div class="row-h"><div class="row-t"><div class="row-title"><span>${pl(L.length, '{n} suscripción', '{n} suscripciones')}</span></div></div></div><div class="stack" aria-hidden="true">${by.map(b => `<i style="width:${b[1] / L.length * 100}%;background:${b[2]}"></i>`).join('')}</div><div class="legend">${by.map(b => `<div><span><i style="background:${b[2]}"></i>${esc(b[0])}</span><b>${b[1]}</b></div>`).join('')}</div></div>`])
+            + seg('subF', [['Todas', L.length], ['Al día', c('active')], ['Pago fallido', c('past_due')], ['Canceladas', c('cancelled')]], S.subF)
+            + (list.length ? grp(list.map(s => { const a = A_(s.acc); return row(a.email, `${esc(planName(P_(s.plan)))} · ${subWhen(s)}`, val(subPrice(s)), {href: '#/account/' + a.id, badge: subBadge(s)}); })) : empty('credit-card', 'Ninguna aquí.')))
+        + (G.length ? sec('Dados a mano', grp(G.map(a => row(a.email, planName(P_(a.grant.plan)), val(a.grant.until ? 'Hasta el ' + dY(a.grant.until) : 'Sin fecha de fin'), {href: '#/account/' + a.id, icon: 'gift'})))) : ''); });
+  },
+  // ---------- licencias vendidas ----------
+  licenses() {
+    return top_('Licencias', S.pay === 'none' ? '' : btn('Abrir el proveedor', 'ext', {icon: 'external-link'})) + guard(4, () => {
+      const L = soldL(), F = [() => 1, l => l.on && !l.mv && !l.back, l => (!l.on || l.mv) && !l.back, l => l.back], list = L.filter(F[S.solF]), Q = reqs();
+      if (!L.length) return empty('shield-check', 'Aún no se ha vendido ninguna.', '<a class="btn" href="#/plans">Ver precios</a>');
+      return (Q.length ? sec('Esperan tu respuesta', grp(Q.map(l => row(A_(l.acc).email, `Su servidor no funciona y pide otra máquina · ${ago(l.req)}`, btn('Rechazar…', 'mvNo', {arg: l.id}) + btn('Aprobar…', 'mvOk', {arg: l.id, v: 'pri'}), {icon: 'monitor', id: 'r-' + l.id, cls: 'two-b'})))) : '')
+        + seg('solF', [['Todas', L.length], ['Activas', L.filter(F[1]).length], ['Sin activar', L.filter(F[2]).length], ['Devueltas', L.filter(F[3]).length]], S.solF)
+        + (list.length ? `<div class="grp">${list.map(l => { const o = S.openErr === l.id, a = A_(l.acc), fx = fixed(l), chk = `Comprobándose hasta el ${dY(chkOf(l))}`;
+          const say = l.back ? l.cut ? 'Ese servidor ya no sincroniza. No se ha borrado nada.' : fx ? 'Ya era fija: su servidor no se enterará hasta que amplíe o pase a otra versión mayor.' : l.on ? 'Su servidor aún no ha conectado.' : 'Ya no se puede activar.' : l.mv ? 'Libre hasta que la active en la máquina nueva.' : !l.on ? 'Ha pagado, pero no la ha activado.' : fx ? 'Es para siempre: ya no se comprueba.' : '';
+          return `<div data-row="${l.id}"><button class="row ${o ? 'open' : ''}" data-act="err" data-arg="${l.id}" aria-expanded="${o}"><span class="row-h">${ic('shield-check', 18, 'lead')}<span class="row-t"><span class="row-title"><span>${esc(a.email)}</span>${chip(...licSt(l))}</span><span class="row-d">${bandName(l.max)} · ${l.major}.x · ${l.back ? 'devuelta el ' + dY(l.back) : l.mv ? 'libre desde el ' + dY(l.mv) : !l.on ? 'comprada el ' + dY(l.buy) : fx ? 'fija desde el ' + dY(chkOf(l)) : chk.toLowerCase()}</span></span>${ic('chevron-down', 16, 'chev')}</span></button>
+          <div class="fold ${o ? 'open' : ''}"><div><div class="in">${say ? `<span>${say}</span>` : ''}
+            <dl class="kv" style="margin:0"><dt>Comprada</dt><dd>${dY(l.buy)} · ${money(l.cents)}${l.disc ? ` con «${esc(l.disc)}»` : ''}</dd>${l.back ? `<dt>Devuelta</dt><dd>${dY(l.back)}</dd>` : ''}${l.on && !l.mv ? `<dt>Servidor</dt><dd><code>${l.inst}</code></dd>` : ''}${l.hist.length ? `<dt>Historial</dt><dd><ul class="hl">${l.hist.map(h => `<li>${dY(h[0])} · ${h[1]}</li>`).join('')}</ul></dd>` : ''}</dl>
+            <div class="acts"><a class="btn sm" href="#/account/${a.id}">Ver cuenta</a>${btn('Ver el pago', 'ext', {v: 'sm', icon: 'external-link'})}</div></div></div></div></div>`; }).join('')}</div>` : empty('shield-check', 'Ninguna aquí.')); });
+  },
+  accPlan(a) { // Plan, en la ficha de una cuenta
+    const g = grantOf(a), s = subOf(a), L = soldL().filter(l => l.acc === a.id), rows = [];
+    if (g) rows.push(row(planName(P_(g.plan)), g.until ? `Hasta el ${dY(g.until)}` : 'Sin fecha de fin', btn('Cambiar…', 'give', {arg: a.id}) + btn('Quitar…', 'ungive', {arg: a.id}), {icon: 'gift', cls: 'two-b', badge: chip('Dado a mano', 'acc')}));
+    if (s) rows.push(row(planName(P_(s.plan)), subWhen(s), val(subPrice(s)) + btn('Ver el pago', 'ext', {v: 'sm', icon: 'external-link', hidem: 1, al: 'Ver el pago'}), {icon: 'credit-card', badge: subBadge(s)}));
+    if (!g) rows.push(s ? row('Dar otro plan', '', btn('Dar…', 'give', {arg: a.id}), {icon: 'gift'}) : row(planName(P_('free')), '', btn('Dar un plan…', 'give', {arg: a.id}), {icon: 'tag'}));
+    return sec('Plan', grp(rows)) + (L.length ? sec('Licencias', grp(L.map(l => row(bandName(l.max), `${l.major}.x`, val(licSt(l)[0]), {icon: 'shield-check', href: '#/licenses'})))) : '');
+  },
+  offLic: () => isE() && S.lic === 'off' ? callout('warn', 'cloud-off', 'No se puede comprobar la licencia', `${pl(OFFD, 'Queda {n} día', 'Quedan {n} días')} para que el servidor se bloquee. Revisa su conexión a internet.`, btn(S.licCheck ? 'Comprobando' : 'Comprobar', 'licTry', {dis: S.licCheck, icon: S.licCheck ? 'loader-circle' : '', spin: 1}), 'b-lic') : '',
+  halted() { // Empresa sin licencia que valga aquí: devuelta o soltada
+    const b = S.lic === 'back', k = (i, t) => `<div class="${i ? 'keep' : ''}">${ic(i ? 'check' : 'x')}<span>${t}</span></div>`;
+    const copy = row(b ? 'Sacar una copia' : 'Copia para la máquina nueva', '', btn(S.exping ? 'Preparando' : 'Sacar copia', 'expCopy', {dis: S.exping, icon: S.exping ? 'loader-circle' : 'download', spin: S.exping, v: b ? '' : 'pri'}), {icon: 'hard-drive'});
+    return `<header class="top"><div class="tt"><div class="status warn">${ic(b ? 'ban' : 'monitor', 30)}<h1 tabindex="-1">${b ? 'Servidor bloqueado' : 'Licencia soltada'}</h1></div><div class="sub">${b ? 'Se ha devuelto el pago de la licencia.' : 'Actívala en la máquina nueva. Aquí ya no funciona.'}</div></div></header>`
+      + grp([`<div class="row"><div class="lines">${k(0, 'Nadie sincroniza.')}${k(1, 'No se ha borrado nada.')}${k(1, 'Las libretas de cada persona siguen funcionando en su equipo.')}</div></div>`])
+      + grp(b ? [row('Pagar otra vez', 'Todos vuelven a sincronizar.', btn('Pagar…', 'relic', {v: 'pri'}), {icon: 'credit-card'}), copy] : [copy, row('Volver a usarla aquí', 'Si aún no la has activado en otra.', btn('Activar…', 'relic'), {icon: 'undo-2'})]);
+  },
+  // ---------- particular o familia ----------
+  family() {
+    if (S.data === 'loading') return top_('Resumen') + skeleton(3) + skeleton(2);
+    if (S.data === 'error') return top_('Resumen') + failed();
+    const A = accs(), I = invs(), n = S.bad.size, d = disk(), taken = A.length + I.length, left = Math.max(0, PLACES - taken);
+    return `<header class="top"><div class="tt"><div class="status ${n ? 'warn' : ''}">${ic(n ? 'triangle-alert' : 'circle-check', 30)}<h1 tabindex="-1">${n ? pl(n, 'Hay una cosa que mirar', 'Hay {n} cosas que mirar') : 'Todo bien'}</h1></div></div></header>` + homeWarn()
+      + sec(`Personas · ${taken} de ${PLACES}`, `<div class="places">${A.map(a => { const u = used(a), p = u / a.limit; return `<a class="place" href="#/account/${a.id}"><span class="avatar">${esc(a.email[0].toUpperCase())}</span><div><b>${esc(a.email)}</b><div class="d">${a.del ? 'Se borra el ' + date(a.del) : a.email === ME ? 'Tú' : ago(a.last)}</div></div><div class="bt d num"><span>${size(u)} de ${size(a.limit)}</span>${bar(p, p >= 1 ? 'dang' : p >= .8 ? 'warn' : '')}</div></a>`; }).join('')}`
+        + I.map(i => `<div class="place pend ${i.fresh ? 'born' : ''}" data-row="${i.id}"><span class="avatar">${ic('mail', 16)}</span><div><b>${esc(i.email)}</b><div class="d">${i.st === 'fail' ? 'Sin enviar' : 'Invitación enviada'}</div></div><div class="pa"><button class="ib" data-act="resend" data-arg="${i.id}" aria-label="Reenviar a ${esc(i.email)}" title="Reenviar" ${i.busy ? 'disabled' : ''}>${ic(i.busy ? 'loader-circle' : 'send', 15, i.busy ? 'spin' : '')}</button><button class="ib" data-act="uninvite" data-arg="${i.id}" aria-label="Quitar a ${esc(i.email)}" title="Quitar">${ic('x', 15)}</button></div></div>`).join('')
+        + Array.from({length: left}, (_, i) => `<button class="place free" data-act="addP" data-arg="${i}">${ic('user-plus', 22)}<span>Añadir</span></button>`).join('') + '</div>' + (left ? '' : `<div class="note" style="padding:0 4px">No caben más. Para añadir a alguien, quita a otra persona.</div>`))
+      + sec('Servidor', grp([
+        row('Disco', '', val(`${size(d.sum)} de ${size(d.cap)}`), {href: '#/server', icon: 'hard-drive', cls: S.bad.has('disk') ? 'bad' : '', below: bar(d.sum / d.cap, S.bad.has('disk') ? 'warn' : '')}),
+        row('Última copia', '', val(ago(lastBackup())), {href: '#/server', icon: 'download', cls: S.bad.has('backup') ? 'bad' : ''})]));
+  },
+  home() {
+    if (isP()) return V.family(); if (stopped()) return V.halted();
+    if (S.data === 'loading') return top_('Resumen') + skeleton(4) + skeleton(3);
+    if (S.data === 'error') return top_('Resumen') + failed();
+    const full = isE() && !noLic() && freeSeats() <= 0, n = S.bad.size + (isF() && S.pay === 'down') + !!reqs().length + noLic() + full + (isE() && S.lic === 'off'), d = disk(), A = accs(), pend = invs().filter(i => i.st === 'sent' || i.st === 'fail').length;
+    const susp = A.filter(a => a.state === 'suspended').length, nr = A.filter(near).length, on = A.reduce((s, a) => s + a.devices.filter(x => Date.now() - x.last < 15 * MIN).length, 0);
+    const h = n ? pl(n, 'Hay una cosa que mirar', 'Hay {n} cosas que mirar') : 'Todo bien';
+    const details = [susp && pl(susp, '{n} suspendida', '{n} suspendidas'), nr && pl(nr, '{n} cerca del límite', '{n} cerca del límite')].filter(Boolean).join(' · ');
+    return `<header class="top"><div class="tt"><div class="status ${n ? 'warn' : ''}">${ic(n ? 'triangle-alert' : 'circle-check', 30)}<h1 tabindex="-1">${h}</h1></div>
+      <div class="sub">Revisado ${ago(S.checked)}<button class="ib" data-act="check" aria-label="Revisar otra vez" title="Revisar otra vez">${ic('refresh-cw', 14, S.checking ? 'spin' : '')}</button></div></div>${inviteBtn()}</header>`
+      + homeWarn()
+      + (noLic() ? callout('warn', 'shield-check', 'Falta activar la licencia', 'Hasta entonces no puede entrar nadie más.', btn('Activar…', 'activate', {v: 'pri'})) : '')
+      + V.offLic() + (reqs().length ? callout('warn', 'monitor', pl(reqs().length, 'Piden mover una licencia', 'Piden mover {n} licencias'), 'Su servidor no funciona.', '<a class="btn" href="#/licenses">Ver</a>') : '')
+      + (full ? callout('warn', 'users', 'No quedan editores', 'Quien entre solo podrá leer. Los que ya están siguen igual.', btn('Ampliar…', 'grow')) : '')
+      + (isE() && S.major && S.ver === 1 ? callout('info', 'rocket', 'Ha salido Folio Cloud 2.0', 'Es una licencia nueva. La 1.x sigue siendo tuya.', btn('Ver…', 'major')) : '')
+      + (isF() && S.pay === 'down' ? callout('warn', 'credit-card', 'El proveedor de pago no avisa', 'Los planes siguen como estaban.', '<a class="btn" href="#/subs">Ver</a>') : '')
+      + sec('Servidor', grp([
+        row('Disco', '', val(`${size(d.sum)} de ${size(d.cap)}`), {href: '#/server', icon: 'hard-drive', cls: S.bad.has('disk') ? 'bad' : '', below: bar(d.sum / d.cap, S.bad.has('disk') ? 'warn' : '')}),
+        row('Última copia', '', val(ago(lastBackup())), {href: '#/server', icon: 'download', cls: S.bad.has('backup') ? 'bad' : ''}),
+        row('Correo', '', val(S.bad.has('mail') ? 'No sale' : 'Funciona'), {href: '#/server', icon: 'mail', cls: S.bad.has('mail') ? 'bad' : ''}),
+        row('Versión', '', val('0.9.2 · Al día'), {href: '#/server', icon: 'server'}),
+        ...(isF() ? [row('Cobros', '', val({ok: 'Funcionan', none: 'Sin conectar', down: 'No avisan'}[S.pay]), {href: '#/subs', icon: 'credit-card', cls: S.pay === 'down' ? 'bad' : ''})] : [])]))
+      + sec('Personas', grp([
+        ...(isE() && !noLic() ? [row('Editores', '', val(S.band === Infinity ? editors().length : `${editors().length} de ${S.band}`), {href: '#/license', icon: 'shield-check', below: S.band === Infinity ? '' : bar(editors().length / S.band, freeSeats() <= 0 ? 'warn' : '')})] : []),
+        row('Equipos conectados ahora', '', val(on), {href: '#/accounts', icon: 'activity'}),
+        row('Cuentas', details, val(A.length), {href: '#/accounts', icon: 'users'}),
+        row('Invitaciones sin aceptar', S.open ? 'Registro abierto a todos' : '', val(pend), {href: '#/invites', icon: 'user-plus'})]));
+  },
+  invites() {
+    const I = invs(), c = s => I.filter(i => s.includes(i.st)).length;
+    const F = [null, ['sent', 'fail'], ['ok'], ['old']], list = I.filter(i => !F[S.invF] || F[S.invF].includes(i.st));
+    const ST = {sent: ['Enviada', ''], ok: ['Aceptada', 'acc'], old: ['Caducada', 'warn'], fail: ['Sin enviar', 'dang']};
+    return top_('Invitaciones', inviteBtn())
+      + (noLic() ? '' : grp([row('Registro abierto a todos', S.open ? 'Cualquiera puede crear una cuenta.' : 'Solo entra quien invites.', `<button class="sw ${S.open ? 'on' : ''}" role="switch" aria-checked="${S.open}" aria-label="Registro abierto a todos" data-act="openReg"><i></i></button>`)]))
+      + (S.bad.has('mail') ? callout('warn', 'mail', 'El correo no sale', 'Las invitaciones no llegan hasta arreglarlo.', `<a class="btn" href="#/server">Ver el correo</a>`) : '')
+      + (isE() && !noLic() && freeSeats() <= 0 ? callout('warn', 'users', 'No quedan editores', 'Quien entre solo podrá leer.', '<a class="btn" href="#/license">Ver la licencia</a>') : '')
+      + guard(4, () => noLic() ? empty('shield-check', 'Activa la licencia para invitar.', btn('Activar…', 'activate', {v: 'pri'})) : !I.length ? empty('mail', 'Aún no has invitado a nadie.', inviteBtn()) :
+        seg('invF', [['Todas', I.length], ['Enviadas', c(['sent', 'fail'])], ['Aceptadas', c(['ok'])], ['Caducadas', c(['old'])]], S.invF)
+        + (list.length ? grp(list.map(i => { const left = Math.max(1, Math.ceil((i.at + INVITE_DAYS * DAY - Date.now()) / DAY));
+          const a = S.accounts.find(a => a.email === i.email);
+          const d = i.st === 'sent' ? `${ago(i.at)} · ${pl(left, 'Caduca en {n} día', 'Caduca en {n} días')}` : i.st === 'fail' ? 'Se envía sola cuando funcione el correo.' : ago(i.at);
+          return row(i.email, d, i.st === 'ok' ? (a ? `<a class="btn sm" href="#/account/${a.id}">Ver cuenta</a>` : '')
+            : btn('Reenviar', 'resend', {v: 'sm', arg: i.id, icon: i.busy ? 'loader-circle' : 'send', spin: i.busy, dis: i.busy, hidem: 1, al: 'Reenviar a ' + i.email}) + `<button class="ib" data-act="uninvite" data-arg="${i.id}" aria-label="Quitar a ${esc(i.email)}" title="Quitar">${ic('x')}</button>`,
+            {id: i.id, badge: chip(...ST[i.st]), cls: i.fresh ? 'born' : ''}); })) : empty('mail', 'Ninguna aquí.')));
+  },
+  accounts() {
+    const A = accs();
+    return top_('Cuentas', '', '') + guard(6, () => {
+      const c = f => A.filter(f).length;
+      return (isF() ? grp([row('Espacio del plan Gratis', '', val(size(P_('free').mb)), {icon: 'hard-drive', href: '#/plan/free'})]) : '') + (isF() ? '' : grp([row('Espacio por cuenta', 'Menos las que tienen su propio límite.', `<button class="select" id="defB" data-act="defMenu" aria-haspopup="menu" aria-label="Espacio por cuenta: ${size(S.def)}">${size(S.def)}${ic('chevron-down', 14)}</button>`, {icon: 'hard-drive'})]))
+        + `<div class="tools">${S.planF && P_(S.planF) ? `<span class="tok"><span>${esc(planName(P_(S.planF)))}</span><button class="x" data-act="clearPlanF" aria-label="Ver todos los planes">${ic('x', 12)}</button></span>` : ''}<label class="field">${ic('search')}<span class="sr">Buscar por correo</span><input id="q" placeholder="Buscar por correo" value="${esc(S.q)}" autocomplete="off" spellcheck="false">${`<button class="ib" id="qx" data-act="clearQ" aria-label="Borrar la búsqueda" ${S.q ? '' : 'hidden style="display:none"'}>${ic('x', 14)}</button>`}</label>
+        <button class="select phone" data-act="sortMenu" id="sortB" aria-haspopup="menu">${SORT[S.sort]}${ic('chevron-down', 14)}</button></div>`
+      + seg('accF', [['Todas', A.length], ['Activas', c(a => a.state === 'active' && !a.del)], ['Suspendidas', c(a => a.state === 'suspended')], ['Cerca del límite', c(near)]], S.accF)
+      + `<div id="alist">${V.alist()}</div>`; });
+  },
+  alist() {
+    const f = [() => 1, a => a.state === 'active' && !a.del, a => a.state === 'suspended', near][S.accF], q = S.q.trim().toLowerCase();
+    const key = {last: a => a.last, email: a => a.email, used, devices: a => a.devices.length, books: a => a.books.length}[S.sort];
+    const L = accs().filter(a => f(a) && a.email.includes(q) && (!isF() || !S.planF || planOf(a) === S.planF)).sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * (S.desc ? -1 : 1); });
+    if (!L.length) return q ? empty('search', `Nadie coincide con «${esc(S.q.trim())}».`, btn('Borrar la búsqueda', 'clearQ')) : empty('users', 'Ninguna aquí.');
+    const H = (k, t, r) => `<button data-act="sort" data-arg="${k}" class="${S.sort === k ? 'on' : ''} ${r ? 'r' : ''}" aria-label="Ordenar por ${t}">${t}${S.sort === k ? ic(S.desc ? 'arrow-down' : 'arrow-up', 12) : ''}</button>`;
+    return `<div class="grp"><div class="acols">${H('email', 'Correo')}${H('last', 'Conexión')}${H('devices', 'Equipos', 1)}${H('books', 'Libretas', 1)}${H('used', 'Espacio')}</div>${L.map(a => { const u = used(a), p = u / a.limit;
+      return `<a class="arow" href="#/account/${a.id}"><span class="em"><span>${esc(a.email)}</span>${badge(a) || (isF() && planOf(a) !== 'free' ? chip(planName(P_(planOf(a)))) : isE() && !a.w ? chip('Solo lee') : '')}</span><span class="c">${ago(a.last)}</span><span class="c r num">${a.devices.length}</span><span class="c r num">${a.books.length}</span><span class="mm">${ago(a.last)} · ${pl(a.devices.length, '{n} equipo', '{n} equipos')} · ${pl(a.books.length, '{n} libreta', '{n} libretas')}</span><span class="sp num"><span>${size(u)} de ${size(a.limit)}</span>${bar(p, p >= 1 ? 'dang' : p >= .8 ? 'warn' : '')}</span></a>`; }).join('')}</div>`;
+  },
+  account() {
+    const a = S.accounts.find(x => x.id === S.arg), back = `<a class="back" href="#/${isP() ? 'home' : 'accounts'}">${ic('chevron-left')}${isP() ? 'Resumen' : 'Cuentas'}</a>`;
+    if (S.data === 'loading') return back + skeleton(2) + skeleton(3);
+    if (S.data === 'error') return back + failed();
+    if (!a) return back + empty('user', 'Esta cuenta ya no existe.');
+    const u = used(a), p = u / a.limit;
+    return back + `<header class="top"><span class="avatar lg">${esc(a.email[0].toUpperCase())}</span><div class="tt"><h1 class="mail" tabindex="-1">${esc(a.email)}</h1><div class="sub">${badge(a) || chip('Activa', 'acc')}<span>Alta el ${date(a.since)}</span></div></div></header>`
+      + (a.del ? callout('dang', 'trash-2', `Se borra el ${date(a.del, 1)}`, 'Hasta entonces se puede recuperar.', btn('Cancelar el borrado', 'undelete', {arg: a.id}), 'del') : '')
+      + (isF() ? V.accPlan(a) : '')
+      + (isE() ? sec('Licencia', grp([row(counts(a) ? 'Cuenta como editor' : 'No cuenta como editor', a.state === 'suspended' ? 'Está suspendida.' : a.del ? 'Se está borrando.' : a.w ? pl(a.w, 'Puede escribir en {n} libreta.', 'Puede escribir en {n} libretas.') : 'Solo lee.', '', {icon: 'shield-check'})])) : '')
+      + sec('Espacio', grp([row(`${size(u)} de ${size(a.limit)}`, p >= 1 ? 'No sube nada más. Lo guardado sigue ahí.' : '', btn('Cambiar límite…', 'limit', {arg: a.id}), {below: bar(p, p >= 1 ? 'dang' : p >= .8 ? 'warn' : '')}),
+        row('Adjuntos', '', val(size(a.files)))]))
+      + (!a.books.length ? '' : sec(pl(a.books.length, '{n} libreta', '{n} libretas'), grp(a.books.map((b, i) => row('Libreta ' + (i + 1), ago(b.last), val(size(b.mb)), {icon: 'book-open'})))))
+      + sec('Equipos', a.devices.length ? grp(a.devices.map(d => row(d.name, Date.now() - d.last < 2 * MIN ? 'Conectado' : ago(d.last), btn('Cerrar sesión', 'kick', {v: 'sm', arg: a.id + ':' + d.id, al: 'Cerrar la sesión de ' + d.name}), {icon: d.icon, id: d.id})).concat(a.devices.length > 1 ? [row('Todos los equipos', '', btn('Cerrar todas…', 'kickAll', {v: 'sm', arg: a.id}))] : [])) : empty('monitor', 'Sin sesiones abiertas.'))
+      + (a.email === ME ? '' : sec('Cuenta', grp([
+        ...(isP() ? [] : [a.state === 'suspended' ? row('Reactivar', 'Volverá a sincronizar.', btn('Reactivar', 'resume', {arg: a.id})) : row('Suspender', 'Deja de sincronizar. No se borra nada.', btn('Suspender…', 'suspend', {arg: a.id}))]),
+        ...(a.del ? [] : [row('Borrar', `Con ${GRACE} días para arrepentirse.`, btn('Borrar…', 'del', {v: 'dan', arg: a.id}))])])));
+  },
+  server() {
+    if (S.data === 'loading' || S.data === 'error') return top_('Servidor') + guard(5);
+    const d = disk(), D = [['Adjuntos', d.files, 'var(--cat1)'], ['Libretas', d.books, 'var(--cat2)'], ['Sistema', d.sys, 'var(--cat3)']], bm = S.bad.has('mail'), bb = S.bad.has('backup');
+    const E = S.data === 'empty' ? [] : [...(bm ? [{id: 'em', title: 'No se pudo enviar un correo', n: 4, first: NOW - 7 * 60 * MIN, last: NOW - 12 * MIN, code: 'smtp_auth 535', acc: 4, fix: 'Cambia la contraseña del correo en la configuración del servidor.'}] : []), ...S.errors];
+    const B = bb ? S.backups.filter(b => b.at <= NOW - 3.5 * DAY).slice(0, 3) : S.backups.slice(0, 4);
+    return top_('Servidor', '', '0.9.2 · Al día')
+      + sec('Disco', grp(isP() ? [row(`${size(d.sum)} de ${size(d.cap)}`, '', S.bad.has('disk') ? chip('Casi lleno', 'warn') : '', {below: bar(d.sum / d.cap, S.bad.has('disk') ? 'warn' : '')}),
+          row('Espacio por persona', '', `<button class="select" id="defB" data-act="defMenu" aria-haspopup="menu" aria-label="Espacio por persona: ${size(S.def)}">${size(S.def)}${ic('chevron-down', 14)}</button>`)] : [`<div class="row"><div class="row-h"><div class="row-t"><div class="row-title"><span class="num">${size(d.sum)} de ${size(d.cap)}</span>${S.bad.has('disk') ? chip('Casi lleno', 'warn') : ''}</div></div></div>
+          <div class="stack" aria-hidden="true">${D.map(x => `<i style="width:${x[1] / d.cap * 100}%;background:${x[2]}" title="${x[0]}: ${size(x[1])}"></i>`).join('')}<i title="Libre: ${size(d.cap - d.sum)}"></i></div>
+          <div class="legend">${[...D, ['Libre', d.cap - d.sum, 'var(--border-strong)']].map(x => `<div><span><i style="background:${x[2]}"></i>${x[0]}</span><b>${size(x[1])}</b></div>`).join('')}</div></div>`]))
+      + sec('Copias del servidor', grp([
+        row('Copia nueva', bb ? 'La última falló: el destino no respondía.' : 'Una cada noche, fuera de este servidor.', btn(S.backing ? 'Copiando' : 'Copiar ahora', 'backup', {dis: S.backing, icon: S.backing ? 'loader-circle' : '', spin: 1}), {icon: bb ? 'triangle-alert' : 'download', cls: bb ? 'bad' : '', below: S.backing ? `<div class="bar" id="bk"><i style="width:${S.backing}%"></i></div>` : ''}),
+        ...(isP() ? [] : [row('Guardar', '', `<button class="select" id="keepB" data-act="keepMenu" aria-haspopup="menu">${pl(S.keep, 'La última', 'Las últimas {n}')}${ic('chevron-down', 14)}</button>`, {icon: 'layers'})]),
+        ...B.slice(0, isP() ? 1 : 4).map(b => row(`${date(b.at)}, ${time(b.at)}`, size(b.mb), b.ok ? chip('Comprobada', 'acc') : btn(b.busy ? 'Comprobando' : 'Comprobar', 'verify', {v: 'sm', arg: b.at, dis: b.busy, icon: b.busy ? 'loader-circle' : '', spin: 1}), {cls: b.fresh ? 'born' : ''}))]))
+      + sec('Correo', grp([row(bm ? 'El correo no sale' : 'Funciona', bm ? 'El proveedor rechaza la contraseña. Cámbiala en la configuración del servidor.' : `Último envío ${ago(NOW - 180 * MIN)}`, btn(S.mailing ? 'Enviando' : 'Enviar prueba', 'mail', {dis: S.mailing, icon: S.mailing ? 'loader-circle' : '', spin: 1}), {icon: bm ? 'triangle-alert' : 'mail', cls: bm ? 'bad' : ''})]))
+      + sec('Errores de esta semana', E.length ? `<div class="grp">${E.map(e => { const o = S.openErr === e.id;
+        return `<div data-row="${e.id}"><button class="row ${o ? 'open' : ''}" data-act="err" data-arg="${e.id}" aria-expanded="${o}"><span class="row-h">${ic('circle-alert', 18, 'lead')}<span class="row-t"><span class="row-title"><span>${e.title}</span></span><span class="row-d">${pl(e.n, 'Una vez', '{n} veces')} · ${ago(e.last)}</span></span>${ic('chevron-down', 16, 'chev')}</span></button>
+          <div class="fold ${o ? 'open' : ''}"><div><div class="in"><span>${e.fix}</span><dl class="kv" style="margin:0"><dt>Código</dt><dd><code>${e.code}</code></dd><dt>Desde</dt><dd>${date(e.first)}, ${time(e.first)}</dd><dt>Cuentas</dt><dd>${e.acc}</dd></dl>${e.id === 'em' ? '' : btn('Marcar como visto', 'seen', {v: 'sm', arg: e.id})}</div></div></div></div>`; }).join('')}</div>` : empty('circle-check', 'Sin errores.'))
+      + (isP() ? sec('Actividad', grp([row('Registro', '', '', {icon: 'history', href: '#/log'})])) : '');
+  },
+  log() {
+    const T = [[null, 'Todo'], ['acc', isP() ? 'Personas' : 'Cuentas'], ...(isP() ? [] : [['inv', 'Invitaciones']]), ...(isF() ? [['plan', 'Planes']] : []), ['srv', 'Servidor']], K = T.map(t => t[0]);
+    return (isP() ? `<a class="back" href="#/server">${ic('chevron-left')}Servidor</a>` : '') + top_('Registro') + guard(6, () => {
+      const L = (S.data === 'empty' ? S.log.filter(l => l.at > NOW) : S.log).filter(l => !K[S.logF] || l.k === K[S.logF]);
+      const days = []; L.forEach(l => { const k = new Date(l.at).toDateString(); let g = days.find(d => d.k === k); if (!g) days.push(g = {k, at: l.at, L: []}); g.L.push(l); });
+      const today = new Date().toDateString(), yest = new Date(Date.now() - DAY).toDateString();
+      return seg('logF', T.map(t => [t[1]]), S.logF)
+        + (days.length ? days.map(d => sec(d.k === today ? 'Hoy' : d.k === yest ? 'Ayer' : date(d.at, 1), `<div class="grp">${d.L.map(l => `<div class="lrow">${ic(l.ic)}<span class="w">${esc(l.text)}<small>${l.who}</small></span><time>${time(l.at)}</time></div>`).join('')}</div>`)).join('') : empty('history', 'Sin actividad.')); });
+  },
+  license() {
+    const max = S.band, inf = max === Infinity, E = editors(), n = E.length, free = max - n, R = accs().filter(a => !counts(a));
+    if (S.data === 'loading' || S.data === 'error') return top_('Licencia') + guard(4);
+    if (noLic()) return top_('Licencia') + empty('shield-check', 'Este servidor no tiene licencia.', btn('Activar…', 'activate', {v: 'pri'}));
+    const li = a => `<a class="lrow" href="#/account/${a.id}"><span class="w">${esc(a.email)}</span><span class="note">${counts(a) ? pl(a.w, 'Escribe en {n} libreta', 'Escribe en {n} libretas') : a.state === 'suspended' ? 'Suspendida' : a.del ? 'Se borra' : 'Solo lee'}</span></a>`;
+    return top_('Licencia') + V.offLic()
+      + (free <= 0 && !inf ? callout('warn', 'users', 'No quedan editores', 'No puedes añadir otro. Los que ya están siguen igual.', btn('Ampliar…', 'grow', {v: 'pri'})) : '')
+      + (S.major && S.ver === 1 ? callout('info', 'rocket', 'Ha salido Folio Cloud 2.0', 'Es una licencia nueva. La 1.x sigue siendo tuya.', btn('Ver…', 'major')) : '')
+      + sec('Editores', `<div class="grp">${row(inf ? pl(n, '{n} editor', '{n} editores') : `${n} de ${max}`, 'Quien solo lee no cuenta.', val(inf ? 'Sin límite' : free > 0 ? pl(free, 'Queda {n}', 'Quedan {n}') : 'Ninguno libre'), {icon: 'users', below: inf ? '' : bar(n / max, n >= max ? 'warn' : '')})}
+        <div data-row="who"><button class="row ${S.whoOpen ? 'open' : ''}" data-act="who" aria-expanded="${S.whoOpen}"><span class="row-h"><span class="row-t"><span class="row-title"><span>Quién cuenta</span></span></span>${ic('chevron-down', 16, 'chev')}</span></button><div class="fold ${S.whoOpen ? 'open' : ''}"><div>${E.map(li).join('')}${R.length ? `<div class="chg-h">No cuentan</div>${R.map(li).join('')}` : ''}</div></div></div></div>`)
+      + sec('Licencia', grp([row(bandName(max), 'Pago único, para siempre.', inf ? '' : btn('Ampliar…', 'grow'), {icon: 'shield-check'}), row('Versión', '', val(`Folio Cloud ${S.ver}.x`), {icon: 'server'}), row('Activada con', '', val('empresa@ejemplo.com'), {icon: 'user'}), row('Comprobación', S.lic === 'fix' ? 'Es para siempre: ya no se comprueba.' : `Comprobándose hasta el ${dY(NOW - 20 * DAY + CHK)}. Después, fija.`, S.lic === 'fix' ? chip('Fija', 'acc') : S.lic === 'off' ? chip('Sin poder comprobar', 'warn') : chip('Activa', 'acc'), {icon: 'refresh-cw'}), row('Mover a otra máquina', 'Este servidor dejará de funcionar.', btn('Mover…', 'moveLic'), {icon: 'monitor'})]));
+  },
+  login() { return gate('Folio Cloud', 'Administración', `${btn(S.busy ? 'Entrando' : 'Entrar con passkey', 'enter', {v: 'pri lg', icon: S.busy ? 'loader-circle' : 'key-round', spin: S.busy, dis: S.busy})}${gerr()}<button class="link" data-act="lost">He perdido la passkey</button>`); },
+  first() {
+    return S.step === 'code'
+      ? gate('Primera vez', 'Escribe el código que ha salido en la terminal del servidor.', `<label class="field code ${S.gateErr ? 'bad' : ''}"><span class="sr">Código de la terminal</span><input id="fc" maxlength="9" placeholder="····-····" autocomplete="one-time-code" spellcheck="false"></label>${gerr()}${btn('Continuar', 'code', {v: 'pri lg', id: 'fcGo', dis: 1})}<a class="link" href="#/login">Ya tengo passkey</a><button class="mock" data-act="fill">maqueta: escribir ${S.code}</button>`)
+      : S.step === 'use' ? gate('¿Para quién es?', 'Este servidor de Folio.', `<div class="lines">${[['familia', 'Para mí o mi familia', `Gratis, hasta ${PLACES} personas`], ['empresa', 'Para una empresa', 'Con licencia']].map(o => `<button class="radio" data-act="useFor" data-arg="${o[0]}"><span class="rt"><b>${o[1]}</b><span>${o[2]}</span></span>${ic('chevron-right', 16)}</button>`).join('')}</div>`)
+      : S.step === 'act' ? gate('Activa la licencia', 'Con la cuenta de Folio que la compró.', actBody(S.gateAct, S.gateCode) + '<button class="link" data-act="later">Más tarde</button>')
+      : gate('Crea tu passkey', `Entrarás con ella como ${ME}.`, `${btn(S.busy ? 'Registrando' : 'Crear passkey', 'register', {v: 'pri lg', icon: S.busy ? 'loader-circle' : 'key-round', spin: S.busy, dis: S.busy})}${gerr()}`);
+  },
+};
+const SORT = {last: 'Última conexión', email: 'Correo', used: 'Espacio', devices: 'Equipos', books: 'Libretas'};
+const bandName = b => b === Infinity ? 'Editores sin límite' : `Hasta ${b} editores`;
+const badge = a => a.del ? chip('Se borra el ' + date(a.del), 'dang') : a.state === 'suspended' ? chip('Suspendida', 'warn') : '';
+const ACT_URL = 'minealexgames.com/es/folio/activar';
+const actBody = (st, code, pay) => st === 'wait' ? `<div class="dlg-sub">Entra en ${ACT_URL} y escribe:</div><div class="bigcode">${code}</div><div class="wait" role="status">${ic('loader-circle', 16, 'spin')}Esperando…</div><div class="acts">${[['ok', 'aprobar'], ...(pay ? [] : [['taken', 'ya activada en otra']]), ['old', 'caduca'], ['no', 'sin licencia']].map(o => `<button class="mock" data-act="gact" data-arg="${o[0]}">maqueta: ${o[1]}</button>`).join('')}</div>`
+  : st === 'taken' ? `<div class="err" role="alert">${ic('circle-alert', 14)}Esta licencia ya está activada.</div><div class="way"><div><b>Muévela desde el servidor antiguo</b><p>En su panel: Licencia › Mover a otra máquina.</p></div>${btn('Ya la he movido', 'gact', {v: 'pri', arg: 'again'})}</div><div class="way"><div><b>El antiguo ya no funciona</b><p>Pide el cambio en tu cuenta de Folio.</p></div>${btn('Pedir el cambio', 'gact', {arg: 'ask', icon: 'external-link'})}</div>`
+  : st === 'ask' ? `<div class="wait" role="status">${ic('mail', 16)}Cambio pedido. Cuando lo aprueben, activa otra vez.</div>${btn('Activar otra vez', 'gact', {v: 'pri', arg: 'again'})}`
+  : `<div class="err" role="alert">${ic('circle-alert', 14)}${st === 'old' ? 'El código ha caducado.' : 'Esa cuenta no tiene una licencia que valga aquí.'}</div>${btn('Pedir otro código', 'gact', {v: 'pri lg', arg: 'again'})}`;
+const gerr = () => S.gateErr ? `<div class="err" role="alert">${ic('circle-alert', 14)}${S.gateErr}</div>` : '';
+const gate = (h, p, inner) => `<div class="gate-in"><div class="hd">${ic('leaf', 34)}<h1 tabindex="-1">${h}</h1><p>${p}</p></div>${inner}</div>`;
+
+// ---------- pintar ----------
+const segPos = {};
+function placeSegs() {
+  $$('.seg').forEach(s => { const on = $('.on', s), th = $('.thumb', s), k = s.dataset.seg, to = [on.offsetLeft, on.offsetWidth], from = segPos[k];
+    const set = v => { th.style.transform = `translateX(${v[0]}px)`; th.style.width = v[1] + 'px'; };
+    if (from && from + '' !== to + '') { th.style.transition = 'none'; set(from); th.offsetWidth; th.style.transition = ''; }
+    set(to); segPos[k] = to; });
+}
+function render(enter) {
+  const out = S.route === 'login' || S.route === 'first', v = $('#view'), app = $('#app'), f = document.activeElement;
+  const sel = f && f.dataset && f.dataset.act && v.contains(f) ? `[data-act="${f.dataset.act}"]${f.dataset.arg ? `[data-arg="${CSS.escape(f.dataset.arg)}"]` : ''}` : f && f.id && v.contains(f) ? '#' + f.id : '';
+  app.classList.toggle('out', out);
+  if (enter) for (const k in segPos) delete segPos[k];
+  v.className = enter ? 'enter' : '';
+  v.innerHTML = V[S.route](); if (S.route === 'plan') patchPlan(); if (S.route === 'discount') patchDisc(); placeSegs(); renderNav(); renderStrip();
+  if (sel && $(sel, v)) $(sel, v).focus({preventScroll: true});
+  S.invites.forEach(i => delete i.fresh); S.backups.forEach(b => delete b.fresh);
+}
+function renderNav() {
+  const cur = isP() ? (S.route === 'account' ? 'home' : S.route === 'log' ? 'server' : S.route) : S.route === 'account' ? 'accounts' : ['plan', 'discounts', 'discount'].includes(S.route) ? 'plans' : S.route, N = nav(), el = $('#nav');
+  const key = S.ed + stopped(); if (el.dataset.k !== key) { el.dataset.k = key; el.classList.toggle('many', N.length > 6); $('#host').textContent = EDS[S.ed].host; el.innerHTML = '<span class="nav-pill"></span>' + N.map(n => `<a class="navi" href="#/${n[0]}" data-nav="${n[0]}" aria-label="${n[2]}">${ic(n[1])}<span class="t">${n[2]}</span></a>`).join(''); }
+  const look = {server: S.bad.size, subs: S.pay === 'down', license: noLic() || (isE() && (S.lic === 'off' || freeSeats() <= 0)), licenses: reqs().length, home: stopped()};
+  $$('.navi', el).forEach(b => { const on = b.dataset.nav === cur; b.classList.toggle('on', on); on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+    const want = look[b.dataset.nav], dot = $('.dot', b); if (want && !dot) b.insertAdjacentHTML('beforeend', '<span class="dot" title="Hay algo que mirar"></span>'); if (!want && dot) dot.remove(); });
+  const on = $('.navi.on', el), p = $('.nav-pill', el);
+  if (on && on.offsetWidth) { const first = !p.style.width; if (first) p.style.transition = 'none'; p.style.width = on.offsetWidth + 'px'; p.style.height = on.offsetHeight + 'px'; p.style.transform = `translate(${on.offsetLeft}px,${on.offsetTop}px)`; if (first) { p.offsetWidth; p.style.transition = ''; } }
+}
+function renderStrip() {
+  const scr = [['login', 'Entrar'], ['first', 'Primera vez'], ...nav().flatMap(n => [[n[0], n[2]], ...(n[0] === 'accounts' ? [['account/c2', 'Ficha']] : n[0] === 'plans' ? [['plan/personal', 'Editor de plan'], ['discounts', 'Descuentos'], ['discount/new', 'Nuevo descuento']] : n[0] === 'home' && isP() ? [['account/c2', 'Ficha']] : [])])];
+  const cur = S.route === 'account' ? 'account/c2' : S.route === 'plan' ? 'plan/personal' : S.route === 'discount' ? 'discount/new' : S.route, opt = (o, v) => o.map(x => `<option value="${x[0]}" ${x[0] === v ? 'selected' : ''}>${x[1]}</option>`).join('');
+  const bad = [...S.bad].length === 0 ? 'ok' : S.bad.size === 1 ? [...S.bad][0] : 'all', st = $('#strip'), x = st.scrollLeft;
+  const html = `<span class="sg"><b>Edición</b>${Object.entries(EDS).map(e => `<button data-ed="${e[0]}" class="${S.ed === e[0] ? 'on' : ''}" aria-pressed="${S.ed === e[0]}">${e[1].name}</button>`).join('')}</span>${isF() ? '<span class="stripnote">Precios, espacios, funciones y plazos de ejemplo, sin decidir</span>' : ''}
+    <span class="sg"><b>Pantalla</b>${scr.map(s => `<button data-go="${s[0]}" class="${cur === s[0] ? 'on' : ''}">${s[1]}</button>`).join('')}</span>
+    <label class="sg"><b>Servidor</b><select data-s="bad">${opt([['ok', 'Todo bien'], ['disk', 'Disco casi lleno'], ['backup', 'Copia atrasada'], ['mail', 'Correo no sale'], ['all', 'Las tres']], bad)}</select></label>
+    <label class="sg"><b>Datos</b><select data-s="data">${opt([['ok', 'Normales'], ['empty', 'Vacío'], ['loading', 'Cargando'], ['error', 'Error']], S.data)}</select></label>
+    ${isF() ? `<label class="sg"><b>Cobros</b><select data-s="pay">${opt([['ok', 'Conectados'], ['none', 'Sin conectar'], ['down', 'No avisan']], S.pay)}</select></label><label class="sg"><input type="checkbox" data-s="req" ${S.req ? 'checked' : ''}>Piden mover licencias</label>` : ''}${isP() ? `<label class="sg"><b>Personas</b><select data-s="fam">${opt([['ok', '5 de 6'], ['full', '6 de 6']], S.fam)}</select></label>` : ''}
+    ${isE() ? `<label class="sg"><b>Licencia</b><select data-s="lic">${opt([['ok', '7 de 10'], ['near', 'Queda uno'], ['full', 'Límite alcanzado'], ['fix', 'Fija'], ['none', 'Sin activar'], ['taken', 'Ya activada en otra'], ['moved', 'Soltada'], ['off', 'Sin poder comprobar'], ['back', 'Devuelta']], S.route === 'first' && S.gateAct === 'taken' ? 'taken' : S.lic)}</select></label><span class="stripnote">Plazos de ejemplo, sin decidir</span>
+    <label class="sg"><input type="checkbox" data-s="major" ${S.major ? 'checked' : ''}>Hay 2.0</label>` : ''}
+    <label class="sg"><b>Tema</b><select data-s="theme">${opt([['dark', 'Oscuro'], ['light', 'Claro']], S.theme)}</select></label>
+    <label class="sg"><input type="checkbox" data-s="reduce" ${S.reduce ? 'checked' : ''}>Reducir movimiento</label>`;
+  const fs = st.contains(document.activeElement) ? document.activeElement.dataset : null;
+  if (st.dataset.h !== html) { st.innerHTML = html; st.dataset.h = html; st.scrollLeft = x; if (fs) $(fs.s ? `[data-s="${fs.s}"]` : fs.ed ? `[data-ed="${fs.ed}"]` : `[data-go="${fs.go}"]`, st)?.focus({preventScroll: true}); }
+}
+const keepPast = (d, to) => S.plans.filter(p => covers(d, p)).forEach(p => ksOf(d, p).forEach(k => S.past.push({plan: p.id, k, cents: cut(d, p[k]), from: d.ann || d.from, to})));
+function patchDisc() { // mientras se escribe: errores, precios y tarjeta, sin tocar los campos
+  const id = S.arg, o = DI(id), f = S.dd[id] || (o && ddFrom(o)); if (!f || !$('#dpr')) return; const d = build(id), e = dErrs(id), good = !('val' in e) && !('to' in e) && !('int' in e), R = good ? dRows(d) : [], free = R.find(r => r.now === 0);
+  $$('[data-dh]').forEach(x => { const k = x.dataset.dh, w = k === 'val' && free && !e.val; x.innerHTML = e[k] || (w ? `${esc(plName(free.p))}${PER[free.k]} sale gratis.` : ''); x.hidden = !x.innerHTML; x.classList.toggle('w', !!w); x.classList.toggle('er', !!e[k]); });
+  $$('[data-dw]').forEach(x => x.classList.toggle('bad', !!e[x.dataset.dw]));
+  $('#dsum').textContent = [f.code !== null ? 'Con código' : 'Para todos', dSubs(d) || !d.to.length ? (d.dur === 'first' ? 'primer pago' : d.dur === 'n' ? (d.n > 1 ? dUnit(d.int, d.n) : 'varios pagos') : 'siempre') + ', ' + dInt(d.int) : '', f.from && !e.from ? 'desde el ' + dY(d.from) : '', d.max && !e.max ? pl(d.max, '{n} uso', '{n} usos') : ''].filter(Boolean).join(' · ');
+  const nm = $('#dnm'); if (nm) nm.placeholder = d.name || 'Descuento'; if (!o) $('#dname').textContent = f.name.trim() || 'Nuevo descuento';
+  $('#dpr').innerHTML = R.length ? `<div class="grp">${R.map(r => dLine(r)).join('')}</div>${MEET(R.find(r => r.meet))}` : `<div class="grp">${chg('tag', 'to' in e ? 'Elige para qué es.' : 'int' in e ? 'Elige qué pagos.' : e.val ? 'Revisa el descuento.' : 'Escribe cuánto.')}</div>`;
+  const T = tgts(d), p = R[0]?.p || T[0]; $('#dcard').innerHTML = f.code !== null ? '<div class="note">Con código no sale en la web.</div>' : p ? V.card(p, S.pvL ? 'en' : 'es', R.length ? k => offer(p, k, d) : undefined) + (T.length > 1 ? `<div class="note" style="margin-top:8px">${pl(T.length - 1, 'Y una tarjeta más.', 'Y {n} tarjetas más.')}</div>` : '') : '<div class="note">Aquí se verá la tarjeta.</div>';
+  const ac = document.activeElement?.closest?.('#dhb') ? document.activeElement.dataset.act : '', ch = S.dd[id] && !dSame(id) && JSON.stringify(f) !== JSON.stringify(ddNew()); $('#dhb').innerHTML = (ch ? btn('Descartar', 'ddrop') : '') + btn(o ? 'Guardar…' : 'Crear…', 'dsave', {v: 'pri', dis: Object.keys(e).length > 0 || !ch}); if (ac) $(`#dhb [data-act="${ac}"]`)?.focus();
+}
+function patchPlan() { // mientras se escribe: vista previa, avisos y botones, sin tocar los campos
+  const p = D_(S.arg), v = $('#pv'); if (!p || !v) return; const a = P_(p.id), dr = S.drafts[p.id], h = (k, t = '', w = 0) => { const e = $(`[data-h="${k}"]`); if (e) { e.textContent = t; e.classList.add('note'); e.classList.toggle('w', !!w); } };
+  const od = ['yr', 'mon', 'once'].map(k => offer(p, k)?.d).find(Boolean); v.innerHTML = V.card(p, S.pvL ? 'en' : 'es') + (od ? `<a class="link" style="display:inline-block;margin-top:8px" href="#/discounts">Con «${esc(od.name)}»</a>` : ''); $('#pname').textContent = planName(p);
+  $('#pst').innerHTML = (p.sale ? chip('En venta', 'acc') : chip('Fuera de venta')) + (dr ? chip('Borrador guardado', 'warn') : '');
+  const f = document.activeElement?.closest?.('#phb') ? document.activeElement.dataset.act : ''; $('#phb').innerHTML = dr ? btn(a ? 'Descartar' : 'Borrar', 'discard') + btn('Revisar y publicar…', 'publish', {v: 'pri', arg: p.id}) : ''; if (f) $(`#phb [data-act="${f}"]`)?.focus();
+  $$('[data-fw]').forEach(e => e.classList.toggle('bad', p.raw?.[e.dataset.fw] != null));
+  const pc = k => p.raw?.[k] != null ? ['Escribe un número.', 1] : k === 'yr' && p.yr != null && p.mon != null && p.yr > p.mon * 12 ? ['Sale más caro que mes a mes.', 1] : a && a[k] != null && a[k] !== p[k] ? [`Antes, ${money(a[k])}.`] : k === 'yr' && p.yr != null ? [`${money(Math.round(p.yr / 12))} al mes.`] : [];
+  ['mon', 'yr', 'once', 'up'].forEach(k => h(k, ...pc(k)));
+  const D = a && dr ? diff(p.id) : [], sp = D.find(c => c.icon === 'hard-drive'); h('mb', p.raw?.mb != null ? 'Escribe un número.' : sp ? sp.d : '', p.raw?.mb != null || sp?.w);
+  const hh = D.find(c => c.t.startsWith('Historial: ')); h('hist', p.raw?.hist != null ? 'Escribe un número entero.' : hh ? hh.d : '', p.raw?.hist != null || hh?.w);
+  if (p.fn) FN.forEach(x => { const c = D.find(c => c.t === 'Ya no incluye: ' + x[1]); h('fn.' + x[0], c ? c.d : '', 1); });
+  const sl = D.find(c => c.t === 'Se quita de la venta'); h('sale', sl ? sl.d : ''); }
+function applyLook() { document.documentElement.dataset.theme = S.theme; document.documentElement.classList.toggle('reduce', S.reduce); }
+function go(r) { location.hash = '#/' + r; }
+function route() {
+  const [r, a] = location.hash.replace(/^#\//, '').split('/'); closeMenu(); $$('.backdrop').forEach(b => b._close && b._close(null));
+  if (r === 'discount' && a === 'new' && isF()) { const id = 'x' + rnd(6).toLowerCase(); S.dd[id] = ddNew(); S.dMore = false; history.replaceState(null, '', '#/discount/' + id); return route(); }
+  const okR = [...navK(), ...(stopped() ? [] : ['account']), 'login', 'first', ...(isF() ? ['plan', 'discounts', 'discount'] : []), ...(isP() ? ['log'] : [])]; S.route = okR.includes(r) ? r : 'home'; if (r !== 'plan' && r !== 'accounts' && r !== 'account') S.planF = ''; S.arg = a || ''; S.gateErr = ''; S.busy = false; if (r !== 'discounts') S.openErr = ''; if (r === 'first') S.step = S.jump || 'code'; S.jump = '';
+  document.title = `${TITLES[S.route] || ({account: 'Cuenta', plan: 'Plan', discounts: 'Descuentos', discount: 'Descuento'}[S.route] || 'Entrar')} · Folio Cloud`;
+  render(true); $('#main').scrollTop = 0; if (!$('#strip').contains(document.activeElement)) $('#view h1')?.focus({preventScroll: true});
+}
+async function fold(id) { const e = $(`[data-row="${id}"]`); if (!e) return; e.style.maxHeight = e.offsetHeight + 'px'; e.classList.add('collapse'); await wait(S.reduce ? 90 : 240); }
+
+// ---------- capas ----------
+function toast(m, o = {}) {
+  const t = document.createElement('div'); t.className = 'toast ' + (o.bad ? 'bad' : ''); t.innerHTML = `${ic(o.bad ? 'circle-alert' : 'circle-check')}<span class="m">${esc(m)}</span>${o.undo ? '<button class="u">Deshacer</button>' : ''}<button class="ib x" aria-label="Cerrar">${ic('x', 14)}</button>`;
+  const close = () => { if (t.gone) return; t.gone = 1; t.classList.add('leaving'); setTimeout(() => t.remove(), 200); };
+  $('.x', t).onclick = close; if (o.undo) $('.u', t).onclick = () => { o.undo(); close(); render(); };
+  let h = setTimeout(close, o.undo ? 8000 : 5000); t.onmouseenter = () => clearTimeout(h); t.onmouseleave = () => h = setTimeout(close, 3000);
+  $('#toasts').append(t); while ($$('.toast:not(.leaving)').length > 3) $('.toast:not(.leaving)').querySelector('.x').click();
+}
+function layer(inner, setup, os) { // promesa con el resultado; Esc, fondo y [data-x] cierran con null
+  return new Promise(res => {
+    const b = document.createElement('div'), prev = document.activeElement; b.className = 'backdrop'; b.innerHTML = `<div class="${os ? 'os' : 'dlg'}" role="dialog" aria-modal="true" tabindex="-1">${inner}</div>`;
+    const d = b.firstElementChild, h = $('h2', d); if (h) { h.id = 'dt' + Math.round(performance.now()); d.setAttribute('aria-labelledby', h.id); }
+    const close = r => { if (b.gone) return; b.gone = 1; b.classList.add('leaving'); setTimeout(() => b.remove(), S.reduce ? 90 : 160);
+      let p = prev; if (p && !p.isConnected && p.dataset?.act) p = $(`[data-act="${p.dataset.act}"]`); p?.focus?.({preventScroll: true}); res(r); };
+    b._close = close;
+    b.addEventListener('mousedown', e => { if (e.target === b) close(null); });
+    b.addEventListener('keydown', e => { e.stopPropagation();
+      if (e.key === 'Escape') close(null);
+      if (e.key === 'Tab') { const f = $$('button:not(:disabled),input,a[href]', d); if (!f.length) return; const i = f.indexOf(document.activeElement);
+        if (e.shiftKey && i <= 0) { e.preventDefault(); f.at(-1).focus(); } else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); } } });
+    $$('[data-x]', d).forEach(x => x.onclick = () => close(null));
+    $('#layers').append(b); setup?.(d, close); if (!d.contains(document.activeElement)) ($('[data-af]', d) || $('button:not(:disabled)', d) || d).focus();
+  });
+}
+const head = (icon, t, s, dang) => `<div class="dlg-head"><span class="tile ${dang ? 'dang' : ''}">${ic(icon, 20)}</span><div><h2>${t}</h2>${s ? `<div class="dlg-sub">${s}</div>` : ''}</div></div>`;
+const confirm_ = o => layer(`${head(o.icon, o.title, o.text, o.dang)}${o.body || ''}<div class="dlg-actions"><button class="btn" data-x>Cancelar</button><button class="btn ${o.dang ? 'dan' : 'pri'}" id="ok">${o.key ? ic('key-round') : ''}${o.ok}</button></div>`,
+  (d, close) => $('#ok', d).onclick = async () => { if (o.key && !await passkey(o.ok)) return; close(true); });
+const passkey = why => layer(`<span class="mock">maqueta: diálogo del sistema</span><h2>Confirma que eres tú</h2><div class="osb">${ic('scan-face', 36)}<div>${ME}<br>${esc(why)}</div></div><div class="osa"><button data-x>Cancelar</button><button class="p" id="osok" data-af>Continuar</button></div>`, (d, c) => $('#osok', d).onclick = () => c(true), true);
+let menu = null;
+function closeMenu(back) { if (!menu) return; const m = menu; menu = null; m.el.classList.add('leaving'); m.at.classList.remove('open'); m.at.setAttribute('aria-expanded', 'false'); setTimeout(() => m.el.remove(), 160); if (back) m.at.focus(); }
+function showMenu(at, items, pick) {
+  if (menu && menu.at === at) return closeMenu(true); closeMenu();
+  const el = document.createElement('div'); el.className = 'menu'; el.setAttribute('role', 'menu');
+  el.innerHTML = items.map((i, n) => i === '-' ? '<div class="ms"></div>' : i.head ? `<div class="ml">${i.head}</div>` : `<button role="menuitem" data-i="${n}">${i.icon ? ic(i.icon) : ''}<span>${i.t}</span>${i.on ? ic('check', 14, 'ck') : ''}</button>`).join('');
+  $('#layers').append(el); const r = at.getBoundingClientRect(), w = Math.max(el.offsetWidth, r.width), h = el.offsetHeight;
+  el.style.width = w + 'px'; el.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px'; el.style.top = (r.bottom + h + 12 > innerHeight ? r.top - h - 6 : r.bottom + 6) + 'px';
+  menu = {el, at}; at.classList.add('open'); at.setAttribute('aria-expanded', 'true');
+  el.onclick = e => { const b = e.target.closest('button'); if (!b) return; closeMenu(true); pick(items[+b.dataset.i]); };
+  el.onkeydown = e => { const f = $$('button', el), i = f.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); f[(i + (e.key === 'ArrowDown' ? 1 : -1) + f.length) % f.length].focus(); }
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeMenu(true); } };
+  $('button', el).focus();
+}
+
+// ---------- invitar ----------
+const mailOk = s => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>.]{2,}$/.test(s);
+async function inviteDlg() {
+  let T = [];
+  const kind = m => !mailOk(m) ? 'bad' : S.accounts.some(a => a.email === m) || S.invites.some(i => i.email === m && i.st !== 'old') ? 'dup' : 'ok';
+  const list = await layer(`${head('user-plus', 'Invitar', 'Uno o varios correos. Puedes pegar una lista.')}<div class="chips" id="cs"><input id="ci" type="text" inputmode="email" placeholder="correo@ejemplo.com" aria-label="Correos" autocomplete="off" autocapitalize="off" spellcheck="false" data-af></div><div id="cm" class="note" role="status"></div><div class="dlg-actions"><button class="btn" data-x>Cancelar</button><button class="btn pri" id="ok" disabled>Invitar</button></div>`, (d, close) => {
+    const inp = $('#ci', d), ok = $('#ok', d), msg = $('#cm', d);
+    const paint = fresh => {
+      $$('.tok', d).forEach(t => t.remove());
+      T.forEach((m, i) => { const k = kind(m); inp.insertAdjacentHTML('beforebegin', `<span class="tok ${k}" ${i < T.length - (fresh || 0) ? 'style="animation:none"' : ''}>${k === 'bad' ? `<button data-e="${i}" aria-label="Corregir ${esc(m)}">${esc(m)}</button>` : `<span>${esc(m)}</span>`}<button class="x" data-r="${i}" aria-label="Quitar ${esc(m)}">${ic('x', 12)}</button></span>`); });
+      inp.placeholder = T.length ? '' : 'correo@ejemplo.com'; upd();
+    };
+    const upd = () => { const g = T.filter(m => kind(m) === 'ok').length + (mailOk(inp.value.trim()) && kind(inp.value.trim().toLowerCase()) === 'ok' && !T.includes(inp.value.trim().toLowerCase()) ? 1 : 0), b = T.filter(m => kind(m) === 'bad').length, u = T.filter(m => kind(m) === 'dup').length;
+      ok.disabled = !g || b > 0; ok.textContent = g > 1 ? `Invitar a ${g}` : 'Invitar';
+      msg.innerHTML = [b && `<span class="err">${ic('circle-alert', 14)}${pl(b, 'Hay un correo mal escrito.', 'Hay {n} correos mal escritos.')}</span>`, u && pl(u, 'Uno ya estaba. Se omite.', '{n} ya estaban. Se omiten.')].filter(Boolean).join(''); };
+    const add = s => { const n = s.split(/[\s,;<>]+/).map(x => x.trim().toLowerCase()).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i && !T.includes(x)); T.push(...n); inp.value = ''; paint(n.length); };
+    inp.oninput = () => { if (/[\s,;]/.test(inp.value)) add(inp.value); else upd(); };
+    inp.onpaste = e => { const t = e.clipboardData.getData('text'); if (/[\s,;]/.test(t.trim())) { e.preventDefault(); add(inp.value + t); } };
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); if (inp.value.trim()) add(inp.value); else if (!ok.disabled) ok.click(); } if (e.key === 'Backspace' && !inp.value && T.length) { T.pop(); paint(); } };
+    $('#cs', d).onclick = e => { const r = e.target.closest('[data-r]'), x = e.target.closest('[data-e]'); if (r) { T.splice(+r.dataset.r, 1); paint(); } else if (x) { const v = T.splice(+x.dataset.e, 1)[0]; paint(); inp.value = v; upd(); } inp.focus(); };
+    ok.onclick = async () => { if (inp.value.trim()) { add(inp.value); if (ok.disabled) return; } ok.disabled = true; ok.innerHTML = ic('loader-circle', 16, 'spin') + 'Enviando'; await wait(700); if (!d.parentNode.gone) close(T.filter(m => kind(m) === 'ok')); };
+  });
+  if (!list || !list.length) return;
+  settle();
+  const fail = S.bad.has('mail');
+  S.invites = S.invites.filter(i => !list.includes(i.email));
+  list.slice().reverse().forEach(m => { S.invites.unshift({id: 'n' + rnd(6), email: m, at: Date.now(), st: fail ? 'fail' : 'sent', fresh: 1}); act('inv', 'mail', `Invitó a ${m}`); });
+  S.invF = 0; if (S.route !== 'invites') go('invites'); else render();
+  toast(fail ? pl(list.length, 'Invitación guardada. Saldrá cuando funcione el correo.', '{n} invitaciones guardadas. Saldrán cuando funcione el correo.') : list.length === 1 ? `Invitación enviada a ${list[0]}` : `${list.length} invitaciones enviadas`, {bad: fail});
+}
+function activate(title, done, pay) { // como RFC 8628 (plan, 7.9)
+  return layer(`${head('shield-check', title, 'Con la cuenta de Folio que la compró.')}<div id="ab" style="display:flex;flex-direction:column;gap:14px"></div><div class="dlg-actions"><button class="btn" data-x>Cancelar</button></div>`, (d, c) => {
+    const paint = st => { $('#ab', d).innerHTML = actBody(st, newCode(), pay); $$('#ab [data-act]', d).forEach(b => { const r = b.dataset.arg; delete b.dataset.act; b.onclick = () => r === 'again' ? paint('wait') : r === 'ok' ? c(r) : paint(r); }); if (d.isConnected && !d.contains(document.activeElement)) d.focus(); }; paint('wait'); }).then(r => { if (r) { done(r); render(); } });
+}
+
+// ---------- acciones ----------
+const A_ = id => S.accounts.find(a => a.id === id);
+const setBad = v => { S.bad = new Set(v === 'all' ? ['disk', 'backup', 'mail'] : v === 'ok' ? [] : [v]); S.mailTries = 0; };
+const ACT = {
+  invite: inviteDlg,
+  async retry() { S.data = 'loading'; render(); await wait(900); if (S.data === 'loading') { S.data = 'ok'; render(true); } },
+  async check() { if (S.checking) return; S.checking = true; render(); await wait(900); S.checking = false; S.checked = Date.now(); render(); },
+  seg(a) { const [k, i] = a.split(':'); S[k] = +i; render(); },
+  async openReg() {
+    if (!S.open && !await confirm_({icon: 'users', title: '¿Abrir el registro?', text: 'Cualquiera con la dirección del servidor podrá crear una cuenta.', ok: 'Abrir'})) return;
+    S.open = !S.open; act('inv', 'users', S.open ? 'Abrió el registro a todos' : 'Cerró el registro'); render(); toast(S.open ? 'Registro abierto' : 'Registro cerrado. Nadie pierde su cuenta.'); },
+  async resend(id) { const i = S.invites.find(x => x.id === id); i.busy = true; render(); await wait(800); i.busy = false;
+    if (S.bad.has('mail')) { i.st = 'fail'; render(); return toast('No se pudo enviar. El correo no sale.', {bad: 1}); }
+    i.st = 'sent'; i.at = Date.now(); act('inv', 'send', `Reenvió la invitación a ${i.email}`); render(); toast(`Invitación enviada a ${i.email}`); },
+  async uninvite(id) { const n = S.invites.findIndex(x => x.id === id), i = S.invites[n]; await fold(id); S.invites = S.invites.filter(x => x !== i); const l = act('inv', 'x', `Quitó la invitación de ${i.email}`); render(); if (!$('#view').contains(document.activeElement)) $('#view h1').focus({preventScroll: true});
+    toast(`${i.email} ya no puede entrar`, {undo: () => { S.invites.splice(n, 0, i); act('inv', 'undo-2', `Recuperó la invitación de ${i.email}`); }}); },
+  clearQ() { S.q = ''; render(); $('#q')?.focus(); },
+  sort(k) { if (S.sort === k) S.desc = !S.desc; else { S.sort = k; S.desc = k !== 'email'; } render(); },
+  sortMenu(_, b) { showMenu(b, Object.entries(SORT).map(([k, t]) => ({k, t, on: S.sort === k})), i => { S.sort = i.k; S.desc = i.k !== 'email'; render(); $('#sortB').focus(); }); },
+  async limit(id) { const a = A_(id), u = used(a);
+    const v = await layer(`${head('hard-drive', 'Límite de espacio', `Ocupa ${size(u)}.`)}<label class="lbl" for="lg">Gigabytes</label><div class="field"><input id="lg" inputmode="decimal" value="${a.limit / 1000}" autocomplete="off" data-af><span class="note" style="padding-right:8px">GB</span></div><div class="tools">${isF() ? `<button class="btn sm" data-g="${base(a) / 1000}">El de su plan (${size(base(a))})</button>` : ''}${[1, 5, 10, 25].map(g => `<button class="btn sm" data-g="${g}">${g} GB</button>`).join('')}</div><div class="note" id="lm" role="status" style="min-height:18px"></div><div class="dlg-actions"><button class="btn" data-x>Cancelar</button><button class="btn pri" id="ok">Guardar</button></div>`, (d, c) => {
+      const i = $('#lg', d), ok = $('#ok', d), num = () => +i.value.replace(',', '.');
+      const upd = () => { const n = num(), good = n > 0 && n * 1000 <= FULL; ok.disabled = !good; $('.field', d).classList.toggle('bad', !good); $('#lm', d).textContent = !(n > 0) ? 'Escribe un número.' : n * 1000 > FULL ? `El disco tiene ${size(FULL)}.` : n * 1000 < u ? 'Ya ocupa más. No subirá nada nuevo, pero no se borra nada.' : ''; };
+      i.oninput = upd; i.onkeydown = e => { if (e.key === 'Enter' && !ok.disabled) ok.click(); }; $$('[data-g]', d).forEach(b => b.onclick = () => { i.value = b.dataset.g; upd(); }); ok.onclick = () => c(Math.round(num() * 1000)); i.select(); });
+    if (!v || v === a.limit) return; const old = a.limit, own = a.own; a.limit = v; a.own = v !== base(a); act('acc', 'hard-drive', `Cambió el límite de ${a.email} a ${size(v)}`); render(); toast(`Límite: ${size(v)}`, {undo: () => { a.limit = old; a.own = own; act('acc', 'undo-2', `Cambió el límite de ${a.email} a ${size(old)}`); }}); },
+  async kick(x) { const [id, d] = x.split(':'), a = A_(id), dv = a.devices.find(v => v.id === d);
+    if (!await confirm_({icon: 'log-out', title: `¿Cerrar la sesión de «${esc(dv.name)}»?`, text: 'Tendrá que entrar otra vez. Sus libretas siguen en el equipo.', ok: 'Cerrar sesión'})) return;
+    await fold(d); a.devices = a.devices.filter(v => v !== dv); act('acc', 'log-out', `Cerró una sesión de ${a.email}`); render(); toast('Sesión cerrada'); },
+  async kickAll(id) { const a = A_(id); if (!await confirm_({icon: 'log-out', title: '¿Cerrar todas las sesiones?', text: pl(a.devices.length, 'Un equipo tendrá que entrar otra vez.', '{n} equipos tendrán que entrar otra vez.'), ok: 'Cerrar todas'})) return;
+    a.devices = []; act('acc', 'log-out', `Cerró todas las sesiones de ${a.email}`); render(); toast('Sesiones cerradas'); },
+  async suspend(id) { const a = A_(id); if (!await confirm_({icon: 'ban', title: `¿Suspender a ${esc(a.email)}?`, text: 'Dejará de sincronizar en todos sus equipos. No se borra nada.', ok: 'Suspender'})) return;
+    a.state = 'suspended'; act('acc', 'ban', `Suspendió a ${a.email}`); render(); toast('Cuenta suspendida'); },
+  async resume(id) { const a = A_(id);
+    if (isE() && a.w && !a.del && freeSeats() <= 0) { if (await confirm_({icon: 'users', title: 'No quedan editores', text: 'Reactivarla ocuparía uno más.', ok: 'Ampliar…'})) ACT.grow(); return; }
+    a.state = 'active'; act('acc', 'check', `Reactivó a ${a.email}`); render(); toast('Cuenta reactivada'); },
+  async del(id) { const a = A_(id), end = Date.now() + GRACE * DAY, n = a.books.length;
+    if (!await confirm_({icon: 'trash-2', dang: 1, key: 1, title: `¿Borrar a ${esc(a.email)}?`, text: `Se borra el ${date(end, 1)}. Hasta entonces se puede cancelar.`, ok: 'Borrar',
+      body: `<div class="lines"><div>${ic('x')}<span>Se pierde su copia en el servidor: ${pl(n, '{n} libreta', '{n} libretas')}, ${size(used(a))}.</span></div><div>${ic('x')}<span>Lo que comparte deja de sincronizarse.</span></div><div class="keep">${ic('check')}<span>Lo que hay en sus equipos no se toca.</span></div></div>`})) return;
+    a.del = end; a.devices = []; act('acc', 'trash-2', `Borró la cuenta de ${a.email}`); render(); toast(`Se borra el ${date(end, 1)}`); $('#main').scrollTo({top: 0, behavior: S.reduce ? 'auto' : 'smooth'}); },
+  async undelete(id) { const a = A_(id);
+    if (isE() && a.w && a.state !== 'suspended' && freeSeats() <= 0) { if (await confirm_({icon: 'users', title: 'No quedan editores', text: 'Recuperarla ocuparía uno más.', ok: 'Ampliar…'})) ACT.grow(); return; }
+    await fold('del'); a.del = 0; act('acc', 'undo-2', `Canceló el borrado de ${a.email}`); render(); toast('Borrado cancelado. Tendrá que entrar otra vez.'); },
+  defMenu(_, b) { showMenu(b, [500, 1000, 2000, 5000, 10000].map(k => ({k, t: size(k), on: S.def === k})), i => { if (i.k === S.def) return;
+    const old = S.def, set = v => { S.def = v; accs().forEach(a => { if (!a.own) a.limit = v; }); act('acc', 'hard-drive', `Cambió el espacio por cuenta a ${size(v)}`); render(); };
+    set(i.k); toast(`Espacio por cuenta: ${size(i.k)}`, {undo: () => set(old)}); }); },
+  async backup() { if (S.backing) return; S.backing = 4; render();
+    while (S.backing < 100) { await wait(170); S.backing = Math.min(100, S.backing + 7 + Math.random() * 7); const b = $('#bk i'); if (b) b.style.width = S.backing + '%'; }
+    S.backing = 0; if (S.bad.has('backup')) { await fold('b-backup'); S.backups = S.backups.filter(b => b.at <= NOW - 3.5 * DAY); S.bad.delete('backup'); }
+    S.backups.unshift({at: Date.now(), mb: 3920, ok: false, fresh: 1}); act('srv', 'download', 'Hizo una copia del servidor'); render(); toast('Copia hecha'); },
+  async verify(at) { const b = S.backups.find(x => x.at === +at); b.busy = 1; render(); await wait(1100); b.busy = 0; b.ok = true; act('srv', 'check', 'Comprobó una copia'); render(); toast('La copia está bien'); },
+  keepMenu(_, b) { showMenu(b, [7, 14, 30].map(k => ({k, t: `Las últimas ${k}`, on: S.keep === k})), async i => { if (i.k === S.keep) return;
+    if (i.k < S.keep && !await confirm_({icon: 'trash-2', dang: 1, key: 1, title: `¿Guardar solo ${i.k} copias?`, text: `Se borran las ${S.keep - i.k} más antiguas.`, ok: 'Borrar copias'})) return;
+    S.keep = i.k; act('srv', 'layers', `Guarda las últimas ${i.k} copias`); render(); toast(`Se guardan ${i.k} copias`); }); },
+  async mail() { if (S.mailing) return; S.mailing = true; render(); await wait(1100); S.mailing = false;
+    if (S.bad.has('mail') && S.mailTries++ === 0) { render(); return toast('No ha salido: contraseña rechazada. (Maqueta: prueba otra vez y saldrá.)', {bad: 1}); }
+    if (S.bad.has('mail')) { await fold('b-mail'); S.bad.delete('mail'); S.invites.forEach(i => { if (i.st === 'fail') { i.st = 'sent'; i.at = Date.now(); } }); }
+    act('srv', 'send', 'Envió un correo de prueba'); render(); toast(`Prueba enviada a ${ME}`); },
+  err(id) { S.openErr = S.openErr === id ? '' : id; $$('.fold').forEach(f => { const w = f.parentNode, o = w.dataset.row === S.openErr; f.classList.toggle('open', o); const b = $('.row', w); b.classList.toggle('open', o); b.setAttribute('aria-expanded', o); }); },
+  async seen(id) { await fold(id); const n = S.errors.findIndex(e => e.id === id), e = S.errors[n]; S.errors.splice(n, 1); S.openErr = ''; render(); toast('Marcado como visto', {undo: () => S.errors.splice(n, 0, e)}); },
+  me(_, b) { showMenu(b, [{head: ME}, {k: 'keys', icon: 'key-round', t: 'Passkeys…'}, {k: 'dark', icon: 'moon', t: 'Oscuro', on: S.theme === 'dark'}, {k: 'light', icon: 'sun', t: 'Claro', on: S.theme === 'light'}, '-', {k: 'out', icon: 'log-out', t: 'Salir'}],
+    i => { if (i.k === 'out') go('login'); else if (i.k === 'keys') keysDlg(); else { S.theme = i.k; applyLook(); render(); } }); },
+  async enter() { S.gateErr = ''; const ok = await passkey('Entrar en Folio Cloud'); if (!ok) { S.gateErr = 'No has entrado. Prueba otra vez.'; return render(); } S.busy = true; render(); await wait(600); S.busy = false; go('home'); },
+  async lost() { if (await layer(`${head('key-round', 'Passkey perdida', 'Pide un código nuevo en la terminal del servidor y crea otra.')}<div class="dlg-actions"><button class="btn" data-x>Cancelar</button><button class="btn pri" id="ok">Tengo un código</button></div>`, (d, c) => $('#ok', d).onclick = () => c(true))) go('first'); },
+  fill() { const i = $('#fc'); i.value = S.code; i.dispatchEvent(new Event('input', {bubbles: true})); i.focus(); },
+  code() { if ($('#fc').value === S.code) { S.step = 'key'; S.gateErr = ''; S.code = newCode(); render(true); $('#view h1').focus(); } else { S.gateErr = 'Código incorrecto o caducado.'; render(); $('#fc').focus(); } },
+  async register() { S.gateErr = ''; const ok = await passkey('Crear una passkey'); if (!ok) { S.gateErr = 'No se ha creado. Prueba otra vez.'; return render(); } S.busy = true; render(); await wait(700); act('srv', 'key-round', 'Registró una passkey'); if (!isF()) { S.busy = false; S.step = 'use'; render(true); return $('#view h1').focus(); } go('home'); toast('Passkey creada'); },
+  async grow() { const B = [10, 50, Infinity]; let pick = B[B.indexOf(S.band) + 1];
+    const v = await layer(`${head('users', 'Ampliar', 'Pagas la diferencia, una vez.')}<div class="lines" style="gap:8px">${B.map(b => `<button class="radio ${b === pick ? 'on' : ''}" data-b="${b}" ${b <= S.band ? 'disabled' : ''} aria-pressed="${b === pick}"><span class="dt"><i></i></span><span class="rt"><b>${bandName(b)}</b><span>${b === S.band ? 'La que tienes' : b < S.band ? '' : 'Precio por decidir'}</span></span></button>`).join('')}</div><div class="dlg-actions"><button class="btn" data-x>Cancelar</button><button class="btn pri" id="ok">Continuar</button></div>`, (d, c) => { $$('.radio', d).forEach(r => r.onclick = () => { pick = +r.dataset.b; $$('.radio', d).forEach(x => { x.classList.toggle('on', x === r); x.setAttribute('aria-pressed', x === r); }); }); $('#ok', d).onclick = () => c(pick); });
+    if (v) activate('Paga y activa', () => { S.band = v; act('srv', 'shield-check', `Amplió la licencia: ${bandName(v).toLowerCase()}`); toast('Licencia ampliada'); }, 1); },
+  async major() { const v = await layer(`${head('rocket', 'Folio Cloud 2.0', 'Licencia nueva, a mitad de precio o menos por venir de la 1.x.')}<div class="lines"><div class="keep">${ic('check')}<span>La 1.x funciona para siempre.</span></div><div class="keep">${ic('check')}<span>Con parches de seguridad 12 meses más.</span></div></div><div class="dlg-actions"><button class="btn" data-x>Seguir en la 1.x</button><button class="btn pri" id="ok">Comprar la 2.0</button></div>`, (d, c) => $('#ok', d).onclick = () => c(true));
+    if (v) activate('Paga y activa', () => { S.ver = 2; act('srv', 'shield-check', 'Activó la licencia de Folio Cloud 2.x'); toast('Licencia 2.x activada. Ya puedes actualizar.'); }, 1); },
+  activate() { activate('Activar', () => { S.lic = 'ok'; act('srv', 'shield-check', 'Activó la licencia'); toast('Licencia activada'); }); },
+  who() { S.whoOpen = !S.whoOpen; const w = $('[data-row="who"]'); $('.fold', w).classList.toggle('open', S.whoOpen); const b = $('.row', w); b.classList.toggle('open', S.whoOpen); b.setAttribute('aria-expanded', S.whoOpen); },
+  // planes
+  newPlan(_, b) { showMenu(b, [{k: 'plan', icon: 'tag', t: 'Plan'}, {k: 'license', icon: 'shield-check', t: 'Licencia de empresa'}], i => { const id = 'n' + rnd(6).toLowerCase(), M = Math.max(1, ...S.plans.filter(p => p.kind === 'license').map(p => p.major)) + 1;
+    S.drafts[id] = clone(i.k === 'plan' ? mkPlan(id, '', '', '', '', null, null, 5000, [], {sale: false}) : {...mkLic(id, 10, `Teams autoalojado ${M}.x`, `Self-hosted Teams ${M}.x`, null, false), major: M}); go('plan/' + id); }); },
+  psw(f, b) { const p = D_(S.arg), [k, s] = f.split('.'), v = !(s ? p[k][s] : p[k]); edit(S.arg, f, v); b.classList.toggle('on', v); b.setAttribute('aria-checked', v); if (f === 'seat') $('#mbl').textContent = v ? 'Por editor' : 'Por cuenta'; patchPlan(); },
+  pband(v) { edit(S.arg, 'max', +v); render(); },
+  seePlan(id) { S.planF = id; S.accF = 0; S.q = ''; go('accounts'); },
+  clearPlanF() { S.planF = ''; render(); },
+  discard() { const id = S.arg, d = S.drafts[id], isNew = !P_(id); delete S.drafts[id]; if (isNew) go('plans'); else render(); toast('Borrador descartado', {undo: () => { S.drafts[id] = d; if (isNew) go('plan/' + id); }}); },
+  async delPlan() { const p = P_(S.arg); if (!await confirm_({icon: 'trash-2', dang: 1, title: `¿Borrar ${esc(planName(p))}?`, text: 'Se borrará al publicar los cambios.', ok: 'Borrar'})) return; edit(p.id, 'del', true); go('plans'); },
+  async publish(one) { const ids = (one ? [one] : drafts()).filter(id => S.drafts[id]); if (!ids.length) return;
+    const choice = {}, err = ids.flatMap(id => issues(S.drafts[id]).map(e => [id, e])), t = touched(ids);
+    const block = id => { const d = S.drafts[id], C = diff(id), pay = payersHit(id); choice[id] = 'keep';
+      return `<div class="grp"><div class="chg-h">${esc(planName(d))}</div>${C.map(c => `<div class="chg ${c.w ? 'w' : ''}">${ic(c.w ? 'triangle-alert' : c.icon)}<span>${esc(c.t)}${c.d ? `<small>${c.d}</small>` : ''}</span></div>`).join('')}${pay.length ? `<div class="choice" role="group" aria-label="Quien ya paga"><span class="lbl">${pl(pay.length, 'Quien ya paga ({n})', 'Quienes ya pagan ({n})')}</span>${[['keep', 'Conserva su precio'], ['all', 'Pasa al nuevo al renovar']].map(o => `<button class="radio ${o[0] === 'keep' ? 'on' : ''}" aria-pressed="${o[0] === 'keep'}" data-c="${id}:${o[0]}"><span class="dt"><i></i></span><span class="rt"><b>${o[1]}</b></span></button>`).join('')}</div>` : ''}</div>`; };
+    const ok = await layer(`${head('tag', 'Publicar cambios', t ? pl(t, 'Una cuenta lo nota al momento.', '{n} cuentas lo notan al momento.') : 'La web los verá al momento.')}<div class="scroll">${ids.map(block).join('')}</div>${S.pay === 'none' ? '<div class="note">Nadie podrá comprar hasta conectar los cobros.</div>' : ''}<div id="pe">${err.map(e => `<div class="err">${ic('circle-alert', 14)}${esc(planName(S.drafts[e[0]]))}: ${e[1].toLowerCase()}.</div>`).join('')}</div><div class="dlg-actions"><button class="btn" data-x>Seguir editando</button><button class="btn pri" id="ok" ${err.length ? 'disabled' : ''}>${ic('key-round')}Publicar</button></div>`, (d, close) => { d.classList.add('wide');
+      $$('[data-c]', d).forEach(r => r.onclick = () => { const [id, v] = r.dataset.c.split(':'); choice[id] = v; $$('.radio', r.parentNode).forEach(x => { x.classList.toggle('on', x === r); x.setAttribute('aria-pressed', x === r); }); });
+      $('#ok', d).onclick = async () => { const o = $('#ok', d); $('#pe', d).innerHTML = ''; if (!await passkey('Publicar los planes')) return; o.disabled = true; o.innerHTML = ic('loader-circle', 16, 'spin') + 'Publicando'; await wait(800); if (d.parentNode.gone) return;
+        if (S.pay === 'down') { o.disabled = false; o.innerHTML = ic('key-round') + 'Publicar'; $('#pe', d).innerHTML = `<div class="err" role="alert">${ic('circle-alert', 14)}El proveedor de pago no responde. No se ha publicado nada.</div>`; return o.focus(); }
+        close(true); }; });
+    if (!ok) return;
+    let last = ''; const names = [];
+    for (const id of ids) { const d = S.drafts[id], C = diff(id), pay = payersHit(id), n = S.plans.findIndex(p => p.id === id); names.push(planName(d));
+      act('plan', 'tag', `Publicó ${planName(d)}: ${C.filter(c => c.icon !== 'percent').map(c => c.t.split(' → ')[0].split(':').slice(0, c.icon === 'x' || c.icon === 'plus' ? 2 : 1).join(':').toLowerCase()).join(', ')}`);
+      if (choice[id] === 'all' && pay.length) { pay.forEach(s => s.next = d[s.int]); act('plan', 'credit-card', `Aplicó el precio nuevo de ${planName(d)} a ${pl(pay.length, '{n} que ya paga', '{n} que ya pagan')}`); }
+      if (n >= 0 && !d.del) for (const k of ['mon', 'yr', 'once']) { const a = S.plans[n]; if (a[k] != null && a[k] !== d[k]) S.past.push({plan: id, k, cents: a[k], from: 0, to: Date.now()}); }
+      delete S.drafts[id]; if (d.del) { S.plans.splice(n, 1); continue; }
+      delete d.raw; if (n >= 0) S.plans[n] = d; else { const k = d.kind === 'license' ? `selfhost-teams-${d.max === Infinity ? 'unlimited' : d.max}-v${d.major}` : d.name.en.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-') || id; d.id = S.plans.some(p => p.id === k) ? id : k; const at = d.kind === 'plan' ? S.plans.findIndex(p => p.kind === 'license') : S.plans.length; S.plans.splice(at < 0 ? S.plans.length : at, 0, d); } last = d.id; }
+    if (one && last && S.route === 'plan' && last !== one) go('plan/' + last); else render(); toast(names.length === 1 ? `Publicado: ${names[0]}` : `Publicados ${names.length} cambios`); },
+  // descuentos
+  plTab(a) { go(a.endsWith(':1') ? 'discounts' : 'plans'); },
+  dnew() { go('discount/new'); },
+  dmore(_, b) { S.dMore = !S.dMore; b.classList.toggle('open', S.dMore); b.setAttribute('aria-expanded', S.dMore); b.nextElementSibling.classList.toggle('open', S.dMore); },
+  dset(a) { const i = a.indexOf(':'), k = a.slice(0, i), v = a.slice(i + 1), id = S.arg, f = S.dd[id] || (S.dd[id] = ddFrom(DI(id)));
+    if (k === 'to') { const all = onSale().map(p => p.id); if (v === 'all') f.to = f.to === 'all' ? [] : 'all'; else { const L = f.to === 'all' ? all : f.to; f.to = all.filter(x => L.includes(x) !== (x === v)); } }
+    else if (k === 'code') f.code = v === '1' ? f.code ?? newCode() : null;
+    else if (k === 'until') f.until = v ? iso((f.from ? +new Date(f.from + 'T12:00:00') : Date.now()) + v * DAY) : '';
+    else if (k === 'int') f.int = ['mon', 'yr'].filter(x => f.int.includes(x) !== (x === v));
+    else f[k] = v;
+    render(); },
+  dgen() { const id = S.arg, f = S.dd[id] || (S.dd[id] = ddFrom(DI(id))); f.code = newCode(); render(); },
+  dedit(id) { S.dd[id] = S.dd[id] || ddFrom(DI(id)); S.dMore = false; go('discount/' + id); },
+  ddup(id) { const d = DI(id), n = 'x' + rnd(6).toLowerCase(), f = ddFrom(d), today = iso(Date.now()); f.name = (d.name.slice(0, 32) + ' (copia)'); f.from = ''; if (f.until && f.until <= today) f.until = ''; if (f.code) f.code = newCode(); if (f.to !== 'all') f.to = f.to.filter(i => onSale().some(p => p.id === i)); S.dd[n] = f; S.dMore = false; go('discount/' + n); },
+  async ddrop(id) { id = id || S.arg; const f = S.dd[id], here = S.route === 'discount', isNew = !DI(id); if (!here) await fold(id); delete S.dd[id]; if (here && isNew) go('discounts'); else render(); toast('Borrador descartado', {undo: () => { S.dd[id] = f; if (here && isNew) go('discount/' + id); }}); },
+  async dsave() { const id = S.arg, o = DI(id), d = build(id), R = dRows(d), on = o && dst(o) === 'on', next = d.from > Date.now(), had = (p, k) => on && covers(o, p) && ksOf(o, p).includes(k);
+    const gone = on ? tgts(o).flatMap(p => ksOf(o, p).filter(k => !!d.code !== !!o.code || !covers(d, p) || !ksOf(d, p).includes(k)).map(k => chg('undo-2', `${esc(plName(p))}${PER[k]}${!!d.code !== !!o.code ? (o.code ? ', con el código' : ', sin código') : ''}: ${money(cut(o, p[k]))} → ${money(rest(o, p, k))}`, 'Deja de tener este descuento.'))) : [];
+    const info = [chg('users', d.code ? `Solo con el código <code>${d.code}</code>. No sale en la web.` : 'Para todos, sin código.'), chg('history', next ? `${d.until ? `Del ${dY(d.from)} al ${dY(d.until)}` : `Desde el ${dY(d.from)}, sin fecha de fin`}` : d.until ? `${on ? 'Hasta' : 'Desde ahora hasta'} el ${dY(d.until)}` : on ? 'Sin fecha de fin' : 'Desde ahora, sin fecha de fin', !d.until && !d.max ? 'Sigue hasta que lo pares.' : ''), dSubs(d) ? chg('credit-card', dDur(d), 'Pago ' + dInt(d.int) + '.') : '', d.max ? chg('activity', pl(d.max, 'Un uso como máximo', '{n} usos como máximo')) : '', chg('check', o && o.uses ? 'Quien ya paga o ya lo usó sigue igual.' : 'Quien ya paga sigue igual.')].join('');
+    const body = `<div class="grp"><div class="chg-h">${d.code ? 'Precios con el código' : 'Precios'}</div>${R.map(r => dLine(r, had(r.p, r.k) && !!o.code === !!d.code ? cut(o, r.was) : r.was)).join('')}${gone.join('')}</div><div class="grp">${info}</div>${MEET(R.find(r => r.meet))}${S.pay === 'none' ? '<div class="note">Nadie podrá comprar hasta conectar los cobros.</div>' : ''}`;
+    if (!await commit_({icon: 'percent', title: o ? 'Guardar cambios' : 'Crear descuento', text: esc(d.name), body, no: 'Seguir editando', ok: o ? 'Guardar' : 'Crear', busy: o ? 'Guardando' : 'Creando', why: o ? 'Cambiar un descuento' : 'Crear un descuento', fail: o ? 'No se ha cambiado nada.' : 'No se ha creado nada.'})) return;
+    if (o) { if (on && !o.code && priceKey(o) !== priceKey(d)) { keepPast(o, Date.now()); d.ann = Date.now(); } S.discs[S.discs.indexOf(o)] = d; } else { d.id = 'd' + rnd(6).toLowerCase(); S.discs.unshift(d); }
+    delete S.dd[id]; S.openErr = d.id; act('plan', 'percent', `${o ? 'Cambió' : 'Creó'} el descuento ${d.name}: ${dWhat(d)}, ${dWhen(d)}${d.code ? ', con código' : ''}`); go('discounts'); toast(o ? 'Descuento cambiado' : next ? `Programado para el ${dY(d.from)}` : 'Descuento activo'); },
+  async dstop(id) { const d = DI(id), next = dst(d) === 'next', R = dRows(d);
+    const body = `<div class="grp"><div class="chg-h">${d.code ? 'Precios con el código' : 'Precios'}</div>${next ? chg('tag', 'No cambia ninguno: aún no había empezado.') : R.map(r => chg('tag', `${esc(plName(r.p))}${PER[r.k]}: ${money(r.win ? cut(r.win, r.was) : r.now)} → ${money(rest(d, r.p, r.k))}`)).join('')}</div><div class="grp">${d.uses ? chg('check', pl(d.uses, 'Quien ya lo usó conserva su precio.', 'Los {n} que ya lo usaron conservan su precio.')) : chg('check', 'Nadie lo ha usado.')}</div>`;
+    if (!await commit_({icon: 'ban', title: `¿Parar «${esc(d.name)}»?`, text: 'No se puede reanudar, pero sí duplicar.', body, no: 'Cancelar', ok: 'Parar', busy: 'Parando', why: 'Parar un descuento', fail: next ? 'Sigue programado.' : 'Sigue activo.'})) return;
+    d.stopped = Date.now(); delete S.dd[id]; act('plan', 'ban', `Paró el descuento ${d.name}`); render(); toast(`«${d.name}» parado`); },
+  async ddel(id) { const d = DI(id); if (!await confirm_({icon: 'trash-2', dang: 1, title: `¿Borrar «${esc(d.name)}»?`, text: 'Nadie lo ha usado.', ok: 'Borrar'})) return;
+    await fold(id); if (!d.code && d.from < Date.now()) keepPast(d, dEnd(d)); S.discs = S.discs.filter(x => x !== d); delete S.dd[id]; act('plan', 'trash-2', `Borró el descuento ${d.name}`); render(); if (!$('#view').contains(document.activeElement)) $('#view h1').focus({preventScroll: true}); toast('Descuento borrado'); },
+  // licencias: peticiones de cambio de máquina (Folio)
+  async mvOk(id) { const l = soldL().find(x => x.id === id), a = A_(l.acc), fx = fixed(l); if (!await confirm_({icon: 'monitor', key: 1, title: '¿Aprobar el cambio?', text: esc(a.email), ok: 'Aprobar', body: `<div class="lines"><div class="keep">${ic('check')}<span>Podrá activarla en una máquina nueva.</span></div>${fx ? `<div>${ic('triangle-alert')}<span>Ya era fija: la antigua puede seguir funcionando.</span></div>` : `<div class="keep">${ic('check')}<span>La antigua se bloquea si vuelve a conectar.</span></div>`}</div>`})) return;
+    await fold('r-' + id); l.req = 0; l.mv = Date.now(); l.hist.unshift([Date.now(), 'Cambio aprobado']); act('plan', 'monitor', `Aprobó mover la licencia de ${a.email}`); render(); toast('Aprobado. Ya puede activarla en otra máquina.'); },
+  async mvNo(id) { const l = soldL().find(x => x.id === id), a = A_(l.acc); if (!await confirm_({icon: 'monitor', key: 1, title: '¿Rechazar el cambio?', text: `La licencia de ${esc(a.email)} se queda en su servidor. Lo verá en su cuenta.`, ok: 'Rechazar'})) return;
+    await fold('r-' + id); l.req = 0; l.hist.unshift([Date.now(), 'Cambio rechazado']); act('plan', 'x', `Rechazó mover la licencia de ${a.email}`); render(); toast('Petición rechazada'); },
+  // licencia de este servidor (Empresa)
+  async moveLic() { if (!await confirm_({icon: 'monitor', key: 1, dang: 1, title: '¿Mover a otra máquina?', text: `Última copia: ${ago(lastBackup())}.`, ok: 'Soltar la licencia', body: `<div class="lines"><div>${ic('x')}<span>Este servidor deja de sincronizar al momento, para todos.</span></div><div class="keep">${ic('check')}<span>La licencia queda libre para la máquina nueva.</span></div><div class="keep">${ic('check')}<span>No se borra nada aquí ni en los equipos.</span></div></div>`})) return;
+    S.lic = 'moved'; act('srv', 'monitor', 'Soltó la licencia para otra máquina'); go('home'); toast('Licencia soltada'); },
+  async expCopy() { if (S.exping) return; S.exping = true; render(); await wait(1200); S.exping = false; act('srv', 'download', 'Sacó una copia del servidor'); render(); toast('Copia lista. (Maqueta: aquí se descarga.)'); },
+  relic() { const b = S.lic === 'back'; activate(b ? 'Paga y activa' : 'Volver a activarla aquí', () => { S.lic = 'ok'; act('srv', 'shield-check', b ? 'Pagó otra vez y activó la licencia' : 'Volvió a activar la licencia aquí'); toast('Licencia activa. Todos vuelven a sincronizar.'); }, b); },
+  async licTry() { if (S.licCheck) return; S.licCheck = true; render(); await wait(1000); S.licCheck = false; await fold('b-lic'); S.lic = 'ok'; act('srv', 'shield-check', 'Comprobó la licencia'); render(); toast('Licencia comprobada'); },
+  // cobros
+  ext() { toast('Maqueta: abre la página del proveedor de pago.'); },
+  async payTry() { if (S.payCheck) return; S.payCheck = true; render(); await wait(1000); S.payCheck = false;
+    if (S.pay === 'down') { await fold('b-pay'); S.pay = 'ok'; render(); toast('El proveedor vuelve a avisar'); } else { render(); toast('Siguen sin conectar. (Maqueta: cámbialo en la tira.)', {bad: 1}); } },
+  async give(id) { const a = A_(id), s = subOf(a), g0 = grantOf(a), L = S.plans.filter(p => p.kind === 'plan' && p.id !== 'free'); let pick = g0 ? g0.plan : L[0].id;
+    const v = await layer(`${head('gift', g0 ? 'Cambiar el plan' : 'Dar un plan', esc(a.email) + ', sin cobrarle.')}<div class="lines">${L.map(p => `<button class="radio ${p.id === pick ? 'on' : ''}" data-p="${p.id}" aria-pressed="${p.id === pick}"><span class="dt"><i></i></span><span class="rt"><b>${esc(planName(p))}</b><span>${size(p.mb)}${p.seat ? ' por editor' : ''}</span></span></button>`).join('')}</div>
+      <label class="fl" id="gs"><span class="lbl">Editores</span><span class="field"><input id="gn" inputmode="numeric" value="${g0?.seats || 3}" autocomplete="off"></span></label>
+      <div class="fl"><span class="lbl">Hasta</span><div class="tools">${[['', 'Sin fecha'], ['1', '1 mes'], ['3', '3 meses'], ['12', '1 año']].map(o => `<button class="btn sm" data-m="${o[0]}" aria-pressed="${o[0] === '' && !g0?.until}">${o[1]}</button>`).join('')}</div><label class="field" style="padding-right:10px"><span class="sr">Fecha de fin</span><input id="gd" type="date" min="${iso(Date.now() + DAY)}" value="${g0?.until ? iso(g0.until) : ''}"></label></div>
+      ${s ? `<div class="err">${ic('triangle-alert', 14)}Sigue pagando ${esc(planName(P_(s.plan)))}. Eso se cancela en el proveedor.</div>` : ''}<div class="dlg-actions"><button class="btn" data-x>Cancelar</button><button class="btn pri" id="ok">${g0 ? 'Guardar' : 'Dar'}</button></div>`, (d, c) => {
+      const dt = $('#gd', d), ok = $('#ok', d), upd = () => { $('#gs', d).style.display = P_(pick).seat ? '' : 'none'; ok.disabled = (P_(pick).seat && !(+$('#gn', d).value >= 1 && Number.isInteger(+$('#gn', d).value))) || (dt.value !== '' && dt.value < dt.min) || dt.validity.badInput; };
+      const mark = m => $$('[data-m]', d).forEach(x => x.setAttribute('aria-pressed', x.dataset.m === m));
+      $$('[data-p]', d).forEach(r => r.onclick = () => { pick = r.dataset.p; $$('.radio', d).forEach(x => { x.classList.toggle('on', x === r); x.setAttribute('aria-pressed', x === r); }); upd(); });
+      $$('[data-m]', d).forEach(b => b.onclick = () => { const x = new Date(); x.setMonth(x.getMonth() + +b.dataset.m); dt.value = b.dataset.m ? iso(x) : ''; mark(b.dataset.m); upd(); });
+      dt.oninput = () => { mark(dt.value ? '-' : ''); upd(); }; $('#gn', d).oninput = upd; upd();
+      ok.onclick = () => c({plan: pick, seats: P_(pick).seat ? +$('#gn', d).value : 1, until: dt.value ? +new Date(dt.value + 'T23:59:59') : 0}); });
+    if (!v) return; const old = a.grant; a.grant = v; const t = v.until ? ` hasta el ${dY(v.until)}` : ' sin fecha de fin', nm = planName(P_(v.plan)); act('plan', 'gift', `Dio ${nm} a ${a.email}${t}`); render();
+    toast(`${nm} para ${a.email}`, {undo: () => { a.grant = old; act('plan', 'undo-2', `Deshizo el plan dado a ${a.email}`); }}); },
+  async ungive(id) { const a = A_(id), g = a.grant; a.grant = null; const to = planName(P_(planOf(a))), lim = a.limit; a.grant = g; const u = used(a);
+    if (!await confirm_({icon: 'gift', title: `¿Quitar ${esc(planName(P_(g.plan)))}?`, text: a.own ? `Vuelve a ${esc(to)}. Conserva su límite propio.` : `Vuelve a ${esc(to)}, con ${size(lim)}.${u > lim ? ` Ocupa ${size(u)}: no subirá nada nuevo. No se borra nada.` : ''}`, ok: 'Quitar'})) return;
+    a.grant = null; act('plan', 'gift', `Quitó ${planName(P_(g.plan))} a ${a.email}`); render(); toast(`Ahora tiene ${to}`, {undo: () => { a.grant = g; act('plan', 'undo-2', `Devolvió ${planName(P_(g.plan))} a ${a.email}`); }}); },
+  // particular o familia
+  async addP() { const m = await layer(`${head('user-plus', 'Añadir a alguien', 'Le llega un correo para entrar.')}<label class="field" id="af"><span class="sr">Correo</span><input id="am" type="text" inputmode="email" placeholder="correo@ejemplo.com" autocomplete="off" autocapitalize="off" spellcheck="false" data-af></label><div class="note" id="ae" role="status" style="min-height:18px"></div><div class="dlg-actions"><button class="btn" data-x>Cancelar</button><button class="btn pri" id="ok" disabled>Añadir</button></div>`, (d, c) => { const i = $('#am', d), ok = $('#ok', d), v = () => i.value.trim().toLowerCase(), dup = () => accs().some(a => a.email === v()) || invs().some(x => x.email === v());
+      i.oninput = () => { ok.disabled = !mailOk(v()) || dup(); $('#ae', d).textContent = dup() ? 'Ya está.' : ''; }; i.onkeydown = e => { if (e.key === 'Enter' && !ok.disabled) ok.click(); };
+      ok.onclick = async () => { const m = v(); ok.disabled = true; ok.innerHTML = ic('loader-circle', 16, 'spin') + 'Enviando'; await wait(600); if (!d.parentNode.gone) c(m); }; });
+    if (!m) return; settle(); const bad = S.bad.has('mail'); S.invites.push({id: 'n' + rnd(6), email: m, at: Date.now(), st: bad ? 'fail' : 'sent', fresh: 1}); act('acc', 'user-plus', `Añadió a ${m}`); render(); toast(bad ? 'Guardado. Se enviará cuando funcione el correo.' : `Invitación enviada a ${m}`, {bad}); },
+  // primera vez en un servidor propio
+  useFor(v) { setEd(v, 1); S.data = 'empty'; if (v === 'empresa') { S.lic = 'none'; S.step = 'act'; S.gateAct = 'wait'; S.gateCode = newCode(); act('srv', 'shield-check', 'Eligió el uso de empresa'); render(true); $('#view h1').focus(); } else { go('home'); toast('Listo. Añade a quien quieras.'); } },
+  gact(r) { if (r === 'again') { S.gateAct = 'wait'; S.gateCode = newCode(); return render(); } if (r !== 'ok') { S.gateAct = r; return render(); }
+    S.lic = 'ok'; act('srv', 'shield-check', 'Activó la licencia'); go('home'); toast('Licencia activada'); },
+  later() { go('home'); },
+
+};
+function keysDlg() {
+  const body = () => `<div class="grp">${S.passkeys.map(p => row(p.name, `Creada el ${date(p.at)}`, S.passkeys.length > 1 ? `<button class="ib" data-k="${p.id}" aria-label="Quitar ${esc(p.name)}">${ic('trash-2')}</button>` : '', {icon: 'key-round', id: p.id})).join('')}</div>`;
+  layer(`${head('key-round', 'Tus passkeys', 'Ten dos, por si pierdes una.')}<div id="kb">${body()}</div><div class="dlg-actions"><button class="btn" id="add">${ic('plus')}Añadir otra</button><span class="gap"></span><button class="btn pri" data-x>Listo</button></div>`, d => {
+    const wire = () => $$('[data-k]', d).forEach(b => b.onclick = async () => { if (!await passkey('Quitar una passkey')) return; await fold(b.dataset.k); S.passkeys = S.passkeys.filter(p => p.id !== b.dataset.k); act('srv', 'key-round', 'Quitó una passkey'); $('#kb', d).innerHTML = body(); wire(); $('#add', d).focus(); }); wire();
+    $('#add', d).onclick = async () => { if (!await passkey('Crear una passkey')) return; S.passkeys.push({id: 'p' + rnd(5), name: S.passkeys.some(p => p.name === 'Teléfono') ? 'Llave de seguridad' : 'Teléfono', at: Date.now()}); act('srv', 'key-round', 'Registró una passkey'); $('#kb', d).innerHTML = body(); wire(); }; });
+}
+
+// ---------- eventos ----------
+document.addEventListener('click', e => {
+  const ed = e.target.closest('[data-ed]:not(nav)'); if (ed) { setEd(ed.dataset.ed); return location.hash === '#/home' ? route() : go('home'); }
+  const g = e.target.closest('[data-go]'); if (g) return go(g.dataset.go);
+  const b = e.target.closest('[data-act]'); if (menu && !menu.el.contains(e.target) && b !== menu.at) closeMenu();
+  if (b && ACT[b.dataset.act]) ACT[b.dataset.act](b.dataset.arg, b);
+});
+document.addEventListener('input', e => {
+  const f = e.target.dataset?.f; if (f) { const v = e.target.value, t = v.trim().replace(',', '.');
+    if (/^(name|desc)/.test(f)) edit(S.arg, f, v); else if (f === 'mb') /^\d+(\.\d+)?$/.test(t) && +t > 0 ? edit(S.arg, f, Math.round(+t * 1000)) : edit(S.arg, f, null, v);
+    else if (f === 'hist') /^\d{1,4}$/.test(t) && +t > 0 ? edit(S.arg, f, +t) : edit(S.arg, f, null, v);
+    else t === '' ? edit(S.arg, f, null) : /^\d+(\.\d{1,2})?$/.test(t) && +t > 0 ? edit(S.arg, f, Math.round(+t * 100)) : edit(S.arg, f, null, v);
+    patchPlan(); }
+  const g = e.target.dataset?.dg; if (g) { const id = S.arg, d = S.dd[id] || (S.dd[id] = ddFrom(DI(id))); if (g === 'code') { const p = e.target.selectionStart; e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''); e.target.setSelectionRange(p, p); } d[g] = e.target.value; if (g === 'until' || g === 'from') $$(`[data-act="dset"][data-arg^="${g}:"]`).forEach(b => b.setAttribute('aria-pressed', b.dataset.arg === g + ':' && !d[g])); patchDisc(); }
+  if (e.target.id === 'q') { S.q = e.target.value; $('#alist').innerHTML = V.alist(); $('#qx').style.display = S.q ? '' : 'none'; $('#qx').hidden = !S.q; }
+  if (e.target.id === 'fc') { let v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8); e.target.value = v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v; $('#fcGo').disabled = v.length < 8; }
+});
+document.addEventListener('keydown', e => { if (e.target.id === 'fc' && e.key === 'Enter' && !$('#fcGo').disabled) ACT.code(); if (e.target.id === 'q' && e.key === 'Escape') ACT.clearQ(); });
+$('#strip').addEventListener('change', e => { const k = e.target.dataset.s, v = e.target.type === 'checkbox' ? e.target.checked : e.target.value; if (!k) return;
+  if (k === 'lic' && v === 'taken') { S.lic = 'none'; S.gateAct = 'taken'; S.jump = 'act'; return S.route === 'first' ? route() : go('first'); }
+  if (k === 'bad') setBad(v); else { S[k] = v; if (k === 'data' && v === 'ok' && S.trim) setEd(S.ed); if (k === 'lic' || k === 'major') { S.band = 10; S.ver = 1; } if (k === 'pay') Object.assign(S, {subs: seedSubs(v), sold: seedSold(v), discs: seedDiscs(v), past: [], accounts: seedAccounts('folio', v)}); }
+  applyLook(); const to = stopped() ? 'home' : 'license'; if ((k === 'lic' || k === 'major') && S.route !== to) go(to); else render(k === 'data'); });
+addEventListener('hashchange', route); addEventListener('resize', () => { closeMenu(); placeSegs(); renderNav(); });
+document.fonts.ready.then(() => { placeSegs(); renderNav(); });
+$('#brand').innerHTML = ic('leaf', 22) + '<b>Folio Cloud</b>'; $('#me').innerHTML = `<span class="avatar">Y</span><span>${ME}</span>${ic('chevron-up', 14)}`;
+{ const e = new URLSearchParams(location.search).get('edicion'); if (EDS[e]) setEd(e); }
+applyLook(); route();
+</script>
+</body>
+</html>

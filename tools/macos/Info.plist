@@ -38,6 +38,8 @@
     <string>Folio usa el micrófono en las reuniones que tú empiezas y cuando dictas a Quill, y lo transcribe en este equipo.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>Folio graba el audio del sistema (lo que dicen los demás en la llamada) durante las reuniones que tú empiezas y lo transcribe en este equipo.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Folio busca tu servidor propio en la red de casa cuando lo eliges en Ajustes.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Folio solo lee tu calendario para mostrar sus eventos en el calendario de Folio. Nunca los cambia.</string>
     <key>NSCalendarsUsageDescription</key>

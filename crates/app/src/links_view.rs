@@ -9,7 +9,7 @@
 use folio_i18n::tr;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_store::{BacklinkGroup, LinkIndexStatus, LinkKind, OutgoingLink, TargetState, UnlinkedMention};
 use folio_ui::motion::{Edge, fade_in, replay_id, slide_in};
@@ -24,9 +24,6 @@ use gpui::{
 use crate::app::{Dest, FolioApp};
 use crate::opener::open_reader;
 use crate::writer::WriterHandle;
-
-/// The right panel's third tab (see `side_screens` for the first two).
-pub const TAB_LINKS: usize = 2;
 
 /// The list refreshes this long after the last save (typing in a link block should not reload it per key).
 const REFRESH_DEBOUNCE: Duration = Duration::from_millis(700);
@@ -153,7 +150,7 @@ impl LinksPanel {
         }
     }
 
-    /// Open (any tab) / closed side panel, and whether the Enlaces tab shows.
+    /// Open (any tab) / closed side panel, and whether its rows show.
     pub fn set_state(&mut self, open: bool, visible: bool, cx: &mut Context<Self>) {
         let visible = visible && open;
         let was_visible = self.visible;
@@ -405,7 +402,7 @@ impl LinksPanel {
             .child(
                 div()
                     .flex_none()
-                    .opacity(0.)
+                    .opacity(folio_ui::touch::faint())
                     .group_hover(group, |s| s.opacity(1.))
                     .child(Icon::new(IconName::ArrowUpRight).size(t.icon_sm).color(t.text_faint)),
             )
@@ -600,8 +597,7 @@ impl Render for LinksPanel {
             );
         }
         if d.is_empty() {
-            let empty = EmptyState::new(IconName::Link, folio_i18n::tr_static!("views-links-empty-title"))
-                .description(folio_i18n::tr_static!("views-links-empty-desc"));
+            let empty = div().text_size(t.text_sm).line_height(gpui::relative(t.line_relaxed)).text_color(t.text_faint).child(folio_i18n::tr_static!("views-links-empty-desc"));
             return col.child(fade_in(empty, replay_id("links-empty", self.epoch), &t)).into_any_element();
         }
         for s in [
@@ -622,10 +618,49 @@ impl Render for LinksPanel {
 // ------------------------------------------------------------------------- app glue
 
 impl FolioApp {
+    /// «Enlaces», folded at the foot of «Esquema»: its name and how many pages link here, and under it the lists.
+    pub(crate) fn render_links_foot(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.settings.links_open;
+        let count = self.links.read(cx).badge();
+        let chevron = folio_ui::motion::tween_bool(Icon::new(IconName::ChevronRight).size(t.icon_sm).color(t.text_faint), "links-foot-chevron", t, open, t.motion_base, 0., |i, v| i.rotate(0.25 * v));
+        let head = folio_ui::tap("links-foot")
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .h(t.control_lg)
+            .px(t.space_2)
+            .rounded(t.radius_md)
+            .text_color(t.text_secondary)
+            .child(Icon::new(IconName::Link).size(t.icon_md).color(t.text_muted))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(folio_i18n::tr_static!("shell-chrome-links")))
+            .children((count > 0).then(|| Counter::new(count).animated("links-foot-count")))
+            .child(chevron)
+            .on_click(cx.listener(|this, _, _, cx| this.links_fold(!this.settings.links_open, cx)));
+        // Its own scroll, so that a page with many does not push the outline out.
+        let body = open.then(|| {
+            let list = div().id("links-foot-list").w_full().max_h(px(340.)).overflow_y_scroll().flex().flex_col().px(t.space_2).pt(t.space_2).child(div().flex_none().w_full().child(self.links.clone()));
+            folio_ui::motion::slide_in(list, "links-foot-in", t, folio_ui::motion::Edge::Bottom, t.space_2, t.motion_base)
+        });
+        div().w_full().flex().flex_col().border_t_1().border_color(t.border_subtle).pt(t.space_2).child(head).children(body).into_any_element()
+    }
+
+    fn links_fold(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.settings.links_open = open;
+        cx.set_global(crate::prefs::PrefsGlobal(self.settings.clone()));
+        if let Some(dir) = &self.settings_dir
+            && let Err(e) = self.settings.save(dir)
+        {
+            crate::diag::error("settings: could not save the settings", &[("error", crate::diag::err(&e))]);
+        }
+        self.links_tick(cx);
+        cx.notify();
+    }
+
     /// Runs from the 120 ms tick: tells the panel whether it is open / showing, and refreshes it after saves.
     pub(crate) fn links_tick(&mut self, cx: &mut Context<Self>) {
         let open = self.panel.is_open();
-        let visible = self.panel_tab == TAB_LINKS;
+        let visible = self.panel_tab == 0 && self.page_chrome() && self.settings.links_open;
         self.links.update(cx, |l, cx| {
             l.set_state(open, visible, cx);
             l.tick(cx);

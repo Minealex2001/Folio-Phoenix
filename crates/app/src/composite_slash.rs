@@ -5,7 +5,7 @@
 
 use folio_i18n::tr;
 use std::collections::HashMap;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::motion::{Edge, leave, pop_in, replay_id};
 use folio_ui::overlays::{MenuItem, MenuLabel};

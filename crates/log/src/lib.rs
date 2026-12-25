@@ -35,7 +35,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// One log file grows to this size; then it becomes `folio.log.1` (and `.1` becomes `.2`…).
 pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -541,6 +542,15 @@ pub fn init(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// In a browser there is no file: each line goes to `f` (the console).
+#[cfg(target_arch = "wasm32")]
+pub fn init_console(f: fn(&str)) {
+    let _ = CONSOLE.set(f);
+}
+
+#[cfg(target_arch = "wasm32")]
+static CONSOLE: OnceLock<fn(&str)> = OnceLock::new();
+
 /// The folder being written to, if [`init`] was called.
 pub fn dir() -> Option<PathBuf> {
     log_file().lock().ok().and_then(|l| l.as_ref().map(|f| f.dir.clone()))
@@ -568,7 +578,7 @@ pub fn utc_stamp(ms: i64) -> String {
 }
 
 pub fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 fn format_value(v: &Value) -> String {
@@ -605,6 +615,10 @@ pub fn log(level: Level, event: &'static str, fields: &[(&'static str, Value)]) 
         return;
     }
     let body = format_line(level, event, fields);
+    #[cfg(target_arch = "wasm32")]
+    if let Some(f) = CONSOLE.get() {
+        f(&body);
+    }
     if let Ok(mut l) = log_file().try_lock().or_else(|_| log_file().lock()) {
         if let Some(f) = l.as_mut() {
             f.write_entry(now_ms(), &body);

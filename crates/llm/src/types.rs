@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use web_time::Duration;
 
 use zeroize::Zeroizing;
 
@@ -26,6 +26,12 @@ pub enum ProviderKind {
     /// their sign-in and their licence's credits; Folio never handles the token. `base_url` is the CLI's path when
     /// set (empty: looked up).
     Copilot,
+    /// Gemini Nano, the model Android itself keeps on some phones (AICore, through ML Kit): only the phone's app can
+    /// ask it, so its [`ChatProvider`] is in `crates/mobile`. A computer only finds its name in chats made there.
+    Nano,
+    /// Quill Cloud: the models of the Folio server the account is in, with no key of one's own. Its [`ChatProvider`] is in
+    /// `folio_quill::cloud`.
+    Cloud,
     /// Deterministic provider for tests and CI (never offered in release builds' UI).
     Fake,
 }
@@ -44,6 +50,8 @@ impl ProviderKind {
             Self::Meta => "meta",
             Self::DeepSeek => "deepseek",
             Self::Copilot => "copilot",
+            Self::Nano => "gemini-nano",
+            Self::Cloud => "quill-cloud",
             Self::Fake => "fake",
         }
     }
@@ -59,6 +67,8 @@ impl ProviderKind {
             "meta" => Self::Meta,
             "deepseek" => Self::DeepSeek,
             "copilot" => Self::Copilot,
+            "gemini-nano" => Self::Nano,
+            "quill-cloud" => Self::Cloud,
             "fake" => Self::Fake,
             _ => return None,
         })
@@ -76,6 +86,8 @@ impl ProviderKind {
             Self::Meta => "Meta (Muse)",
             Self::DeepSeek => "DeepSeek",
             Self::Copilot => "GitHub Copilot",
+            Self::Nano => "Gemini Nano",
+            Self::Cloud => "Quill Cloud",
             Self::Fake => folio_i18n::tr_static!("net-llm-provider-fake"),
         }
     }
@@ -96,8 +108,8 @@ impl ProviderKind {
     /// - Folio's engine: llama-server with the model's `mmproj` (<https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md>);
     ///   whether the chosen model has one is `catalog::vision_for`.
     pub fn sees_images(self) -> bool {
-        // Copilot: Folio sends it text only for now (ACP image blocks not wired).
-        !matches!(self, Self::DeepSeek | Self::Copilot)
+        // Copilot (ACP image blocks) and Gemini Nano: Folio sends them text only for now.
+        !matches!(self, Self::DeepSeek | Self::Copilot | Self::Nano)
     }
     /// The provider's own web search, when Folio can use it with the API it speaks to that provider
     /// ([`ChatRequest::native_web_search`]): the engine's name for the user. Read in the docs (2026-12-16):
@@ -121,7 +133,7 @@ impl ProviderKind {
     }
     /// Questions leave this computer (a cloud API or Copilot): asked before the first use.
     pub fn is_cloud(self) -> bool {
-        self.needs_key() || self == Self::Copilot
+        self.needs_key() || matches!(self, Self::Copilot | Self::Cloud)
     }
     pub fn needs_key(self) -> bool {
         matches!(self, Self::OpenAi | Self::Anthropic | Self::Gemini | Self::Mistral | Self::Meta | Self::DeepSeek)
@@ -133,7 +145,7 @@ impl ProviderKind {
     /// Shown with a «Recomendada» badge: the local providers keep everything on this computer (Folio's engine,
     /// Ollama, LM Studio) and Mistral AI is a cloud provider based in the EU.
     pub fn recommended(self) -> bool {
-        matches!(self, Self::Embedded | Self::Ollama | Self::LmStudio | Self::Mistral)
+        matches!(self, Self::Embedded | Self::Ollama | Self::LmStudio | Self::Mistral | Self::Nano)
     }
     pub fn default_base_url(self) -> &'static str {
         match self {
@@ -151,7 +163,7 @@ impl ProviderKind {
             // https://api-docs.deepseek.com/ («base_url: https://api.deepseek.com», OpenAI format; `/chat/completions`,
             // `/models` hang directly from it).
             Self::DeepSeek => "https://api.deepseek.com",
-            Self::Copilot => "",
+            Self::Copilot | Self::Nano | Self::Cloud => "",
             Self::Fake => "",
         }
     }
@@ -423,11 +435,15 @@ pub struct ChatRequest {
     /// Claude's web search). Only where [`ProviderKind::native_web_search`] is `Some`; elsewhere it is ignored (and
     /// logged). The sources come back in [`ChatDone::web_citations`].
     pub native_web_search: bool,
+    /// The same for the requests of one conversation, and of nothing else: Mistral and OpenAI find what they already
+    /// read of it, which is cheaper (`prompt_cache_key`,
+    /// <https://docs.mistral.ai/inference/conversations/advanced/prompt-caching>). Random: it goes to the provider.
+    pub cache_key: Option<String>,
 }
 
 impl Default for ChatRequest {
     fn default() -> Self {
-        Self { messages: Vec::new(), max_tokens: 1024, temperature: 0.2, tools: Vec::new(), context_tokens: None, native_web_search: false }
+        Self { messages: Vec::new(), max_tokens: 1024, temperature: 0.2, tools: Vec::new(), context_tokens: None, native_web_search: false, cache_key: None }
     }
 }
 
@@ -453,6 +469,8 @@ pub(crate) fn push_citation(list: &mut Vec<WebCitation>, url: &str, title: &str)
 pub struct Usage {
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
+    /// Of `prompt_tokens`, those the provider already had (it charges less for them). 0 when it does not say.
+    pub cached_tokens: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -505,6 +523,8 @@ pub enum ErrorKind {
     Engine,
     /// The server or model can't take tools (Ollama «does not support tools», a 400 that names `tools`).
     ToolsUnsupported,
+    /// Quill Cloud: no ink left.
+    Ink,
 }
 
 /// Errors carry a short Spanish message for the UI; never the key, never the request body.
@@ -566,6 +586,9 @@ impl CancelToken {
 
 /// A chat model. Blocking: `chat` returns when the answer ends, is cancelled (Err Cancelled) or fails.
 /// Cancelling must stop the request within ~200 ms and close the connection (servers then abort generation).
+///
+/// Each call has two faces: the plain one stops its thread until it is done; the `_later` one is waited for, which is
+/// the only way in a browser, where there is one thread and it is the page's. On a computer both do the same.
 pub trait ChatProvider: Send + Sync {
     fn kind(&self) -> ProviderKind;
     fn egress(&self) -> Egress;
@@ -578,6 +601,38 @@ pub trait ChatProvider: Send + Sync {
     /// say; GitHub Copilot reports it during a session, see [`crate::acp::reported_context`]).
     fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
         Ok(None)
+    }
+
+    /// Quill Cloud: who has answered so far, for the person («Mistral AI (UE)»). `None`: the provider itself.
+    fn answered_by(&self) -> Option<String> {
+        None
+    }
+
+    fn chat_later<'a>(&'a self, req: &'a ChatRequest, cancel: &'a CancelToken, on_event: &'a mut dyn FnMut(ChatEvent)) -> Later<'a, ChatDone> {
+        Box::pin(async move { self.chat(req, cancel, on_event) })
+    }
+    fn list_models_later(&self) -> Later<'_, Vec<String>> {
+        Box::pin(async { self.list_models() })
+    }
+    fn model_context_max_later(&self) -> Later<'_, Option<u32>> {
+        Box::pin(async { self.model_context_max() })
+    }
+}
+
+/// An answer that is waited for.
+pub type Later<'a, T> = std::pin::Pin<Box<dyn Future<Output = Result<T, LlmError>> + 'a>>;
+
+/// Do it now, on this thread. On a computer nothing written with the `_later` calls ever waits (they stop the thread
+/// they run on), so it is done in one go. In a browser what has to wait cannot be done this way, and says so.
+pub fn now<T>(f: impl Future<Output = Result<T, LlmError>>) -> Result<T, LlmError> {
+    at_once(f).unwrap_or_else(|| Err(LlmError::new(ErrorKind::Network, folio_i18n::tr!("net-llm-provider-request-failed")).with_detail("asked for at once where it has to be waited for")))
+}
+
+/// What `f` comes to if it never waits (see [`now`]).
+pub fn at_once<T>(f: impl Future<Output = T>) -> Option<T> {
+    match std::pin::pin!(f).poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
+        std::task::Poll::Ready(r) => Some(r),
+        std::task::Poll::Pending => None,
     }
 }
 

@@ -2,6 +2,7 @@
 //! times an export needs. A failed or cancelled insert rolls back completely: no page, block,
 //! reference or operation of it is left behind.
 
+use crate::roles::Action;
 use std::collections::HashMap;
 
 use anyhow::{Result, bail};
@@ -33,6 +34,7 @@ impl Store {
     /// children of an existing parent). `cancelled` is polled between pages: when it returns true
     /// the transaction is rolled back and an error returned.
     pub fn insert_pages(&mut self, pages: &[NewPage], cancelled: &dyn Fn() -> bool) -> Result<usize> {
+        self.require(Action::Edit)?;
         self.insert_pages_gathering(pages, None, cancelled)
     }
 
@@ -40,7 +42,8 @@ impl Store {
     /// move, in their order, into `gather` (one of `pages`, at the top): an import that brings a notebook's
     /// first sections puts what was there in a section of its own.
     pub fn insert_pages_gathering(&mut self, pages: &[NewPage], gather: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<usize> {
-        let t0 = std::time::Instant::now();
+        self.require(Action::Edit)?;
+        let t0 = web_time::Instant::now();
         let r = self.insert_pages_inner(pages, gather, cancelled);
         match &r {
             Ok(n) => folio_log::info("import: pages inserted", &[("pages", (*n).into()), ("requested", pages.len().into()), ("ms", folio_log::since(t0))]),
@@ -145,7 +148,7 @@ impl Store {
             }
         }
         crate::links::process_dirty(&tx)?;
-        tx.commit()?;
+        crate::crdt::commit_bulk(tx, &mut self.crdt)?;
         Ok(blocks_total)
     }
 

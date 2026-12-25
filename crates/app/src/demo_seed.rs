@@ -115,12 +115,12 @@ fn quiet_wav(path: &std::path::Path, secs: u32, seed0: u32) {
 fn seed_showcase_notebook() {
     let Ok(dir) = std::env::var("FOLIO_SHOWCASE_DIR") else { return };
     let dir = std::path::PathBuf::from(dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    folio_store::fs::create_dir_all(&dir).unwrap();
+    let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).unwrap().as_millis() as i64;
     let today = now.div_euclid(DAY_MS);
     let monday = today - (today + 3).rem_euclid(7);
     let at = |d: i64, h: i64, m: i64| (today + d) * DAY_MS + (h - 1) * 3_600_000 + m * 60_000; // Spain, winter
-    let opts = folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024 };
+    let opts = folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024, ..Default::default() };
     let made = crate::opener::create_notebook_with(&dir, "Estudio Cometa", "leaf", None, false).unwrap();
     let mut st = crate::keys::open_store(&made.info.db, opts).unwrap();
 
@@ -349,5 +349,5 @@ fn seed_showcase_notebook() {
     st.checkpoint().unwrap();
     drop(st);
     crate::keys::forget(&made.info.db);
-    std::fs::remove_file(&wav).unwrap();
+    folio_store::fs::remove_file(&wav).unwrap();
 }

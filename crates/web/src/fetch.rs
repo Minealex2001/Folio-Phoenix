@@ -2,7 +2,7 @@
 
 use crate::guard::{LocalHost, SafeResolver, check_url_with};
 use crate::{MAX_BYTES, MAX_REDIRECTS, TIMEOUT, USER_AGENT, WebError};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 use ureq::Agent;
 use ureq::unversioned::transport::DefaultConnector;
 use url::Url;

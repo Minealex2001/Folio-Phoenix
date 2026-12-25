@@ -37,6 +37,7 @@
 //! Page state (title, trashed, missing) is never copied into the index: queries join `pages`,
 //! so renames, trash and restore need no index update.
 
+use crate::roles::Action;
 use folio_i18n::tr;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -664,6 +665,7 @@ impl Store {
     /// Index the blocks that changed through a path that does not do it itself (history
     /// restore does; the v1 import does not). Returns how many were indexed.
     pub fn links_sync(&mut self) -> Result<usize> {
+        self.require(Action::DerivedIndex)?;
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let n = process_dirty(&tx)?;
         tx.commit()?;
@@ -675,6 +677,7 @@ impl Store {
     /// then marked built). Each call is one short transaction, so a caller can interleave them
     /// with edits. Start with `after = 0`.
     pub fn links_build_step(&mut self, after: i64, chunk: i64) -> Result<Option<i64>> {
+        self.require(Action::DerivedIndex)?;
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         process_dirty(&tx)?;
         let max: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM blocks", [], |r| r.get(0))?;
@@ -698,6 +701,7 @@ impl Store {
 
     /// Throw the index away and build it again in slices of `chunk` block rows.
     pub fn rebuild_link_index(&mut self, chunk: i64) -> Result<LinkBuildReport> {
+        self.require(Action::DerivedIndex)?;
         {
             let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.execute_batch("DELETE FROM links; DELETE FROM link_urls; DELETE FROM link_dirty;")?;
@@ -1046,6 +1050,7 @@ impl Store {
     /// occurrence is not there (nothing is written then). The change goes through
     /// [`Store::update_block_text`], so it is logged, indexed and searchable like any edit.
     pub fn link_unlinked_mention(&mut self, block_id: &str, target_page: &str) -> Result<bool> {
+        self.require(Action::Edit)?;
         let Some((page, _)) = self.find_block(block_id)? else { return Ok(false) };
         let title: Option<String> =
             self.conn.query_row("SELECT title FROM pages WHERE id = ?1", [target_page], |r| r.get(0)).optional()?;

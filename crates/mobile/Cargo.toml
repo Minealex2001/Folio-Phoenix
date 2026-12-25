@@ -1,0 +1,45 @@
+[package]
+name = "folio-mobile"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Folio's core for a phone: the notebooks and Folio Cloud behind calls Kotlin (and Swift later) can make. No interface."
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+folio-core.workspace = true
+folio-store = { path = "../store" }
+folio-sync = { path = "../sync" }
+folio-cloud-proto = { path = "../cloud-proto" }
+folio-secrets = { path = "../secrets" }
+folio-llm = { path = "../llm" }
+folio-quill = { path = "../quill" }
+folio-meeting = { path = "../meeting" }
+folio-interop = { path = "../interop" }
+folio-formula = { path = "../formula" }
+folio-i18n.workspace = true
+folio-log.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+thiserror = "2"
+zeroize = "1"
+# The offset of the local time on a day.
+libc = "0.2"
+# The calls themselves, both sides (Mozilla's, used by Firefox for Android and iOS). MPL-2.0. https://mozilla.github.io/uniffi-rs/
+uniffi = "0.33"
+
+# On a computer only when asked for (`--features whisper`): it takes long to compile.
+[target.'cfg(target_os = "android")'.dependencies]
+folio-meeting = { path = "../meeting", features = ["whisper"] }
+
+[features]
+whisper = ["folio-meeting/whisper"]
+
+[dev-dependencies]
+# The settings of the server, as its panel leaves them (`tests/cloud_quill.rs`).
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
+tempfile = "3"
+getrandom = "0.4"

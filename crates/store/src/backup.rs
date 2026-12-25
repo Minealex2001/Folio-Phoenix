@@ -233,6 +233,9 @@ fn snapshot_db(db: &Path, dek: Option<&Dek>, dst: &Path) -> Result<i64> {
     // One read transaction: every table is read from the same snapshot while the writer goes on.
     let r = (|| -> Result<()> {
         src.execute_batch("BEGIN")?;
+        // It starts with the first read. An ordinary one, which SQLite repeats if another connection changed
+        // the schema since this one read it: the export would fail instead ("database schema has changed").
+        src.query_row("SELECT COUNT(*) FROM main.sqlite_schema", [], |r| r.get::<_, i64>(0))?;
         let r = src.query_row("SELECT sqlcipher_export('copy')", [], |_| Ok(())).map_err(|e| anyhow!("copying the database failed: {e}"));
         let c = src.execute_batch(if r.is_ok() { "COMMIT" } else { "ROLLBACK" });
         r?;
@@ -329,7 +332,7 @@ fn options(size: u64) -> zip::write::SimpleFileOptions {
 
 /// Make a backup of `src` in `out_dir` (which must exist). `stamp` goes into the file name.
 pub fn create_backup(src: &BackupSource, out_dir: &Path, created_ms: i64, stamp: &str, progress: Progress, cancel: &AtomicBool) -> Result<BackupDone> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let encrypted = crypto::detect(src.db) != crypto::NotebookKind::Plain;
     folio_log::info("backups: backup started", &[("notebook", src.db.into()), ("dest", out_dir.into()), ("encrypted", encrypted.into()), ("sealed", (encrypted && src.dek.is_none()).into())]);
     // An encrypted notebook without its key (closed and locked) is copied sealed: see `snapshot_sealed`.
@@ -493,7 +496,7 @@ fn check_layout(z: &mut zip::ZipArchive<File>, m: &Manifest) -> Result<()> {
 
 /// Read the whole file back: layout, sizes and SHA-256 of every entry, the key header decodes.
 pub fn verify_file(path: &Path, progress: Progress, cancel: &AtomicBool) -> Result<Manifest> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let r = verify_file_inner(path, progress, cancel);
     match &r {
         Ok(m) => folio_log::debug("backups: backup verified", &[("path", path.into()), ("files", m.files.len().into()), ("bytes", m.total_bytes().into()), ("ms", folio_log::since(t0))]),
@@ -573,7 +576,7 @@ pub fn prune_backups(dir: &Path, notebook_id: &str, keep: usize) -> Result<Vec<P
 /// Restore the backup at `path` as the notebook `dest_db` (its folder exists; nothing of the notebook
 /// may exist yet). Validates first; on error everything written here is removed.
 pub fn restore_backup(path: &Path, dest_db: &Path, progress: Progress, cancel: &AtomicBool) -> Result<Manifest> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     folio_log::info("backups: restoring", &[("backup", path.into()), ("dest", dest_db.into())]);
     let r = restore_backup_inner(path, dest_db, progress, cancel);
     match &r {
@@ -621,11 +624,14 @@ fn restore_backup_inner(path: &Path, dest_db: &Path, progress: Progress, cancel:
                 return Err(BackupError::Damaged(tr!("store-backup-d-integrity", error = ic.to_string())).into());
             }
         }
+        // A restored notebook is a new replica: it must not write as the original's device (the device
+        // id is in the file, encrypted in an encrypted one). The store makes a new one at the first open.
+        File::create(crate::store::new_device_marker(dest_db))?.sync_all()?;
         fs::rename(&tmp_db, dest_db)?;
         Ok(())
     })();
     if r.is_err() {
-        for p in [&tmp_db, &dest_db.to_path_buf(), &keys_path, &sfx(&tmp_db, "-journal")] {
+        for p in [&tmp_db, &dest_db.to_path_buf(), &keys_path, &sfx(&tmp_db, "-journal"), &crate::store::new_device_marker(dest_db)] {
             let _ = fs::remove_file(p);
         }
         let _ = fs::remove_dir_all(&att_dir);
@@ -693,6 +699,32 @@ mod tests {
         }
     }
 
+    /// Another connection may add tables (a migration, an index) while the copy starts.
+    #[test]
+    fn a_schema_that_changes_meanwhile_does_not_spoil_the_copy() {
+        let d = TempDir::new().unwrap();
+        let (db, _) = make(d.path(), false);
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer = std::thread::spawn({
+            let (db, stop) = (db.clone(), stop.clone());
+            move || {
+                let c = open_db(&db, None, false).unwrap();
+                let mut n = 0;
+                while !stop.load(Ordering::Relaxed) {
+                    c.execute_batch(&format!("CREATE TABLE extra{n}(x)")).unwrap();
+                    n = (n + 1) % 1000;
+                    if n == 0 {
+                        c.execute_batch(&(0..1000).map(|i| format!("DROP TABLE extra{i};")).collect::<String>()).unwrap();
+                    }
+                }
+            }
+        });
+        let bad: Vec<String> = (0..60).filter_map(|i| snapshot_db(&db, None, &d.path().join(format!("copy{i}.db"))).err()).map(|e| format!("{e:#}")).collect();
+        stop.store(true, Ordering::Relaxed);
+        writer.join().unwrap();
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
     /// Size check, run by hand: `--ignored measure_one_gigabyte --nocapture`. About 1 GiB of attachments
     /// (64 × 16 MiB, made one at a time) in a plain notebook under the system temp folder; prints the
     /// time of the backup and of the restore. Peak memory is read from outside the process.
@@ -718,12 +750,12 @@ mod tests {
         drop(s);
         let out = d.path().join("out");
         fs::create_dir_all(&out).unwrap();
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let done = create_backup(&src(&db, None), &out, 1, "x", &none, &AtomicBool::new(false)).unwrap();
         let t_backup = t0.elapsed();
         let dest = d.path().join("restored").join("nb.db");
         fs::create_dir_all(dest.parent().unwrap()).unwrap();
-        let t1 = std::time::Instant::now();
+        let t1 = web_time::Instant::now();
         restore_backup(&done.path, &dest, &none, &AtomicBool::new(false)).unwrap();
         println!("MEASURE size={} backup={:.1}s restore={:.1}s", done.size, t_backup.as_secs_f64(), t1.elapsed().as_secs_f64());
     }
@@ -751,7 +783,7 @@ mod tests {
         };
         // the backup has to start while the writer is really writing (opening an encrypted notebook can take
         // longer than a fixed sleep, and then the backup finished before the first write)
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         while started.load(Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -823,6 +855,29 @@ mod tests {
             assert!(create_backup(&src(&db, None), &out, 2, "abierta", &none, &AtomicBool::new(false)).is_err());
         }
         drop(s);
+    }
+
+    /// A restored notebook is a new replica: a new device id (also in an encrypted one, where the restore
+    /// cannot read the file), kept from then on; the original keeps its own.
+    #[test]
+    fn restore_gives_a_new_device_id() {
+        for encrypted in [false, true] {
+            let d = TempDir::new().unwrap();
+            let (db, dek) = make(d.path(), encrypted);
+            let original = open(&db, dek.as_ref()).actor().device;
+            let out = d.path().join("out");
+            fs::create_dir_all(&out).unwrap();
+            let done = create_backup(&src(&db, dek.as_ref()), &out, 1, "d", &none, &AtomicBool::new(false)).unwrap();
+            let dest = d.path().join("restored").join("nb.db");
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            restore_backup(&done.path, &dest, &none, &AtomicBool::new(false)).unwrap();
+            assert!(crate::store::new_device_marker(&dest).exists());
+            let restored = open(&dest, dek.as_ref()).actor().device;
+            assert_ne!(restored, original, "encrypted: {encrypted}");
+            assert!(!crate::store::new_device_marker(&dest).exists(), "the marker is used once");
+            assert_eq!(open(&dest, dek.as_ref()).actor().device, restored, "kept after reopening");
+            assert_eq!(open(&db, dek.as_ref()).actor().device, original);
+        }
     }
 
     #[test]

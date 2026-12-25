@@ -30,7 +30,7 @@ fn hash(key: &str) -> String {
 }
 
 fn load(path: &Path, now_ms: i64) -> HashMap<String, i64> {
-    let map: HashMap<String, i64> = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let map: HashMap<String, i64> = folio_store::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     map.into_iter().filter(|(_, until)| *until > now_ms).collect()
 }
 
@@ -38,8 +38,8 @@ fn save(n: &Notified) {
     let Some(path) = &n.path else { return };
     let Ok(json) = serde_json::to_vec(&n.map) else { return };
     let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, json).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
+    if folio_store::fs::write(&tmp, json).is_ok() {
+        let _ = folio_store::fs::rename(&tmp, path);
     }
 }
 
@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn a_key_is_notified_once_even_after_a_restart() {
         let dir = std::env::temp_dir().join(format!("folio-notified-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        folio_store::fs::create_dir_all(&dir).unwrap();
         init(Some(&dir), 1_000);
         assert!(first("n:folio|cal|ev@5", 1_000));
         assert!(!first("n:folio|cal|ev@5", 2_000));
@@ -92,11 +92,11 @@ mod tests {
         assert!(first("n:folio|cal|ev@6", 3_000));
         assert!(seen("n:folio|cal|ev@6", 3_000));
         // nothing readable is kept
-        let raw = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        let raw = folio_store::fs::read_to_string(dir.join(FILE)).unwrap();
         assert!(!raw.contains("folio") && !raw.contains("ev@"));
         // after two days it is forgotten
         init(Some(&dir), 3_000 + KEEP_MS + 1);
         assert!(first("n:folio|cal|ev@5", 3_000 + KEEP_MS + 1));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = folio_store::fs::remove_dir_all(&dir);
     }
 }

@@ -224,6 +224,9 @@ impl OpenAiCompat {
         if self.cfg.kind != ProviderKind::Mistral {
             body["stream_options"] = json!({ "include_usage": true });
         }
+        if let Some(k) = req.cache_key.as_ref().filter(|_| matches!(self.cfg.kind, ProviderKind::Mistral | ProviderKind::OpenAi)) {
+            body["prompt_cache_key"] = json!(k);
+        }
         let tokens_field =
             if matches!(self.cfg.kind, ProviderKind::OpenAi | ProviderKind::Meta) { "max_completion_tokens" } else { "max_tokens" };
         body[tokens_field] = json!(req.max_tokens);
@@ -254,37 +257,49 @@ impl ChatProvider for OpenAiCompat {
     }
 
     fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
-        let post = HttpPost {
-            url: format!("{}/chat/completions", self.cfg.base_url),
-            headers: self.auth_headers(),
-            body: self.body(req, true),
-        };
-        let retry: Option<sse::Retry> = if self.cfg.kind == ProviderKind::OpenAi {
-            let without = self.body(req, false);
-            Some(Box::new(move |status, body: &str| {
-                let b = body.to_lowercase();
-                (status == 400 && b.contains("temperature") && (b.contains("unsupported") || b.contains("not support")))
-                    .then(|| without.clone())
-            }))
-        } else {
-            None
-        };
-        let who = Who { tools: !req.tools.is_empty(), ..self.who() };
-        let parser = Box::new(OpenAiParser { who: who.clone(), usage: None, finish: None, calls: Vec::new() });
-        sse::run_stream(who, self.cfg.timeout, post, retry, parser, cancel, on_event)
+        now(self.chat_later(req, cancel, on_event))
+    }
+
+    fn chat_later<'a>(&'a self, req: &'a ChatRequest, cancel: &'a CancelToken, on_event: &'a mut dyn FnMut(ChatEvent)) -> Later<'a, ChatDone> {
+        Box::pin(async move {
+            let post = HttpPost {
+                url: format!("{}/chat/completions", self.cfg.base_url),
+                headers: self.auth_headers(),
+                body: self.body(req, true),
+            };
+            let retry: Option<sse::Retry> = if self.cfg.kind == ProviderKind::OpenAi {
+                let without = self.body(req, false);
+                Some(Box::new(move |status, body: &str| {
+                    let b = body.to_lowercase();
+                    (status == 400 && b.contains("temperature") && (b.contains("unsupported") || b.contains("not support")))
+                        .then(|| without.clone())
+                }))
+            } else {
+                None
+            };
+            let who = Who { tools: !req.tools.is_empty(), ..self.who() };
+            let parser = Box::new(OpenAiParser { who: who.clone(), usage: None, finish: None, calls: Vec::new() });
+            sse::run_stream_later(who, self.cfg.timeout, post, retry, parser, cancel, on_event).await
+        })
     }
 
     fn list_models(&self) -> Result<Vec<String>, LlmError> {
-        let v = sse::get_json(&self.who(), self.cfg.timeout, &format!("{}/models", self.cfg.base_url), &self.auth_headers())?;
-        let data = v.get("data").and_then(|d| d.as_array()).ok_or_else(|| self.who().garbled())?;
-        Ok(data
-            .iter()
-            // Mistral lists embedding/OCR models too: keep the chat ones (field absent elsewhere → keep).
-            .filter(|m| m.pointer("/capabilities/completion_chat").and_then(|c| c.as_bool()) != Some(false))
-            .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(str::to_string))
-            // Meta lists image, voice and segmentation models in the same list, without a capability field.
-            .filter(|id| self.cfg.kind != ProviderKind::Meta || !["image", "voice", "transcribe", "sam-"].iter().any(|x| id.contains(x)))
-            .collect())
+        now(self.list_models_later())
+    }
+
+    fn list_models_later(&self) -> Later<'_, Vec<String>> {
+        Box::pin(async move {
+            let v = sse::get_json_later(&self.who(), self.cfg.timeout, &format!("{}/models", self.cfg.base_url), &self.auth_headers()).await?;
+            let data = v.get("data").and_then(|d| d.as_array()).ok_or_else(|| self.who().garbled())?;
+            Ok(data
+                .iter()
+                // Mistral lists embedding/OCR models too: keep the chat ones (field absent elsewhere → keep).
+                .filter(|m| m.pointer("/capabilities/completion_chat").and_then(|c| c.as_bool()) != Some(false))
+                .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(str::to_string))
+                // Meta lists image, voice and segmentation models in the same list, without a capability field.
+                .filter(|id| self.cfg.kind != ProviderKind::Meta || !["image", "voice", "transcribe", "sam-"].iter().any(|x| id.contains(x)))
+                .collect())
+        })
     }
 
     /// What the model takes:
@@ -294,25 +309,31 @@ impl ChatProvider for OpenAiCompat {
     ///   ([`crate::model_docs`]).
     /// LM Studio and the engine go their own way.
     fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
-        let model = self.cfg.model.trim();
-        if model.is_empty() {
-            return Ok(None);
-        }
-        match self.cfg.kind {
-            ProviderKind::Mistral => {
-                let url = format!("{}/models/{}", self.cfg.base_url, crate::anthropic::encode(model));
-                let v = sse::get_json(&self.who(), self.cfg.timeout, &url, &self.auth_headers())?;
-                Ok(crate::types::positive_u32(v.get("max_context_length")))
+        now(self.model_context_max_later())
+    }
+
+    fn model_context_max_later(&self) -> Later<'_, Option<u32>> {
+        Box::pin(async move {
+            let model = self.cfg.model.trim();
+            if model.is_empty() {
+                return Ok(None);
             }
-            ProviderKind::DeepSeek => {
-                let v = sse::get_json(&self.who(), self.cfg.timeout, &format!("{}/models", self.cfg.base_url), &self.auth_headers())?;
-                let data = v.get("data").and_then(|d| d.as_array()).ok_or_else(|| self.who().garbled())?;
-                Ok(data.iter().find(|m| m.get("id").and_then(|i| i.as_str()) == Some(model)).and_then(|m| crate::types::positive_u32(m.get("context_window"))))
+            match self.cfg.kind {
+                ProviderKind::Mistral => {
+                    let url = format!("{}/models/{}", self.cfg.base_url, crate::anthropic::encode(model));
+                    let v = sse::get_json_later(&self.who(), self.cfg.timeout, &url, &self.auth_headers()).await?;
+                    Ok(crate::types::positive_u32(v.get("max_context_length")))
+                }
+                ProviderKind::DeepSeek => {
+                    let v = sse::get_json_later(&self.who(), self.cfg.timeout, &format!("{}/models", self.cfg.base_url), &self.auth_headers()).await?;
+                    let data = v.get("data").and_then(|d| d.as_array()).ok_or_else(|| self.who().garbled())?;
+                    Ok(data.iter().find(|m| m.get("id").and_then(|i| i.as_str()) == Some(model)).and_then(|m| crate::types::positive_u32(m.get("context_window"))))
+                }
+                ProviderKind::OpenAi => crate::model_docs::openai_context(&self.cfg),
+                ProviderKind::Meta => crate::model_docs::meta_context(&self.cfg),
+                _ => Ok(None),
             }
-            ProviderKind::OpenAi => crate::model_docs::openai_context(&self.cfg),
-            ProviderKind::Meta => crate::model_docs::meta_context(&self.cfg),
-            _ => Ok(None),
-        }
+        })
     }
 }
 
@@ -390,6 +411,8 @@ impl StreamParser for OpenAiParser {
             self.usage = Some(Usage {
                 prompt_tokens: sse::as_u32(u.get("prompt_tokens")).unwrap_or(0),
                 completion_tokens: sse::as_u32(u.get("completion_tokens")).unwrap_or(0),
+                // DeepSeek has a field of its own for it.
+                cached_tokens: sse::as_u32(u.pointer("/prompt_tokens_details/cached_tokens").or_else(|| u.get("prompt_cache_hit_tokens"))).unwrap_or(0),
             });
         }
         if let Some(choice) = v.get("choices").and_then(|c| c.as_array()).and_then(|c| c.first()) {

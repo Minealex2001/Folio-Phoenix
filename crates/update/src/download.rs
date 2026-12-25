@@ -10,7 +10,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use web_time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -86,7 +86,7 @@ impl Fetcher {
             if let Some(n) = range_from {
                 req = req.header("Range", format!("bytes={n}-"));
             }
-            let t0 = std::time::Instant::now();
+            let t0 = web_time::Instant::now();
             let resp = req.call().map_err(|e| {
                 folio_log::warn("update: request failed", &[("host", host_of(&url)), ("range_from", range_from.into()), ("ms", folio_log::since(t0)), ("error", folio_log::err(&e))]);
                 UpdateError::Network(e.to_string())
@@ -126,7 +126,7 @@ impl Fetcher {
     /// Download `asset` to `dest`, resuming `<dest>.partial` if it is there.
     pub fn download(&self, asset: &Asset, dest: &Path, progress: Progress, cancel: &AtomicBool) -> Result<VerifiedFile> {
         let partial = partial_path(dest);
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let already = fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
         folio_log::info("update: download starting", &[("host", host_of(&asset.url)), ("total_bytes", asset.size.into()), ("already_bytes", already.into())]);
         let r = self.download_inner(asset, dest, &partial, progress, cancel);

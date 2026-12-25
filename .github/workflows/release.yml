@@ -41,7 +41,7 @@ on:
         options: [nightly, beta, stable]
         default: nightly
       sistemas:
-        description: "Sistemas: windows macos linux, o «todo»"
+        description: "Sistemas: windows macos linux web, o «todo»"
         type: string
         default: "todo"
 
@@ -718,6 +718,60 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: macos
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+          BASE: ${{ needs.meta.outputs.base }}
+          NIGHTLY_VERSION: ${{ needs.meta.outputs.version }}
+          FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
+        run: bash tools/ci/publish.sh
+
+  # app.folio.com.es (web.yml). It is called from here because what GITHUB_TOKEN publishes starts no other workflow.
+  web:
+    needs: meta
+    # A nightly goes up with each push to master; here, only if it is asked for («Sistemas» with `web`), from any branch.
+    if: contains(inputs.sistemas, 'web') || (github.ref == 'refs/heads/master' && inputs.channel && inputs.channel != 'nightly' && inputs.sistemas == 'todo')
+    uses: ./.github/workflows/web.yml
+    with:
+      # Only master reaches app.folio.com.es.
+      channel: ${{ github.ref == 'refs/heads/master' && inputs.channel || 'nightly' }}
+    secrets: inherit
+
+  # The image of the server for whoever wants one of their own (cloud-image.yml), with the same version.
+  cloud-image:
+    needs: meta
+    if: github.ref == 'refs/heads/master' && inputs.channel && inputs.channel != 'nightly' && inputs.sistemas == 'todo'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/cloud-image.yml
+    with:
+      channel: ${{ inputs.channel }}
+      version: ${{ needs.meta.outputs.shown }}
+
+  # The server without Docker, for Linux and Windows (docs/FOLIO_CLOUD_PROPIO.md), next to the installers of Folio.
+  publish-cloud:
+    needs: [meta, cloud-image]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.cloud-image.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # One publish job at a time, the others wait in line (queue: max, since May 2026:
+    # https://github.blog/changelog/2026-05-07-github-actions-concurrency-groups-now-allow-larger-queues).
+    concurrency:
+      group: publish-${{ github.run_id }}
+      queue: max
+    steps:
+      # Full history and tags: the notes list the commits since the previous release of the channel.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: folio-cloud-*
+          merge-multiple: true
           path: dist
       - name: Publish
         env:

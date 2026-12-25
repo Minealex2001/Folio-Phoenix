@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::motion::{Edge, anim, fade_in, leave};
 use folio_ui::overlays::{CommandPalette, PaletteItem};
@@ -287,8 +287,10 @@ impl Render for SearchView {
         let empty_query = self.editor.read(cx).text().trim().is_empty();
         let mut palette = CommandPalette::new(folio_i18n::tr!("shell-search-placeholder"))
             .input(self.editor.clone())
-            .footer(folio_i18n::tr!("shell-search-footer"))
             .still();
+        if t.phone.is_none() {
+            palette = palette.footer(folio_i18n::tr!("shell-search-footer"));
+        }
         if empty_query {
             palette = palette.message(folio_i18n::tr!("shell-search-type-to-search"));
         } else if let Some(m) = self.message.clone() {

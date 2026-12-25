@@ -25,10 +25,12 @@ use crate::screens::MainView;
 actions!(folio_capture, [QuickTask]);
 
 /// Ctrl+Shift+T, as in the old app: focus the quick-capture field of the Tasks screen.
-pub const QUICK_TASK_KEY: &str = crate::keys::cmd!("shift-t");
+pub fn quick_task_key() -> &'static str {
+    crate::keys::cmd!("shift-t")
+}
 
 pub fn bind_keys(cx: &mut gpui::App) {
-    cx.bind_keys([KeyBinding::new(QUICK_TASK_KEY, QuickTask, Some(ROOT_CONTEXT))]);
+    cx.bind_keys([KeyBinding::new(quick_task_key(), QuickTask, Some(ROOT_CONTEXT))]);
 }
 
 /// A block to append to the Inbox.
@@ -38,6 +40,8 @@ pub struct NewTask {
     pub kind: &'static str,
     /// Block text: the title, or the task JSON.
     pub text: String,
+    /// The page it goes to. `None`: the inbox.
+    pub page: Option<String>,
 }
 
 impl NewTask {
@@ -50,9 +54,9 @@ impl NewTask {
         let parsed = parse(line, today, skip);
         // Only a date, a time, or the like and no words: keep the line as the title.
         if parsed.is_plain() || parsed.title.is_empty() {
-            return Some(NewTask { kind: "task", text: parse("", today, &[]).task_json(line) });
+            return Some(NewTask { kind: "task", text: parse("", today, &[]).task_json(line), page: None });
         }
-        Some(NewTask { kind: "task", text: parsed.task_json(&parsed.title) })
+        Some(NewTask { kind: "task", text: parsed.task_json(&parsed.title), page: None })
     }
 }
 
@@ -76,7 +80,7 @@ pub fn event_from_line(line: &str, today: i64, skip: &[String]) -> Option<crate:
 
 /// The field with its chips.
 pub struct CaptureField {
-    id: SharedString,
+    pub(crate) id: SharedString,
     editor: Entity<TextEditor>,
     /// What was parsed from the current text.
     parsed: Parsed,
@@ -86,6 +90,9 @@ pub struct CaptureField {
     placeholder: SharedString,
     /// The line makes a calendar event, not a task.
     events: bool,
+    /// The page of its tasks is being chosen (`capture_into.rs`).
+    pub(crate) choosing: Option<crate::capture_into::Choosing>,
+    pub(crate) into_was_open: bool,
     _sub: Subscription,
 }
 
@@ -113,7 +120,8 @@ impl CaptureField {
                         this.clear(window, cx);
                     }
                 } else if let Some(task) = NewTask::from_line(&text, this.clock.today(), &this.skip) {
-                    cx.emit(CaptureEvent::Submit(task));
+                    let page = crate::capture_into::chosen(cx).map(|(id, _)| id);
+                    cx.emit(CaptureEvent::Submit(NewTask { page, ..task }));
                     this.clear(window, cx);
                 }
             }
@@ -128,6 +136,8 @@ impl CaptureField {
             clock: Clock::now(),
             placeholder,
             events: false,
+            choosing: None,
+            into_was_open: false,
             _sub: sub,
         }
     }
@@ -238,17 +248,19 @@ impl Render for CaptureField {
             .filter(|p| !events || matches!(p.kind, PartKind::Date(_) | PartKind::Time(..)))
             .map(|p| self.chip(p, cx))
             .collect();
+        let mut shell = InputShell::new(SharedString::from(format!("{}-input", self.id)))
+            .icon(IconName::Plus)
+            .placeholder(self.placeholder.clone())
+            .content(self.editor.clone())
+            .focused(focused);
+        if !events {
+            shell = shell.trailing(self.into_chip(cx));
+        }
         div()
             .flex()
             .flex_col()
             .gap(t.space_1_5)
-            .child(
-                InputShell::new(SharedString::from(format!("{}-input", self.id)))
-                    .icon(IconName::Plus)
-                    .placeholder(self.placeholder.clone())
-                    .content(self.editor.clone())
-                    .focused(focused),
-            )
+            .child(div().relative().child(shell).children(self.into_list(cx)))
             .when(!chips.is_empty(), |d| d.child(div().flex().flex_wrap().items_center().gap(t.space_1_5).px(t.space_1).children(chips)))
     }
 }
@@ -259,6 +271,9 @@ impl FolioApp {
     /// Ctrl+Shift+T: go to the Tasks screen and put the cursor in its quick-capture field
     /// (the old app opened its task panel from here; the rewrite has the field instead).
     pub(crate) fn quick_task_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
         self.show_main(MainView::Tasks, cx);
         self.screens.tasks.update(cx, |t, cx| t.focus_capture(window, cx));
     }
@@ -277,7 +292,7 @@ mod tests {
     #[test]
     fn a_plain_line_is_a_task_with_only_a_title() {
         let t = NewTask::from_line("  Comprar pan  ", today(), &[]).unwrap();
-        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"Comprar pan","status":"todo"}"#.into() });
+        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"Comprar pan","status":"todo"}"#.into(), page: None });
         assert_eq!(NewTask::from_line("   ", today(), &[]), None);
     }
 
@@ -300,7 +315,7 @@ mod tests {
         let keys: Vec<String> = parse(line, today(), &[]).parts.iter().map(Part::key).collect();
         assert_eq!(keys.len(), 2);
         let t = NewTask::from_line(line, today(), &keys).unwrap();
-        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"Llamar mañana p1","status":"todo"}"#.into() });
+        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"Llamar mañana p1","status":"todo"}"#.into(), page: None });
         // removing only the date keeps the rest and the date words in the title
         let t = NewTask::from_line(line, today(), &keys[..1]).unwrap();
         let v: serde_json::Value = serde_json::from_str(&t.text).unwrap();
@@ -312,7 +327,7 @@ mod tests {
     #[test]
     fn a_line_with_only_a_date_keeps_it_as_the_title() {
         let t = NewTask::from_line("mañana", today(), &[]).unwrap();
-        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"mañana","status":"todo"}"#.into() });
+        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"mañana","status":"todo"}"#.into(), page: None });
     }
 
     #[test]
@@ -332,10 +347,10 @@ mod tests {
 
     #[test]
     fn ctrl_shift_t_is_bound_to_the_quick_task_action() {
-        let ks = Keystroke::parse(QUICK_TASK_KEY).unwrap();
+        let ks = Keystroke::parse(quick_task_key()).unwrap();
         assert!((ks.modifiers.control || ks.modifiers.platform) && ks.modifiers.shift && !ks.modifiers.alt);
         assert_eq!(ks.key, "t");
-        let b = KeyBinding::new(QUICK_TASK_KEY, QuickTask, Some(ROOT_CONTEXT));
+        let b = KeyBinding::new(quick_task_key(), QuickTask, Some(ROOT_CONTEXT));
         assert!(b.match_keystrokes(&[Keystroke::parse(crate::keys::cmd!("shift-t")).unwrap()]).is_some());
         assert!(b.match_keystrokes(&[Keystroke::parse(crate::keys::cmd!("t")).unwrap()]).is_none());
         assert_eq!(b.action().name(), "folio_capture::QuickTask");

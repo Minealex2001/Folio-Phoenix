@@ -32,10 +32,9 @@ impl FolioApp {
                 self.quill_open_page_at(page_id, None, cx);
             }
             QuillEvent::OpenEvent { event_id } => self.quill_open_event(event_id.clone(), cx),
+            QuillEvent::RecordingAgreed(then) => self.meet_far_agreed(then.clone(), cx),
             QuillEvent::LearnStatus => cx.notify(),
             QuillEvent::GoFull => {
-                // memory agent: «Abrir Quill › Memoria» from Ajustes; Ajustes would stay over the screen.
-                self.sec.settings = None;
                 self.show_main(MainView::Quill, cx);
                 self.quill.hub.update(cx, |h, cx| h.want_focus(super::service::Surface::Full, cx));
             }
@@ -83,6 +82,7 @@ impl FolioApp {
                     });
                 }
             }
+            QuillEvent::SetupShown => self.only_flow(crate::ask::Flow::Setup, cx),
             QuillEvent::Toast { message, error } => {
                 if *error {
                     self.toast_error(message.clone(), cx);
@@ -198,6 +198,9 @@ impl FolioApp {
         if !self.quill_available(cx) || self.screens.main == MainView::Quill {
             return;
         }
+        if folio_ui::tokens(cx).phone.is_some() {
+            return self.quill.hub.update(cx, |h, cx| h.go_full(cx));
+        }
         if !self.quill.hub.read(cx).look.corner_mounted() {
             self.quill_show_tab(cx);
         } else {
@@ -290,7 +293,7 @@ impl FolioApp {
             let panel_quill = self.panel.is_open() && self.panel_tab == super::TAB_QUILL;
             let page_id = page.as_ref().map(|p| p.page_id.as_str());
             // (modo zen leaves only the page)
-            self.quill_available(cx) && !full && !panel_quill && self.zen.is_none() && h.prefs.corner.shown_on(page_id)
+            self.quill_available(cx) && !full && !panel_quill && self.zen.is_none() && folio_ui::tokens(cx).phone.is_none() && h.prefs.corner.shown_on(page_id)
         };
         let inset = self.side_inset(cx);
         let docked = self.page_chrome() && self.quill.hub.read(cx).prefs.corner.in_rail;

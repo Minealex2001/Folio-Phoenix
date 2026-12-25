@@ -14,7 +14,7 @@
 //! prepared note (`cal_meet.rs`); otherwise it is «Llamada de Teams».
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_core::calendar::JoinKind;
 use folio_meeting::calls::MicUser;
@@ -441,7 +441,7 @@ impl FolioApp {
                 language: Some(crate::meeting_prefs::get(cx).language).filter(|l| l != "auto"),
                 mic: true,
                 system: true,
-                live_transcript: true, expected_speakers: None,
+                live_transcript: true, expected_speakers: None, far: false,
             };
             match self.meet_begin(cfg, Target::NewPage, None, false, cx) {
                 Ok(()) => {

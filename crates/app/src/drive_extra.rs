@@ -138,7 +138,7 @@ pub fn paths_in_text(text: &str) -> Option<Vec<PathBuf>> {
             continue;
         }
         let p = line_path(line)?;
-        if !p.exists() {
+        if !folio_store::fs::exists(&p) {
             return None;
         }
         out.push(p);
@@ -283,7 +283,7 @@ pub fn save_plan(d: &DriveData, ids: &[String]) -> Vec<(PathBuf, String)> {
 pub fn remove_originals(files: &[PathBuf], dirs: &[PathBuf]) -> usize {
     let mut n = 0;
     for f in files {
-        if f.is_file() && std::fs::remove_file(f).is_ok() {
+        if folio_store::fs::is_file(&f) && folio_store::fs::remove_file(f).is_ok() {
             n += 1;
         }
     }
@@ -291,15 +291,15 @@ pub fn remove_originals(files: &[PathBuf], dirs: &[PathBuf]) -> usize {
     for d in dirs {
         let mut stack = vec![d.clone()];
         while let Some(p) = stack.pop() {
-            if let Ok(rd) = std::fs::read_dir(&p) {
-                stack.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir() && !p.is_symlink()));
+            if let Ok(rd) = folio_store::fs::read_dir(&p) {
+                stack.extend(rd.flatten().map(|e| e.path()).filter(|p| folio_store::fs::is_dir(&p) && !p.is_symlink()));
             }
             all.push(p);
         }
     }
     all.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
     for d in all {
-        let _ = std::fs::remove_dir(&d);
+        let _ = folio_store::fs::remove_dir(&d);
     }
     n
 }
@@ -396,7 +396,7 @@ mod tests {
     fn clipboard_text_with_files() {
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("con espacio.txt");
-        std::fs::write(&a, "x").unwrap();
+        folio_store::fs::write(&a, "x").unwrap();
         // A real file URI: `file:///home/a` on Unix, `file:///C:/Users/a` on Windows.
         let fwd = a.display().to_string().replace('\\', "/").replace(' ', "%20");
         let uri = if fwd.starts_with('/') { format!("file://{fwd}") } else { format!("file:///{fwd}") };
@@ -467,17 +467,17 @@ mod tests {
     fn removing_originals_leaves_what_was_not_uploaded() {
         let dir = tempfile::tempdir().unwrap();
         let top = dir.path().join("Carpeta");
-        std::fs::create_dir_all(top.join("vacía/más")).unwrap();
-        std::fs::create_dir_all(top.join("con-oculto")).unwrap();
-        std::fs::write(top.join("a.txt"), "a").unwrap();
-        std::fs::write(top.join("con-oculto/.x"), "x").unwrap();
+        folio_store::fs::create_dir_all(top.join("vacía/más")).unwrap();
+        folio_store::fs::create_dir_all(top.join("con-oculto")).unwrap();
+        folio_store::fs::write(top.join("a.txt"), "a").unwrap();
+        folio_store::fs::write(top.join("con-oculto/.x"), "x").unwrap();
         let loose = dir.path().join("suelto.txt");
-        std::fs::write(&loose, "s").unwrap();
+        folio_store::fs::write(&loose, "s").unwrap();
         let n = remove_originals(&[loose.clone(), top.join("a.txt")], &[top.clone()]);
         assert_eq!(n, 2);
-        assert!(!loose.exists());
-        assert!(!top.join("vacía").exists());
-        assert!(top.join("con-oculto/.x").exists());
+        assert!(!folio_store::fs::exists(&loose));
+        assert!(!folio_store::fs::exists(&top.join("vacía")));
+        assert!(folio_store::fs::exists(&top.join("con-oculto/.x")));
     }
 
     #[test]

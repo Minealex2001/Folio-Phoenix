@@ -26,7 +26,7 @@ use crate::writer::SaveState;
 
 /// Primary destinations. Notes have no entry: they are the tree below, which is always there. Quill has none
 /// either: it lives in its corner on every screen.
-fn nav() -> [(&'static str, IconName, MainView); 4] {
+pub(crate) fn nav() -> [(&'static str, IconName, MainView); 4] {
     [
         (folio_i18n::tr_static!("shell-menu-home"), IconName::House, MainView::Home),
         (folio_i18n::tr_static!("shell-menu-tasks"), IconName::CircleCheck, MainView::Tasks),
@@ -89,26 +89,43 @@ impl FolioApp {
                 .into_any_element(),
             None => self.render_tree_list(t, cx),
         };
+        // In a browser, always in sight: the Folio that does everything (owner, 2026-12-23).
+        let tree = if cfg!(target_arch = "wasm32") && t.phone.is_none() {
+            let get = folio_ui::primitives::Button::new("sidebar-download", folio_i18n::tr_static!("shell-app-desktop-download"))
+                .sm()
+                .outline()
+                .icon(IconName::Download)
+                .on_click(cx.listener(|_, _, _, cx| crate::kinds::open_url(cx, crate::desktop_only::download_url())));
+            div().flex_1().min_h_0().flex().flex_col().child(tree).child(div().flex_none().flex().justify_center().py(t.space_2).child(get)).into_any_element()
+        } else {
+            tree
+        };
         let footer = SidebarFooter::new(self.trash_count)
             .in_trash(self.screens.main == MainView::Trash)
             .on_trash(cx.listener(|this, _, window, cx| this.open_trash(window, cx)))
             .on_settings(cx.listener(|this, _, _, cx| this.open_settings(cx)));
+        // On a phone (`phone.rs`) the four sections are at the top of the screen, and there are no shortcuts to tell.
+        let phone = t.phone.is_some();
+        let search = SearchButton::new("search", folio_i18n::tr_static!("shell-chrome-search-or-create"));
+        let search = if phone { search } else { search.hint(crate::wording::shortcut("Mod+K")) };
         let shell = SidebarShell::new()
             .header(NotebookSwitcher::new("notebook", name).encrypted(self.current_is_encrypted()).on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                 let at = point(ev.position().x - px(24.), ev.position().y + px(16.));
                 this.open_menu(MenuKind::Notebooks, at, cx);
             })))
-            .header(SearchButton::new("search", folio_i18n::tr_static!("shell-chrome-search-or-create")).hint(crate::wording::shortcut("Mod+K")).on_click(cx.listener(
+            .header(search.on_click(cx.listener(
                 |this, _, window, cx| this.open_search(window, cx),
             )))
-            .header(nav)
-            .header(SectionHeader::new(folio_i18n::tr_static!("shell-chrome-notes")).action(
-                "new-space",
-                cx.listener(|this, ev: &ClickEvent, _, cx| {
-                    let at = point(ev.position().x - px(8.), ev.position().y + px(12.));
-                    this.open_menu(MenuKind::TreeNew, at, cx);
-                }),
-            ))
+            .header(if phone { div().into_any_element() } else { nav.into_any_element() })
+            .header(SectionHeader::new(folio_i18n::tr_static!("shell-chrome-notes")).when(!crate::peers::reader(cx), |h| {
+                h.action(
+                    "new-space",
+                    cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        let at = point(ev.position().x - px(8.), ev.position().y + px(12.));
+                        this.open_menu(MenuKind::TreeNew, at, cx);
+                    }),
+                )
+            }))
             .virtual_body(tree)
             .footer(footer);
         div()
@@ -180,7 +197,8 @@ impl FolioApp {
                 let m = me.clone();
                 window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, _, cx| {
                     if phase == gpui::DispatchPhase::Bubble {
-                        let held = ev.pressed_button == Some(gpui::MouseButton::Left);
+                        // Files dragged from another app come as a held button too: they are not the page pressed last.
+                        let held = ev.pressed_button == Some(gpui::MouseButton::Left) && !cx.has_active_drag();
                         m.update(cx, |this, cx| this.tree_pointer_move(ev.position, held, cx));
                     }
                 });
@@ -257,7 +275,7 @@ impl FolioApp {
             .gap(t.space_1_5)
             .h(t.tree_row)
             .px(t.space_2_5)
-            .max_w(t.sidebar_width - t.space_6)
+            .max_w(t.sidebar - t.space_6)
             .rounded(t.radius_sm)
             .bg(t.surface_raised)
             .border_1()
@@ -516,8 +534,41 @@ impl FolioApp {
                     .on_close(cx.listener(|this, _, _, cx| this.show_main(MainView::Page, cx))),
             );
         }
-        if let Some(bar) = self.meet_bar(cx) {
-            strip = strip.trailing(bar);
+        // «Libretas» stays until it is closed: one goes to a page and comes back.
+        if self.screens.notebooks.is_some() {
+            strip = strip.tab(
+                Tab::new("tab-notebooks", folio_i18n::tr_static!("shell-notebooks-title"))
+                    .icon(IconName::BookOpen)
+                    .active(self.screens.main == MainView::Notebooks)
+                    .max_width(t.sidebar_width)
+                    .on_click(cx.listener(|this, _, _, cx| this.show_notebooks(cx)))
+                    .on_aux_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        if ev.is_middle_click() {
+                            this.close_notebooks_tab(cx);
+                        }
+                    }))
+                    .on_close(cx.listener(|this, _, _, cx| this.close_notebooks_tab(cx))),
+            );
+        }
+        // «Ajustes», the same.
+        if self.sec.settings.is_some() {
+            strip = strip.tab(
+                Tab::new("tab-settings", folio_i18n::tr_static!("shell-settings-title"))
+                    .icon(IconName::Settings)
+                    .active(self.screens.main == MainView::Settings)
+                    .max_width(t.sidebar_width)
+                    .on_click(cx.listener(|this, _, _, cx| this.show_main(MainView::Settings, cx)))
+                    .on_aux_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        if ev.is_middle_click() {
+                            this.close_settings_tab(cx);
+                        }
+                    }))
+                    .on_close(cx.listener(|this, _, _, cx| this.close_settings_tab(cx))),
+            );
+        }
+        let bars: Vec<AnyElement> = [self.cloud_share_bar(cx), self.meet_bar(cx)].into_iter().flatten().collect();
+        if !bars.is_empty() {
+            strip = strip.trailing(div().flex().items_center().gap(t.space_3).children(bars));
         }
         // The strip is the title bar (`titlebar.rs`): the room after the tabs moves the window.
         strip
@@ -529,7 +580,7 @@ impl FolioApp {
 
     /// ← → in the title bar, over the sidebar: back and forward through what was shown (`nav_history.rs`).
     pub(crate) fn render_nav_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (back, fwd) = crate::nav_history::keys(cfg!(target_os = "macos"));
+        let (back, fwd) = crate::nav_history::keys(crate::keys::mac());
         let caps = |k: &str| crate::wording::shortcut(&k.replace("cmd-", "Mod+").replace("alt-", "Alt+").replace("left", "←").replace("right", "→"));
         div()
             .flex()
@@ -705,9 +756,9 @@ impl FolioApp {
         matches!(self.screens.main, MainView::Page | MainView::Preview)
     }
 
-    /// The side column can be seen: always over a page; on the other screens only Quill uses it.
+    /// The side column can be seen: always over a page; on the other screens only Quill and «Compartir» use it.
     pub(crate) fn side_panel_shown(&self) -> bool {
-        self.page_chrome() || (self.panel_tab == crate::quill::TAB_QUILL && self.screens.main != MainView::Quill)
+        self.page_chrome() || self.panel_tab == crate::cloud::share::TAB_SHARE || (self.panel_tab == crate::quill::TAB_QUILL && self.screens.main != MainView::Quill)
     }
 
     // -- status bar ---------------------------------------------------------------------------------
@@ -724,7 +775,16 @@ impl FolioApp {
                 StatusItem::new(folio_i18n::tr!("shell-chrome-save-error", error = e.to_string())).icon(IconName::CircleAlert).color(t.danger)
             }
         };
-        let mut bar = StatusBar::new().left(save);
+        // One word for both: «Guardado» if it is only on this computer, what the cloud says if it is there too. That
+        // it could not be saved is said in any case.
+        let fine = self.writer.is_some() && !matches!(self.save_state, SaveState::Error(_));
+        let mut bar = StatusBar::new();
+        if !(fine && self.open_is_synced(cx)) {
+            bar = bar.left(save);
+        }
+        if let Some(item) = self.cloud_status_item(t, cx) {
+            bar = bar.left(item);
+        }
         let mut dev: Vec<String> = Vec::new();
         if crate::trace::enabled() && matches!(page.state, PageState::Ready) {
             dev.push(format!("{} bloques", page.block_count()));
@@ -782,20 +842,18 @@ impl FolioApp {
 
     fn render_panel(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity();
-        let link_count = self.links.read(cx).badge();
         // The rail at the right edge: the page's sections (Quill is not one: it floats, or rests at its foot if the user wants, `quill/corner.rs`).
         let open = self.panel.is_open();
         let quill = self.panel_tab == crate::quill::TAB_QUILL;
-        let panel = self.render_panel_column(t, link_count, cx);
-        if !self.page_chrome() {
+        let panel = self.render_panel_column(t, cx);
+        if !self.page_chrome() || t.phone.is_some() {
             return panel; // Quill beside another screen: just the column
         }
+        let share = self.can_share(cx).then(|| RailItem::new(IconName::Users, folio_i18n::tr_static!("shell-chrome-share")));
         let rail = PanelRail::new([
             RailItem::new(IconName::List, folio_i18n::tr_static!("shell-chrome-outline")),
             RailItem::new(IconName::History, folio_i18n::tr_static!("shell-chrome-history")),
-            RailItem::new(IconName::Link, folio_i18n::tr_static!("shell-chrome-links")).dot(link_count > 0),
-            RailItem::new(IconName::GitBranch, folio_i18n::tr_static!("shell-chrome-graph")),
-        ])
+        ].into_iter().chain(share))
         .active((open && !quill).then_some(self.panel_tab))
         .on_select(move |ix, _, cx| me.update(cx, |this, cx| this.rail_select(ix, cx)));
         div().h_full().flex_none().flex().child(panel).child(rail).into_any_element()
@@ -807,6 +865,11 @@ impl FolioApp {
             self.set_panel(false, cx);
             return;
         }
+        if tab == crate::cloud::share::TAB_SHARE {
+            // (one that is not in the cloud goes there first)
+            self.cloud_share_open(cx);
+            return;
+        }
         if !self.panel.is_open() {
             self.set_panel(true, cx);
         }
@@ -816,23 +879,20 @@ impl FolioApp {
     /// What the side panel and its rail take from the right edge: what floats at the bottom right stays left of it.
     pub(crate) fn side_inset(&self, cx: &gpui::App) -> f32 {
         let t = tokens(cx);
-        let column = if self.panel.is_open() && self.side_panel_shown() { f32::from(t.side_panel_width) } else { 0. };
+        let column = if self.panel.is_open() && self.side_panel_shown() { f32::from(t.side_panel) } else { 0. };
         let rail = if self.page_chrome() { f32::from(t.panel_rail_width) } else { 0. };
-        if self.zen.is_some() { 0. } else { column + rail }
+        if self.zen.is_some() || t.phone.is_some() { 0. } else { column + rail }
     }
 
-    fn render_panel_column(&self, t: &Tokens, link_count: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_panel_column(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let quill_tab = crate::quill::TAB_QUILL;
         let title = match self.panel_tab {
             crate::side_screens::TAB_HISTORY => folio_i18n::tr_static!("shell-chrome-history"),
-            crate::links_view::TAB_LINKS => folio_i18n::tr_static!("shell-chrome-links"),
-            crate::graph_panel::TAB_GRAPH => folio_i18n::tr_static!("shell-chrome-graph"),
+            crate::cloud::share::TAB_SHARE => folio_i18n::tr_static!("shell-chrome-share"),
+            crate::cloud::publish::TAB_PUBLISH => folio_i18n::tr_static!("cloud-pub-go"),
             _ => folio_i18n::tr_static!("shell-chrome-outline"),
         };
-        let mut header = PanelHeader::new(title).on_close(cx.listener(|this, _, _, cx| this.set_panel(false, cx)));
-        if self.panel_tab == crate::links_view::TAB_LINKS {
-            header = header.count(link_count);
-        }
+        let header = PanelHeader::new(title).on_close(cx.listener(|this, _, _, cx| this.set_panel(false, cx)));
         if self.panel_tab == quill_tab {
             // Quill brings its own bar (model, memory, conversations, full screen).
             let body = if self.panel.mounted() {
@@ -846,13 +906,12 @@ impl FolioApp {
         if self.panel.mounted() && self.panel_tab == crate::side_screens::TAB_HISTORY {
             let body = div().w_full().child(self.history.clone());
             panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-history", self.panel_tab_epoch), t));
-        } else if self.panel.mounted() && self.panel_tab == crate::links_view::TAB_LINKS {
-            let body = div().w_full().child(self.links.clone());
-            panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-links", self.panel_tab_epoch), t));
-        } else if self.panel.mounted() && self.panel_tab == crate::graph_panel::TAB_GRAPH {
-            let body = div().w_full().child(self.screens.graph_panel.clone());
-            panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-graph", self.panel_tab_epoch), t));
+        } else if let (true, Some(body)) = (self.panel.mounted() && self.panel_tab == crate::cloud::share::TAB_SHARE, self.share_panel()) {
+            panel = panel.child(folio_ui::motion::fade_in(div().w_full().child(body), folio_ui::motion::replay_id("panel-tab-share", self.panel_tab_epoch), t));
+        } else if let (true, Some(body)) = (self.panel.mounted() && self.panel_tab == crate::cloud::publish::TAB_PUBLISH, self.publish_panel()) {
+            panel = panel.child(folio_ui::motion::fade_in(div().w_full().child(body), folio_ui::motion::replay_id("panel-tab-publish", self.panel_tab_epoch), t));
         } else if self.panel.mounted() {
+            panel = panel.footer(self.render_links_foot(t, cx));
             let page = self.page.read(cx);
             let outline = page.outline();
             if outline.is_empty() {
@@ -924,46 +983,17 @@ impl FolioApp {
                         this.show_onboarding(false, cx);
                     },
                 )));
-                menu = menu
-                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-restore-from-a-file")).icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| {
+                // Only to choose: what is done with them is in their tab.
+                if self.db.is_some() {
+                    menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("shell-notebooks-manage")).icon(IconName::BookOpen).on_click(cx.listener(|this, _, _, cx| {
                         this.close_menu(cx);
-                        this.pick_backup_file(cx);
-                    })))
-                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-notebook-trash")).icon(IconName::Trash2).on_click(cx.listener(|this, _, _, cx| {
-                        this.close_menu(cx);
-                        this.open_notebook_trash(cx);
+                        this.show_notebooks(cx);
                     })));
-                if self.db.is_some() && !self.in_memory {
-                    menu = menu
-                        .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-import-pages")).icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| {
-                            this.close_menu(cx);
-                            this.open_import(cx);
-                        })))
-                        .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-import-a-notebook")).icon(IconName::BookOpen).on_click(cx.listener(|this, _, _, cx| {
-                            this.close_menu(cx);
-                            this.open_import_new(cx);
-                        })))
-                        .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-export-notebook")).icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| {
-                            this.close_menu(cx);
-                            this.open_export(None, cx);
-                        })));
-                    if self.impex_summary_available(cx) {
-                        menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-view-the-last-summary")).icon(IconName::ListChecks).on_click(cx.listener(|this, _, _, cx| {
-                            this.close_menu(cx);
-                            this.reopen_impex(cx);
-                        })));
-                    }
-                }
-                if self.notebook_id.is_some() && !self.in_memory {
-                    menu = menu.entry(MenuSeparator).entry(
-                        MenuItem::new(folio_i18n::tr_static!("shell-chrome-delete-this-notebook")).icon(IconName::Trash2).danger(true).on_click(cx.listener(|this, _, _, cx| {
-                            this.close_menu(cx);
-                            this.ask_delete_notebook(cx);
-                        })),
-                    );
                 }
                 menu
             }
+            MenuKind::NotebookRow { local, cloud } => self.notebook_row_menu(local, cloud, cx),
+            MenuKind::NotebookImport => self.notebook_import_menu(cx),
             MenuKind::Tree(page_id) => {
                 let folder = self.rows.iter().find(|r| r.id == page_id).is_some_and(|r| r.folder);
                 let id = move || page_id.clone();
@@ -1109,6 +1139,12 @@ impl FolioApp {
                     let p = self.page.read(cx);
                     (p.can_undo(), p.can_redo(), p.is_locked())
                 };
+                let publish = (self.can_share(cx) && !self.page.read(cx).is_reader()).then(|| {
+                    MenuItem::new(folio_i18n::tr_static!("cloud-pub-menu")).icon(IconName::Globe).on_click(cx.listener(|this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.publish_page_open(cx);
+                    }))
+                });
                 let section = |label: &'static str, icon: IconName, tab: usize, cx: &mut Context<Self>| {
                     MenuItem::new(label).icon(icon).checked(self.panel.is_open() && self.panel_tab == tab).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
@@ -1133,6 +1169,10 @@ impl FolioApp {
                         this.open_graph(cx);
                     })))
                     .entry(MenuSeparator)
+                    .map(|m| match publish {
+                        Some(p) => m.entry(p),
+                        None => m,
+                    })
                     .entry(MenuItem::new(if locked { folio_i18n::tr_static!("shell-chrome-unlock-page") } else { folio_i18n::tr_static!("shell-chrome-lock-page") }).icon(IconName::Lock).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
                         this.page.update(cx, |p, cx| p.set_locked(!locked, cx));
@@ -1171,7 +1211,6 @@ impl FolioApp {
         }
         let title = self.trash_target.as_ref().map(|(_, t)| t.clone()).unwrap_or_default();
         let target = self.trash_target.as_ref().and_then(|(id, _)| self.rows.iter().position(|r| &r.id == id));
-        let folder = target.is_some_and(|ix| self.rows[ix].folder);
         let full_folder = self.trash_target_is_full_folder();
         let dialog = if let (Some(fate), Some(ix)) = (self.tree_ui.section_fate.clone(), target) {
             self.render_section_delete(ix, fate, &title, cx)
@@ -1187,6 +1226,7 @@ impl FolioApp {
                 .layer(true)
                 .leaving(!self.trash_dialog.is_open())
                 .epoch(self.trash_dialog.epoch())
+                .beside()
                 .on_backdrop_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)))
                 .child(
                     div()
@@ -1206,21 +1246,7 @@ impl FolioApp {
                 .action(DialogButton::new(folio_i18n::tr_static!("common-cancel")).on_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx))))
                 .into_any_element()
         } else {
-            let message = if folder {
-                folio_i18n::tr!("shell-chrome-folder-to-trash", title = title.to_string())
-            } else {
-                folio_i18n::tr!("shell-chrome-page-to-trash", title = title.to_string())
-            };
-            ConfirmDialog::new(folio_i18n::tr_static!("shell-chrome-move-to-trash"), message)
-                .confirm_label(folio_i18n::tr_static!("shell-chrome-move-to-trash"))
-                .cancel_label(folio_i18n::tr_static!("common-cancel"))
-                .danger(true)
-                .layer(true)
-                .leaving(!self.trash_dialog.is_open())
-                .epoch(self.trash_dialog.epoch())
-                .on_confirm(cx.listener(|this, _, window, cx| this.do_trash(window, cx)))
-                .on_cancel(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)))
-                .into_any_element()
+            return None;
         };
         Some(
             // Fills the window (the dialog's backdrop is sized to its parent), without taking a flex slot.
@@ -1294,6 +1320,7 @@ impl FolioApp {
             .layer(true)
             .leaving(!self.trash_dialog.is_open())
             .epoch(self.trash_dialog.epoch())
+            .beside()
             .on_backdrop_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)))
             .child(div().id("section-fates").max_h(px(260.)).overflow_y_scroll().flex().flex_col().gap(t.space_1).children(list))
             .action(DialogButton::new(folio_i18n::tr_static!("common-cancel")).on_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx))))
@@ -1369,9 +1396,17 @@ impl Render for FolioApp {
         crate::canvas_cards::clear_drop_zones();
         crate::page_ext::clear_page_zones();
         let perf = self.perf.clone();
+        crate::phone::follow(window, cx);
+        crate::attach::set_synced(self.cloud.read(cx).syncs_open());
         let t = tokens(cx).clone();
+        self.cloud_here(cx);
+        let phone = t.phone.is_some();
+        #[cfg(target_arch = "wasm32")]
+        if self.sec.onboarding.is_none() {
+            crate::web::bars(t.bg_chrome, t.bg_chrome);
+        }
         // Below this width the side panel folds away by itself.
-        let narrow = window.viewport_size().width < t.sidebar_width + t.side_panel_width + t.content_max_width * 0.7;
+        let narrow = window.viewport_size().width < t.sidebar + t.side_panel + t.content_max_width * 0.7;
         self.follow_window_width(narrow, cx);
         if !self.search_presence.mounted() {
             self.search = None;
@@ -1399,7 +1434,7 @@ impl Render for FolioApp {
 
         self.tree_frame(window, cx);
         let sidebar = self.render_sidebar(&t, cx);
-        let sidebar = fold(sidebar, Some(t.sidebar_width), None);
+        let sidebar = if phone { Some(sidebar) } else { fold(sidebar, Some(t.sidebar), None) };
         let mut main = div()
             .flex_1()
             .min_w_0()
@@ -1411,23 +1446,30 @@ impl Render for FolioApp {
         let title = self.render_title_row(tabs, &t, window, cx);
         let title = fold(title, None, Some(t.tab_strip_height));
         let view = window.viewport_size() - crate::window_frame::taken(window);
-        let area = gpui::size(view.width - t.sidebar_width, view.height - t.tab_strip_height - t.status_bar_height);
+        let area = if phone {
+            let covered = Self::phone_insets(window);
+            gpui::size(view.width, view.height - covered.top - covered.bottom)
+        } else {
+            gpui::size(view.width - t.sidebar, view.height - t.tab_strip_height - t.status_bar_height)
+        };
         main = match self.render_screen(area, cx) {
             Some(screen) => main.child(screen),
             None => match self.render_open_error(cx) {
                 // The notebook could not be opened: say why and offer a way out (a backup, another notebook).
                 Some(e) => main.child(e),
+                None if phone => main.child(self.page.clone()),
                 None => {
                     let top = if crate::prefs::FormatBar::current(cx).top() { self.render_toolbar(cx) } else { self.render_path(&t, cx) };
                     main.children(fold(top, None, Some(t.toolbar_height + px(1.)))).child(self.page.clone())
                 }
             },
         };
-        let main = main.children(fold(self.render_status(&t, cx), None, Some(t.status_bar_height)));
+        let status = self.render_status(&t, cx);
+        let (main, status) = if phone { (main, Some(status)) } else { (main.children(fold(status, None, Some(t.status_bar_height))), None) };
         // In a narrow window the column goes over the page instead of squeezing it.
         let panel = self.side_panel_shown().then(|| self.render_panel(&t, cx));
         let panel = panel.map(|p| {
-            if narrow && self.panel.mounted() {
+            if narrow && !phone && self.panel.mounted() {
                 let gutter = if self.page_chrome() { t.panel_rail_width } else { px(0.) };
                 div().relative().h_full().flex_none().w(gutter).child(div().absolute().top_0().right_0().h_full().shadow(t.shadow_raised()).occlude().child(p)).into_any_element()
             } else {
@@ -1435,10 +1477,18 @@ impl Render for FolioApp {
             }
         });
         let inset = {
-            let column = if self.panel.is_open() { t.side_panel_width } else { px(0.) };
+            let column = if self.panel.is_open() { t.side_panel } else { px(0.) };
             column + if self.page_chrome() { t.panel_rail_width } else { px(0.) }
         };
-        let panel = panel.and_then(|p| fold(p, Some(inset), None));
+        let panel = if phone { panel } else { panel.and_then(|p| fold(p, Some(inset), None)) };
+        let (title, body) = if phone {
+            let sidebar = sidebar.unwrap_or_else(|| div().into_any_element());
+            let status = status.unwrap_or_else(|| div().into_any_element());
+            (None, self.render_phone(main.w_full().into_any_element(), sidebar, panel, status, &t, window, cx))
+        } else {
+            let grips = self.render_side_grips(&t, if self.page_chrome() { t.panel_rail_width } else { px(0.) }, cx);
+            (title, div().relative().flex_1().min_h_0().w_full().flex().flex_row().children(sidebar).child(main).children(panel).children(grips).into_any_element())
+        };
 
         let mut root = div()
             .key_context(ROOT_CONTEXT)
@@ -1446,7 +1496,11 @@ impl Render for FolioApp {
             .on_action(cx.listener(|this, _: &crate::capture::QuickTask, window, cx| this.quick_task_action(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
-                if let Some(i) = this.tabs.active_index() {
+                if this.screens.main == MainView::Notebooks {
+                    this.close_notebooks_tab(cx);
+                } else if this.screens.main == MainView::Settings {
+                    this.close_settings_tab(cx);
+                } else if let Some(i) = this.tabs.active_index() {
                     this.close_tab(i, cx);
                 }
             }))
@@ -1462,15 +1516,23 @@ impl Render for FolioApp {
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 this.sec.touch();
                 // Escape cancels a drag in the page tree.
-                if ev.keystroke.key == "escape" && this.tree_ui.dragging() {
+                if ev.keystroke.key == "escape" && this.text_menu.update(cx, |m, cx| m.escape(cx)) {
+                    cx.stop_propagation();
+                } else if ev.keystroke.key == "escape" && this.quill.hub.read(cx).consent_presence.is_open() {
+                    // Over everything else, and with no keyboard of its own.
+                    this.quill.hub.update(cx, |h, cx| h.consent_answer(false, cx));
+                    cx.stop_propagation();
+                } else if ev.keystroke.key == "escape" && this.tree_ui.dragging() {
                     this.tree_drag_end(false, cx);
                     window.focus(&this.sidebar_focus, cx);
                     cx.stop_propagation();
                 }
             }))
-            // Escape nobody else used closes Quill's small chat (its own composer handles it when focused).
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" && this.quill.hub.read(cx).corner_is_open() {
+            // Escape nobody else used closes the flow in the right column, else Quill's small chat (its own composer handles it when focused).
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" && this.escape_flow(window, cx) {
+                    cx.stop_propagation();
+                } else if ev.keystroke.key == "escape" && this.quill.hub.read(cx).corner_is_open() {
                     this.quill.hub.update(cx, |h, cx| h.close_corner(cx));
                     cx.stop_propagation();
                 }
@@ -1479,6 +1541,8 @@ impl Render for FolioApp {
                 this.sec.touch();
                 this.zen_mouse_moved(cx);
             }))
+            // Files let go where nothing takes them: say where they go.
+            .on_drop(cx.listener(|this, _: &gpui::ExternalPaths, _, cx| this.toast_info(folio_i18n::tr_static!("shell-phone-drop-on-a-page"), cx)))
             .on_action(cx.listener(|this, _: &crate::app::ToggleZen, window, cx| this.zen_toggle(window, cx)))
             .on_action(cx.listener(|this, _: &crate::app::NavBack, window, cx| this.nav_step(-1, window, cx)))
             .on_action(cx.listener(|this, _: &crate::app::NavForward, window, cx| this.nav_step(1, window, cx)))
@@ -1498,7 +1562,7 @@ impl Render for FolioApp {
             .text_size(t.text_md)
             // The title row over everything (`titlebar.rs`), then sidebar | main | side panel.
             .children(title)
-            .child(div().flex_1().min_h_0().w_full().flex().flex_row().children(sidebar).child(main).children(panel));
+            .child(body);
         root = crate::app_menu::bind(root, cx);
         if cfg!(debug_assertions) {
             root = root.on_key_down(cx.listener(Self::debug_key));
@@ -1527,19 +1591,16 @@ impl Render for FolioApp {
         if let Some(ghost) = self.render_tree_ghost(&t) {
             root = root.child(ghost);
         }
+        root = root.children(self.render_side_drag(cx));
         self.register_window_hooks(window, cx);
         self.meet_window_hooks(window, cx);
         // The meeting cards from the calendar (`cal_meet.rs`) and the toasts share the bottom-right
         // corner, the cards above: at the top they covered the calendar's «+» and view switcher.
         // Quill's corner (quill/corner.rs) is under them: they stack over its button or its chat.
-        let quill_h = self.quill.hub.read(cx).look.corner_height(f32::from(t.status_bar_height));
-        // With Ajustes open the toasts go over it (painted after the security overlays below): a toast from a
-        // switch in Ajustes was half hidden behind the dialog.
-        let settings_open = self.sec.settings.is_some();
-        let toasts_here = |this: &mut Self, positioned: bool, cx: &mut Context<Self>| if settings_open { None } else { this.render_toasts(positioned, cx) };
+        let quill_h = if phone { crate::phone::TOOLS + f32::from(Self::phone_insets(window).bottom) } else { self.quill.hub.read(cx).look.corner_height(f32::from(t.status_bar_height)) };
         root = root.child(self.quill.corner.clone());
         let cards = self.cal_meet_overlay(cx);
-        let toasts = toasts_here(self, false, cx);
+        let toasts = self.render_toasts(false, cx);
         let week = self.first_week_card(cx);
         if cards.is_some() || toasts.is_some() || week.is_some() {
             // left of the side column and its rail
@@ -1547,28 +1608,35 @@ impl Render for FolioApp {
             root = root.child(folio_ui::motion::tween(stack, "corner-stack", &t, quill_h + 12., t.motion_base, 0., |d, y| d.bottom(px(y))));
         }
         let meet_overlays = self.meet_overlays(cx);
-        if self.meet.sheet.is_some() {
+        if phone && self.meet.sheet.is_some() {
             folio_ui::overlays::mark_modal(window, cx);
         }
         for overlay in meet_overlays {
             root = root.child(overlay);
         }
+        // The dialogs of «Integraciones» cover the whole window.
+        if self.screens.main == MainView::Settings
+            && let Some(i) = self.sec.integ.clone().filter(|_| self.sec.settings.is_some())
+        {
+            root = root.children(i.update(cx, |i, cx| i.overlays(cx)));
+        }
         for overlay in self.security_overlays(cx) {
             root = root.child(overlay);
         }
-        if settings_open {
-            if let Some(toasts) = self.render_toasts(true, cx) {
-                root = root.child(toasts);
-            }
-        }
-        // Quill's sheets (set-up, consent, delete): over Ajustes, which can open them.
+        // Quill's sheets (set-up, consent, delete).
         root = root.child(self.quill.overlays.clone());
         // Questions of the local MCP server (quill/mcp_glue.rs): a client, a page to read, a change.
         root = root.child(self.quill.mcp_dialogs.clone());
+        root = root.child(self.text_menu.clone());
+        root = root.child(div().absolute().track_focus(&self.keys_focus));
         #[cfg(debug_assertions)]
         let root = root.children(crate::onb_scene::preview::overlay(window, cx));
         // Painted last: marks the end of the frame's CPU work.
         // (and tells Quill's mascots that a frame was drawn: one no longer painted stops its clock)
+        let me = cx.entity().downgrade();
+        let root = root.child(folio_ui::touch::layer(move |g, window, cx| {
+            me.update(cx, |this, cx| this.touched(g, window, cx)).ok();
+        }));
         let root = root.child(
             canvas(|_, _, _| (), move |_, _, window, cx| {
                 perf.borrow_mut().end_frame();

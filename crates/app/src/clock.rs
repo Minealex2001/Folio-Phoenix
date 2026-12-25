@@ -50,8 +50,8 @@ pub struct Clock {
 
 impl Clock {
     pub fn now() -> Self {
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now_ms = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
         Self { now_ms, offset_ms: local_offset_ms(now_ms) }
@@ -120,6 +120,19 @@ pub fn unix_offset_ms(utc_ms: i64) -> i64 {
         return 0;
     }
     tm.tm_gmtoff as i64 * 1000
+}
+
+#[cfg(target_arch = "wasm32")]
+/// The same, asked to the browser.
+pub fn unix_offset_ms(utc_ms: i64) -> i64 {
+    let d = js_sys::Date::new(&(utc_ms as f64).into());
+    -(d.get_timezone_offset() * 60_000.0) as i64
+}
+
+/// That long ago, or now if there is no such moment: a page's clock starts with the page.
+pub fn ago(d: web_time::Duration) -> web_time::Instant {
+    let now = web_time::Instant::now();
+    now.checked_sub(d).unwrap_or(now)
 }
 
 /// Greeting for a local hour: morning 5-11, afternoon 12-19, night otherwise.

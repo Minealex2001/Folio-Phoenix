@@ -57,7 +57,7 @@ fn streams_text_thinking_and_usage() {
     let done = r.unwrap();
     assert_eq!(text, "Hello!");
     assert_eq!(reasoning, "Miro la fuente 1.");
-    assert_eq!(done.usage, Some(Usage { prompt_tokens: 25, completion_tokens: 15 }));
+    assert_eq!(done.usage, Some(Usage { prompt_tokens: 25, completion_tokens: 15, ..Default::default() }));
     assert!(!done.truncated);
 
     let req = server.request(0);

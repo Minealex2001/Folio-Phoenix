@@ -106,6 +106,8 @@ pub struct Live {
     pub voice_prints: Vec<folio_meeting::proto::VoicePrint>,
     pub recognise: bool,
     pub voices: VoicesStep,
+    /// Quill Cloud is hearing it (`meet_far.rs`), or was.
+    pub far: Option<crate::meet_far::Far>,
     talk_score: u32,
     talking_muted: bool,
     /// Recording time since which the system track is exactly silent.
@@ -143,6 +145,7 @@ impl Live {
             voice_prints: Vec::new(),
             recognise: false,
             voices: VoicesStep::None,
+            far: None,
             talk_score: 0,
             talking_muted: false,
             silent_since: None,
@@ -242,6 +245,11 @@ impl Live {
         matches!(self.phase, Phase::Recording | Phase::Paused)
     }
 
+    /// Something is being done with what was recorded (not when Quill Cloud stopped halfway: that waits for the person).
+    pub fn is_processing(&self) -> bool {
+        self.phase == Phase::Processing && self.far.as_ref().is_none_or(|f| f.stop.is_none())
+    }
+
     /// Fold one engine event in.
     pub fn apply(&mut self, ev: EngineEvent) {
         match ev {
@@ -292,6 +300,11 @@ impl Live {
                 if !self.problems.contains(&p) {
                     self.problems.push(p);
                 }
+            }
+            EngineEvent::Recorded { session, duration_ms } => {
+                self.phase = Phase::Processing;
+                self.elapsed_ms = duration_ms;
+                self.far = Some(crate::meet_far::Far::new(session));
             }
             EngineEvent::Voices(v) => self.voice_prints = v,
             EngineEvent::Finished { segments, audio, duration_ms } => {
@@ -375,6 +388,9 @@ impl Live {
 
     /// Overall processing progress, 0..=1, over the steps the engine owns.
     pub fn processing_fraction(&self) -> f32 {
+        if let Some(f) = &self.far {
+            return f.fraction();
+        }
         let own: Vec<&StepState> = self.steps.iter().filter(|s| !matches!(s.step, Step::Summary | Step::Voices)).collect();
         let sum: f32 = own.iter().map(|s| if s.done { 1. } else { s.fraction.unwrap_or(0.) }).sum();
         sum / own.len().max(1) as f32

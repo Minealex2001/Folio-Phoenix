@@ -79,8 +79,8 @@ impl NavHistory {
         self.at = 0;
     }
 
-    #[cfg(test)]
-    fn current(&self) -> Option<&Place> {
+    /// The last place that counts: what is under a screen that is not one (a meeting, a preview).
+    pub fn current(&self) -> Option<&Place> {
         self.places.get(self.at)
     }
 }

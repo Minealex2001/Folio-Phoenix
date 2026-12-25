@@ -92,6 +92,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   nombres. Hay resúmenes por área en `docs/referencia/`. Si se propone algo distinto, decir qué hace la
   antigua.
 - **Mockup primero** para pantallas nuevas; el dueño lo valida antes de generar interfaz a escala.
+- **Las maquetas salen de la app real** (capturas y código actual), nunca de maquetas antiguas ni de un diseño inventado.
+- **Textos de interfaz cortos:** la frase mínima, sin párrafos que expliquen.
+- **Preguntar antes de cambiar** algo que contradiga lo que el dueño ha pedido, aunque el plan diga otra cosa (2026-12-22).
 - **Las animaciones son un requisito**, no un adorno: todo componente o pantalla nueva llega con su
   movimiento (entrada, salida, cambios de estado, selección) y respeta «Reducir movimiento».
 - Se impacienta con esperas largas en silencio: avisos breves de progreso.
@@ -104,7 +107,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `reuniones`).
 - Aspecto aprobado: superficies casi negras, acento verde musgo (elegible), títulos de página con serifa
   (opción serif/sans), barra lateral densa, tira de pestañas, propiedades de página en una línea, panel
-  derecho con barra de iconos en el borde (Esquema / Historial / Enlaces / Grafo), barra de estado inferior.
+  derecho con barra de iconos en el borde (Esquema, con «Enlaces» plegado al pie, e Historial; el grafo es solo el de la libreta, dueño, 2026-12-24 y 25), barra de estado inferior.
 - **Ventana** (maqueta `crates/ui/mockup/ventana/`, aprobada entera el 2026-12-15; detalle en el plan): menú de cuatro
   (Inicio, Tareas, Calendario, Reuniones), sin «Notas» ni «Quill», en iconos (por defecto) o en lista, a elegir en
   Ajustes › Apariencia y en el primer uso (`folio_ui::sidebar_nav`). **Quill, en un solo sitio** (`quill/corner.rs`):
@@ -126,6 +129,16 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   menú (`app_menu.rs`): barra de menús y Dock en macOS, botón «≡» (y F10) en Windows y Linux. Entradas nuevas del menú
   van ahí, no en otro sitio. Sin probar en la app con ratón; macOS y Linux «solo compila».
 - Los controles que vayan abajo a la derecha dejan sitio a Quill (`Look::button_width`, `corner_height`).
+- **Tamaño** (dueño, 2026-12-24): «Compacto», «Normal» (de serie en todas partes) y «Grande», en Ajustes › Apariencia
+  (`folio_ui::Density`). Toda medida sale de los tokens; un `px()` fijo que contenga texto se queda corto en «Grande»: probarlo ahí.
+  Lo que decide si algo cabe mira `Tokens::plain_width`, no el ancho de la ventana. La barra lateral y el panel derecho se
+  ensanchan por el borde (`side_resize.rs`): su ancho es `t.sidebar` / `t.side_panel`; `sidebar_width` es solo una medida.
+  Menú y panel derecho con nombres, opcionales; de serie solo en la web. Un título que se corta lleva el entero en un `Tooltip`.
+- **Menos ventanas emergentes** (dueño, 2026-12-24: «como que bloquea el uso de la aplicación»): lo nuevo va en una pestaña, en el panel derecho o en su propia
+  fila; maqueta aprobada: `crates/ui/mockup/sin-ventanas/`. Hecho: «Libretas» es una pestaña (`cloud/notebooks_page.rs`; el menú solo elige), Ajustes también (`MainView::Settings`; 2026-12-25; en una ventana estrecha, primero la lista y luego la página) y «Compartir» va en el panel derecho (`TAB_SHARE`). Lo que se deshace, con aviso y «Deshacer»; lo que no, en su fila. Sin páginas abiertas se ve Inicio, nunca una página vacía (`show_main`).
+  En su fila, `ask::ask_row`; junto al puntero, `Dialog::beside`; un flujo entero, en la columna derecha con `ask::aside` y su `ask::Flow` (una a la vez, Esc la cierra). `Dialog` centrado solo para
+  contraseñas, cuenta, permisos, borrados de la nube, invitaciones y avisos de fallo.
+- **Estado abajo, una sola palabra** (dueño, 2026-12-24): «Sincronizado» si la libreta está en la nube, «Guardado» si solo está en el equipo; nunca las dos.
 - La barra de formato sale al seleccionar texto; la fija es opcional (Ajustes › Editor).
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión
   en curso (tira de pestañas), presencia y compartir, cuenta, sincronización y avisos (barra de estado),
@@ -148,7 +161,158 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   memoria, chats e índice de Quill (el audio de reuniones solo si se activa); relleno de tamaños; sincronizar con la libreta
   bloqueada (opcional). Sin passkeys: código al correo o desde un dispositivo con sesión. Planes Gratis, Personal, Estudiante,
   Familiar (6 cuentas) y Teams; **en el móvil no se paga ni se gestiona la suscripción**; Android primero. Autoalojable gratis
-  para particulares y familias (6 cuentas como máximo); las empresas, con licencia. Sin revisión externa de la criptografía. Preguntas abiertas en el plan.
+  para particulares y familias (6 cuentas como máximo); las empresas, con licencia única por versión mayor (límite de editores por banda, 10/50/ilimitado, que cumple el servidor; se activa iniciando sesión con la cuenta de Folio que la
+  compró, y se comprueba solo los primeros meses, al ampliar de banda y al pasar de versión mayor; una licencia, un servidor; si se devuelve el cobro, se bloquea; panel de administración; parches 12 meses tras la siguiente; 2026-12-21). Propuesta
+  de planes y precios en el plan, 9.2 (Familiar, después del lanzamiento). Sin revisión externa de la criptografía. Preguntas abiertas en el plan.
+  Empezado el 2026-12-20: C0 (spike de CRDT, `docs/INFORME_CRDT.md`: Loro; marcas en línea como atributos del CRDT, nunca como
+  texto; borrado suave), C1a (`folio-store`: `hlc.rs`, `roles.rs`, `members.rs`, migración 11) y C1b
+  (`crates/store/src/crdt/`, migración 12: páginas y libreta como documentos Loro; SQLite sigue siendo lo que lee la app)
+  y C1c (bases de datos y lienzos como documentos propios `db:`/`canvas:`; tareas, tableros, columnas y tablas con JSON,
+  como mapas dentro de la página; tabla de tipos en `crdt/mod.rs`). Un tipo de bloque nuevo que guarde JSON en su texto
+  tiene que entrar en esa tabla, o dos dispositivos lo fusionarán letra a letra.
+  C2a (2026-12-21): `crates/cloud-proto` (formato de los lotes, sellado y claves; sin tokio ni ficheros), `crates/cloud-server`
+  (binario `folio-cloud`; cuenta de desarrollo solo con `--dev`) y `crates/sync` (`folio-sync`, sin interfaz). Cómo arrancarlo y
+  probarlo: `docs/FOLIO_CLOUD_DESARROLLO.md`.
+  C2b (2026-12-21): dos Folio sincronizando en la app; desde la C3c se hace con la interfaz. Mismo documento.
+  C3 partido en C3a (cuenta y claves, sin interfaz), C3b (passkeys), C3c (interfaz) y C3d (beta cerrada: Docker, TLS, correo, panel de
+  administración con invitaciones, dos PC). Las cuentas empiezan de cero: el backend antiguo y sus datos están borrados. Maqueta de la
+  interfaz aprobada (2026-12-21): `crates/ui/mockup/cloud/`. El código entre equipos es solo para recuperar el acceso.
+  C3a hecho (2026-12-21): `account.rs` en `cloud-proto`, `cloud-server` y `sync`; formatos en `docs/FOLIO_CLOUD_CRIPTO.md`.
+  Sin contraseñas escritas en el código ni en las pruebas (GitGuardian): se generan al ejecutar.
+  C3b hecho (2026-12-21): `passkey`, `desktop` y `link` en `cloud-server`, `sync` y `cloud-proto`; Windows Hello sin probar.
+  C3c hecho (2026-12-22): interfaz en `crates/app/src/cloud/` (entidad `Cloud`, `account_dialog/`, `settings_ui.rs`, `status_ui.rs`,
+  `conflicts.rs`), las no abiertas, desde la C3e. Una sesión abierta solo con el código del correo no da acceso a nada
+  hasta demostrar la contraseña, la clave de recuperación o una passkey; ninguna ruta nueva del servidor puede saltárselo.
+  Al publicar, unir, cifrar o desvincular, el motor suelta antes la libreta y se vuelven a abrir todos sus accesos.
+  C3d en marcha (2026-12-22): panel de administración hecho (`crates/cloud-server/src/admin/`, página en `src/web/admin/`, contrato en
+  `docs/FOLIO_CLOUD_PANEL.md`), copias del servidor, `https` en la app y «Tus datos» (correo, descarga y borrado de la cuenta; `account_dialog/yours.rs`, `export.rs`). Una ruta nueva del panel va en la tabla `ROUTES`; lo que borra, `Confirmed`.
+  C3e hecha (2026-12-23): calendarios propios y ajustes de la libreta, como registros por campo (`crates/store/src/crdt/rec.rs`,
+  migración 14); los ajustes son de cada persona. Memoria y chats de Quill
+  (`crdt/own.rs`, migración 15), cifrados para su dueño: `uid`, nunca `id`, en lo que viaje. Igual las suscripciones, las cuentas de
+  calendario (nunca su clave) y las voces (`crdt/own/things.rs`, migración 16). Los vectores de
+  Quill, un fichero cifrado por página (`quill_share.rs`, migración 17). El audio de reuniones, solo si se activa (`meetingAudio`),
+  y los ficheros de más de 32 MB, en trozos. Las libretas no abiertas también se sincronizan (`cloud/others.rs`):
+  quien quiera el fichero para él solo, `Cloud::reserve` antes. Las bloqueadas, con un
+  buzón cifrado (`cloud/boxes.rs`, `folio_sync::mailbox`; nunca se guarda la clave de la libreta). Poner, cambiar o quitar la contraseña de una
+  libreta publicada hace lo mismo en la nube (`cloud/password.rs`, `Account::set_own_password`): quien cambie el cifrado de una
+  libreta, `password::want` antes. Con eso está hecho todo lo de la C3e.
+  C4 hecha (2026-12-23): qué ocupa el espacio y liberarlo (`cloud/space_dialog.rs`), copias en la nube (`cloud/copies.rs`; por libreta, apagadas al
+  principio, selladas con la clave de cuenta), historial de páginas entre equipos (`crates/store/src/history_share.rs`, migración 18; en
+  `history_view.rs`, `id < 0` es una versión que solo está en la nube) y planes en el panel. Decidido por el dueño: **las copias se guardan en el propio
+  servidor, nada de S3**; 7 últimas y 14 días sin poder borrarse (`crates/cloud-server/src/copies.rs`; ninguna ruta puede saltárselo); la beta las tiene.
+  C5 (web, `docs/INFORME_WEB.md`): C5a y C5b hechas (2026-12-23), sin nada visible: `folio-store` y `folio-sync` funcionan en Chromium, en un worker
+  (`crates/web-check`, `tools/ci/web-check.sh`). En esos dos crates: ficheros con `folio_store::fs`, reloj con `web_time` y tareas con `crate::rt`,
+  nunca `std::fs`, `std::time::Instant` ni `tokio::spawn`; si no, la web deja de compilar o de funcionar.
+  C5c hecha (2026-12-23): `crates/app` entera en el navegador (`web.rs`, `web/`, `docs/FOLIO_WEB.md`); probada en Chromium. En `crates/app`:
+  `crate::threads`, `crate::picker` (ficheros y portapapeles) y `clock::ago`, nunca `std::thread`, `cx.prompt_for_paths` ni restar a un `Instant`.
+  `app.folio.com.es` va en Cloudflare Pages (`web.yml`; a mano desde una rama, Release con «Sistemas» `web`); cada Folio Cloud lleva la suya
+  (`site.rs`). Cloudflare automático en el panel (`home/cloudflare.rs`), sin probar con una cuenta real.
+  C5d empezada (2026-12-23): Quill con la clave del usuario, web instalable y sin conexión, «Descargar Folio» (`desktop_only.rs`). Lo que espera a un
+  modelo va con `threads::job` y las funciones `_later`, nunca bloqueando un hilo. Al sincronizar, lo escrito sale cada 0,5 s (`WriterHandle::set_live`).
+  Los eventos de cuentas y suscripciones viajan en un fichero cifrado por calendario (`store/src/calendar/shared.rs`, migración 19); la web solo los enseña.
+  Los del calendario del sistema, solo si el usuario lo enciende («Ver también en mis otros equipos», apagado; `cal_account_share`); allí son `system-far`.
+  Passkeys en la web (2026-12-24, `sync/src/passkey/web.rs`): solo donde `folio_sync::passkey::usable(base)`; Firefox y WebKitGTK (motor de Safari) probados; tablet emulada también.
+  Teléfono (2026-12-24, `phone.rs`): menos de 600 px, el marco de la maqueta móvil elegida; se pregunta con `tokens(cx).phone` y se ve en escritorio con
+  `FOLIO_TEST_WINDOW=390x760` (debug). Todo ancho fijo de más de 340 px necesita ahí su límite. Emulado en Chromium; sin un teléfono de verdad.
+  En el teléfono el primer uso y los `Dialog` son hojas pegadas abajo (`onb_scene.rs`, `overlays.rs`) y el teclado se mide con `touch::keyboard_height`, nunca
+  con `insets().ime`. Dos columnas en una pantalla nueva: una en el teléfono (en la memoria de Quill, las opciones van en una hoja).
+  Repaso de todas las pantallas a 412 px (2026-12-24): botones de una cabecera, sin palabras si no caben (`theme.phone` en los bloques); filas de una lista,
+  dos líneas en vez de columnas; `SettingsRow`, `Segmented` y `Dialog` ya se adaptan solos. Lo que se desliza de lado, `touch::sideways`, nunca
+  `overflow_x_scroll` a secas: con el dedo se movía también al bajar. En `.ftl`, un espacio inicial se escribe `{ " " }` (Fluent lo quita).
+  Al abrir o cambiar de libreta se ve siempre Inicio (dueño, 2026-12-24).
+  Dedo y lápiz (dueño, 2026-12-24: también en portátiles táctiles): capa común en `crates/ui/src/touch.rs`; lo que solo sale al pasar el ratón,
+  `touch::hidden` / `touch::faint`; lo que sigue al dedo sin esperar, `touch::direct()`. GPUI no lee los dedos en Windows ni en Linux: los lee
+  `crates/app/src/fingers/` (X11 y Wayland probados con pantalla simulada; Windows solo compila). Barra y gestos del teléfono: `prefs::PhoneTool`.
+  Lo que dependa de las teclas de un Mac, con `keys::mac()`, nunca `cfg!(target_os = "macos")`: en la web lo dice el navegador.
+  Archivos que se arrastran o se pegan en la web (2026-12-24): `web/page.js` se los da a Folio (`web::dragged`, `web::dropped`, `web::pasted`), que
+  hace de ellos el mismo `ExternalPaths` del escritorio; en la página caen donde marca la línea (`PageView::add_files`). Un archivo que la libreta no
+  tiene todavía y viene de otro equipo no es un error: `attach::awaited` / `ImgState::Awaited`, «Pendiente de sincronizar».
+  Ecuaciones y Mermaid en la web: sin hilos (`folio_formula::guard::run_here`) y con `vendor/mermaid-rs-renderer` (0.3.1 con `web_time`).
+  «Ordenador ajeno», integridad y versión firmada de la web (2026-12-24): `cloud/away.rs`, `tools/web/build.sh` (`data-sums`), `update/src/page.rs`,
+  `cloud/web_page.rs`. Un fichero nuevo de la página lleva su suma o el navegador no lo carga.
+  **C6, Android nativo** (2026-12-24, `docs/FOLIO_MOVIL.md`): `crates/mobile` (núcleo, UniFFI), `android/` (Kotlin y Compose), `tools/folio-calls`. Solo Inicio,
+  Tareas, Calendario, árbol, búsqueda y páginas; lo demás no se enseña hasta que funcione. Textos en `mobile.ftl` (`tr("…")` en los `.kt`, comprobado por
+  `folio-i18n`). CI: «Sistemas» `android` (emulador contra un servidor real). Los accesos de una libreta (`notebooks.rs`) están ahora en `folio-store`.
+  Android con el marco de la maqueta (2026-12-24): secciones, árbol, paleta, pestañas, panel, editor y gestos; ajustes del teléfono en `Likes.kt`. Las pantallas se ven sin
+  emulador con `Pictures.kt` (`docs/FOLIO_MOVIL.md`). `dateparse` vive ahora en `folio-store`; las favoritas, en los ajustes de la libreta (`notebook_prefs::favorites`).
+  Avisos de tareas y sincronizar en segundo plano: `Reminders.kt` y `Meanwhile.kt`.
+  Lienzo con lápiz (2026-12-24, `BoardView.kt`, `crates/mobile/src/draw.rs`): presión, goma, botón del S Pen; el grosor sale de `Stroke::widths`. Desde el móvil también se
+  añaden y cambian tarjetas (`CanvasAct`), con paletas y color a medida. Sin «Nota» en el «+»: solo Página y Tarea (dueño, 2026-12-24).
+  En un campo de texto nada propio dentro de lo que se escribe: descoloca la escritura a mano de Samsung (`Pictures.handwriting`).
+  Calendario en Android (2026-12-24, `ui/Calendar.kt`, `crates/mobile/src/calendar.rs`): eventos propios completos; los de cuentas solo se ven. La bandeja de entrada
+  es solo el sitio por defecto de una tarea, sin botón propio; se elige página y se recuerda (`Likes.into`; en el PC, `capture_into.rs`).
+  Quill en Android (2026-12-24, `crates/mobile/src/quill/`, `ui/Quill.kt`, `Gemini.kt`): mismos chats y permisos que en el PC (lo común vive en `folio-quill`: `permits.rs`,
+  `providers.rs`, `budget.rs`), con clave propia o **Gemini Nano** en el teléfono, que solo contesta (sin herramientas). Los chats guardados tienen el formato del escritorio.
+  Libretas con contraseña en Android (2026-12-24): crear, clave de recuperación, huella (`crates/mobile/src/quick.rs`, `Finger.kt`, sin probar en un teléfono) y cierre automático al volver.
+  Compartir hacia Folio (`Shared.kt`), cámara, seis widgets configurables, también de una libreta que no es la abierta (2026-12-25, maqueta aprobada
+  `crates/ui/mockup/widgets/`: `Widgets.kt`, `WidgetLooks.kt`, `crates/mobile/src/widgets.rs`) y accesos del icono; de una libreta con contraseña, el widget solo dice cuántas tareas.
+  Reuniones en Android (2026-12-24, `crates/mobile/src/meeting.rs`, `Meetings.kt`, `ui/Meetings.kt`): solo el micrófono, con el motor de `crates/meeting` y Whisper en el
+  teléfono (`whisper.rs`), sin separar hablantes. En el PC, «Transcribir otra vez» (menú de la reunión, con un hablante como mucho; `meet_again`, `journal::stage`) la rehace con hablantes. El modelo de la reunión vive en `folio-core::meeting`. Sin probar en un teléfono.
+  Una reunión recuerda qué aparato la graba (`meetingNoteRecorder`, `Meeting::elsewhere`): los demás dicen «Grabándose en…», nunca «interrumpida», durante 24 h.
+  En el móvil, antes de grabar hay una hoja (nombre, página, idioma), también desde el «+»; se renombra, se descarta y se elimina (dueño, 2026-12-24).
+  Archivos, tablas, bases de datos, ecuaciones y Mermaid en Android (2026-12-24, `crates/mobile/src/rich.rs`, `ui/Things.kt`, `ui/Data.kt`); las tablas viven ahora en
+  `folio_core::table` y las tareas y tableros en `folio_interop::{task_block, kanban}` (tablero de página: `crates/mobile/src/kanban.rs`, `ui/Kanban.kt`); el modelo y la colocación del grafo, en `folio_store::{graph_model, graph_layout}` (`ui/Graph.kt`). Lo que sale de la libreta hacia otra aplicación, siempre con `Lent` (copia que se borra).
+  **C7, compartir libretas** (2026-12-24, maqueta aprobada `crates/ui/mockup/compartir/`): `folio_sync::share`, `cloud/share.rs`, `cloud/share_dialog.rs`,
+  `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta
+  desde el marco de la app, `cloud_read_only(cx)`; en una página, `hdr.locked` ya vale para el lector. Equipos (Teams): maqueta aprobada
+  (`crates/ui/mockup/equipos/`), diseño en `docs/FOLIO_CLOUD_EQUIPOS.md`. El menú de libretas es solo para elegir (dueño, 2026-12-24: «se está llenando mucho»).
+  Equipos hechos (2026-12-24): `team.rs` en `cloud-proto` y `sync`, `cloud-server/src/teams.rs`, y Ajustes › Folio Cloud › «Equipo» (`cloud/team_ui.rs`). El dueño
+  de la libreta es el equipo: quien administra es `Editor` en el almacén, y si decide lo dice `Sharing::owned`. Un plan de equipo (`Plan::team`) se da en el panel.
+  **Calendario conjunto** (dueño, 2026-12-24; `crates/store/src/calendar/joint.rs`, migración 20): apagado de serie; lo enciende quien decide sobre la libreta
+  (Compartir) y cada persona enseña los suyos (solo título, hora, lugar y repetición). Los ajenos son fuentes `joint`: solo se ven, nunca se leen ni se escriben
+  (`syscal::elsewhere`). Los calendarios propios piden `Action::OwnCalendars`: quien edita solo los pone si está encendido.
+  En Android (2026-12-24): `crates/mobile/src/{share,team}.rs`, `ui/People.kt`, `ui/Crews.kt`; solo caras, sin cursores ajenos. Un equipo se crea, y se le pasan
+  libretas, solo en el ordenador.
+  **C8, publicar páginas** (2026-12-25, maqueta aprobada `crates/ui/mockup/publicar/`): `cloud-proto/src/page.rs`, `interop/src/web.rs` (la página como HTML y la
+  copia), `sync/src/pages.rs`, `cloud-server/src/pages.rs` (`/p/…`), `cloud/publish.rs` y `publish_ui.rs`; en Android, `publish.rs`, `Pages.kt`, `ui/Publish.kt`.
+  «Solo con el enlace» va cifrada (la clave, tras la `#`, nunca llega al servidor) y «Cualquiera» no. Es una copia: lo que cambia sale con «Actualizar» o
+  «Actualizar sola». El nombre y «Que se pueda duplicar», a decisión de quien publica. Una etiqueta HTML nueva en `interop/src/html.rs` tiene que entrar en
+  `page::TAGS`, y una clase, en `cloud-server/src/web/page/page.css`, o la página no se publica o sale sin estilo. Avisos y retirar: «Publicado» en el panel. Las
+  páginas pueden tener su propio nombre (`--pages-domain`, ajuste `pages`): ahí no contesta nada más.
+  **Ajustes en todos los equipos** (dueño, 2026-12-25, maqueta aprobada `crates/ui/mockup/ajustes-nube/`): `settings.rs` en `cloud-proto`, `cloud-server` y
+  `sync`; en la app, `cloud/prefs_sync.rs` y Ajustes › Folio Cloud › «Ajustes». Un ajuste nuevo que valga para todos los equipos va en `APP`, `MEET` o `QUILL`
+  de `prefs_sync.rs` (con nombre en `name_of`); el que sea de cada equipo lleva `prefs_sync::only_here` en su fila. Las claves de los proveedores viajan
+  selladas y solo de llavero a llavero; las contraseñas de calendarios y los secretos de herramientas externas, no.
+  En Android (2026-12-25), `crates/mobile/src/settings.rs` y `Synced.kt`: solo los que tienen sentido en el teléfono.
+  **C9, planes y pagos** (dueño, 2026-12-25; `crates/cloud-server/src/billing/`, migración 16; `docs/FOLIO_CLOUD_PANEL.md`, «Cobros»): Stripe, todo desde el panel, con un
+  Stripe de mentira en `--dev` (`/dev/stripe/…`). Un aviso de Stripe solo hace que se le pregunte: nunca se cree lo que trae. En Folio, `plan_row` en
+  `cloud/settings_ui.rs` lleva a la web; en el móvil no se vende ni se enlaza. **Estudiantes: de cualquier tipo** (universidades de todo el mundo, institutos y FP de
+  España); un centro desconocido lo aprueba el dueño en el panel. Sin probar con una cuenta de Stripe de verdad.
+  **C10, licencias de empresa** (2026-12-25, `crates/cloud-server/src/license/`, migración 17, `docs/FOLIO_CLOUD_LICENCIAS.md`): quien escribe `members` pasa por
+  `license::within` (tope de editores, 402). Sin licencia buena, todo lo que no sea público contesta 503. `license-keys.txt`, vacío hasta que el dueño dé la clave de su panel.
+  Sin Docker: `folio-cloud install` (`src/install/`, servicio de systemd y de Windows; doble clic en Windows); solo la CI lo instala de verdad (`tools/ci/cloud-service.*`).
+  **Asistente del teléfono** (dueño, 2026-12-24, maqueta `crates/ui/mockup/asistente/`): `Assistant.kt`, `Hands.kt`, `ui/Assistant.kt`; lo que se dice lo entiende
+  `crates/mobile/src/orders.rs` sin modelo (linterna, llamar, alarma…). No puede servir solo para la libreta: también maneja el teléfono. Sin probar en un teléfono.
+  Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de
+  invitación que abren la app (`passkey.rs`, `Passkeys.kt`): solo cuando el servidor conoce la firma de Folio (`crates/cloud-server/android-cert.txt`, vacío hasta
+  que el dueño cree la clave; pasos en `docs/FOLIO_MOVIL.md`). Sin probar en un teléfono.
+  **Clave de cuenta nueva al quitar un equipo** (dueño, 2026-12-25; `cloud-proto/src/renew.rs`, `sync/src/ring.rs`, `cloud-server/src/rotate.rs`, migración 19): lo
+  que se selle con la clave de cuenta se abre con `Ring::keys` (la de ahora y las anteriores) y se sella solo con la de ahora; una identidad ajena se compara
+  siguiendo su cadena (`Lines`), nunca a secas.
+  La Nightly y las de desarrollo usan otro servidor (`cloud::folio_server`), nunca el definitivo.
+  **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
+  (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:
+  los edita el dueño en su panel de administración.
+  Imagen de Docker en `deploy/docker/`; guía del servidor propio en `docs/FOLIO_CLOUD_SERVIDOR.md`; la del público la tiene el dueño y no va en el repositorio (dueño, 2026-12-23).
+  El dueño lo pondrá en su NAS (UGREEN DXP2800 GT, x86-64): `tools/windows/cloud-image.ps1` hace la imagen en su PC y deja el `.tar` con su `compose.yml`. El panel, con
+  un nombre solo para la red de casa (`FOLIO_PANEL_DOMAIN`) o
+  `tools/windows/cloud-panel.ps1` (túnel SSH). Puertos propios (dueño, 2026-12-23: «que no sean comunes, como Minecraft»): 23650 Folio, 23651 panel,
+  23652 panel de pruebas, 23653/23654 Caddy (forma con opciones: el router lleva a esos dos su 80 y su 443). Con `home` y `public`, solo el 443 del router al 23650.
+  **Servidor propio «plug and play»** (dueño, 2026-12-23; antes que la web): un contenedor sin nada que rellenar, asistente en el navegador y Ajustes en el panel.
+  Maqueta aprobada: `crates/ui/mockup/autoalojar/` (`NOTAS.md`). Hecho (2026-12-23): `folio-cloud home` (`crates/cloud-server/src/home/`, contrato en
+  `docs/FOLIO_CLOUD_PROPIO.md`, `deploy/propio/`), con contraseña y HTTPS con huella (`cloud-proto/src/pin.rs`, `sync/src/pinned.rs`). El público
+  sigue con `deploy/docker/` y sus opciones. La imagen de ghcr.io sale de `cloud-image.yml`, que solo publica desde `master`. Sin probar en un NAS.
+  **Instalar sin comandos** (dueño, 2026-12-23, tajante: «tiene que ser lo más fácil posible»): el usuario solo pega el compose; nada de `.env`, permisos,
+  secretos ni SSH. Todo lo demás, en el navegador. El servidor público tiene sus ajustes en el panel (`/api/settings`, kv `rules`; los planes siguen mandando
+  en el espacio por persona). Maqueta de instalar y conectar, aprobada: `crates/ui/mockup/instalar/`. Hecho (2026-12-23): Folio busca el servidor en la red o basta
+  con la IP (`folio_sync::find`), y el servidor público usa el mismo asistente y contraseña desde casa (`folio-cloud public`, imagen `--target public`). La web irá en `app.folio.com.es` y se podrá usar sin
+  cuenta: entonces todo vive en el navegador y se pierde al borrar sus datos (con aviso).
+  Entrar en la web con Folio (2026-12-23): `crates/cloud-server/src/oauth/`, solo el servidor (la web es otro repositorio). Una ruta
+  para la web lleva `Access::Website`; un token suyo no abre nada más. Beta cerrada en `api.folio.com.es`; pruebas en `cloud-dev`.
+  Maqueta del panel de administración aprobada (2026-12-22, con tres ediciones, planes, descuentos y licencias): `crates/ui/mockup/admin/`.
+  PR #78 (enlazado a la #59; lo fusiona el dueño, que lo pidió listo el 2026-12-25). **Toda escritura del almacén
+  comprueba el rol** con `self.require(Action::…)?`; un método nuevo que escriba sin esa línea hace fallar
+  `roles::tests::every_writing_method_checks`.
 - Imágenes de referencia iniciales: los PNG «Folio 2.0…» y «Panel Folio 2.0…» en `E:\Repositories\Folio\`.
 - La razón de la reescritura es que la app Flutter «no tenía alma»: el aspecto y el tacto importan.
 
@@ -190,7 +354,12 @@ Decidido por el dueño (2026-12-10):
 
 - Modelos: local, a ser posible con un motor embebido en Folio para que no haga falta instalar otra app
   (y también Ollama o LM Studio si ya los tiene), o con la clave del usuario (OpenAI, Claude, Gemini…); él elige y sabe
-  que la calidad no es la misma. Quill Cloud queda para más adelante.
+  que la calidad no es la misma. **Quill Cloud** (2026-12-25, `docs/QUILL_CLOUD.md`, maqueta aprobada `crates/ui/mockup/quill-cloud/`): servidor
+  (`crates/cloud-server/src/ink/`, `cloud-proto/src/ink.rs`, migración 18, página del panel) y Folio (`crates/quill/src/cloud.rs`, `quill/cloud_ui.rs`; en Android, `quill.rs`), hechos; sin probar con un proveedor de verdad. Un envoltorio de `ChatProvider` tiene que reenviar `answered_by`. Varios proveedores con balanceador, también
+  en servidores propios. **En Folio no salen nombres de modelos**, solo «Rápida» / «Capaz». Nada de lo que se pregunta se registra ni se guarda.
+  Transcribir reuniones y crear imágenes en la nube (2026-12-25): hecho el servidor (`ink/media.rs`, `llm/src/media.rs`, panel) y el núcleo que parte y comprime la
+  grabación (`meeting/src/far.rs`, `flac.rs`). En Folio (maqueta aprobada `crates/ui/mockup/quill-voz/`): `quill/src/{hearing,pictures}.rs`, `quill/draw.rs`, `page_draw.rs`;
+  en Android, `meeting.rs` y `quill/pictures.rs`. Texto, voz e imagen piden permiso por separado (`cloud::What`). Protocolo del worker 9: recompilar con `./x.ps1 worker`.
 - Memoria automática (hechos de chats, notas y reuniones), visible y editable, con un interruptor por
   fuente y chat temporal. Memoria e índice viven dentro de cada libreta, cifrados con ella; Quill no cruza
   datos entre libretas. Aprender con un modelo local está activado por defecto si el PC puede.
@@ -286,7 +455,7 @@ Decidido por el dueño (2026-12-10):
 - «Cifrada» viene preseleccionada. La clave de recuperación se puede saltar solo tras un aviso serio.
   «Hazlo tuyo», «En tu equipo» y «Extras» se pueden saltar.
 - Sin estadísticas de uso; informes de fallo apagados por defecto. «Abrir al iniciar» apagado por defecto.
-- Quill aparece como «Próximamente» hasta que exista. Folio Cloud, fuera por ahora.
+- Quill aparece como «Próximamente» hasta que exista.
 - Importar el Folio anterior tiene que abrir también las libretas cifradas (en Flutter era lo normal).
 - El acceso anticipado es gratuito, quizá con lista de espera al principio, con migración guiada desde el
   Folio anterior, y con macOS y Linux desde el primer día.
@@ -295,7 +464,7 @@ Decidido por el dueño (2026-12-10):
   firma los comprará más adelante.
 - **Primer uso con Quill de guía** (dueño, 2026-12-15; maqueta `quill.html`, aprobada; sustituye el aspecto y los pasos de
   arriba): Bienvenido a Folio · Hola, soy Quill · libreta · protección · contraseña · clave · Hazlo tuyo · En tu equipo ·
-  Reuniones · Quill. «Extras» ya no existe. En los pasos con pestañas, «Continuar» pasa por todas antes de cambiar de paso y
+  Folio Cloud (2026-12-23; no sale si ya hay cuenta) · Reuniones · Quill. «Extras» ya no existe. En los pasos con pestañas, «Continuar» pasa por todas antes de cambiar de paso y
   «Dejar como está» / «Ahora no» salta el paso entero. Escena en `onb_scene.rs` (no decide nada), pasos en
   `onboarding.rs` y `onboarding/`.
 - El PDF exportado vale como está para el acceso anticipado.
@@ -332,7 +501,7 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
 - Nightly local de Windows: `tools\windows\nightly.ps1 [-Instalar] [-Abrir]` (instalador hecho con `folio-setup --pack`
   en `target\nightly`, sin firmar; ver `docs/ACTUALIZACIONES.md`).
 - CI parcial (tools/ci/scope.sh): a mano, Actions › CI › Run workflow con «paquetes» (`core store app`…) y «sistemas»
-  (`windows macos linux`); o en el mensaje de un commit fuera de `master`, `[ci: core store]` y
+  (`windows macos linux android`); o en el mensaje de un commit fuera de `master`, `[ci: core store]` y
   `[ci-sistemas: linux]`. En `master` siempre corre entera; una ejecución parcial no guarda caché.
 - Máquinas Mac de GitHub (2026-12-14): son pocas a la vez y a veces no hay. Por eso la Release no espera a
   nadie (dueño, 2026-12-15): cada sistema se publica, con su entrada del índice, en cuanto termina

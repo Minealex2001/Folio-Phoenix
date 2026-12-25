@@ -11,7 +11,9 @@ pub mod database;
 pub mod canvas;
 pub mod extensions;
 mod inline;
+pub mod meeting;
 mod queue;
+pub mod table;
 mod vault;
 mod write;
 
@@ -266,6 +268,26 @@ pub fn parse_inline(text: &str) -> Vec<Span> {
     inline::parse(text)
 }
 
+/// Write formatted runs back as Folio's Markdown-inline text: the inverse of [`parse_inline`].
+/// `parse_inline(&spans_to_inline(&s))` gives back `s` (adjacent equal runs merged), except that
+/// emphasis cannot start or end on a space, so such spaces lose that mark. For every text `t`,
+/// `parse_inline(&spans_to_inline(&parse_inline(t)))` equals `parse_inline(t)`.
+pub fn spans_to_inline(spans: &[Span]) -> String {
+    inline::spans_to_inline(spans)
+}
+
+/// [`spans_to_inline`] for a Markdown file: highlights in a colour other than yellow are written as
+/// Obsidian's Highlightr plugin writes them (`<mark style="background: #RRGGBBA6;">…</mark>`).
+pub fn spans_to_markdown_inline(spans: &[Span]) -> String {
+    inline::spans_to_markdown_inline(spans)
+}
+
+/// Adjacent runs with the same marks and link joined, empty runs dropped (math runs stay apart only
+/// in [`parse_inline`]'s output; here they join like any other equal runs).
+pub fn merge_spans(spans: &[Span]) -> Vec<Span> {
+    inline::merge_spans(spans)
+}
+
 /// Serialize a block as one canonical JSONL line (sorted keys, no
 /// whitespace), matching the Flutter app's encoder.
 pub fn block_to_canonical_json(block: &Block) -> String {
@@ -302,4 +324,20 @@ fn sort_value(v: serde_json::Value) -> serde_json::Value {
 pub fn canonicalize_json_line(line: &str) -> anyhow::Result<String> {
     let v: serde_json::Value = serde_json::from_str(line)?;
     Ok(serde_json::to_string(&sort_value(v))?)
+}
+
+/// Lowercase and drop the common Spanish accents, so "titulo" finds "Título".
+pub fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            c => c,
+        })
+        .collect()
 }

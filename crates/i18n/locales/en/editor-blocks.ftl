@@ -1,3 +1,5 @@
+editor-blocks-awaited = Waiting to sync
+editor-blocks-awaited-hint = It will show as soon as it arrives
 editor-blocks-choose-file = Choose file
 editor-blocks-url-placeholder = Address: https://…
 editor-blocks-address = Address
@@ -31,6 +33,10 @@ editor-blocks-column = Column
 editor-blocks-remote-image = Remote image · { $host }
 editor-blocks-load-image = Load image
 editor-blocks-image-drop = Paste or drop an image here
+editor-blocks-files-failed = { $count ->
+    [one] A file could not be added
+   *[other] { $count } files could not be added
+}
 editor-blocks-image-failed = Couldn’t load the image
 editor-blocks-ask-quill = Ask Quill ({ $shortcut })
 editor-blocks-quill-blocks = Quill · { $n } blocks

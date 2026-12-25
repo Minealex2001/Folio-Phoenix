@@ -1,8 +1,6 @@
 shell-menu-right-panel = Panel derecho
 shell-menu-outline = Esquema
 shell-menu-history = Historial
-shell-menu-links = Enlaces
-shell-menu-graph = Grafo
 shell-menu-theme = Tema
 shell-menu-like-the-system = Como el sistema
 shell-menu-light = Claro
@@ -18,6 +16,7 @@ shell-menu-show-floating-window = Mostrar la ventana flotante
 shell-menu-go-to-the-meeting-page = Ir a la página de la reunión
 shell-menu-stop = Detener
 shell-menu-record-meeting = Grabar reunión
+shell-menu-install-web = Instalar como aplicación…
 shell-menu-about-folio = Acerca de Folio
 shell-menu-check-for-updates = Buscar actualizaciones…
 shell-menu-settings = Ajustes…

@@ -13,7 +13,7 @@
 //! The log never gets a name: counts and ids only.
 
 use std::rc::Rc;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_meeting::proto::VoicePrint;
 use folio_meeting::voices::{Ask, Assignment, KnownVoice, Verdict, recognise};
@@ -78,7 +78,7 @@ pub fn outcome_line(a: &[Assignment]) -> String {
 
 /// Compare a meeting's prints with the notebook's saved voices and keep the outcome per speaker. Runs on the writer.
 pub fn recognise_in(store: &mut Store, meeting: &str, page: &str, prints: &[VoicePrint], attendees: &[String], attendees_first: bool) -> anyhow::Result<Vec<Assignment>> {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let known: Vec<KnownVoice> = store.voices_list()?.into_iter().map(|v| KnownVoice { id: v.id, name: v.name, model: v.model, vector: v.vector }).collect();
     let a = recognise(prints, &known, &Ask { attendees, attendees_first, rejected: &[] });
     let rows: Vec<NewMeetingVoice> = prints
@@ -109,11 +109,14 @@ pub fn load(store: &Store, meeting: &str, notebook: &str) -> anyhow::Result<Page
 }
 
 /// Rename the lines of every recognised speaker to its name. Returns how many speakers were renamed.
-pub fn apply_known(block: &mut folio_core::Block, a: &[Assignment]) -> usize {
+pub fn apply_known(block: &mut folio_core::Block, a: &[Assignment], names: &[(String, String)]) -> usize {
     let mut n = 0;
     for x in a {
         if let Verdict::Known { name, .. } = &x.verdict
-            && crate::meeting::rename_speaker(block, &x.speaker, name)
+            && let who = names.iter().find(|n| n.0 == x.speaker).map_or(&x.speaker, |n| &n.1)
+            // (a name somebody wrote stays)
+            && folio_meeting::proto::is_generic_speaker(who)
+            && crate::meeting::rename_speaker(block, who, name)
         {
             n += 1;
         }
@@ -392,9 +395,15 @@ mod tests {
         let mut b = crate::meeting::new_block("b".into(), "R", None);
         crate::meeting::store_recording(&mut b, &segs, 0, 2, "");
         let x = [a("Hablante 1", Verdict::Known { voice_id: 1, name: "Ana Ruiz".into() }), a("Hablante 2", Verdict::Proposal { voice_id: 2, name: "Marta".into() })];
-        assert_eq!(apply_known(&mut b, &x), 1);
+        let mut again = b.clone();
+        assert_eq!(apply_known(&mut b, &x, &[]), 1);
         let m = Meeting::from_block(&b).unwrap();
         assert_eq!(m.speakers(), vec!["Ana Ruiz".to_string(), "Hablante 2".to_string()]);
+        // Transcribed again: the first voice is «Hablante 2» in the meeting now.
+        let names = [("Hablante 1".to_string(), "Hablante 2".to_string()), ("Hablante 2".to_string(), "Hablante 1".to_string())];
+        assert_eq!(apply_known(&mut again, &x, &names), 1);
+        let m = Meeting::from_block(&again).unwrap();
+        assert_eq!(m.speakers(), vec!["Hablante 1".to_string(), "Ana Ruiz".to_string()]);
     }
 
     #[test]

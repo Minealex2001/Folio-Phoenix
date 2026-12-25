@@ -1,13 +1,13 @@
 meet-voices-remember-card = Remember the voices I name
 meet-voices-remember-card-sub = Only in this notebook, encrypted
 meet-voices-remember-pop = Remember this voice
-meet-voices-remember-pop-sub = To recognize it in other meetings. Only in this notebook, encrypted; it never leaves this computer.
+meet-voices-remember-pop-sub = To recognize it in other meetings in this notebook. If you sync it, it goes encrypted and only to your devices.
 meet-voices-section = Fills in the names of people you already named in other meetings of this notebook. Each notebook has its own voices.
 meet-voices-privacy-title = What’s saved and where.
-meet-voices-privacy-body = For each voice, a voiceprint: a list of numbers used to compare it that can’t be played back. It lives inside the notebook, encrypted with it, and goes in its backups; it never leaves this computer, isn’t included in exports and isn’t used across notebooks.
+meet-voices-privacy-body = For each voice, a voiceprint: a list of numbers used to compare it that can’t be played back. It lives inside the notebook and goes in its backups. If you sync the notebook, it goes encrypted to your other devices and nobody else can read it. It isn’t included in exports or used across notebooks.
 meet-voices-privacy-biometric = A voiceprint is biometric data: only remember people who agree to it.
 meet-voices-privacy-listen = “Listen” uses the audio of their latest meeting while it’s kept; no audio is stored separately.
-meet-voices-processing = Voices are compared on this computer. Neither the audio nor the voiceprints leave it.
+meet-voices-processing = Voices are compared on this computer.
 meet-voices-live = The names of who’s speaking arrive when you stop: that’s when voices are separated and known ones are recognized.
 meet-voices-known-one = { $names } recognized by voice
 meet-voices-known-many = { $names } recognized

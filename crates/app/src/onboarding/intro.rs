@@ -25,6 +25,9 @@ impl Onboarding {
     // -- welcome -----------------------------------------------------------------------------------
 
     pub(super) fn welcome_body(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        if self.phone.is_some() {
+            return self.welcome_phone(t, cx);
+        }
         let feature = |icon: IconName, name: &'static str, text: &'static str| {
             parts::plate(t)
                 .flex_1()
@@ -45,11 +48,28 @@ impl Onboarding {
             .child(feature(IconName::FileText, folio_i18n::tr_static!("onb-feat-notes"), folio_i18n::tr_static!("onb-feat-notes-text")))
             .child(feature(IconName::SquareCheck, folio_i18n::tr_static!("onb-feat-tasks"), folio_i18n::tr_static!("onb-feat-tasks-text")))
             .child(feature(IconName::Mic, folio_i18n::tr_static!("onb-feat-meetings"), folio_i18n::tr_static!("onb-feat-meetings-text")));
+        // Who comes back with an account does not make a notebook first. On a computer it is in «Traer lo que ya tengo».
+        let web = cfg!(target_arch = "wasm32");
+        let cloud = self.cloud.read(cx);
+        let signed = !matches!(cloud.session(), crate::cloud::Session::None);
+        let email = cloud.email().filter(|_| signed);
+        let account = web.then(|| {
+            div()
+                .rounded(t.radius_lg)
+                .bg(t.surface.opacity(0.88))
+                .child(Button::new("onb-w-account", if signed { folio_i18n::tr_static!("cloud-acct-see-notebooks") } else { folio_i18n::tr_static!("onb-welcome-account") }).outline().size(ControlSize::Xl).on_click(cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::CloudNotebooks))))
+        });
+        let foot: SharedString = match email {
+            Some(e) => folio_i18n::tr!("onb-welcome-foot-in", email = e.as_str()).into(),
+            None if web => folio_i18n::tr_static!("onb-welcome-foot-web").into(),
+            None => folio_i18n::tr_static!("onb-welcome-foot").into(),
+        };
         let buttons = div()
             .flex()
             .justify_center()
             .gap(t.space_2)
             .child(Button::new("onb-w-new", folio_i18n::tr_static!("onb-welcome-start")).primary().size(ControlSize::Xl).trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.start(false, cx))))
+            .children(account)
             .child(div().rounded(t.radius_lg).bg(t.surface.opacity(0.88)).child(Button::new("onb-w-imp", folio_i18n::tr_static!("onb-welcome-import")).outline().size(ControlSize::Xl).on_click(cx.listener(|this, _, _, cx| this.start(true, cx)))));
         let gap = if self.short { t.space_4 } else { t.space_6 };
         div()
@@ -77,7 +97,40 @@ impl Onboarding {
             ))
             .child(rise(div().pt(gap).child(features), "onb-w-2", 2))
             .child(rise(div().pt(gap).child(buttons), "onb-w-3", 3))
-            .child(rise(div().pt(t.space_3).text_center().text_size(t.text_meta).text_color(t.text_muted).child(folio_i18n::tr_static!("onb-welcome-foot")), "onb-w-4", 4))
+            .child(rise(div().pt(t.space_3).text_center().text_size(t.text_meta).text_color(t.text_muted).child(foot), "onb-w-4", 4))
+            .children(self.error_line(t))
+            .into_any_element()
+    }
+
+    /// The welcome on a phone: what it is and where to go, at the thumb.
+    fn welcome_phone(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let ep = self.entry;
+        let rise = |el: gpui::Div, id: &'static str, i: usize| stagger(el.w_full(), replay_id(id, ep), t, i, STAGGER, RISE);
+        let web = cfg!(target_arch = "wasm32");
+        let cloud = self.cloud.read(cx);
+        let signed = !matches!(cloud.session(), crate::cloud::Session::None);
+        let foot: SharedString = match cloud.email().filter(|_| signed) {
+            Some(e) => folio_i18n::tr!("onb-welcome-foot-in", email = e.as_str()).into(),
+            None if web => folio_i18n::tr_static!("onb-welcome-foot-web").into(),
+            None => folio_i18n::tr_static!("onb-welcome-foot").into(),
+        };
+        let account = if signed { folio_i18n::tr_static!("cloud-acct-see-notebooks") } else { folio_i18n::tr_static!("onb-welcome-account") };
+        let buttons = div()
+            .flex()
+            .flex_col()
+            .gap(t.space_2)
+            .child(Button::new("onb-w-new", folio_i18n::tr_static!("onb-welcome-start")).primary().size(ControlSize::Xl).wide().trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.start(false, cx))))
+            .child(Button::new("onb-w-account", account).outline().size(ControlSize::Xl).wide().on_click(cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::CloudNotebooks))))
+            .child(Button::new("onb-w-imp", folio_i18n::tr_static!("onb-welcome-import")).ghost().size(ControlSize::Xl).wide().on_click(cx.listener(|this, _, _, cx| this.start(true, cx))));
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .text_center()
+            .child(rise(parts::title(t, folio_i18n::tr_static!("onb-welcome-title")).text_size(px(34.)).line_height(relative(1.1)), "onb-w-0", 0))
+            .child(rise(div().pt(t.space_2).text_size(t.text_body).line_height(relative(t.line_normal)).text_color(t.text_secondary).child(folio_i18n::tr_static!("onb-welcome-sub")), "onb-w-1", 1))
+            .child(rise(div().pt(t.space_6).child(buttons), "onb-w-3", 2))
+            .child(rise(div().pt(t.space_2).text_size(t.text_meta).text_color(t.text_muted).child(foot), "onb-w-4", 3))
             .children(self.error_line(t))
             .into_any_element()
     }
@@ -96,7 +149,12 @@ impl Onboarding {
             None => 0,
             Some(l) => 1 + folio_i18n::Lang::ALL.iter().position(|x| *x == l).unwrap_or(0),
         };
-        let seg = Segmented::new("onb-language", options, chosen).on_select(parts::select(cx, |this, i: usize, cx| {
+        // (a phone has no room for the system's: it is the one that comes chosen)
+        let all = usize::from(self.phone.is_none());
+        let chosen = if all == 1 { chosen } else { folio_i18n::Lang::ALL.iter().position(|x| *x == folio_i18n::lang()).unwrap_or(0) };
+        let options = options.split_off(1 - all);
+        let seg = Segmented::new("onb-language", options, chosen).on_select(parts::select(cx, move |this, i: usize, cx| {
+            let i = i + 1 - all;
             let code = i.checked_sub(1).and_then(|n| folio_i18n::Lang::ALL.get(n)).map(|l| l.code());
             this.choose_language(code, cx);
         }));
@@ -106,6 +164,7 @@ impl Onboarding {
     // -- «Hola, soy Quill» -------------------------------------------------------------------------
 
     pub(super) fn hello_body(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let phone = self.phone.is_some();
         let told = skills().iter().find(|s| Some(s.0) == self.skill).map(|s| s.3).unwrap_or(folio_i18n::tr_static!("onb-skill-tap"));
         let cards = skills().map(|(skill, icon, name, _)| {
             let on = self.skill == Some(skill);
@@ -121,7 +180,7 @@ impl Onboarding {
                 .flex_col()
                 .items_center()
                 .gap(t.space_1_5)
-                .px(t.space_2_5)
+                .px(if self.phone.is_some() { t.space_1 } else { t.space_2_5 })
                 .py(t.space_3)
                 .rounded(t.radius_lg)
                 .border_1()
@@ -149,19 +208,28 @@ impl Onboarding {
             .w_full()
             .flex()
             .flex_col()
-            .child(parts::title(t, folio_i18n::tr_static!("onb-hello-title")).text_size(px(if self.short { 40. } else { 48. })))
-            .child(div().pt(t.space_2).max_w(px(460.)).text_size(t.text_xl).line_height(relative(1.5)).text_color(t.text).child(folio_i18n::tr_static!("onb-hello-sub")))
-            .child(div().pt(t.space_5).flex().gap(t.space_2).children(cards))
+            .child(parts::title(t, folio_i18n::tr_static!("onb-hello-title")).text_size(px(if phone { 30. } else if self.short { 40. } else { 48. })))
+            .child(div().pt(t.space_2).max_w(px(460.)).text_size(if phone { t.text_body } else { t.text_xl }).line_height(relative(1.5)).text_color(t.text).child(folio_i18n::tr_static!("onb-hello-sub")))
+            .child(div().pt(t.space_5).flex().gap(if phone { t.space_1_5 } else { t.space_2 }).children(cards))
             .child(parts::plate(t).mt(t.space_2_5).min_h(px(66.)).px(t.space_4).py(t.space_3).flex().items_center().child(text))
-            .child(
+            .child(if phone {
+                div()
+                    .pt(t.space_5)
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1)
+                    .child(IconButton::new("onb-h-back", IconName::ArrowLeft).size(ControlSize::Xl).tooltip(folio_i18n::tr_static!("common-back")).on_click(cx.listener(|this, _, _, cx| this.back(cx))))
+                    .child(Button::new("onb-h-next", folio_i18n::tr_static!("onb-hello-next")).primary().size(ControlSize::Xl).wide().trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.next(cx))))
+            } else {
+
                 div()
                     .pt(t.space_5)
                     .flex()
                     .items_center()
                     .gap(t.space_2_5)
                     .child(Button::new("onb-h-next", folio_i18n::tr_static!("onb-hello-next")).primary().size(ControlSize::Xl).trailing_icon(IconName::ArrowRight).on_click(cx.listener(|this, _, _, cx| this.next(cx))))
-                    .child(Button::new("onb-h-back", folio_i18n::tr_static!("common-back")).ghost().size(ControlSize::Lg).icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| this.back(cx)))),
-            )
+                    .child(Button::new("onb-h-back", folio_i18n::tr_static!("common-back")).ghost().size(ControlSize::Lg).icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| this.back(cx))))
+            })
             .into_any_element()
     }
 
@@ -173,7 +241,7 @@ impl Onboarding {
             let seg = Segmented::new("onb-newimp", vec![(folio_i18n::tr_static!("onb-seg-new").into(), Some(IconName::Plus)), (folio_i18n::tr_static!("onb-seg-import").into(), Some(IconName::Download))], usize::from(self.import_tab)).on_select(parts::select(cx, |this, i, cx| {
                 this.import_tab = i == 1;
                 this.error = None;
-                this.say(lines::step(if this.import_tab { Step::Import } else { Step::Name }), None, cx);
+                this.say(this.entry_line(if this.import_tab { Step::Import } else { Step::Name }), None, cx);
                 cx.notify();
             }));
             div().flex().pb(t.space_4).child(seg).into_any_element()
@@ -213,7 +281,8 @@ impl Onboarding {
             .children(self.new_or_import(t, cx))
             .child(parts::title(t, folio_i18n::tr_static!("onb-imp-title")))
             .child(div().pb(t.space_2).child(parts::sub(t, folio_i18n::tr_static!("onb-imp-sub"))))
-            .child(old)
+            .child(parts::option(t, "onb-imp-cloud", IconName::CloudCheck, folio_i18n::tr_static!("onb-title-cloud"), folio_i18n::tr_static!("onb-imp-cloud-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::CloudNotebooks))))
+            .children((!cfg!(target_arch = "wasm32")).then_some(old)) // (its notebooks are files of a computer)
             .child(parts::option(t, "onb-imp-backup", IconName::Upload, folio_i18n::tr_static!("onb-imp-backup"), folio_i18n::tr_static!("onb-imp-backup-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::RestoreBackup))))
             .child(parts::option(t, "onb-imp-md", IconName::FolderOpen, folio_i18n::tr_static!("onb-imp-md"), folio_i18n::tr_static!("onb-imp-md-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::Import))))
             .child(parts::option(t, "onb-imp-notion", IconName::FileText, folio_i18n::tr_static!("onb-imp-notion"), folio_i18n::tr_static!("onb-imp-notion-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::Import))))
@@ -232,7 +301,7 @@ impl Onboarding {
 
     fn pick_old(&mut self, cx: &mut Context<Self>) {
         let forced = first_run::test_pick("FOLIO_TEST_PICK_OLD");
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr_static!("onb-old-search-here").into()) }));
+        let ask = forced.is_none().then(|| crate::picker::paths(cx, PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr_static!("onb-old-search-here").into()) }));
         self.task = Some(cx.spawn(async move |this, cx| {
             let picked = match (forced, ask) {
                 (Some(p), _) => Some(p),
@@ -242,7 +311,7 @@ impl Onboarding {
             let Some(dir) = picked else { return };
             // The old app's folder, its `folio_vaults`, one notebook's folder or its `repo` folder: the
             // dialog lists what it finds there (or says it found nothing).
-            let dir = if dir.file_name().is_some_and(|n| n == "repo") && dir.join("tree.json").is_file() { dir.parent().map(|p| p.to_path_buf()).unwrap_or(dir) } else { dir };
+            let dir = if dir.file_name().is_some_and(|n| n == "repo") && folio_store::fs::is_file(&dir.join("tree.json")) { dir.parent().map(|p| p.to_path_buf()).unwrap_or(dir) } else { dir };
             this.update(cx, |this, cx| {
                 let one = folio_store::oldvault::probe_old_vault(&dir).is_ok().then(|| dir.clone());
                 this.import_old(Some(vec![dir]), one, cx);
@@ -295,7 +364,7 @@ impl Onboarding {
                 }
             }
         }
-        rows = rows.child(row(2, steps_left(&self.settings)));
+        rows = rows.child(row(2, steps_left(&self.settings, self.has_account)));
         let mut col = div().flex().flex_col().gap(t.space_3).child(parts::title(t, title)).child(parts::sub(t, sub)).child(rows);
         if resume == Resume::AtKey {
             col = col
@@ -307,7 +376,7 @@ impl Onboarding {
 }
 
 /// The settings steps from the one that was open when Folio closed.
-fn steps_left(s: &Settings) -> String {
+fn steps_left(s: &Settings, account: bool) -> String {
     let from = s.first_run.as_ref().and_then(|m| Step::from_key(&m.step)).map(Step::number).unwrap_or(0);
-    [(Step::Look, folio_i18n::tr_static!("onb-title-look")), (Step::Device, folio_i18n::tr_static!("onb-title-device")), (Step::Meet, folio_i18n::tr_static!("onb-title-meet")), (Step::Quill, folio_i18n::tr_static!("onb-title-quill"))].into_iter().filter(|(s, _)| s.number() >= from).map(|(_, n)| n).collect::<Vec<_>>().join(", ")
+    [(Step::Look, folio_i18n::tr_static!("onb-title-look")), (Step::Device, folio_i18n::tr_static!("onb-title-device")), (Step::Cloud, folio_i18n::tr_static!("onb-title-cloud")), (Step::Meet, folio_i18n::tr_static!("onb-title-meet")), (Step::Quill, folio_i18n::tr_static!("onb-title-quill"))].into_iter().filter(|(s, _)| s.number() >= from && !(cfg!(target_arch = "wasm32") && matches!(s, Step::Device | Step::Meet | Step::Quill)) && !(account && *s == Step::Cloud)).map(|(_, n)| n).collect::<Vec<_>>().join(", ")
 }

@@ -45,7 +45,7 @@ impl QuillHub {
                 .child(tr!("quillui-chat-temp-banner"));
             content = content.child(fade_in(line, replay_id("quill-temp-banner", self.chat.epoch), &t));
         }
-        if full && self.chat.from_panel && !self.chat.page_off {
+        if full && t.phone.is_none() && self.chat.from_panel && !self.chat.page_off {
             if let Some(p) = &self.chat.pinned_page {
                 let row = div()
                     .flex()
@@ -122,6 +122,11 @@ impl QuillHub {
             return Some(error_card(t, IconName::Sparkles, tr_static!("quillui-chat-off"), tr_static!("quillui-chat-off-desc"), vec![on.into_any_element()]));
         }
         if !self.prefs.configured() {
+            if folio_quill::cloud::now().is_some_and(|i| !folio_quill::cloud::choices(&i, self.prefs.cloud_eu).is_empty()) {
+                let cloud = Button::new("quill-gate-cloud", tr_static!("quillset-cloud-use")).primary().icon(IconName::Droplet).on_click(cx.listener(|this, _, _, cx| this.use_connection(super::prefs::CLOUD_ID, cx)));
+                let other = Button::new("quill-gate-other", tr_static!("quillset-cloud-other-model")).outline().on_click(cx.listener(|this, _, _, cx| this.open_setup(None, cx)));
+                return Some(error_card(t, IconName::Sparkles, tr_static!("quillui-chat-needs-model"), tr_static!("quillset-cloud-gate"), vec![cloud.into_any_element(), other.into_any_element()]));
+            }
             let engine = Button::new("quill-gate-engine", tr_static!("quillui-chat-gate-engine")).primary().icon(IconName::Zap).on_click(cx.listener(|this, _, _, cx| this.open_setup(Some(SetupPath::Engine), cx)));
             let server = Button::new("quill-gate-server", tr_static!("quillui-chat-gate-server")).outline().icon(IconName::Monitor).on_click(cx.listener(|this, _, _, cx| this.open_setup(Some(SetupPath::Server), cx)));
             let key = Button::new("quill-gate-key", tr_static!("quillui-chat-gate-key")).outline().icon(IconName::KeyRound).on_click(cx.listener(|this, _, _, cx| this.open_setup(Some(SetupPath::Key), cx)));
@@ -129,8 +134,8 @@ impl QuillHub {
                 t,
                 IconName::Sparkles,
                 tr_static!("quillui-chat-needs-model"),
-                tr_static!("quillui-chat-needs-model-desc"),
-                vec![engine.into_any_element(), server.into_any_element(), key.into_any_element()],
+                if cfg!(target_arch = "wasm32") { tr_static!("quillui-chat-needs-key-desc") } else { tr_static!("quillui-chat-needs-model-desc") },
+                if cfg!(target_arch = "wasm32") { vec![key.primary().into_any_element()] } else { vec![engine.into_any_element(), server.into_any_element(), key.into_any_element()] },
             ));
         }
         None
@@ -226,14 +231,18 @@ impl QuillHub {
                                     .child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillui-chat-no-sources"))),
                             ),
                     );
-                } else {
+                } else if !turn.text.is_empty() {
                     answer = answer.child(self.render_text(turn, &turn.text, citations, false, t, cx));
+                } else if turn.drawn.is_empty() {
+                    answer = answer.child(note(t, IconName::Image, &tr!("quillui-draw-none")));
                 }
                 if *truncated {
                     answer = answer.child(note(t, IconName::TriangleAlert, &tr!("quillui-chat-cut")));
                 }
                 let place = Place { region: *region, via: via.clone() };
-                answer = answer.child(self.render_sources_row(turn, citations, egress, &place, *provider, model, t, cx));
+                if !turn.text.is_empty() {
+                    answer = answer.child(self.render_sources_row(turn, citations, egress, &place, *provider, model, t, cx));
+                }
             }
             TurnState::Failed { kind, message, provider } => {
                 if !turn.text.is_empty() {
@@ -254,7 +263,7 @@ impl QuillHub {
                 answer = answer.child(row);
             }
         }
-        let _ = surface;
+        answer = answer.children(self.render_drawings(turn, surface, t, cx));
         // actions: the list of changes, with undo and redo
         if let Some(list) = self.render_changes(turn, t, cx) {
             answer = answer.child(list);
@@ -603,7 +612,9 @@ fn egress_detail(turn: &UiTurn, egress: &Egress, place: &Place, provider: Option
             Egress::Network { host } => tr!("quillui-chat-eg-who-network", host = host.as_str()),
             Egress::Cloud { provider } => cloud_who(*provider, place),
         };
-        if let (Egress::Cloud { provider }, Some(host)) = (egress, &place.via) {
+        if let (Egress::Cloud { provider }, Some(host)) = (egress, &place.via)
+            && *provider != ProviderKind::Cloud
+        {
             lines.push(tr!("quillui-chat-eg-via", host = host.as_str(), provider = provider.label()));
         }
         if left {
@@ -655,7 +666,8 @@ fn egress_detail(turn: &UiTurn, egress: &Egress, place: &Place, provider: Option
         } else {
             String::new()
         };
-        let foot = left.then(|| tr!("quillui-chat-eg-foot", model = model));
+        let model = provider.map_or_else(|| model.to_string(), |k| super::service::model_display(k, model));
+        let foot = left.then(|| tr!("quillui-chat-eg-foot", model = model.as_str()));
         (title, lines, foot)
     }
 }
@@ -664,6 +676,9 @@ impl QuillHub {
     /// The f-err cards, by what failed.
     #[allow(clippy::too_many_arguments)]
     fn render_failure(&mut self, turn: u64, kind: ErrorKind, message: &str, provider: Option<ProviderKind>, last: bool, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        if provider == Some(ProviderKind::Cloud) && !matches!(kind, ErrorKind::Cancelled | ErrorKind::ContextTooLong) && message != super::backend::UNFINISHED {
+            return self.render_cloud_failure(turn, kind, message, last, t, cx);
+        }
         let name = provider_name(provider);
         let local = matches!(provider, Some(ProviderKind::Ollama | ProviderKind::LmStudio));
         let mut actions: Vec<AnyElement> = Vec::new();
@@ -774,7 +789,7 @@ impl QuillHub {
                 }
                 (IconName::CircleAlert, tr!("quillui-chat-err-unfinished"), String::new())
             }
-            ErrorKind::Server | ErrorKind::BadRequest | ErrorKind::ToolsUnsupported => {
+            ErrorKind::Server | ErrorKind::BadRequest | ErrorKind::ToolsUnsupported | ErrorKind::Ink => {
                 if last {
                     actions.push(retry(tr_static!("common-retry"), cx));
                 }
@@ -869,8 +884,25 @@ impl QuillHub {
             }
             rows.push(row.into_any_element());
         }
+        if self.compose.drawing {
+            let chip = div()
+                .flex()
+                .items_center()
+                .gap(t.space_1_5)
+                .pl(t.space_2_5)
+                .pr(t.space_1)
+                .py(px(3.))
+                .rounded(t.radius_md)
+                .bg(t.accent_soft)
+                .text_size(t.text_sm)
+                .text_color(t.accent_text)
+                .child(Icon::new(IconName::Pencil).size(t.icon_sm).color(t.accent_text))
+                .child(tr!("quillui-draw-menu"))
+                .child(IconButton::new(("quill-draw-off", sid), IconName::X).tooltip(tr_static!("common-close")).on_click(cx.listener(move |this, _, window, cx| this.start_drawing_mode(surface, false, window, cx))));
+            rows.push(div().flex().child(fade_in(chip, SharedString::from(format!("quill-draw-mode-{sid}")), t)).into_any_element());
+        }
         let mut cards: Vec<AnyElement> = Vec::new();
-        if let Some(p) = self.page_offered(surface) {
+        if let Some(p) = self.page_offered(surface).filter(|_| !self.compose.drawing) {
             let on = self.context_page(surface).is_some();
             let info = self.page_info(&p.page_id).cloned();
             cards.push(if on {
@@ -1077,7 +1109,7 @@ impl QuillHub {
             .pb(pb)
             .border_t_1()
             .border_color(t.border_subtle)
-            .child(inner.children(notice).children(self.render_ctx_warning(surface, t, cx)).child(boxed).when(has_foot, |d| d.child(foot)));
+            .child(inner.children(notice).children(self.render_ink_low(sid, t)).children(self.render_ctx_warning(surface, t, cx)).child(boxed).when(has_foot, |d| d.child(foot)));
         if let Some(img) = self.compose.viewing.clone() {
             root = root.child(self.image_viewer(&img, t, window, cx));
         }
@@ -1111,7 +1143,7 @@ impl QuillHub {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .opacity(0.)
+                        .opacity(folio_ui::touch::faint())
                         .group_hover(group.clone(), |s| s.opacity(1.))
                         .tooltip(Tooltip::text(tr_static!("quillui-chat-view-larger")))
                         .child(Icon::new(IconName::Maximize2).size(t.icon_xs).color(gpui::white()))
@@ -1295,6 +1327,10 @@ impl QuillHub {
                 this.compose.menu = None;
                 this.set_page_off(on, cx);
             })));
+        }
+        if self.painter().is_some() {
+            let on = self.compose.drawing;
+            pop = pop.child(menu_row(("quill-menu-draw", sid), IconName::Pencil, tr_static!("quillui-draw-menu"), tr_static!("quillui-draw-menu-sub"), None, on, false, t).on_click(cx.listener(move |this, _, window, cx| this.start_drawing_mode(surface, !on, window, cx))));
         }
         let pop = pop.on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_attach_menu(cx)));
         div().absolute().left_0().bottom(relative(1.)).pb(t.space_1_5).child(folio_ui::motion::pop_in(pop, SharedString::from(format!("quill-menu-{sid}")), t)).into_any_element()
@@ -1500,7 +1536,7 @@ fn remove_x(id: SharedString, group: SharedString, tip: &'static str, t: &folio_
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .opacity(0.)
+        .opacity(folio_ui::touch::faint())
         .group_hover(group, |s| s.opacity(1.))
         .hover(|s| s.bg(t.surface_hover))
         .tooltip(Tooltip::text(tip))

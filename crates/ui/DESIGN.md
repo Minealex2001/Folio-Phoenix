@@ -28,6 +28,9 @@ Source of truth for the look: the validated mockup, saved as `mockup/Main.dc.htm
    showing every component in every variant and state, labelled, grouped in rows.
 10. **Tests** for any pure logic (layout maths, date grids, truncation). No tests for looks.
 
+11. **Three sizes.** `Tokens` come in `Density::Compact` (the numbers written in `Tokens::new`), `Normal` (default) and
+    `Large`. A fixed `px()` box with text inside is too small in `Large`: use a token, or let the text decide.
+
 ## Build and view
 
 All modules are always built together (they share `primitives`, `interact` and `motion`);

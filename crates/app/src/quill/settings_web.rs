@@ -92,6 +92,19 @@ pub fn section(cx: &App) -> AnyElement {
     }
 }
 
+/// Something of this came from another device: read it again.
+pub(crate) fn came(cx: &mut App) {
+    let Some(p) = cx.try_global::<Pane>().map(|p| p.0.clone()) else { return };
+    p.update(cx, |this, cx| {
+        this.keys.clear();
+        let url = this.prefs(cx).searxng_url;
+        if *this.f_url.read(cx).value() != url {
+            this.f_url.update(cx, |f, cx| f.set_value(&url, cx));
+        }
+        cx.notify();
+    });
+}
+
 /// The line under an engine's name: «Francia y Alemania · …», or only the blurb when it has no country.
 pub fn engine_line(e: Engine) -> String {
     if e.country().is_empty() { e.blurb().to_string() } else { format!("{} · {}", e.country(), e.blurb()) }
@@ -244,7 +257,7 @@ impl WebSettings {
         let Some(setup) = self.gemini_setup(cx) else { return };
         self.gemini_check = Some(None);
         cx.notify();
-        let task = cx.background_spawn(async move { web_tools::recheck_search(&setup) });
+        let task = crate::threads::job_for("folio-quill-recheck", move || web_tools::recheck_search(setup));
         cx.spawn(async move |this, cx| {
             let r = task.await;
             this.update(cx, |this, cx| {
@@ -623,10 +636,13 @@ impl Render for WebSettings {
             .flex_col()
             .gap(t.space_4)
             .child(top)
-            .child(engines)
+            .children(cfg!(not(target_arch = "wasm32")).then_some(engines))
             .child(warn)
             .children(menu)
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child(tr!("quillset-webset-tools-note")))
+            .children(
+                cfg!(not(target_arch = "wasm32"))
+                    .then(|| div().text_size(t.text_xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child(tr!("quillset-webset-tools-note"))),
+            )
     }
 }
 

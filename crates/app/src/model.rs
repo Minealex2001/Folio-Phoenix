@@ -442,12 +442,12 @@ mod tests {
     fn preparing_a_10k_page_parses_nothing_until_rows_are_rendered() {
         let raw = crate::stress::stress_blocks(10_000);
         assert_eq!(raw.len(), 10_000);
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         let blocks = prepare_blocks(raw);
         let took = t.elapsed();
         assert!(blocks.iter().all(|b| !b.inline_parsed()), "inline text was parsed eagerly");
         // ~1 ms optimized, a few ms unoptimized; eager parsing was 10-16 ms.
-        assert!(took < std::time::Duration::from_millis(250), "prepare_blocks took {took:?}");
+        assert!(took < web_time::Duration::from_millis(250), "prepare_blocks took {took:?}");
         // Asking for the text parses just that block.
         let styled = blocks.iter().find(|b| b.kind.is_text() && b.source.contains("**")).expect("a bold block");
         assert!(!styled.display().contains("**"));

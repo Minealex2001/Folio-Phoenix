@@ -22,7 +22,7 @@ mod small_app;
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::motion::{fade_in, replay_id};
 use folio_ui::prelude::*;
@@ -59,6 +59,7 @@ pub enum Part {
     /// 0 Color, 1 Forma, 2 Paisaje, 3 Detalles.
     Look(usize),
     Device(DevicePane),
+    Cloud,
     /// 0 Transcribir, 1 Audio, 2 Avisos.
     Meet(usize),
     /// 0 Cerebro, 1 Memoria, 2 Permisos.
@@ -72,6 +73,16 @@ pub enum DevicePane {
     System,
     /// The search engine of «Buscar en…».
     Search,
+}
+
+/// What was chosen in «Folio Cloud».
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum CloudPick {
+    /// «Solo en este equipo».
+    #[default]
+    Here,
+    Create,
+    SignIn,
 }
 
 /// What a skill of the introduction shows with Quill's body.
@@ -122,6 +133,10 @@ pub struct SceneState {
     pub copies_every_minutes: u32,
     /// Folio stays in the tray or menu bar, or starts with the session.
     pub stays: bool,
+    // Folio Cloud
+    pub cloud: CloudPick,
+    /// The account is there.
+    pub cloud_account: bool,
     // Reuniones
     pub meeting_model: SharedString,
     /// "auto" or a language code.
@@ -193,6 +208,7 @@ impl Part {
             Part::Key => 8.1,
             Part::Look(_) => 9.,
             Part::Device(_) => 9.8,
+            Part::Cloud => 10.3,
             Part::Meet(_) => 10.8,
             Part::Quill(_) => 11.6,
             Part::Done => 12.5,
@@ -216,13 +232,24 @@ struct Layout {
     card_x: f32,
     card_w: f32,
     card_max: f32,
+    /// On a phone the card is a sheet on the bottom edge, and Quill sits on it.
+    sheet: bool,
     /// The object at the right: left and width.
     obj_x: f32,
     obj_w: f32,
 }
 
+/// Narrower than this the scene is a phone's.
+const PHONE: f32 = 600.;
+/// The round corners of its sheet.
+const SHEET: f32 = 26.;
+
 impl Layout {
     fn new(w: f32, h: f32) -> Self {
+        // There is no room for the object: `beside` is false.
+        if w < PHONE {
+            return Self { w, h, x0: 0., bw: w, card_x: 0., card_w: w, card_max: (h - GUIDE - 30.).max(120.), sheet: true, obj_x: w, obj_w: 200. };
+        }
         let small = w < 1100.;
         let card_w = if small { 396. } else { 430. };
         let bw = w.min(WIDEST);
@@ -230,10 +257,18 @@ impl Layout {
         let card_x = x0 + if small { 28. } else { (bw * 0.055).max(44.) };
         let gap = if small { 24. } else { 48. };
         let obj_x = card_x + card_w + gap;
-        Self { w, h, x0, bw, card_x, card_w, card_max: (h - GUIDE - 30.).max(120.), obj_x, obj_w: (x0 + bw - obj_x - gap).max(200.) }
+        Self { w, h, x0, bw, card_x, card_w, card_max: (h - GUIDE - 30.).max(120.), sheet: false, obj_x, obj_w: (x0 + bw - obj_x - gap).max(200.) }
+    }
+
+    /// There is room for the object beside the card.
+    fn beside(&self) -> bool {
+        self.obj_x < self.w
     }
 
     fn card_y(&self, card_h: f32) -> f32 {
+        if self.sheet {
+            return self.h - card_h;
+        }
         ((self.h - card_h + GUIDE) / 2.).max(GUIDE + 14.)
     }
 
@@ -245,6 +280,12 @@ impl Layout {
 
     fn guide(&self, part: Part, scene: hero::Scene, card_h: f32) -> [f32; 3] {
         match part {
+            _ if self.sheet => {
+                // Sitting on its edge: in the middle and as big as the sky lets it while it introduces itself.
+                let y = self.card_y(card_h);
+                let size = if part.has_card() { GUIDE } else { (y * 0.62).clamp(GUIDE, 190.) };
+                [if part.has_card() { 14. } else { (self.w - size) / 2. }, y - size * 0.87, size]
+            }
             Part::Welcome => self.on_the_hill(scene, 0.8, if self.h < 660. { 112. } else { (self.h * 0.2).min(170.) }),
             Part::Hello => self.on_the_hill(scene, 0.2, 330f32.min(self.h * 0.42).min(self.bw * 0.28)),
             _ => [self.card_x + 10., self.card_y(card_h) - GUIDE * 0.9, GUIDE],
@@ -303,6 +344,8 @@ pub struct Scene {
     leaf: Glide<1>,
     tray: Glide<1>,
     window: (f32, f32),
+    /// What the keyboard on the screen covers.
+    under: f32,
     /// The small Folio is growing since then.
     leaving: Option<Instant>,
     app_at: Glide<5>,
@@ -350,6 +393,7 @@ impl Scene {
             leaf: z,
             tray: z,
             window: (0., 0.),
+            under: 0.,
             leaving: None,
             app_at: Glide::new([0.; 5]),
         }
@@ -467,7 +511,7 @@ impl Scene {
         let s = &self.state;
         let part = s.part;
         // From the key on, the notebook exists and is locked.
-        let made = matches!(part, Part::Key | Part::Device(_) | Part::Done | Part::Resume);
+        let made = matches!(part, Part::Key | Part::Device(_) | Part::Cloud | Part::Done | Part::Resume);
         let strap = s.encrypted && !matches!(part, Part::Name | Part::Import);
         Facts {
             name: self.shown_name(),
@@ -507,9 +551,10 @@ impl Scene {
         let card_h = if known { natural.min(at.card_max) } else { self.card_h.at(now)[0] };
         let hidden = self.card_shown.at(now)[0] < 0.01;
         go(&mut self.card_h, [card_h], out(460), jump || hidden, now);
-        let card = part.has_card() && known && !leaving;
+        let has_card = part.has_card() || at.sheet;
+        let card = has_card && known && !leaving;
         go(&mut self.card_shown, on(card), fade, false, now);
-        go(&mut self.say_shown, on(card && !self.line.is_empty()), fade, false, now);
+        go(&mut self.say_shown, on(card && part.has_card() && !self.line.is_empty()), fade, false, now);
 
         let guide = if leaving { [at.w - 61., at.h - 62., 38.] } else { at.guide(part, self.state.settings.home.scene, card_h) };
         go(&mut self.guide_at, guide, hop(760), jump, now);
@@ -523,7 +568,7 @@ impl Scene {
             self.notebook.set(facts, still, now);
         }
         let device = matches!(part, Part::Device(_));
-        go(&mut self.tray, on(device), out(if still { 90 } else { 620 }), false, now);
+        go(&mut self.tray, on(device || part == Part::Cloud), out(if still { 90 } else { 620 }), false, now);
         go(&mut self.leaf, on(device && self.state.stays), spring(260), jump, now);
 
         if object == Object::App || leaving {
@@ -553,8 +598,10 @@ impl Scene {
         let t = &t;
         let now = Instant::now();
         let v = window.viewport_size();
-        let at = Layout::new(f32::from(v.width), f32::from(v.height));
+        // (over the keyboard of a phone or a tablet)
         let part = self.state.part;
+        self.under = if part.has_card() || f32::from(v.width) < PHONE { f32::from(folio_ui::touch::keyboard_height(window)) } else { 0. };
+        let at = Layout::new(f32::from(v.width), f32::from(v.height) - self.under);
 
         let rail = crate::quill::prefs::get(cx).corner.in_rail;
         if rail != self.in_rail {
@@ -576,14 +623,23 @@ impl Scene {
         let grown = self.leaving.map_or(0., |l| since(l, 0, GROW_MS, Curve::Out, now));
         let mut root = div().id("onb-scene").size_full().relative().overflow_hidden().bg(t.bg_window);
         if grown < 1. {
-            root = root.child(self.land.clone().cached(StyleRefinement::default().absolute().top_0().left_0().size_full()));
+            // Under a sheet it would not be seen: its land ends where the sheet begins.
+            let high = if at.sheet && self.leaving.is_none() { at.card_y(self.card_h.at(now)[0]) + SHEET } else { f32::from(v.height) };
+            #[cfg(target_arch = "wasm32")]
+            {
+                let c = self.land.read(cx).colors(t);
+                crate::web::bars(c.sky.0, if at.sheet { t.surface } else { c.land[3] });
+            }
+            root = root.child(self.land.clone().cached(StyleRefinement::default().absolute().top_0().left_0().w_full().h(px(high.round()))));
         }
         let mut content = Some(content);
-        if !part.has_card() {
+        if !part.has_card() && !at.sheet {
             root = root.children(content.take().map(|c| self.free(&at, part, c, t)));
         }
-        root = root.children(self.desk(&at, t, now, window, cx)).children(self.sample(&at, t, now));
-        let app = self.small(grown, t, now, window, cx);
+        if at.beside() {
+            root = root.children(self.desk(&at, t, now, window, cx)).children(self.sample(&at, t, now));
+        }
+        let app = if at.beside() { self.small(grown, t, now, window, cx) } else { None };
         let card = content.map(|c| self.card(&at, c, t, now));
         if self.leaving.is_none() {
             root = root.children(app).children(card).children(self.bubble(&at, t, now));
@@ -671,8 +727,9 @@ impl Scene {
             .left(px(at.card_x.round()))
             .top(px(y.round()))
             .w(px(at.card_w))
-            .h(px(h))
-            .rounded(px(18.))
+            // (no landscape shows under it while it comes up)
+            .h(px(if at.sheet { h + 18. } else { h }))
+            .map(|d| if at.sheet { d.rounded_t(px(SHEET)) } else { d.rounded(px(18.)) })
             .bg(t.surface)
             .border_1()
             .border_color(t.border)
@@ -712,7 +769,8 @@ impl Scene {
             div()
                 .absolute()
                 .left(px((at.card_x + GUIDE + 22.).round()))
-                .bottom(px((at.h - bottom).round()))
+                .when(at.sheet, |d| d.max_w(px(at.w - GUIDE - 34.)))
+                .bottom(px((at.h + self.under - bottom).round()))
                 .w(px(at.card_w - GUIDE - 22.))
                 .px(px(15.))
                 .py(px(10.))
@@ -775,6 +833,18 @@ impl Scene {
             // Folio pops up in it when it is there to stay.
             let icon = Icon::new(IconName::Leaf).size(p((8. + 8. * leaf).max(1.))).color(t.accent);
             let icon = div().w(p(18. * leaf.max(0.))).h(p(16.)).opacity(leaf.clamp(0., 1.)).flex().justify_center().items_center().child(div().relative().top(p(14. * (1. - leaf))).child(icon));
+            let content = if self.state.part == Part::Cloud {
+                let (icon, text) = match (self.state.cloud, self.state.cloud_account) {
+                    (_, true) => (IconName::CloudCheck, folio_i18n::tr_static!("onb-scene-cloud-ready")),
+                    (CloudPick::Here, _) => (IconName::Monitor, folio_i18n::tr_static!("onb-cloud-here")),
+                    _ => (IconName::Cloud, folio_i18n::tr_static!("onb-title-cloud")),
+                };
+                let color = if icon == IconName::Monitor { t.text_muted } else { t.accent };
+                let row = div().flex().items_center().gap(p(12.)).child(text).child(Icon::new(icon).size(p(16.)).color(color));
+                fade_in(row, SharedString::from(format!("onb-tray-{text}")), t).into_any_element()
+            } else {
+                div().flex().items_center().gap(p(12.)).child(folio_i18n::tr_static!("onb-scene-your-computer")).child(icon).child("9:41").into_any_element()
+            };
             let rise = if t.reduce_motion { 0. } else { 18. * (1. - tray) };
             div().absolute().left(p(notebook::W / 2. - 150.)).top(p(notebook::H + 34. + rise)).w(p(300.)).flex().justify_center().opacity(tray.clamp(0., 1.)).child(
                 div()
@@ -790,9 +860,7 @@ impl Scene {
                     .shadow(card_shadow(t))
                     .text_size(p(12.5))
                     .text_color(t.text_secondary)
-                    .child(folio_i18n::tr_static!("onb-scene-your-computer"))
-                    .child(icon)
-                    .child("9:41"),
+                    .child(content),
             )
         });
         Some(self.right_side(at).opacity(shown).child(div().relative().flex_none().child(book).children(bar)).into_any_element())
@@ -855,7 +923,7 @@ impl Scene {
 mod tests {
     use super::*;
 
-    const PARTS: [Part; 16] = [
+    const PARTS: [Part; 17] = [
         Part::Welcome,
         Part::Hello,
         Part::Import,
@@ -868,6 +936,7 @@ mod tests {
         Part::Look(3),
         Part::Device(DevicePane::Copies),
         Part::Device(DevicePane::System),
+        Part::Cloud,
         Part::Meet(0),
         Part::Meet(2),
         Part::Quill(1),
@@ -898,8 +967,23 @@ mod tests {
     }
 
     #[test]
+    fn on_a_phone_everything_is_over_the_sheet() {
+        // (the last one, with the keyboard up)
+        for (w, h) in [(360., 640.), (390., 664.), (412., 839.), (412., 500.)] {
+            let p = Layout::new(w, h);
+            for card in [200., p.card_max] {
+                assert_eq!(p.card_y(card) + card, h);
+                for part in PARTS {
+                    let [x, y, size] = p.guide(part, hero::Scene::default(), card);
+                    assert!(x >= 0. && x + size <= w && y >= 0. && y + size > p.card_y(card), "{part:?} {w}x{h}: {x} {y} {size}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_day_only_moves_forward() {
-        let order = [Part::Welcome, Part::Hello, Part::Import, Part::Name, Part::Protection, Part::Password, Part::Key, Part::Look(0), Part::Device(DevicePane::Copies), Part::Meet(0), Part::Quill(0), Part::Done];
+        let order = [Part::Welcome, Part::Hello, Part::Import, Part::Name, Part::Protection, Part::Password, Part::Key, Part::Look(0), Part::Device(DevicePane::Copies), Part::Cloud, Part::Meet(0), Part::Quill(0), Part::Done];
         assert!(order.windows(2).all(|p| p[0].hour() < p[1].hour()));
     }
 }

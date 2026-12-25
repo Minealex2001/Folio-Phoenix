@@ -28,9 +28,7 @@ pub fn data_dir() -> Result<PathBuf, String> {
 }
 
 /// `<data>\notebooks`
-pub fn notebooks_dir(data: &Path) -> PathBuf {
-    data.join("notebooks")
-}
+pub use folio_store::notebooks::notebooks_dir;
 
 /// Never write under `%APPDATA%\Folio` (the old app's data), whatever the
 /// caller asked for.

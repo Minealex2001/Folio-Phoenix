@@ -85,7 +85,8 @@ fn run(check: bool) -> Result<()> {
         let about = cargo_about(&root, bin)?;
         let pkgs = packages(&cargo_metadata(&root, bin.workspace)?)?;
         let mut shipped_all = BTreeSet::new();
-        for t in &targets {
+        // The browser only gets the app.
+        for t in targets.iter().filter(|t| bin.name == "folio" || os_of(t) != "web") {
             let os = os_of(t);
             // cargo tree applies the real feature resolution per target (cargo metadata's resolve and
             // cargo-about both over-include optional dependencies)
@@ -203,6 +204,8 @@ fn os_of(triple: &str) -> &'static str {
         "windows"
     } else if triple.contains("apple") {
         "macos"
+    } else if triple.contains("wasm") {
+        "web"
     } else {
         "linux"
     }
@@ -626,10 +629,12 @@ impl Inventory {
         o += "compila en cada binario con las funciones activas (dependencias normales, incluidas las macros de\n";
         o += "procedimiento); las de compilación y las de pruebas van aparte porque no se distribuyen.\n\n";
         o += &format!("Sistemas: {}.\n\n", targets.join(", "));
-        o += "## Recuento\n\n| Binario | Windows | macOS | Linux |\n|---|---|---|---|\n";
+        o += "## Recuento\n\n| Binario | Windows | macOS | Linux | Web |\n|---|---|---|---|---|\n";
         for b in &BINS {
             let n = |os: &str| self.comps.values().filter(|c| c.kind == "crate" && c.bins.contains(b.name) && c.os.contains(os)).count();
-            o += &format!("| {} | {} | {} | {} |\n", b.name, n("windows"), n("macos"), n("linux"));
+            // the workers never run in the browser, although they share crates with the app
+            let web = if b.name == "folio" { n("web").to_string() } else { "—".into() };
+            o += &format!("| {} | {} | {} | {} | {} |\n", b.name, n("windows"), n("macos"), n("linux"), web);
         }
         let crates: Vec<&Comp> = self.sorted().into_iter().filter(|c| c.kind == "crate").collect();
         o += &format!("| total (sin repetir) | | | {} crates |\n\n", crates.len());
@@ -698,7 +703,7 @@ fn kind_label(k: &str) -> &'static str {
 }
 
 fn os_cell(os: &BTreeSet<String>) -> String {
-    if os.len() == 3 { "todos".into() } else { os.iter().cloned().collect::<Vec<_>>().join(", ") }
+    if os.len() == 4 { "todos".into() } else { os.iter().cloned().collect::<Vec<_>>().join(", ") }
 }
 
 /// The licence identifiers of an SPDX expression (`WITH` exceptions dropped).
@@ -740,7 +745,7 @@ mod tests {
         // the real file parses and contains the basics
         let real = std::fs::read_to_string(repo().join("about.toml")).unwrap();
         assert!(string_array(&real, "accepted").contains(&"MIT".to_string()));
-        assert_eq!(string_array(&real, "targets").iter().map(|t| os_of(t)).collect::<BTreeSet<_>>().len(), 3);
+        assert_eq!(string_array(&real, "targets").iter().map(|t| os_of(t)).collect::<BTreeSet<_>>().len(), 4);
     }
 
     #[test]

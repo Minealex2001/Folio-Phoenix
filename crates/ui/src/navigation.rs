@@ -11,12 +11,31 @@ use gpui::{
 
 use crate::interact::{Feel, Handler, alive, handler, interactive, lively};
 use crate::motion::{blend, fade_color, tween_bool};
-use crate::primitives::{Avatar, AvatarStack, Button, ControlSize, Counter, Divider, IconButton, InputShell, Kbd, Pill, Tone};
+use crate::primitives::{Avatar, AvatarStack, Button, ControlSize, Counter, Divider, IconButton, InputShell, Kbd, Pill, Tone, Tooltip};
 use crate::{Icon, IconName, Tokens, mix, tokens};
 
 /// Hover tint for rows sitting on chrome, a step quieter than a selected row.
 fn row_hover(t: &Tokens) -> Hsla {
     mix(t.surface_hover, t.bg_chrome, 0.6)
+}
+
+/// Whether a title does not fit in `room`: then a tooltip says it whole.
+pub(crate) fn cut(label: &SharedString, size: Pixels, weight: FontWeight, room: Pixels, window: &Window) -> bool {
+    let line = label.replace('\n', " ");
+    let mut run = window.text_style().to_run(line.len());
+    run.font.weight = weight;
+    window.text_system().shape_line(line.into(), size, &[run], None).width > room
+}
+
+/// The actions a row of the tree shows under the pointer: over the end of its name, which has the whole row the
+/// rest of the time. `fill` is the row's own colour, so that the name goes out behind them.
+fn row_actions(actions: AnyElement, fill: Hsla, group: Option<&'static str>, t: &Tokens) -> impl IntoElement {
+    let fade = div().h_full().w(t.space_4).bg(gpui::linear_gradient(90., gpui::linear_color_stop(clear(fill), 0.), gpui::linear_color_stop(fill, 1.)));
+    let el = div().absolute().right_0().top_0().bottom_0().flex().items_center().child(fade).child(div().h_full().flex().items_center().pr(t.space_1).bg(fill).rounded_r(t.radius_sm).child(actions));
+    match group {
+        Some(g) => el.invisible().group_hover(g, |s| s.visible()),
+        None => el,
+    }
 }
 
 /// The same colour fully transparent, so fills fade in without a hue shift.
@@ -88,7 +107,7 @@ impl RenderOnce for SidebarShell {
         let t = tokens(cx);
         let column = |gap: Pixels| div().flex().flex_col().flex_none().gap(gap);
         div()
-            .w(t.sidebar_width)
+            .w(t.sidebar)
             .h_full()
             .flex_none()
             .flex()
@@ -559,8 +578,17 @@ impl TreeRow {
 }
 
 impl RenderOnce for TreeRow {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
+        // What is left for the name: the sidebar without its margins and borders, the row's own and what goes before.
+        let before = t.space_3 * 2. + px(3.) + t.space_2 + t.tree_indent * self.depth as f32 + t.space_1 + t.icon_xs + t.space_1_5;
+        let before = before + if self.emoji.is_some() { t.icon_md + t.space_1_5 } else if self.icon.is_some() { t.icon_sm + t.space_1_5 } else { px(0.) };
+        let whole = cut(&self.label, t.text_sm, FontWeight::NORMAL, t.sidebar - before, window).then(|| self.label.clone());
+        let under = match (self.selected, self.marked) {
+            (true, true) => t.accent_soft,
+            (true, false) => t.surface_hover,
+            _ => row_hover(t),
+        };
         let selected = self.selected;
         let feel = if selected {
             Feel::none()
@@ -602,8 +630,10 @@ impl RenderOnce for TreeRow {
             .h(t.tree_row)
             .pl(t.space_2 + t.tree_indent * self.depth as f32)
             .pr(t.space_1)
+            .relative()
             .rounded(t.radius_sm)
             .text_size(t.text_sm)
+            .when_some(whole, |d, name| d.tooltip(Tooltip::text(name)))
             .when_some(self.on_aux, |d, h| d.on_aux_click(move |e, w, cx| h(e, w, cx)));
         let editing = self.editor.is_some();
         let lead = match (self.emoji, self.icon) {
@@ -653,7 +683,7 @@ impl RenderOnce for TreeRow {
                 None => div().flex_1().min_w_0().truncate().child(self.label),
             })
             .when_some(self.actions.filter(|_| !editing), |d, actions| {
-                d.child(div().flex_none().flex().items_center().invisible().group_hover("tree-row", |s| s.visible()).child(actions))
+                d.child(row_actions(actions, under, Some("tree-row"), t))
             });
         let (target_fill, target_border) = (t.accent_soft, t.accent);
         let target = self.drop_target;
@@ -772,6 +802,7 @@ impl RenderOnce for TreeSectionRow {
         let el = div()
             .id(self.id.clone())
             .group(GROUP)
+            .relative()
             .flex()
             .items_center()
             .gap(t.space_1_5)
@@ -822,8 +853,7 @@ impl RenderOnce for TreeSectionRow {
             })
             .when(!editing, |d| d.child(chevron).child(div().flex_1()))
             .when_some(self.actions.filter(|_| !editing), |d, actions| {
-                let a = div().flex_none().flex().items_center();
-                d.child(if self.pinned { a } else { a.invisible().group_hover(GROUP, |s| s.visible()) }.child(actions))
+                d.child(row_actions(actions, row_hover(t), (!self.pinned).then_some(GROUP), t))
             });
         let (faint, accent, soft) = (t.text_faint, t.accent, t.accent_soft);
         let target = self.drop_target;
@@ -912,6 +942,8 @@ impl RenderOnce for Tab {
         } else {
             Feel { hover_bg: Some(row_hover(t)), hover_fg: Some(t.text_secondary), ..Feel::none() }
         };
+        let room = self.max_width.unwrap_or(t.sidebar_width) - t.space_2_5 - t.space_1_5 - px(2.) - (t.space_2 * 2. + t.icon_sm + t.icon_lg);
+        let whole = cut(&self.title, t.text_sm, FontWeight::NORMAL, room, window);
         // Every tab carries the (transparent) border so activating one does not shift widths.
         let el = div()
             .id(self.id.clone())
@@ -928,6 +960,7 @@ impl RenderOnce for Tab {
             .border_1()
             .text_color(if active { t.text_strong } else { t.text_muted })
             .when(active, |d| d.bg(t.bg_content).border_color(t.border))
+            .when(whole, |d| d.tooltip(Tooltip::text(self.title.clone())))
             .when_some(self.on_aux, |d, h| d.on_aux_click(move |e, w, cx| h(e, w, cx)));
         let close_id = sub_id(&self.id, "close");
         // The fill and border fade in when a tab becomes active.
@@ -947,7 +980,7 @@ impl RenderOnce for Tab {
                     .justify_center()
                     .size(t.icon_lg)
                     .rounded(t.radius_xs)
-                    .when(!active, |d| d.invisible().group_hover("tab", |s| s.visible()))
+                    .when(!active, |d| d.map(crate::touch::hidden).group_hover("tab", |s| s.visible()))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
                 let (close, live) = alive(close, t, false, Some(stop(h)), Feel::bg(t.surface_raised_hover, t.chip), window, cx);
                 let ink = blend(t.text_faint, t.text_strong, live.hover);

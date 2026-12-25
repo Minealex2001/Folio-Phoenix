@@ -173,6 +173,11 @@ fn title_or_untitled(t: &str) -> SharedString {
 }
 
 impl HomeView {
+    /// Nothing is scrolled.
+    pub(crate) fn at_top(&self) -> bool {
+        self.scroll.offset().y > gpui::px(-1.)
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         let clock = Clock::now();
         let (y, m, _) = folio_store::queries::civil_from_days(clock.today());
@@ -521,6 +526,7 @@ impl HomeView {
                 view.update(cx, |v, cx| v.toggle_task(item.clone(), cx));
             }
         });
+        let phone = t.phone.is_some();
         let (source, plain, faint) = (item.text.clone(), t.text, t.text_faint);
         let text = tween_bool(
             div().relative().min_w_0().max_w_full().overflow_hidden(),
@@ -531,7 +537,9 @@ impl HomeView {
             0.,
             move |d, v| {
                 let v = v.clamp(0., 1.);
-                d.child(rich(&source).color(blend(plain, faint, v)).truncate())
+                // (a phone gives it a second line; one line again for the stroke of a finished task)
+                let one = !phone || v > 0.01;
+                d.child(rich(&source).color(blend(plain, faint, v)).map(|r| if one { r.truncate() } else { r }))
                     .when(v > 0.01, |d| d.child(div().absolute().left_0().top(relative(0.54)).h_px().w(relative(v)).bg(faint)))
             },
         );
@@ -585,12 +593,12 @@ impl HomeView {
     }
 
     /// The field of a quick task or event, under whatever opened it.
-    fn quick_line(&self, slot: Slot, t: &Tokens) -> Option<AnyElement> {
+    fn quick_line(&self, slot: Slot, t: &Tokens, cx: &gpui::App) -> Option<AnyElement> {
         if self.slot != slot {
             return None;
         }
         let (field, name, hint) = if self.adding {
-            let hint = folio_i18n::tr!("shell-home-task-hint", inbox = crate::screens::inbox_title(), shortcut = crate::wording::shortcut("Mod+Mayús+T"));
+            let hint = folio_i18n::tr!("shell-home-task-hint", inbox = crate::capture_into::name(cx), shortcut = crate::wording::shortcut("Mod+Mayús+T"));
             (self.quick.clone()?, "home-line-task", hint)
         } else if self.adding_event {
             (self.quick_event.clone()?, "home-line-event", folio_i18n::tr!("shell-home-event-hint"))
@@ -611,17 +619,17 @@ impl HomeView {
         let mut col = div().flex().flex_col().child(
             self.heading(folio_i18n::tr!("common-today"), t)
                 .child(div().flex_1())
-                .child(IconButton::new("home-add-task", IconName::Plus).tooltip(folio_i18n::tr!("shell-home-add-task")).on_click(cx.listener(|this, _, window, cx| {
+                .children((!crate::peers::reader(cx)).then(|| IconButton::new("home-add-task", IconName::Plus).tooltip(folio_i18n::tr!("shell-home-add-task")).on_click(cx.listener(|this, _, window, cx| {
                     this.slot = Slot::Today;
                     this.begin_add(window, cx)
-                })))
+                }))))
                 .child(
                     IconButton::new("home-open-calendar", IconName::ArrowRight)
                         .tooltip(folio_i18n::tr!("shell-home-open-calendar"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::ShowCalendar))),
                 ),
         );
-        col = col.children(self.quick_line(Slot::Today, t));
+        col = col.children(self.quick_line(Slot::Today, t, cx));
         let Some(plan) = plan else {
             // Reading takes a few milliseconds: this only shows up when it does not.
             let wait = div().py(t.space_3).text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr!("shell-home-loading"));
@@ -647,7 +655,7 @@ impl HomeView {
                     .flex_col()
                     .gap(t.space_3)
                     .child(div().text_color(t.text_muted).child(folio_i18n::tr!("shell-home-nothing-today-block")))
-                    .child(div().flex().gap(t.space_2).child(add_task).child(add_event)),
+                    .children((!crate::peers::reader(cx)).then(|| div().flex().gap(t.space_2).child(add_task).child(add_event))),
             );
         } else {
             col = col.child(self.lines(&plan.today, t, cx));
@@ -803,7 +811,12 @@ impl HomeView {
             .gap(t.space_2)
             .child(self.heading(folio_i18n::tr!("shell-home-quick-capture"), t))
             .child(div().flex().flex_wrap().gap(t.space_1_5).child(note).child(task).child(event))
-            .children(self.quick_line(Slot::Capture, t));
+            .children(self.quick_line(Slot::Capture, t, cx));
+        let capture = if crate::peers::reader(cx) { div() } else { capture };
+        if t.phone.is_some() {
+            // (what is asked for the most, nearer the top)
+            return div().w_full().flex().flex_col().gap(t.space_6).child(capture).child(div().w_full().child(calendar).child(legend)).into_any_element();
+        }
         let width = t.sidebar_width + t.space_5;
         let cal = div().w(width).flex_none().child(calendar).child(legend);
         // Beside the day it is a column; under it, calendar and capture share the line.
@@ -877,8 +890,8 @@ impl Render for HomeView {
                 .flex_none()
                 .w_full()
                 .max_w(t.content_max_width * 1.42)
-                .px(t.space_8)
-                .pt(t.space_6)
+                .px(if t.phone.is_some() { t.space_4 } else { t.space_8 })
+                .pt(if t.phone.is_some() { t.space_4 } else { t.space_6 })
                 // Room for the round button of Quill in the corner.
                 .pb(t.space_10 * 2. + t.space_2_5)
                 .child(

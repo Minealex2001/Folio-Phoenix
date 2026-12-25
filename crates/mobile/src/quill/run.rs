@@ -1,0 +1,381 @@
+//! A question answered: what the notebook says about it, what the model is given, and the tools it uses (the
+//! desktop's `ask_thread` and `ChatHost`). It runs on a thread of its own.
+
+use std::sync::Arc;
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
+
+use folio_i18n::tr;
+use folio_llm::{CancelToken, ErrorKind, LlmError, ProviderKind, ToolCall};
+use folio_quill::agent::{AgentEvent, ChangeRef, ToolHost, ToolOutcome};
+use folio_quill::ask::{self, AskOptions};
+use folio_quill::budget::{self, Plan};
+use folio_quill::cloud;
+use folio_quill::index::Indexer;
+use folio_quill::memory::{self, Remember};
+use folio_quill::permits::{Gate, Resolution, TaintFrom, after_decision, gate, memory_refusal};
+use folio_quill::providers::error_word;
+use folio_quill::read_tools::{self, ReadCtx};
+use folio_quill::retrieve::{RetrieveOptions, retrieve_pages};
+use folio_quill::tools::{self, Action, Decision, Rule, Taint};
+use folio_quill::{Answer, actions};
+use folio_store::QuillNewChange;
+
+use super::chat::{End, QuillChat, Sent, Step, StepLook, Summary, Waiting, card_of, change_of};
+use super::{Prefs, keep_rule, setup};
+use crate::calendar::offset_at;
+
+/// How often the app is told of new letters.
+const LETTERS: Duration = Duration::from_millis(60);
+
+fn today() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    (now + offset_at(now)).div_euclid(86_400_000)
+}
+
+/// Nothing of what failed goes to the log but its kind and what the server said of it.
+fn broken(what: &'static str) -> impl Fn(crate::Problem) -> LlmError {
+    move |_| LlmError::new(ErrorKind::Server, tr!("quillset-backend-read-failed")).with_detail(what)
+}
+
+fn shut(e: anyhow::Error) -> LlmError {
+    match e.downcast::<LlmError>() {
+        Ok(e) => e,
+        Err(e) => LlmError::new(ErrorKind::Server, tr!("quillset-backend-search-failed")).with_detail(format!("{e:#}")),
+    }
+}
+
+pub(super) fn answer(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) {
+    let t0 = Instant::now();
+    let r = ask_it(chat, at, cancel);
+    match &r {
+        Ok(a) => folio_log::info("phone: quill: answered", &[("provider", a.provider.id().into()), ("cites", a.citations.len().into()), ("ms", folio_log::since(t0))]),
+        Err(e) => folio_log::warn("phone: quill: not answered", &[("kind", error_word(e.kind).into()), ("detail", e.detail.as_deref().map(folio_log::text).into()), ("ms", folio_log::since(t0))]),
+    }
+    chat.turn(at, |t| {
+        t.waiting = None;
+        match r {
+            Ok(a) => {
+                (t.text, t.cites, t.unknown, t.truncated) = (a.text, a.citations, a.unknown, a.truncated);
+                (t.model, t.egress) = (a.model, Some(a.egress));
+                t.end = End::Done;
+            }
+            Err(e) if e.kind == ErrorKind::Cancelled => t.end = End::Stopped,
+            Err(e) => t.end = End::Failed(Some(e)),
+        }
+        for s in t.steps.iter_mut().filter(|s| s.look == StepLook::Going) {
+            (s.look, s.why) = (StepLook::Failed, Some(tr!("quillui-ctx-stopped")));
+            // Its card was never answered.
+            if s.action.is_some() && s.res.is_none() {
+                s.res = Some(Resolution::Cancelled);
+            }
+        }
+    });
+    if let Err(e) = chat.finish(at) {
+        folio_log::warn("phone: quill: the answer was not kept", &[("error", folio_log::err(&e))]);
+    }
+}
+
+/// What was written since the last question can be found too.
+fn index(chat: &QuillChat, cancel: &CancelToken) -> Result<(), LlmError> {
+    let ix = Indexer::with_offset(offset_at);
+    let mut first = true;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(LlmError::cancelled());
+        }
+        // A few pages at a time: meanwhile the app reads and writes. It is this phone's own: nothing to synchronise.
+        let left = chat.notebook().map_err(shut)?.here(|s| {
+            if std::mem::take(&mut first) {
+                ix.ensure(s)?;
+            }
+            let r = ix.step(s, 8)?;
+            Ok(r.sources > 0 && r.remaining > 0)
+        });
+        if !left.map_err(broken("index"))? {
+            return Ok(());
+        }
+    }
+}
+
+fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answer, LlmError> {
+    let nb = chat.notebook().map_err(shut)?;
+    let folio = nb.folio().ok_or_else(|| LlmError::new(ErrorKind::Server, ""))?;
+    let given = nb.read(super::given).map_err(broken("consent"))?;
+    let set = setup(&folio, &given)?;
+    let kind = set.kind;
+    chat.turn(at, |t| (t.provider, t.region, t.model) = (Some(kind), set.region, set.model.clone()));
+    if !nb.read(|s| super::allowed(&folio, s, kind)).map_err(broken("consent"))? {
+        return Err(LlmError::new(ErrorKind::BadRequest, "").with_detail("this notebook's words may not go there"));
+    }
+    index(chat, cancel)?;
+
+    let Some((question, open, images)) = chat.quietly(at, |t| (t.question.clone(), t.open.clone(), t.images.clone())) else { return Err(LlmError::cancelled()) };
+    // It was changed after the photograph was taken.
+    let sees = if kind == ProviderKind::Cloud { cloud::sees(&set.model) } else { kind.sees_images() };
+    if !images.is_empty() && !sees {
+        return Err(LlmError::new(ErrorKind::BadRequest, tr!("quillui-ctx-no-vision", name = super::short_label(kind))));
+    }
+    let context = set.context;
+    let (mut sources, memory) = nb
+        .read(|s| {
+            let found = match retrieve_pages(s, None, None, &question, open.as_ref(), &chat.pages, &RetrieveOptions::for_context(context), cancel) {
+                Ok(f) => f,
+                Err(e) => return Ok(Err(shut(e))),
+            };
+            let budget = (context * 4 / 10 / 4).clamp(800, 4000);
+            Ok(Ok((found, if chat.temporary { Default::default() } else { memory::select(s, None, &question, budget)? })))
+        })
+        .map_err(broken("retrieve"))??;
+    sources.extend(memory.sources);
+    folio_quill::renumber(&mut sources);
+    drop(nb);
+
+    // What fits: the passages give way to the conversation, and a long conversation is summed up.
+    let today = today();
+    let mut past = chat.past(at);
+    let mut summary = past.summary.as_ref().map(|s| s.text.clone());
+    let need = |tools: bool| budget::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &past.history, tools, today);
+    let with = need(true);
+    // Gemini Nano has no room for them, and Folio does not give them to it.
+    let tools = kind != folio_llm::ProviderKind::Nano && budget::tools_fit(&with);
+    let plan = if tools { with } else { need(false) }.plan();
+    let mut compacted = 0;
+    match plan {
+        Plan::TooBig { over } => return Err(LlmError::new(ErrorKind::ContextTooLong, budget::too_big_message(&set.model, images.len(), chat.pages.len() + usize::from(open.is_some()))).with_detail(format!("{over} tokens too many for {context}"))),
+        Plan::Compact { fold, sources: fit } => {
+            chat.turn(at, |t| t.end = End::Going(tr!("mobile-quill-summing")));
+            let fold = fold.min(past.titled.len());
+            let text = budget::summarize(set.provider.as_ref(), summary.as_deref(), &past.titled[..fold], Some(context as u32), cancel)?;
+            chat.summed(Summary { text: text.clone(), covers: past.summary.as_ref().map_or(0, |s| s.covers) + fold, egress: set.provider.egress() });
+            summary = Some(text);
+            past.history.drain(..fold);
+            compacted = fold;
+            sources.truncate(fit);
+        }
+        Plan::Fits { sources: fit } => sources.truncate(fit),
+    }
+    let doing = match sources.as_slice() {
+        [] => tr!("quillset-service-nothing-found"),
+        [s] => tr!("quillset-service-reading-one", title = s.title.as_str()),
+        l => tr!("quillset-service-reading-many", count = l.len()),
+    };
+    let sent = Sent {
+        passages: sources.len(),
+        open_page: sources.iter().any(|s| s.from_open_page),
+        sources_tokens: sources.iter().map(|s| budget::tokens(&folio_quill::prompt::source_element(s, true))).sum(),
+        with_summary: summary.is_some(),
+        compacted,
+    };
+    chat.turn(at, |t| (t.sent, t.egress, t.end) = (sent, Some(set.provider.egress()), End::Going(doing)));
+
+    let opts = AskOptions { images, profile: memory.profile, summary, context_tokens: Some(context as u32), ..AskOptions::for_context(context) };
+    let mut told = Instant::now();
+    let mut on_token = |s: &str| {
+        // Whoever was asking closed the notebook.
+        if chat.notebook.strong_count() == 0 {
+            cancel.cancel();
+        }
+        if told.elapsed() >= LETTERS {
+            told = Instant::now();
+            chat.turn(at, |t| t.text.push_str(s));
+        } else {
+            chat.quietly(at, |t| t.text.push_str(s));
+        }
+    };
+    if !tools {
+        let r = ask::answer_with_more(set.provider.as_ref(), &question, &past.history, &sources, today, &opts, &Vec::new, cancel, &mut on_token);
+        by(chat, at, set.provider.as_ref());
+        return r;
+    }
+    // How this phone looks is not Quill's.
+    let mut specs: Vec<_> = tools::specs_for_context(context).into_iter().filter(|t| tools::find(&t.name).and_then(|t| t.action) != Some(Action::Appearance)).collect();
+    if chat.notebook().ok().and_then(|n| n.folio()).is_some_and(|f| super::pictures::offered(&f)) {
+        specs.push(folio_quill::pictures::spec());
+    }
+    let mut host = Host { chat: chat.clone(), at, cancel: cancel.clone(), today };
+    let mut on_event = |ev: AgentEvent| {
+        chat.turn(at, |t| match ev {
+            // What came before was said on the way to its tools.
+            AgentEvent::Round(n) if n > 1 => t.text.clear(),
+            AgentEvent::ToolStarted { call_id, summary, .. } => t.steps.push(Step { call: call_id, line: summary, look: StepLook::Going, why: None, action: None, res: None, other: None }),
+            AgentEvent::ToolFinished { call_id, ok, summary } => {
+                if let Some(s) = t.step(&call_id) {
+                    (s.look, s.why) = if ok { (StepLook::Done, None) } else { (StepLook::Failed, Some(summary)) };
+                }
+            }
+            AgentEvent::Round(_) | AgentEvent::Changed { .. } => {}
+        });
+    };
+    let r = ask::answer_with_tools(set.provider.as_ref(), &question, &past.history, &sources, today, &opts, &specs, &mut host, cancel, &mut on_token, &mut on_event);
+    by(chat, at, set.provider.as_ref());
+    Ok(r?.answer)
+}
+
+/// Who answered, of Quill Cloud: where the desktop keeps it.
+fn by(chat: &QuillChat, at: usize, p: &dyn folio_llm::ChatProvider) {
+    if let Some(who) = p.answered_by() {
+        chat.quietly(at, |t| t.extra.insert("via".into(), who.into()));
+    }
+}
+
+/// Quill's tools on the open notebook.
+struct Host {
+    chat: Arc<QuillChat>,
+    at: usize,
+    cancel: CancelToken,
+    today: i64,
+}
+
+const NO_READ: &str = "Could not read the notebook.";
+
+impl ToolHost for Host {
+    fn call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
+        if folio_quill::pictures::is_picture(&call.name) {
+            return match folio_quill::pictures::asked(call) {
+                Ok((what, shape)) => {
+                    self.chat.propose(self.at, what, shape);
+                    ToolOutcome::ok(folio_quill::pictures::PROPOSED)
+                }
+                Err(e) => ToolOutcome::error(e),
+            };
+        }
+        if tools::is_memory_write(&call.name) {
+            return self.remember(call, taint);
+        }
+        match tools::find(&call.name).map(|t| t.action) {
+            Some(None) => self.look(call),
+            Some(Some(Action::Appearance)) | None => ToolOutcome::error("There is no such tool here."),
+            Some(Some(a)) => self.change(call, a, taint),
+        }
+    }
+}
+
+impl Host {
+    fn look(&self, call: &ToolCall) -> ToolOutcome {
+        let ctx = ReadCtx { embedder: None, today: self.today, offset_at: &offset_at, can_read: None, cancel: &self.cancel };
+        let Ok(nb) = self.chat.notebook() else { return ToolOutcome::error(NO_READ) };
+        nb.read(|s| Ok(read_tools::run_read(s, call, &ctx))).unwrap_or_else(|_| ToolOutcome::error(NO_READ))
+    }
+
+    fn change(&self, call: &ToolCall, action: Action, taint: Taint) -> ToolOutcome {
+        let (Ok(nb), at) = (self.chat.notebook(), self.at) else { return ToolOutcome::error(NO_READ) };
+        let Some(folio) = nb.folio() else { return ToolOutcome::error(NO_READ) };
+        let plan = match nb.read(|s| Ok(actions::plan(s, call, &Default::default()))) {
+            Ok(Ok(p)) => p,
+            Ok(Err(e)) => return ToolOutcome::error(e),
+            Err(_) => return ToolOutcome::error(NO_READ),
+        };
+        let was = |res| {
+            self.chat.turn(at, |t| {
+                if let Some(s) = t.step(&call.id) {
+                    (s.action, s.res) = (Some(action), res);
+                }
+            });
+        };
+        let permission = match gate(Prefs::read(&folio).rule(action), action, taint) {
+            Gate::Refuse(m) => {
+                was(Some(Resolution::AutoNever));
+                return ToolOutcome::error(m);
+            }
+            Gate::Apply(p) => {
+                was(Some(Resolution::AutoAlways));
+                p
+            }
+            Gate::Ask { can_always, tainted } => {
+                let (reply, said) = channel();
+                let card = card_of(&call.id, &plan, can_always, tainted, TaintFrom::of(taint));
+                self.chat.turn(at, |t| {
+                    if let Some(s) = t.step(&call.id) {
+                        s.action = Some(action);
+                    }
+                    t.waiting = Some(Waiting { call: call.id.clone(), card, reply });
+                });
+                // The notebook may be closed while nobody answers.
+                drop(nb);
+                let d = loop {
+                    if self.cancel.is_cancelled() || self.chat.notebook.strong_count() == 0 {
+                        self.cancel.cancel();
+                        return ToolOutcome::error(tools::refused_message(action, true));
+                    }
+                    match said.recv_timeout(Duration::from_millis(100)) {
+                        Ok(d) => break d,
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => break Decision::No,
+                    }
+                };
+                let (rule, res) = after_decision(action, d, tainted);
+                if let Some(r) = rule
+                    && let Err(e) = keep_rule(&folio, action, r)
+                {
+                    folio_log::warn("phone: quill: the permission was not kept", &[("error", folio_log::err(&e))]);
+                }
+                folio_log::info("phone: quill: permission answered", &[("action", action.id().into()), ("kept", rule.map(|r| if r == Rule::Always { "always" } else { "never" }).into())]);
+                match res {
+                    Ok(p) => p,
+                    Err(m) => return ToolOutcome::error(m),
+                }
+            }
+        };
+        let Ok(nb) = self.chat.notebook() else { return ToolOutcome::error(NO_READ) };
+        let conversation_id = self.chat.conversation();
+        let done = nb.write(|s| {
+            let a = match actions::apply(s, &plan) {
+                Ok(a) => a,
+                Err(e) => return Ok(Err(e)),
+            };
+            let id = s.quill_change_insert(&QuillNewChange {
+                conversation_id,
+                message_id: None,
+                client: None,
+                action: action.id().into(),
+                tool: call.name.clone(),
+                page_id: a.page_id.clone(),
+                summary: a.summary.clone(),
+                permission: permission.into(),
+                undo: a.undo.to_json(),
+                snapshot_id: a.snapshot_id,
+            })?;
+            let told = s.quill_change(id)?.and_then(|c| change_of(s, &c));
+            Ok(Ok((id, a, told)))
+        });
+        let (id, a, told) = match done {
+            Ok(Ok(d)) => d,
+            Ok(Err(e)) => return ToolOutcome::error(format!("Could not make the change: {e}")),
+            Err(_) => return ToolOutcome::error("Could not make the change."),
+        };
+        self.chat.turn(at, |t| t.changes.extend(told));
+        folio.listener.changed(a.page_id.iter().cloned().collect(), a.tree_changed);
+        let mut out = ToolOutcome::ok(a.for_model);
+        out.change = Some(ChangeRef { change_id: id, action, summary: a.summary });
+        out
+    }
+
+    /// Quill's memory, not the notebook: the person just said it, so there is no card.
+    fn remember(&self, call: &ToolCall, taint: Taint) -> ToolOutcome {
+        const NOT: &str = "Could not change the memory.";
+        if let Some(m) = memory_refusal(self.chat.temporary, taint) {
+            return ToolOutcome::error(m);
+        }
+        let Ok(nb) = self.chat.notebook() else { return ToolOutcome::error(NOT) };
+        if call.name == tools::T_FORGET_MEMORY {
+            let id = match memory::to_forget(call) {
+                Ok(id) => id,
+                Err(m) => return ToolOutcome::error(m),
+            };
+            return match nb.write(|s| memory::forget(s, id)) {
+                Ok(Some(text)) => ToolOutcome::ok(format!("Forgotten: \"{text}\".")),
+                Ok(None) => ToolOutcome::error("There is no memory with that id."),
+                Err(_) => ToolOutcome::error(NOT),
+            };
+        }
+        let new = match Remember::of(call) {
+            Ok(n) => n,
+            Err(m) => return ToolOutcome::error(m),
+        };
+        match nb.write(|s| new.save(s, self.chat.conversation())) {
+            Ok((id, old)) => ToolOutcome::ok(Remember::saved(id, old.as_deref())),
+            Err(_) => ToolOutcome::error(NOT),
+        }
+    }
+}

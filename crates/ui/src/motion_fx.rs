@@ -1,7 +1,7 @@
 //! Effects added for the security screens, re-exported from [`crate::motion`]: the
 //! wrong-password shake and staggered entrances. Both honour `reduce_motion`.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use gpui::{Animation, AnimationExt, ElementId, IntoElement, Styled, px};
 

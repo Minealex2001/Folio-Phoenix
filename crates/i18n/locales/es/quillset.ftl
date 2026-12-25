@@ -117,7 +117,7 @@ quillset-conn-now-using = Las próximas preguntas usan { $model } · { $name }.
 quillset-conn-removed-now = «{ $name }» eliminada. Ahora Quill usa { $other }.
 quillset-conn-removed-pick = «{ $name }» eliminada. Elige otro modelo para seguir preguntando.
 quillset-conn-removed = «{ $name }» eliminada.
-quillset-conn-delete-key =  Su clave se borra de { $store }.
+quillset-conn-delete-key = { " " }Su clave se borra de { $store }.
 quillset-conn-delete-title = ¿Eliminar «{ $name }»?
 quillset-conn-delete-body = Quill deja de ofrecer sus modelos.{ $key } Las conversaciones guardadas no cambian.
 quillset-conn-switch-model = Cambiar de modelo
@@ -280,7 +280,7 @@ quillset-extset-error = Error
 quillset-extset-needs-signin = Falta iniciar sesión
 quillset-extset-connected-none = { $about }, sin herramientas.
 quillset-extset-press-signin = Pulsa «Iniciar sesión»: se abre el navegador.
-quillset-extset-in-use =  · { $used } de { $total } herramientas en uso
+quillset-extset-in-use = { " " }· { $used } de { $total } herramientas en uso
 quillset-extset-test = Probar
 quillset-extset-cancel-signin = Cancelar inicio de sesión
 quillset-extset-signin = Iniciar sesión
@@ -452,8 +452,8 @@ quillset-set-index-pending = { $count ->
     *[other] { $count } fragmentos · faltan { $pending } elementos por leer.
     }
 quillset-set-index-done = { $count ->
-    [one] { $count } fragmento, al día. Se hace en este equipo y se guarda dentro de la libreta.
-    *[other] { $count } fragmentos, al día. Se hace en este equipo y se guarda dentro de la libreta.
+    [one] { $count } fragmento, al día. Se guarda dentro de la libreta.
+    *[other] { $count } fragmentos, al día. Se guarda dentro de la libreta.
     }
 quillset-set-indexing = Indexando
 quillset-set-index = Índice de la libreta
@@ -490,7 +490,7 @@ quillset-tasks-no-model = Sin modelo
 quillset-tasks-same-as-chat = Igual que el chat
 quillset-tasks-local = En este equipo
 quillset-tasks-leaves = Sale del equipo
-quillset-tasks-memory-local-only = Solo modelos de este equipo: lo que Quill aprende nunca sale de él.
+quillset-tasks-memory-local-only = Solo modelos de este equipo: Quill no envía a ningún proveedor lo que lee para aprender.
 quillset-tasks-needs-local = Necesita un modelo local
 quillset-tasks-add-local = Añadir un modelo de este equipo
 quillset-tasks-meetings-sent = Las reuniones se envían a { $name } cuando lo pidas; nunca solas.
@@ -505,8 +505,8 @@ quillset-tasks-same-as-chat-now = Igual que el chat ({ $now })
 quillset-tasks-needs-local-none = Necesita un modelo local: no hay ninguno en este equipo.
 quillset-tasks-local-only = Solo modelos de este equipo.
 quillset-tasks-add-local-menu = Añadir un modelo de este equipo…
-quillset-usageset-price-eur =  Euros con el cambio del día del Banco Central Europeo.
-quillset-usageset-price-short =  Faltan algunas preguntas: el precio no se pudo leer entonces.
+quillset-usageset-price-eur = { " " }Euros con el cambio del día del Banco Central Europeo.
+quillset-usageset-price-short = { " " }Faltan algunas preguntas: el precio no se pudo leer entonces.
 quillset-usageset-price-note = Tokens contados por Folio × el precio que publica { $who } para el modelo, sin descuentos de caché ni lotes.{ $eur }{ $short }
 quillset-usageset-no-estimate = Sin estimación de gasto: no se pudo leer el precio que publica { $who } para este modelo.
 quillset-usageset-bill-nobody = Cuenta de Folio en este equipo; no es la factura de nadie: todo ocurre en tu equipo.
@@ -527,7 +527,7 @@ quillset-usageset-free = Gratis
 quillset-usageset-copilot-month = Este mes, según Copilot: { $cost }. La cuota de peticiones premium solo está en GitHub.
 quillset-usageset-copilot-maybe = Si lo informa en una sesión, se suma aquí (a veces en «créditos»). La cuota de peticiones premium solo está en GitHub.
 quillset-usageset-none-yet = Sin uso contado todavía.
-quillset-usageset-free-suffix =  · gratis
+quillset-usageset-free-suffix = { " " }· gratis
 quillset-usageset-today = Hoy
 quillset-usageset-month = Este mes
 quillset-usageset-tokens-line = { $tokens } tokens{ $free }
@@ -577,7 +577,7 @@ quillset-webset-get-key = Conseguir una clave
 quillset-webset-how-enable = Cómo activarlo
 quillset-webset-searxng-hint = La dirección de tu servidor SearXNG. No hace falta clave; el servidor tiene que tener activado el formato JSON.
 quillset-webset-key-saved-hint = Hay una clave guardada en el llavero. Pega otra para cambiarla.
-quillset-webset-key-hint = Tu clave de la API de { $name }. Se guarda solo en el llavero del sistema.
+quillset-webset-key-hint = Tu clave de la API de { $name }. Se guarda en el llavero del sistema.
 quillset-webtool-empty-key = La clave está vacía.
 quillset-copilot-domain-only = Escribe solo el dominio, por ejemplo «empresa.ghe.com».
 quillset-copilot-signin-failed = No se pudo abrir el inicio de sesión de Copilot.
@@ -677,7 +677,7 @@ quillset-memimp-saving = Guardando en la libreta…
 quillset-memimp-read-memory-failed = No se pudo leer la memoria de la libreta.
 quillset-memset-off = Quill está apagado o sin modelo: no aprende nada hasta que lo configures.
 quillset-memset-no-model = Quill no aprende: «Memoria» no tiene un modelo de este equipo. Elígelo en Modelo y proveedor › Qué usa cada cosa.
-quillset-memset-learning = Quill aprende con un modelo de este equipo: nada sale del equipo.
+quillset-memset-learning = Quill aprende con un modelo de este equipo: no envía nada a ningún proveedor.
 quillset-memset-open-nb = Abre una libreta: cada una tiene su propia memoria.
 quillset-memset-locked = Desbloquea la libreta para ver su memoria.
 quillset-memset-empty = Todavía no recuerda nada de esta libreta.
@@ -698,3 +698,46 @@ quillset-webset-gemini-refused = No disponible con tu clave de Gemini (plan grat
 quillset-webset-gemini-recheck = Comprobar de nuevo
 quillset-webset-gemini-billing-open = Planes y precios de Gemini
 quillset-webset-gemini-works = Funciona.
+
+quillset-cloud-yours = Con tu cuenta de Folio
+quillset-cloud-server = Con los modelos de tu servidor
+quillset-cloud-away = No disponible ahora
+quillset-cloud-buy = Comprar tinta
+quillset-cloud-ask-other = Preguntar con { $name }
+quillset-cloud-eu = Solo proveedores de la Unión Europea
+quillset-cloud-eu-desc = Si no hay ninguno libre, Quill lo dice y no pregunta fuera.
+quillset-cloud-nobody-eu = Nadie de la Unión Europea
+quillset-cloud-drops = { $n ->
+    [one] gota
+   *[other] gotas
+}
+quillset-cloud-n-drops = { $n ->
+    [one] 1 gota
+   *[other] { $shown } gotas
+}
+quillset-cloud-month = Este mes
+quillset-cloud-renews = Se renueva el { $date }
+quillset-cloud-of = { $left } de { $all }
+quillset-cloud-bought = Comprada
+quillset-cloud-keeps = No caduca
+quillset-cloud-no-limit = Sin límite
+quillset-cloud-answers = { $n ->
+    [one] 1 respuesta este mes
+   *[other] { $n } respuestas este mes
+}
+quillset-cloud-before = Antes de usar Quill Cloud
+quillset-cloud-sent = Se envían tu pregunta, los fragmentos de tus notas que hagan falta y las imágenes que adjuntes.
+quillset-cloud-sent-meeting = Se envían la transcripción de la reunión, sus notas y los nombres de los asistentes.
+quillset-cloud-sent-audio = Se envía el audio de la reunión.
+quillset-cloud-sent-picture = Se envía lo que pides.
+quillset-cloud-sent-picture-page = Se envía lo que pides y, si usas la página, su texto.
+quillset-cloud-one-does = Lo hace uno de estos:
+quillset-cloud-one-of = Responde uno de estos:
+quillset-cloud-through = Si se añade otro, Quill te vuelve a preguntar. Pasa por el servidor de Folio, que no lo guarda.
+quillset-cloud-through-own = Si se añade otro, Quill te vuelve a preguntar. Pasa por tu servidor, que no lo guarda.
+quillset-cloud-key-changed = El servidor ha cambiado su clave. Acepta solo si lo esperabas.
+quillset-cloud-not-now = Ahora no
+quillset-cloud-allow = Permitir
+quillset-cloud-use = Usar Quill Cloud
+quillset-cloud-other-model = Otro modelo
+quillset-cloud-gate = Con tu cuenta de Folio, sin configurar nada.

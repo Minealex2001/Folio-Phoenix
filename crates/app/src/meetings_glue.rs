@@ -3,7 +3,7 @@
 //! processing, crash recovery), writing meeting blocks through the normal writer path, and the floating
 //! window. The screens themselves (`meetings_hub.rs`, `meeting_page.rs`) only show data.
 
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_core::Block;
 use folio_store::BlockPatch;
@@ -24,7 +24,7 @@ use crate::field::{FieldEvent, TextField};
 use crate::textarea::TextArea;
 use crate::meeting::{self, BookmarkType, Meeting};
 use crate::meeting_live::{Live, Phase};
-use crate::meeting_page::{LiveCmd, MeetingEvent, MeetingPage};
+use crate::meeting_page::{LiveCmd, MeetingEvent, MeetingPage, NoAudio};
 use crate::meeting_popup::PopupView;
 use crate::meetings_hub::{Entry, HubEvent, LiveInfo, MeetingsHub};
 use crate::meetings_ui::{level_bars, problem_card, text_action};
@@ -54,7 +54,7 @@ pub struct Sheet {
     /// The input levels (mic, system) measured before recording; `None` until the first measurement.
     pub levels: Option<(f32, f32)>,
     /// A list that was just closed, drawn until its leave animation ends.
-    pub leaving: Option<(Pick, std::time::Instant)>,
+    pub leaving: Option<(Pick, web_time::Instant)>,
     /// Counts every open/close of a list, so the entry and exit animations replay.
     pub pick_epoch: usize,
     /// The existing page the meeting is attached to (id, title); `None` makes a new page in "Reuniones".
@@ -140,12 +140,15 @@ fn sheet_langs() -> [(&'static str, String); 3] {
     [("auto", folio_i18n::tr!("meet-lang-auto")), ("es", folio_i18n::tr!("meet-lang-es")), ("en", folio_i18n::tr!("meet-lang-en"))]
 }
 
-/// A delete waiting for its confirmation: the meeting's audio only, or the whole meeting (the page to the
+/// A delete: the meeting's audio only, or the whole meeting (the page to the
 /// trash when it holds nothing else, else the block, with a version kept in the page's history first).
 #[derive(Clone, Debug)]
 pub struct MeetDelete {
     page_id: String,
     block: Block,
+    /// Its neighbours in the page, to put it back.
+    prev: Option<String>,
+    next: Option<String>,
     title: String,
     audio_only: bool,
     whole_page: bool,
@@ -172,9 +175,6 @@ pub struct Meet {
     popup_auto: bool,
     /// The toast confirming the last bookmark (dismissed when another one is made).
     mark_toast: Option<u64>,
-    /// The delete being confirmed, and its dialog.
-    del: Option<MeetDelete>,
-    del_presence: folio_ui::motion::Presence,
     /// Pages being renamed in the editor whose meeting follows: the title before the burst, and the burst.
     retitle: std::collections::HashMap<String, (String, u64)>,
     retitle_epoch: u64,
@@ -182,6 +182,8 @@ pub struct Meet {
     main_window: Option<AnyWindowHandle>,
     hooked: bool,
     recoverable: Vec<Recoverable>,
+    /// The one Quill Cloud is hearing.
+    pub(crate) hearing: Option<crate::meet_far::Hearing>,
     /// Problems shown as cards on the hub (dismissable).
     problems: Vec<EngineError>,
     /// The last meeting block opened, so the hub can refresh it after an edit.
@@ -239,17 +241,37 @@ impl Meet {
             popup: None,
             popup_auto: false,
             mark_toast: None,
-            del: None,
-            del_presence: folio_ui::motion::Presence::new(false),
             retitle: std::collections::HashMap::new(),
             retitle_epoch: 0,
             popup_opening: false,
             main_window: None,
             hooked: false,
             recoverable,
+            hearing: None,
             problems: Vec::new(),
             _subs: subs,
         }
+    }
+
+    pub(crate) fn sessions(&self) -> Option<std::path::PathBuf> {
+        self.engine.sessions()
+    }
+
+    /// A recording left to finish.
+    pub(crate) fn keep(&mut self, r: Recoverable) {
+        self.recoverable.retain(|x| x.session_id != r.session_id);
+        self.recoverable.push(r);
+    }
+
+    /// The engine finishes one it kept.
+    pub(crate) fn recover_kept(&mut self, id: &str, cx: &gpui::App) -> Result<(), EngineError> {
+        self.engine.set_choice(crate::meeting_prefs::choice(cx));
+        if let Err(e) = self.engine.recover(id) {
+            crate::diag::warn("meetings: recovery failed", &[("session", crate::diag::text(id)), ("error", crate::diag::text(format!("{e:?}")))]);
+            return Err(e);
+        }
+        self.recoverable.retain(|x| x.session_id != id);
+        Ok(())
     }
 
     pub fn is_recording(&self) -> bool {
@@ -258,7 +280,7 @@ impl Meet {
 
     /// Something is recording or being processed (the nav dot and the bar).
     pub fn busy(&self) -> bool {
-        self.live.as_ref().is_some_and(|l| matches!(l.phase, Phase::Recording | Phase::Paused | Phase::Processing))
+        self.live.as_ref().is_some_and(|l| l.is_active() || l.is_processing())
     }
 }
 
@@ -280,12 +302,12 @@ pub(crate) fn make_meeting_page(
     let started = started.unwrap_or_else(now_ms);
     let b0 = format!("{}_b0", meta.id);
     let mut blk = meeting::new_block(b0.clone(), title, None);
-    blk.extra.insert("meetingNoteStartedAtMs".into(), started.into());
+    starting(&mut blk.extra, started);
     let notes = Block { id: format!("{}_{}", meta.id, crate::ids::uuid_v4()), kind: "paragraph".into(), text: String::new(), depth: 0, checked: None, extra: Default::default() };
     writer.send_ops(
         &meta.id,
         vec![
-            BlockOp::Fields { id: b0.clone(), patch: BlockPatch { kind: Some("meeting_note".into()), extra: Some(blk.extra.clone()), ..Default::default() } },
+            BlockOp::Fields { id: b0.clone(), patch: BlockPatch { kind: Some("meeting_note".into()), extra: Some(blk.extra.clone()), ..Default::default() }, base: None },
             BlockOp::Insert { prev: Some(b0.clone()), next: None, block: notes },
         ],
     );
@@ -313,6 +335,25 @@ fn meetings_folder(writer: &crate::writer::WriterHandle, db: &std::path::Path) -
     })
 }
 
+static DEVICE: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+/// The id of this device in the notebook that is open.
+pub(crate) fn this_device() -> String {
+    DEVICE.read().map(|d| d.clone()).unwrap_or_default()
+}
+
+pub(crate) fn set_this_device(id: String) {
+    if let Ok(mut d) = DEVICE.write() {
+        *d = id;
+    }
+}
+
+/// It is being recorded from `started`, on this device.
+pub(crate) fn starting(extra: &mut serde_json::Map<String, serde_json::Value>, started: i64) {
+    extra.insert("meetingNoteStartedAtMs".into(), started.into());
+    meeting::set_recorder(extra, &this_device(), false);
+}
+
 /// Start recording into a page's existing `meeting_note` block (a note prepared from the calendar):
 /// its start time is written; everything else stays. Fails when the block is gone or already recorded.
 /// Blocking.
@@ -323,8 +364,8 @@ fn record_into_block(writer: &crate::writer::WriterHandle, db: &std::path::Path,
         return Err(folio_i18n::tr!("meet-glue-err-note-recorded"));
     }
     let mut extra = b.extra.clone();
-    extra.insert("meetingNoteStartedAtMs".into(), started.into());
-    writer.send_ops(page_id, vec![BlockOp::Fields { id: block_id.to_string(), patch: BlockPatch { extra: Some(extra), ..Default::default() } }]);
+    starting(&mut extra, started);
+    writer.send_ops(page_id, vec![BlockOp::Fields { id: block_id.to_string(), patch: BlockPatch { extra: Some(extra), ..Default::default() }, base: Some(b.extra) }]);
     writer.flush(Duration::from_secs(10));
     Ok((page_id.to_string(), block_id.to_string()))
 }
@@ -345,7 +386,7 @@ fn append_meeting_to_page(
     }
     let b0 = format!("{page_id}_{}", crate::ids::uuid_v4());
     let mut blk = meeting::new_block(b0.clone(), title, external);
-    blk.extra.insert("meetingNoteStartedAtMs".into(), started.into());
+    starting(&mut blk.extra, started);
     let notes = Block { id: format!("{page_id}_{}", crate::ids::uuid_v4()), kind: "paragraph".into(), text: String::new(), depth: 0, checked: None, extra: Default::default() };
     writer.send_ops(
         page_id,
@@ -359,7 +400,14 @@ fn append_meeting_to_page(
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Whether the recording a meeting points at (`url`) is on this device. A synced notebook has the meetings
+/// of all its devices, each recording only where it was made: what deletes audio by itself must not touch
+/// the others, or they would lose the recording they keep.
+pub(crate) fn audio_here(s: &folio_store::Store, url: &str) -> bool {
+    crate::attach::resolve_hash(s, &crate::image::classify(url)).is_ok_and(|h| matches!(s.attachment_info(&h), Ok(Some(_))))
 }
 
 impl FolioApp {
@@ -402,27 +450,31 @@ impl FolioApp {
         };
         self.meet.load = Some(cx.spawn(async move |this, cx| {
             let db2 = db.clone();
-            let rows = cx.background_spawn(async move { open_reader(&db2).and_then(|s| s.meeting_blocks()).map_err(|e| format!("{e:#}")) }).await;
+            // Retention: the audio of meetings older than the rule is deleted (the transcript stays).
+            let Ok(keep) = this.update(cx, |_, cx| crate::meeting_prefs::get(cx).retention.keep_days()) else { return };
+            let now = now_ms();
+            let rows = cx
+                .background_spawn(async move {
+                    let s = open_reader(&db2)?;
+                    let rows = s.meeting_blocks()?;
+                    let expired = |r: &folio_store::MeetingRow| {
+                        let m = Meeting::from_block(&r.block)?;
+                        (meeting::audio_expired(m.started_at_ms.or(r.page_created_ms), keep, now) && audio_here(&s, m.audio.as_deref()?)).then(|| (r.page_id.clone(), r.block.clone()))
+                    };
+                    let doomed: Vec<_> = rows.iter().filter_map(expired).collect();
+                    anyhow::Ok((rows, doomed))
+                })
+                .await
+                .map_err(|e| format!("{e:#}"));
             this.update(cx, |this, cx| {
                 if this.db.as_ref() != Some(&db) {
                     return;
                 }
                 match rows {
-                    Ok(rows) => {
-                        // Retention: the audio of meetings older than the rule is deleted (the transcript stays).
-                        let keep = crate::meeting_prefs::get(cx).retention.keep_days();
-                        let now = now_ms();
-                        let mut doomed = Vec::new();
-                        for r in &rows {
-                            if let Some(m) = Meeting::from_block(&r.block)
-                                && m.audio.is_some()
-                                && meeting::audio_expired(m.started_at_ms.or(r.page_created_ms), keep, now)
-                            {
-                                doomed.push((r.page_id.clone(), r.block.clone()));
-                            }
-                        }
+                    Ok((rows, doomed)) => {
                         let entries: Vec<Entry> = rows.into_iter().filter_map(Entry::from_row).collect();
-                        hub.update(cx, |h, cx| h.set_entries(entries, Clock::now(), cx));
+                        let synced = this.cloud.read(cx).syncs_open();
+                        hub.update(cx, |h, cx| h.set_entries(entries, synced, Clock::now(), cx));
                         for (page_id, mut b) in doomed {
                             let Some(url) = meeting::remove_audio(&mut b, now) else { continue };
                             this.meet_write_block(&page_id, b.clone(), cx);
@@ -526,10 +578,28 @@ impl FolioApp {
 
     /// Open a meeting's audio for the page's player. A plain notebook streams the attachment file itself.
     /// An encrypted one is decrypted a piece at a time as it plays (never to disk).
+    /// Files arrived from other devices: the recording of the meeting shown may be among them.
+    pub(crate) fn meet_audio_arrived(&mut self, cx: &mut Context<Self>) {
+        let Some((page_id, url)) = self.meet.page.read(cx).audio_awaited() else { return };
+        let (Some(db), p2, u2) = (self.db.clone(), page_id.clone(), url.clone()) else { return };
+        cx.spawn(async move |this, cx| {
+            let here = cx.background_spawn(async move { crate::opener::open_reader(&db).is_ok_and(|s| audio_here(&s, &url)) }).await;
+            this.update(cx, |this, cx| {
+                // Still the meeting shown, and still without it.
+                if here && this.meet.page.read(cx).audio_awaited().is_some_and(|(p, u)| p == p2 && u == u2) {
+                    this.meet_load_audio(page_id, u2, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn meet_load_audio(&mut self, page_id: String, url: String, cx: &mut Context<Self>) {
         enum Audio {
             File(std::path::PathBuf),
             Stream(Box<dyn folio_store::ReadSeek>),
+            Elsewhere,
         }
         let Some(writer) = self.writer.clone() else { return };
         self.meet.page.update(cx, |p, cx| p.set_audio_loading(&page_id, cx));
@@ -539,6 +609,11 @@ impl FolioApp {
                 .background_spawn(async move {
                     let src = crate::image::classify(&url);
                     let audio = crate::attach::on_writer(&writer, move |s| {
+                        // Recordings stay on the device that made them (unless «Subir el audio de las reuniones»
+                        // is on, and then this one may not have come yet); the meeting itself is on all.
+                        if s.kv_get(folio_store::KV_SYNC_MEMBER)?.is_some() && !audio_here(s, &url) {
+                            return Ok(Audio::Elsewhere);
+                        }
                         let h = crate::attach::resolve_hash(s, &src)?;
                         if let Ok(Some(p)) = s.attachment_path(&h) {
                             return Ok(Audio::File(p));
@@ -546,12 +621,13 @@ impl FolioApp {
                         // Encrypted: decrypted a 64 KiB chunk at a time as it plays or seeks.
                         Ok(Audio::Stream(s.open_attachment_seekable(&h)?))
                     })
-                    .map_err(|e| format!("{e:#}"))?;
+                    .map_err(|e| NoAudio::Error(format!("{e:#}")))?;
                     match audio {
+                        Audio::Elsewhere => return Err(NoAudio::Elsewhere),
                         Audio::File(p) => folio_meeting::player::open_file(&p, false),
                         Audio::Stream(r) => folio_meeting::player::Player::open(r, None),
                     }
-                    .map_err(|e| folio_i18n::tr!("meet-glue-not-wav", error = e.to_string()))
+                    .map_err(|e| NoAudio::Error(folio_i18n::tr!("meet-glue-not-wav", error = e.to_string())))
                 })
                 .await;
             page.update(cx, |p, cx| p.set_audio(&page_id, r, cx));
@@ -572,7 +648,7 @@ impl FolioApp {
             }
             HubEvent::Delete { page_id, audio_only } => {
                 let id = page_id.clone();
-                self.meet_ask_delete(&id, *audio_only, cx);
+                self.meet_delete(&id, *audio_only, cx);
             }
         }
     }
@@ -606,9 +682,19 @@ impl FolioApp {
             MeetingEvent::Rename(new) => self.meet_rename(new, cx),
             MeetingEvent::Delete { audio_only } => {
                 let id = self.meet.page.read(cx).page_id().to_string();
-                self.meet_ask_delete(&id, *audio_only, cx);
+                self.meet_delete(&id, *audio_only, cx);
             }
             MeetingEvent::TrimAudio { from_ms, to_ms } => self.meet_trim_audio(*from_ms, *to_ms, cx),
+            MeetingEvent::Again { far } => self.meet_again(*far, cx),
+            MeetingEvent::Far(c) => match c {
+                crate::meet_far::FarCmd::Stop => self.meet_far_stop(),
+                crate::meet_far::FarCmd::Here => self.meet_far_rest(cx),
+                crate::meet_far::FarCmd::Retry => {
+                    if let Some(id) = self.meet.live.as_ref().and_then(|l| l.far.as_ref()).map(|f| f.session.clone()) {
+                        self.meet_far_go(&id, cx);
+                    }
+                }
+            },
             MeetingEvent::ExportAudio { name } => self.meet_export_audio(name.clone(), cx),
             MeetingEvent::Ask(q) => self.quill_ask_meeting(q.clone(), cx),
             MeetingEvent::Summarize => self.quill_summarize_shown(cx),
@@ -627,7 +713,7 @@ impl FolioApp {
         let (Some(db), Some(writer)) = (self.db.clone(), self.writer.clone()) else { return };
         let title = self.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or_default();
         crate::diag::info("meetings: trimming audio", &[("page", crate::diag::text(&page_id)), ("from_ms", from_ms.into()), ("to_ms", to_ms.into())]);
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         cx.spawn(async move |this, cx| {
             let p2 = page_id.clone();
             let r = cx
@@ -646,7 +732,7 @@ impl FolioApp {
                     let len = match cut {
                         Ok(n) => n,
                         Err(e) => {
-                            let _ = std::fs::remove_file(&tmp);
+                            let _ = folio_store::fs::remove_file(&tmp);
                             return Err(e.into());
                         }
                     };
@@ -660,7 +746,7 @@ impl FolioApp {
                         }
                         Ok(st.path)
                     });
-                    let _ = std::fs::remove_file(&tmp);
+                    let _ = folio_store::fs::remove_file(&tmp);
                     let url = stored?;
                     meeting::trim_recording(&mut b, from_ms, from_ms + len);
                     b.extra.insert("url".into(), url.clone().into());
@@ -687,6 +773,64 @@ impl FolioApp {
         .detach();
     }
 
+    /// Transcribe the shown meeting again from its kept audio (one recorded on a phone, say): it goes to the engine
+    /// as a recording left to finish, and is followed like one. The page's history keeps what it replaces.
+    pub(crate) fn meet_again(&mut self, far: bool, cx: &mut Context<Self>) {
+        let page_id = self.meet.page.read(cx).page_id().to_string();
+        let (Some(db), Some(writer), Some(root)) = (self.db.clone(), self.writer.clone(), self.meet.engine.sessions()) else { return };
+        if self.meet.busy() {
+            return self.toast(folio_i18n::tr!("meet-engine-another-running"), folio_ui::overlays::ToastTone::Neutral, None, cx);
+        }
+        if far && !self.meet_far_may(crate::meet_far::FarThen::Again, cx) {
+            return;
+        }
+        let title = self.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or_default();
+        let language = Some(crate::meeting_prefs::get(cx).language).filter(|l| l != "auto");
+        let id = format!("{}{}", folio_meeting::journal::STAGED, crate::ids::uuid_v4());
+        let (dir, p2, t2) = (root.join(&id), page_id.clone(), title.clone());
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_spawn(async move {
+                    let b = open_reader(&db)?.load_blocks(&p2)?.into_iter().find(|b| b.kind == "meeting_note").ok_or_else(|| anyhow::anyhow!(folio_i18n::tr!("meet-glue-err-meeting-gone")))?;
+                    let m = Meeting::from_block(&b);
+                    let started = m.as_ref().and_then(|m| m.started_at_ms);
+                    let url = m.and_then(|m| m.audio).ok_or_else(|| anyhow::anyhow!(folio_i18n::tr!("meet-glue-err-no-audio")))?;
+                    let src = crate::image::classify(&url);
+                    let reader = crate::attach::on_writer(&writer, move |s| s.open_attachment_seekable(&crate::attach::resolve_hash(s, &src)?))?;
+                    let mut meta = serde_json::json!({ "pageId": p2, "blockId": b.id, "title": t2, "startedMs": started });
+                    if far {
+                        meta[crate::engine_worker::META_FAR] = true.into();
+                    }
+                    let kept_ms = folio_meeting::journal::stage(&dir, reader, language, meta).inspect_err(|_| {
+                        let _ = folio_store::fs::remove_dir_all(&dir);
+                    })?;
+                    anyhow::Ok(Recoverable { session_id: id, title: t2, kept_ms, page_id: Some(p2), block_id: Some(b.id), started_ms: started, far })
+                })
+                .await;
+            this.update(cx, |this, cx| match r {
+                Ok(r) => {
+                    let id = r.session_id.clone();
+                    crate::diag::info("meetings: transcribing again", &[("page", crate::diag::text(&page_id)), ("ms", r.kept_ms.into())]);
+                    this.meet.recoverable.push(r);
+                    this.meet_resume(&id, far, cx);
+                    // it did not start (no model yet): the meeting has its audio, so nothing is left behind
+                    if !far && this.meet.recoverable.iter().any(|x| x.session_id == id) {
+                        this.meet.recoverable.retain(|x| x.session_id != id);
+                        this.meet.engine.discard(&id);
+                        let why = this.meet.problems.pop().map(|e| crate::meetings_ui::problem_text(&e).body.to_string()).unwrap_or_else(|| folio_i18n::tr!("meet-engine-another-running"));
+                        this.toast(why, folio_ui::overlays::ToastTone::Danger, None, cx);
+                    }
+                }
+                Err(e) => {
+                    crate::diag::warn("meetings: could not transcribe again", &[("page", crate::diag::text(&page_id)), ("error", crate::diag::err(&e))]);
+                    this.toast(folio_i18n::tr!("meet-glue-again-failed", error = format!("{e:#}")), folio_ui::overlays::ToastTone::Danger, None, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Save a copy of the shown meeting's recording where the user picks (a plain WAV, also from an
     /// encrypted notebook: the user asked for the file).
     fn meet_export_audio(&mut self, name: String, cx: &mut Context<Self>) {
@@ -695,7 +839,7 @@ impl FolioApp {
         let forced = std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(std::path::PathBuf::from);
         let ask = forced.is_none().then(|| {
             let dir = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_default();
-            cx.prompt_for_new_path(&dir, Some(&name))
+            crate::picker::new_path(cx, &dir, Some(&name))
         });
         cx.spawn(async move |this, cx| {
             let dest = match (forced, ask) {
@@ -740,7 +884,7 @@ impl FolioApp {
     pub(crate) fn meet_write_block(&mut self, page_id: &str, b: Block, cx: &mut Context<Self>) {
         let Some(writer) = self.writer.clone() else { return };
         let patch = BlockPatch { text: Some(b.text.clone()), extra: Some(b.extra.clone()), ..Default::default() };
-        writer.send_ops(page_id, vec![BlockOp::Fields { id: b.id.clone(), patch }]);
+        writer.send_ops(page_id, vec![BlockOp::Fields { id: b.id.clone(), patch, base: None }]);
         self.page.update(cx, |p, cx| p.refresh_block(page_id, &b, cx));
         self.screens_dirty(cx);
         // Refresh the hub's entry without waiting for a reload.
@@ -788,7 +932,7 @@ impl FolioApp {
         let forced = std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(std::path::PathBuf::from);
         let ask = forced.is_none().then(|| {
             let dir = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default();
-            cx.prompt_for_new_path(&dir, Some(&name))
+            crate::picker::new_path(cx, &dir, Some(&name))
         });
         cx.spawn(async move |_, cx| {
             let dest = match (forced, ask) {
@@ -797,7 +941,7 @@ impl FolioApp {
                 _ => None,
             };
             let Some(dest) = dest else { return };
-            let r = cx.background_spawn(async move { std::fs::write(&dest, markdown).map(|_| dest) }).await;
+            let r = cx.background_spawn(async move { folio_store::fs::write(&dest, markdown).map(|_| dest) }).await;
             match r {
                 Ok(p) => crate::diag::info("meetings: transcript exported", &[("path", p.as_path().into())]),
                 Err(e) => crate::diag::warn("meetings: could not export the transcript", &[("error", crate::diag::err(&e))]),
@@ -818,9 +962,14 @@ impl FolioApp {
     }
 
     pub(crate) fn meet_open_sheet(&mut self, cx: &mut Context<Self>) {
+        if cfg!(target_arch = "wasm32") {
+            return self.desktop_only(crate::desktop_only::DesktopOnly::Meetings, cx);
+        }
         self.meet.engine.set_choice(crate::meeting_prefs::choice(cx));
         let status = self.meet.engine.status();
         self.meet.status = status.clone();
+        self.only_flow(crate::ask::Flow::Meeting, cx);
+        self.quill.hub.update(cx, |h, cx| h.cloud_fresh(false, cx));
         self.meet.sheet = Some(Sheet { mic: true, system: true, live: true, status, error: None, picker: None, levels: None, leaving: None, pick_epoch: 0, page: None, pages: None, page_hi: 0, event: None, block: None });
         self.meet_load_pages(cx);
         self.meet.engine.set_monitor(Some((true, true)));
@@ -920,7 +1069,7 @@ impl FolioApp {
             return;
         }
         if let Some(p) = prev {
-            s.leaving = Some((p, std::time::Instant::now() + hold));
+            s.leaving = Some((p, web_time::Instant::now() + hold));
         }
         s.picker = to;
         s.pick_epoch += 1;
@@ -991,7 +1140,11 @@ impl FolioApp {
         self.meet_set_picker(None, cx);
     }
 
-    fn meet_close_sheet(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn meet_sheet_open(&self) -> bool {
+        self.meet.sheet.is_some()
+    }
+
+    pub(crate) fn meet_close_sheet(&mut self, cx: &mut Context<Self>) {
         self.meet.sheet = None;
         self.meet.sheet_tick = None;
         self.meet.engine.set_monitor(None);
@@ -1001,9 +1154,14 @@ impl FolioApp {
     /// "Empezar a grabar": make the page and the block, start the engine.
     pub(crate) fn meet_start(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = self.meet.sheet.as_ref() else { return };
-        if self.meet.busy() || !start_enabled(sheet.status.installed, sheet.status.model.as_ref().is_none_or(|m| m.ready), sheet.mic, sheet.system) {
+        if self.meet.busy() || !start_enabled(sheet.status.installed, crate::meet_far::chosen(cx) || sheet.status.model.as_ref().is_none_or(|m| m.ready), sheet.mic, sheet.system) {
             return;
         }
+        let far = crate::meet_far::chosen(cx);
+        if far && !self.meet_far_may(crate::meet_far::FarThen::Start, cx) {
+            return;
+        }
+        let Some(sheet) = self.meet.sheet.as_ref() else { return };
         let title = {
             let t = self.meet.sheet_title.read(cx).value().trim().to_string();
             if t.is_empty() { folio_i18n::tr!("meet-glue-untitled") } else { t }
@@ -1013,7 +1171,7 @@ impl FolioApp {
             language: Some(crate::meeting_prefs::get(cx).language).filter(|l| l != "auto"),
             mic: sheet.mic,
             system: sheet.system,
-            live_transcript: sheet.live, expected_speakers: None,
+            live_transcript: sheet.live && !far, expected_speakers: None, far,
         };
         let target = match (&sheet.page, &sheet.block) {
             // the prepared note of the event, while its page is still the one chosen
@@ -1217,10 +1375,11 @@ impl FolioApp {
         .detach();
     }
 
-    /// Ask before deleting the audio (`audio_only`) or the whole meeting of page `page_id`.
-    pub(crate) fn meet_ask_delete(&mut self, page_id: &str, audio_only: bool, cx: &mut Context<Self>) {
+    /// Delete the audio (`audio_only`; its menu entry has already asked) or the whole meeting of page `page_id`
+    /// (with «Deshacer», so nothing is asked).
+    pub(crate) fn meet_delete(&mut self, page_id: &str, audio_only: bool, cx: &mut Context<Self>) {
         let Some(db) = self.db.clone() else { return };
-        if self.meet.live.as_ref().is_some_and(|l| l.page_id == page_id && (l.is_active() || l.phase == Phase::Processing)) {
+        if self.meet.live.as_ref().is_some_and(|l| l.page_id == page_id && (l.is_active() || l.is_processing())) {
             self.toast_info(folio_i18n::tr!("meet-glue-cant-delete-busy"), cx);
             return;
         }
@@ -1233,33 +1392,20 @@ impl FolioApp {
             let Some(block) = blocks.iter().find(|b| b.kind == "meeting_note").cloned() else { return };
             // the page holds nothing but the meeting (and empty lines): the page goes, to the trash
             let whole_page = blocks.iter().all(|b| b.id == block.id || (b.text.trim().is_empty() && matches!(b.kind.as_str(), "paragraph" | "text" | "")));
+            let at = blocks.iter().position(|b| b.id == block.id).unwrap_or(0);
+            let prev = at.checked_sub(1).map(|i| blocks[i].id.clone());
+            let next = blocks.get(at + 1).map(|b| b.id.clone());
             let title = Meeting::from_block(&block).and_then(|m| m.title).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| if page_title.trim().is_empty() { folio_i18n::tr!("meet-glue-untitled") } else { page_title.clone() });
             this.update(cx, |this, cx| {
-                this.meet.del = Some(MeetDelete { page_id: id, block, title, audio_only, whole_page });
-                let hold = tokens(cx).motion_base;
-                this.meet.del_presence.set(true, hold, cx);
-                cx.notify();
+                this.meet_do_delete(MeetDelete { page_id: id, block, prev, next, title, audio_only, whole_page }, cx);
             })
             .ok();
         })
         .detach();
     }
 
-    fn meet_cancel_delete(&mut self, cx: &mut Context<Self>) {
-        if self.meet.del_presence.is_open() {
-            let hold = tokens(cx).motion_base;
-            self.meet.del_presence.set(false, hold, cx);
-            cx.notify();
-        }
-    }
-
-    fn meet_do_delete(&mut self, cx: &mut Context<Self>) {
-        if !self.meet.del_presence.is_open() {
-            return;
-        }
-        let hold = tokens(cx).motion_base;
-        self.meet.del_presence.set(false, hold, cx);
-        let (Some(d), Some(writer)) = (self.meet.del.clone(), self.writer.clone()) else { return };
+    fn meet_do_delete(&mut self, d: MeetDelete, cx: &mut Context<Self>) {
+        let Some(writer) = self.writer.clone() else { return };
         crate::diag::info("meetings: deleting", &[("page", crate::diag::text(&d.page_id)), ("audio_only", d.audio_only.into()), ("whole_page", d.whole_page.into())]);
         if d.audio_only {
             if self.meet_remove_audio(&d.page_id, d.block.clone(), cx).is_none() {
@@ -1306,6 +1452,7 @@ impl FolioApp {
         }
         // a meeting inside a page with more: a version of the page is kept in its history, then the block goes
         let (page, block_id, title) = (d.page_id.clone(), d.block.id.clone(), d.title.clone());
+        let back = BlockOp::Insert { prev: d.prev.clone(), next: d.next.clone(), block: d.block.clone() };
         let label = folio_i18n::tr!("meet-glue-snapshot-label", title = d.title.as_str());
         let rx = writer.run_job("snapshot", move |s| s.create_snapshot(&page, folio_store::SnapshotReason::Manual, Some(&label)));
         let page = d.page_id.clone();
@@ -1321,7 +1468,7 @@ impl FolioApp {
                     w.send_ops(&page, vec![BlockOp::Delete { id: block_id.clone() }]);
                 }
                 this.screens_dirty(cx);
-                this.meet.hub.update(cx, |h, cx| h.remove_page(std::slice::from_ref(&page), cx));
+                let entry = this.meet.hub.update(cx, |h, cx| h.take(&block_id, cx));
                 // the editor shows the page without it
                 if this.current_page_id() == Some(page.as_str()) {
                     this.reopen_current(cx);
@@ -1330,7 +1477,21 @@ impl FolioApp {
                     this.meet.page.update(cx, |p, cx| p.clear(cx));
                     this.show_meetings(cx);
                 }
-                this.toast(folio_i18n::tr!("meet-glue-deleted", title = title.as_str()), folio_ui::overlays::ToastTone::Success, None, cx);
+                let undo: crate::toasts::ToastFn = {
+                    let (page, back, entry) = (page.clone(), back.clone(), entry);
+                    std::rc::Rc::new(move |this, cx| {
+                        let Some(w) = this.writer.clone() else { return };
+                        w.send_ops(&page, vec![back.clone()]);
+                        this.screens_dirty(cx);
+                        if let Some(e) = entry.clone() {
+                            this.meet.hub.update(cx, |h, cx| h.put_back(e, cx));
+                        }
+                        if this.current_page_id() == Some(page.as_str()) {
+                            this.reopen_current(cx);
+                        }
+                    })
+                };
+                this.toast(folio_i18n::tr!("meet-glue-deleted", title = title.as_str()), folio_ui::overlays::ToastTone::Success, Some((folio_i18n::tr_static!("common-undo"), undo)), cx);
             })
             .ok();
         })
@@ -1339,7 +1500,7 @@ impl FolioApp {
 
     /// Delete the audio of the meeting `b` (of page `page_id`): the block loses its `url` (the transcript stays), the
     /// page on screen drops its player, and the attachment is let go. Returns the block written, or `None` when it
-    /// had no audio. (The delete dialog's «Borrar el audio» and the «Al resumir» retention.)
+    /// had no audio. («Borrar el audio» and the «Al resumir» retention.)
     pub(crate) fn meet_remove_audio(&mut self, page_id: &str, mut b: Block, cx: &mut Context<Self>) -> Option<Block> {
         let writer = self.writer.clone()?;
         let url = meeting::remove_audio(&mut b, now_ms())?;
@@ -1367,43 +1528,6 @@ impl FolioApp {
         })
         .detach();
         Some(b)
-    }
-
-    /// The delete confirmation, over the whole window.
-    fn meet_delete_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.meet.del_presence.mounted() {
-            return None;
-        }
-        let d = self.meet.del.as_ref()?;
-        let (title, message, confirm) = if d.audio_only {
-            (
-                folio_i18n::tr!("meet-glue-del-audio-title", title = d.title.as_str()),
-                folio_i18n::tr!("meet-glue-del-audio-msg"),
-                folio_i18n::tr!("meet-glue-del-audio-confirm"),
-            )
-        } else if d.whole_page {
-            (
-                folio_i18n::tr!("meet-glue-del-title", title = d.title.as_str()),
-                folio_i18n::tr!("meet-glue-del-page-msg"),
-                folio_i18n::tr!("meet-glue-del-page-confirm"),
-            )
-        } else {
-            (
-                folio_i18n::tr!("meet-glue-del-title", title = d.title.as_str()),
-                folio_i18n::tr!("meet-glue-del-block-msg"),
-                folio_i18n::tr!("meet-glue-del-block-confirm"),
-            )
-        };
-        let dialog = folio_ui::overlays::ConfirmDialog::new(title, message)
-            .confirm_label(confirm)
-            .cancel_label(folio_i18n::tr!("common-cancel"))
-            .danger(true)
-            .layer(true)
-            .leaving(!self.meet.del_presence.is_open())
-            .epoch(self.meet.del_presence.epoch())
-            .on_confirm(cx.listener(|this, _, _, cx| this.meet_do_delete(cx)))
-            .on_cancel(cx.listener(|this, _, _, cx| this.meet_cancel_delete(cx)));
-        Some(div().absolute().top_0().left_0().size_full().child(dialog).into_any_element())
     }
 
     // -- the recording session -----------------------------------------------------------------
@@ -1498,7 +1622,7 @@ impl FolioApp {
         .detach();
     }
 
-    fn meet_start_poll(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn meet_start_poll(&mut self, cx: &mut Context<Self>) {
         self.meet.poll = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(120)).await;
@@ -1524,6 +1648,10 @@ impl FolioApp {
                         if recognise {
                             this.voices_recognise_live(cx);
                         }
+                        if !this.meet_far_tick(cx) {
+                            this.meet_sync_views(cx);
+                            return false;
+                        }
                         if done {
                             this.meet_finish(cx);
                         } else if failed {
@@ -1543,7 +1671,7 @@ impl FolioApp {
     /// The engine finished: store the transcript, times and bookmarks in the block.
     fn meet_finish(&mut self, cx: &mut Context<Self>) {
         let Some(l) = self.meet.live.clone() else { return };
-        let Some((segs, audio, dur)) = l.result.clone() else { return };
+        let Some((mut segs, audio, dur)) = l.result.clone() else { return };
         let (page_id, block_id) = (l.page_id.clone(), l.block_id.clone());
         let (Some(db), Some(writer)) = (self.db.clone(), self.writer.clone()) else { return };
         let started = l.started_ms;
@@ -1560,11 +1688,17 @@ impl FolioApp {
                 crate::diag::error("meetings: meeting block is gone at save time", &[("page", crate::diag::text(&page_id)), ("block", crate::diag::text(&block_id)), ("lines", segs.len().into())]);
                 return;
             };
-            meeting::store_recording(&mut b, &segs, started, dur, &model);
+            // Transcribed again: nothing heard does not empty what there was, nor is its summary written over.
+            let was = Meeting::from_block(&b);
+            let summed = was.as_ref().is_some_and(|m| !m.summary.is_empty());
+            let names = meeting::keep_names(was.as_ref().map_or(&[], |m| &m.segments), &mut segs);
+            if !segs.is_empty() || b.text.trim().is_empty() {
+                meeting::store_recording(&mut b, &segs, started, dur, &model);
+            }
             // «Voces conocidas»: the recognised speakers' names go on their lines
             let voices_arrived = match &l.voices {
                 crate::meeting_live::VoicesStep::Done(a) => {
-                    crate::voices::apply_known(&mut b, a);
+                    crate::voices::apply_known(&mut b, a, &names);
                     !a.is_empty()
                 }
                 _ => false,
@@ -1617,7 +1751,9 @@ impl FolioApp {
                 this.meet.hub.update(cx, |h, cx| h.set_live(None, cx));
                 this.meet_load(cx);
                 // Quill writes the summary now, if its provider is on this computer (never to the cloud unasked)
-                this.quill_after_recording(&page_id, &b, cx);
+                if !summed {
+                    this.quill_after_recording(&page_id, &b, cx);
+                }
             })
             .ok();
         })
@@ -1636,7 +1772,7 @@ impl FolioApp {
     pub(crate) fn meet_sync_views(&mut self, cx: &mut Context<Self>) {
         crate::meeting_settings::set_recording_model(if self.meet.busy() { self.meet.engine.model_name() } else { None });
         let live = self.meet.live.clone();
-        let info = live.as_ref().filter(|l| l.is_active() || l.phase == Phase::Processing).map(|l| LiveInfo {
+        let info = live.as_ref().filter(|l| l.is_active() || l.is_processing()).map(|l| LiveInfo {
             title: l.title.clone(),
             elapsed_ms: l.elapsed_ms,
             bookmarks: l.bookmarks.len(),
@@ -1646,7 +1782,7 @@ impl FolioApp {
             system_muted: l.system_on && l.system_muted,
             page_id: l.page_id.clone(),
         });
-        crate::meeting_card::set_live(live.as_ref().filter(|l| l.is_active() || l.phase == Phase::Processing).map(|l| (l.block_id.clone(), l.phase == Phase::Processing)));
+        crate::meeting_card::set_live(live.as_ref().filter(|l| l.is_active() || l.is_processing()).map(|l| (l.block_id.clone(), l.is_processing())));
         self.meet.hub.update(cx, |h, cx| h.set_live(info, cx));
         if self.screens.main == MainView::Meeting {
             let same = live.as_ref().is_some_and(|l| l.page_id == self.meet.page.read(cx).page_id());
@@ -1690,7 +1826,7 @@ impl FolioApp {
             }
             return;
         }
-        if !self.meet.is_recording() && !self.meet.live.as_ref().is_some_and(|l| l.phase == Phase::Processing) {
+        if !self.meet.is_recording() && !self.meet.live.as_ref().is_some_and(|l| l.is_processing()) {
             return;
         }
         // Opening the popup activates nothing (it never takes focus), but another Folio window could be
@@ -1787,7 +1923,7 @@ impl FolioApp {
 
     /// The recording bar for the tab strip (None when nothing records).
     pub(crate) fn meet_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let l = self.meet.live.as_ref()?;
+        let l = self.meet.live.as_ref().filter(|l| l.is_active() || l.is_processing())?;
         let t = tokens(cx).clone();
         // the end-of-event question hangs from it (`cal_meet.rs`)
         let asking = self.cal_meet_asking();
@@ -1894,8 +2030,7 @@ impl FolioApp {
 
     /// Dialogs over the whole window: the pre-flight sheet.
     pub(crate) fn meet_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let dialog = self.meet_delete_dialog(cx);
-        let Some(sheet) = self.meet.sheet.as_ref() else { return dialog.into_iter().collect() };
+        let Some(sheet) = self.meet.sheet.as_ref() else { return Vec::new() };
         let t = tokens(cx).clone();
         let st = &sheet.status;
         let installed = st.installed;
@@ -1903,7 +2038,7 @@ impl FolioApp {
         let open_pick = sheet.picker;
         let epoch = sheet.pick_epoch;
         // a list closed a moment ago is still drawn, leaving
-        let leaving_pick = sheet.leaving.filter(|(_, until)| std::time::Instant::now() < *until).map(|(p, _)| p).filter(|p| open_pick != Some(*p));
+        let leaving_pick = sheet.leaving.filter(|(_, until)| web_time::Instant::now() < *until).map(|(p, _)| p).filter(|p| open_pick != Some(*p));
         // A list floats over the content under its field: opaque, above everything, out of the layout.
         let float = {
             let t = t.clone();
@@ -2041,10 +2176,13 @@ impl FolioApp {
                             ),
                         )
                         .child(field)
-                        .child(div().flex().items_center().justify_between().child(level_bars(&t, level, 40, Tone::Accent, px(10.))).child(div().text_size(t.text_xs).text_color(t.text_faint).child(if installed { sub } else { folio_i18n::tr_static!("meet-glue-no-signal") }))),
+                        .child(div().flex().flex_wrap().gap_x(t.space_2).items_center().justify_between().child(level_bars(&t, level, 40, Tone::Accent, px(10.))).child(div().text_size(t.text_xs).text_color(t.text_faint).child(if installed { sub } else { folio_i18n::tr_static!("meet-glue-no-signal") }))),
                 )
         };
-        let model: AnyElement = {
+        let far = crate::meet_far::chosen(cx);
+        let places = self.meet_far_places(st.model.as_ref().is_some_and(|m| m.uses_gpu), &t, cx);
+        // (with both places to choose from, the model is only said when it is missing)
+        let model = (places.is_none() || !far && st.model.as_ref().is_none_or(|m| !m.ready)).then(|| {
             let (title, line, tag, tone_ok) = match &st.model {
                 Some(m) => (m.name.clone(), if m.ready { folio_i18n::tr!("meet-glue-model-ready", mb = m.size_mb as i64) } else { folio_i18n::tr!("meet-glue-model-will-download", mb = m.size_mb as i64) }, if m.uses_gpu { folio_i18n::tr!("meet-glue-auto-gpu") } else { folio_i18n::tr!("meet-glue-auto") }, m.ready),
                 None => (folio_i18n::tr!("meet-glue-engine-missing-title"), folio_i18n::tr!("meet-glue-engine-missing-body"), folio_i18n::tr!("meet-glue-unavailable"), false),
@@ -2066,13 +2204,13 @@ impl FolioApp {
                         .flex()
                         .flex_col()
                         .gap(t.space_1)
-                        .child(div().flex().items_center().gap(t.space_2).child(Chip::new(tag)).child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(title))))
+                        .child(div().flex().flex_wrap().items_center().gap(t.space_2).child(Chip::new(tag)).child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(title))))
                         .child(div().w_full().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(st.hardware.clone().unwrap_or_default())))
                         .child(div().w_full().text_size(t.text_sm).text_color(if tone_ok { t.accent_text } else { t.text_muted }).child(SharedString::from(line)))
                         .children(st.model.as_ref().filter(|m| !m.ready).and_then(|m| folio_meeting::models::CATALOG.iter().find(|s| s.name == m.name)).map(|spec| model_download_row(&t, spec, cx))),
                 )
                 .into_any_element()
-        };
+        });
         let consent = div()
             .flex()
             .items_start()
@@ -2090,12 +2228,17 @@ impl FolioApp {
                     div()
                         .w_full()
                         .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr!("meet-glue-consent-title")))
-                        .child(folio_i18n::tr!("meet-glue-consent-body")),
+                        .child(match (self.cloud.read(cx).syncs_open(), crate::meeting_prefs::get(cx).upload_audio) {
+                            _ if far => folio_i18n::tr!("meet-far-consent"),
+                            (true, true) => folio_i18n::tr!("meet-glue-consent-synced-audio"),
+                            (true, false) => folio_i18n::tr!("meet-glue-consent-synced"),
+                            _ => folio_i18n::tr!("meet-glue-consent-body"),
+                        }),
                 ),
             );
         let mut problems: Vec<AnyElement> = Vec::new();
         // the missing model has its own download row in the model card
-        for p in st.problems.iter().filter(|p| **p != EngineError::NotInstalled && !matches!(p, EngineError::ModelMissing { .. })) {
+        for p in st.problems.iter().filter(|p| **p != EngineError::NotInstalled && !matches!(p, EngineError::ModelMissing { .. }) && !(far && **p == EngineError::NoGpu)) {
             problems.push(problem_card(&t, "sheet-problem", p, vec![]));
         }
         if let Some(e) = &sheet.error {
@@ -2216,6 +2359,7 @@ impl FolioApp {
             .child(
                 div()
                     .flex()
+                    .when(t.phone.is_some(), |d| d.flex_col())
                     .gap(t.space_3)
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_secondary).child(folio_i18n::tr!("meet-glue-sheet-page"))).child(page_field))
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_secondary).child(folio_i18n::tr!("meet-glue-sheet-language"))).child(lang_field)),
@@ -2233,15 +2377,24 @@ impl FolioApp {
             .child(mic_card)
             .child(sys_card)
             .child(div().text_size(t.text_sm).text_color(t.text_secondary).child(folio_i18n::tr!("meet-glue-sheet-transcription")))
-            .child(model)
+            .children(places)
+            .children(model)
             .children(problems)
             .child(consent);
         let footer = 
                 div()
                     .flex()
-                    .items_center()
+                    .when(t.phone.is_some(), |d| d.flex_col().items_start().gap(t.space_3))
+                    .when(t.phone.is_none(), |d| d.items_center())
                     .justify_between()
-                    .child(
+                    .child(if far {
+                        fade_in(
+                            div().flex().items_center().gap(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child(Icon::new(IconName::Droplet).size(t.icon_sm).color(t.accent_text)).child(folio_i18n::tr!("meet-far-leaves")),
+                            "sheet-leaves",
+                            &t,
+                        )
+                        .into_any_element()
+                    } else {
                         Checkbox::new("sheet-live", sheet.live).label(folio_i18n::tr!("meet-glue-sheet-live")).on_change({
                             let me = cx.entity();
                             move |v, _, app| {
@@ -2252,20 +2405,22 @@ impl FolioApp {
                                     cx.notify();
                                 })
                             }
-                        }),
-                    )
+                        })
+                        .into_any_element()
+                    })
                     .child(
                         div()
                             .flex()
+                            .when(t.phone.is_some(), |d| d.w_full().justify_end())
                             .gap(t.space_2)
                             .child(Button::new("sheet-cancel", folio_i18n::tr!("common-cancel")).outline().on_click(cx.listener(|this, _, _, cx| this.meet_close_sheet(cx))))
-                            .child(Button::new("sheet-go", folio_i18n::tr!("meet-glue-sheet-start")).primary().icon(IconName::Circle).disabled(!start_enabled(installed, st.model.as_ref().is_none_or(|m| m.ready), sheet.mic, sheet.system)).on_click(cx.listener(|this, _, _, cx| this.meet_start(cx)))),
+                            .child(Button::new("sheet-go", folio_i18n::tr!("meet-glue-sheet-start")).primary().icon(IconName::Circle).disabled(!start_enabled(installed, far || st.model.as_ref().is_none_or(|m| m.ready), sheet.mic, sheet.system)).on_click(cx.listener(|this, _, _, cx| this.meet_start(cx)))),
                     );
         // The sheet never outgrows the window: its height is capped by the backdrop's (less a margin) and
         // only the body scrolls, so the title and the footer stay in reach.
         let body = div()
             .id("meet-sheet")
-            .w(px(640.))
+            .w(px(if t.phone.is_some() { 640. } else { 540. }))
             .max_w_full()
             .max_h_full()
             .flex()
@@ -2303,6 +2458,19 @@ impl FolioApp {
             )
             .with_priority(1)
         });
+        if t.phone.is_none() {
+            // In the right column: the app behind can be used while it is filled in.
+            let column = div()
+                .absolute()
+                .top(t.tab_strip_height + t.space_2)
+                .bottom(t.status_bar_height + t.space_2)
+                .right(t.space_2)
+                .max_w_full()
+                .occlude()
+                .child(slide_in(body.h_full(), SharedString::from("meet-sheet-in"), &t, Edge::Right, t.space_4, t.motion_slow))
+                .children(catcher);
+            return vec![column.into_any_element()];
+        }
         let backdrop = div()
             .id("meet-sheet-backdrop")
             .absolute()
@@ -2325,7 +2493,7 @@ impl FolioApp {
         let t = tokens(cx).clone();
         let mut out = Vec::new();
         for r in &self.meet.recoverable {
-            let (id1, id2) = (r.session_id.clone(), r.session_id.clone());
+            let (id1, id2, id3, far) = (r.session_id.clone(), r.session_id.clone(), r.session_id.clone(), r.far && crate::meet_far::offered(cx));
             out.push(
                 div()
                     .id("recover-card")
@@ -2342,15 +2510,17 @@ impl FolioApp {
                             .bg(t.info_soft)
                             .text_size(t.text_sm)
                             .text_color(t.text_secondary)
-                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(folio_i18n::tr!("meet-glue-kept-until", time = meeting::clock(r.kept_ms)))))
-                            .child(SharedString::from(folio_i18n::tr!("meet-glue-recover-msg", title = r.title.as_str()))),
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(if r.far { folio_i18n::tr!("meet-far-kept") } else { folio_i18n::tr!("meet-glue-kept-until", time = meeting::clock(r.kept_ms)) })))
+                            .child(SharedString::from(if r.far { folio_i18n::tr!("meet-far-kept-of", title = r.title.as_str()) } else { folio_i18n::tr!("meet-glue-recover-msg", title = r.title.as_str()) })),
                     )
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap(t.space_2)
-                            .child(Button::new("recover-go", folio_i18n::tr!("meet-glue-recover-go")).primary().sm().icon(IconName::RefreshCw).on_click(cx.listener(move |this, _, _, cx| this.meet_recover(&id1, cx))))
+                            .children(far.then(|| Button::new("recover-far", folio_i18n::tr!("meet-far-go-on")).outline().sm().icon(IconName::Cloud).on_click(cx.listener(move |this, _, _, cx| this.meet_far_go(&id3, cx)))))
+                            .child(Button::new("recover-go", if r.far { folio_i18n::tr!("meet-far-finish-here") } else { folio_i18n::tr!("meet-glue-recover-go") }).primary().sm().icon(IconName::RefreshCw).on_click(cx.listener(move |this, _, _, cx| this.meet_recover(&id1, cx))))
                             .child(text_action("recover-later", folio_i18n::tr!("meet-glue-recover-later"), cx.listener(move |this, _, _, cx| {
                                 this.meet.recoverable.clear();
                                 cx.notify();
@@ -2379,20 +2549,28 @@ impl FolioApp {
     /// audio) and the UI follows it like a normal one, into the meeting's own page (a new one in
     /// "Reuniones" when that page is gone).
     fn meet_recover(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.meet_resume(id, false, cx);
+    }
+
+    /// The same; `far`: Quill Cloud goes on with it, not the engine.
+    pub(crate) fn meet_resume(&mut self, id: &str, far: bool, cx: &mut Context<Self>) {
         let Some(r) = self.meet.recoverable.iter().find(|r| r.session_id == id).cloned() else { return };
         let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return };
         if self.meet.busy() {
             return;
         }
-        self.meet.engine.set_choice(crate::meeting_prefs::choice(cx));
+        if far && !self.meet_far_may(crate::meet_far::FarThen::Go(id.into()), cx) {
+            return;
+        }
         crate::diag::info("meetings: recovering an interrupted recording", &[("session", crate::diag::text(id)), ("kept_ms", r.kept_ms.into()), ("known_page", r.page_id.is_some().into())]);
-        if let Err(e) = self.meet.engine.recover(id) {
-            crate::diag::warn("meetings: recovery failed", &[("session", crate::diag::text(id)), ("error", crate::diag::text(format!("{e:?}")))]);
+        if far {
+            self.meet.recoverable.retain(|x| x.session_id != id);
+        } else if let Err(e) = self.meet.recover_kept(id, cx) {
             self.meet.problems.push(e);
             cx.notify();
             return;
         }
-        self.meet.recoverable.retain(|x| x.session_id != id);
+        let session = id.to_string();
         let known = r.page_id.clone().filter(|p| self.rows.iter().any(|x| x.id == *p)).zip(r.block_id.clone());
         let started = r.started_ms.unwrap_or_else(|| now_ms() - r.kept_ms);
         let title = r.title.clone();
@@ -2408,6 +2586,7 @@ impl FolioApp {
                     let mut l = Live::new(page_id.clone(), block_id, title, started, true);
                     l.phase = Phase::Processing;
                     l.elapsed_ms = r.kept_ms;
+                    l.far = far.then(|| crate::meet_far::Far::new(session));
                     l.recognise = { let p = crate::meeting_prefs::get(cx); p.voices_recognise && p.speakers };
                     this.meet.live = Some(l);
                     if fresh {

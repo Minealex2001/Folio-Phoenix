@@ -1,0 +1,23 @@
+{$FOLIO_DOMAIN} {
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy folio-cloud:23650
+}
+
+# A name only for the published pages (FOLIO_PAGES_DOMAIN). With none, they are at the server's address.
+{$FOLIO_PAGES_DOMAIN:http://pages.invalid} {
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy folio-cloud:23650
+}
+
+# The administration panel, with a name of its own (FOLIO_PANEL_DOMAIN) and only for the machines at home. It asks for
+# the passkey all the same. With no name, nothing leads here.
+{$FOLIO_PANEL_DOMAIN:http://panel.invalid} {
+	@away not remote_ip private_ranges
+	abort @away
+	encode gzip
+	reverse_proxy folio-cloud:23651
+}
+
+import /etc/caddy/more/*.caddy

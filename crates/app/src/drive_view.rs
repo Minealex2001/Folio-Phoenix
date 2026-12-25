@@ -10,7 +10,7 @@ use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use web_time::Duration;
 
 use folio_ui::overlays::floating;
 use folio_ui::primitives::SectionLabel;
@@ -164,6 +164,8 @@ struct Row {
     place: String,
     /// The file is gone from the notebook (or the computer).
     missing: bool,
+    /// Missing, but on its way from another device.
+    awaited: bool,
 }
 
 pub struct DriveView {
@@ -198,8 +200,6 @@ pub struct DriveView {
     pub(crate) viewer: Option<crate::drive_viewer::Viewer>,
     pub(crate) viewer_focus: FocusHandle,
     /// Asking before a delete: the ids, and the dialog's animation.
-    pub(crate) confirm: Option<Vec<String>>,
-    pub(crate) confirm_presence: folio_ui::motion::Presence,
     pub(crate) dialog_focus: FocusHandle,
     /// «Desde la libreta».
     pub(crate) import: Option<crate::drive_dialogs::ImportDialog>,
@@ -208,6 +208,8 @@ pub struct DriveView {
     pub(crate) props_epoch: usize,
     /// Whether each address is in the notebook (`false`: shown as missing).
     pub(crate) present: HashMap<String, bool>,
+    /// The attachments that came from other devices, seen so far.
+    arrivals: attach::Arrivals,
     pub(crate) checking: bool,
     /// The selection rectangle being drawn, and where each item was drawn (window coordinates).
     pub(crate) lasso: Option<Lasso>,
@@ -283,13 +285,12 @@ impl DriveView {
             sort: Default::default(),
             viewer: None,
             viewer_focus: cx.focus_handle(),
-            confirm: None,
-            confirm_presence: folio_ui::motion::Presence::new(false),
             dialog_focus: cx.focus_handle(),
             import: None,
             props: None,
             props_epoch: 0,
             present: HashMap::new(),
+            arrivals: attach::Arrivals::now(),
             checking: false,
             lasso: None,
             item_bounds: Default::default(),
@@ -538,7 +539,7 @@ impl DriveView {
             self.add_paths(paths, folder, cx);
             return;
         }
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(folio_i18n::tr!("views-drive-add-files").into()) });
+        let rx = crate::picker::paths(cx, PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(folio_i18n::tr!("views-drive-add-files").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Some(paths) = rx.await.ok().and_then(|r| r.ok()).flatten() else { return };
             this.update(cx, |t, cx| t.add_paths(paths, folder, cx)).ok();
@@ -560,7 +561,7 @@ impl DriveView {
             return;
         };
         let delete_originals = cx.try_global::<crate::prefs::PrefsGlobal>().is_some_and(|g| g.0.drive_delete_originals);
-        let dropped_dirs: Vec<PathBuf> = paths.iter().filter(|p| p.is_dir()).cloned().collect();
+        let dropped_dirs: Vec<PathBuf> = paths.iter().filter(|p| folio_store::fs::is_dir(&p)).cloned().collect();
         let (page, block) = (self.host.page_id.clone(), self.host.block_id.clone());
         let n = plan.iter().filter(|(_, p)| p.is_some()).count();
         self.busy += n;
@@ -772,7 +773,7 @@ impl DriveView {
         let jobs: Vec<(PathBuf, Source)> = plan.iter().filter_map(|(rel, id)| d.entry(id).map(|e| (rel.clone(), image::classify(&e.url)))).collect();
         let Some(writer) = self.host.writer.clone() else { return };
         let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(PathBuf::from) } else { None };
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr!("views-drive-save-here").into()) }));
+        let ask = forced.is_none().then(|| crate::picker::paths(cx, PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(folio_i18n::tr!("views-drive-save-here").into()) }));
         cx.spawn_in(window, async move |this, cx| {
             let dir = match (forced, ask) {
                 (Some(d), _) => Some(d),
@@ -789,17 +790,17 @@ impl DriveView {
                         let mut dest = dir.join(&rel);
                         // Never overwrite what is already there.
                         let mut k = 2;
-                        while dest.exists() {
+                        while folio_store::fs::exists(&dest) {
                             let stem = rel.file_stem().and_then(|s| s.to_str()).unwrap_or("archivo");
                             let ext = rel.extension().and_then(|s| s.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
                             dest = dir.join(&rel).with_file_name(format!("{stem} ({k}){ext}"));
                             k += 1;
                         }
                         if let Some(parent) = dest.parent() {
-                            let _ = std::fs::create_dir_all(parent);
+                            let _ = folio_store::fs::create_dir_all(parent);
                         }
                         let r = match src {
-                            Source::File(p) => std::fs::copy(&p, &dest).map(|_| ()).map_err(|e| e.to_string()),
+                            Source::File(p) => folio_store::fs::copy(&p, &dest).map(|_| ()).map_err(|e| e.to_string()),
                             Source::Attachment(_) | Source::V1Path(_) => attach::on_writer(&writer, move |s| attach::export_to(s, &src, &dest).map(|_| ())).map_err(|e| format!("{e:#}")),
                             _ => Err(folio_i18n::tr!("views-drive-err-not-in-notebook").to_string()),
                         };
@@ -840,6 +841,7 @@ impl DriveView {
         }
         let writer = self.host.writer.clone();
         self.checking = true;
+        let since = attach::Arrivals::now();
         cx.spawn(async move |this, cx| {
             let found: Vec<(String, bool)> = cx
                 .background_spawn(async move {
@@ -865,7 +867,7 @@ impl DriveView {
                 .await;
             this.update(cx, |t, cx| {
                 t.checking = false;
-                t.present.extend(found);
+                t.present.extend(found.into_iter().filter(|(_, ok)| *ok || !since.stale()));
                 cx.notify();
             })
             .ok();
@@ -902,7 +904,8 @@ impl DriveView {
     pub(crate) fn open_with_system(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some((src, name)) = self.source_of(id) else { return };
         if self.is_missing(id) {
-            self.say(tr!("views-drive-gone", name = name.as_str()), None, cx);
+            let awaited = matches!(src, Source::Attachment(_) | Source::V1Path(_)) && self.data.as_ref().and_then(|d| d.entry(id)).is_some_and(|e| attach::awaited(&e.url));
+            self.say(if awaited { tr!("views-drive-awaited", name = name.as_str()) } else { tr!("views-drive-gone", name = name.as_str()) }, None, cx);
             return;
         }
         match src {
@@ -947,7 +950,7 @@ impl DriveView {
         let forced = std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(PathBuf::from);
         let ask = forced.is_none().then(|| {
             let home = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("."));
-            cx.prompt_for_new_path(&home, Some(&suggested))
+            crate::picker::new_path(cx, &home, Some(&suggested))
         });
         cx.spawn(async move |this, cx| {
             let dest = match (forced, ask) {
@@ -959,7 +962,7 @@ impl DriveView {
             let result = cx
                 .background_spawn(async move {
                     match src {
-                        Source::File(p) => std::fs::copy(&p, &dest).map(|_| dest).map_err(|e| e.to_string()),
+                        Source::File(p) => folio_store::fs::copy(&p, &dest).map(|_| dest).map_err(|e| e.to_string()),
                         Source::Attachment(_) | Source::V1Path(_) => attach::on_writer(&writer, move |s| attach::export_to(s, &src, &dest).map(|_| dest)).map_err(|e| format!("{e:#}")),
                         _ => Err(folio_i18n::tr!("views-drive-err-nothing-save").to_string()),
                     }
@@ -1060,7 +1063,7 @@ impl DriveView {
             }
             "delete" | "backspace" if !self.selected.is_empty() => {
                 let ids = self.selected.clone();
-                self.request_delete(ids, window, cx);
+                self.request_delete(ids, cx);
                 cx.stop_propagation();
             }
             "v" if (m.control || m.platform) && !m.alt => {
@@ -1105,7 +1108,7 @@ impl DriveView {
 /// Hidden files are skipped; at most 2000 items and 12 levels.
 pub fn plan_import(paths: &[PathBuf]) -> Vec<(Vec<String>, Option<PathBuf>)> {
     fn walk(dir: &Path, names: &mut Vec<String>, out: &mut Vec<(Vec<String>, Option<PathBuf>)>, depth: usize) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let Ok(rd) = folio_store::fs::read_dir(dir) else { return };
         let mut items: Vec<_> = rd.flatten().map(|e| e.path()).collect();
         items.sort();
         let before = out.len();
@@ -1117,13 +1120,13 @@ pub fn plan_import(paths: &[PathBuf]) -> Vec<(Vec<String>, Option<PathBuf>)> {
             if n.is_empty() || n.starts_with('.') {
                 continue;
             }
-            if p.is_dir() {
+            if folio_store::fs::is_dir(&p) {
                 if depth < 12 {
                     names.push(n);
                     walk(&p, names, out, depth + 1);
                     names.pop();
                 }
-            } else if p.is_file() {
+            } else if folio_store::fs::is_file(&p) {
                 out.push((names.clone(), Some(p)));
             }
         }
@@ -1134,9 +1137,9 @@ pub fn plan_import(paths: &[PathBuf]) -> Vec<(Vec<String>, Option<PathBuf>)> {
     }
     let mut out = Vec::new();
     for p in paths {
-        if p.is_file() {
+        if folio_store::fs::is_file(&p) {
             out.push((Vec::new(), Some(p.clone())));
-        } else if p.is_dir() {
+        } else if folio_store::fs::is_dir(&p) {
             let n = p.file_name().and_then(|n| n.to_str()).unwrap_or(folio_i18n::tr_static!("views-drive-kind-folder")).to_string();
             let mut names = vec![n];
             walk(p, &mut names, &mut out, 0);
@@ -1176,6 +1179,7 @@ impl DriveView {
                 when: String::new(),
                 place: if searching { d.path_label(f.parent.as_deref()) } else { String::new() },
                 missing: false,
+                awaited: false,
             });
         }
         for e in l.entries {
@@ -1196,6 +1200,7 @@ impl DriveView {
                 when: e.added_ms.map(|ms| clock::relative(clock, ms)).unwrap_or_default(),
                 place: if searching { d.path_label(d.entry_folder(e)) } else { String::new() },
                 missing,
+                awaited: missing && attach::awaited(&e.url),
             });
         }
         (rows, searching)
@@ -1234,7 +1239,7 @@ impl DriveView {
             .when(primary, |d| d.bg(t.accent).text_color(t.on_accent).font_weight(FontWeight::MEDIUM).hover(|s| s.opacity(0.9)))
             .when(!primary, move |d| d.border_1().border_color(t.border).text_color(t.text_secondary).hover(move |s| s.bg(hover).text_color(t.text_strong)))
             .child(Icon::new(icon).size(t.icon_sm).color(if primary { t.on_accent } else { t.text_faint }))
-            .child(SharedString::from(label.to_string()))
+            .when(!label.is_empty(), |d| d.child(SharedString::from(label.to_string())))
     }
 
     fn render_header(&self, t: &Tokens, files: usize, folders: usize, cx: &Context<Self>) -> AnyElement {
@@ -1297,7 +1302,7 @@ impl DriveView {
             .child(self.pill(t, "dv-import", IconName::Link, folio_i18n::tr_static!("views-drive-from-notebook"), false).on_click(cx.listener(|this, _, window, cx| this.open_import(window, cx))))
             .child(self.pill(t, "dv-add", IconName::Plus, &folio_i18n::tr!("views-drive-add-files"), true).on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx))));
         let (label, icon) = if full { (folio_i18n::tr_static!("views-canvas-back-to-page"), IconName::ArrowLeft) } else { (folio_i18n::tr_static!("views-canvas-fullscreen"), IconName::Maximize2) };
-        head = head.child(self.pill(t, "dv-full", icon, label, false).on_click(cx.listener(move |_, _, _, cx| cx.emit(DriveEvent::Fullscreen(!full)))));
+        head = head.child(self.pill(t, "dv-full", icon, if t.phone.is_some() { "" } else { label }, false).on_click(cx.listener(move |_, _, _, cx| cx.emit(DriveEvent::Fullscreen(!full)))));
         head.into_any_element()
     }
 
@@ -1364,7 +1369,7 @@ impl DriveView {
                     let ids = self.selected.clone();
                     move |this, _, window, cx| this.save_many(ids.clone(), window, cx)
                 })))
-                .child(self.pill(t, "dv-sel-del", IconName::Trash2, folio_i18n::tr_static!("common-delete"), false).on_click(cx.listener(move |this, _, window, cx| this.request_delete(ids2.clone(), window, cx))))
+                .child(self.pill(t, "dv-sel-del", IconName::Trash2, folio_i18n::tr_static!("common-delete"), false).on_click(cx.listener(move |this, _, _, cx| this.request_delete(ids2.clone(), cx))))
                 .child(self.icon_btn(t, "dv-sel-clear", IconName::X, false).on_click(cx.listener(|this, _, _, cx| {
                     this.selected.clear();
                     cx.notify();
@@ -1467,10 +1472,10 @@ impl DriveView {
             .items_center()
             .justify_center()
             .rounded(t.radius_sm)
-            .when(!row.folder && !row.missing, |d| d.bg(t.chip))
-            .when(row.missing, |d| d.bg(t.danger_soft).border_1().border_dashed().border_color(t.danger))
-            .child(Icon::new(icon).size(px(size)).color(if row.missing { t.danger } else { color }))
-            .when(row.missing && size > 20., |d| {
+            .when(!row.folder && (!row.missing || row.awaited), |d| d.bg(t.chip))
+            .when(row.missing && !row.awaited, |d| d.bg(t.danger_soft).border_1().border_dashed().border_color(t.danger))
+            .child(Icon::new(icon).size(px(size)).color(if row.missing && !row.awaited { t.danger } else { color }))
+            .when(row.missing && !row.awaited && size > 20., |d| {
                 d.child(div().absolute().top(px(4.)).right(px(4.)).child(Icon::new(IconName::TriangleAlert).size(t.icon_sm).color(t.danger)))
             })
             .into_any_element()
@@ -1507,7 +1512,7 @@ impl DriveView {
                 .group("dv-tile")
                 .relative()
                 .w(px(TILE_W))
-                .h(px(TILE_H))
+                .min_h(px(TILE_H))
                 .p(t.space_2)
                 .flex()
                 .flex_col()
@@ -1525,12 +1530,11 @@ impl DriveView {
                     div()
                         .w_full()
                         .flex_none()
-                        .h(px(16.))
                         .truncate()
                         .text_center()
                         .text_size(t.text_xs)
-                        .text_color(if row.missing { t.danger_text } else { t.text_faint })
-                        .child(SharedString::from(if row.missing { folio_i18n::tr!("views-drive-row-missing").to_string() } else if sub.is_empty() { " ".to_string() } else { sub })),
+                        .text_color(if row.missing && !row.awaited { t.danger_text } else { t.text_faint })
+                        .child(SharedString::from(if row.awaited { folio_i18n::tr!("editor-blocks-awaited").to_string() } else if row.missing { folio_i18n::tr!("views-drive-row-missing").to_string() } else if sub.is_empty() { " ".to_string() } else { sub })),
                 )
                 .child(
                     div()
@@ -1546,7 +1550,7 @@ impl DriveView {
                         .bg(t.surface_raised)
                         .border_1()
                         .border_color(t.border)
-                        .opacity(0.)
+                        .opacity(folio_ui::touch::faint())
                         .group_hover("dv-tile", |s| s.opacity(1.))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
@@ -1588,7 +1592,7 @@ impl DriveView {
 
     fn render_list(&self, t: &Tokens, rows: &[Row], searching: bool, cx: &Context<Self>) -> AnyElement {
         let head = div()
-            .h(px(26.))
+            .min_h(px(26.))
             .px(t.space_3)
             .flex()
             .items_center()
@@ -1613,7 +1617,7 @@ impl DriveView {
                 .id(("dv-row", i))
                 .relative()
                 .child(self.probe(&row.id))
-                .h(px(38.))
+                .min_h(px(38.))
                 .px(t.space_3)
                 .flex()
                 .items_center()
@@ -1638,8 +1642,8 @@ impl DriveView {
                         .flex_none()
                         .truncate()
                         .text_size(t.text_xs)
-                        .text_color(if row.missing { t.danger_text } else { t.text_secondary })
-                        .child(if row.missing { folio_i18n::tr_static!("views-drive-row-lacks") } else { row.kind }),
+                        .text_color(if row.missing && !row.awaited { t.danger_text } else { t.text_secondary })
+                        .child(if row.awaited { folio_i18n::tr_static!("editor-blocks-awaited") } else if row.missing { folio_i18n::tr_static!("views-drive-row-lacks") } else { row.kind }),
                 )
                 .child(div().w(px(84.)).flex_none().truncate().text_size(t.text_xs).text_color(t.text_secondary).child(SharedString::from(if row.folder { row.size.clone() } else { row.size.clone() })))
                 .child(div().w(px(110.)).flex_none().truncate().text_size(t.text_xs).text_color(t.text_secondary).child(SharedString::from(row.when.clone())))
@@ -1675,7 +1679,8 @@ impl DriveView {
         };
         div()
             .w_full()
-            .h(px(150.))
+            .min_h(px(150.))
+            .py(t.space_4)
             .flex()
             .flex_col()
             .items_center()
@@ -1815,7 +1820,7 @@ impl DriveView {
                 })));
                 rows.push(sep());
                 let m = ids.clone();
-                rows.push(item("dv-m-del".into(), Some(IconName::Trash2), if n > 1 { tr!("views-drive-del-n", count = n) } else { folio_i18n::tr_static!("views-drive-delete-ellipsis").into() }, false, true, 0., Box::new(move |v, window, cx| v.request_delete(m.clone(), window, cx))));
+                rows.push(item("dv-m-del".into(), Some(IconName::Trash2), if n > 1 { tr!("views-drive-del-n", count = n) } else { folio_i18n::tr_static!("views-drive-delete-ellipsis").into() }, false, true, 0., Box::new(move |v, _, cx| v.request_delete(m.clone(), cx))));
             }
             Menu::Folder(id) => {
                 let n = self.selected.len().max(1);
@@ -1845,7 +1850,7 @@ impl DriveView {
                 })));
                 rows.push(sep());
                 let m = ids.clone();
-                rows.push(item("dv-m-del".into(), Some(IconName::Trash2), if n > 1 { tr!("views-drive-del-n", count = n) } else { folio_i18n::tr_static!("views-drive-delete-folder").into() }, false, true, 0., Box::new(move |v, window, cx| v.request_delete(m.clone(), window, cx))));
+                rows.push(item("dv-m-del".into(), Some(IconName::Trash2), if n > 1 { tr!("views-drive-del-n", count = n) } else { folio_i18n::tr_static!("views-drive-delete-folder").into() }, false, true, 0., Box::new(move |v, _, cx| v.request_delete(m.clone(), cx))));
                 if n == 1 {
                     rows.push(div().px(t.space_2).py(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("views-drive-folder-del-note")).into_any_element());
                 }
@@ -2084,6 +2089,10 @@ impl DriveView {
 impl Render for DriveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
+        if self.arrivals.news() {
+            self.present.retain(|_, ok| *ok);
+            self.thumbs.retain(|_, t| !matches!(t, Thumb::None));
+        }
         let clock = Clock::now();
         let (rows, searching) = self.rows(&clock);
         let wanted: Vec<String> = match self.data.as_ref().map(|d| d.view) {
@@ -2095,7 +2104,7 @@ impl Render for DriveView {
         self.item_bounds.borrow_mut().clear();
         let (files, folders) = self.data.as_ref().map(|d| d.counts(if searching { None } else { self.cwd.as_deref() })).unwrap_or((0, 0));
         let (files, folders) = if searching { (rows.iter().filter(|r| !r.folder).count(), rows.iter().filter(|r| r.folder).count()) } else { (files, folders) };
-        let overlays: Vec<AnyElement> = [self.render_viewer(&t, window, cx), self.render_confirm(window, cx), self.render_import(&t, window, cx)].into_iter().flatten().collect();
+        let overlays: Vec<AnyElement> = [self.render_viewer(&t, window, cx), self.render_import(&t, window, cx)].into_iter().flatten().collect();
         let view_cx: &Context<Self> = cx;
 
         let probe = {
@@ -2208,7 +2217,7 @@ mod tests {
         if std::env::var("FOLIO_SEED_DRIVE").is_err() {
             return;
         }
-        let opts = || folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024 };
+        let opts = || folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024, ..Default::default() };
         let made = crate::opener::create_notebook_with(Path::new(&dir), "Drive", "leaf", None, false).unwrap();
         let mut st = crate::keys::open_store(&made.info.db, opts()).unwrap();
         let pid = st.page_tree().unwrap()[0].meta.id.clone();
@@ -2218,7 +2227,7 @@ mod tests {
         if let Ok(files) = std::env::var("FOLIO_SEED_DRIVE_FILES") {
             let mut d = DriveData::default();
             let folder = d.add_folder(None, "Carpeta de prueba");
-            let mut names: Vec<_> = std::fs::read_dir(&files).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+            let mut names: Vec<_> = folio_store::fs::read_dir(&files).unwrap().flatten().map(|e| e.path()).filter(|p| folio_store::fs::is_file(&p)).collect();
             names.sort();
             for (i, p) in names.iter().enumerate() {
                 let (stored, info) = attach::add_any_file(&mut st, p).unwrap();
@@ -2238,14 +2247,14 @@ mod tests {
     fn a_dropped_folder_keeps_its_structure_and_skips_hidden_files() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("Fotos");
-        std::fs::create_dir_all(root.join("viaje/dia1")).unwrap();
-        std::fs::write(root.join("a.txt"), "a").unwrap();
-        std::fs::write(root.join(".oculto"), "x").unwrap();
-        std::fs::write(root.join("viaje/b.txt"), "b").unwrap();
-        std::fs::write(root.join("viaje/dia1/c.txt"), "c").unwrap();
+        folio_store::fs::create_dir_all(root.join("viaje/dia1")).unwrap();
+        folio_store::fs::write(root.join("a.txt"), "a").unwrap();
+        folio_store::fs::write(root.join(".oculto"), "x").unwrap();
+        folio_store::fs::write(root.join("viaje/b.txt"), "b").unwrap();
+        folio_store::fs::write(root.join("viaje/dia1/c.txt"), "c").unwrap();
         let single = d.path().join("suelto.md");
-        std::fs::write(&single, "s").unwrap();
-        std::fs::create_dir_all(root.join("vacía")).unwrap();
+        folio_store::fs::write(&single, "s").unwrap();
+        folio_store::fs::create_dir_all(root.join("vacía")).unwrap();
         let plan = plan_import(&[single.clone(), root.clone(), d.path().join("no-existe")]);
         let shown: Vec<(String, String)> =
             plan.iter().map(|(dirs, p)| (dirs.join("/"), p.as_ref().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).unwrap_or_default())).collect();

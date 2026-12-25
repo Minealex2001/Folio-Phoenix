@@ -10,7 +10,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
+use web_time::Duration;
 
 use crate::{Problem, ProblemKind};
 
@@ -25,6 +25,31 @@ static STUCK: AtomicUsize = AtomicUsize::new(0);
 /// Renders abandoned and still running.
 pub fn stuck() -> usize {
     STUCK.load(Ordering::SeqCst)
+}
+
+/// In a browser there are no threads and a panic closes Folio: `f` runs here, and what is being drawn is written down
+/// first. If it is still written the next time, that drawing closed Folio, and it is not tried again.
+#[cfg(target_arch = "wasm32")]
+pub fn run_here<T>(what: u64, f: impl FnOnce() -> T) -> Result<T, Problem> {
+    const DRAWING: &str = "folio-drawing";
+    const BROKE: &str = "folio-drawing-broke";
+    let kept = web_sys::window().and_then(|w| w.local_storage().ok().flatten());
+    let what = format!("{what:x}");
+    if let Some(k) = &kept {
+        if let Ok(Some(last)) = k.get_item(DRAWING) {
+            let _ = k.set_item(BROKE, &last);
+            let _ = k.remove_item(DRAWING);
+        }
+        if k.get_item(BROKE).ok().flatten().as_deref() == Some(what.as_str()) {
+            return Err(Problem::new(ProblemKind::Crashed, tr!("editor-formula-err-guard-engine")));
+        }
+        let _ = k.set_item(DRAWING, &what);
+    }
+    let out = f();
+    if let Some(k) = &kept {
+        let _ = k.remove_item(DRAWING);
+    }
+    Ok(out)
 }
 
 /// `f` on a new thread, waiting at most `deadline` for it.

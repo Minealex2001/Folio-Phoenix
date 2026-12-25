@@ -1,0 +1,1 @@
+# Who signs the licences of a company's server: the keys the panels of Folio's servers show (Licencias › Clave de firma), one a line.

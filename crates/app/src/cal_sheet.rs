@@ -19,7 +19,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_core::calendar::date::{civil_from_days, days_from_civil, days_in_month, weekday};
 use folio_core::calendar::recur::Freq;
@@ -678,7 +678,11 @@ impl EventSheet {
         }
     }
 
-    fn dirty(&self, cx: &gpui::App) -> bool {
+    pub(super) fn has_keyboard(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
+    pub(super) fn dirty(&self, cx: &gpui::App) -> bool {
         self.snapshot(cx) != self.initial
     }
 
@@ -982,7 +986,7 @@ impl EventSheet {
         });
     }
 
-    fn try_close(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn try_close(&mut self, cx: &mut Context<Self>) {
         if self.leaving {
             return;
         }
@@ -1030,7 +1034,7 @@ impl EventSheet {
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = ev.keystroke.modifiers;
-        let cmd = if cfg!(target_os = "macos") { m.platform } else { m.control };
+        let cmd = if crate::keys::mac() { m.platform } else { m.control };
         match ev.keystroke.key.as_str() {
             "escape" => {
                 cx.stop_propagation();
@@ -1561,6 +1565,7 @@ impl EventSheet {
         if self.confirm_discard {
             let row = div()
                 .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .gap(t.space_2)
@@ -1602,7 +1607,8 @@ impl EventSheet {
             .gap(t.space_2)
             .children(delete)
             .child(div().flex_1())
-            .child(
+            // (no keyboard on a phone, and no room)
+            .children(t.phone.is_none().then(|| {
                 div()
                     .flex()
                     .items_center()
@@ -1611,8 +1617,8 @@ impl EventSheet {
                     .text_size(t.text_xs)
                     .text_color(t.text_faint)
                     .child(Kbd::new(crate::wording::shortcut("Mod+Intro")))
-                    .child(tr!("cal-sheet-saves-hint")),
-            )
+                    .child(tr!("cal-sheet-saves-hint"))
+            }))
             .child(Button::new("fs-cancel", tr!("common-cancel")).outline().on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.try_close(cx))))
             .child(Button::new("fs-save", tr!("common-save")).primary().on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.save(window, cx))))
             .into_any_element()
@@ -1885,7 +1891,8 @@ impl Render for EventSheet {
             .layer(true)
             .leaving(self.leaving)
             .epoch(self.epoch)
-            .width(px(640.))
+            .width(px(520.))
+            .side(t.space_2, t.space_2)
             .on_backdrop_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 // The press that closed a popover is not also a «Cancelar».
                 if this.pop_closed.is_some_and(|(_, at)| at.elapsed() < REOPEN_GUARD) {

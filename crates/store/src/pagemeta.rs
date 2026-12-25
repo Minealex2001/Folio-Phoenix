@@ -19,6 +19,7 @@
 //! - `propsCollapsed`: `true` (absent = the properties section is open).
 //! - `locked`: `true` (absent = editable): a locked page is read-only for every writer of the app.
 
+use crate::roles::Action;
 use anyhow::{Result, bail};
 use folio_core::PageMeta;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -127,6 +128,7 @@ impl Store {
     /// (blank description, no tags, `false`) remove the key. Returns false if the page does not
     /// exist; errors on an unknown key or a value of the wrong shape.
     pub fn set_page_field(&mut self, page_id: &str, key: &str, value: Option<Value>) -> Result<bool> {
+        self.require(Action::Edit)?;
         if !PAGE_FIELDS.contains(&key) {
             bail!("unknown page field `{key}`");
         }
@@ -154,12 +156,13 @@ impl Store {
         }
         tx.execute("UPDATE pages SET extra = ?1 WHERE id = ?2", params![serde_json::to_string(&map)?, page_id])?;
         log_op(&tx, &actor, Some(page_id), None, "page.field", Some(&serde_json::json!({ "key": key, "value": value }).to_string()))?;
-        tx.commit()?;
+        crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(true)
     }
 
     /// Create a folder: a page with `isFolder: true`, placed like `create_page` places pages.
     pub fn create_folder(&mut self, parent: Option<&str>, title: &str) -> Result<PageMeta> {
+        self.require(Action::Edit)?;
         let mut meta = self.create_page(parent, title)?;
         self.set_page_field(&meta.id, "isFolder", Some(Value::Bool(true)))?;
         meta.extra.insert("isFolder".into(), Value::Bool(true));
@@ -170,6 +173,7 @@ impl Store {
     /// place (its parent, right after it), and then the folder (now empty) goes to the trash.
     /// Returns the ids of the children moved.
     pub fn dissolve_folder(&mut self, folder_id: &str) -> Result<Vec<String>> {
+        self.require(Action::Edit)?;
         let Some(meta) = self.page_meta(folder_id)? else { bail!("page does not exist") };
         if meta.trashed_at.is_some() {
             bail!("page is in the trash");

@@ -19,7 +19,7 @@
 //! sources are dropped first) and, if it still does not fit, its oldest turns are summarised ([`Plan::Compact`]).
 //! When not even the fixed parts fit, the question cannot be sent ([`Plan::TooBig`]).
 
-use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, LlmError, Message, ProviderKind, ToolSpec};
+use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, LlmError, Message, ProviderKind, ToolSpec, now};
 
 use crate::Turn;
 use crate::prompt::{escape_text, strip_markers};
@@ -54,14 +54,15 @@ pub fn tokens_chars(chars: usize) -> usize {
 /// - Gemini: 258 per 768×768 tile (<https://ai.google.dev/gemini-api/docs/vision>) → up to about 1300.
 /// - Mistral (Pixtral): one token per 16×16 patch of the picture scaled to 1024 → about 3000.
 /// - Local models (llama.cpp with a projector: Gemma 256 per picture, Qwen-VL one per 28×28 patch): 1500.
-/// - DeepSeek, GitHub Copilot (text only from Folio for now): no pictures.
+/// - DeepSeek, GitHub Copilot and Gemini Nano (text only from Folio for now): no pictures.
 pub fn image_tokens(kind: ProviderKind) -> usize {
     match kind {
         ProviderKind::Anthropic => 1600,
         ProviderKind::OpenAi | ProviderKind::Meta => 1100,
         ProviderKind::Gemini => 1300,
-        ProviderKind::Mistral => 3000,
-        ProviderKind::DeepSeek | ProviderKind::Copilot => 0,
+        // (whoever answers: the most any of them takes)
+        ProviderKind::Mistral | ProviderKind::Cloud => 3000,
+        ProviderKind::DeepSeek | ProviderKind::Copilot | ProviderKind::Nano => 0,
         ProviderKind::Embedded | ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::Fake => 1500,
     }
 }
@@ -224,6 +225,45 @@ fn sources_within(sources: &[usize], room: usize) -> usize {
     sources.len()
 }
 
+/// What a question needs: the instructions (with the tools a turn offers at this context, or without), the profile,
+/// the pictures, the sources and the conversation. `today`: days since 1970-01-01.
+#[allow(clippy::too_many_arguments)]
+pub fn need_for(context: usize, question: &str, sources: &[crate::Source], images: usize, kind: ProviderKind, profile: &[crate::memory::ProfileFact], summary: Option<&str>, history: &[Turn], tools: bool, today: i64) -> Need {
+    let mut fixed = instructions_tokens(tools, context, today);
+    if !profile.is_empty() {
+        fixed += tokens(&crate::prompt::profile_block(profile)) + tokens(&crate::prompt::reminder());
+    }
+    fixed += tokens(question) + tokens(&format!("<sources>\n</sources>\n\n{}: ", crate::prompt::QUESTION_LABEL)) + MESSAGE_OVERHEAD;
+    fixed += images * image_tokens(kind);
+    Need {
+        context,
+        reserve: crate::ask::AskOptions::for_context(context).max_tokens as usize,
+        fixed,
+        sources: sources.iter().map(|s| tokens(&crate::prompt::source_element(s, true))).collect(),
+        summary: summary.map(summary_tokens).unwrap_or(0),
+        turns: history.iter().map(turn_tokens).collect(),
+    }
+}
+
+/// The system prompt (with the descriptions of the tools a turn offers at this context, or without tools) in tokens.
+/// The tools are those of [`crate::tools::specs_for_context`]: a small context gets the compact set.
+pub fn instructions_tokens(tools: bool, context: usize, today: i64) -> usize {
+    if tools {
+        tokens(&crate::prompt::system_prompt_tools(today)) + tools_tokens(&crate::tools::specs_for_context(context)) + MESSAGE_OVERHEAD
+    } else {
+        tokens(&crate::prompt::system_prompt(today)) + MESSAGE_OVERHEAD
+    }
+}
+
+/// What must stay for sources and the conversation for the tools to be worth their room.
+pub const TOOLS_MIN_FREE: usize = 1500;
+
+/// Whether the tools fit: with them, at least [`TOOLS_MIN_FREE`] tokens stay for sources and conversation. In a
+/// small context (Bajo, 4K) Quill answers without them (it cannot change anything then; the level says so).
+pub fn tools_fit(need: &Need) -> bool {
+    need.fixed + need.reserve + TOOLS_MIN_FREE <= need.context
+}
+
 /// The summary as it goes in the system prompt.
 pub fn summary_block(summary: &str) -> String {
     format!(
@@ -339,13 +379,19 @@ pub fn tidy_summary(raw: &str, truncated: bool) -> String {
 /// Summarise `turns` (oldest first, answers with their sources' titles: [`answer_with_titles`]) on top of
 /// `previous`, with the same provider the conversation uses. Blocking; cancellable with `cancel`.
 pub fn summarize(provider: &dyn ChatProvider, previous: Option<&str>, turns: &[Turn], context_tokens: Option<u32>, cancel: &CancelToken) -> Result<String, LlmError> {
-    let req = ChatRequest { messages: summary_messages(previous, turns), max_tokens: (SUMMARY_MAX_TOKENS + 300) as u32, temperature: 0.1, tools: Vec::new(), context_tokens, native_web_search: false };
+    now(summarize_later(provider, previous, turns, context_tokens, cancel))
+}
+
+/// [`summarize`], waited for (the only way in a browser).
+pub async fn summarize_later(provider: &dyn ChatProvider, previous: Option<&str>, turns: &[Turn], context_tokens: Option<u32>, cancel: &CancelToken) -> Result<String, LlmError> {
+    let req = ChatRequest { messages: summary_messages(previous, turns), max_tokens: (SUMMARY_MAX_TOKENS + 300) as u32, temperature: 0.1, tools: Vec::new(), context_tokens, ..Default::default() };
     let mut raw = String::new();
-    let done = provider.chat(&req, cancel, &mut |ev| {
+    let done = provider.chat_later(&req, cancel, &mut |ev| {
         if let ChatEvent::Token(t) = ev {
             raw.push_str(&t);
         }
-    })?;
+    })
+    .await?;
     if cancel.is_cancelled() {
         return Err(LlmError::cancelled());
     }
@@ -453,9 +499,9 @@ mod tests {
             base_url: String::new(),
             model: "fake".into(),
             api_key: None,
-            timeout: std::time::Duration::from_secs(5),
+            timeout: web_time::Duration::from_secs(5),
         })
-        .with_delay(std::time::Duration::ZERO);
+        .with_delay(web_time::Duration::ZERO);
         let turn = |q: &str| Turn { question: q.into(), answer: "Vale [1].".into() };
         let cancel = CancelToken::new();
         let first = summarize(&fake, None, &[turn("¿Qué riesgos tiene el plan?"), turn("¿Y el presupuesto?")], None, &cancel).unwrap();

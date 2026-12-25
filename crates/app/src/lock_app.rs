@@ -2,7 +2,7 @@
 //! notebook, auto-lock and lock-on-minimise, and showing the settings, dialogs and create flow.
 //! The views themselves live in `lock.rs`, `settings_view.rs`, `sec_dialogs.rs` and `onboarding.rs`.
 
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, IntoElement, Subscription, Window};
@@ -15,6 +15,7 @@ use crate::first_run::{Resume, Start};
 use crate::onboarding::{Mode, Onboarding, OnboardingEvent};
 use crate::prefs::FirstRunMark;
 use crate::opener::{OpenedNotebook, Source, Startup};
+use crate::screens::MainView;
 use crate::sec_dialogs::{DialogEvent, DialogKind, SecDialog};
 use crate::settings_view::{NotebookSecurity, SettingsEvent, SettingsView};
 use crate::tabs::Tabs;
@@ -24,12 +25,14 @@ use crate::tabs::Tabs;
 pub struct SavedSession {
     pub tabs: Vec<String>,
     pub active: Option<usize>,
+    /// Where Ajustes was, when the notebook is only opened again (`remember_session`), not after locking it.
+    settings: Option<crate::settings_view::Place>,
 }
 
 impl SavedSession {
     /// Remember the tabs (page ids only: titles are read again after unlocking).
     pub fn of(tabs: &Tabs) -> Self {
-        Self { tabs: tabs.iter().map(|t| t.page_id.clone()).collect(), active: tabs.active_index() }
+        Self { tabs: tabs.iter().map(|t| t.page_id.clone()).collect(), active: tabs.active_index(), settings: None }
     }
 }
 
@@ -178,6 +181,7 @@ impl FolioApp {
                 self.restore_session(cx);
                 self.apply_lock_prefs(cx);
                 self.refresh_settings_view(cx);
+                self.cloud_sync_wanted(cx);
             }
             Err(OpenOutcome::NeedsPassword(info)) => self.show_lock(info, cx),
             Err(OpenOutcome::NoNotebooks) => {
@@ -251,6 +255,11 @@ impl FolioApp {
         });
         self.sec.lock_sub = Some(cx.subscribe(&view, |this, _, ev: &LockEvent, cx| match ev {
             LockEvent::Unlocked => this.unlock_finished(cx),
+            LockEvent::Typed(pw) => {
+                if let Some(db) = this.sec.lock.as_ref().map(|l| l.read(cx).db().to_path_buf()) {
+                    this.cloud.update(cx, |c, cx| c.password_typed(&db, pw.clone(), cx));
+                }
+            }
             LockEvent::SwitchNotebook(id) => {
                 let id = id.clone();
                 this.switch_notebook(&id, cx);
@@ -318,13 +327,20 @@ impl FolioApp {
                 None
             }
         };
+        // What it still had to send, sealed («Sincronizar con la libreta bloqueada»).
+        self.cloud.update(cx, |c, _| {
+            c.forget_typed();
+            c.box_up(&db)
+        });
         keys::forget(&db);
+        self.cloud.update(cx, |c, cx| c.deliver_now(cx));
         self.show_lock(info, cx);
         self.backup_on_leave(leaving, cx);
     }
 
     /// Write everything queued, then close the writer and the read connection (the key stays).
     pub(crate) fn release_connections(&mut self, cx: &mut Context<Self>) {
+        self.cloud.update(cx, |c, _| c.release());
         if let Some(w) = self.writer_global.borrow_mut().take() {
             w.shutdown(Duration::from_secs(15));
         }
@@ -343,7 +359,27 @@ impl FolioApp {
 
     /// After unlocking: bring the pages that were open back.
     fn restore_session(&mut self, cx: &mut Context<Self>) {
-        let Some(saved) = self.sec.saved.take() else { return };
+        let Some(mut saved) = self.sec.saved.take() else { return };
+        let settings = saved.settings.take();
+        self.restore_tabs(saved, cx);
+        if let Some(place) = settings {
+            self.open_settings(cx);
+            if let Some(v) = self.sec.settings.clone() {
+                v.update(cx, |v, cx| v.go_to(place, cx));
+            }
+        }
+    }
+
+    /// The notebook is about to be closed and opened again by something asked in the window: what is open now.
+    pub(crate) fn remember_session(&mut self, cx: &mut Context<Self>) {
+        let mut s = SavedSession::of(&self.tabs);
+        if self.screens.main == MainView::Settings {
+            s.settings = self.sec.settings.as_ref().map(|v| v.read(cx).place(cx));
+        }
+        self.sec.saved = Some(s);
+    }
+
+    fn restore_tabs(&mut self, saved: SavedSession, cx: &mut Context<Self>) {
         let ids: Vec<String> = saved.tabs.iter().filter(|id| self.rows.iter().any(|r| &r.id == *id)).cloned().collect();
         if ids.is_empty() {
             return;
@@ -401,13 +437,23 @@ impl FolioApp {
                 }
             })
             .detach();
+        // What had the keys left the screen (a menu, a dialog): without this no shortcut nor Escape arrives.
+        cx.on_focus_lost(window, |this, window, cx| {
+            let cal = this.screens.calendar.clone().filter(|_| this.screens.main == MainView::Calendar);
+            match cal {
+                Some(c) => c.update(cx, |c, cx| c.take_keys(window, cx)),
+                None => window.focus(&this.keys_focus, cx),
+            }
+        })
+        .detach();
     }
 
     // -- the other security screens ---------------------------------------------------------------
 
-    fn close_settings_and_dialogs(&mut self, _cx: &mut Context<Self>) {
-        self.sec.settings = None;
-        self.sec.settings_sub = None;
+    fn close_settings_and_dialogs(&mut self, cx: &mut Context<Self>) {
+        self.cloud_dialogs_leave(cx);
+        self.screens.before_settings = MainView::Page;
+        self.close_settings_tab(cx);
         self.sec.dialog = None;
         self.sec.dialog_sub = None;
     }
@@ -510,10 +556,26 @@ impl FolioApp {
         }
     }
 
+    /// The × of the tab of Ajustes, or its notebook closed: what was there before comes back.
+    pub(crate) fn close_settings_tab(&mut self, cx: &mut Context<Self>) {
+        if self.sec.settings.take().is_none() {
+            return;
+        }
+        self.sec.settings_sub = None;
+        if self.screens.main == MainView::Settings {
+            let gone = self.screens.before_settings == MainView::Notebooks && self.screens.notebooks.is_none();
+            self.show_main(if gone { MainView::Page } else { self.screens.before_settings }, cx);
+        }
+        cx.notify();
+    }
+
     /// Open Ajustes (sidebar foot, Ctrl+,).
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
         if self.is_locked() || self.sec.onboarding.is_some() {
             return;
+        }
+        if folio_ui::tokens(cx).phone.is_some() {
+            self.phone_put_away(cx);
         }
         // The registry is the truth for autostart (it may have been changed outside Folio).
         let autostart = crate::autostart::is_enabled(self.data_dir.as_deref());
@@ -524,13 +586,17 @@ impl FolioApp {
                 v.set_integrations(integ, cx);
                 v.reopen(cx)
             });
+            self.show_main(MainView::Settings, cx);
             return;
         }
         let (settings, nb) = (self.settings.clone(), self.notebook_security());
+        let (app, cloud) = (cx.weak_entity(), self.cloud.clone());
+        let cloud = cx.new(|cx| crate::cloud::settings_ui::CloudSettings::new(app, cloud, cx));
         let view = cx.new(|cx| SettingsView::new(settings, nb, cx));
         view.update(cx, |v, cx| {
             v.set_autostart(autostart, cx);
             v.set_integrations(integ, cx);
+            v.set_cloud(cloud, cx);
         });
         self.sec.settings_sub = Some(cx.subscribe(&view, |this, view, ev: &SettingsEvent, cx| match ev {
             SettingsEvent::Changed(s, sys) => this.settings_changed(s.clone(), *sys, cx),
@@ -546,17 +612,11 @@ impl FolioApp {
             SettingsEvent::Update(a) => this.update_action(a.clone(), cx),
             SettingsEvent::CustomiseHome => this.customise_home(cx),
             SettingsEvent::ReplayWelcome => {
-                this.sec.settings = None;
-                this.sec.settings_sub = None;
                 this.show_flow(Mode::Replay, true, cx);
-            }
-            SettingsEvent::Closed => {
-                this.sec.settings = None;
-                this.sec.settings_sub = None;
-                cx.notify();
             }
         }));
         self.sec.settings = Some(view);
+        self.show_main(MainView::Settings, cx);
         self.refresh_quick(cx);
         self.push_backup_pane(cx);
         self.push_update_pane(cx);
@@ -568,6 +628,9 @@ impl FolioApp {
         s.tray_notice_shown |= self.settings.tray_notice_shown;
         // (and the head of Home is changed in Home)
         s.home = self.settings.home.clone();
+        if s.cloud_copies && !self.settings.cloud_copies {
+            self.backup_check_now();
+        }
         self.apply_settings(s, system, cx);
         self.apply_lock_prefs(cx);
     }
@@ -581,6 +644,8 @@ impl FolioApp {
         if let Some(q) = self.notebook_security().quick {
             view.update(cx, |v, _| v.set_quick_method(q.availability.method()));
         }
+        let synced = self.cloud.read(cx).syncs_open();
+        view.update(cx, |v, _| v.set_synced(synced));
         self.sec.dialog_sub = Some(cx.subscribe(&view, |this, dlg, ev: &DialogEvent, cx| match ev {
             DialogEvent::ReleaseConnections => {
                 this.sec.busy = true;
@@ -589,9 +654,19 @@ impl FolioApp {
             }
             DialogEvent::Reopen => {
                 // The notebook changed on disk (encrypted or decrypted): open it again, same pages.
-                this.sec.saved = Some(SavedSession::of(&this.tabs));
+                this.remember_session(cx);
                 this.sec.busy = false;
                 this.reopen_converted(cx);
+            }
+            DialogEvent::PasswordSet(new) => {
+                if let Some(db) = this.db.clone() {
+                    this.cloud.update(cx, |c, cx| c.password_typed(&db, new.clone(), cx));
+                }
+            }
+            DialogEvent::RecoveryKey(key) => {
+                if let Some(db) = this.db.clone() {
+                    this.cloud.update(cx, |c, cx| c.recovery_made(&db, key, cx));
+                }
             }
             DialogEvent::Changed => {
                 this.refresh_settings_view(cx);
@@ -616,7 +691,7 @@ impl FolioApp {
     }
 
     /// Open the current notebook again from disk (after an in-place conversion).
-    fn reopen_converted(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reopen_converted(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.notebook_id.clone() else { return };
         self.notebook_id = None;
         self.switch_notebook(&id, cx);
@@ -655,8 +730,8 @@ impl FolioApp {
         let Some(data) = self.data_dir_for_menu() else { return };
         let autostart = crate::autostart::is_enabled(self.data_dir.as_deref());
         let settings = self.settings.clone();
-        let hub = self.quill.hub.clone();
-        let view = cx.new(|cx| Onboarding::new(mode, can_cancel, data, settings, autostart, hub, cx));
+        let (hub, cloud) = (self.quill.hub.clone(), self.cloud.clone());
+        let view = cx.new(|cx| Onboarding::new(mode, can_cancel, data, settings, autostart, hub, cloud, cx));
         if mode == Mode::Replay {
             let info = self.db.clone().filter(|_| !self.in_memory).and_then(|db| self.info_for_db(&db));
             view.update(cx, |v, cx| v.for_notebook(info, cx));
@@ -665,8 +740,12 @@ impl FolioApp {
             OnboardingEvent::Closed => {
                 this.sec.onboarding = None;
                 this.sec.onboarding_sub = None;
+                this.cloud_sync_wanted(cx);
                 cx.notify();
             }
+            OnboardingEvent::Account(flow) => this.open_cloud_account_in_flow(*flow, cx),
+            OnboardingEvent::CloudNotebooks => this.open_cloud_notebooks(cx),
+            OnboardingEvent::Sync(id) => this.cloud_ui.sync_when_open = id.clone().or_else(|| this.notebook_id.clone()),
             OnboardingEvent::Open(id) => {
                 let id = id.clone();
                 this.notebook_id = None;
@@ -719,9 +798,6 @@ impl FolioApp {
     /// notebook-trash dialogs sit above Ajustes and the create flow, but under the unlock screen.
     pub(crate) fn security_overlays(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
-        if let Some(v) = &self.sec.settings {
-            out.push(v.clone().into_any_element());
-        }
         if let Some(v) = &self.sec.dialog {
             out.push(v.clone().into_any_element());
         }
@@ -729,11 +805,17 @@ impl FolioApp {
         if let Some(v) = self.sec.onboarding.as_ref().filter(|_| !handing) {
             out.push(v.clone().into_any_element());
         }
+        // (over the first use, which opens them too)
+        out.extend(self.cloud_overlays(cx));
         out.extend(self.backup_overlays(cx));
         out.extend(self.impex_overlay());
+        out.extend(self.desktop_only_overlay());
         if let Some(v) = &self.sec.lock {
             out.push(v.clone().into_any_element());
         }
+        // A new computer asking for its code: over the lock too.
+        out.extend(self.render_sticky_toasts(cx));
+        out.extend(self.cloud_help_overlay());
         // The end of the first use leaves over what it opened.
         if let Some(v) = self.sec.onboarding.as_ref().filter(|_| handing) {
             out.push(v.clone().into_any_element());

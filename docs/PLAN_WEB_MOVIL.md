@@ -16,6 +16,9 @@ Maquetas (se abren en el navegador, sin red):
 Las dos tienen tema claro y oscuro, los cuatro acentos, serifa o sans y «Reducir movimiento». Las notas de cada maqueta
 explican lo que se ve.
 
+**2026-12-24:** la web en un teléfono ya usa este diseño (`crates/app/src/phone.rs`); lo que falta, en `docs/PLAN_FOLIO_CLOUD.md`, C5d.
+Las apps nativas de Android e iOS siguen sin empezar.
+
 ---
 
 ## 1. Qué hay hoy
@@ -110,6 +113,9 @@ compilar tal cual (sin comprobar).
 
 ### 4.2 Interfaz web: GPUI en el navegador (recomendado probarlo antes de decidir)
 
+**Probado el 2026-12-23: funciona** (`docs/INFORME_WEB.md`). GPUI 0.3.0 ya trae la web, con WebGL2 si no hay WebGPU, y `folio-store`
+guarda una libreta cifrada en OPFS. El plan B no hace falta. Firefox, Safari y un IME de verdad, sin probar.
+
 - **Novedad:** el 9 de diciembre de 2026 Zed sacó GPUI a su propio repositorio. Según su anuncio, el mismo código Rust que
   dibuja su app en escritorio «compila a WebAssembly y la dibuja en una pestaña del navegador»
   ([zed.dev/blog/gpui-own-repository](https://zed.dev/blog/gpui-own-repository)).
@@ -199,7 +205,7 @@ Anytype en móvil; la primera, descartada, queda en `crates/ui/mockup/movil/v1.h
 - **El árbol es la barra lateral, como cajón izquierdo.** Se abre desde el borde o con el botón de la libreta.
 - **El panel derecho de la página es el cajón derecho:** Esquema, Historial, Enlaces y Grafo.
 - **Barra inferior de herramientas:** Árbol · Buscar · Nuevo · Pestañas · Quill.
-  - Se elige y se ordena en Ajustes › Barras y gestos.
+  - Se elige y se ordena en Ajustes › Barras y gestos (en la web: Ajustes › Apariencia › Barra y gestos, hecho el 2026-12-24).
   - Deslizar por ella cambia de pestaña.
 - **Pestañas como en escritorio:** el número de abiertas en la barra y un selector en tarjetas.
 - **Tirar hacia abajo abre la paleta** (lo de Ctrl+K). La acción se puede cambiar.

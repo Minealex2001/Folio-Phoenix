@@ -61,7 +61,7 @@ pub fn key_panel(
                         .on_click(on_copy),
                 )
                 .children(copied.then(|| {
-                    div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("data-security-key-clipboard-note"))
+                    div().flex_1().min_w_0().text_size(t.text_xs).text_color(t.text_faint).child(tr!("data-security-key-clipboard-note"))
                 })),
         )
 }
@@ -78,7 +78,7 @@ pub fn copy_key(cx: &mut App, key: &Zeroizing<String>) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(keys::CLIPBOARD_CLEAR_AFTER).await;
         cx.update(|cx| {
-            let now = cx.read_from_clipboard().and_then(|c| c.text());
+            let now = crate::picker::clipboard(cx).and_then(|c| c.text());
             if keys::clipboard_holds_key(now.as_deref(), &key) {
                 cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
             }
@@ -89,7 +89,7 @@ pub fn copy_key(cx: &mut App, key: &Zeroizing<String>) {
 }
 
 fn default_dir() -> PathBuf {
-    std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents")).filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from("."))
+    std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents")).filter(|p| folio_store::fs::is_dir(&p)).unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// "Guardar PDF": ask where (native save dialog), write the sheet there, report back with
@@ -102,8 +102,29 @@ pub fn save_pdf<V: 'static>(
     key: Zeroizing<String>,
     done: impl FnOnce(&mut V, Result<Option<PathBuf>, String>, &mut Context<V>) + 'static,
 ) {
+    save_sheet(cx, false, notebook, created_ms, key, done);
+}
+
+/// [`save_pdf`] for the recovery key of a Folio Cloud account.
+pub fn save_account_pdf<V: 'static>(
+    cx: &mut Context<V>,
+    email: String,
+    key: Zeroizing<String>,
+    done: impl FnOnce(&mut V, Result<Option<PathBuf>, String>, &mut Context<V>) + 'static,
+) {
+    save_sheet(cx, true, email, keys::now_ms(), key, done);
+}
+
+fn save_sheet<V: 'static>(
+    cx: &mut Context<V>,
+    account: bool,
+    notebook: String,
+    created_ms: i64,
+    key: Zeroizing<String>,
+    done: impl FnOnce(&mut V, Result<Option<PathBuf>, String>, &mut Context<V>) + 'static,
+) {
     let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_RECOVERY_PDF_PATH").map(PathBuf::from) } else { None };
-    let ask = if forced.is_none() { Some(cx.prompt_for_new_path(&default_dir(), Some(&recovery_pdf::suggested_file_name(&notebook)))) } else { None };
+    let ask = if forced.is_none() { Some(crate::picker::new_path(cx, &default_dir(), Some(&if account { recovery_pdf::suggested_file_name(&tr!("cloud-acct-pdf-file")) } else { recovery_pdf::suggested_file_name(&notebook) }))) } else { None };
     cx.spawn(async move |this, cx| {
         let path = match (forced, ask) {
             (Some(p), _) => Some(p),
@@ -125,7 +146,7 @@ pub fn save_pdf<V: 'static>(
         let target = path.clone();
         let res = cx
             .background_spawn(async move {
-                let info = SheetInfo { notebook_name: &notebook, created_ms };
+                let info = SheetInfo { notebook_name: &notebook, created_ms, account };
                 recovery_pdf::save(&target, &info, &key)
             })
             .await;

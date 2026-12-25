@@ -46,8 +46,8 @@ use crate::clock::Clock;
 
 /// Height of one hour in the time grid.
 const HOUR_PX: f32 = 48.;
-/// Width of the side column.
-const SIDE_W: f32 = 276.;
+/// How much wider than the sidebar the side column is.
+const SIDE_MORE: f32 = 20.;
 /// Window width under which the side column folds away on its own.
 const NARROW: f32 = 900.;
 /// Pointer travel before a press becomes a drag.
@@ -64,6 +64,8 @@ pub enum CalEvent {
     /// New texts for task blocks: (page, block, text).
     TaskTexts(Vec<(String, String, String)>),
     CreateTask(NewTask),
+    /// Accounts and addresses of calendars are connected in a computer.
+    DesktopOnly,
     Info(String),
     Error(String),
     /// A change that can be taken back: the app shows `message` with «Deshacer».
@@ -157,6 +159,8 @@ pub struct CalendarScreen {
     registry: Arc<folio_core::calendar::Registry>,
     view: View,
     anchor: i64,
+    /// Who the others in the notebook are, by account.
+    people: std::collections::HashMap<String, String>,
     /// Weekday the weeks start on (0 Monday, 5 Saturday, 6 Sunday): the «La semana empieza en» setting.
     week_start: u32,
     data: Option<CalData>,
@@ -173,6 +177,8 @@ pub struct CalendarScreen {
     show_tasks: bool,
     side_open: bool,
     locked: bool,
+    /// A new event asked for before the calendars were read: it opens once they are.
+    pending_compose: Option<(i64, Option<u32>, Point<Pixels>, Mode)>,
     /// The notebook is locked: the busy slots come from this in-memory snapshot, never from the disk.
     snapshot: Option<Arc<crate::cal_snapshot::BusySnapshot>>,
     composer: Option<Entity<Composer>>,
@@ -193,7 +199,7 @@ pub struct CalendarScreen {
     scrolled: bool,
     focus: FocusHandle,
     first_load: bool,
-    /// The window is narrow: the month folds into the agenda.
+    /// The window is narrow: no side column, and a month with little in each day.
     narrow: bool,
     /// The day the agenda shows in a grid beside the list.
     agenda_sel: i64,
@@ -245,6 +251,7 @@ impl CalendarScreen {
             registry: Arc::new(cal_data::registry()),
             view: View::Month,
             anchor: today,
+            people: std::collections::HashMap::new(),
             week_start: 0,
             data: None,
             error: None,
@@ -257,6 +264,7 @@ impl CalendarScreen {
             show_tasks: true,
             side_open: true,
             locked: snapshot.is_some(),
+            pending_compose: None,
             snapshot,
             composer: None,
             composer_sub: None,
@@ -301,7 +309,7 @@ impl CalendarScreen {
         s._tick = Some(cx.spawn(async move |this, cx| {
             // Redraw every half minute (the "now" line, "Ahora / Siguiente").
             loop {
-                cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+                cx.background_executor().timer(web_time::Duration::from_secs(30)).await;
                 let alive = this.update(cx, |_, cx| cx.notify()).is_ok();
                 if !alive {
                     break;
@@ -310,11 +318,6 @@ impl CalendarScreen {
         }));
         s.reload(cx);
         s
-    }
-
-    /// The view actually drawn: a narrow window shows the month as the agenda.
-    fn eff_view(&self) -> View {
-        if self.narrow && self.view == View::Month { View::Agenda } else { self.view }
     }
 
     /// Start the entrance of a new view or period (`dir`: -1 back, 1 forward, 0 another view).
@@ -359,7 +362,7 @@ impl CalendarScreen {
     // ---------------------------------------------------------------- loading
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let (from, to) = range_of(self.eff_view(), self.anchor, self.week_start);
+        let (from, to) = range_of(self.view, self.anchor, self.week_start);
         if let Some(snap) = &self.snapshot {
             // Locked: the slots come from memory, at once.
             let clock = Clock::now();
@@ -398,6 +401,9 @@ impl CalendarScreen {
                         this.data = Some(d);
                         this.error = None;
                         this.open_pending(cx);
+                        if let Some((day, slot, at, mode)) = this.pending_compose.take() {
+                            this.open_composer(day, slot, at, mode, cx);
+                        }
                     }
                     Err(e) => this.error = Some(format!("{e:#}")),
                 }
@@ -463,7 +469,7 @@ impl CalendarScreen {
             Origin::Event => (crate::cal_meet::PROVIDER_OWN.to_string(), d.calendars.iter().find(|c| c.id == it.group).map(|c| c.name.clone()).unwrap_or_default()),
             Origin::External => {
                 let s = d.sources.iter().find(|s| s.id == it.group)?;
-                (s.provider.clone(), s.name.clone())
+                (crate::syscal::everywhere(&s.provider).to_string(), s.name.clone())
             }
         };
         Some(crate::cal_meet::EventRef {
@@ -548,7 +554,7 @@ impl CalendarScreen {
     // ---------------------------------------------------------------- navigation
 
     fn go(&mut self, dir: i64, cx: &mut Context<Self>) {
-        self.anchor = step_anchor(self.eff_view(), self.anchor, dir);
+        self.anchor = step_anchor(self.view, self.anchor, dir);
         self.agenda_sel = self.anchor;
         self.bump(dir.signum());
         self.close_detail(cx);
@@ -557,7 +563,7 @@ impl CalendarScreen {
 
     fn today_clicked(&mut self, cx: &mut Context<Self>) {
         let today = Clock::now().today();
-        let (from, to) = range_of(self.eff_view(), self.anchor, self.week_start);
+        let (from, to) = range_of(self.view, self.anchor, self.week_start);
         let dir = if today < from { -1 } else if today >= to { 1 } else { 0 };
         self.anchor = today;
         self.agenda_sel = today;
@@ -582,7 +588,7 @@ impl CalendarScreen {
     fn set_view_force(&mut self, v: View, cx: &mut Context<Self>) {
         // The agenda is "what comes next": it starts today when today was on screen.
         let today = Clock::now().today();
-        let (from, to) = range_of(self.eff_view(), self.anchor, self.week_start);
+        let (from, to) = range_of(self.view, self.anchor, self.week_start);
         if v == View::Agenda && (from..to).contains(&today) {
             self.anchor = today;
             self.agenda_sel = today;
@@ -595,10 +601,10 @@ impl CalendarScreen {
 
     /// Show `day` (the mini calendar): the period changes only if the day is outside it.
     fn jump_to(&mut self, day: i64, cx: &mut Context<Self>) {
-        let (from, to) = range_of(self.eff_view(), self.anchor, self.week_start);
+        let (from, to) = range_of(self.view, self.anchor, self.week_start);
         self.agenda_sel = day;
         // The agenda's period starts at its anchor: inside it, only the chosen day changes.
-        if self.eff_view() != View::Agenda || day < from || day >= to {
+        if self.view != View::Agenda || day < from || day >= to {
             self.anchor = day;
         }
         if day < from || day >= to {
@@ -611,7 +617,7 @@ impl CalendarScreen {
 
     /// One day earlier or later (↑ ↓): the period follows when the day leaves it.
     fn step_day(&mut self, delta: i64, cx: &mut Context<Self>) {
-        let v = self.eff_view();
+        let v = self.view;
         let cur = if v == View::Agenda { self.agenda_sel } else { self.anchor };
         let day = cur + delta;
         let (from, to) = range_of(v, self.anchor, self.week_start);
@@ -630,7 +636,7 @@ impl CalendarScreen {
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = ev.keystroke.key.as_str();
-        if k == "escape" && (self.edit_escape(cx) || self.own_escape(window, cx)) {
+        if k == "escape" && (self.edit_escape(window, cx) || self.own_escape(window, cx)) {
             return;
         }
         if k == "escape" {
@@ -668,8 +674,18 @@ impl CalendarScreen {
 
     // ---------------------------------------------------------------- overlays
 
+    /// A new event, from outside the calendar.
+    pub(crate) fn compose_event(&mut self, cx: &mut Context<Self>) {
+        self.open_composer(self.anchor, None, point(px(12.), px(180.)), Mode::Event, cx);
+    }
+
     fn open_composer(&mut self, day: i64, slot: Option<u32>, at: Point<Pixels>, mode: Mode, cx: &mut Context<Self>) {
         if self.locked {
+            return;
+        }
+        if self.data.is_none() {
+            // Without its calendar the event would be saved where nothing shows it.
+            self.pending_compose = Some((day, slot, at, mode));
             return;
         }
         let calendars: Vec<Calendar> = self.target_calendars();
@@ -703,7 +719,7 @@ impl CalendarScreen {
         }));
         let again = c.clone();
         cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+            cx.background_executor().timer(web_time::Duration::from_millis(60)).await;
             again.update(cx, |c, cx| c.refocus(cx));
         })
         .detach();
@@ -725,6 +741,11 @@ impl CalendarScreen {
     }
 
     fn open_detail(&mut self, item: CalItem, at: Point<Pixels>, cx: &mut Context<Self>) {
+        // One thing at a time: the sheet of another event goes (with changes in it, it asks first).
+        if !self.sheet_free(cx) {
+            return;
+        }
+        self.leave_sheet(cx);
         self.detail = Some(item);
         self.detail_pos = at;
         let hold = tokens(cx).motion_base;
@@ -732,6 +753,12 @@ impl CalendarScreen {
     }
 
     fn open_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(target_arch = "wasm32") {
+            return cx.emit(CalEvent::DesktopOnly);
+        }
+        if self.data.as_ref().is_some_and(|d| !d.may_own) {
+            return cx.emit(CalEvent::Info(tr!("cal-joint-not-here")));
+        }
         let d = cx.new(|cx| ConnectDialog::new(self.writer.clone(), self.registry.clone(), self.db.clone(), window, cx));
         self.connect_subs = vec![cx.subscribe(&d, |this, _, ev: &ConnectEvent, cx| match ev {
             ConnectEvent::Close => this.close_connect(cx),
@@ -768,7 +795,7 @@ impl CalendarScreen {
         let name = if tasks { "folio-tareas.ics" } else { "folio-calendario.ics" };
         let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_CAL_EXPORT_DIR").map(|d| PathBuf::from(d).join(name)) } else { None };
         let dir = cal_data::export_dir();
-        let ask = forced.is_none().then(|| cx.prompt_for_new_path(&dir, Some(name)));
+        let ask = forced.is_none().then(|| crate::picker::new_path(cx, &dir, Some(name)));
         let db = self.db.clone();
         cx.spawn(async move |this, cx| {
             let path = match (forced, ask) {
@@ -791,7 +818,7 @@ impl CalendarScreen {
                         let cals = store.cal_calendars().map_err(|e| format!("{e:#}"))?;
                         (cal_data::export_events(&ev, &cals, now.now_ms), ev.len())
                     };
-                    std::fs::write(&target, text).map_err(|e| format!("{e}"))?;
+                    folio_store::fs::write(&target, text).map_err(|e| format!("{e}"))?;
                     Ok(n)
                 })
                 .await;
@@ -907,7 +934,7 @@ impl CalendarScreen {
                             s.cal_delete_event(&id)?;
                             Ok(e)
                         })
-                        .recv_timeout(std::time::Duration::from_secs(20))
+                        .recv_timeout(web_time::Duration::from_secs(20))
                         .map_err(|_| tr!("cal-conflict-timeout"))?
                 })
                 .await;
@@ -967,6 +994,25 @@ impl CalendarScreen {
         }
     }
 
+    /// Show a calendar of this person to the others in the notebook, or stop.
+    fn show_to_all(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some((mine, name)) = self.data.as_mut().and_then(|d| Some((d.joint.as_mut()?, d.sources.iter().find(|s| s.id == id)?.name.clone()))) else { return };
+        let on = !mine.remove(id);
+        if on {
+            mine.insert(id.to_string());
+        }
+        cx.emit(CalEvent::Info(if on { tr!("cal-joint-now", name = name.as_str()) } else { tr!("cal-joint-no-more", name = name.as_str()) }));
+        let id = id.to_string();
+        self.write(move |w| cal_data::show_source(w, id, on), cx);
+    }
+
+    pub(crate) fn set_people(&mut self, people: std::collections::HashMap<String, String>, cx: &mut Context<Self>) {
+        if self.people != people {
+            self.people = people;
+            cx.notify();
+        }
+    }
+
     fn remove_source(&mut self, id: String, cx: &mut Context<Self>) {
         self.write(move |w| cal_data::delete_source(w, id), cx);
     }
@@ -975,7 +1021,7 @@ impl CalendarScreen {
 
     fn press(&mut self, item: CalItem, kind: DragKind, ev: &MouseDownEvent, cx: &mut Context<Self>) {
         let b = self.grid.get();
-        let grab_min = if self.eff_view() != View::Month && b.size.height > px(1.) {
+        let grab_min = if self.view != View::Month && b.size.height > px(1.) {
             let y = f32::from(ev.position.y - b.origin.y);
             (y / HOUR_PX * 60.) as i64 - if kind == DragKind::Resize { i64::from(item.end.min) } else { i64::from(item.start.min) }
         } else {
@@ -1011,7 +1057,7 @@ impl CalendarScreen {
         }
         let x = f32::from(p.x - b.origin.x).clamp(0., f32::from(b.size.width) - 1.);
         let y = f32::from(p.y - b.origin.y);
-        match self.eff_view() {
+        match self.view {
             View::Month => {
                 let (from, to) = range_of(View::Month, self.anchor, self.week_start);
                 let rows = ((to - from) / 7).max(1) as f32;
@@ -1157,6 +1203,7 @@ fn source_status(s: &Source, count: i64, now: i64, account: bool) -> (String, bo
         }
         (None, Some(ok)) if account => (tr!("cal-view-synced", age = age_text(now - ok)), false),
         (None, Some(ok)) => (tr!("cal-view-items-age", count = count, age = age_text(now - ok)), false),
+        (None, None) if cfg!(target_arch = "wasm32") || crate::syscal::elsewhere(&s.provider) => (tr!("cal-view-web-waits"), false),
         (None, None) => (tr!("cal-view-never-synced"), false),
     }
 }
@@ -1179,14 +1226,14 @@ impl CalendarScreen {
         let col = self.item_color(t, it);
         let dragging = self.drag.as_ref().is_some_and(|d| d.moved && d.item.key == it.key);
         let item = it.clone();
-        let time = (!it.all_day).then(|| hm(it.start.min));
+        let time = (!it.all_day && !self.narrow).then(|| hm(it.start.min));
         let el = div()
             .id(SharedString::from(format!("cc-{}-{day}", it.key)))
             .flex()
             .items_center()
             .gap(t.space_1)
             .h(t.control_snug)
-            .px(t.space_1_5)
+            .px(if self.narrow { px(3.) } else { t.space_1_5 })
             .rounded(t.radius_xs)
             .overflow_hidden()
             .whitespace_nowrap()
@@ -1206,7 +1253,8 @@ impl CalendarScreen {
                 })
             })
             .when_some(time, |d, tm| d.child(div().flex_none().text_color(t.text_muted).child(tm)))
-            .child(div().min_w_0().overflow_hidden().child(it.title.clone()))
+            // (a week in a phone has room for three letters: the dots would take two of them)
+            .child(div().min_w_0().map(|d| if self.narrow { d.overflow_hidden() } else { d.truncate() }).child(it.title.clone()))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 this.press(item.clone(), DragKind::Move, ev, cx);
@@ -1361,8 +1409,8 @@ impl CalendarScreen {
     /// «Sincronizar»: every account and subscription shown, now. Only when there is any; it turns
     /// while that sync runs.
     fn sync_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let any = self.data.as_ref().is_some_and(|d| d.sources.iter().any(|s| s.visible));
-        if !any {
+        let any = self.data.as_ref().is_some_and(|d| d.sources.iter().any(|s| s.visible && !crate::syscal::elsewhere(&s.provider)));
+        if !any || cfg!(target_arch = "wasm32") {
             return None;
         }
         let busy = self.sync.read(cx).busy();
@@ -1376,24 +1424,19 @@ impl CalendarScreen {
         )
     }
 
-    fn render_header(&self, t: &Tokens, compact: bool, cx: &mut Context<Self>) -> AnyElement {
-        let (main, small) = title(self.eff_view(), self.anchor, self.week_start);
-        // Narrow, the folded month says what it is in one short word.
-        let main = if self.narrow && self.eff_view() == View::Agenda { tr!("cal-view-agenda") } else { main };
-        let sel = match self.view {
-            View::Month => 0,
-            View::Week => 1,
-            View::Day => 2,
-            View::Agenda => 3,
-        };
-        let seg = Segmented::new(
-            "cal-view",
-            vec![(tr!("cal-view-month").into(), None), (tr!("cal-view-week").into(), None), (tr!("cal-view-day").into(), None), (tr!("cal-view-agenda").into(), None)],
-            sel,
-        )
+    fn render_header(&self, t: &Tokens, compact: bool, tight: bool, cx: &mut Context<Self>) -> AnyElement {
+        let (main, small) = title(self.view, self.anchor, self.week_start);
+        // Narrow, the agenda says what it is in one short word.
+        let main = if self.narrow && self.view == View::Agenda { tr!("cal-view-agenda") } else { main };
+        let phone = t.phone.is_some();
+        let views = vec![(View::Month, tr!("cal-view-month")), (View::Week, tr!("cal-view-week")), (View::Day, tr!("cal-view-day")), (View::Agenda, tr!("cal-view-agenda"))];
+        let shown = if phone { self.view } else { self.view };
+        let sel = views.iter().position(|(v, _)| *v == shown).unwrap_or(0);
+        let kinds: Vec<View> = views.iter().map(|(v, _)| *v).collect();
+        let seg = Segmented::new("cal-view", views.into_iter().map(|(_, l)| (l.into(), None)).collect::<Vec<_>>(), sel)
         .on_select({
             let me = cx.entity();
-            move |i, _, cx| me.update(cx, |this, cx| this.set_view([View::Month, View::Week, View::Day, View::Agenda][i], cx))
+            move |i, _, cx| me.update(cx, |this, cx| this.set_view(kinds[i], cx))
         });
         div()
             .flex()
@@ -1403,6 +1446,8 @@ impl CalendarScreen {
             .py(t.space_2)
             .px(if compact { t.space_3 } else { t.space_4 })
             .flex_none()
+            // On a phone the views go under the title, and «+» is the one of the bar.
+            .when(phone, |d| d.flex_wrap().gap_y(t.space_2))
             // A narrow window has no room for the side column: no button for it either.
             .when(!self.narrow, |d| {
                 d.child(
@@ -1431,7 +1476,7 @@ impl CalendarScreen {
                             .gap(t.space_2)
                             .child(div().font_family(t.serif.clone()).text_size(if compact { t.text_xl } else { t.text_h2 }).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(main))
                             // The year after a week's long title does not fit beside the controls in a smaller window.
-                            .when(!self.narrow && !(compact && self.side_open && self.eff_view() != View::Month), |d| {
+                            .when(!self.narrow && !(compact && self.side_open && (tight || self.view != View::Month)), |d| {
                                 d.child(div().font_family(t.serif.clone()).text_size(t.text_md).text_color(t.text_faint).child(small))
                             }),
                     )
@@ -1450,11 +1495,11 @@ impl CalendarScreen {
             .child(div().flex_1().min_w_0())
             .children(self.sync_button(cx))
             .child(seg)
-            .child(if compact {
+            .children((!phone).then(|| if compact {
                 IconButton::new("cal-new", IconName::Plus)
                     .filled()
                     .tooltip(tr!("cal-view-new-tip"))
-                    .disabled(self.locked)
+                    .disabled(self.locked || crate::peers::reader(cx))
                     .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                         let at = ev.position() - point(px(300.), px(-30.));
                         this.open_composer(this.anchor, None, at, Mode::Event, cx)
@@ -1464,13 +1509,13 @@ impl CalendarScreen {
                 Button::new("cal-new", tr!("cal-view-new"))
                     .primary()
                     .icon(IconName::Plus)
-                    .disabled(self.locked)
+                    .disabled(self.locked || crate::peers::reader(cx))
                     .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                         let at = ev.position() - point(px(300.), px(-30.));
                         this.open_composer(this.anchor, None, at, Mode::Event, cx)
                     }))
                     .into_any_element()
-            })
+            }))
             .into_any_element()
     }
 
@@ -1575,7 +1620,7 @@ impl CalendarScreen {
         Some(c.into_any_element())
     }
 
-    fn render_side(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_side(&self, t: &Tokens, tight: bool, cx: &mut Context<Self>) -> AnyElement {
         let head = |s: String| div().px(t.space_2).pt(t.space_3).pb(t.space_1).text_size(t.text_2xs).font_weight(FontWeight::MEDIUM).text_color(t.text_faint).child(s.to_uppercase());
         let subs_label = tr!("cal-view-subscribed");
         // An account keeps its own spelling (an address is not shouted).
@@ -1609,7 +1654,7 @@ impl CalendarScreen {
                 .iter()
                 .map(|(name, ids)| (name.clone(), ids.iter().filter_map(|id| d.sources.iter().find(|s| &s.id == id)).collect()))
                 .collect();
-            let subs: Vec<&Source> = d.sources.iter().filter(|s| !in_account.contains(s.id.as_str())).collect();
+            let subs: Vec<&Source> = d.sources.iter().filter(|s| s.provider != folio_store::CAL_JOINT && !in_account.contains(s.id.as_str())).collect();
             if !subs.is_empty() {
                 groups.push((subs_label.clone(), subs));
             }
@@ -1624,17 +1669,50 @@ impl CalendarScreen {
                     let sub = source_status(s, d.source_counts.get(&s.id).copied().unwrap_or(0), now, account);
                     let busy = self.refreshing.contains(&s.id);
                     let sub = if busy { (if account { tr!("cal-view-syncing") } else { tr!("cal-view-refreshing") }, false) } else { sub };
+                    let shown = d.joint.as_ref().map(|j| j.contains(&s.id));
                     col = col.child(
                         self.side_row(SharedString::from(format!("ss-{}", s.id)), cal_color(t, &s.color), s.name.clone(), s.visible, Some(sub), Some(count_of(&s.id)), t)
+                            .children(shown.map(|on| {
+                                let id = s.id.clone();
+                                // (the row under it hides the calendar)
+                                div().flex_none().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
+                                    IconButton::new(SharedString::from(format!("sj-{id}")), IconName::Users)
+                                        .sm()
+                                        .selected(on)
+                                        .tooltip(if on { tr!("cal-joint-shown") } else { tr!("cal-joint-show") })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.show_to_all(&id, cx)
+                                        })),
+                                )
+                            }))
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_source(&id, cx))),
                     );
                 }
+            }
+            let others: Vec<&Source> = d.sources.iter().filter(|s| s.provider == folio_store::CAL_JOINT).collect();
+            let mine = d.joint.as_ref().is_some_and(|j| !j.is_empty());
+            if (d.joint.is_some() && !mine) || !others.is_empty() {
+                col = col.child(head(tr!("cal-joint-title")));
+                if others.is_empty() {
+                    col = col.child(div().px(t.space_2).text_size(t.text_xs).text_color(t.text_faint).child(tr!("cal-joint-empty")));
+                }
+            }
+            for s in others {
+                let id = s.id.clone();
+                let who = s.config["by"].as_str().and_then(|a| self.people.get(a)).cloned().unwrap_or_else(|| tr!("cloud-share-somebody"));
+                let waits = s.last_ok_ms.is_none();
+                let sub = if waits { format!("{who} · {}", tr!("cal-view-web-waits")) } else { who };
+                col = col.child(
+                    self.side_row(SharedString::from(format!("ss-{}", s.id)), cal_color(t, &s.color), s.name.clone(), s.visible, Some((sub, false)), Some(count_of(&s.id)), t)
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_source(&id, cx))),
+                );
             }
         }
         div()
             .id("cal-side")
             .flex_none()
-            .w(px(SIDE_W))
+            .w(t.sidebar_width + if tight { px(0.) } else { px(SIDE_MORE) })
             .h_full()
             .flex()
             .flex_col()
@@ -1642,7 +1720,7 @@ impl CalendarScreen {
             .border_color(t.border_subtle)
             .px(t.space_2)
             .py(t.space_2)
-            .child(div().id("cal-side-scroll").flex_1().min_h_0().overflow_y_scroll().child(col))
+            .child(div().id("cal-side-scroll").track_scroll(&self.own.scroll).flex_1().min_h_0().overflow_y_scroll().child(col))
             .child(
                 div().pt(t.space_2).child(
                     Button::new("cal-connect", tr!("cal-view-connect"))
@@ -1674,7 +1752,7 @@ impl CalendarScreen {
                 .flex_1()
                 .flex()
                 .items_center()
-                .px(t.space_2)
+                .px(if self.narrow { px(3.) } else { t.space_2 })
                 .text_size(t.text_xs)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text_faint)
@@ -1727,7 +1805,7 @@ impl CalendarScreen {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .p(t.space_1)
+                    .p(if self.narrow { px(1.) } else { t.space_1 })
                     .border_r_1()
                     .border_b_1()
                     .border_color(t.border_subtle)
@@ -1743,7 +1821,7 @@ impl CalendarScreen {
                     cell = cell.child(
                         div()
                             .id(("cal-more", day as usize))
-                            .px(t.space_1_5)
+                            .px(if self.narrow { px(3.) } else { t.space_1_5 })
                             .h(t.control_snug)
                             .flex()
                             .items_center()
@@ -1752,12 +1830,14 @@ impl CalendarScreen {
                             .text_color(t.text_muted)
                             .cursor_pointer()
                             .hover(|s| s.bg(t.surface_hover))
-                            .child(tr!("cal-view-more", n = more))
+                            .child(if self.narrow { format!("+{more}") } else { tr!("cal-view-more", n = more) })
                             .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx))),
                     );
                 }
                 let cell = cell.on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                    if this.drag.is_none() {
+                    if this.narrow {
+                        this.open_day(day, cx); // a day of a phone's month has little room: it opens
+                    } else if this.drag.is_none() {
                         this.open_composer(day, None, ev.position() - point(px(40.), px(0.)), Mode::Event, cx);
                     }
                 }));
@@ -1773,7 +1853,7 @@ impl CalendarScreen {
         body = body.child(
             canvas(move |b, _, _| cellref.set(b), |_, _, _, _| {}).absolute().size_full(),
         );
-        div().flex_1().min_h_0().flex().flex_col().px(t.space_5).child(heads).child(div().flex_1().min_h_0().flex().flex_col().border_t_1().border_l_1().border_color(t.border_subtle).child(body)).into_any_element()
+        div().flex_1().min_h_0().flex().flex_col().px(if self.narrow { px(4.) } else { t.space_5 }).child(heads).child(div().flex_1().min_h_0().flex().flex_col().border_t_1().border_l_1().border_color(t.border_subtle).child(body)).into_any_element()
     }
 
     // ------------------------------------------------------------ week / day
@@ -1788,6 +1868,7 @@ impl CalendarScreen {
         let gutter = px(52.);
 
         // day heads
+        let stacked = self.narrow && n > 3;
         let mut heads = div().flex().flex_none().pl(gutter).border_b_1().border_color(t.border_subtle);
         for i in 0..n {
             let day = from + i as i64;
@@ -1797,11 +1878,11 @@ impl CalendarScreen {
                 div()
                     .flex_1()
                     .flex()
+                    .min_w_0()
+                    // (a week in a phone: the day over its number, side by side they ran into each other)
+                    .map(|d| if stacked { d.flex_col().h(px(46.)).gap(px(1.)).text_size(t.text_2xs) } else { d.gap(t.space_2).h(t.control_lg).text_size(t.text_sm) })
                     .items_center()
                     .justify_center()
-                    .gap(t.space_2)
-                    .h(t.control_lg)
-                    .text_size(t.text_sm)
                     .text_color(t.text_muted)
                     .child(m::weekdays_short()[folio_core::calendar::date::weekday(day) as usize].to_uppercase())
                     .child(
@@ -2051,9 +2132,9 @@ impl CalendarScreen {
                                     div().flex_none().size(px(10.)).rounded(t.radius_full).border_1().border_color(col).into_any_element()
                                 })
                             })
-                            .child(div().min_w_0().overflow_hidden().child(it.title.clone())),
+                            .child(div().min_w_0().map(|d| if self.narrow { d.overflow_hidden() } else { d.truncate() }).child(it.title.clone())),
                     )
-                    .when(tall, |d| {
+                    .when(tall && !(self.narrow && self.view == View::Week), |d| {
                         let when = if it.is_task() { tr!("cal-view-due-at", time = hm(it.start.min)) } else { format!("{} – {}", hm(it.start.min), hm(it.end.min)) };
                         d.child(div().text_color(t.text_muted).child(when))
                     });
@@ -2251,14 +2332,14 @@ impl CalendarScreen {
             .rounded(t.radius_md)
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .child(div().flex_none().w(px(104.)).text_size(t.text_sm).text_color(t.text_muted).child(when))
+            .child(div().flex_none().w(if t.phone.is_some() { px(88.) } else { px(104.) }).text_size(t.text_sm).text_color(t.text_muted).child(when))
             .child(div().flex_none().w(px(3.)).h(px(22.)).rounded(t.radius_full).bg(col))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().overflow_hidden().whitespace_nowrap().text_size(t.text_md).text_color(if it.done { t.text_faint } else { t.text_strong }).when(it.done, |d| d.line_through()).child(it.title.clone()))
-                    .when(!sub.is_empty(), |d| d.child(div().overflow_hidden().whitespace_nowrap().text_size(t.text_xs).text_color(t.text_faint).child(sub))),
+                    .child(div().truncate().text_size(t.text_md).text_color(if it.done { t.text_faint } else { t.text_strong }).when(it.done, |d| d.line_through()).child(it.title.clone()))
+                    .when(!sub.is_empty(), |d| d.child(div().truncate().text_size(t.text_xs).text_color(t.text_faint).child(sub))),
             )
             .children(tag.map(|s| StatusChip::new(s).tone(if s == folio_i18n::tr_static!("cal-view-tag-now") { Tone::Accent } else { Tone::Neutral })))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.open_detail(item.clone(), ev.position(), cx)))
@@ -2446,8 +2527,8 @@ impl CalendarScreen {
             };
         }
         let items = self.visible_items();
-        let wide = f32::from(window.viewport_size().width) >= SPLIT_W;
-        let v = self.eff_view();
+        let wide = t.plain_width(window.viewport_size().width) >= SPLIT_W;
+        let v = self.view;
         let body = match v {
             View::Month => self.render_month(&items, t, cx),
             View::Week | View::Day => {
@@ -2596,23 +2677,16 @@ impl Render for CalendarScreen {
         if matches!(self.view, View::Week | View::Day) && !self.scrolled && self.grid.get().size.height > px(1.) {
             self.scrolled = true;
         }
-        let narrow = f32::from(window.viewport_size().width) < NARROW;
-        if narrow != self.narrow {
-            // The month folds into the agenda (and back): another range to read.
-            let before = self.eff_view();
-            self.narrow = narrow;
-            if self.eff_view() != before {
-                self.bump(0);
-                self.reload(cx);
-            }
-        }
+        let room = t.plain_width(window.viewport_size().width);
+        self.narrow = room < NARROW;
+        let tight = room < 1060.;
         if !self.focus.contains_focused(window, cx) && !self.composer_presence.is_open() && !self.connect_presence.is_open() && !self.edit.busy() && window.focused(cx).is_none() {
             // Nothing has the keyboard: the calendar takes it, so its shortcuts work from the first moment.
             window.focus(&self.focus, cx);
         }
-        let side = (self.side_open && !narrow).then(|| self.render_side(&t, cx));
-        let compact = f32::from(window.viewport_size().width) < 1400.;
-        let header = self.render_header(&t, compact, cx);
+        let side = (self.side_open && !self.narrow).then(|| self.render_side(&t, tight, cx));
+        let compact = room < 1400.;
+        let header = self.render_header(&t, compact, tight, cx);
         let body = self.render_body(&t, window, cx);
         let conflict = self.render_conflict(&t, cx);
         let detail = self.render_detail(&t, cx);
@@ -2625,7 +2699,6 @@ impl Render for CalendarScreen {
         let sheet = self.render_sheet();
         let scope = self.render_scope(&t, cx);
         let cal_menu = self.render_cal_menu(&t, cx);
-        let cal_delete = self.render_cal_delete(&t, cx);
         div()
             .id("calendar-screen")
             .relative()
@@ -2641,7 +2714,6 @@ impl Render for CalendarScreen {
             .children(composer)
             .children(connect)
             .children(cal_menu)
-            .children(cal_delete)
             .children(sheet)
             .children(scope)
     }

@@ -164,7 +164,7 @@ impl Onboarding {
             this.say(lines::week(first as u32), None, cx);
         }));
         let switches = [
-            parts::switch_row(t, "onb-motion", folio_i18n::tr_static!("onb-motion-title"), folio_i18n::tr_static!("onb-motion-text"), s.home.motion, parts::select(cx, |this, v, cx| {
+            parts::switch_row(t, "onb-motion", folio_i18n::tr_static!("onb-motion-title"), if self.phone.is_some() { folio_i18n::tr_static!("onb-motion-text-phone") } else { folio_i18n::tr_static!("onb-motion-text") }, s.home.motion, parts::select(cx, |this, v, cx| {
                 this.change(|s| s.home.motion = v, cx);
                 this.say(lines::switch("motion", v), None, cx);
             }))
@@ -187,7 +187,8 @@ impl Onboarding {
             .flex()
             .flex_col()
             .gap(t.space_3)
-            .child(parts::field(t, folio_i18n::tr_static!("onb-look-fbar"), div().flex().child(bars)))
+            // (a phone has its bar over the keyboard)
+            .children(self.phone.is_none().then(|| parts::field(t, folio_i18n::tr_static!("onb-look-fbar"), div().flex().child(bars))))
             .child(parts::field(t, folio_i18n::tr_static!("onb-look-week"), div().flex().child(week)))
             .child(parts::rows(t, switches))
             .child(picture)
@@ -197,7 +198,7 @@ impl Onboarding {
     fn pick_picture(&mut self, cx: &mut Context<Self>) {
         self.error = None;
         let forced = test_pick("FOLIO_TEST_PICK_HOME_IMAGE");
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr_static!("onb-photo-prompt").into()) }));
+        let ask = forced.is_none().then(|| crate::picker::paths(cx, PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr_static!("onb-photo-prompt").into()) }));
         let Some(data) = meeting_prefs::dir(cx) else { return };
         self.task = Some(cx.spawn(async move |this, cx| {
             let picked = match (forced, ask) {

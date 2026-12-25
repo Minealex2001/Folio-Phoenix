@@ -109,7 +109,7 @@ pub fn convert_sources(sources: &[PathBuf], temp_dir: Option<&Path>, limits: &Li
         let name = name.strip_suffix(".zip").map(str::to_string).unwrap_or(name);
         let dest = base.join(i.to_string()).join(safe_name(&name));
         fs::create_dir_all(&dest)?;
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let pages = convert(&from, &dest, limits, progress, notes, skipped)?;
         folio_log::info("import: onenote converted", &[("pages", pages.into()), ("ms", folio_log::since(t0))]);
         if pages == 0 {

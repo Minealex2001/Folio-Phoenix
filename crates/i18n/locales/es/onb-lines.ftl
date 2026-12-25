@@ -2,12 +2,14 @@
 onb-lines-001 = Guardé tu sitio. ¿Seguimos?
 onb-lines-002 = ¡No empezamos de cero, entonces! ¿De dónde vienes?
 onb-lines-003 = Lo primero: ¿cómo se llama? Lo voy escribiendo en la tapa.
+onb-lines-003-phone = Lo primero: ¿cómo se llama?
 onb-lines-004 = Yo le pondría candado. Pero decides tú.
 onb-lines-005 = Elige una que recuerdes. Yo cierro los ojos, palabra.
 onb-lines-006 = Esto es importante: si un día olvidas la contraseña, esta clave abre tu libreta.
 onb-lines-007 = Lista para estrenar.
-onb-lines-008 = Ahora lo divertido. Toca lo que quieras, que a la derecha se ve al momento.
+onb-lines-008 = Ahora lo divertido. Toca lo que quieras: se ve al momento.
 onb-lines-009 = Vamos a dejarlo todo a salvo. Con copias duermo más tranquilo.
+onb-lines-cloud = ¿Tienes más de un equipo?
 onb-lines-010 = Yo tomo nota mientras hablas. Dime cómo, o lo dejamos para otro día.
 onb-lines-011 = Y ahora, yo. ¿Con qué quieres que piense?
 onb-lines-012 = El tema, el color y la letra.

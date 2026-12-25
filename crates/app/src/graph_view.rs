@@ -1,13 +1,13 @@
 //! The notebook graph screen: a force-directed drawing of every page and link, with search,
 //! filters, a section legend, an info card and a read-only preview of the clicked page.
 //!
-//! The data is read and laid out off the UI thread (`graph_model::load`, `graph_layout::Runner`);
+//! The data is read and laid out off the UI thread (`load`, `graph_layout::Runner`);
 //! the drawing itself lives in `graph_canvas`.
 
 use folio_i18n::tr;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::motion::{Edge, Presence, pop_in, present, pulse, replay_id};
 use folio_ui::prelude::*;
@@ -19,7 +19,7 @@ use gpui::{
 };
 
 use crate::field::{FieldEvent, TextField};
-use crate::graph_canvas::{CanvasEvent, GraphCanvas, Mode, Scene, SceneEdge, SceneNode, section_colour};
+use crate::graph_canvas::{CanvasEvent, GraphCanvas, Scene, SceneEdge, SceneNode, section_colour};
 use crate::graph_layout::{Params, scatter, section_anchors};
 use crate::graph_model::{self, GraphModel, fold};
 use crate::graph_preview::{PagePreview, PreviewEvent, preview_width};
@@ -69,6 +69,12 @@ impl Focusable for GraphScreen {
     }
 }
 
+/// Read the whole link graph (every live page, orphans included). Runs on a background thread.
+pub fn load(db: &PathBuf) -> Result<GraphModel, String> {
+    let work = || -> anyhow::Result<GraphModel> { Ok(GraphModel::build(crate::opener::open_reader(db)?.graph(true)?)) };
+    work().map_err(|e| format!("{e:#}"))
+}
+
 /// The scene of the whole notebook.
 pub fn full_scene(m: &GraphModel, hier_on: bool, on: Vec<bool>) -> Scene {
     let n = m.nodes.len();
@@ -108,7 +114,7 @@ pub fn full_scene(m: &GraphModel, hier_on: bool, on: Vec<bool>) -> Scene {
 impl GraphScreen {
     pub fn new(db: PathBuf, cx: &mut Context<Self>) -> Self {
         let canvas = cx.new(|cx| {
-            let mut c = GraphCanvas::new(Mode::Full, cx);
+            let mut c = GraphCanvas::new(cx);
             // The search bar and the corner panels sit over the top and left of the drawing.
             c.set_inset([64., 40., 40., 250.]);
             c
@@ -158,7 +164,7 @@ impl GraphScreen {
         self.load = Load::Loading;
         self.started = Instant::now();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let r = cx.background_spawn(async move { graph_model::load(&db) }).await;
+            let r = cx.background_spawn(async move { load(&db) }).await;
             this.update(cx, |this, cx| {
                 match r {
                     Ok(m) => {
@@ -351,6 +357,9 @@ impl GraphScreen {
     }
 
     fn legend(&self, m: &GraphModel, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        if t.phone.is_some() {
+            return self.legend_strip(m, t, cx);
+        }
         let mut col = div()
             .occlude()
             .absolute()
@@ -440,6 +449,41 @@ impl GraphScreen {
         col.into_any_element()
     }
 
+    /// The sections on a phone: a line at the bottom that slides, as the card covered half of the graph.
+    fn legend_strip(&self, m: &GraphModel, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let mut row = div().id("gl-strip").occlude().absolute().left_0().right_0().bottom_0().flex().items_center().gap(t.space_1_5).px(t.space_4).py(t.space_2).map(folio_ui::touch::sideways);
+        for (si, s) in m.sections.iter().enumerate() {
+            let off = self.section_off.get(si).copied().unwrap_or(false);
+            row = row.child(
+                folio_ui::tap(("gl-sec", si))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1_5)
+                    .h(t.control_md)
+                    .px(t.space_3)
+                    .rounded(t.radius_full)
+                    .bg(t.surface_raised)
+                    .border_1()
+                    .border_color(t.border)
+                    .when(off, |d| d.opacity(0.5))
+                    .text_size(t.text_meta)
+                    .text_color(t.text_secondary)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(v) = this.section_off.get_mut(si) {
+                            *v = !*v;
+                        }
+                        this.apply_filter(cx);
+                    }))
+                    .child(div().flex_none().size(t.space_2).rounded(t.radius_full).bg(section_colour(t, s.colour)))
+                    .child(div().max_w(px(180.)).truncate().child(SharedString::from(s.name.clone())))
+                    .child(div().text_size(t.text_caption).text_color(t.text_faint).child(s.count.to_string())),
+            );
+        }
+        row.into_any_element()
+    }
+
     fn zoom_buttons(&self, t: &folio_ui::Tokens, right: gpui::Pixels) -> AnyElement {
         let c1 = self.canvas.clone();
         let c2 = self.canvas.clone();
@@ -448,7 +492,7 @@ impl GraphScreen {
             .occlude()
             .absolute()
             .right(right)
-            .bottom(t.space_4)
+            .bottom(if t.phone.is_some() { px(60.) } else { t.space_4 })
             .flex()
             .flex_col()
             .rounded(t.radius_lg)
@@ -578,6 +622,9 @@ impl Render for GraphScreen {
             self.preview = None;
             self.preview_sub = None;
         }
+        let phone = t.phone.is_some();
+        // What covers the graph: the search on top and the sections, beside it or under it.
+        self.canvas.update(cx, |c, _| c.set_inset(if phone { [150., 24., 60., 24.] } else { [64., 40., 40., 250.] }));
         let (pages, links) = self.visible_counts();
         let (ready, settled, hovered_pinned) = {
             let canvas = self.canvas.read(cx);
@@ -603,23 +650,24 @@ impl Render for GraphScreen {
             .px(t.space_4)
             .border_b_1()
             .border_color(t.border_subtle)
-            .child(
+            // (a phone already has the title and the way back over it)
+            .children((!phone).then(|| {
                 div()
                     .font_family(t.title_family())
                     .text_size(t.text_xl + px(1.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_strong)
-                    .child(folio_i18n::tr_static!("views-graph-title")),
-            )
+                    .child(folio_i18n::tr_static!("views-graph-title"))
+            }))
             .when(matches!(self.load, Load::Ready), |d| d.child(counts))
             .child(div().flex_1())
-            .child(
+            .children((!phone).then(|| {
                 Button::new("graph-close", folio_i18n::tr_static!("views-graph-close"))
                     .ghost()
                     .sm()
                     .icon(IconName::X)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(GraphEvent::Close))),
-            );
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(GraphEvent::Close)))
+            }));
 
         let mut stage = div().flex_1().min_h_0().w_full().relative().bg(t.bg_content).overflow_hidden();
         stage = stage.child(div().absolute().size_full().child(self.canvas.clone()));
@@ -680,7 +728,7 @@ impl Render for GraphScreen {
                     let field = div()
                         .occlude()
                         .relative()
-                        .w(t.sidebar_width + t.space_1 * 1.)
+                        .map(|d| if phone { d.w_full() } else { d.w(t.sidebar_width + t.space_1 * 1.) })
                         .child(self.search.clone())
                         .children(count_label.map(|c| {
                             div()
@@ -700,10 +748,11 @@ impl Render for GraphScreen {
                         .left(t.space_4)
                         .right(right)
                         .flex()
+                        .when(t.phone.is_some(), |d| d.flex_wrap())
                         .items_center()
                         .gap(t.space_2)
                         .child(field)
-                        .child(div().flex_1())
+                        .when(t.phone.is_none(), |d| d.child(div().flex_1()))
                         .child(self.chip("gc-orph", folio_i18n::tr_static!("views-graph-include-orphans"), self.orphans_on, &t, cx, |this, cx| {
                             this.orphans_on = !this.orphans_on;
                             this.apply_filter(cx);
@@ -739,7 +788,7 @@ impl Render for GraphScreen {
         if let Some(p) = &self.preview
             && let Some(el) = present(
                 &self.preview_presence,
-                div().absolute().top_0().bottom_0().right_0().w(pw).child(p.clone()),
+                div().absolute().top_0().bottom_0().right_0().map(|d| if phone { d.left_0() } else { d.w(pw) }).child(p.clone()),
                 "graph-preview-slide",
                 &t,
                 Edge::Left,

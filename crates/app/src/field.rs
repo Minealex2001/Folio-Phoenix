@@ -20,7 +20,7 @@ use folio_ui::primitives::{IconButton, InputShell};
 use folio_ui::{IconName, tokens};
 use gpui::prelude::*;
 use gpui::{
-    Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
+    Bounds, ClipboardItem, Context, Edges, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString, TextRun, UTF16Selection,
     UnderlineStyle, Window, canvas, div, fill, point, px, size,
 };
@@ -111,6 +111,23 @@ impl Caret {
         self.anchor = text::clamp_char(text, self.anchor.min(text.len()));
         self.head = text::clamp_char(text, self.head.min(text.len()));
     }
+}
+
+/// `text` in groups of four (at most `max` letters and digits) and where the caret at byte `caret` ends up.
+fn grouped(text: &str, caret: usize, max: usize) -> (Zeroizing<String>, usize) {
+    let before = text[..caret.min(text.len())].chars().filter(char::is_ascii_alphanumeric).count();
+    let mut out = Zeroizing::new(String::with_capacity(max + max / 4));
+    let mut at = 0;
+    for (i, c) in text.chars().filter(char::is_ascii_alphanumeric).take(max).enumerate() {
+        if i > 0 && i % 4 == 0 {
+            out.push('-');
+        }
+        out.push(c.to_ascii_uppercase());
+        if i < before {
+            at = out.len();
+        }
+    }
+    (out, at)
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
@@ -214,6 +231,33 @@ impl TextField {
         cx.notify();
     }
 
+    /// Show the text as groups of four letters and digits joined by dashes (a recovery key, a code), at most
+    /// `max` of them. The caret stays after the same character. Call it on every [`FieldEvent::Changed`].
+    pub fn regroup(&mut self, max: usize, cx: &mut Context<Self>) {
+        let (text, caret) = grouped(&self.value, self.caret.head, max);
+        if *text != *self.value {
+            self.value = text;
+            self.caret = Caret::at(caret);
+            cx.notify();
+        }
+    }
+
+    /// Keep only the digits, at most `max` (a mailed code pasted with the words around it). The caret goes to
+    /// the end. Call it on every [`FieldEvent::Changed`].
+    pub fn keep_digits(&mut self, max: usize, cx: &mut Context<Self>) {
+        let text: Zeroizing<String> = Zeroizing::new(self.value.chars().filter(char::is_ascii_digit).take(max).collect());
+        if *text != *self.value {
+            self.value = text;
+            cx.notify();
+        }
+        self.caret = Caret::at(self.value.len());
+    }
+
+    /// The field shows as wrong ([`TextField::fail`]) and nothing was typed since.
+    pub fn is_invalid(&self) -> bool {
+        self.invalid
+    }
+
     /// Select the whole text (typing then replaces it).
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.caret = Caret { anchor: 0, head: self.value.len() };
@@ -257,6 +301,13 @@ impl TextField {
     }
 
     /// Put the keyboard focus here.
+    /// Focus it with all of it chosen: what comes next replaces it.
+    pub fn take_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus(window, cx);
+        self.caret = Caret { anchor: 0, head: self.value.len() };
+        cx.notify();
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
         window.focus(&self.focus, cx);
     }
@@ -309,7 +360,7 @@ impl TextField {
 
     fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let m = ev.keystroke.modifiers;
-        let mac = cfg!(target_os = "macos");
+        let mac = crate::keys::mac();
         // The command key: ⌘ on macOS, Ctrl elsewhere. Word jumps: ⌥ on macOS, Ctrl elsewhere.
         let cmd = if mac { m.platform } else { m.control };
         let word = if mac { m.alt } else { m.control };
@@ -334,7 +385,7 @@ impl TextField {
                 }
             }
             "v" if cmd => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                if let Some(text) = crate::picker::clipboard(cx).and_then(|c| c.text()) {
                     self.replace_selection(&text, cx);
                 }
             }
@@ -417,6 +468,7 @@ impl TextField {
     }
 
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        crate::fingers::keyboard(window);
         self.focus.focus(window, cx);
         if self.disabled {
             return;
@@ -435,6 +487,25 @@ impl TextField {
             _ => self.caret = Caret { anchor: 0, head: self.value.len() },
         }
         self.moved(cx);
+    }
+
+    /// The right button, or a finger held: the menu, over the word there if nothing was selected.
+    fn on_right_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if self.disabled {
+            return;
+        }
+        self.focus.focus(window, cx);
+        let i = self.offset_at(ev.position);
+        let (from, to) = (self.caret.anchor.min(self.caret.head), self.caret.anchor.max(self.caret.head));
+        if !(from..=to).contains(&i) || from == to {
+            let hidden = self.secret && !self.revealed;
+            let r = if hidden { i..i } else { text::word_range(&self.value, i) };
+            self.caret = Caret { anchor: r.start, head: r.end };
+            self.moved(cx);
+        }
+        let can = crate::text_menu::Can { selected: self.selected_text().is_some(), write: true, all: !self.value.is_empty() };
+        crate::text_menu::open(ev.position, can, cx);
     }
 
     fn on_mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -573,7 +644,9 @@ impl Render for TextField {
         let line = canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
-                window.handle_input(&focus, ElementInputHandler::new(bounds, me.clone()), cx);
+                // All the box, not only its line: a touch anywhere in it brings the keyboard back (a browser asks here).
+                let whole = bounds.extend(Edges { top: px(12.), bottom: px(12.), left: px(14.), right: px(14.) });
+                window.handle_input(&focus, ElementInputHandler::new(whole, me.clone()), cx);
                 let style = window.text_style();
                 let font_size = style.font_size.to_pixels(window.rem_size());
                 let run = TextRun { len: shown.len(), font: style.font(), color: text_color, background_color: None, underline: None, strikethrough: None };
@@ -673,6 +746,7 @@ impl Render for TextField {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -688,7 +762,22 @@ impl Render for TextField {
 
 #[cfg(test)]
 mod tests {
-    use super::Caret;
+    use super::{Caret, grouped};
+
+    #[test]
+    fn a_key_groups_itself_and_the_caret_follows() {
+        let g = |t: &str, c: usize| {
+            let (s, at) = grouped(t, c, 12);
+            (s.to_string(), at)
+        };
+        assert_eq!(g("abcde", 5), ("ABCD-E".into(), 6));
+        assert_eq!(g(" ab cd-ef gh ijkl mnop", 22), ("ABCD-EFGH-IJKL".into(), 14), "pasted with spaces, cut at the end");
+        // «x» typed after the B.
+        assert_eq!(g("ABxCD-EFGH", 3), ("ABXC-DEFG-H".into(), 3));
+        // The dash deleted: it comes back, with the caret before it.
+        assert_eq!(g("ABCDEFGH", 4), ("ABCD-EFGH".into(), 4));
+        assert_eq!(g("", 0), (String::new(), 0));
+    }
 
     #[test]
     fn the_caret_moves_selects_and_collapses_like_a_text_field() {

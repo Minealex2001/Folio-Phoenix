@@ -15,7 +15,7 @@
 use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use anyhow::Result;
 use folio_core::Block;
@@ -153,7 +153,7 @@ pub fn note_blocks(page_id: &str, title: &str, ev: &EventRef, started: Option<i6
     let meeting_id = format!("{page_id}_{}", crate::ids::uuid_v4());
     let mut m = crate::meeting::new_block(meeting_id.clone(), title, Some(&ev.external()));
     if let Some(s) = started {
-        m.extra.insert("meetingNoteStartedAtMs".into(), s.into());
+        crate::meetings_glue::starting(&mut m.extra, s);
     }
     let mut v = vec![m, blk("h2", tr!("cal-meet-agenda"))];
     let items = agenda(&ev.notes, ev.join.as_ref());
@@ -172,7 +172,7 @@ pub fn note_blocks(page_id: &str, title: &str, ev: &EventRef, started: Option<i6
 pub fn write_note(writer: &crate::writer::WriterHandle, page_id: &str, title: &str, ev: &EventRef, started: Option<i64>) -> (String, String) {
     let b0 = format!("{page_id}_b0");
     let (meeting_id, blocks) = note_blocks(page_id, title, ev, started);
-    let mut ops = vec![BlockOp::Fields { id: b0.clone(), patch: BlockPatch { kind: Some("paragraph".into()), text: Some(info_line(ev)), ..Default::default() } }];
+    let mut ops = vec![BlockOp::Fields { id: b0.clone(), patch: BlockPatch { kind: Some("paragraph".into()), text: Some(info_line(ev)), ..Default::default() }, base: None }];
     let mut prev = b0;
     for b in blocks {
         let id = b.id.clone();
@@ -547,8 +547,8 @@ fn read(db: &Path, today: i64, offset_at: &dyn Fn(i64) -> i64) -> Result<Look> {
         if it.kind != ItemKind::Event {
             continue;
         }
-        if let Some(s) = sources.iter().find(|s| s.id == sid && s.visible) {
-            items.push((s.provider.clone(), s.id.clone(), s.name.clone(), it.external_id, it.data));
+        if let Some(s) = sources.iter().find(|s| s.id == sid && s.visible && s.provider != folio_store::CAL_JOINT) {
+            items.push((crate::syscal::everywhere(&s.provider).to_string(), s.id.clone(), s.name.clone(), it.external_id, it.data));
         }
     }
     let mut upcoming = Vec::new();
@@ -769,7 +769,7 @@ impl FolioApp {
             language: Some(crate::meeting_prefs::get(cx).language).filter(|l| l != "auto"),
             mic: true,
             system: true,
-            live_transcript: true, expected_speakers: None,
+            live_transcript: true, expected_speakers: None, far: false,
         };
         let target = match note {
             Some(n) => Target::Existing { page: n.page_id, block: n.block_id },
@@ -859,7 +859,7 @@ impl FolioApp {
                         language: Some(crate::meeting_prefs::get(cx).language).filter(|l| l != "auto"),
                         mic: true,
                         system: true,
-                        live_transcript: true, expected_speakers: None,
+                        live_transcript: true, expected_speakers: None, far: false,
                     };
                     if this.meet_begin(cfg, Target::Existing { page: note.page_id.clone(), block: note.block_id.clone() }, ev.clone(), false, cx).is_ok() {
                         return;
@@ -1072,7 +1072,7 @@ impl FolioApp {
     /// under the tab strip.
     pub(crate) fn cal_meet_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = tokens(cx).clone();
-        let mut col = div().w(px(380.)).flex().flex_col().gap(t.space_2);
+        let mut col = div().w(t.phone.map_or(px(380.), |w| w - t.space_4 * 2.)).flex().flex_col().gap(t.space_2);
         let mut any = false;
         if let Some(el) = self.call_overlay(&t, cx) {
             col = col.child(el);

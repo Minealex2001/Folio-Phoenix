@@ -239,7 +239,7 @@ impl PageView {
     /// node, anything else (PDF, audio, video…) as a file card.
     fn pick_canvas_image(&mut self, uid: u64, at: (f64, f64), window: &mut Window, cx: &mut Context<Self>) {
         let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_DEBUG_PICK_FILE").map(PathBuf::from) } else { None };
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("views-canvas-pick-file").into()) }));
+        let ask = forced.is_none().then(|| crate::picker::paths(cx, PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(folio_i18n::tr!("views-canvas-pick-file").into()) }));
         cx.spawn_in(window, async move |this, cx| {
             let path = match (forced, ask) {
                 (Some(p), _) => Some(p),

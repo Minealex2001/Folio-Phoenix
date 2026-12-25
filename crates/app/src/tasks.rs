@@ -5,7 +5,7 @@
 
 use folio_i18n::tr;
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_store::{TaskFilter, TaskItem, TaskPriority};
 use folio_ui::motion::{Edge, leave};
@@ -467,7 +467,9 @@ impl TasksView {
 
     fn render_row(&self, row_ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
-        let height = t.control_lg;
+        let phone = t.phone.is_some();
+        // (one height for every row of the list: a phone has two lines in each)
+        let height = if phone { px(54.) } else { t.control_lg };
         match &self.rows[row_ix] {
             Row::Header { label, count } => div()
                 .h(height)
@@ -503,8 +505,7 @@ impl TasksView {
                 let (page_id, block_id) = (item.page_id.clone(), id.clone());
                 let page_link = div()
                     .id(SharedString::from(format!("{ROW_PREFIX}-page-{id}")))
-                    .flex_none()
-                    .max_w(t.sidebar_width)
+                    .map(|d| if phone { d.flex_initial().min_w_0() } else { d.flex_none().max_w(t.sidebar_width) })
                     .truncate()
                     .text_size(t.text_xs)
                     .text_color(t.text_faint)
@@ -533,6 +534,13 @@ impl TasksView {
                     div().w(t.space_4).h(t.space_1).flex_none().rounded(t.radius_full).bg(c)
                 });
                 let select_id = id.clone();
+                let (text, page_link, due, marker) = if phone {
+                    // The task over its page and its day: side by side the title kept no room.
+                    let under = div().flex().items_center().gap(t.space_2).min_w_0().children(marker).children(due).child(page_link);
+                    (div().flex().flex_col().gap(px(1.)).child(text).child(under).into_any_element(), None, None, None)
+                } else {
+                    (text, Some(page_link), due, marker)
+                };
                 let el = div()
                     .id(SharedString::from(format!("{ROW_PREFIX}-{}{id}", if leaving { "out-" } else { "" })))
                     .h(height)
@@ -550,12 +558,17 @@ impl TasksView {
                     .when(!selected, |d| d.hover(|s| s.bg(t.surface_hover)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.selected = Some(select_id.clone());
-                        window.focus(&this.focus, cx);
+                        if phone {
+                            // A finger has no Enter: the tap opens it.
+                            this.open(&select_id, cx);
+                        } else {
+                            window.focus(&this.focus, cx);
+                        }
                         cx.notify();
                     }))
                     .child(check)
                     .child(div().flex_1().min_w_0().overflow_hidden().child(text))
-                    .child(page_link)
+                    .children(page_link)
                     .children(due)
                     .children(marker);
                 if leaving {
@@ -598,9 +611,12 @@ impl Render for TasksView {
             tr!("views-tasks-subtitle", open = open, done = done)
         };
         let p = self.filters.preset;
+        let phone = t.phone.is_some();
         let chips = div()
+            .id("tasks-filters")
             .flex()
-            .flex_wrap()
+            // (a phone keeps them in one line that slides under the finger)
+            .map(|d| if phone { folio_ui::touch::sideways(d) } else { d.flex_wrap() })
             .items_center()
             .gap(t.space_1_5)
             .child(self.pill("f-all", folio_i18n::tr_static!("views-kanban-preset-all"), p == TaskFilter::All, cx, |v, cx| v.set_preset(TaskFilter::All, cx)))
@@ -659,12 +675,22 @@ impl Render for TasksView {
         if board_mode {
             self.ensure_board(window, cx);
         }
+        // On a phone how it is grouped goes at the end of the same line, and there is no line for it alone.
+        let group_pill = (phone && !board_mode).then(|| {
+            let page = self.group == GroupBy::Page;
+            self.pill("g-flip", if page { folio_i18n::tr_static!("views-tasks-by-page") } else { folio_i18n::tr_static!("views-tasks-by-date") }, false, cx, move |v, cx| {
+                v.group = if page { GroupBy::Date } else { GroupBy::Page };
+                v.rebuild();
+                cx.notify();
+            })
+        });
         let modes = div()
             .flex()
             .items_center()
             .gap(t.space_1_5)
             .child(self.pill("m-list", folio_i18n::tr_static!("views-tasks-mode-list"), !board_mode, cx, |v, cx| v.set_mode(Mode::List, cx)))
-            .child(self.pill("m-board", folio_i18n::tr_static!("views-kanban-board"), board_mode, cx, |v, cx| v.set_mode(Mode::Board, cx)));
+            .child(self.pill("m-board", folio_i18n::tr_static!("views-kanban-board"), board_mode, cx, |v, cx| v.set_mode(Mode::Board, cx)))
+            .children(group_pill.map(|p| div().flex_1().flex().justify_end().child(p)));
         let list = div()
             .id("tasks-list-wrap")
             .key_context(TASKS_CONTEXT)
@@ -687,7 +713,7 @@ impl Render for TasksView {
             .child(body);
         let main: AnyElement = match (&self.board, board_mode) {
             (Some(b), true) if self.loaded => div().flex_1().min_h_0().w_full().child(b.clone()).into_any_element(),
-            _ => div().flex().flex_col().gap(t.space_3).flex_1().min_h_0().w_full().child(search).child(chips).child(options).child(list).into_any_element(),
+            _ => div().flex().flex_col().gap(t.space_3).flex_1().min_h_0().w_full().child(search).child(chips).children((!phone).then_some(options)).child(list).into_any_element(),
         };
         let main = folio_ui::motion::fade_in(div().flex().flex_col().flex_1().min_h_0().w_full().child(main), folio_ui::motion::replay_id("tasks-mode", self.mode_epoch), &t);
 
@@ -704,11 +730,11 @@ impl Render for TasksView {
                     .flex()
                     .flex_col()
                     .gap(t.space_3)
-                    .px(t.space_6)
-                    .pt(t.space_8)
+                    .px(if phone { t.space_4 } else { t.space_6 })
+                    .pt(if phone { t.space_4 } else { t.space_8 })
                     .pb(t.space_4)
                     .child(PageHeader::new(folio_i18n::tr_static!("views-tasks-title")).subtitle(subtitle))
-                    .children(self.capture.clone())
+                    .children(self.capture.clone().filter(|_| !crate::peers::reader(cx)))
                     .child(modes)
                     .child(main),
             )

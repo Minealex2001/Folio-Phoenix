@@ -29,16 +29,8 @@ views-drive-contains = { $files ->
     }
 views-drive-copy-saved = Copia guardada: { $name }
 views-drive-default = Por defecto
-views-drive-del-folders-note = Lo que hay en las carpetas pasa a «Todos los archivos».
-views-drive-del-msg = { $count ->
-        [one] El archivo se quita de este bloque.
-       *[other] Los { $count } archivos se quitan de este bloque.
-    }
 views-drive-del-n = Eliminar { $count } elementos
-views-drive-del-title-many = ¿Eliminar { $count } elementos?
-views-drive-del-title-one = ¿Eliminar «{ $name }»?
-views-drive-del-undo-note = Podrás deshacerlo justo después.
-views-drive-delete-ellipsis = Eliminar…
+views-drive-delete-ellipsis = Eliminar
 views-drive-delete-folder = Eliminar carpeta
 views-drive-deleted-many = { $count } elementos eliminados
 views-drive-deleted-one = «{ $name }» eliminado
@@ -60,6 +52,7 @@ views-drive-folder-color = Color de carpeta
 views-drive-folder-color-ellipsis = Color de carpeta…
 views-drive-folder-del-note = Sus archivos pasan a la raíz.
 views-drive-from-notebook = Desde la libreta
+views-drive-awaited = «{ $name }» aún no ha llegado a este equipo
 views-drive-gone = «{ $name }» ya no está en la libreta
 views-drive-hist-added = añadidos { $names }
 views-drive-hist-and-more = { $list } y { $count } más

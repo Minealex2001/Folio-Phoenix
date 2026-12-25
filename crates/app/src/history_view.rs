@@ -8,7 +8,7 @@ use folio_i18n::tr;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_store::{SnapshotInfo, SnapshotReason, diff_blocks};
 use folio_ui::motion::{Edge, Presence, fade_in, leave, replay_id, slide_in};
@@ -30,7 +30,7 @@ use crate::theme::Theme;
 use crate::writer::WriterHandle;
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 fn off(t: i64) -> i64 {
@@ -78,6 +78,8 @@ pub struct HistoryPanel {
     editor: Option<Entity<TextEditor>>,
     confirm_delete: Option<i64>,
     busy: bool,
+    /// The version being brought from the cloud.
+    fetching: Option<i64>,
     active: bool,
     epoch: usize,
     generation: u64,
@@ -105,6 +107,7 @@ impl HistoryPanel {
             editor: None,
             confirm_delete: None,
             busy: false,
+            fetching: None,
             active: false,
             epoch: 0,
             generation: 0,
@@ -134,6 +137,11 @@ impl HistoryPanel {
                 self.refresh(cx);
             }
         }
+    }
+
+    pub fn set_fetching(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
+        self.fetching = id;
+        cx.notify();
     }
 
     pub fn set_selected(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
@@ -385,6 +393,8 @@ impl HistoryPanel {
         let selected = self.selected == Some(id);
         let confirming = self.confirm_delete == Some(id);
         let eid = SharedString::from(format!("snap-{id}"));
+        // In another computer: it is the cloud's, and only looked at here until it is brought.
+        let (elsewhere, only_there) = (r.info.origin.clone(), id < 0);
         let mut line1 = div()
             .flex()
             .items_center()
@@ -425,7 +435,7 @@ impl HistoryPanel {
                         this.open_form(Form::Rename(id), cur, window, cx);
                     })),
             )
-            .child(
+            .children(r.info.origin.is_none().then(|| {
                 IconButton::new(SharedString::from(format!("snap-del-{id}")), IconName::Trash2)
                     .sm()
                     .tooltip(folio_i18n::tr_static!("views-history-delete-version"))
@@ -433,9 +443,15 @@ impl HistoryPanel {
                         cx.stop_propagation();
                         this.confirm_delete = Some(id);
                         cx.notify();
-                    })),
-            );
-        line1 = line1.child(actions);
+                    }))
+            }));
+        line1 = if self.fetching == Some(id) {
+            line1.child(div().ml_auto().child(Icon::new(IconName::LoaderCircle).size(t.icon_sm).color(t.text_muted).spin(true)))
+        } else if only_there {
+            line1
+        } else {
+            line1.child(actions)
+        };
         let mut hint: Vec<String> = Vec::new();
         if let Some(c) = r.counts.filter(|c| c.total() > 0) {
             hint.push(tr!("views-history-blocks-noun", changes = c.short(), count = c.total()));
@@ -466,7 +482,14 @@ impl HistoryPanel {
                 div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.accent_text).child(label),
             );
         }
-        body = body.child(div().text_size(t.text_xs).text_color(t.text_faint).child(hint.join(" · ")));
+        let mut foot = div().flex().items_center().gap(t.space_1).text_size(t.text_xs).text_color(t.text_faint);
+        if let Some(device) = elsewhere {
+            foot = foot
+                .child(Icon::new(IconName::Cloud).size(t.icon_xs).color(t.text_faint))
+                .child(div().flex_shrink(1.).min_w_0().truncate().child(if device.is_empty() { folio_i18n::tr!("views-history-elsewhere") } else { device }))
+                .child("·");
+        }
+        body = body.child(foot.child(div().flex_none().child(hint.join(" · "))));
         if confirming {
             body = body.child(
                 div()
@@ -1152,7 +1175,7 @@ fn read_only_table(block: &DocBlock, theme: &Theme, struck: bool) -> AnyElement 
     div()
         .w_full()
         .mt(px(4.))
-        .child(div().id(("prev-table", block.uid as usize)).w_full().overflow_x_scroll().child(grid))
+        .child(div().id(("prev-table", block.uid as usize)).w_full().map(folio_ui::touch::sideways).child(grid))
         .into_any_element()
 }
 

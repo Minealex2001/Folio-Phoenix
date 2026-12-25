@@ -269,7 +269,7 @@ pub fn start_jobs(window: &mut Window, cx: &mut App) {
         cx.spawn(async move |cx| {
             let Job { key, src, em, color, scale } = job;
             let source = src.clone();
-            let started = std::time::Instant::now();
+            let started = web_time::Instant::now();
             let result = bg
                 .spawn(async move {
                     let dark = 0.2126 * color.r as f32 + 0.7152 * color.g as f32 + 0.0722 * color.b as f32 > 128.;

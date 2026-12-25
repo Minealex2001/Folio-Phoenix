@@ -268,7 +268,7 @@ impl DatabaseView {
         let locked = view.locked;
         let rows = view_rows(db, view, self.ctx, &self.search_text);
         let cols = board_columns(db, &gp, &rows);
-        let mut lanes = div().id("db-board").size_full().flex().items_start().gap(t.space_3).p(t.space_3).overflow_x_scroll();
+        let mut lanes = div().id("db-board").size_full().flex().items_start().gap(t.space_3).p(t.space_3).map(folio_ui::touch::sideways);
         for (ci, c) in cols.iter().enumerate() {
             let accepting = self.drag.as_ref().and_then(|d| d.target.as_ref()).is_some_and(|(k, _)| *k == c.key);
             let tint = if c.key.is_empty() { t.text_faint } else { cells::option_color(t, &gp, &c.key) };

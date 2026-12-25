@@ -11,7 +11,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_store::CryptoError;
 use folio_ui::motion::{Edge, fade_in, replay_id, slide_in};
@@ -203,6 +203,8 @@ pub fn open_guarded(startup: &Startup) -> Result<OpenedNotebook, OpenOutcome> {
 pub enum LockEvent {
     /// The notebook is open for reading (its key is registered): load it.
     Unlocked,
+    /// The password it was opened with, or its new one, just before [`LockEvent::Unlocked`]: the cloud waits for it.
+    Typed(zeroize::Zeroizing<String>),
     /// The user picked another notebook in folio_i18n::tr!("data-security-lock-switch").
     SwitchNotebook(String),
     /// folio_i18n::tr!("data-security-lock-new-notebook") in the same menu.
@@ -472,8 +474,20 @@ impl LockView {
         let db = self.db.clone();
         self.begin(cx);
         self.task = Some(cx.spawn(async move |this, cx| {
-            let res = cx.background_spawn(async move { keys::unlock_with_password(&db, &secret) }).await;
-            this.update(cx, |this, cx| this.finished(res, false, cx)).ok();
+            let (res, due) = cx
+                .background_spawn(async move {
+                    let r = keys::unlock_with_password(&db, &secret);
+                    let due = r.is_ok() && crate::cloud::password::due(&db).is_some();
+                    (r, due.then_some(secret))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(pw) = due {
+                    cx.emit(LockEvent::Typed(pw));
+                }
+                this.finished(res, false, cx)
+            })
+            .ok();
         }));
     }
 
@@ -503,12 +517,21 @@ impl LockView {
         let db = self.db.clone();
         self.begin(cx);
         self.task = Some(cx.spawn(async move |this, cx| {
-            let res = cx.background_spawn(async move { keys::reset_password(&db, &secret) }).await;
+            let (res, secret) = cx
+                .background_spawn(async move {
+                    let r = keys::reset_password(&db, &secret);
+                    if r.is_ok() {
+                        crate::cloud::password::want(&db, crate::cloud::password::Due::Change);
+                    }
+                    (r, secret)
+                })
+                .await;
             this.update(cx, |this, cx| {
                 this.busy = false;
                 match res {
                     Ok(()) => {
                         crate::diag::info("unlock: new password saved after the recovery key", &[]);
+                        cx.emit(LockEvent::Typed(secret));
                         cx.emit(LockEvent::Unlocked)
                     }
                     Err(e) => {

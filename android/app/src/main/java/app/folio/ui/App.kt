@@ -1,0 +1,138 @@
+package app.folio.ui
+
+import android.Manifest
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import app.folio.Phone
+import app.folio.Place
+import kotlinx.coroutines.delay
+
+val Ease = CubicBezierEasing(.2f, .8f, .2f, 1f)
+
+/** «Remove animations» of Android: things change, they do not move. */
+@Composable
+fun still(): Boolean {
+    val c = LocalContext.current
+    return remember { Settings.Global.getFloat(c.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+}
+
+/** How one screen gives way to another. */
+fun step(forward: Boolean, still: Boolean): ContentTransform {
+    val way = if (forward) 1 else -1
+    return if (still) fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+    else (slideInHorizontally(tween(300, easing = Ease)) { it / 4 * way } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(300, easing = Ease)) { -it / 8 * way } + fadeOut(tween(120)))
+}
+
+@Composable
+fun App(phone: Phone) {
+    BackHandler(phone.canGoBack) { phone.goBack() }
+    val still = still()
+    Box(Modifier.fillMaxSize().background(colors.content)) {
+        AnimatedContent(
+            if (phone.place.framed) Place.Home else phone.place,
+            transitionSpec = { step(phone.forward, still) },
+            label = "place",
+        ) { p ->
+            when (p) {
+                Place.Opening -> Box(Modifier.fillMaxSize(), Alignment.Center) { Glyph("leaf", null, size = 44.dp, tint = colors.accent) }
+                Place.Welcome -> Welcome(phone)
+                Place.SignIn -> SignIn(phone)
+                Place.Notebooks -> Notebooks(phone)
+                Place.Settings -> SettingsScreen(phone)
+                Place.Bars -> BarsScreen(phone)
+                Place.Trash -> TrashScreen(phone)
+                Place.Crews -> CrewsScreen(phone)
+                Place.Published -> PagesScreen(phone)
+                Place.Synced -> SyncedScreen(phone)
+                Place.Quill -> QuillSettings(phone)
+                Place.Assistant -> AssistantSettings(phone)
+                is Place.Canvas -> BoardScreen(phone, p)
+                Place.Recording -> RecordScreen(phone)
+                is Place.Meeting -> MeetingScreen(phone, p)
+                Place.Ears -> EarsScreen(phone)
+                is Place.Data -> DataScreen(phone, p)
+                is Place.Graph -> GraphScreen(phone)
+                is Place.Kanban -> KanbanScreen(phone, p)
+                else -> Frame(phone)
+            }
+        }
+        Going(phone, Modifier.align(Alignment.BottomCenter))
+        if (phone.quill.open) QuillSheet(phone)
+        phone.quill.asked?.let { CloudAsk(phone, it) }
+        SharedSheet(phone)
+        Doors(phone)
+        PeopleSheets(phone)
+        PagesSheets(phone)
+        Here(phone)
+        AskNotices(phone)
+        Notice(phone, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+/** The others see on which page this person is, and where they write. */
+@Composable
+private fun Here(phone: Phone) {
+    if (phone.notebook == null || phone.people.read == 0) return
+    val l = phone.page?.current
+    LaunchedEffect(phone.place, l?.id, l?.cursor, phone.people.read, phone.noticesLooked) { delay(300); phone.tellHere(true) }
+}
+
+/** Android's own question, the first time there is a task to tell of. */
+@Composable
+private fun AskNotices(phone: Phone) {
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { phone.noticesAsked() }
+    LaunchedEffect(phone.askNotices) { if (phone.askNotices && Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
+}
+
+@Composable
+private fun Notice(phone: Phone, modifier: Modifier) {
+    val said = phone.notice
+    var last by remember { mutableStateOf("") }
+    if (said != null) last = said
+    LaunchedEffect(said) {
+        if (said != null) {
+            delay(4500)
+            phone.notice = null
+        }
+    }
+    AnimatedVisibility(said != null, modifier.navigationBarsPadding().imePadding().padding(bottom = 96.dp, start = 20.dp, end = 20.dp), slideInVertically { it / 2 } + fadeIn(), slideOutVertically { it / 2 } + fadeOut()) {
+        val shape = RoundedCornerShape(16.dp)
+        Text(last, Modifier.clip(shape).background(colors.raised).border(1.dp, colors.lineStrong, shape).padding(horizontal = 16.dp, vertical = 12.dp), colors.strong, style = MaterialTheme.typography.labelMedium)
+    }
+}

@@ -42,7 +42,8 @@
 //! pin (page id `''`) so GC never deletes them behind the user's back.
 //! [`Store::export_v1`] writes them back under their v1 names.
 
-use std::fs::{self, File};
+use crate::roles::Action;
+use crate::fs::{self, File};
 use std::io::{Read, Seek, Write};
 
 /// A reader that can also seek, and be sent to another thread (an audio player's).
@@ -243,6 +244,39 @@ impl<R: Read> Read for HashingReader<R> {
     }
 }
 
+/// What a part is encrypted under: its own name, as an attachment is under its hash.
+fn part_key(hash: &str, n: u64) -> [u8; 32] {
+    Sha256::digest(format!("part {hash} {n}")).into()
+}
+
+type OpenPart<'a> = &'a dyn Fn(usize) -> std::io::Result<Box<dyn Read>>;
+
+/// The parts of an attachment one after another.
+struct Parts<'a> {
+    open: OpenPart<'a>,
+    next: usize,
+    count: usize,
+    cur: Option<Box<dyn Read>>,
+}
+
+impl Read for Parts<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if self.cur.is_none() {
+                if self.next == self.count {
+                    return Ok(0);
+                }
+                self.cur = Some((self.open)(self.next)?);
+                self.next += 1;
+            }
+            match self.cur.as_mut().expect("a part is open").read(buf)? {
+                0 if !buf.is_empty() => self.cur = None,
+                n => return Ok(n),
+            }
+        }
+    }
+}
+
 type OpenSrc<'a> = &'a mut dyn FnMut() -> std::io::Result<Box<dyn Read + 'a>>;
 
 /// Encrypted staging: the file key depends on the content hash, so the source is
@@ -324,7 +358,7 @@ fn commit_staged(dir: &Path, st: &Staged) -> Result<bool> {
     let _ = fs::remove_file(&dest);
     if let Err(e) = fs::rename(&st.tmp, &dest) {
         let _ = fs::remove_file(&st.tmp);
-        if !dest.exists() {
+        if !fs::exists(&dest) {
             return Err(e).with_context(|| format!("moving attachment into {}", dest.display()));
         }
     }
@@ -335,7 +369,7 @@ fn commit_staged(dir: &Path, st: &Staged) -> Result<bool> {
 #[allow(clippy::too_many_arguments)]
 fn register(
     conn: &Connection,
-    actor: &str,
+    actor: &crate::store::OpActor,
     hash: &str,
     size: u64,
     name: Option<&str>,
@@ -425,13 +459,13 @@ fn v1_source_dirs(repo: &Path) -> Vec<PathBuf> {
     if repo.file_name().is_some_and(|n| n == "repo") {
         if let Some(parent) = repo.parent() {
             let d = parent.join("attachments");
-            if d.is_dir() {
+            if fs::is_dir(&d) {
                 v.push(d);
             }
         }
     }
     let d = repo.join("attachments");
-    if d.is_dir() {
+    if fs::is_dir(&d) {
         v.push(d);
     }
     v
@@ -467,6 +501,13 @@ impl Store {
         original_name: Option<&str>,
         mime: Option<&str>,
     ) -> Result<AttachmentInfo> {
+        self.require(Action::Edit)?;
+        self.add_attachment_bytes_unchecked(bytes, original_name, mime)
+    }
+
+    /// [`Store::add_attachment_bytes`] without the permission check, for callers that checked their own
+    /// action (a Quill chat picture).
+    pub(crate) fn add_attachment_bytes_unchecked(&mut self, bytes: &[u8], original_name: Option<&str>, mime: Option<&str>) -> Result<AttachmentInfo> {
         let dir = self.attachments_dir();
         let r = (|| {
             let st = self.stage_src(&dir, &mut || Ok(Box::new(bytes)))?;
@@ -488,6 +529,7 @@ impl Store {
     /// Store the file at `path`, streaming (the file is never read whole into
     /// memory). The original name is the file's name.
     pub fn add_attachment_file(&mut self, path: &Path) -> Result<AttachmentInfo> {
+        self.require(Action::Edit)?;
         let dir = self.attachments_dir();
         let r = (|| {
             File::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -497,6 +539,67 @@ impl Store {
         })();
         log_attachment("fichero", fs::metadata(path).map(|m| m.len()).unwrap_or(0), &r);
         r
+    }
+
+    /// Where a part of an attachment that is arriving waits (`crdt/sync.rs`). The cleanup of staging leftovers
+    /// takes those of one that never became whole.
+    pub(crate) fn part_path(&self, hash: &str, n: u64) -> Result<PathBuf> {
+        if !valid_hash(hash) {
+            bail!("bad hash");
+        }
+        Ok(self.attachments_dir().join(".tmp").join(format!("{hash}.{n}.part")))
+    }
+
+    pub(crate) fn put_part(&mut self, hash: &str, n: u64, bytes: &[u8]) -> Result<()> {
+        let path = self.part_path(hash, n)?;
+        fs::create_dir_all(path.parent().expect("a part has a folder"))?;
+        let tmp = path.with_extension("tmp");
+        let r = (|| -> Result<()> {
+            let mut out = std::io::BufWriter::new(File::create(&tmp)?);
+            match &self.dek {
+                None => out.write_all(bytes)?,
+                Some(dek) => drop(crate::crypto::encrypt_stream(dek, &part_key(hash, n), bytes, &mut out)?),
+            }
+            out.flush()?;
+            out.get_ref().sync_all()?;
+            Ok(fs::rename(&tmp, &path)?)
+        })();
+        if r.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        r
+    }
+
+    pub(crate) fn join_parts(&mut self, hash: &str, count: u64, name: Option<&str>, mime: Option<&str>) -> Result<bool> {
+        let dir = self.attachments_dir();
+        let paths = (0..count).map(|n| self.part_path(hash, n)).collect::<Result<Vec<_>>>()?;
+        let clean = || paths.iter().for_each(|p| drop(fs::remove_file(p)));
+        let open = |n: usize| -> std::io::Result<Box<dyn Read>> {
+            let f = File::open(&paths[n])?;
+            Ok(match &self.dek {
+                None => Box::new(f),
+                Some(dek) => Box::new(crate::crypto::DecryptReader::new(f, dek, &part_key(hash, n as u64))?),
+            })
+        };
+        let st = match self.stage_src(&dir, &mut || Ok(Box::new(Parts { open: &open, next: 0, count: paths.len(), cur: None }))) {
+            Ok(st) => st,
+            // A part that does not read (the notebook got its password meanwhile): all of them again.
+            Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| matches!(e.kind(), std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::NotFound)) => {
+                clean();
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
+        if st.hash != hash {
+            let _ = fs::remove_file(&st.tmp);
+            clean();
+            return Ok(false);
+        }
+        let r = self.finish_add(&dir, st, name, mime);
+        log_attachment("parts", r.as_ref().map(|i| i.size).unwrap_or(0), &r);
+        r?;
+        clean();
+        Ok(true)
     }
 
     fn finish_add(&mut self, dir: &Path, st: Staged, name: Option<&str>, mime: Option<&str>) -> Result<AttachmentInfo> {
@@ -536,7 +639,7 @@ impl Store {
             return Ok(None);
         }
         let p = blob_path(&self.attachments_dir(), hash);
-        Ok(p.is_file().then_some(p))
+        Ok(fs::is_file(&p).then_some(p))
     }
 
     /// Open the blob for reading.
@@ -579,6 +682,12 @@ impl Store {
     /// Record that `block_id` on `page_id` uses the attachment (no-op if it
     /// already does). Errors if the attachment is unknown.
     pub fn add_attachment_ref(&mut self, hash: &str, page_id: &str, block_id: &str) -> Result<()> {
+        self.require(Action::Edit)?;
+        self.add_attachment_ref_unchecked(hash, page_id, block_id)
+    }
+
+    /// [`Store::add_attachment_ref`] without the permission check (see `add_attachment_bytes_unchecked`).
+    pub(crate) fn add_attachment_ref_unchecked(&mut self, hash: &str, page_id: &str, block_id: &str) -> Result<()> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if !tx.prepare_cached("SELECT 1 FROM attachments WHERE hash = ?1")?.exists([hash])? {
             bail!("attachment {hash} is not in the store");
@@ -594,6 +703,7 @@ impl Store {
     /// Remove one reference. Returns false if it did not exist. The blob stays
     /// until [`Store::gc_attachments`] finds it unreferenced and old enough.
     pub fn remove_attachment_ref(&mut self, hash: &str, page_id: &str, block_id: &str) -> Result<bool> {
+        self.require(Action::Edit)?;
         let n = self.conn.execute(
             "DELETE FROM attachment_refs WHERE hash = ?1 AND page_id = ?2 AND block_id = ?3",
             params![hash, page_id, block_id],
@@ -603,6 +713,7 @@ impl Store {
 
     /// Remove every reference a block holds (e.g. when the block is deleted).
     pub fn remove_block_attachment_refs(&mut self, page_id: &str, block_id: &str) -> Result<usize> {
+        self.require(Action::Edit)?;
         Ok(self.conn.execute(
             "DELETE FROM attachment_refs WHERE page_id = ?1 AND block_id = ?2",
             params![page_id, block_id],
@@ -633,6 +744,7 @@ impl Store {
 
     /// [`Store::gc_attachments_at`] with the current time.
     pub fn gc_attachments(&mut self, grace: Duration) -> Result<GcReport> {
+        self.require(Action::DeleteForever)?;
         self.gc_attachments_at(now_ms(), grace)
     }
 
@@ -640,13 +752,24 @@ impl Store {
     /// `grace` (rows in one transaction, then the files), and stray files / staging
     /// leftovers older than `grace`. `now_ms` is the caller's clock.
     pub fn gc_attachments_at(&mut self, now_ms: i64, grace: Duration) -> Result<GcReport> {
+        self.require(Action::DeleteForever)?;
         let cutoff = now_ms.saturating_sub(grace.as_millis().min(i64::MAX as u128) as i64);
+        // What came from another device has no reference row either: a block that shows it is enough. Looked at
+        // only when something would go.
+        let any: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM attachments a WHERE touched_at <= ?1 AND NOT EXISTS (SELECT 1 FROM attachment_refs r WHERE r.hash = a.hash))",
+            [cutoff],
+            |r| r.get(0),
+        )?;
+        let shown = if any { self.attachments_mentioned(true)? } else { Vec::new() };
         let actor = self.actor.clone();
         let dir = self.attachments_dir();
         let mut rep = GcReport::default();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate).inspect_err(|e| {
             folio_log::warn("store: attachment cleanup could not start", &[("error", folio_log::err(e))]);
         })?;
+        // The pictures of conversations that came from another device have no reference row.
+        let pictures = crate::crdt::own::pictures(&tx)?;
         let doomed: Vec<(String, i64)> = {
             let mut st = tx.prepare(
                 "SELECT a.hash, a.size, a.touched_at FROM attachments a
@@ -655,6 +778,10 @@ impl Store {
             let mut v = Vec::new();
             let mut q = st.query([])?;
             while let Some(r) = q.next()? {
+                let hash: String = r.get(0)?;
+                if pictures.binary_search(&hash).is_ok() || shown.binary_search(&hash).is_ok() {
+                    continue;
+                }
                 if r.get::<_, i64>(2)? <= cutoff {
                     v.push((r.get::<_, String>(0)?, r.get::<_, i64>(1)?));
                 } else {
@@ -704,7 +831,7 @@ impl Store {
         for a in self.list_attachments()? {
             rep.checked += 1;
             let p = blob_path(&dir, &a.hash);
-            if !p.is_file() {
+            if !fs::is_file(&p) {
                 rep.missing.push(a.hash);
                 continue;
             }
@@ -750,6 +877,7 @@ impl Store {
     /// `import_v1` calls this after its own commit; failures there do not
     /// undo the page import (the summary is kept in kv `v1_attachment_import`).
     pub fn import_v1_attachments(&mut self, repo: &Path) -> Result<V1AttachmentReport> {
+        self.require(Action::Edit)?;
         let dir = self.attachments_dir();
         let actor = self.actor.clone();
         let mut rep = V1AttachmentReport::default();
@@ -871,7 +999,7 @@ impl Store {
         let (mut written, mut missing) = (0usize, 0usize);
         for (name, hash) in names {
             let src = blob_path(&dir, &hash);
-            if !src.is_file() {
+            if !fs::is_file(&src) {
                 missing += 1;
                 continue;
             }

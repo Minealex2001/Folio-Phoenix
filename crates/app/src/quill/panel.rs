@@ -14,7 +14,7 @@ use super::service::{QuillHub, Surface};
 pub fn panel_column(open: bool, body: AnyElement, cx: &App) -> AnyElement {
     let t = tokens(cx).clone();
     let column = div()
-        .w(t.side_panel_width)
+        .w(t.side_panel)
         .h_full()
         .flex_none()
         .flex()
@@ -25,7 +25,7 @@ pub fn panel_column(open: bool, body: AnyElement, cx: &App) -> AnyElement {
         .text_color(t.text)
         .text_size(t.text_md)
         .child(div().flex_1().min_h_0().flex().flex_col().child(body));
-    let full = t.side_panel_width;
+    let full = t.side_panel;
     let clip = div().h_full().flex_none().flex().justify_end().overflow_hidden().child(column);
     tween_bool(clip, "side-panel-slide", &t, open, t.motion_slow, 0., move |e, v| e.w(full * v.clamp(0., 1.))).into_any_element()
 }
@@ -129,6 +129,19 @@ impl QuillHub {
                 );
                 continue;
             }
+            if self.delete_target.as_deref() == Some(c.id.as_str()) {
+                let name = if c.title.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { c.title.clone() };
+                rows = rows.child(crate::ask::ask_row(
+                    format!("quill-conv-ask-{}", c.id),
+                    folio_i18n::tr!("quillset-consent-delete-title"),
+                    folio_i18n::tr!("quillset-consent-delete-body", title = name.as_str()),
+                    Button::new("quill-conv-no", folio_i18n::tr!("common-cancel")).sm().on_click(cx.listener(|this, _, _, cx| this.cancel_delete(cx))),
+                    Button::new("quill-conv-yes", folio_i18n::tr!("common-delete")).sm().danger().on_click(cx.listener(|this, _, _, cx| this.confirm_delete(cx))),
+                    true,
+                    &t,
+                ));
+                continue;
+            }
             let (id1, id2, id3) = (c.id.clone(), c.id.clone(), c.id.clone());
             let answering = self.answering_conv() == Some(c.id.as_str());
             let when = if answering { folio_i18n::tr!("quillui-misc-conv-answering") } else { crate::clock::relative(&clock, c.updated_at) };
@@ -162,7 +175,7 @@ impl QuillHub {
                         div()
                             .flex()
                             .flex_none()
-                            .invisible()
+                            .map(folio_ui::touch::hidden)
                             .group_hover(group, |s| s.visible())
                             .child(IconButton::new(("quill-conv-ren", i), IconName::Pencil).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-rename")).on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();

@@ -41,19 +41,9 @@ pub struct CardOpts {
     pub third_is_no: bool,
 }
 
-pub type OnAnswer = Rc<dyn Fn(Decision, &mut Window, &mut App)>;
+pub use folio_quill::permits::{Resolution, card_title, taint_why};
 
-/// How a card ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Resolution {
-    Decided(Decision),
-    /// The answer was stopped while it waited.
-    Cancelled,
-    /// A «Siempre» rule applied it without asking.
-    AutoAlways,
-    /// A «Nunca» rule refused it without asking.
-    AutoNever,
-}
+pub type OnAnswer = Rc<dyn Fn(Decision, &mut Window, &mut App)>;
 
 pub fn action_icon(a: Action) -> IconName {
     match a {
@@ -68,39 +58,6 @@ pub fn action_icon(a: Action) -> IconName {
     }
 }
 
-/// «Quill quiere editar una página»…
-pub fn card_title(plan: &Plan) -> String {
-    use folio_quill::tools as t;
-    let specific = match t::canonical_name(&plan.tool) {
-        t::T_MOVE_BLOCKS => Some(folio_i18n::tr_static!("quillset-perm-title-move-blocks")),
-        t::T_SET_BLOCK_TYPE => Some(folio_i18n::tr_static!("quillset-perm-title-change-block-type")),
-        t::T_RESTORE_PAGE => Some(folio_i18n::tr_static!("quillset-perm-title-restore-page")),
-        t::T_SET_PAGE_PROPERTIES => Some(folio_i18n::tr_static!("quillset-perm-title-change-properties")),
-        t::T_RESTORE_VERSION => Some(folio_i18n::tr_static!("quillset-perm-title-restore-version")),
-        t::T_CREATE_EVENT => Some(folio_i18n::tr_static!("quillset-perm-title-create-event")),
-        t::T_EDIT_EVENT => Some(folio_i18n::tr_static!("quillset-perm-title-edit-event")),
-        t::T_DELETE_EVENT => Some(folio_i18n::tr_static!("quillset-perm-title-delete-event")),
-        _ => None,
-    };
-    if let Some(s) = specific {
-        return s.into();
-    }
-    match (&plan.action, &plan.preview) {
-        (Action::DeleteForever, Preview::Pages { pages, .. }) if pages.len() != 1 => tr!("quillset-perm-title-delete-many", count = pages.len()),
-        (Action::DeleteForever, _) => tr!("quillset-perm-title-delete-one"),
-        (Action::Trash, Preview::Pages { pages, .. }) if pages.len() > 1 => tr!("quillset-perm-title-trash-many", count = pages.len()),
-        (Action::Trash, _) => tr!("quillset-perm-title-trash-one"),
-        (Action::EditPage, _) => tr!("quillset-perm-title-edit-page"),
-        (Action::CreatePage, _) => tr!("quillset-perm-title-create-page"),
-        (Action::OrganizePages, Preview::Rename { .. }) => tr!("quillset-perm-title-rename-page"),
-        (Action::OrganizePages, Preview::Move { .. }) => tr!("quillset-perm-title-move-page"),
-        (Action::OrganizePages, _) => tr!("quillset-perm-title-change-icon"),
-        (Action::Tasks, _) => tr!("quillset-perm-title-tasks"),
-        (Action::Calendar, _) => tr!("quillset-perm-title-calendar"),
-        (Action::Appearance, _) => tr!("quillset-perm-title-setting"),
-    }
-}
-
 /// Why there is no «Permitir siempre».
 pub fn no_always_reason(plan: &Plan, opts: &CardOpts) -> Option<&'static str> {
     if opts.can_always {
@@ -109,15 +66,6 @@ pub fn no_always_reason(plan: &Plan, opts: &CardOpts) -> Option<&'static str> {
         Some(folio_i18n::tr_static!("quillset-perm-why-forever"))
     } else {
         Some(taint_why(opts.from))
-    }
-}
-
-/// Why «Permitir siempre» is not offered after reading text Quill does not trust.
-fn taint_why(from: TaintFrom) -> &'static str {
-    match from {
-        TaintFrom::Web => folio_i18n::tr_static!("quillset-perm-why-web"),
-        TaintFrom::App => folio_i18n::tr_static!("quillset-perm-why-app"),
-        TaintFrom::Meeting => folio_i18n::tr_static!("quillset-perm-why-meeting"),
     }
 }
 
@@ -237,8 +185,19 @@ fn answers(id: &str, opts: &CardOpts, danger: bool, always_hint: &str, why: Opti
             .border_color(border)
             .text_color(fg)
             .child(Icon::new(icon).size(t.icon_sm).color(sub))
-            .child(div().flex_1().min_w_0().child(label.to_string()))
-            .child(div().text_size(t.text_xs).font_weight(FontWeight::NORMAL).text_color(sub).child(hint));
+            .child(
+                // side by side when both fit, the hint on its own line in the small chat
+                div()
+                    .flex()
+                    .flex_1()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .min_w_0()
+                    .gap_x(t.space_2)
+                    .child(div().flex_none().child(label.to_string()))
+                    .child(div().max_w_full().text_size(t.text_xs).font_weight(FontWeight::NORMAL).text_color(sub).child(hint)),
+            );
         if enabled {
             let hover = if primary { bg.opacity(0.88) } else if sid == "third" { t.danger_soft } else { t.surface_hover };
             el.cursor_pointer().hover(move |s| s.bg(hover)).active(|s| s.opacity(0.85))

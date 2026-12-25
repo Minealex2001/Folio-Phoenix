@@ -130,7 +130,9 @@ pub fn load(store: &Store, clock: &Clock, year: i32, month: u32) -> Result<HomeC
     let from = first.min(today);
     let to = (first + n).max(today + LOOKAHEAD_DAYS + 1);
     let data = cal_data::load_store(store, from, to, clock, &cal_data::offset_at)?;
-    let hidden = hidden_groups(&data);
+    let mut hidden = hidden_groups(&data);
+    // What others show is in the calendar: Home is this person's.
+    hidden.extend(data.sources.iter().filter(|s| s.provider == folio_store::CAL_JOINT).map(|s| s.id.clone()));
     let now_min = ((clock.now_ms + clock.offset_ms).rem_euclid(86_400_000) / 60_000) as u32;
     Ok(HomeCal {
         agenda: pick_agenda(&data.items, &hidden, today, now_min),
@@ -198,7 +200,7 @@ pub fn search_events(store: &Store, query: &str, clock: &Clock, offset: &dyn Fn(
         if !matches(query, &it.data.title, &it.data.location) {
             continue;
         }
-        pick(m::occurrence_items(Origin::External, &it.external_id, &sid, &s.color, &it.data, it.kind, it.editable, &it.sync, from, to, offset));
+        pick(m::occurrence_items(Origin::External, &it.external_id, &sid, &s.color, &it.data, it.kind, crate::cal_sync::may_edit(&it), &it.sync, from, to, offset));
     }
     found.sort_by(|a, b| {
         let (ua, ub) = (a.days().1 >= today, b.days().1 >= today);

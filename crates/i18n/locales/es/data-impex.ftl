@@ -178,3 +178,4 @@ data-impex-section-failed = No se pudo pasar la sección
 data-impex-section-default = Sección
 data-impex-zip-detail = Un solo archivo, cómodo para guardar o enviar.
 data-impex-old-readonly = Folio solo lee estas libretas: se quedan donde están, sin cambios. Lo que elijas se copia a una libreta nueva.
+data-impex-wait = Espera a que termine de importar o exportar.

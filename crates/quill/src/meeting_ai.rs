@@ -6,7 +6,8 @@
 //! participant says can make Quill act. A long meeting is summarised in parts that fit the model's context and
 //! the parts are then joined (map, then reduce).
 
-use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, ErrorKind, LlmError, Message};
+use folio_core::meeting::{Meeting, SpeakerHint, Summary};
+use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, ErrorKind, LlmError, Message, now};
 use serde_json::{Value, json};
 
 use crate::prompt::escape_text;
@@ -423,19 +424,21 @@ fn data_message(header: &str, label: &str, body: &str) -> String {
     format!("<data>\n{header}{label}:\n{body}\n</data>")
 }
 
-fn ask(provider: &dyn ChatProvider, system: &str, user: String, cancel: &CancelToken) -> Result<String, LlmError> {
+async fn ask(provider: &dyn ChatProvider, system: &str, user: String, cancel: &CancelToken) -> Result<String, LlmError> {
     if cancel.is_cancelled() {
         return Err(LlmError::cancelled());
     }
     let user_chars = user.chars().count();
     let req = ChatRequest { messages: vec![Message::system(system), Message::user(user)], max_tokens: 2048, temperature: 0.2, ..Default::default() };
     let mut raw = String::new();
-    let t = std::time::Instant::now();
-    let done = provider.chat(&req, cancel, &mut |e| {
-        if let ChatEvent::Token(t) = e {
-            raw.push_str(&t);
-        }
-    });
+    let t = web_time::Instant::now();
+    let done = provider
+        .chat_later(&req, cancel, &mut |e| {
+            if let ChatEvent::Token(t) = e {
+                raw.push_str(&t);
+            }
+        })
+        .await;
     if let Err(e) = &done {
         if e.kind != ErrorKind::Cancelled {
             folio_log::warn(
@@ -523,20 +526,31 @@ pub fn summarize(
     cancel: &CancelToken,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<SummaryOut, LlmError> {
+    now(summarize_later(provider, input, context_chars, cancel, progress))
+}
+
+/// [`summarize`], waited for (the only way in a browser).
+pub async fn summarize_later(
+    provider: &dyn ChatProvider,
+    input: &MeetingInput,
+    context_chars: usize,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<SummaryOut, LlmError> {
     let check = Check::new(input);
     let head = header(input, context_chars);
     let lines: Vec<String> = input.lines.iter().map(format_line).collect();
     let body_len: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
     let fits = head.chars().count() + body_len + PROMPT_RESERVE <= context_chars;
 
-    let t_all = std::time::Instant::now();
+    let t_all = web_time::Instant::now();
     folio_log::info(
         "quill: meeting: summarizing",
         &[("provider", provider.kind().id().into()), ("model", folio_log::text(provider.model())), ("lines", input.lines.len().into()), ("transcript_chars", body_len.into()), ("context_chars", context_chars.into()), ("fits_one_request", fits.into()), ("attendees", input.attendees.len().into()), ("bookmarks", input.bookmarks.len().into())],
     );
     if fits {
         progress(0, 1);
-        let raw = ask(provider, &system(), data_message(&head, "Transcript", &lines.join("\n")), cancel)?;
+        let raw = ask(provider, &system(), data_message(&head, "Transcript", &lines.join("\n")), cancel).await?;
         return match parse_answer(&raw, &check) {
             Some(out) => {
                 folio_log::info("quill: meeting: summary done", &[("requests", 1usize.into()), ("points", out.key_points.len().into()), ("decisions", out.decisions.len().into()), ("actions", out.actions.len().into()), ("speakers_proposed", out.speakers.len().into()), ("ms", folio_log::since(t_all))]);
@@ -559,7 +573,7 @@ pub fn summarize(
             return Err(LlmError::cancelled());
         }
         progress(i, total);
-        let raw = ask(provider, &system(), data_message(&head, &format!("Transcript (part {} of {n})", i + 1), &part.join("\n")), cancel)?;
+        let raw = ask(provider, &system(), data_message(&head, &format!("Transcript (part {} of {n})", i + 1), &part.join("\n")), cancel).await?;
         // A part the model garbled is skipped: the others still tell the story.
         match parse_answer(&raw, &check) {
             Some(r) => results.push(r),
@@ -578,7 +592,7 @@ pub fn summarize(
     for (i, r) in results.iter().enumerate() {
         body.push_str(&format!("Part {}: {}\n", i + 1, escape_text(&to_json(r).to_string())));
     }
-    let raw = ask(provider, &reduce_system(), data_message(&header(input, context_chars / 2), "Partial results", body.trim_end()), cancel)?;
+    let raw = ask(provider, &reduce_system(), data_message(&header(input, context_chars / 2), "Partial results", body.trim_end()), cancel).await?;
     let merged = parse_answer(&raw, &check);
     if merged.is_none() {
         folio_log::warn("quill: meeting: merge of the parts is unreadable, merging without the model", &[("reason", folio_log::text(unreadable_why(&raw))), ("parts_read", results.len().into())]);
@@ -620,6 +634,72 @@ pub fn canned_answer(input: &MeetingInput) -> String {
         }
     }
     v.to_string()
+}
+
+// ------------------------------------------------------------------ the block
+
+/// What Quill reads of a meeting: title, when, the turns, the notes prepared, the bookmarks, the event's guests.
+pub fn input_for(m: &Meeting, page_title: &str, attendees: Vec<String>, offset_ms: i64, today: String) -> MeetingInput {
+    const DAY_MS: i64 = 86_400_000;
+    let title = m.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| page_title.trim().to_string());
+    let when = m
+        .started_at_ms
+        .map(|ms| {
+            let local = ms + offset_ms;
+            let day = local.div_euclid(DAY_MS);
+            let mins = local.rem_euclid(DAY_MS) / 60_000;
+            // for the model: English, like the rest of the prompt
+            format!("{} at {:02}:{:02}", crate::chunk::day_en(day), mins / 60, mins % 60)
+        })
+        .unwrap_or_default();
+    MeetingInput {
+        title,
+        when,
+        lines: m.segments.iter().filter(|s| !s.text.trim().is_empty()).map(|s| Line { start_ms: s.start_ms.unwrap_or(0), speaker: s.speaker.clone(), text: s.text.clone() }).collect(),
+        attendees,
+        prep_notes: m.prep_notes.clone().unwrap_or_default(),
+        bookmarks: m.bookmarks.iter().map(|b| (b.at_ms, bookmark_kind_en(b.kind).to_string(), b.label.clone())).collect(),
+        today: today,
+    }
+}
+
+/// A bookmark's type as the model reads it (English, like the prompt).
+fn bookmark_kind_en(k: folio_core::meeting::BookmarkType) -> &'static str {
+    use folio_core::meeting::BookmarkType as B;
+    match k {
+        B::Important => "Important",
+        B::Decision => "Decision",
+        B::ActionItem => "Action item",
+        B::Question => "Question",
+        B::Note => "Note",
+    }
+}
+
+/// The summary as the block keeps it, and the guesses for generic speakers still in the transcript.
+pub fn summary_of(out: &SummaryOut) -> Summary {
+    Summary {
+        narrative: out.narrative.trim().to_string(),
+        key_points: out.key_points.iter().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect(),
+        decisions: out.decisions.iter().filter(|d| !d.text.trim().is_empty()).map(|d| folio_core::meeting::Decision { text: d.text.trim().to_string(), at_ms: d.at_ms }).collect(),
+        actions: out
+            .actions
+            .iter()
+            .filter(|a| !a.title.trim().is_empty())
+            .map(|a| folio_core::meeting::ActionItem { title: a.title.trim().to_string(), task_block_id: None, assignee: a.assignee.clone(), due: a.due.clone(), at_ms: a.at_ms })
+            .collect(),
+    }
+}
+
+pub fn hints_of(out: &SummaryOut, m: &Meeting) -> Vec<SpeakerHint> {
+    let speakers = m.speakers();
+    let mut v: Vec<SpeakerHint> = Vec::new();
+    for g in &out.speakers {
+        let (label, name) = (g.label.trim(), g.name.trim());
+        if is_generic_speaker(label) && speakers.iter().any(|s| s == label) && !name.is_empty() && !is_generic_speaker(name) && !v.iter().any(|h| h.label == label) {
+            v.push(SpeakerHint { label: label.to_string(), name: name.to_string(), why: g.why.trim().to_string() });
+        }
+    }
+    v
 }
 
 #[cfg(test)]

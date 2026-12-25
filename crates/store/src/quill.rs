@@ -8,6 +8,7 @@
 //! All of it is inside the notebook database: an encrypted notebook keeps it encrypted, and nothing is
 //! shared between notebooks.
 
+use crate::roles::Action;
 use anyhow::{Result, bail};
 use folio_core::Block;
 use folio_core::calendar::ItemData;
@@ -26,7 +27,7 @@ pub const QUILL_SRC_ITEM: &str = "item";
 pub const QUILL_ITEM_SEP: char = '\u{1f}';
 
 /// A source waiting to be (re)indexed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuillDirty {
     pub kind: String,
     pub id: String,
@@ -35,7 +36,7 @@ pub struct QuillDirty {
 }
 
 /// One passage to store (made by `folio-quill::chunk`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuillChunk {
     /// `page` | `task` | `event` | `meeting`.
     pub kind: String,
@@ -333,6 +334,7 @@ impl Store {
     }
 
     pub fn quill_meta_set(&mut self, key: &str, value: &str) -> Result<()> {
+        self.require(Action::DerivedIndex)?;
         self.conn.execute(
             "INSERT INTO quill_meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
             params![key, value],
@@ -355,6 +357,7 @@ impl Store {
 
     /// Mark one source to be (re)indexed.
     pub fn quill_mark_dirty(&mut self, kind: &str, id: &str) -> Result<()> {
+        self.require(Action::DerivedIndex)?;
         self.conn.execute(
             "INSERT INTO quill_dirty(kind, id) VALUES (?1, ?2) ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1",
             params![kind, id],
@@ -366,6 +369,7 @@ impl Store {
     /// still has chunks (so chunks of sources that vanished behind the triggers' back are removed).
     /// Unchanged chunks keep their rows and vectors when reindexed.
     pub fn quill_mark_all_dirty(&mut self) -> Result<()> {
+        self.require(Action::DerivedIndex)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         mark_all_dirty(&tx)?;
         tx.commit()?;
@@ -430,6 +434,7 @@ impl Store {
     /// ones inserted. Empty `chunks` deletes the source. Clears the dirty mark unless it moved since
     /// `dirty` was read (another edit came in: the source is indexed again on the next pass).
     pub fn quill_replace_source(&mut self, dirty: &QuillDirty, chunks: &[QuillChunk]) -> Result<QuillReplaced> {
+        self.require(Action::DerivedIndex)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut rep = QuillReplaced::default();
         let existing: Vec<(i64, String)> = {
@@ -478,6 +483,7 @@ impl Store {
 
     /// Remove a source's chunks (and vectors) and its dirty mark.
     pub fn quill_delete_source(&mut self, kind: &str, id: &str) -> Result<usize> {
+        self.require(Action::DerivedIndex)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let n = tx.execute("DELETE FROM quill_chunks WHERE source_kind = ?1 AND source_id = ?2", params![kind, id])?;
         tx.execute("DELETE FROM quill_dirty WHERE kind = ?1 AND id = ?2", params![kind, id])?;
@@ -487,8 +493,9 @@ impl Store {
 
     /// Drop the whole index (chunks, vectors, dirty marks, meta). The next indexer pass rebuilds it.
     pub fn quill_clear_index(&mut self) -> Result<()> {
+        self.require(Action::DerivedIndex)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch("DELETE FROM quill_vectors; DELETE FROM quill_chunks; DELETE FROM quill_dirty; DELETE FROM quill_meta;")?;
+        tx.execute_batch("DELETE FROM quill_vectors; DELETE FROM quill_chunks; DELETE FROM quill_dirty; DELETE FROM quill_meta; UPDATE quill_shared SET asked = NULL;")?;
         tx.commit()?;
         Ok(())
     }
@@ -550,20 +557,27 @@ impl Store {
 
     // ------------------------------------------------------------------ vectors
 
-    /// Up to `limit` chunks without a vector of `model` (nor a mark that it refused them).
+    /// Up to `limit` chunks without a vector of `model` (nor a mark that it refused them). While the server is being
+    /// asked for them (`quill_share.rs`), not those of the pages still to ask about.
     pub fn quill_chunks_missing_vectors(&self, model: &str, limit: usize) -> Result<Vec<QuillChunkRow>> {
+        let hold = self.quill_meta_get(crate::quill_share::META_HOLD)?.and_then(|v| v.parse::<i64>().ok()).is_some_and(|t| t > now_ms());
         let mut st = self.conn.prepare_cached(&format!(
             "SELECT {CHUNK_COLS} FROM quill_chunks c
               WHERE NOT EXISTS (SELECT 1 FROM quill_vectors v WHERE v.chunk_id = c.id AND v.model = ?1)
+                AND (NOT ?3 OR c.source_kind <> 'page'
+                     OR EXISTS (SELECT 1 FROM quill_shared s WHERE s.page_id = c.source_id AND s.asked = ?1)
+                     OR EXISTS (SELECT 1 FROM quill_chunks o JOIN quill_vectors v ON v.chunk_id = o.id
+                                 WHERE o.source_kind = 'page' AND o.source_id = c.source_id AND v.model = ?1))
               ORDER BY c.id LIMIT ?2"
         ))?;
-        let rows = st.query_map(params![model, limit as i64], chunk_from_row)?;
+        let rows = st.query_map(params![model, limit as i64, hold], chunk_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Store vectors of `model` (one transaction). Vectors of chunks deleted meanwhile are dropped; a
     /// vector whose length is not `dim` is refused. Returns how many were stored.
     pub fn quill_put_vectors(&mut self, model: &str, dim: usize, vectors: &[(i64, Vec<f32>)]) -> Result<usize> {
+        self.require(Action::DerivedIndex)?;
         if let Some((_, v)) = vectors.iter().find(|(_, v)| v.len() != dim) {
             bail!("vector of length {} for a model of dimension {dim}", v.len());
         }
@@ -588,6 +602,7 @@ impl Store {
     /// is a new row: the mark goes with the old one) or the model does ([`Self::quill_drop_other_vectors`]).
     /// Never read as a vector. Chunks deleted meanwhile are skipped. Returns how many were marked.
     pub fn quill_mark_unembeddable(&mut self, model: &str, ids: &[i64]) -> Result<usize> {
+        self.require(Action::DerivedIndex)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut n = 0;
         {
@@ -635,6 +650,7 @@ impl Store {
 
     /// Delete the vectors of every model but `keep` (a new embedding model was chosen). Returns rows deleted.
     pub fn quill_drop_other_vectors(&mut self, keep: &str) -> Result<usize> {
+        self.require(Action::DerivedIndex)?;
         Ok(self.conn.execute("DELETE FROM quill_vectors WHERE model <> ?1", [keep])?)
     }
 
@@ -656,6 +672,7 @@ impl Store {
 
     /// Create a conversation; returns it (`id` generated).
     pub fn quill_create_conversation(&mut self, title: &str, kind: &str, context_page_id: Option<&str>, extra: &Map<String, Value>) -> Result<QuillConversation> {
+        self.require(Action::QuillData)?;
         let id = uuid::Uuid::new_v4().to_string();
         let now = now_ms();
         self.conn.execute(
@@ -690,11 +707,13 @@ impl Store {
     }
 
     pub fn quill_rename_conversation(&mut self, id: &str, title: &str) -> Result<bool> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute("UPDATE quill_conversations SET title = ?2, updated_at = ?3 WHERE id = ?1", params![id, title, now_ms()])? > 0)
     }
 
     /// Change the open page a conversation is about, and its `extra`.
     pub fn quill_update_conversation(&mut self, id: &str, context_page_id: Option<&str>, extra: &Map<String, Value>) -> Result<bool> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute(
             "UPDATE quill_conversations SET context_page_id = ?2, extra = ?3, updated_at = ?4 WHERE id = ?1",
             params![id, context_page_id, serde_json::to_string(extra)?, now_ms()],
@@ -705,40 +724,48 @@ impl Store {
     /// encrypted notebook) and referenced by the conversation (`attachment_refs` with page `quill:<id>`), so it
     /// lives as long as the conversation and goes with it.
     pub fn quill_add_chat_image(&mut self, conversation_id: &str, bytes: &[u8], mime: &str) -> Result<crate::AttachmentInfo> {
+        self.require(Action::QuillData)?;
         let ext = match mime {
             "image/png" => "png",
             "image/webp" => "webp",
             _ => "jpg",
         };
-        let info = self.add_attachment_bytes(bytes, Some(&format!("imagen.{ext}")), Some(mime))?;
-        self.add_attachment_ref(&info.hash, &quill_ref_page(conversation_id), "images")?;
+        let info = self.add_attachment_bytes_unchecked(bytes, Some(&format!("imagen.{ext}")), Some(mime))?;
+        self.add_attachment_ref_unchecked(&info.hash, &quill_ref_page(conversation_id), "images")?;
         Ok(info)
     }
 
     /// Delete a conversation and its messages (its pictures lose their reference; the attachments' clean-up
     /// removes them later).
     pub fn quill_delete_conversation(&mut self, id: &str) -> Result<bool> {
+        self.require(Action::QuillData)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM attachment_refs WHERE page_id = ?1", [quill_ref_page(id)])?;
-        tx.execute("DELETE FROM quill_messages WHERE conversation_id = ?1", [id])?;
-        let n = tx.execute("DELETE FROM quill_conversations WHERE id = ?1", [id])?;
+        let there = crate::crdt::own::delete_conversation(&tx, id)?;
         tx.commit()?;
-        Ok(n > 0)
+        Ok(there)
     }
 
     /// Append a message at the end of a conversation (bumps its `updated_at`).
     pub fn quill_append_message(&mut self, conversation_id: &str, m: &QuillNewMessage) -> Result<QuillMessage> {
+        self.require(Action::QuillData)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = now_ms();
         if tx.execute("UPDATE quill_conversations SET updated_at = ?2 WHERE id = ?1", params![conversation_id, now])? == 0 {
             bail!("the conversation does not exist");
         }
         let seq: i64 = tx.query_row("SELECT COALESCE(MAX(seq) + 1, 0) FROM quill_messages WHERE conversation_id = ?1", [conversation_id], |r| r.get(0))?;
+        // An answer goes right after its question, whatever another device adds meanwhile.
+        let last: Option<(String, String)> =
+            tx.query_row("SELECT role, pos FROM quill_messages WHERE conversation_id = ?1 ORDER BY seq DESC LIMIT 1", [conversation_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let pos = match last {
+            Some((role, pos)) if role == "user" && m.role == "assistant" => format!("{pos}.1"),
+            _ => crate::hlc::tick(&tx)?.encode(),
+        };
         let citations = if m.citations.is_null() { Value::Array(Vec::new()) } else { m.citations.clone() };
         let status = if m.status.is_empty() { QUILL_MSG_DONE.to_string() } else { m.status.clone() };
         tx.execute(
-            "INSERT INTO quill_messages(conversation_id, seq, role, text, citations, egress, provider, model, status, created_at, extra)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO quill_messages(conversation_id, seq, role, text, citations, egress, provider, model, status, created_at, extra, uid, pos)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 conversation_id,
                 seq,
@@ -750,7 +777,9 @@ impl Store {
                 m.model,
                 status,
                 now,
-                serde_json::to_string(&m.extra)?
+                serde_json::to_string(&m.extra)?,
+                uuid::Uuid::new_v4().simple().to_string(),
+                pos
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -773,6 +802,7 @@ impl Store {
 
     /// Change a message (a streamed answer finished, was cancelled or failed).
     pub fn quill_update_message(&mut self, id: i64, p: &QuillMessagePatch) -> Result<bool> {
+        self.require(Action::QuillData)?;
         let Some(mut m) = self.quill_message(id)? else { return Ok(false) };
         if let Some(t) = &p.text {
             m.text = t.clone();
@@ -827,6 +857,7 @@ impl Store {
 
     /// Answers left `streaming` by a crash or a closed app become `failed` (call when opening a notebook).
     pub fn quill_fail_streaming(&mut self) -> Result<usize> {
+        self.require(Action::QuillData)?;
         Ok(self.conn.execute("UPDATE quill_messages SET status = 'failed' WHERE status = 'streaming'", [])?)
     }
 }

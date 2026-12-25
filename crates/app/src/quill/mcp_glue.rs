@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_llm::{CancelToken, ToolCall};
 use folio_mcp::{ClientInfo, McpConfig, McpHost, McpServer, ToolDescriptor, ToolResult};
@@ -1307,7 +1307,7 @@ pub fn create<V: 'static>(hub: Entity<QuillHub>, cx: &mut Context<V>) -> (Entity
 pub(crate) fn copy_text(text: &str, cx: &mut App) {
     if cfg!(debug_assertions) {
         if let Some(f) = std::env::var_os("FOLIO_TEST_COPY_FILE") {
-            let _ = std::fs::write(f, text);
+            let _ = folio_store::fs::write(f, text);
             return;
         }
         if std::env::var_os("FOLIO_TEST_NO_CLIPBOARD").is_some() {

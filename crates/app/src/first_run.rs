@@ -127,7 +127,7 @@ mod tests {
     use super::*;
 
     fn mark(done: bool, step: &str, notebook: Option<&str>, encrypted: bool) -> FirstRunMark {
-        FirstRunMark { done, step: step.into(), notebook: notebook.map(str::to_string), name: "Diario".into(), icon: "leaf".into(), encrypted, at_ms: 1 }
+        FirstRunMark { done, step: step.into(), notebook: notebook.map(str::to_string), name: "Diario".into(), icon: "leaf".into(), encrypted, cloud: false, at_ms: 1 }
     }
 
     #[test]

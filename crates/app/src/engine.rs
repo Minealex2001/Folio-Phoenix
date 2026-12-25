@@ -98,6 +98,8 @@ pub struct StartConfig {
     /// How many people the calendar event invited, as a hint for separating the voices of the system audio
     /// (soft: a high count is harmless). `None`: unknown. Filled by `meet_begin`.
     pub expected_speakers: Option<usize>,
+    /// Only record: Quill Cloud hears it afterwards (`meet_far.rs`). No model is needed.
+    pub far: bool,
 }
 
 /// Something that happened since the last poll.
@@ -126,6 +128,8 @@ pub enum EngineEvent {
     /// Processing finished: the whole transcript, the audio path (inside the notebook's attachments or
     /// the engine's folder) and the length.
     Finished { segments: Vec<Segment>, audio: Option<String>, duration_ms: i64 },
+    /// A recording with [`StartConfig::far`] stopped, and is kept as a session to finish with [`MeetingEngine::recover`].
+    Recorded { session: String, duration_ms: i64 },
     /// Fatal: the session is over.
     Failed(EngineError),
 }
@@ -142,6 +146,8 @@ pub struct Recoverable {
     pub block_id: Option<String>,
     /// When the recording began (Unix ms), if known.
     pub started_ms: Option<i64>,
+    /// Quill Cloud was to hear it, and there is some left.
+    pub far: bool,
 }
 
 /// What the user chose in Settings for the engine (model and devices).
@@ -186,6 +192,10 @@ pub trait MeetingEngine {
     fn recoverable(&mut self) -> Vec<Recoverable>;
     /// Resume processing a recovered recording.
     fn recover(&mut self, session_id: &str) -> Result<(), EngineError>;
+    /// Where the sessions are, when a meeting's kept audio can be put there to be transcribed again.
+    fn sessions(&self) -> Option<std::path::PathBuf> {
+        None
+    }
     /// Forget a recovered recording the user does not want.
     fn discard(&mut self, session_id: &str);
     /// The model and devices chosen in Settings (before `status` and `start`).

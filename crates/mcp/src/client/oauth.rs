@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
@@ -753,7 +753,7 @@ pub fn begin(mcp_url: &str, challenge: Option<&Challenge>, client_name: &str, pr
             probed.as_ref()
         }
     };
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     folio_log::info("mcp: oauth: sign-in started", &[("host", host_for_log(mcp_url)), ("with_challenge", challenge.is_some().into()), ("client_id_given", preset.as_ref().is_some_and(|p| !p.client_id.is_empty()).into())]);
     let d = discover(mcp_url, challenge).inspect_err(|e| folio_log::warn("mcp: oauth: sign-in server not found", &[("host", host_for_log(mcp_url)), ("message", folio_log::text(&e.message))]))?;
     if !d.server.s256 {
@@ -776,7 +776,7 @@ pub fn begin(mcp_url: &str, challenge: Option<&Challenge>, client_name: &str, pr
 impl Pending {
     /// The second half: wait for the browser (until `stop` or `limit`), check the answer and exchange the code.
     pub fn finish(self, stop: &dyn Fn() -> bool, limit: Duration) -> Result<StoredAuth, McpError> {
-        let waited = std::time::Instant::now();
+        let waited = web_time::Instant::now();
         let code = self.lb.wait(&self.state, &self.d.server.issuer, self.d.server.iss_parameter_supported, stop, limit).inspect_err(|e| {
             folio_log::warn("mcp: oauth: browser returned no code", &[("kind", folio_log::text(format!("{:?}", e.kind))), ("message", folio_log::text(&e.message)), ("wait_ms", folio_log::since(waited))]);
         })?;

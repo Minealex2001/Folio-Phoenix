@@ -520,7 +520,7 @@ impl ExtSettings {
     }
 
     fn import(&mut self, cx: &mut Context<Self>) {
-        let raw = if no_clipboard() { std::env::var_os("FOLIO_TEST_PASTE_TEXT").and_then(|p| std::fs::read_to_string(p).ok()) } else { cx.read_from_clipboard().and_then(|c| c.text()) };
+        let raw = if no_clipboard() { std::env::var_os("FOLIO_TEST_PASTE_TEXT").and_then(|p| folio_store::fs::read_to_string(p).ok()) } else { crate::picker::clipboard(cx).and_then(|c| c.text()) };
         let raw = raw.unwrap_or_default();
         self.epoch += 1;
         if raw.trim().is_empty() {

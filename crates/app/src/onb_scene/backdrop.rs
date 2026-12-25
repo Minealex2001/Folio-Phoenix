@@ -6,7 +6,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use folio_ui::hero::{Ambient, Landscape, Look, Scene, Tint};
 use folio_ui::tokens;
@@ -80,6 +80,11 @@ impl Backdrop {
         }
         (self.tint, self.target, self.motion) = (tint, hour, motion);
         cx.notify();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn colors(&self, t: &folio_ui::Tokens) -> folio_ui::hero::LandscapeColors {
+        folio_ui::hero::LandscapeColors::new(t, Look { scene: self.scene, tint: self.tint, hour: self.hour })
     }
 
     /// The corners of the box it fills (the small one, which grows into the window).

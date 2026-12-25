@@ -17,7 +17,7 @@ pub mod svg;
 pub mod md;
 mod templates;
 
-pub use edit::{CanvasDoc, Handle, MAX_UNDO};
+pub use edit::{CanvasDoc, Handle, MAX_UNDO, resized};
 pub use geom::{Camera, EdgePath, Rect, MAX_SCALE, MIN_SCALE};
 pub use svg::{SvgStyle, to_svg};
 pub use templates::{Template, template};
@@ -420,6 +420,31 @@ pub struct Stroke {
     pub kind: StrokeKind,
     pub pressures: Option<Vec<f64>>,
     pub extra: Map<String, Value>,
+}
+
+impl Stroke {
+    /// How wide it is at each of its points: a pen pressed harder leaves more. `None`: the same all along (no pen, or a
+    /// highlighter).
+    pub fn widths(&self) -> Option<Vec<f64>> {
+        let p = self.pressures.as_ref().filter(|p| self.kind == StrokeKind::Ink && p.len() == self.points.len() && p.len() > 1)?;
+        // In eighths, so that what is almost as wide is drawn at once.
+        Some(p.iter().map(|v| self.stroke_width * (0.4 + (v.clamp(0., 1.) * 8.).round() / 8. * 1.2)).collect())
+    }
+
+    /// The pieces drawn with one width each, from the first point to the last. Each starts where the one before ends.
+    pub fn runs(&self) -> Vec<(f64, &[Pt])> {
+        let Some(w) = self.widths() else { return vec![(self.stroke_width, &self.points)] };
+        let mut out = Vec::new();
+        let mut from = 0;
+        // The width of a piece between two points is that of the second.
+        for i in 2..=w.len() {
+            if i == w.len() || w[i] != w[i - 1] {
+                out.push((w[i - 1], &self.points[from..i]));
+                from = i - 1;
+            }
+        }
+        out
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

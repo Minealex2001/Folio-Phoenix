@@ -1,6 +1,5 @@
 views-links-created = Link created in “{ $title }”
 views-links-empty-desc = No page links to this page and it doesn’t link to others. Type @ in a block to mention a page.
-views-links-empty-title = No links
 views-links-err-create = Couldn’t create the link: { $error }
 views-links-err-create-timeout = Couldn’t create the link: timed out
 views-links-err-read = Couldn’t read the links: { $error }
