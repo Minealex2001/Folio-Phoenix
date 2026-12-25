@@ -385,7 +385,7 @@ impl StreamParser for AnthropicParser {
             return Err(self.who.cut_by(&"the stream ended without the end event"));
         }
         let usage = (self.input.is_some() || self.output.is_some())
-            .then(|| Usage { prompt_tokens: self.input.unwrap_or(0), completion_tokens: self.output.unwrap_or(0) });
+            .then(|| Usage { prompt_tokens: self.input.unwrap_or(0), completion_tokens: self.output.unwrap_or(0), ..Default::default() });
         let tool_calls = self
             .calls
             .into_iter()

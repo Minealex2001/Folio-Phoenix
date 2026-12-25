@@ -39,7 +39,7 @@ use crate::billing::{self, web};
 use crate::App;
 use crate::account as acct;
 use crate::mail::Lang;
-use crate::{copies, desktop, invites, license, link, oauth, own, pages, passkey, settings, space, teams, versions};
+use crate::{copies, desktop, ink, invites, license, link, oauth, own, pages, passkey, settings, space, teams, versions};
 use crate::db::Authed;
 
 pub struct HttpErr(pub StatusCode, pub ApiError);
@@ -147,6 +147,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/web/v1/checkout", post(web::checkout))
         .route("/web/v1/portal", post(web::portal))
         .route("/web/v1/licenses", get(web::licenses))
+        .route("/ink", get(ink::relay::info))
+        .route("/ink/ask", post(ink::relay::ask).layer(DefaultBodyLimit::max(ink::relay::MAX_ASK)))
         .route("/web/v1/student/start", post(web::student_start))
         .route("/web/v1/student/verify", post(web::student_verify))
         .route("/billing/webhook/stripe", post(billing::webhook))
@@ -288,6 +290,8 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("POST", "/opaque/register/finish", Unproven),
         ("POST", "/opaque/login/start", Returning),
         ("POST", "/opaque/login/finish", Returning),
+        ("GET", "/ink", Proven),
+        ("POST", "/ink/ask", Proven),
         ("PUT", "/account/setup", Unproven),
         ("POST", "/account/recover", Returning),
         ("GET", "/account/keys", Proven),

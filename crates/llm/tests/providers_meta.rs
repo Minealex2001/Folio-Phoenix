@@ -39,7 +39,7 @@ fn streams_reasoning_text_and_usage() {
     let (r, text, reasoning) = run(p.as_ref(), &CancelToken::new());
     let done = r.unwrap();
     assert_eq!((text.as_str(), reasoning.as_str()), ("Hola [1].", "Pienso."));
-    assert_eq!(done.usage, Some(Usage { prompt_tokens: 20, completion_tokens: 6 }));
+    assert_eq!(done.usage, Some(Usage { prompt_tokens: 20, completion_tokens: 6, ..Default::default() }));
     let req = server.request(0);
     assert_eq!(req.path, "/v1/chat/completions");
     assert_eq!(req.header("authorization"), Some(format!("Bearer {KEY}").as_str()));

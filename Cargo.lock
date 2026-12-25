@@ -3182,6 +3182,7 @@ dependencies = [
  "axum",
  "folio-cloud-proto",
  "folio-core",
+ "folio-llm",
  "folio-log",
  "folio-secrets",
  "folio-store",

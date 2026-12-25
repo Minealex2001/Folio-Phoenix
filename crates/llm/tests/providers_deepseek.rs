@@ -41,7 +41,7 @@ fn streams_text_and_usage_with_thinking_off() {
     let (r, text, _) = run(p.as_ref(), &CancelToken::new());
     let done = r.unwrap();
     assert_eq!(text, "Hola [1].");
-    assert_eq!(done.usage, Some(Usage { prompt_tokens: 30, completion_tokens: 5 }));
+    assert_eq!(done.usage, Some(Usage { prompt_tokens: 30, completion_tokens: 5, ..Default::default() }));
     let req = server.request(0);
     assert!(req.path.ends_with("/chat/completions"));
     assert_eq!(req.header("authorization"), Some(format!("Bearer {KEY}").as_str()));

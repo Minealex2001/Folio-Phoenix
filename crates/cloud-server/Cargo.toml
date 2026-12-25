@@ -15,6 +15,8 @@ path = "src/main.rs"
 
 [dependencies]
 folio-cloud-proto = { path = "../cloud-proto" }
+# Quill's providers, for Quill Cloud (`ink/`).
+folio-llm = { path = "../llm" }
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
 serde.workspace = true

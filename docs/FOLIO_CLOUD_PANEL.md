@@ -129,6 +129,25 @@ días), `delete_own {email}`, `keep_own {email}` y `email_own {email, from}` (lo
 `passkey_add {label}`, `passkey_remove {label}`, `admin_new {email}`, `web_add {name}`, `web_remove {name}` (`who`: `terminal`), `sign_in {}`. `who` es un correo,
 `terminal` o `server`.
 
+### Quill Cloud
+
+Módulo `crates/cloud-server/src/ink/` (`mod.rs` ajustes y gotas, `balance.rs` a quién se pregunta, `relay.rs` lo que habla con Folio, `panel.rs`); página en
+`src/web/admin/ink.js`. Igual en el servidor de Folio y en uno propio; en el propio no hay tinta.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /api/ink` | Todo: `on`, `cap` (céntimos al mes), `day` (gotas por persona y día; en un servidor propio, respuestas), proveedores con lo gastado (millonésimas de euro), modelos y los tipos de proveedor que hay. `rests`: segundos hasta que se vuelve a probar |
+| `PUT /api/ink` | `{on, cap, day}`. Con passkey |
+| `POST /api/ink/providers`, `PUT`, `DELETE …/{id}` | `{name, kind, url, place, keeps_nothing, cap, keep, keys}`. Con passkey. `keep`: claves que se quedan, por id; `keys`: nuevas. Borrar uno quita los modelos que solo dependían de él |
+| `GET /api/ink/providers/{id}/models` | Se los pregunta al proveedor: también dice si la clave vale |
+| `PUT /api/ink/models` | La lista entera, en su orden. Con passkey. Precios en millonésimas de euro por millón de tokens |
+
+- Una clave solo se escribe. Se guarda cifrada con el secreto del servidor y el panel enseña sus cuatro últimas letras. **Cambiar la dirección de un proveedor
+  olvida sus claves**: una clave no se manda a otro sitio que aquel para el que se dio.
+- Fuera de la red de casa, solo `https`.
+- Del error de un proveedor se registra el tipo y el estado HTTP, nunca su texto: algunos repiten la pregunta.
+- Un tintero es un producto más de Planes (`pack`, gotas; `once`, precio) y las gotas al mes de un plan son su campo `drops`.
+
 ## Copias del servidor y órdenes de terminal
 
 Con `--backup-dir`, una copia al arrancar si toca y otra cada día a `--backup-hour` (hora UTC; por defecto las 3). Cada copia es una

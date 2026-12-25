@@ -41,6 +41,7 @@ mod http;
 pub use http::{Access, ROUTES};
 mod hub;
 mod invites;
+pub mod ink;
 pub mod install;
 pub mod license;
 mod link;
@@ -248,6 +249,8 @@ pub struct App {
     pub(crate) home: Option<Arc<home::Home>>,
     /// The pretend Stripe of `--dev`.
     pub(crate) fake: Option<Arc<billing::fake::Fake>>,
+    /// Who answers for Quill Cloud, and who rests ([`ink`]).
+    pub(crate) ink: Mutex<ink::balance::Live>,
     /// Held while a payment is begun.
     pub(crate) paying: Mutex<()>,
     /// What the panel of Folio's own server changes (a server of one's own has them in `home`).
@@ -306,6 +309,7 @@ impl App {
         Ok(Arc::new(App {
             stopped: Default::default(),
             fake,
+            ink: Default::default(),
             paying: Mutex::new(()),
             home,
             cfg,
@@ -598,6 +602,7 @@ fn every_so_often(app: &App) {
     step("unfinished pages", pages::forget_unfinished(app));
     step("panel", app.db.lock().unwrap_or_else(|e| e.into_inner()).purge_admin());
     step("teams", app.db.lock().unwrap_or_else(|e| e.into_inner()).purge_team_log());
+    step("ink", app.db.lock().unwrap_or_else(|e| e.into_inner()).tidy_ink());
     step("accounts", admin::people::purge(app));
     admin::people::send_invites_now(app);
     step("backup", admin::health::backup_due(app).and_then(|due| if due { admin::health::make_backup(app, "server").map(drop) } else { Ok(()) }));

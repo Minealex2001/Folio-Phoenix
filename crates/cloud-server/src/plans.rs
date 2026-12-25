@@ -81,6 +81,12 @@ pub struct Plan {
     pub license: Option<Edition>,
     #[serde(default)]
     pub once: Option<i64>,
+    /// Nor a plan either: ink for Quill Cloud, so many drops, paid once (`once`).
+    #[serde(default)]
+    pub pack: Option<u32>,
+    /// Drops of ink it gives each month.
+    #[serde(default)]
+    pub drops: u32,
 }
 
 /// What a licence is for.
@@ -96,12 +102,17 @@ pub struct Edition {
 const CENTS: std::ops::RangeInclusive<i64> = 50..=99_999_999;
 
 impl Plan {
+    /// Something paid once, not a plan an account may have.
+    pub fn thing(&self) -> bool {
+        self.license.is_some() || self.pack.is_some()
+    }
+
     /// What it costs, if it can be bought.
     pub fn price(&self, every: Every) -> Option<i64> {
-        let c = match (every, &self.license) {
-            (Every::Month, None) => self.month,
-            (Every::Year, None) => self.year,
-            (Every::Once, Some(_)) => self.once,
+        let c = match (every, self.thing()) {
+            (Every::Month, false) => self.month,
+            (Every::Year, false) => self.year,
+            (Every::Once, true) => self.once,
             _ => None,
         };
         c.filter(|_| self.on_sale)
@@ -128,7 +139,10 @@ impl Plan {
         if self.license.as_ref().is_some_and(|l| !(1..=999).contains(&l.major) || l.max_editors == Some(0)) {
             return Some("license");
         }
-        let prices = if self.license.is_some() { vec![self.once] } else { vec![self.month, self.year] };
+        if self.drops > 1_000_000 || self.pack.is_some_and(|n| !(1..=1_000_000).contains(&n)) || (self.pack.is_some() && self.license.is_some()) {
+            return Some("drops");
+        }
+        let prices = if self.thing() { vec![self.once] } else { vec![self.month, self.year] };
         if prices.iter().flatten().any(|c| !CENTS.contains(c)) || (self.on_sale && prices.iter().all(Option::is_none)) {
             return Some("price");
         }
@@ -181,7 +195,7 @@ impl Db {
         let own: Option<String> = self.conn.query_row("SELECT plan FROM accounts WHERE id = ?1", [&id], |r| r.get(0)).optional()?;
         let paid = self.sub_of(account)?.map(|s| s.plan);
         for p in given.into_iter().chain(paid).chain(own) {
-            if let Some(plan) = self.plan(&p)?.filter(|p| p.license.is_none()) {
+            if let Some(plan) = self.plan(&p)?.filter(|p| !p.thing()) {
                 return Ok((p, plan));
             }
         }
@@ -234,7 +248,7 @@ impl Db {
     pub fn plan_held(&self, id: &str) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM accounts WHERE plan = ?1 AND deleted_at IS NULL) OR EXISTS(SELECT 1 FROM plan_grants WHERE plan = ?1)
-             OR EXISTS(SELECT 1 FROM subscriptions WHERE plan = ?1) OR EXISTS(SELECT 1 FROM licenses WHERE plan = ?1)",
+             OR EXISTS(SELECT 1 FROM subscriptions WHERE plan = ?1) OR EXISTS(SELECT 1 FROM licenses WHERE plan = ?1) OR EXISTS(SELECT 1 FROM ink_orders WHERE plan = ?1)",
             [id],
             |r| r.get(0),
         )?)

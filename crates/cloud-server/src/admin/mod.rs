@@ -33,6 +33,7 @@ use webauthn_rs::prelude::Url;
 use crate::App;
 use crate::billing::panel as billing;
 use crate::home::{cloudflare, routes as own};
+use crate::ink::panel as ink;
 use crate::license;
 use crate::passkey::Passkeys;
 use db::AdminWho;
@@ -186,6 +187,14 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("DELETE", "/api/discounts/{id}", SignedIn),
         ("GET", "/api/subscriptions", SignedIn),
         ("GET", "/api/licenses", SignedIn),
+        ("GET", "/api/ink", SignedIn),
+        // Where people's questions go, and whose money pays for them.
+        ("PUT", "/api/ink", Confirmed),
+        ("POST", "/api/ink/providers", Confirmed),
+        ("PUT", "/api/ink/providers/{id}", Confirmed),
+        ("DELETE", "/api/ink/providers/{id}", Confirmed),
+        ("GET", "/api/ink/providers/{id}/models", SignedIn),
+        ("PUT", "/api/ink/models", Confirmed),
         ("GET", "/api/schools", SignedIn),
         ("PUT", "/api/schools", SignedIn),
         ("DELETE", "/api/schools/{domain}", SignedIn),
@@ -292,6 +301,11 @@ pub(crate) fn router(a: Arc<Admin>) -> Router {
         .route("/api/discounts/{id}/stop", post(billing::stop_discount))
         .route("/api/subscriptions", get(billing::subscriptions))
         .route("/api/licenses", get(billing::licenses))
+        .route("/api/ink", get(ink::get).put(ink::put))
+        .route("/api/ink/providers", post(ink::new_provider))
+        .route("/api/ink/providers/{id}", put(ink::put_provider).delete(ink::drop_provider))
+        .route("/api/ink/providers/{id}/models", get(ink::models_of))
+        .route("/api/ink/models", put(ink::put_models))
         .route("/api/schools", get(billing::schools).put(billing::set_school))
         .route("/api/schools/{domain}", delete(billing::forget_school))
         .route("/api/accounts/{id}/plan", put(plans::give).delete(plans::take))
@@ -493,6 +507,7 @@ async fn file(Path(name): Path<String>) -> Response {
         "admin.css" => Some((CSS, include_bytes!("../web/admin/admin.css"))),
         "admin.js" => Some((JS, include_bytes!("../web/admin/admin.js"))),
         "billing.js" => Some((JS, include_bytes!("../web/admin/billing.js"))),
+        "ink.js" => Some((JS, include_bytes!("../web/admin/ink.js"))),
         "own.js" => Some((JS, include_bytes!("../web/admin/own.js"))),
         "es.js" => Some((JS, include_bytes!("../web/admin/es.js"))),
         "en.js" => Some((JS, include_bytes!("../web/admin/en.js"))),
@@ -515,6 +530,7 @@ mod tests {
         let file = |f: &'static [u8]| std::str::from_utf8(f).unwrap();
         let (es, en, js, css, html) = (file(include_bytes!("../web/admin/es.js")), file(include_bytes!("../web/admin/en.js")), file(include_bytes!("../web/admin/admin.js")), file(include_bytes!("../web/admin/admin.css")), file(include_bytes!("../web/admin/index.html")));
         let pay = file(include_bytes!("../web/admin/billing.js"));
+        let ink = file(include_bytes!("../web/admin/ink.js"));
         // Each key and the values it takes.
         let texts = |t: &str| {
             let entry = |l: &str| Some((l.trim().strip_prefix('"')?.split_once("\": ")?.0.to_string(), l.to_string()));
@@ -522,10 +538,10 @@ mod tests {
         };
         assert_eq!(texts(es), texts(en));
         assert!(texts(es).len() > 100);
-        for t in [es, en, js, pay, css, html] {
+        for t in [es, en, js, pay, ink, css, html] {
             assert!(!t.contains("http://") && !t.contains("https://") && !t.contains("@import") && !t.contains("eval("));
         }
-        assert!(!html.contains("style=") && !html.contains("<style") && [js, pay].iter().all(|j| !j.contains("style=\"") && !j.contains(" onclick=")));
+        assert!(!html.contains("style=") && !html.contains("<style") && [js, pay, ink].iter().all(|j| !j.contains("style=\"") && !j.contains(" onclick=")));
     }
 
     #[test]

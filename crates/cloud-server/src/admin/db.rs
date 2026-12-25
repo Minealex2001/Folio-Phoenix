@@ -484,9 +484,11 @@ impl Db {
         tx.execute("UPDATE devices SET label = NULL, revoked_at = COALESCE(revoked_at, ?2) WHERE account_id = ?1", params![id, now_ms()])?;
         // What it pays stops as soon as Stripe answers. Its licences stay: a company's server lives on one.
         tx.execute("INSERT OR IGNORE INTO billing_ends(subscription) SELECT id FROM subscriptions WHERE account_id = ?1 AND status <> 'ended'", [&id])?;
-        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts", "web_sessions", "plan_grants", "departures", "team_names", "team_asks", "account_settings", "students", "student_codes", "checkouts"] {
+        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts", "web_sessions", "plan_grants", "departures", "team_names", "team_asks", "account_settings", "students", "student_codes", "checkouts", "ink_left", "ink_orders"] {
             tx.execute(&format!("DELETE FROM {t} WHERE account_id = ?1"), [&id])?;
         }
+        // What was spent still counts for the month; not whose it was.
+        tx.execute("UPDATE ink_use SET account_id = '' WHERE account_id = ?1", [&id])?;
         tx.execute("DELETE FROM opaque_records WHERE owner = 'acct:' || ?1 OR owner LIKE 'nb:%:' || ?1", [&id])?;
         tx.execute("DELETE FROM backup_pieces WHERE backup_id IN (SELECT id FROM backups WHERE account_id = ?1)", [&id])?;
         tx.execute("DELETE FROM backups WHERE account_id = ?1", [&id])?;

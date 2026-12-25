@@ -305,6 +305,11 @@ impl Db {
         }
     }
 
+    /// The plan a team is paid with, if somebody pays it.
+    pub(crate) fn team_plan(&self, team: Uuid) -> Result<Option<Plan>> {
+        Ok(self.team_payer(team)?.map(|x| x.1))
+    }
+
     pub(crate) fn team_used(&self, team: Uuid) -> Result<u64> {
         let n: i64 = self.conn.query_row(
             "SELECT COALESCE(SUM(n.bytes), 0) FROM notebooks n JOIN team_identities i ON i.id = n.owner_id WHERE i.team_id = ?1 AND n.deleted_at IS NULL",

@@ -13,6 +13,7 @@ use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use folio_cloud_proto::ink::DROP;
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::crypto::{b64url, ct_eq, hex, unb64url};
 use hmac::{KeyInit as _, Mac as _};
@@ -308,7 +309,7 @@ pub async fn userinfo(State(app): State<Arc<App>>, headers: HeaderMap) -> Result
 pub async fn account(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, ApiErr> {
     let s = caller(&app, &headers, "account:read").await?;
     let (id, quota, a) = (s.account, app.cfg.quota_bytes, app.clone());
-    let (space, ready, leaving, pays) = app.db(move |db| Ok((db.space(id, quota)?, db.account_ready(id)?, db.leaving_at(id)?, crate::billing::web::account_plan(&a, db, id)?))).await?;
+    let (space, ready, leaving, pays, ink) = app.db(move |db| Ok((db.space(id, quota)?, db.account_ready(id)?, db.leaving_at(id)?, crate::billing::web::account_plan(&a, db, id)?, if db.ink_setup()?.on { Some(db.ink_of(id)?) } else { None }))).await?;
     let space = space.ok_or(ApiErr(StatusCode::UNAUTHORIZED, "invalid_token", "the account is gone"))?;
     let mut v = json!({
         "id": id,
@@ -316,6 +317,8 @@ pub async fn account(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<
         "state": if ready { "ready" } else { "new" },
         "space": { "used_bytes": space.used_bytes, "quota_bytes": space.quota_bytes },
         "deletes_ms": leaving,
+        // In whole drops; `null`: there is no Quill Cloud here.
+        "ink": ink.map(|i| json!({ "month": i.month / DROP, "month_left": i.month_left / DROP, "bought": i.bought / DROP, "renews_ms": i.renews_ms })),
     });
     for (k, x) in pays.as_object().into_iter().flatten() {
         v[k] = x.clone();

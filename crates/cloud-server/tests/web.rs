@@ -541,6 +541,7 @@ fn shop(srv: &Server) -> Value {
         ("personal", plan("Personal", |p| (p.month, p.year, p.space) = (Some(500), Some(5000), Some(10 << 30)))),
         ("student", plan("Estudiante", |p| (p.year, p.student) = (Some(2500), true))),
         ("teams", plan("Teams", |p| (p.month, p.team, p.space) = (Some(800), true, Some(20 << 30)))),
+        ("ink", plan("Tintero", |p| (p.once, p.pack) = (Some(499), Some(1000)))),
         ("self10", plan("Licencia", |p| (p.once, p.license) = (Some(9900), Some(folio_cloud::plans::Edition { major: 1, max_editors: Some(10) })))),
     ] {
         db.set_draft(id, Some(&p)).unwrap();
@@ -666,6 +667,22 @@ async fn discounts_seats_and_licences() {
         let payment: String = srv.db().conn().query_row("SELECT payment FROM licenses", [], |r| r.get(0)).unwrap();
         bea.press(&format!("{}/dev/stripe/{payment}", bea.site.origin), "refund");
         assert_eq!(bea.site.get("/web/v1/licenses", &bea.token).1["licenses"][0]["status"], "refunded");
+
+        // Nor is ink, which is bought as many times as wanted.
+        let ink = c["products"].as_array().unwrap().iter().find(|p| p["id"] == "ink").unwrap();
+        assert_eq!((text(ink, "kind"), ink["drops"].as_i64()), ("ink", Some(1000)));
+        let one = text(&price(&c, "ink", Value::Null), "id").to_string();
+        bea.buy(&one, json!({}));
+        bea.buy(&one, json!({}));
+        let left = || srv.db().conn().query_row("SELECT micros FROM ink_left", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((left(), bea.plan()["id"].as_str().unwrap()), (2_000_000, "teams"));
+        let payment: String = srv.db().conn().query_row("SELECT payment FROM ink_orders LIMIT 1", [], |r| r.get(0)).unwrap();
+        bea.press(&format!("{}/dev/stripe/{payment}", bea.site.origin), "refund");
+        assert_eq!(left(), 1_000_000);
+        let account = || bea.site.get("/web/v1/account", &bea.token).1["ink"].clone();
+        assert_eq!(account(), Value::Null, "nothing about it until it is on");
+        srv.db().set_ink_setup(&folio_cloud::ink::Setup { on: true, ..Default::default() }).unwrap();
+        assert_eq!((account()["bought"].as_i64(), account()["month"].as_i64()), (Some(1000), Some(0)));
 
         // Stripe's notices are signed; there is no secret here, so none is good.
         let r = agent().post(&format!("{}/billing/webhook/stripe", srv.base)).header("Stripe-Signature", "t=1,v1=00").send("{}").unwrap();

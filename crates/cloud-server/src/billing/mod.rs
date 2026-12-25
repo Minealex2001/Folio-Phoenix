@@ -283,10 +283,17 @@ pub(crate) fn read_checkout(app: &App, t: &Till, id: &str) -> Result<()> {
         }
         let db = lock(app);
         let price = m["price"].as_str().map(|p| db.price(p)).transpose()?.flatten().context("a payment of a price nobody knows")?;
-        let l = db.plan(&price.plan)?.and_then(|p| p.license).context("a payment that is not of a licence")?;
+        let plan = db.plan(&price.plan)?.context("a payment of something that is not there")?;
+        let cents = v["amount_total"].as_i64().unwrap_or(price.cents);
         // With everything off there is no payment to name: the page itself does.
-        if db.put_license(account, &price.plan, l.major, l.max_editors, v["amount_total"].as_i64().unwrap_or(price.cents), text(&v, "payment_intent").unwrap_or(id))? {
-            folio_log::info("billing: a licence was bought", &[("account", folio_log::text(account.to_string()))]);
+        let payment = text(&v, "payment_intent").unwrap_or(id);
+        let new = match (&plan.license, plan.pack) {
+            (Some(l), _) => db.put_license(account, &price.plan, l.major, l.max_editors, cents, payment)?,
+            (None, Some(n)) => db.buy_ink(account, &price.plan, n, cents, payment)?,
+            _ => anyhow::bail!("a payment that is neither of a licence nor of ink"),
+        };
+        if new {
+            folio_log::info(if plan.pack.is_some() { "billing: ink was bought" } else { "billing: a licence was bought" }, &[("account", folio_log::text(account.to_string()))]);
         }
     }
     let db = lock(app);
@@ -303,7 +310,7 @@ pub(crate) fn heard(app: &App, kind: &str, object: &Value) -> Result<()> {
     match kind {
         "checkout.session.completed" | "checkout.session.async_payment_succeeded" => read_checkout(app, &t, id),
         "customer.subscription.created" | "customer.subscription.updated" | "customer.subscription.deleted" => read_sub(app, &t, id).map(drop),
-        // Only of licences: who is given back a plan's money loses it when the plan ends. In part is not back.
+        // Only of what is paid once: who is given back a plan's money loses it when the plan ends. In part is not back.
         "charge.refunded" if object["refunded"] == true => returned(app, object),
         "charge.dispute.closed" if object["status"] == "lost" => returned(app, object),
         _ => Ok(()),
@@ -311,10 +318,13 @@ pub(crate) fn heard(app: &App, kind: &str, object: &Value) -> Result<()> {
 }
 
 fn returned(app: &App, object: &Value) -> Result<()> {
-    if let Some(p) = text(object, "payment_intent")
-        && lock(app).refund_license(p)?
-    {
-        folio_log::info("billing: a licence was given back", &[]);
+    if let Some(p) = text(object, "payment_intent") {
+        let db = lock(app);
+        if db.refund_license(p)? {
+            folio_log::info("billing: a licence was given back", &[]);
+        } else if db.refund_ink(p)? {
+            folio_log::info("billing: ink was given back", &[]);
+        }
     }
     Ok(())
 }

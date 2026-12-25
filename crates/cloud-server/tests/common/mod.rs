@@ -5,6 +5,8 @@
 
 #![allow(dead_code)]
 
+pub mod model;
+
 use std::io::{BufRead as _, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};

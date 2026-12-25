@@ -173,6 +173,7 @@ Contenido del `id_token`:
   "space": {"used_bytes": 52428800, "quota_bytes": 10737418240},
   "student": {"email": "persona@universidad.example", "until_ms": 1800000000000, "pending": false},
   "billing": true,
+  "ink": {"month": 500, "month_left": 312, "bought": 1000, "renews_ms": 1800000000000},
   "deletes_ms": null
 }
 ```
@@ -181,6 +182,8 @@ Contenido del `id_token`:
 - `plan.id`: `free`, o el de otro plan. Los crea el dueño en su panel, así que **la lista no es cerrada**: enseña `name`, no el `id`.
 - `plan.price`: lo que paga **esta** persona en su próxima renovación, por editor si `seats` no es `null`. Puede no ser el del catálogo.
 - `plan.given`: el plan se lo dio el dueño y no se paga. No hay portal ni renovación. Si acaba, `ends_ms`.
+- `ink` **[NUEVO]**: gotas de Quill Cloud. `month` son las que da el plan cada mes, `month_left` las que quedan (se renuevan en `renews_ms` y no se acumulan)
+  y `bought` las compradas en tinteros, que no caducan. Si es `null`, no hay Quill Cloud: no enseñes nada de tinta. Folio trae aquí a quien se queda sin gotas.
 - `billing`: hay algo que ver en el portal (tiene o ha tenido un pago). Si es `false`, no enseñes «Facturas y pago».
 - `plan.status`:
 
@@ -209,7 +212,7 @@ Sin sesión. Guárdalo en caché 5 minutos. Mientras no se pueda comprar, `on` e
       "about": {"es": "Sitio de sobra, copias y compartir.", "en": "Plenty of space, backups and sharing."},
       "quota_bytes": 10737418240, "history_days": 180,
       "backups": {"keep": 7, "lock_days": 14},
-      "publish": true, "team": false, "student": false, "per_seat": false,
+      "publish": true, "ink_drops": 500, "team": false, "student": false, "per_seat": false,
       "prices": [
         {"id": "<id de precio>", "interval": "year", "amount_cents": 0, "tax_included": true,
          "offer": {"amount_cents": 0, "was_cents": 0, "percent": 20, "payments": 1, "until_ms": 1800000000000}},
@@ -221,6 +224,12 @@ Sin sesión. Guárdalo en caché 5 minutos. Mientras no se pueda comprar, `on` e
       "name": {"es": "Teams autoalojado, hasta 10 editores", "en": "Self-hosted Teams, up to 10 editors"},
       "about": {"es": "En vuestro propio servidor.", "en": "On your own server."},
       "prices": [{"id": "<id de precio>", "interval": null, "amount_cents": 0, "tax_included": true, "offer": null}]
+    },
+    {
+      "id": "<id>", "kind": "ink", "drops": 1000,
+      "name": {"es": "1.000 gotas", "en": "1,000 drops"},
+      "about": {"es": "Para preguntar más a Quill.", "en": "To ask Quill more."},
+      "prices": [{"id": "<id de precio>", "interval": null, "amount_cents": 0, "tax_included": true, "offer": null}]
     }
   ]
 }
@@ -229,7 +238,10 @@ Sin sesión. Guárdalo en caché 5 minutos. Mientras no se pueda comprar, `on` e
 **Los precios salen siempre del catálogo.** No los escribas en el código de la web: los `0` de arriba son huecos.
 
 - El primero es siempre el plan Gratis (`free`), con `prices` vacío. Los demás llegan en el orden en que hay que enseñarlos.
-- `kind`: `plan` (suscripción) o `license` (pago único). Ignora los tipos que no conozcas. `max_editors: null` es «sin límite».
+- `kind`: `plan` (suscripción), `license` (pago único) o `ink` **[NUEVO]** (un tintero: pago único, tantas veces como se quiera, con `drops` gotas). Ignora los tipos que no conozcas. `max_editors: null` es «sin límite».
+- Un tintero se compra igual que una licencia: `quote` y `checkout` con su `price_id`, sin `seats`. Al volver, mira `ink.bought` en la cuenta. Enséñalos aparte
+  de los planes («Tinta para Quill»), y solo si `ink` no es `null` en la cuenta de quien mira.
+- `ink_drops`: gotas de Quill Cloud al mes, por editor en un plan `per_seat`. Con `0`, no digas nada de tinta en ese plan.
 - Con `per_seat`, el precio y `quota_bytes` son **por persona que edita**. Quien solo lee no cuenta.
 - `student`: solo lo compra quien ha comprobado su correo de estudiante.
 - Lo que incluye cada plan se pinta con sus campos (`quota_bytes`, `history_days`, `backups`, `publish`, `team`), con textos fijos de la web. **No

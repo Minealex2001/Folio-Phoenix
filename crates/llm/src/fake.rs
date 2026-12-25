@@ -310,13 +310,13 @@ impl ChatProvider for FakeProvider {
                     }
                 })
                 .collect();
-            return Ok(ChatDone { usage: Some(Usage { prompt_tokens, completion_tokens: calls.len() as u32 }), tool_calls, ..Default::default() });
+            return Ok(ChatDone { usage: Some(Usage { prompt_tokens, completion_tokens: calls.len() as u32, ..Default::default() }), tool_calls, ..Default::default() });
         }
         // A compaction request (folio-quill's `budget::summarize`): a deterministic summary, whatever the script
         // (except errors and `fake-slow`, so a slow or failing compaction can be tried too).
         if let Some(summary) = Self::summary_for(&req.messages).filter(|_| !matches!(self.script, FakeScript::Error(_) | FakeScript::Slow)) {
             let n = self.stream(&summary, cancel, started, &mut ttft, on_event)?;
-            return Ok(ChatDone { usage: Some(Usage { prompt_tokens, completion_tokens: n }), ttft_ms: ttft, ..Default::default() });
+            return Ok(ChatDone { usage: Some(Usage { prompt_tokens, completion_tokens: n, ..Default::default() }), ttft_ms: ttft, ..Default::default() });
         }
         let completion_tokens = match &self.script {
             FakeScript::Error(kind) => return Err(fake_error(*kind)),
@@ -349,7 +349,7 @@ impl ChatProvider for FakeProvider {
         };
         let searched = req.native_web_search && ProviderKind::Fake.native_web_search().is_some();
         Ok(ChatDone {
-            usage: Some(Usage { prompt_tokens, completion_tokens }),
+            usage: Some(Usage { prompt_tokens, completion_tokens, ..Default::default() }),
             ttft_ms: ttft,
             truncated: self.script == FakeScript::Truncated,
             web_citations: if searched { fake_web_citations() } else { Vec::new() },

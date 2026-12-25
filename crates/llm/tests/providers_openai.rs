@@ -34,7 +34,7 @@ fn openai_streams_tokens_and_usage() {
     let done = r.unwrap();
     assert_eq!(text, "Hola, mundo");
     assert!(reasoning.is_empty());
-    assert_eq!(done.usage, Some(Usage { prompt_tokens: 12, completion_tokens: 3 }));
+    assert_eq!(done.usage, Some(Usage { prompt_tokens: 12, completion_tokens: 3, ..Default::default() }));
     assert!(!done.truncated);
     assert!(done.ttft_ms.is_some());
 
@@ -93,7 +93,7 @@ fn ollama_reasoning_field_and_no_key() {
     let server = Server::start(vec![Reply::sse(&s)]);
     let p = provider_for(config(ProviderKind::LmStudio, &server.base, "llama3.2", None));
     let (r, text, reasoning) = run(p.as_ref(), &CancelToken::new());
-    assert_eq!(r.unwrap().usage, Some(Usage { prompt_tokens: 5, completion_tokens: 1 }));
+    assert_eq!(r.unwrap().usage, Some(Usage { prompt_tokens: 5, completion_tokens: 1, ..Default::default() }));
     assert_eq!((text.as_str(), reasoning.as_str()), ("Sí", "Hmm"));
     assert_eq!(server.request(0).header("authorization"), None);
 }

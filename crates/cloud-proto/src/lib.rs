@@ -38,6 +38,7 @@ pub mod account;
 pub mod api;
 pub mod backup;
 pub mod crypto;
+pub mod ink;
 pub mod invite;
 pub mod presence;
 pub mod keys;

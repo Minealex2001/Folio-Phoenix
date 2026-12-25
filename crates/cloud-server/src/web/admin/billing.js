@@ -77,7 +77,7 @@ const BILL = (() => {
   const off = d => d.percent != null ? new Intl.NumberFormat(S.lang, {style: 'percent'}).format(d.percent / 100) : money(d.cents);
   const what = d => t('disc.what', {off: off(d), on: d.to ? d.to.map(nameOf).join(', ') : t('disc.everything')});
   const cut = (d, c) => d.percent != null ? Math.floor((c * (100 - d.percent) + 50) / 100) : Math.max(0, c - d.cents); // as the server does
-  const prices = () => plans().flatMap(({id, published: p}) => !p?.on_sale || id === 'free' ? [] : (p.license ? ['once'] : ['year', 'month']).filter(e => p[e] != null).map(every => ({plan: id, every, cents: p[every]})));
+  const prices = () => plans().flatMap(({id, published: p}) => !p?.on_sale || id === 'free' ? [] : (thing(p) ? ['once'] : ['year', 'month']).filter(e => p[e] != null).map(every => ({plan: id, every, cents: p[every]})));
   const covers = (d, p) => (!d.to || d.to.includes(p.plan)) && (p.every === 'once' || d[p.every]);
   const effect = p => `<li><span>${esc(nameOf(p.plan))}: <s>${esc(money(p.cents))}</s> ${esc(perText(p.after, p.every))}</span>${p.after === 0 ? `<small>${T('disc.free')}</small>` : ''}${p.was == null ? '' : p.after >= p.was ? `<small>${T('disc.no_offer', {price: money(p.was)})}</small>` : p.was < p.cents ? `<small>${T('disc.struck', {price: money(p.was)})}</small>` : ''}</li>`;
   const effects = L => `<ul class="hl num">${L.map(effect).join('')}</ul>`;
@@ -106,7 +106,7 @@ const BILL = (() => {
     S.lang = S.pvL ? 'en' : 'es';
     try {
       const deal = discounts().filter(d => d.state === 'on' && !d.code).flatMap(d => d.on).filter(o => o.plan === id);
-      const price = [['once', x.once], ['year', x.year], ['month', x.month]].filter(([k, c]) => c != null && (k === 'once') === !!x.license).map(([k, c], i) => {
+      const price = [['once', x.once], ['year', x.year], ['month', x.month]].filter(([k, c]) => c != null && (k === 'once') === thing(x)).map(([k, c], i) => {
         const after = Math.min(c, ...deal.filter(o => o.every === k && o.cents === c).map(o => o.after)), text = perText(after, k) + (x.team ? ' ' + t('plan.per_seat') : '');
         return `<div class="${i ? 'note' : 'big'}">${after < c ? `<s>${esc(money(c))}</s> ` : ''}${esc(text)}</div>`; });
       card = `<div class="pcard ${x.on_sale || id === 'free' ? '' : 'off'}" lang="${S.lang}"><b class="n">${esc(planName(x.name))}</b>${planName(x.about) !== t('plan.unnamed') ? `<p>${esc(planName(x.about))}</p>` : ''}<div>${price.join('') || `<div class="big">${T(id === 'free' ? 'plan.web_free' : 'plan.no_price')}</div>`}</div><ul>${planLine(x, def).map(l => `<li>${ic('check', 14)}<span>${esc(l)}</span></li>`).join('')}</ul></div>`;
@@ -116,7 +116,7 @@ const BILL = (() => {
 
   V.discounts = () => top(t('nav.plans'), btn(t('disc.new'), 'discNew', {icon: 'plus'})) + tabs(1) + guard('discounts', 3, ({discounts: D}) => {
     const now = D.filter(live), old = D.filter(d => !live(d)), draft = form && !form.id && touched();
-    const one = d => { const subs = !d.to || d.to.some(i => !plans().find(p => p.id === i)?.published?.license);
+    const one = d => { const subs = !d.to || d.to.some(i => !thing(plans().find(p => p.id === i)?.published || {}));
       return opens(d.id, S.openErr === d.id, 'percent', `<span>${esc(d.name)}</span>${chip(t('disc.' + d.state), STATES[d.state])}`, [what(d), when(d), d.code && t('disc.with_code')].filter(Boolean).join(' · '), `<span class="row-c row-v num">${esc(uses(d))}</span>`,
         `<div class="in"><dl class="kv">${live(d) ? `<dt>${T('disc.prices')}</dt><dd>${d.on.length ? effects(d.on) : T('disc.nothing')}</dd>` : ''}${d.code ? `<dt>${T('disc.code')}</dt><dd><code>${esc(d.code)}</code></dd>` : ''}${subs ? `<dt>${T('disc.lasts')}</dt><dd>${esc(lasts(d))}</dd><dt>${T('disc.paying')}</dt><dd>${esc(pays(d))}</dd>` : ''}</dl><div class="tools">${
           live(d) || d.state === 'out' ? btn(t('disc.edit'), 'discEdit', {v: 'sm', arg: d.id, icon: 'pencil'}) : ''}${btn(t('disc.copy'), 'discCopy', {v: 'sm', arg: d.id, icon: 'copy'})}${live(d) ? btn(t('disc.stop'), 'discStop', {v: 'sm', arg: d.id}) : ''}${deletable(d) ? btn(t('one.delete_do'), 'discDel', {v: 'sm dan', arg: d.id}) : ''}</div></div>`); };
@@ -153,7 +153,7 @@ const BILL = (() => {
     if (d.max === 0) w.max = 'limit.number'; else if (d.max && f.was && d.max < f.was.uses) w.max = 'disc.used_more';
     return w;
   }
-  const subs = f => !f.to || !f.to.length || f.to.some(i => !plans().find(p => p.id === i)?.published?.license);
+  const subs = f => !f.to || !f.to.length || f.to.some(i => !thing(plans().find(p => p.id === i)?.published || {}));
 
   V.discount = () => {
     const back = `<a class="back" href="#/discounts">${ic('chevron-left')}${T('disc.title')}</a>`, id = S.arg === 'new' ? '' : S.arg, o = discounts().find(d => d.id === id);
@@ -274,7 +274,7 @@ const BILL = (() => {
   // A field already typed in does not follow its attribute.
   function after(v) { for (const i of $$('[data-d]', v)) { const x = i.dataset.d === 'school' ? school : form?.[i.dataset.d] ?? ''; if (i.value !== x && !(i.validity.badInput)) i.value = x; } }
 
-  return {TABS, tabs, till, offChip, onWeb, sold, subOf, accRows, accLicenses, homeRow, waiting, typed, after,
+  return {oneField, TABS, tabs, till, offChip, onWeb, sold, subOf, accRows, accLicenses, homeRow, waiting, typed, after,
     needs: {plans: ['plans', 'licenses', 'overview', 'billing', 'schools', 'discounts'], plan: ['plans', 'licenses', 'overview', 'schools'], discounts: ['discounts', 'plans', 'overview', 'schools'], discount: ['discounts', 'plans', 'overview', 'schools'], students: ['schools', 'discounts', 'overview'], subs: ['subs', 'plans', 'billing', 'overview'], licenses: ['licenses', 'plans', 'billing', 'overview']},
     navOn: {plan: 'plans', discounts: 'plans', discount: 'plans', students: 'plans'}, titles: {discounts: 'disc.title', discount: 'disc.one', students: 'school.title'}};
 })();

@@ -429,11 +429,15 @@ pub struct ChatRequest {
     /// Claude's web search). Only where [`ProviderKind::native_web_search`] is `Some`; elsewhere it is ignored (and
     /// logged). The sources come back in [`ChatDone::web_citations`].
     pub native_web_search: bool,
+    /// The same for the requests of one conversation, and of nothing else: Mistral and OpenAI find what they already
+    /// read of it, which is cheaper (`prompt_cache_key`,
+    /// <https://docs.mistral.ai/inference/conversations/advanced/prompt-caching>). Random: it goes to the provider.
+    pub cache_key: Option<String>,
 }
 
 impl Default for ChatRequest {
     fn default() -> Self {
-        Self { messages: Vec::new(), max_tokens: 1024, temperature: 0.2, tools: Vec::new(), context_tokens: None, native_web_search: false }
+        Self { messages: Vec::new(), max_tokens: 1024, temperature: 0.2, tools: Vec::new(), context_tokens: None, native_web_search: false, cache_key: None }
     }
 }
 
@@ -459,6 +463,8 @@ pub(crate) fn push_citation(list: &mut Vec<WebCitation>, url: &str, title: &str)
 pub struct Usage {
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
+    /// Of `prompt_tokens`, those the provider already had (it charges less for them). 0 when it does not say.
+    pub cached_tokens: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]

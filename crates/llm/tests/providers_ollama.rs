@@ -25,7 +25,7 @@ fn streams_text_thinking_usage_and_sends_options() {
     let (r, text, reasoning) = run_req(ollama(&server).as_ref(), &req, &CancelToken::new());
     let done = r.unwrap();
     assert_eq!((text.as_str(), reasoning.as_str()), ("Hola mundo", "Pienso"));
-    assert_eq!(done.usage, Some(Usage { prompt_tokens: 11, completion_tokens: 18 }));
+    assert_eq!(done.usage, Some(Usage { prompt_tokens: 11, completion_tokens: 18, ..Default::default() }));
     assert!(!done.truncated && done.tool_calls.is_empty() && done.ttft_ms.is_some());
     let rec = server.request(0);
     assert_eq!((rec.method.as_str(), rec.path.as_str()), ("POST", "/api/chat"));

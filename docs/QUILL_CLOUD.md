@@ -68,10 +68,20 @@ Fuentes: <https://docs.mistral.ai/inference/pricing.md>, <https://docs.mistral.a
 En el mismo programa `folio-cloud`, en un módulo aparte (`ink`). El plan decía otro servicio; se propone el mismo porque un NAS o un servidor propio no debe
 necesitar otro contenedor, otro nombre ni otro certificado. A cambio, una prueba comprueba que nada de lo que se pregunta acaba en el registro ni en la base de datos.
 
+## Contrato con Folio
+
+`crates/cloud-proto/src/ink.rs`. `GET /ink` da la clave del servidor, los modelos, quién puede contestar y el saldo. `POST /ink/ask` lleva la pregunta sellada para
+esa clave y ligada a la cuenta; la respuesta llega como `text/event-stream`, cada trozo sellado, con un latido cada 15 s. Solo con una sesión que haya
+demostrado su contraseña. La misma pregunta enviada dos veces no se contesta dos veces. Tres a la vez por cuenta.
+
+- Al proveedor solo le llega un identificador de conversación, distinto para cada proveedor, para que use su caché.
+- Si quien pregunta para la respuesta, paga lo que se llegó a escribir. Si queda poca tinta, se pide una respuesta más corta.
+- Pruebas: `crates/cloud-server/tests/ink.rs`; una busca lo preguntado y lo contestado en todos los ficheros del servidor.
+
 ## Pasos
 
 1. **Q1:** maqueta y este documento.
-2. **Q2, servidor:** proveedores y claves, modelos y balanceador, gotas (reserva, cobro, devolución), relevo sellado, topes; el panel; los tinteros con Stripe y
+2. **Q2, servidor (hecho el 2026-12-25; probado con proveedores de mentira, sin una cuenta de verdad):** proveedores y claves, modelos y balanceador, gotas (reserva, cobro, devolución), relevo sellado, topes; el panel; los tinteros con Stripe y
    su contrato para la web.
 3. **Q3, Folio:** la conexión en escritorio, web y Android; permiso, saldo, sin tinta, consumo.
 4. **Después:** transcribir reuniones y crear imágenes en la nube.

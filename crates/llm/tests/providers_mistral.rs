@@ -46,7 +46,7 @@ fn streams_tokens_and_final_usage() {
     let (r, text, _) = run(p.as_ref(), &CancelToken::new());
     let done = r.unwrap();
     assert_eq!(text, "384400");
-    assert_eq!(done.usage, Some(Usage { prompt_tokens: 19, completion_tokens: 7 }));
+    assert_eq!(done.usage, Some(Usage { prompt_tokens: 19, completion_tokens: 7, ..Default::default() }));
     assert!(!done.truncated);
 
     let req = server.request(0);

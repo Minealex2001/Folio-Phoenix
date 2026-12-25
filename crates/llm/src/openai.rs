@@ -224,6 +224,9 @@ impl OpenAiCompat {
         if self.cfg.kind != ProviderKind::Mistral {
             body["stream_options"] = json!({ "include_usage": true });
         }
+        if let Some(k) = req.cache_key.as_ref().filter(|_| matches!(self.cfg.kind, ProviderKind::Mistral | ProviderKind::OpenAi)) {
+            body["prompt_cache_key"] = json!(k);
+        }
         let tokens_field =
             if matches!(self.cfg.kind, ProviderKind::OpenAi | ProviderKind::Meta) { "max_completion_tokens" } else { "max_tokens" };
         body[tokens_field] = json!(req.max_tokens);
@@ -408,6 +411,8 @@ impl StreamParser for OpenAiParser {
             self.usage = Some(Usage {
                 prompt_tokens: sse::as_u32(u.get("prompt_tokens")).unwrap_or(0),
                 completion_tokens: sse::as_u32(u.get("completion_tokens")).unwrap_or(0),
+                // DeepSeek has a field of its own for it.
+                cached_tokens: sse::as_u32(u.pointer("/prompt_tokens_details/cached_tokens").or_else(|| u.get("prompt_cache_hit_tokens"))).unwrap_or(0),
             });
         }
         if let Some(choice) = v.get("choices").and_then(|c| c.as_array()).and_then(|c| c.first()) {

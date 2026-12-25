@@ -820,3 +820,68 @@ async fn prices_discounts_and_schools() {
     .await
     .unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn quill_cloud_is_set_up_and_its_keys_never_come_back() {
+    let srv = Server::start(PANEL);
+    let model = common::model::Model::start().await;
+    let mut p = Panel::open(&srv);
+    let start = p.get("/api/ink");
+    assert_eq!((&start["on"], start["kinds"].as_array().unwrap().len()), (&json!(false), 9));
+    let given = |keep: Value, keys: Value| json!({ "name": "Mine", "kind": "compat", "url": model.url, "place": "eu", "keeps_nothing": true, "cap": 3000, "keep": keep, "keys": keys });
+    assert_eq!(code_of(&p.call("POST", "/api/ink/providers", given(json!([]), json!([])))), (403, "confirm"));
+    let secret = format!("key-{}-9876", folio_cloud_proto::crypto::hex(&folio_cloud_proto::crypto::random::<8>()[..]));
+    p.confirm();
+    let v = p.ok("POST", "/api/ink/providers", given(json!([]), json!(["bad-key-0001", secret])));
+    let one = v["providers"][0].clone();
+    assert_eq!((&one["keys"][1]["end"], &one["ready"]), (&json!("9876"), &json!(true)));
+    let id = one["id"].as_str().unwrap().to_string();
+    let path = format!("/api/ink/providers/{id}");
+    assert_eq!(code_of(&p.call("GET", &format!("{path}/models"), Value::Null)), (409, "key_refused"));
+
+    let m = json!([{ "id": "", "name": { "es": "Rápida", "en": "Fast" }, "about": { "es": "", "en": "" }, "share": false, "sees": false, "context": 32000,
+        "routes": [{ "provider": id, "model": "small", "weight": 1, "price_in": 140000, "price_cached": null, "price_out": 560000 }] }]);
+    p.confirm();
+    assert_eq!(code_of(&p.call("PUT", "/api/ink", json!({ "on": true, "cap": null, "day": null }))), (409, "no_models"));
+    let mut bad = m.clone();
+    bad[0]["routes"][0]["provider"] = json!("nobody");
+    p.confirm();
+    assert_eq!(code_of(&p.call("PUT", "/api/ink/models", bad)), (400, "bad"));
+    p.confirm();
+    let v = p.ok("PUT", "/api/ink/models", m);
+    assert_eq!(v["models"][0]["id"].as_str().unwrap().len(), 8);
+    p.confirm();
+    p.ok("PUT", "/api/ink", json!({ "on": true, "cap": 6000, "day": 200 }));
+
+    // The bad key is skipped, and the good one goes to the provider: nowhere else.
+    let c = Client::signup(&srv, "a@example.test", "a").await;
+    srv.db().conn().execute("INSERT INTO ink_left(account_id, micros) VALUES (?1, 1000000)", [c.account.to_string()]).unwrap();
+    let (base, session, account) = (srv.base.clone(), c.session.clone(), c.account);
+    let ask_one = || {
+        use folio_cloud_proto::ink::{Ask, AskMsg, InkInfo};
+        let auth = format!("Bearer {session}");
+        let i: InkInfo = folio_cloud_proto::wire::decode(&agent().get(&format!("{base}/ink")).header("Authorization", &auth).call().unwrap().into_body().read_to_vec().unwrap()).unwrap();
+        let a = Ask { model: i.models[0].id.clone(), allow: vec![i.providers[0].seal.clone()], messages: vec![AskMsg { text: "hello".into(), ..Default::default() }], max_tokens: 100, ..Ask::new() };
+        agent().post(&format!("{base}/ink/ask")).header("Authorization", &auth).send(&a.seal(&i.key, account).unwrap()[..]).unwrap().into_body().read_to_string().unwrap();
+    };
+    ask_one();
+    ask_one();
+    let keys: Vec<String> = model.heard().into_iter().map(|h| h.key).collect();
+    assert_eq!((keys.iter().filter(|k| **k == secret).count(), keys.iter().filter(|k| k.starts_with("bad")).count() <= 1), (2, true), "{} asked", keys.len());
+    let all = p.get("/api/ink");
+    assert!(!all.to_string().contains(&secret) && all["spent"].as_i64().unwrap() > 0);
+    let kept: String = srv.db().conn().query_row("SELECT value FROM settings WHERE key = 'ink'", [], |r| r.get(0)).unwrap();
+    assert!(kept.contains("9876") && !kept.contains(&secret));
+
+    // Its keys are for where they were given: they do not follow it elsewhere.
+    let ids: Vec<Value> = all["providers"][0]["keys"].as_array().unwrap().iter().map(|k| k["id"].clone()).collect();
+    let mut away = given(json!(ids), json!([]));
+    away["url"] = json!("https://elsewhere.example/v1");
+    p.confirm();
+    let v = p.ok("PUT", &path, away);
+    assert_eq!(v["providers"][0]["keys"], json!([]));
+    p.confirm();
+    let v = p.ok("DELETE", &path, Value::Null);
+    assert_eq!((&v["on"], &v["models"]), (&json!(false), &json!([])), "nobody is left to answer");
+    assert!(!p.get("/api/log").to_string().contains(&secret));
+}

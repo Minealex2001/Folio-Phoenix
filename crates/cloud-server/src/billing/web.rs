@@ -77,10 +77,11 @@ fn catalog_of(app: &App, db: &Db) -> anyhow::Result<Value> {
             continue;
         }
         let mut v = json!({ "id": r.id, "name": p.name, "about": p.about, "prices": prices });
-        let more = match &p.license {
-            Some(l) => json!({ "kind": "license", "major": l.major, "max_editors": l.max_editors }),
-            None => json!({
-                "kind": "plan", "quota_bytes": p.space.unwrap_or(default), "history_days": p.history_days, "backups": p.policy(),
+        let more = match (&p.license, p.pack) {
+            (_, Some(n)) => json!({ "kind": "ink", "drops": n }),
+            (Some(l), _) => json!({ "kind": "license", "major": l.major, "max_editors": l.max_editors }),
+            (None, None) => json!({
+                "kind": "plan", "ink_drops": p.drops, "quota_bytes": p.space.unwrap_or(default), "history_days": p.history_days, "backups": p.policy(),
                 "publish": p.publish, "team": p.team, "student": p.student, "per_seat": p.team,
             }),
         };
@@ -241,7 +242,8 @@ fn pay(app: &App, who: Uuid, idem: &str, q: &Checkout) -> anyhow::Result<Result<
         Err(e) => return Ok(Err(e)),
     };
     let t = &d.till;
-    let license = d.plan.license.is_some();
+    // A licence or ink: paid once.
+    let license = d.plan.thing();
     let taken = |app: &App| -> anyhow::Result<bool> { Ok(lock(app).sub_of(who)?.is_some()) };
     {
         let db = lock(app);
@@ -352,7 +354,7 @@ fn settings_there(app: &App, t: &Till, student: bool) -> anyhow::Result<String> 
         let db = lock(app);
         let prices = db.prices()?;
         for r in db.plans()? {
-            let Some(p) = r.published.filter(|p| p.license.is_none() && (student || !p.student)) else { continue };
+            let Some(p) = r.published.filter(|p| !p.thing() && (student || !p.student)) else { continue };
             let mine: Vec<Price> = prices.iter().filter(|x| x.until.is_none() && x.plan == r.id).cloned().collect();
             if !mine.is_empty() {
                 of.push((r.id, p.team, mine));

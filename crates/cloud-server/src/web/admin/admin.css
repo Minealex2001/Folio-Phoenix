@@ -318,3 +318,11 @@ a.row .row-title,.row-d{overflow-wrap:anywhere}
 .pcard .n{font-family:var(--serif);font-size:20px;font-weight:600;color:var(--text-strong);overflow-wrap:anywhere} .pcard p{margin:0;color:var(--text-muted);font-size:13px;overflow-wrap:anywhere} .pcard .big{white-space:normal;font-size:22px}
 .pcard ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px;font-size:13px;color:var(--text-secondary)} .pcard li{display:flex;gap:8px} .pcard li .ic{color:var(--accent);margin-top:2px;flex:none} .pcard s{color:var(--text-muted);font-size:.8em}
 @media (max-width:1080px){ .pgrid{grid-template-columns:minmax(0,1fr)} .pgrid .side2{position:static;max-width:420px} }
+
+/* Quill Cloud (ink.js) */
+.bar2{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap} .top > .note{margin-top:14px} .top > .sw{margin-top:11px}
+.route{flex-direction:row;align-items:center;gap:10px;padding-left:32px;transition:opacity var(--slow) var(--out)} .route b{font-weight:500;color:var(--text-strong)} .route .note{flex:1;min-width:0;overflow-wrap:anywhere} .route.out b{color:var(--text-muted)}
+.route .led{width:8px;height:8px;flex:none;border-radius:50%;background:var(--accent);transition:background-color var(--slow) var(--out)} .route.out .led{background:var(--warning)}
+.route .bar{width:120px;flex:none;margin:0} .route > .num{width:44px;text-align:right;color:var(--text-secondary)}
+.four{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px}
+@media (max-width:760px){ .route{flex-wrap:wrap;padding-left:16px} .route .note{flex-basis:60%} .route .bar{width:80px} }

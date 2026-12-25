@@ -34,23 +34,23 @@ const OWN = (() => {
   Object.assign(SAID, {full: 'own.full_err', need_key: 'own.need_key', wrong_key: 'own.wrong_key', home_only: 'own.home_only', copying: 'own.copying', no_network: 'own.no_network', not_ready: 'own.lic.not_ready', too_many: 'own.lic.too_many', no_seats: 'own.lic.no_seats'}, Object.fromEntries(['token', 'zone', 'need_zone', 'need_dns', 'need_tunnel', 'offline', 'shared', 'deep', 'no_program', 'said', 'gone', 'other', 'down'].map(k => ['cf_' + k, 'own.cf_' + k])));
 
   // ---------- routes ----------
-  const nav = [['home', 'house'], ['settings', 'sliders']];
-  const navOn = () => S.route === 'settings' || S.route === 'log' ? 'settings' : 'home';
+  const nav = [['home', 'house'], ['ink', 'feather'], ['settings', 'sliders']];
+  const navOn = () => S.route === 'settings' || S.route === 'log' ? 'settings' : S.route === 'ink' ? 'ink' : 'home';
   function needs() {
-    return ({home: ['overview', 'own', 'accounts', 'invites', 'codes', 'license'], account: ['account/' + S.arg, 'overview', 'accounts', 'own'], log: ['log/' + LOGS[S.logF], 'own'], pages: ['pages', 'overview', 'own'],
+    return ({ink: INK.needs(), home: ['overview', 'own', 'accounts', 'invites', 'codes', 'license'], account: ['account/' + S.arg, 'overview', 'accounts', 'own'], log: ['log/' + LOGS[S.logF], 'own'], pages: ['pages', 'overview', 'own'],
       settings: S.arg === 'backup' || S.arg === 'lic' ? ['overview', 'own', 'license'] : ['own', 'license'], setup: S.arg === 'pass' ? ['restorable'] : S.arg === 'who' ? ['own', 'license'] : ['own']})[S.route] || [];
   }
   function routeOwn(err = '') {
     closeMenu(); $$('.backdrop').forEach(b => b._close?.(null));
     if (own() && LOGS.includes('plan')) LOGS.splice(LOGS.indexOf('plan'), 1);
     const [r = '', a = ''] = location.hash.replace(/^#\//, '').split('/');
-    let to = ['home', 'settings', 'setup', 'account', 'log', 'pages', 'login'].includes(r) ? r : 'home', arg = a;
+    let to = ['home', 'ink', 'settings', 'setup', 'account', 'log', 'pages', 'login'].includes(r) ? r : 'home', arg = a;
     if (!S.me.password) { to = 'setup'; arg = 'pass'; }
     else if (!S.me.signed_in) { if (to !== 'login') S.after = location.hash; to = 'login'; arg = ''; }
     else if (!S.me.ready) { to = 'setup'; arg = STEPS.indexOf(a) > 0 && r === 'setup' ? a : 'who'; }
     else if (to === 'login' || (to === 'setup' && a !== 'address' && a !== 'mail')) { to = 'home'; arg = ''; }
     if (to === 'settings' && arg && !PAGES.flat().some(p => p[0] === arg)) arg = '';
-    if (to === 'account') { try { arg = decodeURIComponent(a); } catch { arg = ''; } }
+    if (to === 'account' || to === 'ink') { try { arg = decodeURIComponent(a); } catch { arg = ''; } }
     if (to === 'home' || to === 'login' || to === 'log' || to === 'pages') arg = '';
     const hash = '#/' + to + (arg ? '/' + encodeURIComponent(arg) : '');
     if (location.hash !== hash) history.replaceState(null, '', hash);
@@ -61,7 +61,7 @@ const OWN = (() => {
     if (to !== 'login') reload();
   }
   function title() {
-    const k = S.route === 'setup' ? 'own.title.setup' : S.route === 'settings' ? S.arg ? 'own.set.' + S.arg : 'nav.settings' : 'title.' + S.route;
+    const k = S.route === 'ink' ? 'ink.own' : S.route === 'setup' ? 'own.title.setup' : S.route === 'settings' ? S.arg ? 'own.set.' + S.arg : 'nav.settings' : 'title.' + S.route;
     document.title = `${t(S.route === 'home' || S.route === 'log' || S.route === 'pages' ? 'nav.' + S.route : k)} · Folio Cloud`;
   }
   async function state() { S.me = await send('GET', '/state'); }

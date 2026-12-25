@@ -351,6 +351,7 @@ impl StreamParser for GeminiParser {
             self.usage = Some(Usage {
                 prompt_tokens: sse::as_u32(u.get("promptTokenCount")).unwrap_or(0),
                 completion_tokens: sse::as_u32(u.get("candidatesTokenCount")).unwrap_or(0).saturating_add(thoughts),
+                cached_tokens: sse::as_u32(u.get("cachedContentTokenCount")).unwrap_or(0),
             });
         }
         if let Some(cand) = v.get("candidates").and_then(|c| c.as_array()).and_then(|c| c.first()) {
