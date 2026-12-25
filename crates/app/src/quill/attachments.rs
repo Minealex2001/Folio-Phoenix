@@ -70,7 +70,11 @@ impl ChatImage {
 
     /// A stored picture (already prepared when it was sent).
     pub fn stored(key: u64, bytes: Vec<u8>, mime: &str, hash: String, name: &str) -> Option<Self> {
-        let format = if mime == "image/png" { gpui::ImageFormat::Png } else { gpui::ImageFormat::Jpeg };
+        let format = match mime {
+            "image/png" => gpui::ImageFormat::Png,
+            "image/webp" => gpui::ImageFormat::Webp,
+            _ => gpui::ImageFormat::Jpeg,
+        };
         let (width, height) = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok()?.into_dimensions().ok()?;
         let data = Arc::new(bytes);
         let label = if name.is_empty() { size_label(data.len()) } else { format!("{name} · {}", size_label(data.len())) };
@@ -265,6 +269,8 @@ pub struct Compose {
     pub leaving_images: Vec<DraftImage>,
     pub leaving_pages: Vec<OpenPage>,
     next_key: u64,
+    /// What is written is a picture to make (`draw.rs`).
+    pub drawing: bool,
     /// The «+» menu, open on this surface.
     pub menu: Option<Surface>,
     pub picker: Option<Picker>,
@@ -285,7 +291,7 @@ pub struct Compose {
 
 impl Default for Compose {
     fn default() -> Self {
-        Self { images: Vec::new(), leaving_images: Vec::new(), leaving_pages: Vec::new(), next_key: 1, menu: None, picker: None, pages: None, pages_loading: false, notice: None, drag_over: false, viewing: None, viewer_focus: None, closed_at: None }
+        Self { images: Vec::new(), leaving_images: Vec::new(), leaving_pages: Vec::new(), next_key: 1, drawing: false, menu: None, picker: None, pages: None, pages_loading: false, notice: None, drag_over: false, viewing: None, viewer_focus: None, closed_at: None }
     }
 }
 

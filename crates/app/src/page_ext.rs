@@ -1294,7 +1294,7 @@ impl PageView {
         let Some(s) = self.ext.slash.as_ref() else { return Vec::new() };
         match &s.mode {
             // Quill's commands only while Quill is on
-            PopMode::Slash => slash::filter_where(slash::registry(), &s.query, &self.ext.slash_recent, |c| self.quill.on || !slash::needs_quill(&c.id))
+            PopMode::Slash => slash::filter_where(slash::registry(), &s.query, &self.ext.slash_recent, |c| (self.quill.on || !slash::needs_quill(&c.id)) && (self.quill.draws || slash::SlashAction::of_id(&c.id) != Some(SlashAction::QuillImage)))
                 .into_iter()
                 .map(|it| PopItem { label: it.label().to_string(), icon: it.icon, act: PopAct::Slash(it.id().to_string()) })
                 .collect(),

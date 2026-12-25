@@ -379,6 +379,8 @@ pub struct HostSetup {
     pub copilot_tools: bool,
     /// Ajustes › Quill › Web: `buscar_web` / `leer_web` for Quill's own loop (`web_tools.rs`).
     pub web: super::web_tools::WebPrefs,
+    /// Somebody can draw: `create_image` is offered.
+    pub pictures: bool,
 }
 
 /// No tools here: GitHub Copilot with tools reaches Quill's through the bridge, not through `answer`'s loop.
@@ -638,6 +640,8 @@ pub struct StoredTurn {
     pub images: Vec<super::attachments::ChatImage>,
     pub pages: Vec<OpenPage>,
     pub open_page: Option<String>,
+    /// Those made in the answer.
+    pub drawn: Vec<super::draw::Drawing>,
     /// How the answer ended (a stopped or failed one is kept too: the question is stored as soon as it is sent).
     pub ended: Ended,
 }
@@ -689,6 +693,7 @@ impl StoredTurn {
             images: t.images.clone(),
             pages: t.pages.clone(),
             open_page: t.open_page.clone(),
+            drawn: Vec::new(),
             ended: Ended::Cancelled,
         }
     }
@@ -720,6 +725,7 @@ impl StoredTurn {
             images: Vec::new(),
             pages: Vec::new(),
             open_page: None,
+            drawn: Vec::new(),
             ended: Ended::Done,
         }
     }
@@ -741,6 +747,7 @@ impl StoredTurn {
             images: self.images,
             pages: self.pages,
             open_page: self.open_page,
+            drawn: self.drawn,
             slot: Default::default(),
         }
     }
@@ -942,7 +949,7 @@ pub fn end_turn(writer: &WriterHandle, conv: Option<String>, meta: ConvNew, t: S
         }
     };
     let change_ids = t.acts.change_ids();
-    let patch = folio_store::QuillMessagePatch {
+    let mut patch = folio_store::QuillMessagePatch {
         text: Some(t.answer.clone()),
         citations: Some(folio_quill::ask::citations_to_json(&t.citations)),
         egress: Some(Some(folio_quill::ask::egress_to_json(&t.egress))),
@@ -953,11 +960,46 @@ pub fn end_turn(writer: &WriterHandle, conv: Option<String>, meta: ConvNew, t: S
     };
     job(writer, move |s| {
         let (conv, id) = begin_in(s, conv, &meta, &t, &slot)?;
+        // (the pictures made meanwhile are there already)
+        if let (Some(old), Some(x)) = (s.quill_message(id)?.and_then(|m| m.extra.get("images").cloned()), patch.extra.as_mut()) {
+            x.insert("images".into(), old);
+        }
         s.quill_update_message(id, &patch)?;
         if !change_ids.is_empty() {
             s.quill_changes_set_message(&change_ids, id)?;
         }
         Ok((conv, id))
+    })
+}
+
+/// Keeps a picture of a turn, or what changed of it, with the answer. Gives its hash.
+pub fn keep_picture(writer: &WriterHandle, slot: TurnSlot, msg: Option<i64>, d: super::draw::Drawing) -> Result<String> {
+    job(writer, move |s| {
+        // (a turn read from the notebook has no slot)
+        let at = slot.lock().map_err(|_| anyhow!("Quill state is locked"))?.clone();
+        let id = at.as_ref().map(|(_, id)| *id).or(msg).ok_or_else(|| anyhow!("the answer is not kept"))?;
+        let mut m = s.quill_message(id)?.ok_or_else(|| anyhow!("the answer is gone"))?;
+        let img = d.image.as_ref().ok_or_else(|| anyhow!("no picture"))?;
+        let hash = match &img.hash {
+            Some(h) => h.clone(),
+            None => s.quill_add_chat_image(&m.conversation_id, &img.data, &img.mime)?.hash,
+        };
+        let k = d.kept(&hash);
+        folio_quill::pictures::keep(&mut m.extra, &k);
+        s.quill_update_message(id, &folio_store::QuillMessagePatch { extra: Some(m.extra), ..Default::default() })?;
+        Ok(hash)
+    })
+}
+
+/// A picture at the end of a page, marked as Quill's.
+pub fn put_picture(writer: &WriterHandle, page: String, img: super::attachments::ChatImage, by: String) -> Result<()> {
+    job(writer, move |s| {
+        let at = crate::attach::add_bytes(s, &img.data, Some(&super::draw::file_name(&img.mime)))?;
+        let last = s.load_blocks(&page)?.last().map(|b| b.id.clone());
+        let b = folio_quill::pictures::block(&at.path, &by, crate::page_quill::wall_ms());
+        let put = s.insert_block(&page, last.as_deref(), None, &b)?;
+        s.add_attachment_ref(&at.hash, &page, &put.id)?;
+        Ok(())
     })
 }
 
@@ -1003,7 +1045,16 @@ pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
                     let title = c.page_id.as_deref().and_then(|p| store.quill_page_source(p).ok().flatten()).map(|p| super::host::title_or(&p.title));
                     acts.changes.extend(super::changes::row_from_store(&c, title));
                 }
+                let mut drawn = Vec::new();
+                for k in folio_quill::pictures::kept(&m.extra) {
+                    key += 1;
+                    // one that has not come from another device yet is only not there
+                    if let Some(img) = store.read_attachment(&k.hash).ok().and_then(|b| super::attachments::ChatImage::stored(key, b, &k.mime, k.hash.clone(), &super::draw::file_name(&k.mime))) {
+                        drawn.push(super::draw::Drawing::from_kept(key, k, img));
+                    }
+                }
                 out.push(StoredTurn {
+                    drawn,
                     question: q,
                     answer: m.text,
                     citations: folio_quill::ask::citations_from_json(&m.citations),

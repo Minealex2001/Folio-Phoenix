@@ -34,6 +34,7 @@ pub mod mascot;
 // Quill on a meeting: the summary, the speakers' names and the questions of the meeting screen.
 pub mod meeting;
 mod dictation;
+pub mod draw;
 // Several connections and models: the chip's menu, using and removing connections.
 mod cloud_ui;
 mod connections;

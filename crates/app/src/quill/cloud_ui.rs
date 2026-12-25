@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use folio_i18n::tr;
 use folio_llm::{ErrorKind, ProviderKind};
-use folio_quill::cloud::{self, InkInfo, Place};
+use folio_quill::cloud::{self, Place};
 use folio_ui::forms::SettingsSection;
 use folio_ui::motion::{fade_in, replay_id};
 use folio_ui::overlays::Dialog;
@@ -256,6 +256,8 @@ impl QuillHub {
         let what = ask.then.what();
         let sent = match ask.then {
             AfterConsent::Recording(_) => tr!("quillset-cloud-sent-audio"),
+            AfterConsent::Picture(super::draw::DrawThen::Chat(..)) => tr!("quillset-cloud-sent-picture"),
+            AfterConsent::Picture(_) => tr!("quillset-cloud-sent-picture-page"),
             AfterConsent::Summarize { .. } => tr!("quillset-cloud-sent-meeting"),
             _ => tr!("quillset-cloud-sent"),
         };

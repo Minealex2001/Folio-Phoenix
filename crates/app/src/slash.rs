@@ -67,6 +67,8 @@ pub enum SlashAction {
     DuplicatePrev,
     /// Quill writes here (the prompt bar in the page).
     Quill,
+    /// Quill draws a picture here.
+    QuillImage,
     /// Quill translates the page, each block with its translation under it.
     QuillTranslatePage,
 }
@@ -106,12 +108,13 @@ const NATIVE: &[(&str, SlashAction, IconName)] = &[
     ("folio.command.inline-equation", SlashAction::InlineEquation, IconName::Sigma),
     ("folio.command.duplicate-previous", SlashAction::DuplicatePrev, IconName::Copy),
     ("folio.command.quill", SlashAction::Quill, IconName::Quill),
+    ("folio.command.quill-image", SlashAction::QuillImage, IconName::Image),
     ("folio.command.quill-translate-page", SlashAction::QuillTranslatePage, IconName::Languages),
 ];
 
 /// Commands that need Quill switched on (the menu leaves them out otherwise).
 pub fn needs_quill(id: &str) -> bool {
-    matches!(SlashAction::of_id(id), Some(SlashAction::Quill | SlashAction::QuillTranslatePage))
+    matches!(SlashAction::of_id(id), Some(SlashAction::Quill | SlashAction::QuillImage | SlashAction::QuillTranslatePage))
 }
 
 impl SlashAction {

@@ -143,6 +143,8 @@ pub enum HostMsg {
     ExternalRule { server_id: String, tool: String, rule: Rule },
     /// An external server was called (the «salió del equipo» line names it).
     ExternalUsed { server: String, remote: bool },
+    /// The model proposes a picture (`draw.rs`).
+    Picture(String, folio_cloud_proto::ink::DrawShape),
     /// A web search was sent or a page downloaded (the «salió del equipo» line says it).
     WebUsed(super::web_tools::WebUse),
 }
@@ -503,6 +505,15 @@ impl ToolHost for ChatHost {
     fn call_later<'a>(&'a mut self, call: &'a ToolCall, taint: Taint) -> std::pin::Pin<Box<dyn Future<Output = ToolOutcome> + 'a>> {
         Box::pin(async move {
             let started = web_time::Instant::now();
+            if folio_quill::pictures::is_picture(&call.name) {
+                return match folio_quill::pictures::asked(call) {
+                    Ok((what, shape)) => {
+                        self.send(HostMsg::Picture(what, shape));
+                        ToolOutcome::ok(folio_quill::pictures::PROPOSED)
+                    }
+                    Err(e) => ToolOutcome::error(e),
+                };
+            }
             let kind = if folio_quill::external::is_external(&call.name) {
                 "external"
             } else if folio_quill::web::is_web(&call.name) {

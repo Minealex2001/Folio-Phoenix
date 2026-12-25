@@ -138,6 +138,8 @@ pub struct UiTurn {
     pub images: Vec<super::attachments::ChatImage>,
     pub pages: Vec<OpenPage>,
     pub open_page: Option<String>,
+    /// Pictures asked for or made in it (`draw.rs`).
+    pub drawn: Vec<super::draw::Drawing>,
     /// Where the turn is kept in the notebook once its question is stored (`backend::begin_turn`).
     pub slot: super::backend::TurnSlot,
 }
@@ -203,6 +205,8 @@ pub enum AfterConsent {
     Inline,
     /// Write the summary of a meeting (`meeting.rs`).
     Summarize { page_id: String, block_id: String, title: String, names: bool },
+    /// Make a picture (`draw.rs`).
+    Picture(super::draw::DrawThen),
     /// Send the recording of a meeting (`meet_far.rs`).
     Recording(crate::meet_far::FarThen),
 }
@@ -212,6 +216,7 @@ impl AfterConsent {
     pub fn what(&self) -> folio_quill::cloud::What {
         match self {
             Self::Recording(_) => folio_quill::cloud::What::Voice,
+            Self::Picture(_) => folio_quill::cloud::What::Picture,
             _ => folio_quill::cloud::What::Text,
         }
     }
@@ -295,10 +300,10 @@ pub struct QuillHub {
     running: Option<Running>,
     /// The conversation whose answer is still being written while another one is shown (owner, 2026-12-15:
     /// opening another conversation or starting a new one no longer stops it). Shown again from here if reopened.
-    bg: Option<Chat>,
+    pub(crate) bg: Option<Chat>,
     /// `bg` is being updated in `chat`'s place (no scrolling of what is on screen).
     in_bg: bool,
-    next_turn: u64,
+    pub(crate) next_turn: u64,
     // -- sheets --
     pub(crate) consent: Option<ConsentAsk>,
     pub(crate) consent_presence: Presence,
@@ -757,6 +762,11 @@ impl QuillHub {
         if text.is_empty() || self.images_block_send(cx) || self.dictation.active() {
             return;
         }
+        if self.compose.drawing && self.painter().is_some() {
+            self.ask_picture(text, surface, cx);
+            self.input(surface).update(cx, |f, cx| f.clear(cx));
+            return;
+        }
         if self.ask(text, surface, cx) {
             self.input(surface).update(cx, |f, cx| f.clear(cx));
         }
@@ -786,10 +796,19 @@ impl QuillHub {
         if task == QTask::MeetingQuestions {
             self.chat.meeting = self.context_page(surface).map(|p| p.page_id);
         }
+        let page = self.context_page(surface);
+        let id = self.push_turn(question, surface, page, cx);
+        self.begin_store(id, cx);
+        self.run_turn(id, surface, cx);
+        true
+    }
+
+    /// The question on screen, with what goes with it.
+    pub(crate) fn push_turn(&mut self, question: String, surface: Surface, page: Option<OpenPage>, _: &mut Context<Self>) -> u64 {
         let id = self.next_turn;
         self.next_turn += 1;
         let images = self.take_images();
-        let open_page = self.context_page(surface).map(|p| p.page_id);
+        let open_page = page.as_ref().map(|p| p.page_id.clone());
         self.chat.turns.push(UiTurn {
             id,
             question,
@@ -802,18 +821,17 @@ impl QuillHub {
             images,
             pages: self.chat.pages.clone(),
             open_page,
+            drawn: Vec::new(),
             slot: Default::default(),
         });
         // the open page first among the question's pages
-        if let Some(p) = self.context_page(surface) {
+        if let Some(p) = page {
             if let Some(t) = self.chat.turns.last_mut() {
                 t.pages.retain(|x| x.page_id != p.page_id);
                 t.pages.insert(0, p);
             }
         }
-        self.begin_store(id, cx);
-        self.run_turn(id, surface, cx);
-        true
+        id
     }
 
     /// Ask the failed or stopped last question again.
@@ -953,6 +971,7 @@ impl QuillHub {
             external: self.prefs.external.clone(),
             copilot_tools: setup.kind == ProviderKind::Copilot && self.prefs.copilot_tools,
             web: self.prefs.web.clone(),
+            pictures: self.painter().is_some(),
         };
         let (region, via) = endpoint_of(setup.kind, &setup.base_url);
         let kind = if setup.kind == ProviderKind::Fake { backend::fake_as().unwrap_or(ProviderKind::Fake) } else { setup.kind };
@@ -1223,7 +1242,7 @@ impl QuillHub {
 
     /// The question goes into the notebook as soon as it is sent (owner, 2026-12-15): the conversation is listed
     /// at once and nothing is lost by leaving Quill before the answer comes.
-    fn begin_store(&mut self, turn: u64, cx: &mut Context<Self>) {
+    pub(crate) fn begin_store(&mut self, turn: u64, cx: &mut Context<Self>) {
         let Some(nb) = self.nb.clone() else { return };
         if self.chat.temporary {
             return;
@@ -1647,7 +1666,8 @@ impl QuillHub {
                 }
             }
             AfterConsent::Test => self.setup_test(cx),
-            AfterConsent::Inline => {}
+            AfterConsent::Inline | AfterConsent::Picture(super::draw::DrawThen::Page) => {}
+            AfterConsent::Picture(super::draw::DrawThen::Chat(turn, key)) => self.draw_go(turn, key, cx),
             AfterConsent::Recording(then) => cx.emit(QuillEvent::RecordingAgreed(then)),
             AfterConsent::Summarize { page_id, block_id, title, names: false } => {
                 self.summarize_meeting(page_id, block_id, title, cx);
@@ -2044,6 +2064,9 @@ async fn ask_thread(
     let web = if tools && !agent_tools { super::web_tools::WebTurn::resolve(&host.web, setup.kind) } else { Default::default() };
     let mut ext_specs = external.specs.clone();
     ext_specs.extend(web.specs());
+    if tools && !agent_tools && host.pictures {
+        ext_specs.push(folio_quill::pictures::spec());
+    }
     // «La búsqueda de tu proveedor»: Gemini can't search in a request with function tools, so it searches first in
     // a request of its own and its findings are web sources of the turn; the others search inside the turn.
     let native_name = web.native.clone();

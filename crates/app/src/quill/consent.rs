@@ -41,7 +41,7 @@ impl QuillHub {
         // Where it will really go: the address the set-up flow is testing, or the saved one.
         let url = match ask.then {
             AfterConsent::Test => self.setup_target().map(|s| s.base_url).unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
-            AfterConsent::Ask(..) | AfterConsent::Inline | AfterConsent::Summarize { .. } | AfterConsent::Recording(_) => ask.url.clone().unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
+            AfterConsent::Ask(..) | AfterConsent::Inline | AfterConsent::Summarize { .. } | AfterConsent::Recording(_) | AfterConsent::Picture(_) => ask.url.clone().unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
         };
         let host = super::prefs::host_of(&url);
         let (region, via) = super::service::endpoint_of(ask.kind, &url);
@@ -106,7 +106,8 @@ impl QuillHub {
         let then = match ask.then {
             AfterConsent::Ask(..) => tr!("quillset-consent-then-ask"),
             AfterConsent::Test => tr!("quillset-consent-then-test"),
-            AfterConsent::Inline => tr!("quillset-consent-then-inline"),
+            AfterConsent::Inline | AfterConsent::Picture(super::draw::DrawThen::Page) => tr!("quillset-consent-then-inline"),
+            AfterConsent::Picture(_) => tr!("quillset-consent-then-ask"),
             AfterConsent::Summarize { names: true, .. } => tr!("quillset-consent-then-names"),
             // (only Quill Cloud is asked for it, with its own sheet)
             AfterConsent::Summarize { .. } | AfterConsent::Recording(_) => tr!("quillset-consent-then-summary"),

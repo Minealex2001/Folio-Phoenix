@@ -231,14 +231,18 @@ impl QuillHub {
                                     .child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillui-chat-no-sources"))),
                             ),
                     );
-                } else {
+                } else if !turn.text.is_empty() {
                     answer = answer.child(self.render_text(turn, &turn.text, citations, false, t, cx));
+                } else if turn.drawn.is_empty() {
+                    answer = answer.child(note(t, IconName::Image, &tr!("quillui-draw-none")));
                 }
                 if *truncated {
                     answer = answer.child(note(t, IconName::TriangleAlert, &tr!("quillui-chat-cut")));
                 }
                 let place = Place { region: *region, via: via.clone() };
-                answer = answer.child(self.render_sources_row(turn, citations, egress, &place, *provider, model, t, cx));
+                if !turn.text.is_empty() {
+                    answer = answer.child(self.render_sources_row(turn, citations, egress, &place, *provider, model, t, cx));
+                }
             }
             TurnState::Failed { kind, message, provider } => {
                 if !turn.text.is_empty() {
@@ -259,7 +263,7 @@ impl QuillHub {
                 answer = answer.child(row);
             }
         }
-        let _ = surface;
+        answer = answer.children(self.render_drawings(turn, surface, t, cx));
         // actions: the list of changes, with undo and redo
         if let Some(list) = self.render_changes(turn, t, cx) {
             answer = answer.child(list);
@@ -880,8 +884,25 @@ impl QuillHub {
             }
             rows.push(row.into_any_element());
         }
+        if self.compose.drawing {
+            let chip = div()
+                .flex()
+                .items_center()
+                .gap(t.space_1_5)
+                .pl(t.space_2_5)
+                .pr(t.space_1)
+                .py(px(3.))
+                .rounded(t.radius_md)
+                .bg(t.accent_soft)
+                .text_size(t.text_sm)
+                .text_color(t.accent_text)
+                .child(Icon::new(IconName::Pencil).size(t.icon_sm).color(t.accent_text))
+                .child(tr!("quillui-draw-menu"))
+                .child(IconButton::new(("quill-draw-off", sid), IconName::X).tooltip(tr_static!("common-close")).on_click(cx.listener(move |this, _, window, cx| this.start_drawing_mode(surface, false, window, cx))));
+            rows.push(div().flex().child(fade_in(chip, SharedString::from(format!("quill-draw-mode-{sid}")), t)).into_any_element());
+        }
         let mut cards: Vec<AnyElement> = Vec::new();
-        if let Some(p) = self.page_offered(surface) {
+        if let Some(p) = self.page_offered(surface).filter(|_| !self.compose.drawing) {
             let on = self.context_page(surface).is_some();
             let info = self.page_info(&p.page_id).cloned();
             cards.push(if on {
@@ -1306,6 +1327,10 @@ impl QuillHub {
                 this.compose.menu = None;
                 this.set_page_off(on, cx);
             })));
+        }
+        if self.painter().is_some() {
+            let on = self.compose.drawing;
+            pop = pop.child(menu_row(("quill-menu-draw", sid), IconName::Pencil, tr_static!("quillui-draw-menu"), tr_static!("quillui-draw-menu-sub"), None, on, false, t).on_click(cx.listener(move |this, _, window, cx| this.start_drawing_mode(surface, !on, window, cx))));
         }
         let pop = pop.on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_attach_menu(cx)));
         div().absolute().left_0().bottom(relative(1.)).pb(t.space_1_5).child(folio_ui::motion::pop_in(pop, SharedString::from(format!("quill-menu-{sid}")), t)).into_any_element()

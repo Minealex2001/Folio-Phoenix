@@ -147,6 +147,7 @@ mod paste;
 mod web_save;
 mod page_code;
 mod image;
+mod page_draw;
 mod page_ext;
 mod emoji_pop;
 mod page_header;

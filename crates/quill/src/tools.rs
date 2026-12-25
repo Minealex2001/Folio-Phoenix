@@ -1082,6 +1082,7 @@ pub fn describe_call(call: &ToolCall) -> String {
         T_EDIT_EVENT => tr!("quillcore-tools-edit-event"),
         T_DELETE_EVENT => tr!("quillcore-tools-delete-event"),
         T_LIST_PAGES => if p.is_empty() { tr!("quillcore-tools-list-tree") } else { tr!("quillcore-tools-list-subpages") },
+        n if crate::pictures::is_picture(n) => tr!("quillcore-tools-picture"),
         n if crate::web::is_web(n) => crate::web::describe_call(call),
         _ => tr!("quillcore-tools-unknown"),
     }

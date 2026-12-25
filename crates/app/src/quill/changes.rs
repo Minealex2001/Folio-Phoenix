@@ -458,6 +458,10 @@ impl QuillHub {
                     a.used_external(&server, remote);
                 }
             }
+            HostMsg::Picture(what, shape) => {
+                self.propose_picture(turn, what, shape);
+                self.scroll_to_end();
+            }
             HostMsg::WebUsed(u) => {
                 if let Some(a) = self.acts_of(turn) {
                     a.used_web(&u);

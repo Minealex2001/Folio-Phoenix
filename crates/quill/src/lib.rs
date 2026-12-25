@@ -7,6 +7,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hearing;
 pub mod cloud;
+pub mod pictures;
 pub mod actions;
 pub mod agent;
 pub mod ask;

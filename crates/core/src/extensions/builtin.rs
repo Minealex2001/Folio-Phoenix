@@ -162,6 +162,7 @@ fn commands(lang: Lang) -> Vec<CommandDesc> {
         command(lang, "duplicate-previous", "duplicate duplicar copiar", Inline, CommandTarget::Action),
         // Quill inside the editor: the host offers them only while Quill is on.
         command(lang, "quill", "quill ia ai asistente escribir redactar", Advanced, CommandTarget::Action),
+        command(lang, "quill-image", "quill imagen image crear create dibujar draw picture foto ia ai", Media, CommandTarget::Action),
         command(lang, "quill-translate-page", "quill traducir translate idioma ia ai pagina", Advanced, CommandTarget::Action),
     ]
 }

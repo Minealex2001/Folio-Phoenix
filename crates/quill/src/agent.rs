@@ -289,7 +289,7 @@ pub async fn run_turn_later(
             // Old Spanish names and arguments (an old conversation, a model that remembers them) → today's.
             let call = &crate::tools::normalized(call);
             // Quill's own: the registry and the web tools (offered only when the user turned the web on).
-            let own = tools::find(&call.name).is_some() || crate::web::is_web(&call.name);
+            let own = tools::find(&call.name).is_some() || crate::web::is_web(&call.name) || crate::pictures::is_picture(&call.name);
             let summary = if own { tools::describe_call(call) } else { host.describe(call).unwrap_or_else(|| call.name.clone()) };
             if !offered.contains(&call.name) {
                 folio_log::warn("quill: model asked for a tool that was not offered", &[("tool", folio_log::text(&call.name)), ("is_quill_tool", own.into()), ("valid_json", call.valid_json.into())]);

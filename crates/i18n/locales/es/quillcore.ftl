@@ -57,3 +57,14 @@ quillcore-cloud-out-eu = Fuera de la UE
 quillcore-cloud-keeps-nothing = no guarda nada
 quillcore-cloud-keeps-some = puede guardarlo un tiempo
 quillcore-cloud-not-sent = Tu pregunta no se ha enviado.
+quillcore-pictures-cost = { $n ->
+    [one] 1 gota
+   *[other] { $shown } gotas
+ } · quedan { $left }
+quillcore-pictures-drops = { $n ->
+    [one] 1 gota
+   *[other] { $shown } gotas
+ }
+quillcore-pictures-no-limit = Sin límite
+quillcore-pictures-no-model = Esta clave no tiene ningún modelo que dibuje.
+quillcore-tools-picture = Preparando una imagen

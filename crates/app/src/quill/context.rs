@@ -357,7 +357,7 @@ pub fn in_history(t: &UiTurn) -> bool {
 }
 
 pub fn turn_of(t: &UiTurn) -> Turn {
-    Turn { question: t.question.clone(), answer: t.text.clone() }
+    Turn { question: t.question.clone(), answer: super::draw::answer_for_model(t, t.text.clone()) }
 }
 
 /// The turn with its markers replaced by its sources' titles (for the summary).
@@ -366,7 +366,7 @@ pub fn titled_turn_of(t: &UiTurn) -> Turn {
         TurnState::Done { citations, .. } => citations,
         _ => &[],
     };
-    Turn { question: t.question.clone(), answer: budget::answer_with_titles(&t.text, cites) }
+    Turn { question: t.question.clone(), answer: super::draw::answer_for_model(t, budget::answer_with_titles(&t.text, cites)) }
 }
 
 impl QuillHub {

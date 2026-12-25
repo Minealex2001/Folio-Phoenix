@@ -57,3 +57,14 @@ quillcore-cloud-out-eu = Outside the EU
 quillcore-cloud-keeps-nothing = keeps nothing
 quillcore-cloud-keeps-some = may keep it for a while
 quillcore-cloud-not-sent = Your question was not sent.
+quillcore-pictures-cost = { $n ->
+    [one] 1 drop
+   *[other] { $shown } drops
+ } · { $left } left
+quillcore-pictures-drops = { $n ->
+    [one] 1 drop
+   *[other] { $shown } drops
+ }
+quillcore-pictures-no-limit = No limit
+quillcore-pictures-no-model = This key has no model that draws.
+quillcore-tools-picture = Preparing a picture
