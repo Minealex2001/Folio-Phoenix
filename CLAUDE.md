@@ -350,6 +350,8 @@ Decidido por el dueño (2026-12-10):
   que la calidad no es la misma. **Quill Cloud** (2026-12-25, `docs/QUILL_CLOUD.md`, maqueta aprobada `crates/ui/mockup/quill-cloud/`): servidor
   (`crates/cloud-server/src/ink/`, `cloud-proto/src/ink.rs`, migración 18, página del panel) y Folio (`crates/quill/src/cloud.rs`, `quill/cloud_ui.rs`; en Android, `quill.rs`), hechos; sin probar con un proveedor de verdad. Un envoltorio de `ChatProvider` tiene que reenviar `answered_by`. Varios proveedores con balanceador, también
   en servidores propios. **En Folio no salen nombres de modelos**, solo «Rápida» / «Capaz». Nada de lo que se pregunta se registra ni se guarda.
+  Transcribir reuniones y crear imágenes en la nube (2026-12-25): hecho el servidor (`ink/media.rs`, `llm/src/media.rs`, panel) y el núcleo que parte y comprime la
+  grabación (`meeting/src/far.rs`, `flac.rs`); en Folio aún no se ve. Maqueta `crates/ui/mockup/quill-voz/`. Texto, voz e imagen piden permiso por separado (`cloud::What`).
 - Memoria automática (hechos de chats, notas y reuniones), visible y editable, con un interruptor por
   fuente y chat temporal. Memoria e índice viven dentro de cada libreta, cifrados con ella; Quill no cruza
   datos entre libretas. Aprender con un modelo local está activado por defecto si el PC puede.

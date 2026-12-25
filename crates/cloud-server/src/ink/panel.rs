@@ -9,8 +9,8 @@ use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use folio_cloud_proto::Uuid;
-use folio_cloud_proto::ink::Place;
-use folio_llm::ErrorKind;
+use folio_cloud_proto::ink::{PICTURE, Place, VOICE};
+use folio_llm::{ErrorKind, media};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use webauthn_rs::prelude::Url;
@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 
 use super::balance::{key_id, route_id};
 use super::relay::{client, status_of};
-use super::{Key, Model, Provider, Setup};
+use super::{Key, Model, Provider, Route, Setup};
 use crate::App;
 use crate::admin::db::AdminWho;
 use crate::admin::{Admin, AdminErr, Body, Res, done};
@@ -42,12 +42,15 @@ fn seen(app: &App, db: &Db) -> anyhow::Result<Value> {
             })
         })
         .collect();
-    let mut models = serde_json::to_value(&s.models)?;
-    for (v, m) in models.as_array_mut().into_iter().flatten().zip(&s.models) {
+    let model = |m: &Model| -> anyhow::Result<Value> {
+        let mut v = serde_json::to_value(m)?;
         for (v, r) in v["routes"].as_array_mut().into_iter().flatten().zip(&m.routes) {
             v["rests"] = json!(l.back_in(&route_id(r), now));
         }
-    }
+        Ok(v)
+    };
+    let models = s.models.iter().map(model).collect::<Result<Vec<_>, _>>()?;
+    let (voice, picture) = (model(&s.voice)?, model(&s.picture)?);
     // What there is to choose from, and where each one is by itself.
     let kinds: Vec<Value> = ["mistral", "openai", "anthropic", "gemini", "meta", "deepseek", "ollama", "lmstudio", "compat"]
         .iter()
@@ -56,10 +59,10 @@ fn seen(app: &App, db: &Db) -> anyhow::Result<Value> {
             let kind = p.kind()?;
             let url = if *k == "compat" { "" } else { kind.default_base_url() };
             let place = if *k == "compat" || !kind.needs_key() { Place::Home } else if url.contains("//eu.") || url.contains(".eu.") { Place::Eu } else { Place::Other };
-            Some(json!({ "kind": k, "name": if *k == "compat" { "" } else { kind.label() }, "url": url, "place": place, "needs_key": kind.needs_key() }))
+            Some(json!({ "kind": k, "name": if *k == "compat" { "" } else { kind.label() }, "url": url, "place": place, "needs_key": kind.needs_key(), "hears": media::hears(kind), "draws": media::draws(kind) }))
         })
         .collect();
-    Ok(json!({ "on": s.on, "own": app.is_own(), "cap": s.cap, "day": s.day, "providers": providers, "models": models, "kinds": kinds, "spent": spent.iter().map(|x| x.1).sum::<i64>() }))
+    Ok(json!({ "on": s.on, "own": app.is_own(), "cap": s.cap, "day": s.day, "providers": providers, "models": models, "voice": voice, "picture": picture, "pictures_day": s.pictures_day, "kinds": kinds, "spent": spent.iter().map(|x| x.1).sum::<i64>() }))
 }
 
 pub async fn get(State(a): State<Arc<Admin>>) -> Res {
@@ -93,17 +96,19 @@ pub struct Limits {
     on: bool,
     cap: Option<i64>,
     day: Option<u32>,
+    #[serde(default)]
+    pictures_day: Option<u32>,
 }
 
 pub async fn put(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho>, Body(l): Body<Limits>) -> Res {
-    if l.cap.is_some_and(|c| !money(c)) || l.day == Some(0) {
+    if l.cap.is_some_and(|c| !money(c)) || l.day == Some(0) || l.pictures_day == Some(0) {
         return Err(AdminErr::bad("limits"));
     }
     change(&a, who, move |_, s| {
-        if l.on && s.models.is_empty() {
+        if l.on && s.empty() {
             return Err(AdminErr::new(StatusCode::CONFLICT, "no_models", "there is nothing to offer yet"));
         }
-        (s.on, s.cap, s.day) = (l.on, l.cap, l.day);
+        (s.on, s.cap, s.day, s.pictures_day) = (l.on, l.cap, l.day, l.pictures_day);
         Ok(json!({ "what": if l.on { "on" } else { "off" } }))
     })
     .await
@@ -201,11 +206,11 @@ pub async fn drop_provider(State(a): State<Arc<Admin>>, Extension(who): Extensio
     change(&a, who, move |_, s| {
         let Some(i) = s.providers.iter().position(|p| p.id == id) else { return Err(AdminErr::gone()) };
         let p = s.providers.remove(i);
-        for m in &mut s.models {
+        for m in s.models.iter_mut().chain([&mut s.voice, &mut s.picture]) {
             m.routes.retain(|r| r.provider != id);
         }
         s.models.retain(|m| !m.routes.is_empty());
-        s.on &= !s.models.is_empty();
+        s.on &= !s.empty();
         Ok(json!({ "what": "provider_gone", "name": p.name }))
     })
     .await
@@ -237,7 +242,35 @@ pub async fn put_models(State(a): State<Arc<Admin>>, Extension(who): Extension<A
                 s.models[i].id = Uuid::new_v4().simple().to_string()[..8].into();
             }
         }
-        s.on &= !s.models.is_empty();
+        s.on &= !s.empty();
+        Ok(json!({ "what": "models" }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolGiven {
+    share: bool,
+    routes: Vec<Route>,
+}
+
+/// Who hears, or who draws: `voice` or `picture`. Nobody: it is not offered.
+pub async fn put_tool(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho>, Path(id): Path<String>, Body(g): Body<ToolGiven>) -> Res {
+    change(&a, who, move |_, s| {
+        let able = match id.as_str() {
+            VOICE => media::hears,
+            PICTURE => media::draws,
+            _ => return Err(AdminErr::gone()),
+        };
+        let good = |r: &Route| s.provider(&r.provider).and_then(Provider::kind).is_some_and(able) && !r.model.trim().is_empty() && short(&r.model, 120) && r.weight <= 1000 && (0..=10_000_000).contains(&r.each);
+        if g.routes.len() > MOST || !g.routes.iter().all(good) || (g.share && !g.routes.is_empty() && g.routes.iter().all(|r| r.weight == 0)) {
+            return Err(AdminErr::bad("models"));
+        }
+        let routes = g.routes.into_iter().map(|r| Route { provider: r.provider, model: r.model.trim().into(), weight: r.weight, each: r.each, ..Default::default() }).collect();
+        let m = Model { id: id.clone(), share: g.share, routes, ..Default::default() };
+        if id == VOICE { s.voice = m } else { s.picture = m }
+        s.on &= !s.empty();
         Ok(json!({ "what": "models" }))
     })
     .await

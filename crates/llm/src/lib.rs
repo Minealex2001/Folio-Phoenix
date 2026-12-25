@@ -12,6 +12,7 @@ pub mod anthropic;
 pub mod fake;
 pub mod gemini;
 pub mod lmstudio;
+pub mod media;
 pub mod ollama;
 pub mod openai;
 mod logged;

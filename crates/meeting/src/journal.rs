@@ -45,6 +45,8 @@ pub enum Rec {
     /// Speaker separation began. Read back, it means a crash during it: recovery skips it so that a
     /// recording is never blocked by it.
     Speakers,
+    /// What somebody else heard ([`crate::far`]) up to `until_ms`, since the one before.
+    Far { until_ms: i64, bits: Vec<crate::far::Bit> },
 }
 
 pub struct Journal {
@@ -88,6 +90,9 @@ pub struct State {
     pub finished: Option<(i64, Option<String>)>,
     pub started: bool,
     pub speakers_tried: bool,
+    /// How far, and what, somebody else heard.
+    pub far_until: i64,
+    pub far: Vec<crate::far::Bit>,
 }
 
 impl State {
@@ -147,6 +152,10 @@ pub fn read(dir: &Path) -> io::Result<State> {
             Rec::Stopped { duration_ms } => s.stopped = Some(duration_ms),
             Rec::Finished { duration_ms, audio, .. } => s.finished = Some((duration_ms, audio)),
             Rec::Speakers => s.speakers_tried = true,
+            Rec::Far { until_ms, bits } => {
+                s.far_until = until_ms;
+                s.far.extend(bits);
+            }
         }
     }
     s.segs.sort_by_key(|x| x.0);

@@ -10,7 +10,7 @@ use common::*;
 use folio_cloud::ink::{Provider, Route, Setup};
 use folio_cloud::plans::Text;
 use folio_cloud_proto::crypto::unb64url;
-use folio_cloud_proto::ink::{Ask, AskMsg, AskTool, DROP, Done, InkInfo, No, Piece, Place, Who};
+use folio_cloud_proto::ink::{Ask, AskMsg, AskPicture, AskTool, DROP, Done, Draw, DrawShape, Hear, HearVoice, HeardBit, InkInfo, No, Piece, Place, Task, Who};
 use folio_cloud_proto::wire;
 
 /// What nobody should ever find in the server.
@@ -23,7 +23,7 @@ fn provider(id: &str, m: &Model, place: Place) -> Provider {
 /// 1 € per million that goes in, 0,10 € if it was read already and 10 € what comes out: the answers of [`Model`] take
 /// 0,6 + 0,04 + 1 thousandths, 1640 millionths.
 fn route(provider: &str, model: &str) -> Route {
-    Route { provider: provider.into(), model: model.into(), weight: 1, price_in: 1_000_000, price_cached: Some(100_000), price_out: 10_000_000 }
+    Route { provider: provider.into(), model: model.into(), weight: 1, price_in: 1_000_000, price_cached: Some(100_000), price_out: 10_000_000, ..Default::default() }
 }
 const TAKES: i64 = 1640;
 
@@ -67,8 +67,14 @@ fn send(srv: &Server, c: &Client, sealed: &[u8]) -> ureq::http::Response<ureq::B
     agent.post(&format!("{}/ink/ask", srv.base)).header("Authorization", &format!("Bearer {}", c.session)).send(sealed).unwrap()
 }
 
-/// Ask, and read until the end.
 fn ask(srv: &Server, c: &Client, a: &Ask) -> (String, Result<Done, No>) {
+    let (text, _, end) = ask_all(srv, c, a);
+    (text, end)
+}
+
+/// Ask, and read until the end: what was said, what else came, and how it ended.
+fn ask_all(srv: &Server, c: &Client, a: &Ask) -> (String, Vec<Piece>, Result<Done, No>) {
+    let mut more = vec![];
     let r = send(srv, c, &a.seal(&info(srv, c).key, c.account).unwrap());
     assert_eq!((r.status().as_u16(), r.headers()["content-type"].to_str().unwrap()), (200, "text/event-stream"));
     let (mut open, mut text) = (a.answer(), String::new());
@@ -79,8 +85,9 @@ fn ask(srv: &Server, c: &Client, a: &Ask) -> (String, Result<Done, No>) {
         match open.open(&unb64url(p).unwrap()).unwrap() {
             Piece::Text(t) => text.push_str(&t),
             Piece::Think(_) => {}
-            Piece::Done(d) => return (text, Ok(d)),
-            Piece::No(n) => return (text, Err(n)),
+            Piece::Done(d) => return (text, more, Ok(d)),
+            Piece::No(n) => return (text, more, Err(n)),
+            p => more.push(p),
         }
     }
     panic!("it ended without saying so, after {text:?}");
@@ -258,6 +265,96 @@ async fn limits_and_the_door() {
         assert_eq!(info(&srv, &c), InkInfo::default());
         let r = send(&srv, &c, &question(&i, "fast").seal(&i.key, c.account).unwrap()).into_body().read_to_string().unwrap();
         assert!(r.starts_with("data: ") && m.heard().is_empty(), "it is off");
+    })
+    .await
+    .unwrap();
+}
+
+/// `ms` of silence, as WAV.
+fn wav(ms: u32) -> Vec<u8> {
+    let n = 32 * ms;
+    let mut b = b"RIFF".to_vec();
+    b.extend_from_slice(&(36 + n).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    for v in [16u32, 0x0001_0001, 16_000, 32_000, 0x0010_0002] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&n.to_le_bytes());
+    b.resize(b.len() + n as usize, 0);
+    b
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recordings_and_pictures() {
+    let srv = Server::start(&[]);
+    let m = Model::start().await;
+    let c = Client::signup(&srv, "a@example.test", "a").await;
+    tokio::task::spawn_blocking(move || {
+        setup(&srv, vec![Provider { kind: "mistral".into(), keys: vec![], ..provider("a", &m, Place::Eu) }, provider("b", &m, Place::Other)], &[("fast", vec![route("b", "good")])]);
+        assert!(info(&srv, &c).voice.is_none() && info(&srv, &c).picture.is_none());
+        let each = |provider: &str, model: &str, each: i64| Route { provider: provider.into(), model: model.into(), weight: 1, each, ..Default::default() };
+        let set = |f: &dyn Fn(&mut Setup)| {
+            let mut s = srv.db().ink_setup().unwrap();
+            f(&mut s);
+            srv.db().set_ink_setup(&s).unwrap();
+        };
+        set(&|s| {
+            s.voice.routes = vec![each("b", "down", 9000), each("b", "good", 3400)];
+            s.picture.routes = vec![each("b", "picture@high", 46_000)];
+        });
+        drops(&srv, 100);
+        let i = info(&srv, &c);
+        assert_eq!((i.voice.as_ref().unwrap().each, i.picture.as_ref().unwrap().each), (9000, 46_000));
+        assert_eq!(i.providers.len(), 1);
+        let task = |t: Task| Ask { talk: "t".into(), allow: i.providers.iter().map(|p| p.seal.clone()).collect(), task: Some(t), ..Ask::new() };
+        let hear = |ms: u32| Task::Hear(Hear { audio: wav(ms), language: Some("es".into()), voices: vec![HearVoice { name: "Ana".into(), audio: wav(100) }] });
+
+        // A minute and a half: the first one fails, and the second one charges its own.
+        let (_, got, end) = ask_all(&srv, &c, &task(hear(90_000)));
+        assert!(got == [Piece::Heard(vec![HeardBit { start_ms: 500, end_ms: 2000, who: "speaker_1".into(), text: SECRET.into() }])]);
+        let end = end.unwrap();
+        assert_eq!((end.cost, end.left), (5100, Some(94_900)));
+        assert_eq!(m.heard().len(), 2);
+        // One that is longer than it says costs what it is.
+        set(&|s| s.voice.routes = vec![each("b", "longer", 3000)]);
+        assert_eq!(ask(&srv, &c, &task(hear(1000))).1.unwrap().cost, 5951);
+
+        let draw = |shape| task(Task::Draw(Draw { what: SECRET.into(), shape }));
+        let (_, got, end) = ask_all(&srv, &c, &draw(DrawShape::Wide));
+        assert!(got == [Piece::Picture(AskPicture { mime: "image/png".into(), data: vec![0x89, b'P', b'N', b'G', 13, 10, 26, 10] })]);
+        assert_eq!(end.unwrap().cost, 46_000);
+        let asked = m.heard().pop().unwrap().body;
+        assert_eq!((asked["model"].as_str(), asked["quality"].as_str(), asked["size"].as_str()), (Some("picture"), Some("high"), Some("1536x1024")));
+        assert_eq!(ask(&srv, &c, &draw(DrawShape::Square)).1.unwrap_err(), No::Ink, "42,9 drops are not enough");
+        assert_eq!(info(&srv, &c).used.iter().map(|u| (u.model.as_str(), u.answers)).collect::<Vec<_>>(), [("picture", 1), ("voice", 2)]);
+
+        // Refused, it takes nothing.
+        drops(&srv, 1000);
+        set(&|s| s.picture.routes[0].model = "prude".into());
+        let was = left(&srv, &c);
+        assert_eq!(ask(&srv, &c, &draw(DrawShape::Tall)).1.unwrap_err(), No::Refused);
+        assert_eq!(left(&srv, &c), was);
+        set(&|s| (s.picture.routes[0].model, s.pictures_day) = ("good".into(), Some(1)));
+        assert_eq!(ask(&srv, &c, &draw(DrawShape::Tall)).1.unwrap_err(), No::Today);
+        ask(&srv, &c, &task(hear(1000))).1.unwrap();
+
+        m.heard();
+        for (t, why) in [
+            (Task::Hear(Hear { audio: b"not a recording".to_vec(), ..Default::default() }), No::Bad),
+            (Task::Hear(Hear { audio: wav(1000), language: Some("../x".into()), ..Default::default() }), No::Bad),
+            (Task::Hear(Hear { audio: wav(1000), voices: vec![HearVoice { name: "a\nb".into(), audio: vec![] }], ..Default::default() }), No::Bad),
+            (Task::Draw(Draw::default()), No::Bad),
+            (Task::Draw(Draw { what: "x".repeat(40_000), ..Default::default() }), No::Long),
+        ] {
+            assert_eq!(ask(&srv, &c, &task(t)).1.unwrap_err(), why);
+        }
+        assert_eq!(ask(&srv, &c, &Ask { eu: true, ..task(hear(1000)) }).1.unwrap_err(), No::Eu);
+        assert_eq!(ask(&srv, &c, &Ask { allow: vec![], ..task(hear(1000)) }).1.unwrap_err(), No::Allow);
+        set(&|s| s.voice.routes.clear());
+        assert_eq!(ask(&srv, &c, &task(hear(1000))).1.unwrap_err(), No::Model);
+        assert!(m.heard().is_empty());
+        nothing_stays(&srv);
     })
     .await
     .unwrap();

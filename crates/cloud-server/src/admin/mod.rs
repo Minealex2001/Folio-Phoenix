@@ -195,6 +195,7 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("DELETE", "/api/ink/providers/{id}", Confirmed),
         ("GET", "/api/ink/providers/{id}/models", SignedIn),
         ("PUT", "/api/ink/models", Confirmed),
+        ("PUT", "/api/ink/tools/{id}", Confirmed),
         ("GET", "/api/schools", SignedIn),
         ("PUT", "/api/schools", SignedIn),
         ("DELETE", "/api/schools/{domain}", SignedIn),
@@ -306,6 +307,7 @@ pub(crate) fn router(a: Arc<Admin>) -> Router {
         .route("/api/ink/providers/{id}", put(ink::put_provider).delete(ink::drop_provider))
         .route("/api/ink/providers/{id}/models", get(ink::models_of))
         .route("/api/ink/models", put(ink::put_models))
+        .route("/api/ink/tools/{id}", put(ink::put_tool))
         .route("/api/schools", get(billing::schools).put(billing::set_school))
         .route("/api/schools/{domain}", delete(billing::forget_school))
         .route("/api/accounts/{id}/plan", put(plans::give).delete(plans::take))

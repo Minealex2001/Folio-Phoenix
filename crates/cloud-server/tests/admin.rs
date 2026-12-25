@@ -852,6 +852,15 @@ async fn quill_cloud_is_set_up_and_its_keys_never_come_back() {
     assert_eq!(v["models"][0]["id"].as_str().unwrap().len(), 8);
     p.confirm();
     p.ok("PUT", "/api/ink", json!({ "on": true, "cap": 6000, "day": 200 }));
+    let tool = |provider: &str, model: &str| json!({ "share": false, "routes": [{ "provider": provider, "model": model, "weight": 1, "each": 3400 }] });
+    p.confirm();
+    assert_eq!(code_of(&p.call("PUT", "/api/ink/tools/smell", tool(&id, "x"))), (404, "gone"));
+    p.confirm();
+    assert_eq!(code_of(&p.call("PUT", "/api/ink/tools/voice", tool("nobody", "x"))), (400, "bad"));
+    p.confirm();
+    assert_eq!(p.ok("PUT", "/api/ink/tools/voice", tool(&id, "hears"))["voice"]["routes"][0]["each"], 3400);
+    p.confirm();
+    assert_eq!(p.ok("PUT", "/api/ink/tools/voice", json!({ "share": false, "routes": [] }))["voice"]["routes"], json!([]));
 
     // The bad key is skipped, and the good one goes to the provider: nowhere else.
     let c = Client::signup(&srv, "a@example.test", "a").await;

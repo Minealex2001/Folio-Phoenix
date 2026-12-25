@@ -78,6 +78,20 @@ demostrado su contraseña. La misma pregunta enviada dos veces no se contesta do
 - Si quien pregunta para la respuesta, paga lo que se llegó a escribir. Si queda poca tinta, se pide una respuesta más corta.
 - Pruebas: `crates/cloud-server/tests/ink.rs`; una busca lo preguntado y lo contestado en todos los ficheros del servidor.
 
+### Voz e imágenes
+
+La misma puerta y la misma tinta: `Ask::task` lleva un trozo de grabación (`Hear`, FLAC o WAV, 15 minutos como mucho, con unos segundos de quienes ya
+hablaron) o lo que hay que dibujar (`Draw`), y vuelve `Piece::Heard` o `Piece::Picture`. `crates/cloud-server/src/ink/media.rs`; con el proveedor habla
+`crates/llm/src/media.rs`.
+
+- En el panel tienen su propia lista de quién lo hace, por orden o repartido, con el precio por minuto o por imagen. `GET /ink` dice quién puede y lo máximo que gasta.
+- La voz se cobra por lo que dura el audio (lo mide el servidor; si el proveedor dice que era más, eso). La imagen, a precio fijo. Si falla, nada.
+- El permiso es aparte del de las preguntas: `quill-cloud-voice:<sello>` y `quill-cloud-picture:<sello>`.
+- Solo Mistral separa a quienes hablan. La etiqueta que pone vale para un trozo: por eso se le manda cómo suena cada uno (`speaker_references`).
+- `crates/meeting/src/far.rs` parte la grabación en trozos de unos diez minutos, donde hay silencio, y la comprime (`flac.rs`). Lo que vuelve se apunta en el
+  diario de la sesión: si se corta, sigue desde ahí. «Tú» es lo que suena más en el micrófono que en el sistema. El silencio no se manda.
+- Black Forest Labs, descartado: sus condiciones permiten entrenar con lo que recibe.
+
 ## En Folio
 
 - `crates/sync/src/ink.rs` (red) y `crates/quill/src/cloud.rs` (el proveedor, común a escritorio, web y teléfono): lo que ofrece el servidor (`now`), quién puede
@@ -97,4 +111,6 @@ demostrado su contraseña. La misma pregunta enviada dos veces no se contesta do
    su contrato para la web.
 3. **Q3, Folio (hecho el 2026-12-25; probado contra el servidor real con un proveedor de mentira):** la conexión en escritorio, web y Android; permiso, saldo,
    sin tinta, consumo.
-4. **Después:** transcribir reuniones y crear imágenes en la nube.
+4. **Q4, servidor de voz e imágenes (hecho el 2026-12-25; probado con proveedores de mentira):** y el núcleo que parte y comprime la grabación.
+5. **Q5, Folio:** transcribir y crear imágenes en escritorio, web y Android. Maqueta en `crates/ui/mockup/quill-voz/`, pendiente del visto bueno. Todavía no
+   se ve nada de esto en Folio.

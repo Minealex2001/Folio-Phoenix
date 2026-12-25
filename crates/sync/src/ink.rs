@@ -13,7 +13,7 @@ impl Account {
     /// `None`: this server has no Quill Cloud (an older one, or whoever runs it did not turn it on).
     pub async fn ink(&self) -> Result<Option<InkInfo>> {
         match self.t.cbor::<(), InkInfo>("GET", "/ink", None, true).await {
-            Ok(i) => Ok(Some(i).filter(|i| !i.key.is_empty() && !i.models.is_empty())),
+            Ok(i) => Ok(Some(i).filter(|i| !i.key.is_empty() && (!i.models.is_empty() || i.voice.is_some() || i.picture.is_some()))),
             Err(e) if http_status(&e) == Some(404) => Ok(None),
             Err(e) => Err(e),
         }

@@ -37,6 +37,26 @@ pub struct InkInfo {
     pub left_today: Option<u32>,
     /// What was used this month, by model.
     pub used: Vec<InkUsed>,
+    /// To make text out of a recording, and to draw. `None`: not here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<InkTool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<InkTool>,
+}
+
+/// What [`InkUsed::model`] says of a [`Task`].
+pub const VOICE: &str = "voice";
+pub const PICTURE: &str = "picture";
+/// The longest recording asked for at once: a longer one goes in pieces.
+pub const HEAR_MOST_MS: i64 = 15 * 60 * 1000;
+
+/// One that takes a [`Task`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct InkTool {
+    /// Which of [`InkInfo::providers`] may do it, by `seal`.
+    pub by: Vec<String>,
+    /// The most it takes: each minute, or each picture. In millionths of a euro.
+    pub each: i64,
 }
 
 /// One of the choices. Which model of which provider is behind it is only known to who runs the server.
@@ -111,6 +131,49 @@ pub struct Ask {
     pub tools: Vec<AskTool>,
     pub max_tokens: u32,
     pub temperature: f32,
+    /// Not a question but this: `model`, `messages` and what follows them are not looked at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Task>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Task {
+    Hear(Hear),
+    Draw(Draw),
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Hear {
+    /// FLAC or WAV, [`HEAR_MOST_MS`] at most.
+    #[serde(with = "serde_bytes")]
+    pub audio: Vec<u8>,
+    /// ISO 639-1. `None`: whatever it is.
+    pub language: Option<String>,
+    /// How those who spoke before sound: whoever is heard again keeps the name given here.
+    pub voices: Vec<HearVoice>,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HearVoice {
+    pub name: String,
+    #[serde(with = "serde_bytes")]
+    pub audio: Vec<u8>,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Draw {
+    pub what: String,
+    pub shape: DrawShape,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DrawShape {
+    #[default]
+    Square,
+    Wide,
+    Tall,
 }
 
 // A question is never in a log.
@@ -172,8 +235,19 @@ pub enum Piece {
     Text(String),
     /// Hidden reasoning.
     Think(String),
+    Heard(Vec<HeardBit>),
+    Picture(AskPicture),
     Done(Done),
     No(No),
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HeardBit {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    /// Of [`Hear::voices`], or a label that only holds within this answer. Empty: voices are not told apart.
+    pub who: String,
+    pub text: String,
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]

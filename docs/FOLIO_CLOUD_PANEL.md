@@ -131,15 +131,16 @@ días), `delete_own {email}`, `keep_own {email}` y `email_own {email, from}` (lo
 
 ### Quill Cloud
 
-Módulo `crates/cloud-server/src/ink/` (`mod.rs` ajustes y gotas, `balance.rs` a quién se pregunta, `relay.rs` lo que habla con Folio, `panel.rs`); página en
+Módulo `crates/cloud-server/src/ink/` (`mod.rs` ajustes y gotas, `balance.rs` a quién se pregunta, `relay.rs` lo que habla con Folio, `media.rs` voz e imágenes, `panel.rs`); página en
 `src/web/admin/ink.js`. Igual en el servidor de Folio y en uno propio; en el propio no hay tinta.
 
 | Ruta | Qué hace |
 |---|---|
 | `GET /api/ink` | Todo: `on`, `cap` (céntimos al mes), `day` (gotas por persona y día; en un servidor propio, respuestas), proveedores con lo gastado (millonésimas de euro), modelos y los tipos de proveedor que hay. `rests`: segundos hasta que se vuelve a probar |
-| `PUT /api/ink` | `{on, cap, day}`. Con passkey |
+| `PUT /api/ink` | `{on, cap, day, pictures_day}`. Con passkey |
 | `POST /api/ink/providers`, `PUT`, `DELETE …/{id}` | `{name, kind, url, place, keeps_nothing, cap, keep, keys}`. Con passkey. `keep`: claves que se quedan, por id; `keys`: nuevas. Borrar uno quita los modelos que solo dependían de él |
 | `GET /api/ink/providers/{id}/models` | Se los pregunta al proveedor: también dice si la clave vale |
+| `PUT /api/ink/tools/voice`, `…/picture` | Quién transcribe y quién dibuja: `{share, routes: [{provider, model, weight, each}]}`; `each`, en millonésimas de euro por minuto o por imagen. Sin rutas, no se ofrece. La calidad de una imagen va en el modelo, tras una `@`. Con passkey |
 | `PUT /api/ink/models` | La lista entera, en su orden. Con passkey. Precios en millonésimas de euro por millón de tokens |
 
 - Una clave solo se escribe. Se guarda cifrada con el secreto del servidor y el panel enseña sus cuatro últimas letras. **Cambiar la dirección de un proveedor

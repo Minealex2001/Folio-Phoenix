@@ -269,7 +269,7 @@ fn count_speakers(lines: &[Line]) -> usize {
 }
 
 /// One track of the stored segments between two recording times, 16 kHz (silence where nothing is stored).
-fn read_track(dir: &Path, segs: &[(u32, i64, u32)], lane: Lane, from_ms: i64, to_ms: i64) -> Vec<f32> {
+pub(crate) fn read_track(dir: &Path, segs: &[(u32, i64, u32)], lane: Lane, from_ms: i64, to_ms: i64) -> Vec<f32> {
     let per_ms = SEG_RATE as i64 / 1000;
     let mut out = vec![0f32; ((to_ms - from_ms).max(0) * per_ms) as usize];
     for (n, t0, frames) in segs {

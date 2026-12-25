@@ -4,6 +4,7 @@
 //! - `mod.rs`: what is set up in the panel, and the ink: what each question took and what is left.
 //! - `balance.rs`: which provider answers.
 //! - `relay.rs`: `GET /ink` and `POST /ink/ask`, what Folio talks to.
+//! - `media.rs`: recordings made into text, and pictures.
 //! - `panel.rs`: the panel's part.
 //!
 //! **Nothing of a question or an answer is kept or logged**, nor the provider's words when it refuses one (it may
@@ -13,13 +14,14 @@
 //! ([`folio_cloud_proto::ink::DROP`]). A server of one's own counts no ink: only what is spent, and answers a day if wanted.
 
 pub(crate) mod balance;
+pub(crate) mod media;
 pub(crate) mod panel;
 pub(crate) mod relay;
 
 use anyhow::Result;
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::crypto::{self, X25519Pair, b64url, unb64url};
-use folio_cloud_proto::ink::{DROP, Ink, InkUsed, Place};
+use folio_cloud_proto::ink::{DROP, Ink, InkUsed, PICTURE, Place, VOICE};
 use folio_llm::ProviderKind;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -68,6 +70,12 @@ pub struct Setup {
     pub cap: Option<i64>,
     /// The most a person may use in a day: drops in Folio's server, answers in one's own.
     pub day: Option<u32>,
+    /// Who makes text out of a recording, and who draws: without routes, nobody. Of [`Model`], only who does it and
+    /// how it is shared among them; of [`Route`], `each`.
+    pub voice: Model,
+    pub picture: Model,
+    /// The most pictures a person may ask for in a day.
+    pub pictures_day: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -122,6 +130,8 @@ pub struct Route {
     pub price_in: i64,
     pub price_cached: Option<i64>,
     pub price_out: i64,
+    /// Millionths of a euro each minute of a recording, or each picture.
+    pub each: i64,
 }
 
 impl Route {
@@ -192,6 +202,20 @@ impl Setup {
     pub fn model(&self, id: &str) -> Option<&Model> {
         self.models.iter().find(|m| m.id == id)
     }
+
+    /// There is nothing to offer.
+    pub(crate) fn empty(&self) -> bool {
+        self.models.is_empty() && self.voice.routes.is_empty() && self.picture.routes.is_empty()
+    }
+
+    /// [`VOICE`] or [`PICTURE`].
+    pub fn tool(&self, id: &str) -> Option<&Model> {
+        match id {
+            VOICE => Some(&self.voice),
+            PICTURE => Some(&self.picture),
+            _ => None,
+        }
+    }
 }
 
 // ------------------------------------------------------------------ the month
@@ -259,6 +283,11 @@ impl Db {
     /// (spent, answers) of an account since `from`.
     pub(crate) fn ink_since(&self, account: Uuid, from: i64) -> Result<(i64, u32)> {
         Ok(self.conn.query_row("SELECT COALESCE(SUM(cost + hold), 0), COUNT(*) FROM ink_use WHERE account_id = ?1 AND at >= ?2", params![account.to_string(), from], |r| Ok((r.get(0)?, r.get(1)?)))?)
+    }
+
+    /// How many of `model` since `from`.
+    pub(crate) fn ink_asked(&self, account: Uuid, model: &str, from: i64) -> Result<u32> {
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM ink_use WHERE account_id = ?1 AND model = ?2 AND at >= ?3", params![account.to_string(), model, from], |r| r.get(0))?)
     }
 
     pub(crate) fn ink_used(&self, account: Uuid) -> Result<Vec<InkUsed>> {

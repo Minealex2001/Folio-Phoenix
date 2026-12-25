@@ -5,7 +5,8 @@
 //! account ([`set_account`]) and brings it ([`refresh`]).
 //!
 //! **Permission.** What a person says yes to is each company that may answer, and the key of the server everything is sealed
-//! for: [`needed`] says what is missing. It is kept with the other permissions of the notebook, as [`COMPANY`] and [`KEY`]
+//! for: [`needed`] says what is missing. What is written, what a meeting records and what is to be drawn are asked about
+//! apart ([`What`]). It is kept with the other permissions of the notebook, as [`COMPANY`] and [`KEY`]
 //! entries. Only those agreed to are ever told to the server as allowed, so nobody else can answer.
 //!
 //! No model is named anywhere here: a person chooses «Fast» or «Capable» (owner, 2026-12-25).
@@ -13,18 +14,49 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use folio_cloud_proto::ink::{Ask, AskCall, AskMsg, AskPicture, AskTool, InkUsed, No, Piece, Who};
+use folio_cloud_proto::ink::{Ask, AskCall, AskMsg, AskPicture, AskTool, InkTool, InkUsed, No, PICTURE, Piece, Task, VOICE, Who};
 use folio_i18n::{Lang, tr};
 use folio_llm::{CancelToken, ChatDone, ChatEvent, ChatProvider, ChatRequest, Egress, ErrorKind, Later, LlmError, Message, ProviderKind, Role, ToolCall, Usage};
 use folio_sync::Account;
 use sha2::{Digest, Sha256};
 use web_time::Instant;
 
-pub use folio_cloud_proto::ink::{DROP, Ink, InkInfo, InkModel, InkProvider, Place};
+pub use folio_cloud_proto::ink::{DROP, Draw, DrawShape, HEAR_MOST_MS, Hear, HearVoice, HeardBit, Ink, InkInfo, InkModel, InkProvider, Place};
 
 /// A permission for one company ([`InkProvider::seal`]) and for the server's key, in the notebook's list.
 pub const COMPANY: &str = "quill-cloud:";
 pub const KEY: &str = "quill-cloud-key:";
+
+/// What is sent: each has its own companies and its own permission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    Text,
+    /// The recording of a meeting.
+    Voice,
+    /// What a picture is to be of.
+    Picture,
+}
+
+impl What {
+    const ALL: [What; 3] = [What::Text, What::Voice, What::Picture];
+
+    fn prefix(self) -> &'static str {
+        match self {
+            What::Text => COMPANY,
+            What::Voice => "quill-cloud-voice:",
+            What::Picture => "quill-cloud-picture:",
+        }
+    }
+
+    /// As the server calls it.
+    fn id(self) -> &'static str {
+        match self {
+            What::Text => "",
+            What::Voice => VOICE,
+            What::Picture => PICTURE,
+        }
+    }
+}
 
 #[derive(Default)]
 struct Shared {
@@ -102,7 +134,35 @@ pub fn who(p: &InkProvider) -> String {
 
 /// Who may answer. `eu`: only those of the European Union, and the server's own.
 pub fn companies(info: &InkInfo, eu: bool) -> Vec<&InkProvider> {
-    info.providers.iter().filter(|p| !eu || p.place != Place::Other).collect()
+    companies_of(info, What::Text, eu)
+}
+
+pub fn companies_of(info: &InkInfo, what: What, eu: bool) -> Vec<&InkProvider> {
+    let does = |seal: &String| match what {
+        What::Text => info.models.iter().any(|m| m.by.contains(seal)),
+        w => tool(info, w).is_some_and(|t| t.by.contains(seal)),
+    };
+    info.providers.iter().filter(|p| (!eu || p.place != Place::Other) && does(&p.seal)).collect()
+}
+
+fn tool(info: &InkInfo, what: What) -> Option<&InkTool> {
+    match what {
+        What::Text => None,
+        What::Voice => info.voice.as_ref(),
+        What::Picture => info.picture.as_ref(),
+    }
+}
+
+/// Whether there is somebody to do it.
+pub fn offers(info: &InkInfo, what: What, eu: bool) -> bool {
+    !companies_of(info, what, eu).is_empty()
+}
+
+/// Whole drops it takes at most: so many milliseconds of recording, or one picture. `None`: nothing is counted.
+pub fn takes(info: &InkInfo, what: What, ms: i64) -> Option<i64> {
+    info.ink.as_ref()?;
+    let each = tool(info, what)?.each;
+    Some(drops(if what == What::Voice { (i128::from(each) * i128::from(ms.max(0)) / 60_000) as i64 } else { each }))
 }
 
 /// The choices somebody of [`companies`] can answer.
@@ -118,7 +178,11 @@ fn key_entry(info: &InkInfo) -> String {
 
 /// The permissions that are missing among `given` to ask anybody of [`companies`].
 pub fn needed(info: &InkInfo, eu: bool, given: &[String]) -> Vec<String> {
-    let all = companies(info, eu).into_iter().map(|p| format!("{COMPANY}{}", p.seal)).chain([key_entry(info)]);
+    needed_of(info, What::Text, eu, given)
+}
+
+pub fn needed_of(info: &InkInfo, what: What, eu: bool, given: &[String]) -> Vec<String> {
+    let all = companies_of(info, what, eu).into_iter().map(|p| format!("{}{}", what.prefix(), p.seal)).chain([key_entry(info)]);
     all.filter(|e| !given.contains(e)).collect()
 }
 
@@ -128,7 +192,7 @@ pub fn key_changed(info: &InkInfo, given: &[String]) -> bool {
 }
 
 pub fn is_permission(entry: &str) -> bool {
-    entry.starts_with(COMPANY) || entry.starts_with(KEY)
+    entry.starts_with(KEY) || What::ALL.iter().any(|w| entry.starts_with(w.prefix()))
 }
 
 /// Whether it can be asked with what `given` says. While it is not known who there is, whoever said yes once is not asked
@@ -136,14 +200,18 @@ pub fn is_permission(entry: &str) -> bool {
 pub fn agreed(eu: bool, given: &[String]) -> bool {
     match &shared().info {
         Some(i) => needed(i, eu, given).is_empty(),
-        None => given.iter().any(|g| is_permission(g)),
+        None => given.iter().any(|g| g.starts_with(COMPANY)),
     }
 }
 
 /// `given`, with the permissions that are missing now; those that are of no use any more are dropped.
 pub fn agree(eu: bool, given: &mut Vec<String>) {
+    agree_to(What::Text, eu, given);
+}
+
+pub fn agree_to(what: What, eu: bool, given: &mut Vec<String>) {
     let Some(info) = now() else { return };
-    let missing = needed(&info, eu, given);
+    let missing = needed_of(&info, what, eu, given);
     given.retain(|g| !g.starts_with(KEY) || *g == key_entry(&info));
     given.extend(missing);
 }
@@ -346,6 +414,7 @@ impl Cloud {
                     on_event(ChatEvent::Token(t));
                 }
                 Some(Piece::Think(t)) => on_event(ChatEvent::Reasoning(t)),
+                Some(Piece::Heard(_) | Piece::Picture(_)) => {}
                 Some(Piece::No(n)) => {
                     ran_out(n);
                     folio_log::warn("quill: cloud: no answer", &[("why", folio_log::text(format!("{n:?}")))]);
@@ -374,6 +443,63 @@ impl Cloud {
                     });
                 }
             }
+        }
+    }
+}
+
+/// What is said in `h`, and the company that heard it. `talk`: the same for all the pieces of a recording, so that the
+/// same one hears them.
+pub async fn hear(h: Hear, talk: &str, eu: bool, given: &[String], cancel: &CancelToken) -> Result<(Vec<HeardBit>, String), LlmError> {
+    match done(What::Voice, Task::Hear(h), talk, eu, given, cancel).await? {
+        (Piece::Heard(v), by) => Ok((v, by)),
+        _ => Err(said(No::Cut)),
+    }
+}
+
+/// The picture, and the company that drew it.
+pub async fn draw(d: Draw, eu: bool, given: &[String], cancel: &CancelToken) -> Result<(AskPicture, String), LlmError> {
+    match done(What::Picture, Task::Draw(d), "", eu, given, cancel).await? {
+        (Piece::Picture(p), by) => Ok((p, by)),
+        _ => Err(said(No::Cut)),
+    }
+}
+
+async fn done(what: What, task: Task, talk: &str, eu: bool, given: &[String], cancel: &CancelToken) -> Result<(Piece, String), LlmError> {
+    let (account, info) = {
+        let s = shared();
+        (s.account.clone(), s.info.clone())
+    };
+    let account = account.ok_or_else(|| LlmError::new(ErrorKind::Auth, tr!("quillcore-cloud-signed-out")))?;
+    let Some(info) = info else {
+        return Err(LlmError::new(ErrorKind::Network, tr!("quillcore-cloud-offline")).with_detail("what there is is not known yet"));
+    };
+    if !offers(&info, what, eu) {
+        return Err(said(if tool(&info, what).is_some() { No::Eu } else { No::Model }));
+    }
+    if !needed_of(&info, what, eu, given).is_empty() {
+        return Err(said(No::Allow));
+    }
+    let ask = Ask { talk: talk.into(), eu, allow: companies_of(&info, what, eu).into_iter().map(|p| p.seal.clone()).collect(), task: Some(task), ..Ask::new() };
+    let begun = Instant::now();
+    let stop = || cancel.is_cancelled();
+    let mut answer = account.ink_ask(&info.key, &ask).map_err(failed)?;
+    let mut got = None;
+    loop {
+        match answer.next(&stop).await.map_err(failed)? {
+            None => return Err(LlmError::cancelled()),
+            Some(Piece::No(n)) => {
+                ran_out(n);
+                folio_log::warn("quill: cloud: not done", &[("what", folio_log::text(what.id())), ("why", folio_log::text(format!("{n:?}")))]);
+                return Err(said(n));
+            }
+            Some(Piece::Done(d)) => {
+                count(what.id(), d.cost);
+                folio_log::info("quill: cloud: done", &[("what", folio_log::text(what.id())), ("ms", (begun.elapsed().as_millis() as i64).into())]);
+                let by = info.providers.iter().find(|p| p.seal == d.by).map(who).unwrap_or_default();
+                return got.map(|g| (g, by)).ok_or_else(|| said(No::Cut));
+            }
+            Some(p @ (Piece::Heard(_) | Piece::Picture(_))) => got = Some(p),
+            Some(_) => {}
         }
     }
 }
@@ -428,6 +554,21 @@ mod tests {
         i.key = vec![8; 32];
         assert!(key_changed(&i, &given) && needed(&i, true, &given).len() == 1);
         assert!(!key_changed(&i, &[]), "the first one is not another one");
+    }
+
+    #[test]
+    fn each_thing_has_its_own_companies_and_its_own_permission() {
+        let mut i = info();
+        assert!(!offers(&i, What::Voice, false));
+        i.providers.push(InkProvider { seal: "ears".into(), place: Place::Eu, ..Default::default() });
+        i.voice = Some(InkTool { by: vec!["ears".into()], each: 3400 });
+        let text = needed(&i, false, &[]);
+        assert_eq!(text.len(), 3, "who only hears is not asked about to write");
+        assert_eq!(needed_of(&i, What::Voice, true, &text), ["quill-cloud-voice:ears"]);
+        assert!(is_permission("quill-cloud-voice:ears"));
+        assert_eq!(takes(&i, What::Voice, 3_600_000), None, "nothing is counted there");
+        i.ink = Some(Ink::default());
+        assert_eq!(takes(&i, What::Voice, 3_600_000), Some(204));
     }
 
     #[test]

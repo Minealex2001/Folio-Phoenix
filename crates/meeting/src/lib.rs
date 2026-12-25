@@ -32,6 +32,8 @@ pub mod capture;
 #[cfg(feature = "community1")]
 pub mod community1;
 pub mod dsp;
+pub mod far;
+pub mod flac;
 pub mod journal;
 pub mod models;
 #[cfg(not(target_os = "android"))]

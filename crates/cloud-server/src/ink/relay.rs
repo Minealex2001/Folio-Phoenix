@@ -16,7 +16,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::crypto::{b64url, hex};
-use folio_cloud_proto::ink::{Answer, Ask, AskCall, AskMsg, DROP, Done, InkInfo, InkModel, InkProvider, No, Piece, Who};
+use folio_cloud_proto::ink::{Answer, Ask, AskCall, AskMsg, DROP, Done, InkInfo, InkModel, InkProvider, InkTool, No, PICTURE, Piece, VOICE, Who};
 use folio_cloud_proto::wire;
 use folio_llm::{AnthropicProvider, CancelToken, ChatDone, ChatEvent, ChatProvider, ChatRequest, ErrorKind, GeminiProvider, ImagePart, LlmError, Message, OllamaNative, OpenAiCompat, ProviderConfig, ProviderKind, Role, ToolCall, ToolSpec};
 use sha2::{Digest, Sha256};
@@ -45,9 +45,9 @@ const TOGETHER: Duration = Duration::from_millis(50);
 const MOST_OUT: u32 = 16_000;
 const LEAST_OUT: i64 = 200;
 /// What a picture may count for, in tokens.
-const PICTURE: u64 = 1600;
+const SEEN: u64 = 1600;
 
-fn live(app: &App) -> MutexGuard<'_, Live> {
+pub(super) fn live(app: &App) -> MutexGuard<'_, Live> {
     app.ink.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -73,10 +73,18 @@ pub async fn info(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
                 })
                 .filter(|m| !m.by.is_empty())
                 .collect();
+            let tool = |id: &str| {
+                let m = s.tool(id)?;
+                let mut by = by(m);
+                by.sort();
+                by.dedup();
+                (!by.is_empty()).then(|| InkTool { by, each: m.routes.iter().map(|r| r.each).max().unwrap_or(0) })
+            };
+            let (voice, picture) = (tool(VOICE), tool(PICTURE));
             let providers = s
                 .providers
                 .iter()
-                .filter(|p| models.iter().any(|m| m.by.contains(&p.seal())))
+                .filter(|p| models.iter().map(|m| &m.by).chain([&voice, &picture].into_iter().flatten().map(|t| &t.by)).any(|by| by.contains(&p.seal())))
                 .map(|p| InkProvider { seal: p.seal(), name: p.name.clone(), place: p.place, keeps_nothing: p.keeps_nothing })
                 .collect();
             let ink = if own { None } else { Some(folio_cloud_proto::ink::Ink { page: crate::billing::page(&a, db)?, ..db.ink_of(who)? }) };
@@ -84,7 +92,7 @@ pub async fn info(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
                 Some(d) => Some(d.saturating_sub(db.ink_since(who, now_ms() - DAY_MS)?.1)),
                 None => None,
             };
-            Ok(InkInfo { key: pair(&a.setup)?.public().to_vec(), models, providers, ink, left_today, used: db.ink_used(who)? })
+            Ok(InkInfo { key: pair(&a.setup)?.public().to_vec(), models, providers, ink, left_today, used: db.ink_used(who)?, voice, picture })
         })
         .await?;
     Ok(cbor(wire::encode(&v)))
@@ -151,7 +159,11 @@ pub async fn ask(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> R
     }
     tokio::task::spawn_blocking(move || {
         let app = seat.app.clone();
-        let last = match answer(&app, who, &id, &ask, &mut out, &stop) {
+        let went = match &ask.task {
+            Some(t) => super::media::answer(&app, who, &id, &ask, t, &mut out, &stop),
+            None => answer(&app, who, &id, &ask, &mut out, &stop),
+        };
+        let last = match went {
             Ok(d) => Piece::Done(d),
             Err(e) => match e.downcast::<Say>() {
                 Ok(n) => Piece::No(if n.0 == No::Cut || late.load(Ordering::SeqCst) { No::Cut } else { n.0 }),
@@ -185,7 +197,7 @@ fn stream(rx: mpsc::Receiver<Vec<u8>>) -> Response {
     r
 }
 
-struct Out {
+pub(super) struct Out {
     answer: Answer,
     tx: mpsc::Sender<Vec<u8>>,
 }
@@ -197,7 +209,7 @@ impl Out {
     }
 
     /// From a thread that may wait. `false`: nobody listens any more.
-    fn say_now(&mut self, p: &Piece) -> bool {
+    pub(super) fn say_now(&mut self, p: &Piece) -> bool {
         let b = self.answer.seal(p);
         self.tx.blocking_send(b).is_ok()
     }
@@ -214,7 +226,7 @@ impl std::fmt::Display for Say {
 
 impl std::error::Error for Say {}
 
-fn no<T>(n: No) -> anyhow::Result<T> {
+pub(super) fn no<T>(n: No) -> anyhow::Result<T> {
     Err(anyhow::Error::new(Say(n)))
 }
 
@@ -222,7 +234,7 @@ fn no<T>(n: No) -> anyhow::Result<T> {
 fn weigh(a: &Ask) -> u64 {
     let of = |m: &AskMsg| m.text.len() + m.calls.iter().map(|c| c.name.len() + c.args.len()).sum::<usize>() + 12;
     let text = a.messages.iter().map(of).sum::<usize>() + a.tools.iter().map(|t| t.name.len() + t.about.len() + t.params.len() + 12).sum::<usize>();
-    (text / 3) as u64 + a.messages.iter().map(|m| m.pictures.len() as u64).sum::<u64>() * PICTURE
+    (text / 3) as u64 + a.messages.iter().map(|m| m.pictures.len() as u64).sum::<u64>() * SEEN
 }
 
 fn request(a: &Ask, max: u32) -> anyhow::Result<ChatRequest> {
@@ -348,17 +360,9 @@ fn ask_each(app: &App, a: &Ask, max: u32, weight: u64, near: &[(Provider, Route)
     for (p, r) in near {
         // It must not find out that it is the same person in two places: the key is of this conversation and of it alone.
         req.cache_key = (!a.talk.is_empty()).then(|| hex(&Sha256::digest(format!("{}\0{}", a.talk, p.id).as_bytes())[..16]));
-        let keys: Vec<Option<super::Key>> = if p.keys.is_empty() { vec![None] } else { live(app).keys(p, Instant::now()).into_iter().cloned().map(Some).collect() };
-        for k in keys {
+        for (kid, secret) in secrets(app, p) {
             if stop.is_cancelled() {
                 return Err((No::Cut, None));
-            }
-            let kid = k.as_ref().map(|k| key_id(&p.id, &k.id));
-            let secret = k.as_ref().and_then(|k| k.open(&app.setup, &p.id));
-            if k.is_some() && secret.is_none() {
-                folio_log::error("ink: a key does not open with this server's secret", &[("provider", folio_log::text(&p.id))]);
-                live(app).failed(&kid.unwrap_or_default(), Instant::now());
-                continue;
             }
             let Some(c) = client(p, &r.model, secret, SILENT) else { continue };
             let mut w = Written::new(out, stop);
@@ -379,34 +383,78 @@ fn ask_each(app: &App, a: &Ask, max: u32, weight: u64, near: &[(Provider, Route)
                     // Whoever stops it has what was written; one that breaks takes nothing.
                     return Err((No::Cut, left.then(|| took(p, r, weight, 0, wrote / 3 + 1))));
                 }
-                Err(e) => {
-                    if e.kind != ErrorKind::Cancelled {
-                        folio_log::warn(
-                            "ink: a provider did not answer",
-                            &[("provider", folio_log::text(&p.id)), ("model", folio_log::text(&r.model)), ("kind", folio_log::text(format!("{:?}", e.kind))), ("status", status_of(&e).into()), ("ms", (begun.elapsed().as_millis() as u64).into())],
-                        );
+                Err(e) => match refused(app, p, r, kid.as_deref(), &e, begun) {
+                    Next::Key => {}
+                    Next::Provider(n) => {
+                        why = n.unwrap_or(why);
+                        break;
                     }
-                    match e.kind {
-                        ErrorKind::Cancelled => return Err((No::Cut, None)),
-                        // It is the key's: the next one may be good.
-                        ErrorKind::Auth | ErrorKind::RateLimit if kid.is_some() => {
-                            live(app).failed(&kid.unwrap_or_default(), Instant::now());
-                            continue;
-                        }
-                        ErrorKind::ContextTooLong => why = No::Long,
-                        ErrorKind::ToolsUnsupported => why = No::Tools,
-                        ErrorKind::BadRequest => why = No::Refused,
-                        _ => live(app).failed(&route_id(r), Instant::now()),
-                    }
-                    break;
-                }
+                    Next::Stop => return Err((No::Cut, None)),
+                },
             }
         }
     }
     Err((why, None))
 }
 
-fn took(p: &Provider, r: &Route, tokens_in: u64, cached: u64, out: u64) -> Took {
+/// A key's id, to say how it went, and the key. Neither: that provider takes none.
+type Opened = (Option<String>, Option<Zeroizing<String>>);
+
+/// The provider's keys, opened, in the order they are to be used.
+pub(super) fn secrets(app: &App, p: &Provider) -> Vec<Opened> {
+    if p.keys.is_empty() {
+        return vec![(None, None)];
+    }
+    let keys: Vec<super::Key> = live(app).keys(p, Instant::now()).into_iter().cloned().collect();
+    keys.into_iter()
+        .filter_map(|k| {
+            let id = key_id(&p.id, &k.id);
+            match k.open(&app.setup, &p.id) {
+                Some(s) => Some((Some(id), Some(s))),
+                None => {
+                    folio_log::error("ink: a key does not open with this server's secret", &[("provider", folio_log::text(&p.id))]);
+                    live(app).failed(&id, Instant::now());
+                    None
+                }
+            }
+        })
+        .collect()
+}
+
+/// Who is asked after one that did not answer.
+pub(super) enum Next {
+    /// The same one with another key.
+    Key,
+    /// Another one; and what to say if there is none.
+    Provider(Option<No>),
+    Stop,
+}
+
+pub(super) fn refused(app: &App, p: &Provider, r: &Route, kid: Option<&str>, e: &LlmError, begun: Instant) -> Next {
+    if e.kind == ErrorKind::Cancelled {
+        return Next::Stop;
+    }
+    folio_log::warn(
+        "ink: a provider did not answer",
+        &[("provider", folio_log::text(&p.id)), ("model", folio_log::text(&r.model)), ("kind", folio_log::text(format!("{:?}", e.kind))), ("status", status_of(e).into()), ("ms", (begun.elapsed().as_millis() as u64).into())],
+    );
+    Next::Provider(match (e.kind, kid) {
+        // It is the key's: the next one may be good.
+        (ErrorKind::Auth | ErrorKind::RateLimit, Some(k)) => {
+            live(app).failed(k, Instant::now());
+            return Next::Key;
+        }
+        (ErrorKind::ContextTooLong, _) => Some(No::Long),
+        (ErrorKind::ToolsUnsupported, _) => Some(No::Tools),
+        (ErrorKind::BadRequest, _) => Some(No::Refused),
+        _ => {
+            live(app).failed(&route_id(r), Instant::now());
+            None
+        }
+    })
+}
+
+pub(super) fn took(p: &Provider, r: &Route, tokens_in: u64, cached: u64, out: u64) -> Took {
     let n = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
     Took { provider: p.id.clone(), tokens_in: n(tokens_in), cached: n(cached), tokens_out: n(out), cost: r.cost(tokens_in, cached, out) }
 }
