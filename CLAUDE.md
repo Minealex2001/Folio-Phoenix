@@ -148,6 +148,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   eligió la segunda versión (`crates/ui/mockup/movil/index.html`): las cuatro secciones arriba y deslizables, árbol y panel de
   página como cajones, barra inferior de herramientas configurable (Árbol, Buscar, «+», Pestañas, Quill), paleta al tirar hacia
   abajo, barra del editor según el bloque. La primera (`v1.html`, cinco pestañas abajo) está descartada.
+  Tableta y lápiz (2026-12-20, propuesta sin validar): maqueta `crates/ui/mockup/tableta/` (horizontal = escritorio con los dedos,
+  vertical = riel de iconos, por debajo de ~700 px la del teléfono) y bloque «Dibujo» con lápiz en tableta y teléfono (también en
+  `movil/`, pantalla «Dibujo»); el motor de tinta de las maquetas está copiado en las dos y tiene que seguir igual. Detalle y
+  preguntas en el plan, § 6.
 - **Folio Cloud** (2026-12-20; plan en `docs/PLAN_FOLIO_CLOUD.md`, pagos en `docs/INVESTIGACION_PAGOS.md`). Decidido por el dueño:
   servidor nuevo en Rust (`folio-cloud`, SQLite, ligero) en `api.folio.com.es`; CRDT también para la estructura (base de la
   issue #59 primero); cuenta con **correo + passkey, sin QR**; **todo de extremo a extremo**, también las libretas sin
@@ -306,7 +310,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Entrar en la web con Folio (2026-12-23): `crates/cloud-server/src/oauth/`, solo el servidor (la web es otro repositorio). Una ruta
   para la web lleva `Access::Website`; un token suyo no abre nada más. Beta cerrada en `api.folio.com.es`; pruebas en `cloud-dev`.
   Maqueta del panel de administración aprobada (2026-12-22, con tres ediciones, planes, descuentos y licencias): `crates/ui/mockup/admin/`.
-  Borrador de PR #78 (no se fusiona; enlazado a la #59). **Toda escritura del almacén
+  PR #78 (enlazado a la #59; lo fusiona el dueño, que lo pidió listo el 2026-12-25). **Toda escritura del almacén
   comprueba el rol** con `self.require(Action::…)?`; un método nuevo que escriba sin esa línea hace fallar
   `roles::tests::every_writing_method_checks`.
 - Imágenes de referencia iniciales: los PNG «Folio 2.0…» y «Panel Folio 2.0…» en `E:\Repositories\Folio\`.
@@ -409,6 +413,9 @@ Decidido por el dueño (2026-12-10):
   sin direcciones locales, artículo a Markdown, búsqueda, catálogos de buscadores). Solo buscadores con API oficial y la
   clave del usuario; nunca leer páginas de resultados de Google, Bing… «Buscar en …» abre el navegador con el buscador
   elegido en Ajustes › General o en el primer uso (sin preseleccionar). «Guardar como página»: `web_save.rs`.
+  «Búsqueda básica» sin clave (dueño, 2026-12-20): Wikipedia (API de MediaWiki) y Marginalia (su API con la clave
+  compartida `public`, CC-BY-NC-SA y límite común que a menudo se agota; el dueño lo sabe y la eligió). Con Gemini, la
+  búsqueda de Google es la herramienta `web_search` (solo con facturación; un 429 de cuota se explica y bloquea la opción).
 - **Folio en segundo plano (bandeja, cerrar a bandeja, abrir al inicio) y la detección de llamadas son
   funciones de Folio, no de Quill**: van en los ajustes de la app y de Reuniones. Son requisito de Quill.
 
@@ -543,7 +550,8 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   `FOLIO_TEST_DOCS=1` (pruebas de `folio-llm` contra las páginas oficiales de contexto y precios),
   `FOLIO_QUILL_FAKE_MODELS` (un guion por pregunta; guiones `fake-tool:<nombre>[:<json>]|…`, `fake-tool-badjson:`,
   `fake-tool-loop:`, `fake-notools`, `fake-error-tools`), `FOLIO_QUILL_FAKE_TAINT`, `FOLIO_QUILL_FAKE_CONTEXT=<tokens>` (contexto del modelo falso, para llegar a la compactación en pocas preguntas), `FOLIO_QUILL_LEARN_FAST=1`
-  (aprender en segundos), `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<puerto>` (proveedores reales contra un
+  (aprender en segundos), `FOLIO_QUILL_FAKE_LEARN_MS` (lo que tarda cada pasada del aprendizaje falso), `FOLIO_TEST_PC_BUSY=<fichero>` (debug: el equipo cuenta como ocupado mientras exista el fichero y la memoria de Quill
+  se pausa; `pc_load.rs`), `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<puerto>` (proveedores reales contra un
   servidor de imitación), `FOLIO_TEST_NO_KEYRING=1`, `FOLIO_TEST_PASTE_TEXT=<fichero>`, `FOLIO_TEST_AREA_DRAFT`,
   `FOLIO_TEST_OEMBED=http://127.0.0.1:<puerto>` (solo debug: las consultas oEmbed de la vista previa de `embed`/`spotify` van a `/youtube`, `/vimeo` y `/spotify` de un servidor local; ver `embed_preview.rs`),
   `FOLIO_TEST_ONENOTE_DIR=<carpeta>` (muestras públicas de OneNote para `onenote_samples_from_env`), `FOLIO_TEST_PICK_MODEL=<fichero>` («Importar desde un fichero» de modelos), `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),

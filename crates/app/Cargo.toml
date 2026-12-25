@@ -17,6 +17,9 @@ folio-core.workspace = true
 folio-log.workspace = true
 folio-store = { path = "../store" }
 folio-ui = { path = "../ui" }
+# Is the computer busy with something else (pc_load.rs): processes, processor and memory on every system. The same
+# sysinfo gpui already pulls in (through zed-scap). MIT.
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 # The tray / menu-bar icon is the app icon (assets/icon/folio.svg), rendered at the size the system asks.
 folio-icons = { path = "../../tools/folio-icons" }
 # Meetings engine client: protocol, model downloads, playback (the recorder runs in folio-meeting-worker).
@@ -80,6 +83,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_System_Performance",
     "Win32_UI_Input_Pointer",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

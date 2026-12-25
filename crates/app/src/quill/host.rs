@@ -534,9 +534,10 @@ impl ToolHost for ChatHost {
                 self.external_call(call, taint).await
             } else if kind == "web" {
                 let tx = self.tx.clone();
-                self.web.call(call, &self.cancel, &mut |u| {
+                self.web.call_later(call, &self.cancel, &mut |u| {
                     let _ = tx.unbounded_send(HostMsg::WebUsed(u));
                 })
+                .await
             } else if kind == "memory" {
                 self.memory(call, taint)
             } else {

@@ -293,6 +293,23 @@ los permisos guardados (`Action::id`) no cambian. Lo que ve el usuario (tarjetas
   - Con un proveedor en la nube, aprender de notas y reuniones está apagado hasta que el usuario lo encienda, con un aviso de que ese texto sale del equipo.
   - Aprender de chats usa el mismo proveedor que ya vio el chat.
   - Cada recuerdo guarda quién lo extrajo.
+- **Cuando el equipo está ocupado** (dueño, 2026-12-20: con una libreta recién importada, aprender dejaba la GPU al máximo
+  y no se podía jugar sin matar Folio): `crates/app/src/pc_load.rs` (+ `pc_load/{windows,macos,linux,none}.rs`) mira cada
+  3 s si **otro** programa (no Folio ni sus procesos hijos) usa la tarjeta gráfica (≥ 35 %), el procesador (≥ 60 %), deja
+  poca memoria (menos de 2 GB o del 12 % libres sin contar a Folio) o está a pantalla completa. Dos lecturas seguidas (pantalla
+  completa, una) y la memoria se pone en pausa: corta la pasada en curso (se repite luego), el motor de Folio suelta los
+  modelos si nadie está recibiendo una respuesta, y el índice deja de calcular vectores (las palabras se siguen indexando).
+  Vuelve tras 90 s sin ninguna lectura ocupada. Una pregunta del usuario no se bloquea nunca.
+  - Dónde se ve (dueño, 2026-12-20: «solo se sabe si entras en Memoria»): en la barra de estado, en cualquier pantalla,
+    «Quill está aprendiendo…» o «Quill en pausa: el equipo está ocupado» (pulsar abre Quill › Memoria; `chrome.rs`
+    `quill_status_item`); dentro de Memoria lo dice su pie, y Ajustes › Quill › Índice cuando faltan vectores.
+  - El pie de la lista de chats «Se guardan dentro de… Los chats temporales, no.» se quitó (al dueño le parecía invasivo).
+  - Windows: GPU por programa con los contadores «GPU Engine» (los del Administrador de tareas) y pantalla completa con
+    `SHQueryUserNotificationState`. Probado aquí.
+  - macOS: GPU total con `ioreg` (solo cuenta mientras el modelo de Folio descansa). Linux: GPU por programa con
+    `nvidia-smi pmon`, o total con `gpu_busy_percent` (AMD); Intel, sin lectura de GPU. Sin pantalla completa en los dos.
+    «Solo compila».
+  - Prueba: `FOLIO_TEST_PC_BUSY=<fichero>` (debug): ocupado mientras exista el fichero.
 - **Extracción**:
   - el modelo recibe el texto nuevo y los recuerdos parecidos que ya existen;
   - devuelve JSON con operaciones `añadir` y `actualizar(id)`;

@@ -401,6 +401,8 @@ impl QuillHub {
             e.clone()
         } else if ix.paused {
             tr!("quillset-set-index-paused", count = ix.chunks)
+        } else if ix.pc_paused && ix.pending > 0 {
+            tr!("quillset-set-index-pc-paused", count = ix.chunks)
         } else if ix.pending > 0 {
             tr!("quillset-set-index-pending", count = ix.chunks, pending = ix.pending)
         } else {

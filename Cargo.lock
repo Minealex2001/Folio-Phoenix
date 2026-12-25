@@ -3147,6 +3147,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "smallvec",
+ "sysinfo",
  "tempfile",
  "tokio",
  "tray-icon",

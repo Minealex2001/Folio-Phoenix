@@ -6,8 +6,10 @@ escritorio, con más o menos funciones según lo que permita el navegador.
 
 Maquetas (se abren en el navegador, sin red):
 
-- Móvil: `crates/ui/mockup/movil/index.html` (segunda versión). Muestra iPhone y Android a la vez, con 23 pantallas que se
-  pueden tocar y arrastrar. La primera versión está en `v1.html`.
+- Móvil: `crates/ui/mockup/movil/index.html` (segunda versión). Muestra iPhone y Android a la vez, con 24 pantallas que se
+  pueden tocar y arrastrar (la 24, «Dibujo», con el lápiz). La primera versión está en `v1.html`.
+- Tableta (propuesta, 2026-12-20): `crates/ui/mockup/tableta/index.html`. iPad y tableta Android, en horizontal y vertical, con
+  9 pantallas; los dibujos se pintan de verdad con el ratón o con un lápiz.
 - Web: `crates/ui/mockup/web/index.html`. Pantallas: entrar, Inicio, página, página publicada, tableta o ventana estrecha y
   sin conexión.
 
@@ -249,9 +251,49 @@ Anytype en móvil; la primera, descartada, queda en `crates/ui/mockup/movil/v1.h
 - **Página publicada:** HTML ligero que genera el servidor, no la app.
   - Carga rápido, se lee bien en el móvil y lleva índice, «Duplicar en mi Folio» y «Hecho con Folio».
   - Al publicar se avisa de que queda sin cifrar, como en Flutter.
-- **Tableta:** la vista estrecha sirve para la web en ventana pequeña, para iPad y para tabletas Android.
-  - La barra lateral pasa a cajón y el panel derecho se abre encima.
-  - Por encima de unos 1100 px, todo igual que en escritorio.
+- **Tableta en la web:** la vista estrecha sirve para la web en ventana pequeña. Por encima de unos 1100 px, todo igual que en
+  escritorio. La app de iPad y Android sigue el apartado siguiente.
+
+**Tableta (propuesta del 2026-12-20, maqueta `crates/ui/mockup/tableta/`; falta que el dueño la valide):**
+
+- No es un teléfono grande. La interfaz se elige por el **ancho de la ventana**, no por el aparato: por debajo de ~700 px, la
+  del teléfono (pantalla dividida a un tercio, Slide Over, ventanas pequeñas); por encima, la de tableta. 700 px es el corte de
+  la app antigua (`breakpoints.dart`).
+- **Horizontal:** el escritorio con los dedos. Barra lateral con el menú de cuatro en iconos y el árbol, tira de pestañas,
+  panel derecho con su barra de iconos, barra de estado y Quill en su botón flotante. Controles de 36 a 44 px.
+- **Vertical:** la barra lateral queda en un riel de iconos (las cuatro secciones y el árbol, que sale encima); el panel
+  derecho se abre por encima de la página; sin barra de estado.
+- **Teclado:** los atajos del escritorio con Cmd o Ctrl. El menú de Folio (`app_menu.rs`) va en la barra de menús de iPadOS
+  y, en Android, en el botón «≡», como en Windows y Linux.
+- Arrastrar texto, enlaces y páginas entre Folio y otras apps, como en el sistema.
+
+**Lápiz, en tableta y teléfono (propuesta del 2026-12-20, en las dos maquetas):**
+
+- **Qué hay hoy:** la app antigua solo dibujaba en el lienzo (pluma, resaltador y borrador), guardando la presión por punto
+  (`FolioCanvasStroke.pressures`). Folio en Rust lee y guarda ese trazo (`folio_core::canvas::Stroke`), pero el escritorio no
+  rellena la presión.
+- **Bloque nuevo «Dibujo»:** tinta dentro de la página, del ancho del texto, que crece hacia abajo, con fondo liso, líneas,
+  cuadrícula o puntos. Usa el mismo trazo que el lienzo, más la inclinación y el tipo «lápiz», para verse igual en todas partes.
+- **El lápiz dibuja y el dedo desplaza.** No hay modo dibujo: tocar un dibujo con el lápiz ya pinta y saca la paleta. El lápiz en
+  un hueco de la página (debajo del último bloque o entre dos) crea un Dibujo. La mano de la paleta deja dibujar con el dedo.
+- **Escribir a mano en el texto:** la escritura a mano del sistema (Scribble en iPadOS, la del lápiz en Android) dentro del
+  editor de Folio; tachar borra, rodear selecciona. En iPadOS, un editor propio necesita `UIIndirectScribbleInteraction` y hay que
+  apagar Scribble cerca de un dibujo.
+- **Paleta:** deshacer y rehacer, pluma, lápiz, rotulador, borrador y lazo, cinco colores (texto, rojo, azul, acento, ámbar) y tres
+  grosores. Flotante en tableta, pegada al borde en el lienzo, en lugar de la barra inferior en el teléfono.
+- **Lazo:** mover, color, copiar, borrar, convertir en texto y pedir a Quill. Mantener el trazo quieto al final lo endereza.
+- **Lo escrito a mano se puede buscar y Quill lo lee:** reconocimiento en el aparato (por ejemplo ML Kit Digital Ink, sin red,
+  unos 20 MB por idioma, en Android e iOS); el texto reconocido se guarda cifrado con la libreta, como el índice de Quill.
+- **Gestos propios:** doble toque y apretar del Apple Pencil hacen lo que diga el sistema (`UIPencilInteraction`); el botón del
+  lápiz en Android borra mientras se pulsa; al pasar el lápiz por encima se ve dónde caerá el trazo.
+- **Teléfono:** en Android con S Pen u otro lápiz, igual que en tableta. En iPhone no hay Apple Pencil: el dibujo se ve en la
+  página con un botón «Dibujar» y dentro se pinta con el dedo.
+- **Escritorio y web:** el bloque Dibujo tiene que existir en escritorio antes de salir en el móvil, o las páginas hechas en el
+  iPad se verían rotas en el PC. En escritorio se ve y se dibuja con el ratón; la presión de un lápiz en Windows, macOS y Linux
+  depende de que GPUI la entregue: sin investigar.
+- **Motor:** se propone la tinta de cada sistema (PencilKit en iPad, Jetpack Ink API en Android) con la paleta de Folio encima,
+  convirtiendo al trazo de Folio al guardar (PencilKit da fuerza, azimut y altitud por punto). La Ink API se anunció en alfa en
+  2024: mirar su estado al empezar.
 
 ## 7. Fases
 
@@ -278,7 +320,7 @@ movimiento.
    - reuniones con micrófono y transcripción en el teléfono;
    - widgets y Compartir;
    - avisos con acciones;
-   - tableta;
+   - tableta y lápiz (bloque Dibujo; antes, el bloque en escritorio);
    - edición en hoja de los bloques complejos;
    - Quill local pequeño, si el teléfono puede.
 5. **Tiendas y canales:**
@@ -322,3 +364,7 @@ las interfaces definidas antes.
 8. ¿La web vive en `folio.com.es/app` y las páginas publicadas en `folio.com.es/p/…`, o en otro dominio?
 9. ¿Se mantiene «usar Folio sin cuenta» en la web, con una libreta que vive solo en el navegador como en Flutter?
 10. Cuentas de desarrollador de Apple y Google: ¿las tienes o las das de alta cuando toque (fase 3)?
+11. Tableta (maqueta `tableta/`): ¿te vale «el escritorio con los dedos» en horizontal y el riel en vertical?
+12. Lápiz: ¿bloque Dibujo dentro de la página (propuesta) o solo el lienzo, como en la app antigua?
+13. Lápiz: ¿tinta del sistema (PencilKit, Ink API) con la paleta de Folio (propuesta) o un motor propio igual en todas partes?
+14. Lápiz: ¿marcar imágenes y PDF entra ahora o más adelante? ¿Tienes iPad con Apple Pencil o tableta con lápiz para probar?

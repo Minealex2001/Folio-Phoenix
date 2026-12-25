@@ -807,6 +807,9 @@ impl FolioApp {
         if let Some(words) = page.words().filter(|_| self.page_chrome()) {
             bar = bar.right(StatusItem::new(folio_i18n::tr!("shell-chrome-words", count = words)));
         }
+        if let Some(item) = self.quill_status_item(t, cx) {
+            bar = bar.right(item);
+        }
         for item in self.backup_status_items(t, cx) {
             bar = bar.right(item);
         }
@@ -814,6 +817,25 @@ impl FolioApp {
             bar = bar.right(item);
         }
         bar.into_any_element()
+    }
+
+    /// Quill's memory at work, or waiting because the computer is busy (`quill/learn.rs`, `pc_load.rs`): seen from
+    /// anywhere, not only in Quill › Memoria. A click opens Quill › Memoria.
+    fn quill_status_item(&self, t: &Tokens, cx: &Context<Self>) -> Option<AnyElement> {
+        let hub = self.quill.hub.read(cx);
+        // Quill › Memoria already says it at its foot.
+        if self.screens.main == MainView::Quill && hub.mem.shown {
+            return None;
+        }
+        let open = cx.listener(|this, _, _, cx| this.quill.hub.update(cx, |h, cx| h.open_memory(None, cx)));
+        let (item, key) = if hub.learner.pc_busy.is_some() {
+            (StatusItem::new(folio_i18n::tr_static!("shell-chrome-quill-paused")).icon(IconName::Pause), "quill-status-paused")
+        } else if hub.learner.busy {
+            (StatusItem::new(folio_i18n::tr_static!("shell-chrome-quill-learning")).icon(IconName::Sparkles), "quill-status-learning")
+        } else {
+            return None;
+        };
+        Some(folio_ui::motion::fade_in(div().child(item.on_click(open)), folio_ui::motion::replay_id(key, 0), t).into_any_element())
     }
 
     // -- side panel -----------------------------------------------------------------------------------

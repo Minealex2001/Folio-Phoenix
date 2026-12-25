@@ -443,6 +443,10 @@ quillset-set-index-paused = { $count ->
     [one] { $count } excerpt. Paused while a meeting is being recorded.
     *[other] { $count } excerpts. Paused while a meeting is being recorded.
     }
+quillset-set-index-pc-paused = { $count ->
+    [one] { $count } excerpt. Meaning search waits: your computer is busy with another program.
+    *[other] { $count } excerpts. Meaning search waits: your computer is busy with another program.
+    }
 quillset-set-index-pending = { $count ->
     [one] { $count } excerpt · { $pending } items left to read.
     *[other] { $count } excerpts · { $pending } items left to read.
@@ -688,6 +692,12 @@ quillset-memset-import-desc = Bring what ChatGPT, Claude or Gemini remember abou
 quillset-memset-import-btn = Import…
 quillset-memset-learn-from = Learn from
 quillset-search-failed = Search failed
+quillset-web-gemini-no-grounding = Google doesn't allow searching with this Gemini key: billing needs to be turned on.
+quillset-webset-gemini-billing = { $name }. Needs billing turned on in Google.
+quillset-webset-gemini-refused = Not available with your Gemini key (free tier).
+quillset-webset-gemini-recheck = Check again
+quillset-webset-gemini-billing-open = Gemini plans and pricing
+quillset-webset-gemini-works = It works.
 
 quillset-cloud-yours = With your Folio account
 quillset-cloud-server = With your server’s models

@@ -30,6 +30,8 @@ pub const MAX_QUESTION: usize = 4000;
 
 /// What the hub asks of the app.
 pub enum QuillEvent {
+    /// The memory started or stopped learning, or paused for a busy computer: the status bar says so (chrome.rs).
+    LearnStatus,
     /// Open a cited passage: the page at the exact block.
     OpenBlock { page_id: String, block_id: Option<String> },
     /// Open a cited calendar event.
@@ -229,6 +231,8 @@ pub struct IndexView {
     pub pending: usize,
     pub vectors: usize,
     pub paused: bool,
+    /// The vectors wait: the computer is busy with something else (`crate::pc_load`; words are still indexed).
+    pub pc_paused: bool,
     pub running: bool,
     pub error: Option<String>,
 }
@@ -258,6 +262,8 @@ enum AskMsg {
 struct Indexer {
     stop: Arc<AtomicBool>,
     pause: Arc<AtomicBool>,
+    /// No vectors while the computer is busy with something else (set by the learner's watcher, learn.rs).
+    pc_pause: Arc<AtomicBool>,
     _task: Task<()>,
 }
 
@@ -1707,12 +1713,13 @@ impl QuillHub {
         let Some(nb) = self.nb.clone() else { return };
         let stop = Arc::new(AtomicBool::new(false));
         let pause = Arc::new(AtomicBool::new(self.recording));
+        let pc_pause = Arc::new(AtomicBool::new(self.learner.pc_hold()));
         let (tx, mut rx) = unbounded::<backend::IndexReport>();
-        let (s2, p2) = (stop.clone(), pause.clone());
+        let (s2, p2, pc2) = (stop.clone(), pause.clone(), pc_pause.clone());
         // Vectors only with Quill on: for the MCP server alone, words (no model is loaded for it).
         let embed = self.prefs.local_embeddings && self.prefs.enabled;
         let engine = self.engine.handle();
-        crate::threads::job("folio-quill-index", move || backend::index_loop(nb.db, nb.writer, embed, engine, s2, p2, tx));
+        crate::threads::job("folio-quill-index", move || backend::index_loop(nb.db, nb.writer, embed, engine, s2, p2, pc2, tx));
         let task = cx.spawn(async move |this, cx| {
             while let Some(r) = rx.next().await {
                 if this.update(cx, |this, cx| {
@@ -1729,8 +1736,17 @@ impl QuillHub {
                 }
             }
         });
-        self.indexer = Some(Indexer { stop, pause, _task: task });
+        self.indexer = Some(Indexer { stop, pause, pc_pause, _task: task });
         self.index.paused = self.recording;
+        self.index.pc_paused = self.learner.pc_hold();
+    }
+
+    /// The computer became busy with something else (`true`) or calm again: the index's vectors wait (learn.rs).
+    pub(crate) fn pc_pause_index(&mut self, on: bool) {
+        if let Some(ix) = &self.indexer {
+            ix.pc_pause.store(on, Ordering::SeqCst);
+        }
+        self.index.pc_paused = on;
     }
 
     fn stop_indexer(&mut self) {
@@ -1744,7 +1760,7 @@ impl QuillHub {
     pub fn rebuild_index(&mut self, cx: &mut Context<Self>) {
         let Some(nb) = self.nb.clone() else { return };
         self.stop_indexer();
-        self.index = IndexView { paused: self.recording, ..Default::default() };
+        self.index = IndexView { paused: self.recording, pc_paused: self.learner.pc_hold(), ..Default::default() };
         let task = cx.background_spawn(async move { backend::rebuild_index(&nb.writer) });
         cx.spawn(async move |this, cx| {
             let res = task.await;
@@ -2062,30 +2078,25 @@ async fn ask_thread(
     let external = if tools && !agent_tools { super::ext_mcp::turn_tools(&host.external) } else { Default::default() };
     // The web (Ajustes › Quill › Web), only for Quill's own loop: never to Copilot's bridge nor to MCP clients.
     let web = if tools && !agent_tools { super::web_tools::WebTurn::resolve(&host.web, setup.kind) } else { Default::default() };
+    // «La búsqueda de tu proveedor»: Gemini can't search in a request with function tools, so its search is
+    // `web_search`, run as a request of its own when the model asks for it; the others search inside the turn.
+    let native_name = web.native.clone();
+    let native_flag = web.native.is_some() && setup.kind != folio_llm::ProviderKind::Gemini;
+    let mut web = web;
+    // Google refused this key's searches (free tier, web_tools::is_no_grounding): only `read_web`, Ajustes says why
+    if web.native.is_some() && setup.kind == folio_llm::ProviderKind::Gemini && super::web_tools::search_refused(&setup.key.id) {
+        crate::diag::debug("quill: web: gemini search not offered, refused before", &[("turn", turn.into())]);
+    } else if web.native.is_some() && setup.kind == folio_llm::ProviderKind::Gemini {
+        web.grounded_key = setup.key.id.clone();
+        match backend::make_provider(&setup, &engine, &cancel, &mut |_| {}) {
+            Ok(p) => web.grounded_by = Some(p),
+            Err(e) => crate::diag::warn("quill: web: no provider for the search", &[("turn", turn.into()), ("detail", e.detail.as_deref().map(crate::diag::text).into())]),
+        }
+    }
     let mut ext_specs = external.specs.clone();
     ext_specs.extend(web.specs());
     if tools && !agent_tools && host.pictures {
         ext_specs.push(folio_quill::pictures::spec());
-    }
-    // «La búsqueda de tu proveedor»: Gemini can't search in a request with function tools, so it searches first in
-    // a request of its own and its findings are web sources of the turn; the others search inside the turn.
-    let native_name = web.native.clone();
-    let mut research: Option<folio_quill::web::Research> = None;
-    let native_flag = web.native.is_some() && setup.kind != folio_llm::ProviderKind::Gemini;
-    if web.native.is_some() && setup.kind == folio_llm::ProviderKind::Gemini {
-        let _ = htx.unbounded_send(super::host::HostMsg::Event(folio_quill::agent::AgentEvent::ToolStarted { call_id: "native-search".into(), tool: "native-search".into(), summary: tr!("quillset-service-web-search", provider = web.native.as_deref().unwrap_or("")) }));
-        let r = folio_quill::web::research_later(provider.as_ref(), &question, &cancel).await;
-        let ok = r.is_ok();
-        match r {
-            Ok(r) if !r.citations.is_empty() => {
-                let first = sources.iter().map(|s| s.n).max().unwrap_or(0) + 1;
-                sources.extend(r.sources(first));
-                research = Some(r);
-            }
-            Ok(_) => {}
-            Err(e) => crate::diag::warn("quill: web: provider search failed", &[("turn", turn.into()), ("provider", setup.kind.id().into()), ("message", crate::diag::text(&e.message)), ("detail", e.detail.as_deref().map(crate::diag::text).into())]),
-        }
-        let _ = htx.unbounded_send(super::host::HostMsg::Event(folio_quill::agent::AgentEvent::ToolFinished { call_id: "native-search".into(), ok, summary: if ok { folio_i18n::tr!("common-done") } else { folio_i18n::tr!("quillset-search-failed") } }));
     }
     let chat_host = super::host::ChatHost {
         db: db.clone(),
@@ -2126,15 +2137,18 @@ async fn ask_thread(
         };
         backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host, &cancel, &mut on_token, &mut on_event).await
     };
-    // the separate search's pages are always listed with the answer (Google's terms), and its suggestions shown
+    // the grounded searches' pages are always listed with the answer (Google's terms), and its suggestions shown
+    let grounded = local.as_mut().and_then(|h| h.web.grounded.take());
     let res = res.map(|mut a| {
-        if let Some(r) = research {
-            for s in sources.iter().filter(|s| s.web_url().is_some_and(|u| r.citations.iter().any(|c| c.url == u))) {
-                if !a.citations.iter().any(|c| c.source.web_url() == s.web_url()) {
-                    a.citations.push(folio_quill::Citation { n: s.n, source: s.clone() });
+        if let Some(g) = grounded {
+            let mut next = a.citations.iter().map(|c| c.n).max().unwrap_or(0).max(sources.iter().map(|s| s.n).max().unwrap_or(0)) + 1;
+            for p in g.pages {
+                if !a.citations.iter().any(|c| c.source.web_url() == p.web_url()) {
+                    a.citations.push(folio_quill::Citation { n: next, source: folio_quill::Source { n: next, ..p } });
+                    next += 1;
                 }
             }
-            a.native_search = Some(folio_quill::NativeSearch { engine: native_name.clone().unwrap_or_default(), searches: r.searches.max(1), entry_point_html: r.entry_point_html, google_grounded: true });
+            a.native_search = Some(folio_quill::NativeSearch { engine: native_name.clone().unwrap_or_default(), searches: g.searches.max(1), entry_point_html: g.entry_point_html, google_grounded: true });
         }
         a
     });

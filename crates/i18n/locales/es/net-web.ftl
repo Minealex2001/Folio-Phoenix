@@ -80,3 +80,7 @@ net-web-net-searxng-json = tu servidor SearXNG no tiene activado el formato JSON
 net-web-net-engine-slow = el buscador tardó demasiado
 net-web-net-engine-cannot = no se pudo conectar con el buscador
 net-web-net-engine-garbled = el buscador respondió algo que no se entiende
+net-web-group-label-free = Sin clave
+net-web-group-hint-free = Gratis y sin cuenta.
+net-web-name-basic = Búsqueda básica
+net-web-blurb-basic = Wikipedia y Marginalia.

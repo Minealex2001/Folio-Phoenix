@@ -21,6 +21,18 @@
 //! - Staan (Qwant and Ecosia's European index): its documentation site could not be read; the request is the one
 //!   Open WebUI's Staan provider makes: GET `api.staan.ai/v2/search/web`, Bearer, `q`/`market` (`fr-fr`, `de-de`,
 //!   `en-us`…); `web.results[]` `title`/`url`/`snippet`. Not yet tried with a real key.
+//! - «Búsqueda básica» ([`Engine::Basic`]), two services without a key of the user's, asked one after the other
+//!   (read 2026-12-20):
+//!   - Wikipedia, MediaWiki's Action API (<https://www.mediawiki.org/wiki/API:Search>): GET
+//!     `<lang>.wikipedia.org/w/api.php?action=query&list=search&srsearch=…&srlimit=…&srprop=snippet&format=json`;
+//!     `query.search[]` `title`/`snippet` (HTML, matches in `<span class="searchmatch">`), no URL: it is
+//!     `/wiki/<title with _>`. Needs an informative User-Agent with a contact (Wikimedia's User-Agent policy; ours
+//!     has the repository's address) and requests in series (API:Etiquette). Text under CC BY-SA: Quill shows each
+//!     page with its link.
+//!   - Marginalia (<https://about.marginalia-search.com/article/api/>): GET `api2.marginalia-search.com/search?query=…&count=…`
+//!     with the header `API-Key: public` (the shared key, «often hits a rate limit»; results under CC-BY-NC-SA 4.0);
+//!     `results[]` `url`/`title`/`description`. A small-web index, not a general one.
+//!   Either may fail alone: the other's results still go back.
 
 use web_time::Instant;
 
@@ -101,11 +113,83 @@ fn staan_market(cfg: &SearchConfig) -> String {
     }
 }
 
+/// The two requests of «Búsqueda básica»: Wikipedia in the results' language, then Marginalia.
+pub(crate) fn basic_requests(cfg: &SearchConfig, q: &str, n: usize) -> [(Part, Req); 2] {
+    let lang = lang(cfg);
+    let wiki = Req {
+        post: false,
+        url: format!("https://{lang}.wikipedia.org/w/api.php"),
+        query: vec![("action", "query".into()), ("list", "search".into()), ("srsearch", q.to_string()), ("srlimit", n.to_string()), ("srprop", "snippet".into()), ("format", "json".into()), ("utf8", "1".into())],
+        headers: vec![("Accept", "application/json".into())],
+        body: None,
+    };
+    let marginalia = Req {
+        post: false,
+        url: "https://api2.marginalia-search.com/search".into(),
+        query: vec![("query", q.to_string()), ("count", n.to_string())],
+        headers: vec![("API-Key", "public".into()), ("Accept", "application/json".into())],
+        body: None,
+    };
+    [(Part::Wikipedia(lang), wiki), (Part::Marginalia, marginalia)]
+}
+
+/// One of the services behind «Búsqueda básica».
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// Its language (`es`, `en`…).
+    Wikipedia(String),
+    Marginalia,
+}
+
+impl Part {
+    fn id(&self) -> &'static str {
+        match self {
+            Part::Wikipedia(_) => "wikipedia",
+            Part::Marginalia => "marginalia",
+        }
+    }
+}
+
+/// A Wikipedia page's address from its title (spaces as `_`, the rest percent-encoded).
+fn wiki_url(lang: &str, title: &str) -> Option<String> {
+    let mut u = url::Url::parse(&format!("https://{lang}.wikipedia.org/wiki/")).ok()?;
+    u.path_segments_mut().ok()?.pop_if_empty().push(&title.replace(' ', "_"));
+    Some(u.to_string())
+}
+
+/// A part's answer → hits.
+pub(crate) fn parse_part(part: &Part, v: &Value) -> Vec<Hit> {
+    match part {
+        Part::Wikipedia(lang) => arr(v, &["query", "search"]).iter().filter_map(|r| hit(s(r, "title"), wiki_url(lang, &s(r, "title"))?, s(r, "snippet"))).collect(),
+        Part::Marginalia => arr(v, &["results"]).iter().filter_map(|r| hit(s(r, "title"), s(r, "url"), s(r, "description"))).collect(),
+    }
+}
+
+/// Wikipedia's and Marginalia's hits one and one, Wikipedia first, without the same address twice, at most `n`.
+fn interleave(a: Vec<Hit>, b: Vec<Hit>, n: usize) -> Vec<Hit> {
+    let mut out: Vec<Hit> = Vec::new();
+    let (mut a, mut b) = (a.into_iter(), b.into_iter());
+    loop {
+        let (x, y) = (a.next(), b.next());
+        if x.is_none() && y.is_none() {
+            break;
+        }
+        for h in [x, y].into_iter().flatten() {
+            if !out.iter().any(|o| o.url == h.url) {
+                out.push(h);
+            }
+        }
+    }
+    out.truncate(n);
+    out
+}
+
 pub(crate) fn build(cfg: &SearchConfig, q: &str, n: usize) -> Result<Req, WebError> {
     let get = |url: &str, query: Vec<(&'static str, String)>, headers: Vec<(&'static str, String)>| Req { post: false, url: url.into(), query, headers, body: None };
     let post = |url: &str, headers: Vec<(&'static str, String)>, body: Value| Req { post: true, url: url.into(), query: Vec::new(), headers, body: Some(body) };
     let bearer = |k: String| vec![("Authorization", format!("Bearer {k}"))];
     Ok(match cfg.engine {
+        Engine::Basic => basic_requests(cfg, q, n)[0].1.clone(),
         Engine::Brave => {
             let mut query = vec![("q", q.to_string()), ("count", n.to_string()), ("search_lang", lang(cfg))];
             if let Some(c) = country(cfg) {
@@ -214,6 +298,8 @@ fn hit(title: String, url: String, snippet: String) -> Option<Hit> {
 /// The engine's answer → hits (or the engine's own error, for Mojeek, which says it in the body).
 pub(crate) fn parse(engine: Engine, v: &Value) -> Result<Vec<Hit>, WebError> {
     let rows: Vec<Option<Hit>> = match engine {
+        // never answered as one: each part is read by `parse_part`
+        Engine::Basic => return Ok(parse_part(&Part::Marginalia, v)),
         Engine::Brave => arr(v, &["web", "results"]).iter().map(|r| hit(s(r, "title"), s(r, "url"), s(r, "description"))).collect(),
         Engine::Staan => arr(v, &["web", "results"]).iter().map(|r| hit(s(r, "title"), s(r, "url"), s(r, "snippet"))).collect(),
         Engine::Kagi => arr(v, &["data", "search"]).iter().map(|r| hit(s(r, "title"), s(r, "url"), s(r, "snippet"))).collect(),
@@ -249,6 +335,8 @@ pub(crate) fn parse(engine: Engine, v: &Value) -> Result<Vec<Hit>, WebError> {
 fn status_error(engine: Engine, code: u16) -> WebError {
     match code {
         403 if engine == Engine::Searxng => WebError::Network(folio_i18n::tr!("net-web-net-searxng-json")),
+        // Marginalia's shared key answers 503 when everyone's limit is hit
+        503 if engine == Engine::Basic => WebError::Quota,
         401 | 403 => WebError::BadKey,
         402 | 429 => WebError::Quota,
         c => WebError::Status(c),
@@ -262,7 +350,55 @@ pub fn search(cfg: &SearchConfig, query: &str, count: usize, cancel: &dyn Fn() -
         return Ok(Vec::new());
     }
     let n = count.clamp(1, MAX_COUNT);
+    if cfg.engine == Engine::Basic {
+        return search_basic(cfg, q, n, cancel);
+    }
     let req = build(cfg, q, n)?;
+    let v = send(cfg.engine, cfg.engine.id(), &req, cancel)?;
+    let hits = parse(cfg.engine, &v);
+    let engine = cfg.engine.id();
+    match &hits {
+        Ok(h) => folio_log::info("web: search done", &[("engine", engine.into()), ("results", h.len().into())]),
+        Err(e) => folio_log::warn("web: search error in answer", &[("engine", engine.into()), ("error", folio_log::text(format!("{e:?}")))]),
+    }
+    hits.map(|mut h| {
+        h.truncate(n);
+        h
+    })
+}
+
+/// «Búsqueda básica»: Wikipedia, then Marginalia (in series, as Wikipedia asks); one failing alone is logged and
+/// the other's hits go back; with no hits at all, the first error (Marginalia's full shared limit is «Quota»).
+fn search_basic(cfg: &SearchConfig, q: &str, n: usize, cancel: &dyn Fn() -> bool) -> Result<Vec<Hit>, WebError> {
+    let mut found: Vec<Vec<Hit>> = Vec::new();
+    let mut first_err: Option<WebError> = None;
+    for (part, req) in basic_requests(cfg, q, n) {
+        match send(Engine::Basic, part.id(), &req, cancel) {
+            Ok(v) => {
+                let h = parse_part(&part, &v);
+                folio_log::info("web: search done", &[("engine", part.id().into()), ("results", h.len().into())]);
+                found.push(h);
+            }
+            Err(WebError::Cancelled) => return Err(WebError::Cancelled),
+            Err(e) => {
+                folio_log::info("web: basic search part failed", &[("engine", part.id().into()), ("error", folio_log::text(format!("{e:?}")))]);
+                first_err.get_or_insert(e);
+                found.push(Vec::new());
+            }
+        }
+    }
+    // nothing came back and something failed: say why (an empty answer alone is just «nothing found»)
+    if found.iter().all(Vec::is_empty)
+        && let Some(e) = first_err
+    {
+        return Err(e);
+    }
+    let mut it = found.into_iter();
+    Ok(interleave(it.next().unwrap_or_default(), it.next().unwrap_or_default(), n))
+}
+
+/// Send one request and read its JSON. `engine` decides what an error status means; `id` goes to the log.
+fn send(engine: Engine, id: &'static str, req: &Req, cancel: &dyn Fn() -> bool) -> Result<Value, WebError> {
     if cancel() {
         return Err(WebError::Cancelled);
     }
@@ -286,11 +422,10 @@ pub fn search(cfg: &SearchConfig, query: &str, count: usize, cancel: &dyn Fn() -
         }
         r.call()
     };
-    let engine = cfg.engine.id();
     let mut resp = match sent {
         Ok(r) => r,
         Err(e) => {
-            folio_log::warn("web: search failed to connect", &[("engine", engine.into()), ("ms", folio_log::since(started)), ("error", folio_log::err(&e))]);
+            folio_log::warn("web: search failed to connect", &[("engine", id.into()), ("ms", folio_log::since(started)), ("error", folio_log::err(&e))]);
             return Err(WebError::Network(if matches!(e, ureq::Error::Timeout(_)) { folio_i18n::tr!("net-web-net-engine-slow") } else { folio_i18n::tr!("net-web-net-engine-cannot") }));
         }
     };
@@ -300,25 +435,19 @@ pub fn search(cfg: &SearchConfig, query: &str, count: usize, cancel: &dyn Fn() -
     let code = resp.status().as_u16();
     let body = resp.body_mut().with_config().limit(MAX_ANSWER_BYTES).read_to_string();
     if !(200..300).contains(&code) {
-        folio_log::warn("web: search refused", &[("engine", engine.into()), ("status", code.into()), ("ms", folio_log::since(started))]);
-        return Err(status_error(cfg.engine, code));
+        folio_log::warn("web: search refused", &[("engine", id.into()), ("status", code.into()), ("ms", folio_log::since(started))]);
+        return Err(status_error(engine, code));
     }
-    let v: Value = match body.ok().and_then(|b| serde_json::from_str(&b).ok()) {
-        Some(v) => v,
-        None => {
-            folio_log::warn("web: search answer was not JSON", &[("engine", engine.into()), ("status", code.into())]);
-            return Err(WebError::Network(folio_i18n::tr!("net-web-net-engine-garbled")));
+    match body.ok().and_then(|b| serde_json::from_str(&b).ok()) {
+        Some(v) => {
+            folio_log::debug("web: search answered", &[("engine", id.into()), ("status", code.into()), ("ms", folio_log::since(started))]);
+            Ok(v)
         }
-    };
-    let hits = parse(cfg.engine, &v);
-    match &hits {
-        Ok(h) => folio_log::info("web: search done", &[("engine", engine.into()), ("results", h.len().into()), ("ms", folio_log::since(started))]),
-        Err(e) => folio_log::warn("web: search error in answer", &[("engine", engine.into()), ("error", folio_log::text(format!("{e:?}")))]),
+        None => {
+            folio_log::warn("web: search answer was not JSON", &[("engine", id.into()), ("status", code.into())]);
+            Err(WebError::Network(folio_i18n::tr!("net-web-net-engine-garbled")))
+        }
     }
-    hits.map(|mut h| {
-        h.truncate(n);
-        h
-    })
 }
 
 #[cfg(test)]
@@ -336,7 +465,7 @@ mod tests {
             assert!(r.url.starts_with("https://"), "{e:?}");
             let all = format!("{:?}{:?}{:?}", r.query, r.headers, r.body);
             assert!(all.contains("folio"), "{e:?} sends the query");
-            if e != Engine::Searxng {
+            if e != Engine::Searxng && e != Engine::Basic {
                 assert!(all.contains('k'), "{e:?} sends the key");
             }
         }
@@ -380,4 +509,52 @@ mod tests {
         assert!(matches!(status_error(Engine::Searxng, 403), WebError::Network(_)));
         assert_eq!(status_error(Engine::Exa, 500), WebError::Status(500));
     }
+
+    #[test]
+    fn the_basic_search_asks_wikipedia_then_marginalia_without_a_key() {
+        let c = SearchConfig { engine: Engine::Basic, key: None, base_url: None, lang: "es".into(), country: None };
+        let [(p1, wiki), (p2, marg)] = basic_requests(&c, "río Ebro", 4);
+        assert_eq!((p1, p2), (Part::Wikipedia("es".into()), Part::Marginalia));
+        assert_eq!(wiki.url, "https://es.wikipedia.org/w/api.php");
+        assert!(wiki.query.contains(&("srsearch", "río Ebro".into())) && wiki.query.contains(&("srlimit", "4".into())));
+        assert_eq!(marg.url, "https://api2.marginalia-search.com/search");
+        assert!(marg.headers.contains(&("API-Key", "public".into())) && marg.query.contains(&("count", "4".into())));
+        assert!(build(&c, "x", 3).is_ok(), "no key needed");
+    }
+
+    #[test]
+    fn the_basic_answers_are_read_and_mixed() {
+        let wiki = json!({"query": {"search": [
+            {"title": "Río Ebro", "snippet": "El <span class=\"searchmatch\">Ebro</span> es un río"},
+            {"title": "Delta del Ebro", "snippet": "d"}
+        ]}});
+        let w = parse_part(&Part::Wikipedia("es".into()), &wiki);
+        assert_eq!(w[0].url, "https://es.wikipedia.org/wiki/R%C3%ADo_Ebro");
+        assert_eq!((w[0].site.as_str(), w[0].snippet.as_str()), ("es.wikipedia.org", "El Ebro es un río"));
+        let marg = json!({"query": "ebro", "license": "CC-BY-NC-SA 4.0", "results": [
+            {"url": "https://a.example/ebro", "title": "A", "description": "desc"},
+            {"url": "https://es.wikipedia.org/wiki/R%C3%ADo_Ebro", "title": "dup", "description": ""},
+            {"url": "ftp://no", "title": "x"}
+        ]});
+        let m = parse_part(&Part::Marginalia, &marg);
+        assert_eq!(m.len(), 2);
+        let mixed = interleave(w, m, 10);
+        let urls: Vec<&str> = mixed.iter().map(|h| h.url.as_str()).collect();
+        assert_eq!(urls, vec!["https://es.wikipedia.org/wiki/R%C3%ADo_Ebro", "https://a.example/ebro", "https://es.wikipedia.org/wiki/Delta_del_Ebro"]);
+        assert_eq!(interleave(mixed.clone(), Vec::new(), 2).len(), 2);
+        assert_eq!(status_error(Engine::Basic, 503), WebError::Quota);
+    }
+
+    /// Against the real services (network): `cargo test -p folio-web -- --ignored basic_live`.
+    #[test]
+    #[ignore]
+    fn basic_live() {
+        let c = SearchConfig { engine: Engine::Basic, key: None, base_url: None, lang: "es".into(), country: None };
+        let h = search(&c, "Ebro", 6, &|| false).unwrap();
+        assert!(!h.is_empty());
+        for x in &h {
+            println!("{} | {}", x.site, x.title);
+        }
+    }
+
 }

@@ -193,20 +193,6 @@ impl QuillHub {
             );
         }
         let search = div().flex_none().px(t.space_2_5).pt(t.space_2_5).child(self.conv_query.clone());
-        let name = self.nb.as_ref().map(|n| n.name.clone()).unwrap_or_default();
-        let foot = div()
-            .flex_none()
-            .px(t.space_3_5)
-            .py(t.space_2_5)
-            .border_t_1()
-            .border_color(t.border_subtle)
-            .flex()
-            .items_start()
-            .gap(t.space_1_5)
-            .text_size(t.text_xs)
-            .text_color(t.text_faint)
-            .child(div().pt(px(1.)).child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint)))
-            .child(div().flex_1().min_w_0().child(folio_i18n::tr!("quillui-misc-conv-saved-in", name = name.as_str())));
         div()
             .size_full()
             .min_h_0()
@@ -214,7 +200,6 @@ impl QuillHub {
             .flex_col()
             .child(search)
             .child(div().id(if compact { "quill-convs-p" } else { "quill-convs-f" }).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().child(rows))
-            .child(foot)
             .into_any_element()
     }
 

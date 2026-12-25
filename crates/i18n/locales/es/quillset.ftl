@@ -443,6 +443,10 @@ quillset-set-index-paused = { $count ->
     [one] { $count } fragmento. En pausa mientras se graba una reunión.
     *[other] { $count } fragmentos. En pausa mientras se graba una reunión.
     }
+quillset-set-index-pc-paused = { $count ->
+    [one] { $count } fragmento. El significado espera: el equipo está ocupado con otro programa.
+    *[other] { $count } fragmentos. El significado espera: el equipo está ocupado con otro programa.
+    }
 quillset-set-index-pending = { $count ->
     [one] { $count } fragmento · faltan { $pending } elementos por leer.
     *[other] { $count } fragmentos · faltan { $pending } elementos por leer.
@@ -688,6 +692,12 @@ quillset-memset-import-desc = Trae lo que ChatGPT, Claude o Gemini recuerdan de 
 quillset-memset-import-btn = Importar…
 quillset-memset-learn-from = Aprender de
 quillset-search-failed = No se pudo buscar
+quillset-web-gemini-no-grounding = Google no permite buscar con esta clave de Gemini: hace falta activar la facturación.
+quillset-webset-gemini-billing = { $name }. Necesita facturación activada en Google.
+quillset-webset-gemini-refused = No disponible con tu clave de Gemini (plan gratuito).
+quillset-webset-gemini-recheck = Comprobar de nuevo
+quillset-webset-gemini-billing-open = Planes y precios de Gemini
+quillset-webset-gemini-works = Funciona.
 
 quillset-cloud-yours = Con tu cuenta de Folio
 quillset-cloud-server = Con los modelos de tu servidor

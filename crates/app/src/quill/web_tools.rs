@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use folio_i18n::tr;
-use folio_llm::{CancelToken, ToolCall, ToolSpec};
+use folio_llm::{CancelToken, ChatProvider, ErrorKind, ToolCall, ToolSpec};
 use folio_quill::agent::ToolOutcome;
 use folio_quill::tools::Taint;
 use folio_quill::web::{self as qweb, T_WEB_SEARCH, T_READ_WEB};
@@ -100,8 +100,11 @@ pub fn search_config(p: &WebPrefs) -> Option<SearchConfig> {
     let (key, base_url) = match engine.needs() {
         Needs::Key => (Some(load_key(engine)?.to_string()), None),
         Needs::Url => (None, Some(Some(p.searxng_url.trim().to_string()).filter(|u| !u.is_empty())?)),
+        Needs::Nothing => (None, None),
     };
-    Some(SearchConfig { engine, key, base_url, lang: "es".into(), country: None })
+    // results in the interface language (Wikipedia's edition, the engines' language filter)
+    let lang = if folio_i18n::lang() == folio_i18n::Lang::En { "en" } else { "es" };
+    Some(SearchConfig { engine, key, base_url, lang: lang.into(), country: None })
 }
 
 /// «Probar» in Ajustes: one search for "Folio" (blocking). The number of results, or the reason in Spanish.
@@ -119,12 +122,31 @@ pub struct WebTurn {
     pub on: bool,
     /// The search engine (`None`: only `leer_web`).
     pub search: Option<SearchConfig>,
-    /// The chat provider searches by itself this turn (its name, «Google (por Gemini)»): no `buscar_web`.
+    /// The chat provider searches by itself this turn (its name, «Google (por Gemini)»): no `buscar_web`, except
+    /// with [`Self::grounded_by`].
     pub native: Option<String>,
+    /// Gemini can't search in a request that has function tools, so its Google search is `web_search` run as a
+    /// request of its own ([`qweb::research`]) with this provider: the model decides when to search, as with any
+    /// engine. Set by the caller after [`Self::resolve`].
+    pub grounded_by: Option<Box<dyn ChatProvider>>,
+    /// What those grounded searches did, for the answer (Google's terms: its pages and suggestions are shown).
+    pub grounded: Option<Grounded>,
+    /// The Gemini connection's key entry (`KeyRef::id`), to remember that Google refused its searches.
+    pub grounded_key: String,
     reads: usize,
     searches: usize,
     /// Pages downloaded this question (a long page read in pieces is downloaded once).
     pages: HashMap<String, folio_web::article::Article>,
+}
+
+/// The grounded searches of a question ([`WebTurn::grounded_by`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Grounded {
+    pub searches: u32,
+    /// The pages they used, as given to the model (its numbers change when the turn renumbers them).
+    pub pages: Vec<Source>,
+    /// The last Search Suggestions HTML.
+    pub entry_point_html: Option<String>,
 }
 
 /// What the «salió del equipo» line learns from one web call.
@@ -150,11 +172,19 @@ impl WebTurn {
     }
 
     pub fn specs(&self) -> Vec<ToolSpec> {
-        if self.on && cfg!(not(target_arch = "wasm32")) { qweb::specs(self.search.is_some()) } else { Vec::new() }
+        if !self.on {
+            return Vec::new();
+        }
+        let mut specs = qweb::specs(self.search.is_some() || self.grounded_by.is_some());
+        // A browser reads no page of another site, nor asks a search engine: only the provider's own search.
+        if cfg!(target_arch = "wasm32") {
+            specs.retain(|s| s.name == T_WEB_SEARCH && self.grounded_by.is_some());
+        }
+        specs
     }
 
     /// Run `web_search` or `read_web`. `used` hears every search sent and page downloaded.
-    pub fn call(&mut self, call: &ToolCall, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
+    pub async fn call_later(&mut self, call: &ToolCall, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
         if !self.on {
             return ToolOutcome::error("The web is turned off in Settings › Quill › Web.");
         }
@@ -165,6 +195,7 @@ impl WebTurn {
         let started = web_time::Instant::now();
         let out = match call.name.as_str() {
             T_READ_WEB => self.read(&args, cancel, used),
+            T_WEB_SEARCH if self.grounded_by.is_some() => self.grounded_search(&args, cancel, used).await,
             T_WEB_SEARCH => self.search(&args, cancel, used),
             _ => ToolOutcome::error(format!("There is no tool \"{}\".", call.name)),
         };
@@ -251,6 +282,111 @@ impl WebTurn {
     }
 }
 
+impl WebTurn {
+    /// `web_search` through the chat provider's own search (Gemini's Google Search), as a request of its own.
+    async fn grounded_search(&mut self, args: &serde_json::Map<String, Value>, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
+        let Some(provider) = self.grounded_by.as_deref() else { return ToolOutcome::error("No search engine is chosen.") };
+        let q = args.get("query").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        if q.is_empty() {
+            return ToolOutcome::error("Missing \"query\".");
+        }
+        if self.searches >= MAX_SEARCHES {
+            return ToolOutcome::error(format!("You have already searched {MAX_SEARCHES} times for this question, the maximum. Answer with what you have or read one of the pages found."));
+        }
+        self.searches += 1;
+        let name = self.native.clone().unwrap_or_default();
+        used(WebUse::Search(name.clone()));
+        let r = match qweb::research_later(provider, q, cancel).await {
+            Ok(r) => r,
+            Err(e) => {
+                crate::diag::warn("quill: web: provider search failed", &[("provider", provider.kind().id().into()), ("kind", crate::diag::text(&format!("{:?}", e.kind))), ("detail", e.detail.as_deref().map(crate::diag::text).into())]);
+                let refused = is_no_grounding(provider.kind(), &e);
+                if refused {
+                    mark_refused(&self.grounded_key);
+                }
+                return grounded_error(refused, &e);
+            }
+        };
+        let g = self.grounded.get_or_insert_with(Grounded::default);
+        g.searches += r.searches.max(1);
+        if r.entry_point_html.is_some() {
+            g.entry_point_html = r.entry_point_html.clone();
+        }
+        let sources = r.sources(1);
+        for s in &sources {
+            if !g.pages.iter().any(|p| p.web_url() == s.web_url()) {
+                g.pages.push(s.clone());
+            }
+        }
+        let meta = json!({"tool": T_WEB_SEARCH, "engine": name, "results": sources.len()});
+        if sources.is_empty() {
+            // a summary without pages can't be cited: the model is told what Google said, as plain text
+            let text = if r.text.is_empty() { "(the search found nothing)".to_string() } else { r.text.clone() };
+            return ToolOutcome { content: format!("{meta}\n{text}"), ok: true, sources, taint: Taint::web(), change: None };
+        }
+        let body: String = sources.iter().map(|s| prompt::web_block(s.n, s.web_url().unwrap_or_default(), &s.title, &s.text)).collect();
+        ToolOutcome { content: format!("{meta}\n{body}"), ok: true, sources, taint: Taint::web(), change: None }
+    }
+}
+
+/// Google refused a grounded search for the key's plan. Google Search through Gemini is not in the Gemini API's free
+/// tier (<https://aistudio.google.com/docs/pricing>, «Grounding with Google Search»: «Not available» in the free
+/// tier; read 2026-12-20) and the API has no way to ask a key's tier: a free key gets a 429 «You exceeded your
+/// current quota, please check your plan and billing details» at once, every time, while its plain requests work.
+/// A short burst over a paid project's limits says the same, so «Comprobar de nuevo» in Ajustes clears the mark.
+pub fn is_no_grounding(kind: folio_llm::ProviderKind, e: &folio_llm::LlmError) -> bool {
+    let text = format!("{} {}", e.message, e.detail.as_deref().unwrap_or("")).to_lowercase();
+    kind == folio_llm::ProviderKind::Gemini && e.kind == ErrorKind::RateLimit && (text.contains("quota") || text.contains("billing") || text.contains("resource_exhausted"))
+}
+
+/// Gemini connections (`KeyRef::id`) whose searches Google refused this session ([`is_no_grounding`]).
+static REFUSED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn mark_refused(key_id: &str) {
+    let mut v = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+    if !v.iter().any(|k| k == key_id) {
+        v.push(key_id.to_string());
+        crate::diag::info("quill: web: gemini search refused for the plan, marked", &[]);
+    }
+}
+
+/// Google refused this Gemini connection's searches: Quill doesn't offer them and Ajustes shows why.
+pub fn search_refused(key_id: &str) -> bool {
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|k| k == key_id)
+}
+
+/// «Comprobar de nuevo» in Ajustes › Quill › Web: one grounded search with the chat's connection.
+/// `Ok` clears the mark; `Err` is the reason in the interface language (and keeps or sets the mark).
+pub async fn recheck_search(setup: super::backend::ProviderSetup) -> Result<(), String> {
+    let started = web_time::Instant::now();
+    let provider = super::backend::counted_remote_provider(&setup).map_err(|e| e.message)?;
+    let r = qweb::research_later(provider.as_ref(), "Folio", &CancelToken::new()).await;
+    crate::diag::info("quill: web: gemini search rechecked", &[("ok", r.is_ok().into()), ("ms", crate::diag::since(started))]);
+    match r {
+        Ok(_) => {
+            REFUSED.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| *k != setup.key.id);
+            Ok(())
+        }
+        Err(e) if is_no_grounding(setup.kind, &e) => {
+            mark_refused(&setup.key.id);
+            Err(tr!("quillset-web-gemini-no-grounding"))
+        }
+        Err(e) => Err(e.message),
+    }
+}
+
+/// The result of a failed grounded search: the user sees why (`user`, in the interface language); the model is told
+/// not to answer as if it had searched.
+fn grounded_error(refused: bool, e: &folio_llm::LlmError) -> ToolOutcome {
+    let user = if refused { tr!("quillset-web-gemini-no-grounding") } else { e.message.clone() };
+    let content = json!({
+        "error": "The web search failed; nothing was searched.",
+        "user": user,
+        "note": "Tell the user, in the language of the question, that the web search did not work and why (the `user` text), and answer only with what you have. Do not try web_search again for this question.",
+    });
+    ToolOutcome { content: content.to_string(), ok: false, sources: Vec::new(), taint: Taint::default(), change: None }
+}
+
 /// The kind of a web error, for the log (never the address).
 fn web_error_word(e: &folio_web::WebError) -> &'static str {
     use folio_web::WebError as E;
@@ -271,6 +407,11 @@ fn web_error_word(e: &folio_web::WebError) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// None of these waits for anything.
+    fn at(f: impl Future<Output = ToolOutcome>) -> ToolOutcome {
+        folio_llm::at_once(f).expect("answers at once")
+    }
 
     #[test]
     fn prefs_load_old_files_and_round_trip() {
@@ -296,7 +437,7 @@ mod tests {
         assert!(t.search.is_none());
         let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some("searxng".into()), searxng_url: "https://s.example".into() }, P);
         assert_eq!(t.specs().len(), 2);
-        // the provider's own search: never `buscar_web`
+        // the provider's own search, without a provider to run it as a tool (not Gemini): no `web_search`
         let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some(PROVIDER.into()), ..Default::default() }, P);
         assert_eq!(t.specs().len(), 1);
         assert_eq!(WebPrefs::from_json(Some(&json!({"engine": "provider"}))).engine.as_deref(), Some(PROVIDER));
@@ -307,12 +448,81 @@ mod tests {
         let mut t = WebTurn { on: true, ..Default::default() };
         t.reads = MAX_READS;
         let call = ToolCall { id: "c".into(), name: T_READ_WEB.into(), raw: String::new(), arguments: json!({"url": "https://example.org"}), valid_json: true };
-        let out = t.call(&call, &CancelToken::new(), &mut |_| panic!("nothing downloaded"));
+        let out = at(t.call_later(&call, &CancelToken::new(), &mut |_| panic!("nothing downloaded")));
         assert!(!out.ok && out.content.contains("the maximum"));
         let call = ToolCall { name: T_WEB_SEARCH.into(), arguments: json!({"query": "x"}), ..call };
-        let out = t.call(&call, &CancelToken::new(), &mut |_| panic!("nothing sent"));
+        let out = at(t.call_later(&call, &CancelToken::new(), &mut |_| panic!("nothing sent")));
         assert!(!out.ok && out.content.contains("No search engine"));
         let mut off = WebTurn::default();
-        assert!(!off.call(&call, &CancelToken::new(), &mut |_| {}).ok);
+        assert!(!at(off.call_later(&call, &CancelToken::new(), &mut |_| {})).ok);
     }
+
+    /// A Gemini stand-in: a grounded answer with two pages, or Google's free-tier refusal.
+    struct Grounding(bool);
+
+    impl ChatProvider for Grounding {
+        fn kind(&self) -> folio_llm::ProviderKind {
+            folio_llm::ProviderKind::Gemini
+        }
+        fn egress(&self) -> folio_llm::Egress {
+            folio_llm::Egress::Cloud { provider: folio_llm::ProviderKind::Gemini }
+        }
+        fn model(&self) -> &str {
+            "g"
+        }
+        fn chat(&self, req: &folio_llm::ChatRequest, _: &CancelToken, on: &mut dyn FnMut(folio_llm::ChatEvent)) -> Result<folio_llm::ChatDone, folio_llm::LlmError> {
+            assert!(req.native_web_search && req.tools.is_empty(), "a grounded request of its own");
+            if !self.0 {
+                return Err(folio_llm::LlmError::new(ErrorKind::RateLimit, "x").with_detail("HTTP 429: You exceeded your current quota, please check your plan and billing details."));
+            }
+            on(folio_llm::ChatEvent::Token("summary".into()));
+            let page = |u: &str| folio_llm::WebCitation { url: u.into(), title: u.into() };
+            Ok(folio_llm::ChatDone { web_citations: vec![page("https://a.example"), page("https://b.example")], web_searches: 1, search_entry_point_html: Some("<a href=\"https://g.example\">q</a>".into()), ..Default::default() })
+        }
+        fn list_models(&self) -> Result<Vec<String>, folio_llm::LlmError> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn gemini_turn(works: bool, key: &str) -> WebTurn {
+        let mut t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some(PROVIDER.into()), ..Default::default() }, folio_llm::ProviderKind::Gemini);
+        t.grounded_by = Some(Box::new(Grounding(works)));
+        t.grounded_key = key.into();
+        t
+    }
+
+    #[test]
+    fn gemini_searches_only_when_the_model_asks() {
+        let mut t = gemini_turn(true, "conn-ok");
+        let names: Vec<String> = t.specs().into_iter().map(|s| s.name).collect();
+        assert!(names.contains(&T_WEB_SEARCH.to_string()), "Gemini's search is a tool: {names:?}");
+        assert!(t.grounded.is_none(), "nothing searched before a call");
+        let call = ToolCall { id: "c".into(), name: T_WEB_SEARCH.into(), raw: String::new(), arguments: json!({"query": "x"}), valid_json: true };
+        let mut sent = Vec::new();
+        let out = at(t.call_later(&call, &CancelToken::new(), &mut |u| sent.push(u)));
+        assert!(out.ok && out.sources.len() == 2 && out.content.contains("summary"), "{}", out.content);
+        assert_eq!(sent.len(), 1);
+        let g = t.grounded.as_ref().unwrap();
+        assert_eq!((g.searches, g.pages.len()), (1, 2));
+        assert!(g.entry_point_html.is_some());
+        at(t.call_later(&call, &CancelToken::new(), &mut |_| {}));
+        assert_eq!(t.grounded.as_ref().unwrap().pages.len(), 2, "a page found twice is listed once");
+    }
+
+    #[test]
+    fn a_free_gemini_key_is_told_and_remembered() {
+        let mut t = gemini_turn(false, "conn-free");
+        assert!(!search_refused("conn-free"));
+        let call = ToolCall { id: "c".into(), name: T_WEB_SEARCH.into(), raw: String::new(), arguments: json!({"query": "x"}), valid_json: true };
+        let out = at(t.call_later(&call, &CancelToken::new(), &mut |_| {}));
+        assert!(!out.ok);
+        let v: Value = serde_json::from_str(&out.content).unwrap();
+        assert_eq!(v["user"].as_str(), Some(tr!("quillset-web-gemini-no-grounding").as_str()));
+        assert!(search_refused("conn-free") && !search_refused("conn-ok"));
+        // a plain rate limit of another provider is not a plan refusal
+        let e = folio_llm::LlmError::new(ErrorKind::RateLimit, "slow down");
+        assert!(!is_no_grounding(folio_llm::ProviderKind::Anthropic, &e));
+        assert!(!is_no_grounding(folio_llm::ProviderKind::Gemini, &e));
+    }
+
 }
