@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/ask"
+    android:layout_width="match_parent"
+    android:layout_height="56dp"
+    android:background="@drawable/w_pill"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="12dp"
+    android:paddingEnd="8dp">
+    <ImageView
+        android:layout_width="38dp"
+        android:layout_height="40dp"
+        android:src="@drawable/w_quill" />
+    <TextView
+        android:id="@+id/say"
+        style="@style/W.Text"
+        android:paddingStart="10dp"
+        android:text="@string/w_s_ask"
+        android:textColor="@color/w_second" />
+    <ImageView
+        android:id="@+id/shot"
+        style="@style/W.Icon"
+        android:src="@drawable/w_camera" />
+    <ImageView
+        android:id="@+id/talk"
+        style="@style/W.Main"
+        android:src="@drawable/w_mic" />
+</LinearLayout>

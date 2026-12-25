@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         sentIn(intent)?.let { phone.sent = it; return }
-        if (intent.action in ASKED && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) return phone.ask(intent.action!!, intent.getStringExtra(WHICH))
+        if (intent.action in ASKED && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) return phone.ask(intent.action!!, intent.getStringExtra(WHICH), intent.getStringExtra(INTO))
         phone.goTo(intent.getStringExtra(Reminders.NOTEBOOK) ?: return, intent.getStringExtra(Reminders.PAGE) ?: return, intent.getStringExtra(Reminders.DAY)?.ifEmpty { null })
     }
 
@@ -70,6 +70,17 @@ class MainActivity : ComponentActivity() {
         /** A conversation of Quill: [WHICH]. */
         const val CHAT = "app.folio.CHAT"
         const val WHICH = "which"
-        private val ASKED = setOf(TASK, PAGE, SEARCH, TASKS, MEETING, QUILL, CHAT)
+        /** Quill: writing, with a photograph, speaking. */
+        const val ASK = "app.folio.ASK"
+        const val ASK_PHOTO = "app.folio.ASK_PHOTO"
+        const val ASK_VOICE = "app.folio.ASK_VOICE"
+        const val DICTATE = "app.folio.DICTATE"
+        const val SHOT = "app.folio.SHOT"
+        /** A new meeting, before it is recorded. */
+        const val RECORD = "app.folio.RECORD"
+        const val EVENT = "app.folio.EVENT"
+        /** The notebook it is asked of. Without it, the open one. */
+        const val INTO = "into"
+        private val ASKED = setOf(TASK, PAGE, SEARCH, TASKS, MEETING, QUILL, CHAT, ASK, ASK_PHOTO, ASK_VOICE, DICTATE, SHOT, RECORD, EVENT)
     }
 }

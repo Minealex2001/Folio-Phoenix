@@ -106,7 +106,7 @@ cambie el formato en un sitio lo cambia en el otro**.
   a Google datos de uso (nunca el contenido). Lo segundo se dice en Ajustes › Quill; lo primero lo decide el dueño antes de publicar.
 - **Buscar en la libreta** es por palabras: el teléfono no hace vectores.
 - **Antes de enviar nada a la nube**, cada libreta lo permite una vez por proveedor (`settings.notebook`, viaja con la libreta).
-- **No está:** buscar en la web, Copilot, servidores MCP, imágenes, «@», aprender recuerdos por su cuenta (usa los que ya hay y guarda los que se le piden).
+- **No está:** buscar en la web, Copilot, servidores MCP, archivos (una foto sí, con modelos que las ven), «@», aprender recuerdos por su cuenta (usa los que ya hay y guarda los que se le piden).
 - **Pruebas:** `cargo test -p folio-mobile --test quill` (sin red) y `Pictures.quill` (pantallas). Gemini Nano de verdad solo se puede probar en un
   teléfono que lo tenga: **sin probar**.
 
@@ -148,9 +148,24 @@ una foto» usa la cámara del teléfono, sin permiso propio. Las fotos giradas p
 
 ## Widget y accesos
 
-`Today.kt`: «Tareas de hoy» en la pantalla de inicio (se marcan allí y «+» apunta otra) y tres accesos al mantener pulsado el icono (tarea,
-nota, buscar). Lo que enseña se escribe en `today.json`, solo mientras haya un widget; de una libreta con contraseña, solo cuántas son. Lo
-marcado con Folio cerrado lo guarda `Meanwhile`. Los dos textos que lee Android van en `res/values*/widget.xml`; el resto, en `mobile.ftl`.
+Maqueta: `crates/ui/mockup/widgets/`. Seis, en `Widgets.kt` (datos y ajustes de cada uno) y `WidgetLooks.kt` (cómo se ven):
+
+- **Tareas** (`TodayWidget`: el nombre no se cambia, Android recuerda por él los ya puestos): hoy y atrasadas, 7 días o un tablero. **Agenda**: eventos y
+  tareas de dos semanas. **Página**: una fija, con sus casillas. **Folio**: todo, para una pantalla entera. **Quill** y **Crear**: abren Folio en su sitio
+  (`Phone.ask`, `ui/Doors.kt`: cámara y dictado). Las acciones de un widget con una libreta elegida la abren antes.
+- **Ajustes por widget** (`WidgetActivity.kt`, `ui/WidgetSheet.kt`, `Wish`): libreta (la última abierta, todas o una), qué enseña y aspecto. Se abre al ponerlo
+  (en Android 12 o posterior, solo «Página», que necesita saber cuál), con el engranaje y, en «Quill» y «Crear», manteniéndolo pulsado.
+- **Lo que se escribe**: un fichero por libreta en `noBackupFilesDir/widgets`, solo con lo que usan sus widgets; se borra cuando nadie lo usa, al quitar la libreta
+  del teléfono o si se le pone contraseña. De una con contraseña, solo los días y las horas de sus tareas y los días de sus eventos, para contarlos, y solo
+  cambia mientras está abierta; no se puede elegir una página ni un tablero suyo.
+- **Otra libreta que no es la abierta**: `crates/mobile/src/widgets.rs`. `aside` la lee y escribe sin abrirla ni cambiar cuál es la última; `visit`, además, la
+  sincroniza (`Meanwhile` lo hace con las de los widgets, una detrás de otra).
+- Un widget no se desliza: caben las filas que caben y «Y N más». Solo admite las vistas de `RemoteViews` (un `View` a secas no se dibuja).
+- «Página de Folio» (Ajustes › Uso): cómo dejar el widget en una página propia del inicio. Los dos primeros pasos son del inicio de cada móvil; Folio solo puede
+  pedir el tercero (`requestPinAppWidget`). El inicio de los Pixel no documenta cómo poner una página antes de la principal.
+
+Lo que lee Android por su cuenta va en `res/values*/widget.xml`; el resto, en `mobile.ftl`. Pruebas: `Pictures.widget`, `wishes`, `doors`, `folioPage` (de una en
+una) y `--test widgets`. Al mantener pulsado el icono: tarea, página y buscar.
 
 ## Ver las pantallas sin teléfono
 

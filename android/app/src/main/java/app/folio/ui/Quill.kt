@@ -9,7 +9,14 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +91,7 @@ import app.folio.core.QuillTurn
 import app.folio.core.StepLook
 import app.folio.core.tr
 import app.folio.said
+import app.folio.smaller
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -100,7 +108,7 @@ fun QuillSheet(phone: Phone) {
                 else Column(Modifier.fillMaxSize()) {
                     if (q.now == null) Pick(phone, Modifier.weight(1f)) else {
                         Turns(phone, q, Modifier.weight(1f))
-                        Composer(q)
+                        Composer(phone, q)
                     }
                 }
             }
@@ -171,6 +179,7 @@ private fun One(phone: Phone, q: QuillState, t: QuillTurn, last: Boolean) {
         if (p == null) cited = if (cited == c) null else c else { q.hide(); phone.go(Place.Page(p)) }
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        if (t.pictures > 0u) Box(Modifier.align(Alignment.End).padding(bottom = 5.dp)) { Chip(tr("mobile-widget-photo"), "image") }
         SelectionContainer(Modifier.align(Alignment.End).padding(start = 48.dp)) {
             Text(t.question, Modifier.clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)).background(colors.accentSoft).padding(14.dp, 10.dp), colors.strong, style = MaterialTheme.typography.bodyMedium)
         }
@@ -322,8 +331,12 @@ private fun Consent(phone: Phone, q: QuillState) {
 }
 
 @Composable
-private fun Composer(q: QuillState) {
+private fun Composer(phone: Phone, q: QuillState) {
     val t = q.talk
+    val take = camera(phone) { b, _ -> q.photo = smaller(b) }
+    val focus = remember { FocusRequester() }
+    val keys = LocalSoftwareKeyboardController.current
+    LaunchedEffect(q.typing) { if (q.typing) { q.typing = false; focus.requestFocus(); keys?.show() } }
     val page = q.page
     Column(Modifier.padding(bottom = 10.dp)) {
         if (page != null) Row(Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(14.dp)).background(colors.accentSoft).padding(start = 11.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -331,17 +344,28 @@ private fun Composer(q: QuillState) {
             Text(page.title.orEmpty().ifBlank { tr("mobile-untitled") }, Modifier.widthIn(max = 220.dp).padding(start = 6.dp), colors.accentText, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
             IconBtn("x", tr("mobile-quill-page-off"), size = 32.dp) { q.withPage = false }
         }
+        AnimatedVisibility(q.photo != null) {
+            var last by remember { mutableStateOf(q.photo) }
+            q.photo?.let { last = it }
+            Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val seen = remember(last) { last?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size).asImageBitmap() }.getOrNull() } }
+                if (seen != null) Image(seen, tr("mobile-widget-photo"), Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+                Text(if (q.blind) trOf("quillui-ctx-no-vision", "name" to q.now?.name.orEmpty()) else "", Modifier.weight(1f).padding(horizontal = 10.dp), colors.danger, style = MaterialTheme.typography.bodySmall)
+                IconBtn("x", tr("mobile-quill-photo-off"), size = 40.dp) { q.photo = null }
+            }
+        }
         Row(verticalAlignment = Alignment.Bottom) {
+            if (q.now?.sees == true) IconBtn("camera", tr("mobile-take-photo"), size = 46.dp, onClick = take)
             val say = tr("mobile-quill-hint")
             val style = MaterialTheme.typography.bodyLarge.copy(color = colors.strong)
-            BasicTextField(q.draft, { q.draft = it }, Modifier.weight(1f).semantics { contentDescription = say }, textStyle = style, maxLines = 6, cursorBrush = SolidColor(colors.accent)) { inner ->
+            BasicTextField(q.draft, { q.draft = it }, Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = say }, textStyle = style, maxLines = 6, cursorBrush = SolidColor(colors.accent)) { inner ->
                 Box(Modifier.heightIn(min = 46.dp).clip(RoundedCornerShape(23.dp)).background(colors.content).border(1.dp, colors.lineStrong, RoundedCornerShape(23.dp)).padding(horizontal = 16.dp, vertical = 10.dp), Alignment.CenterStart) {
                     if (q.draft.isEmpty()) Text(say, style = style.copy(color = colors.faint), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     inner()
                 }
             }
             Spacer(Modifier.size(8.dp))
-            val can = t.busy || q.draft.isNotBlank()
+            val can = t.busy || (q.draft.isNotBlank() && !q.blind)
             Box(Modifier.size(46.dp).clip(CircleShape).background(if (can) colors.accent else colors.chip).clickable(can, role = Role.Button) { if (t.busy) q.stop() else q.ask(q.draft) }, Alignment.Center) {
                 Glyph(if (t.busy) "square" else "arrow-up", tr(if (t.busy) "mobile-quill-stop" else "mobile-quill-send"), size = if (t.busy) 17.dp else 21.dp, tint = if (can) colors.onAccent else colors.faint)
             }

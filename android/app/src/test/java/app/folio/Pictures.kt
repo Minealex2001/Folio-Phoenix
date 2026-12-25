@@ -6,6 +6,7 @@ import app.folio.ui.FolioTheme
 import java.time.Duration
 import org.robolectric.shadows.ShadowSystemClock
 import androidx.activity.compose.setContent
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performTextClearance
 import android.graphics.Bitmap
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performKeyInput
@@ -1071,37 +1073,252 @@ class Pictures {
         snap("kanban-task")
     }
 
-    /** The widget: the tasks of today, one ticked there, and nothing of a notebook with a password. */
+    /** The six widgets: each one as it was asked to be, what is ticked in them, and nothing of a notebook with a password. */
     @Test
     fun widget() {
         val app = screen.activity.application as FolioPhone
         val phone = ViewModelProvider(screen.activity)[Phone::class.java]
         rest(2000)
-        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
-        val widgets = org.robolectric.Shadows.shadowOf(android.appwidget.AppWidgetManager.getInstance(app))
-        screen.runOnUiThread { phone.opened(nb) }
-        val id = widgets.createWidget(TodayWidget::class.java, R.layout.today)
-        rest(2500)
-        fun texts(v: android.view.View): List<String> = if (v is android.widget.TextView) listOf("${v.text}") else (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).flatMap { texts(g.getChildAt(it)) } }.orEmpty()
-        val v = widgets.getViewFor(id)
-        assertEquals(true, texts(v).containsAll(listOf("Enviar el informe", "Regar las macetas", "Llamar al dentista", "23:50")))
-        assertEquals(false, "Reservar el tren" in texts(v))
-        screen.runOnUiThread {
-            val (w, h) = 900 to 640
-            v.measure(android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(h, android.view.View.MeasureSpec.EXACTLY))
-            v.layout(0, 0, w, h)
-            val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)) }
-            File(System.getProperty("folio.pictures")!!).apply { mkdirs() }.resolve("widget.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val today = LocalDate.now()
+        fun <T> core(f: suspend () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        lateinit var list: String
+        lateinit var board: String
+        lateinit var work: Notebook
+        core {
+            work = app.folio.createNotebook("Trabajo")
+            work.catchTask("Enviar el informe trimestral hoy a las 17:00", "$today", null)
+            work.catchTask("Preparar la demo mañana", "$today", null)
+            val p = work.createPage(null, "Lanzamiento")
+            board = UUID.randomUUID().toString().also { work.add(p, null, "kanban", "", null, it) }
+            for (t in listOf("Diseñar el icono", "Escribir las notas")) work.add(p, null, "task", t, null, UUID.randomUUID().toString())
         }
-        val t = phone.open.first { it.text == "Regar las macetas" }
-        app.sendBroadcast(android.content.Intent(app, Tick::class.java).setData(android.net.Uri.parse("folio:${t.block}")).putExtra(Reminders.PAGE, t.page))
+        val diary = core { app.folio.createLocked("Diario", UUID.randomUUID().toString()).notebook.also { it.catchTask("Un secreto hoy", "$today", null) } }
+        val home = core { app.folio.createNotebook("Casa").also { fill(it) } }
+        core {
+            list = home.createPage(null, "Lista de la compra")
+            for ((k, t) in listOf("h2" to "Mercado", "todo" to "Tomates", "todo" to "Pan de **centeno**", "todo" to "Café", "paragraph" to "Para el sábado, y lo que falte de la cena con Marta y Luis.")) home.add(list, home.page(list).rows.lastOrNull()?.id, k, t, null, UUID.randomUUID().toString())
+            val own = home.calendars().firstOrNull { it.own }?.id ?: home.putCalendar(null, "Familia", "info").let { home.calendars().first { it.own }.id }
+            home.addEvent(EventDraft(own, "Comida con los abuelos", "", "", "$today", 840u, "$today", 960u, false, null, emptyList()))
+            home.addEvent(EventDraft(own, "Revisión del coche", "", "", "${today.plusDays(1)}", 600u, "${today.plusDays(1)}", 660u, false, null, emptyList()))
+        }
+        val system = android.appwidget.AppWidgetManager.getInstance(app)
+        val widgets = org.robolectric.Shadows.shadowOf(system)
+        fun texts(v: android.view.View): List<String> = if (v.visibility != android.view.View.VISIBLE) emptyList() else if (v is android.widget.TextView) listOf("${v.text}") else (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).flatMap { texts(g.getChildAt(it)) } }.orEmpty()
+        fun saw(id: Int) = texts(widgets.getViewFor(id))
+        fun draw(id: Int, name: String, w: Int, h: Int) {
+            val d = app.resources.displayMetrics.density
+            screen.runOnUiThread {
+                val v = widgets.getViewFor(id)
+                v.findViewById<android.view.View>(R.id.rows)?.forceLayout()
+                v.forceLayout()
+                v.measure(android.view.View.MeasureSpec.makeMeasureSpec((w * d).toInt(), android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec((h * d).toInt(), android.view.View.MeasureSpec.EXACTLY))
+                v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+                val m = (12 * d).toInt()
+                val b = Bitmap.createBitmap(v.width + 2 * m, v.height + 2 * m, Bitmap.Config.ARGB_8888)
+                // As over a photograph.
+                val c = Canvas(b)
+                c.drawPaint(android.graphics.Paint().apply { shader = android.graphics.LinearGradient(0f, 0f, b.width.toFloat(), b.height.toFloat(), 0xFF6E8FA8.toInt(), 0xFFC79A6B.toInt(), android.graphics.Shader.TileMode.CLAMP) })
+                c.translate(m.toFloat(), m.toFloat())
+                v.draw(c)
+                File(System.getProperty("folio.pictures")!!).apply { mkdirs() }.resolve("$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
+        fun size(id: Int, w: Int, h: Int) = system.updateAppWidgetOptions(id, android.os.Bundle().apply { putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, w); putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, h) })
+        fun put(k: Kind, layout: Int, w: Int, h: Int) = widgets.createWidget(k.of, layout).also { size(it, w, h) }
+        fun wish(id: Int, w: Wish) { app.widgets.wish(id, w); core { app.widgets.fill() }; rest() }
+        fun file(n: Notebook) = File(app.noBackupFilesDir, "widgets/${n.id()}.json")
+        // Robolectric does not carry the touch of a widget to its `PendingIntent`: it is sent as the row has it.
+        fun tick(n: Notebook, page: String, words: String, done: Boolean = true) {
+            val row = core { n.page(page).rows.first { it.text.startsWith(words) } }
+            Ticked(n.id(), page, row.id, row.kind == "task", done).into(app).send()
+            rest(3000)
+        }
+
+        // One from before they could be chosen: the open notebook, today and what is late.
+        screen.runOnUiThread { phone.opened(home) }
+        val tasks = put(Kind.Tasks, R.layout.today, 372, 290)
         rest(2500)
-        assertEquals(false, "Regar las macetas" in texts(widgets.getViewFor(id)))
+        assertEquals(true, saw(tasks).containsAll(listOf("Hoy", "Casa", "Enviar el informe", "Regar las macetas", "Llamar al dentista", "23:50")))
+        assertEquals(false, "Reservar el tren" in saw(tasks) || file(work).exists())
+        draw(tasks, "widget-tasks", 372, 290)
+        // Of the open one: the screens know it too.
+        val t = phone.open.first { it.text == "Regar las macetas" }
+        tick(home, t.page, "Regar las macetas")
+        repeat(40) { if (phone.done.none { it.block == t.block }) rest(200) }
+        assertEquals(false, "Regar las macetas" in saw(tasks))
         assertEquals(true, phone.done.any { it.block == t.block })
-        // From the button of the widget.
-        screen.runOnUiThread { phone.ask(MainActivity.TASK) }
+        // It is told of the notebook with a password only how many, wherever it is.
+        core { app.widgets.write(diary) }
+        wish(tasks, Wish(Wish.ALL, "week", look = "light"))
+        core { app.widgets.write(diary) }
         rest()
+        assertEquals(true, saw(tasks).containsAll(listOf("Próximos días", "Todas las libretas", "Enviar el informe trimestral", "Trabajo", "Casa", "Reservar el tren")))
+        assertEquals(true, "$today" in file(diary).readText() && "secreto" !in file(diary).readText())
+        size(tasks, 372, 420); app.widgets.draw(); rest()
+        assertEquals("${saw(tasks)}", true, "Diario · 1 tarea" in saw(tasks) && saw(tasks).none { "secreto" in it })
+        draw(tasks, "widget-tasks-all-light", 372, 420)
+        // Ticked in one that is not the open one: it is kept there, and the open one goes on being the open one.
+        tick(work, core { work.tasks(false, "$today").first { it.text == "Enviar el informe trimestral" }.page }, "Enviar el informe trimestral")
+        assertEquals(listOf("Preparar la demo"), core { app.folio.aside(work.id())!!.use { n -> n.tasks(false, "$today").filter { it.due != null }.map { it.text } } })
+        assertEquals("Casa" to "Casa", phone.notebook!!.name() to core { app.folio.notebooksHere().first().name })
+        assertEquals(false, "Enviar el informe trimestral" in saw(tasks))
+        // A board, and the notebook alone with a password.
+        wish(tasks, Wish(work.id(), "board", core { work.boards().first().page }, board, "clear"))
+        assertEquals("${saw(tasks)}", true, saw(tasks).containsAll(listOf("Lanzamiento", "Trabajo", "Diseñar el icono")))
+        draw(tasks, "widget-board-clear", 372, 290)
+        wish(tasks, Wish(diary.id()))
+        core { app.widgets.write(diary) }
+        assertEquals(true, "1 tarea" in saw(tasks))
+        // What no widget uses is not left written.
+        assertEquals(false, file(work).exists() || file(home).exists())
+
+        val page = put(Kind.Page, R.layout.w_page, 372, 290)
+        wish(page, Wish(home.id(), page = list))
+        assertEquals("${saw(page)}", true, saw(page).containsAll(listOf("Lista de la compra", "Mercado", "Tomates", "Pan de centeno")))
+        tick(home, list, "Tomates")
+        assertEquals(listOf("Tomates"), core { home.page(list).rows.filter { it.done }.map { it.text } })
+        draw(page, "widget-page", 372, 290)
+        tick(home, list, "Tomates", false)
+        assertEquals(0, core { home.page(list).rows.count { it.done } })
+        wish(page, Wish(home.id(), page = list, look = "light"))
+        draw(page, "widget-page-light", 372, 290)
+
+        val agenda = put(Kind.Agenda, R.layout.today, 372, 330)
+        wish(agenda, Wish())
+        assertEquals("${saw(agenda)}", true, saw(agenda).containsAll(listOf("Comida con los abuelos", "14:00", "Mañana", "Revisión del coche", "1 evento · 2 tareas")))
+        draw(agenda, "widget-agenda", 372, 330)
+        wish(agenda, Wish(Wish.ALL, look = "light"))
+        draw(agenda, "widget-agenda-light", 372, 330)
+
+        val full = put(Kind.Full, R.layout.w_full, 380, 640)
+        for (l in listOf("dark", "light")) {
+            wish(full, Wish(look = l))
+            draw(full, "widget-full-$l", 380, 640)
+            for ((k, layout, name) in listOf(Triple(Kind.Quill, R.layout.w_quill, "quill"), Triple(Kind.Make, R.layout.w_make, "make"))) {
+                val id = put(k, layout, 372, 92)
+                wish(id, Wish(look = l))
+                draw(id, "widget-$name-$l", 372, 92)
+            }
+        }
+        assertEquals("${saw(full)}", true, saw(full).containsAll(listOf("Hoy tienes 2 tareas y 1 evento.", "Agenda", "Comida con los abuelos", "Pregunta a Quill…", "Dictar")))
+        size(full, 380, 340); app.widgets.draw(); rest()
+        draw(full, "widget-full-small", 380, 340)
+        size(tasks, 200, 110); wish(tasks, Wish())
+        draw(tasks, "widget-tasks-small", 200, 110)
+        // Taken away with their notebook, and what was asked of them with them.
+        core { app.widgets.forget(home.id()) }
+        assertEquals(false, file(home).exists())
+        app.widgets.dropped(intArrayOf(page))
+        assertEquals(Wish(), app.widgets.wish(page))
+    }
+
+    /** What the widgets open. */
+    @Test
+    fun doors() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val (work, home) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Trabajo") to app.folio.createNotebook("Casa").also { fill(it) } } }
+        screen.runOnUiThread { phone.opened(home) }
+        rest(1500)
+        fun ask(what: String, into: String? = null) { screen.runOnUiThread { phone.ask(what, null, into) }; rest(1500) }
+        ask(MainActivity.TASK)
         assertEquals(true, phone.catching)
+        screen.runOnUiThread { phone.catching = false }
+        ask(MainActivity.RECORD)
+        assertEquals(true, phone.meeting != null)
+        screen.runOnUiThread { phone.meeting = null }
+        ask(MainActivity.EVENT)
+        assertEquals(false to 2, phone.making to phone.section)
+        snap("door-event")
+        screen.runOnUiThread { phone.goBack() }
+        ask(MainActivity.DICTATE)
+        // No voice here: it is written.
+        snap("door-dictate")
+        screen.onAllNodesWithContentDescription(tr("mobile-widget-dictated")).onFirst().performTextInput("Comprar pilas")
+        rest()
+        press("mobile-done")
+        rest()
+        assertEquals("Comprar pilas", phone.sent?.text)
+        snap("door-dictate-where")
+        screen.runOnUiThread { phone.sent = null }
+        ask(MainActivity.ASK)
+        assertEquals(true, phone.quill.open)
+        val photo = java.io.ByteArrayOutputStream().also { Bitmap.createBitmap(3000, 2000, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF7D9A72.toInt()) }.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        assertEquals(1536, smaller(photo)!!.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size).width })
+        screen.runOnUiThread { phone.quill.hide() }
+        rest()
+        // Asked of another notebook, that is the one that is opened.
+        ask(MainActivity.TASK, work.id())
+        repeat(40) { if (!phone.catching) rest(200) }
+        assertEquals("Trabajo" to true, phone.notebook?.name() to phone.catching)
+    }
+
+    /** «Página de Folio»: the three steps, and what Android is asked for. */
+    @Test
+    fun folioPage() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val home = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa") } }
+        val system = org.robolectric.Shadows.shadowOf(android.appwidget.AppWidgetManager.getInstance(app))
+        screen.runOnUiThread { phone.opened(home); phone.go(Place.Settings) }
+        for (can in listOf(false, true)) {
+            system.setRequestPinAppWidgetSupported(can)
+            rest(1000)
+            screen.onAllNodesWithText(tr("mobile-folio-page")).onFirst().performScrollTo().performClick()
+            rest(1500)
+            snap(if (can) "folio-page" else "folio-page-hand")
+            screen.onAllNodesWithText(tr("mobile-folio-page-add")).assertCountEquals(if (can) 1 else 0)
+            if (!can) { screen.runOnUiThread { phone.goBack() }; rest(); screen.runOnUiThread { phone.go(Place.Settings) } }
+        }
+        screen.onNodeWithText(tr("mobile-folio-page-add")).performClick()
+        rest(1500)
+        screen.onAllNodesWithText(tr("mobile-folio-page-add")).assertCountEquals(0)
+    }
+
+    /** How a widget is, chosen in its window. */
+    @Test
+    fun wishes() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val home = runBlocking { withContext(app.calls) {
+            app.folio.createNotebook("Trabajo").let { n -> n.add(n.createPage(null, "Lanzamiento"), null, "kanban", "", null, UUID.randomUUID().toString()) }
+            app.folio.createLocked("Diario", UUID.randomUUID().toString())
+            app.folio.createNotebook("Casa").also { fill(it) }
+        } }
+        screen.runOnUiThread { phone.opened(home) }
+        rest(1000)
+        val widgets = org.robolectric.Shadows.shadowOf(android.appwidget.AppWidgetManager.getInstance(app))
+        fun shown(k: Kind, layout: Int, name: String, f: () -> Unit): Int {
+            val id = widgets.createWidget(k.of, layout)
+            androidx.test.core.app.ActivityScenario.launchActivityForResult<WidgetActivity>(android.content.Intent(app, WidgetActivity::class.java).putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, id)).use {
+                rest(2000)
+                f()
+                snap(name)
+                screen.onAllNodesWithText(tr("mobile-done")).onLast().performClick()
+                rest(1500)
+                assertEquals(android.app.Activity.RESULT_OK, it.result.resultCode)
+            }
+            return id
+        }
+        fun tap(what: String) {
+            repeat(40) { if (screen.onAllNodesWithText(what).fetchSemanticsNodes(false).isEmpty()) rest(200) }
+            screen.onAllNodesWithText(what).onLast().performClick()
+            rest()
+        }
+        val a = shown(Kind.Tasks, R.layout.today, "wishes-tasks") { tap(tr("mobile-widget-all")); tap(tr("mobile-widget-seven")); tap(tr("mobile-theme-light")) }
+        assertEquals(Wish(Wish.ALL, "week", look = "light"), app.widgets.wish(a))
+        val b = shown(Kind.Tasks, R.layout.today, "wishes-board") { tap("Trabajo"); tap(tr("mobile-widget-a-board")); tap("Lanzamiento") }
+        assertEquals("board", app.widgets.wish(b).what)
+        assertEquals(true, app.widgets.wish(b).block.isNotEmpty())
+        val c = shown(Kind.Page, R.layout.w_page, "wishes-page") { screen.onAllNodesWithText("Diario").assertCountEquals(0); tap("Huerto") }
+        assertEquals(home.id(), app.widgets.wish(c).notebook)
+        assertEquals(Wish(), app.widgets.wish(widgets.createWidget(Kind.Agenda.of, R.layout.today)))
+        theme = "light-"
+        screen.runOnUiThread { app.likes.theme("light") }
+        shown(Kind.Full, R.layout.w_full, "wishes-full") { tap("Diario") }
     }
 
     /** The calendar with everything it does, and where a task goes. */

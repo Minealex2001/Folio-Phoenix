@@ -81,6 +81,10 @@ fun SettingsScreen(phone: Phone) {
                 Divide()
                 Item(tr("cloud-pub-title"), onClick = { phone.go(Place.Published) }, lead = { Lead("globe") }) { more() }
                 Divide()
+                LaunchedEffect(who) { phone.synced.load() }
+                val s = phone.synced.now
+                Item(tr("mobile-synced"), when { s == null -> null; !s.on -> tr("mobile-synced-off"); s.clashes.isNotEmpty() -> tr("cloud-prefs-clash-title"); else -> s.text }, { phone.go(Place.Synced) }, lead = { Lead("sliders-horizontal") }) { more() }
+                Divide()
                 var keys by remember { mutableStateOf(false) }
                 if (keys) PasskeysSheet(phone) { keys = false }
                 val c = LocalContext.current
@@ -118,6 +122,10 @@ fun SettingsScreen(phone: Phone) {
             Item(tr("mobile-quill"), phone.quill.now?.let { it.place } ?: tr("mobile-quill-none"), { phone.go(Place.Quill) }, lead = { Lead("quill") }) { more() }
             Divide()
             Item(tr("mobile-meetings"), tr("mobile-ears-sub"), { phone.go(Place.Ears) }, lead = { Lead("mic") }) { more() }
+            Divide()
+            var asPage by remember { mutableStateOf(false) }
+            if (asPage) FolioPageSheet(phone) { asPage = false }
+            Item(tr("mobile-folio-page"), tr("mobile-folio-page-sub"), { asPage = true }, lead = { Lead("smartphone") }) { more() }
             Divide()
             val app = LocalContext.current
             val on = remember(phone.noticesLooked) { phone.noticesAllowed }

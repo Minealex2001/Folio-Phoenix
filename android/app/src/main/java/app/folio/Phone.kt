@@ -50,6 +50,7 @@ sealed interface Place {
     data object Bars : Place
     data object Crews : Place
     data object Published : Place
+    data object Synced : Place
     data object Quill : Place
     data object Assistant : Place
     data object Trash : Place
@@ -154,6 +155,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     /** Where each page was left. */
     val spots = HashMap<String, Pair<Int, Int>>()
     val likes = phone.likes
+    val synced = Synced(this)
     val quill = QuillState(this, phone, viewModelScope)
 
     var page: PageState? by mutableStateOf(null)
@@ -174,7 +176,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     var noticesLooked by mutableIntStateOf(0)
         private set
     /** Asked for from outside. */
-    private class Wanted(val notebook: String, val page: String, val day: String?)
+    private class Wanted(val notebook: String, val page: String, val day: String?, /** Only that it is open. */ val only: Boolean = false)
     private var wanted: Wanted? = null
 
     val people = People(this)
@@ -203,9 +205,11 @@ class Phone(app: Application) : AndroidViewModel(app) {
                     }
                     Said.Files -> files++
                     is Said.Sync -> { heard++; sync = it.now }
-                    is Said.Ticked -> change { if (it.real) setStatus(it.page, it.block, "done") else setDone(it.page, it.block, true) }
+                    is Said.Ticked -> change { it.it.on(this) }
                     is Said.Invitations -> { people.heard(it.said); crews.heard() }
                     Said.People -> people.changed()
+                    is Said.Liked -> { synced.load(); quill.look(); if (it.language) respeak() }
+                    Said.Synced -> synced.load()
                     Said.SignedOut -> {
                         people.signedOut(); crews.signedOut()
                         email = null
@@ -255,21 +259,32 @@ class Phone(app: Application) : AndroidViewModel(app) {
     private var asked: String? = null
     private var which: String? = null
 
-    fun ask(what: String, one: String? = null) {
+    /** What a widget opens with, in `ui/Doors.kt`. */
+    var door: Door? by mutableStateOf(null)
+    /** A new event, when the calendar is there. */
+    var making by mutableStateOf(false)
+
+    /** [into]: the notebook it is for. */
+    fun ask(what: String, one: String? = null, into: String? = null) {
         asked = what
         which = one
+        if (into != null && notebook?.id() != into) {
+            wanted = Wanted(into, "", null, true)
+            return arrive()
+        }
         answer()
     }
 
     private fun answer() {
         val what = asked ?: return
-        if (notebook == null || place == Place.Opening) return
+        if (notebook == null || place == Place.Opening || wanted != null) return
         asked = null
+        door = null
         treeOpen = false
         palette = false
         catching = false
         meeting = null
-        if (what == MainActivity.TASKS || !place.framed) go(Place.Home)
+        if (what == MainActivity.TASKS || what == MainActivity.EVENT || !place.framed) go(Place.Home)
         when (what) {
             MainActivity.TASK -> catching = true
             MainActivity.PAGE -> newPage(null)
@@ -278,6 +293,13 @@ class Phone(app: Application) : AndroidViewModel(app) {
             MainActivity.QUILL -> go(Place.Quill)
             MainActivity.CHAT -> { which?.let(quill::read); quill.show() }
             MainActivity.MEETING -> if (meets.now != null) go(Place.Recording) else section = 3
+            MainActivity.ASK -> { quill.show(); quill.typing = true }
+            MainActivity.ASK_PHOTO -> door = Door.AskPhoto
+            MainActivity.ASK_VOICE -> door = Door.AskVoice
+            MainActivity.DICTATE -> door = Door.Dictate
+            MainActivity.SHOT -> door = Door.Shot
+            MainActivity.RECORD -> newMeeting()
+            MainActivity.EVENT -> { section = 2; making = true }
         }
     }
 
@@ -286,6 +308,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         val nb = w.notebook
         if (notebook?.id() == nb) {
             wanted = null
+            if (w.only) return
             if (w.page.isNotEmpty()) return go(Place.Page(w.page))
             w.day?.let { runCatching { see(LocalDate.parse(it)) } }
             section = 2
@@ -467,7 +490,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         if (open) page?.flush()
         call({ failed(it.said); viewModelScope.launch { listNotebooks() } }, {
             how()
-            if (n.here) runCatching { phone.reminders.forget(n.id); phone.today.forget(n.id) }
+            if (n.here) runCatching { phone.reminders.forget(n.id); phone.widgets.forget(n.id) }
         }) {
             if (open) shut() else viewModelScope.launch { listNotebooks() }
             then()
@@ -659,7 +682,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         people.see()
         arrive()
         answer()
-        viewModelScope.launch(calls) { phone.today.shortcuts() }
+        viewModelScope.launch(calls) { phone.widgets.shortcuts() }
         look()
     }
 
@@ -685,7 +708,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
                 // What was said while this was read is newer, and is not said twice.
                 if (heard == before) sync = it.sync
             }
-            askNotices = withContext(calls) { runCatching { phone.reminders.plan(n); phone.today.write(n) }; phone.reminders.unasked }
+            askNotices = withContext(calls) { runCatching { phone.reminders.plan(n); phone.widgets.write(n) }; phone.reminders.unasked }
         }
     }
 
@@ -799,6 +822,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
                 page?.takeIf { it.id == to }?.flush()
                 val lost = withContext(calls) {
                     if (s.text.isNotEmpty()) n.keepText(to, s.text)
+                    for ((b, name) in s.pictures) n.keepPicture(to, b, name)
                     s.files.count { u ->
                         if (c.contentResolver.getType(u)?.startsWith("image/") == true) readPicture(c, u)?.let { (b, name) -> n.keepPicture(to, b, name) } == null
                         else Lent.take(c, u)?.let { f -> try { n.keepFile(to, f.path) } finally { f.delete() } } == null
@@ -815,8 +839,12 @@ class Phone(app: Application) : AndroidViewModel(app) {
 
     fun language(l: String) {
         likes.language(l)
+        respeak()
+    }
+
+    private fun respeak() {
         viewModelScope.launch {
-            withContext(calls) { phone.speak(); phone.today.shortcuts(); phone.today.draw() }
+            withContext(calls) { phone.speak(); phone.widgets.shortcuts(); phone.widgets.draw() }
             spoken++
             look()
         }

@@ -23,6 +23,8 @@ impl Certificates for Quiet {
 }
 
 impl Listener for Quiet {
+    fn settings(&self, _: Vec<folio_mobile::Setting>) {}
+    fn settings_state(&self) {}
     fn changed(&self, _: Vec<String>, _: bool) {}
     fn files(&self) {}
     fn sync(&self, _: SyncNow) {}

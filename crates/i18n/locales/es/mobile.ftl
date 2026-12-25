@@ -337,6 +337,73 @@ mobile-widget-count = { $n ->
    *[other] { $n } tareas
 }
 mobile-widget-more = Y { $n } más
+mobile-widget-none-week = Nada en estos días
+mobile-widget-none-agenda = Nada a la vista
+mobile-widget-untick = Marcar como pendiente
+mobile-widget-events = { $n ->
+    [one] 1 evento
+   *[other] { $n } eventos
+}
+mobile-widget-week = Próximos días
+mobile-widget-agenda = Agenda
+mobile-widget-make = Crear
+mobile-widget-full = Folio
+mobile-widget-page = Página
+mobile-widget-page-none = Página vacía
+mobile-widget-board = Tablero
+mobile-widget-board-none = Sin tarjetas pendientes
+mobile-widget-gone = Ya no está aquí
+mobile-widget-all-notebooks = Todas las libretas
+mobile-widget-all-day = Todo el día
+mobile-widget-day-free = Hoy no tienes nada.
+mobile-widget-day-tasks = { $n ->
+    [one] Hoy tienes 1 tarea.
+   *[other] Hoy tienes { $n } tareas.
+}
+mobile-widget-day-events = { $n ->
+    [one] Hoy tienes 1 evento.
+   *[other] Hoy tienes { $n } eventos.
+}
+mobile-widget-day = Hoy tienes { $tasks ->
+    [one] 1 tarea
+   *[other] { $tasks } tareas
+} y { $events ->
+    [one] 1 evento
+   *[other] { $events } eventos
+}.
+mobile-widget-set = Configurar
+mobile-widget-last = La última abierta
+mobile-widget-all = Todas
+mobile-widget-only-count = De las que tienen contraseña, solo cuántas.
+mobile-widget-locked = Solo de libretas sin contraseña.
+mobile-widget-what = Qué enseña
+mobile-widget-today = Hoy y atrasadas
+mobile-widget-seven = Próximos 7 días
+mobile-widget-a-board = Un tablero
+mobile-widget-which-board = Tablero
+mobile-widget-no-boards = No hay tableros
+mobile-widget-look = Aspecto
+mobile-widget-look-phone = Como el móvil
+mobile-widget-look-clear = Transparente
+mobile-widget-ask = Pregunta a Quill…
+mobile-widget-ask-photo = Preguntar con una foto
+mobile-widget-ask-voice = Preguntar hablando
+mobile-widget-task = Tarea
+mobile-widget-dictate = Dictar
+mobile-widget-dictated = Dictado
+mobile-widget-meeting = Reunión
+mobile-widget-photo = Foto
+mobile-folio-page = Página de Folio
+mobile-folio-page-sub = Una página del inicio, solo de Folio
+mobile-folio-page-1 = Quita la página de la izquierda
+mobile-folio-page-1-how = Mantén pulsado el inicio. En Samsung, ve a la primera página y apaga su interruptor. En Pixel, en los ajustes del inicio, apaga la app de Google.
+mobile-folio-page-2 = Crea una página a la izquierda
+mobile-folio-page-2-how = Si tu inicio no deja ponerla delante de la principal, vale cualquier otra.
+mobile-folio-page-3 = Pon el widget y estíralo
+mobile-folio-page-3-how = Llévalo a esa página y tira de los bordes hasta llenarla.
+mobile-folio-page-3-hand = Mantén pulsado el inicio, elige «Widgets» y busca Folio.
+mobile-folio-page-add = Añadir
+mobile-quill-photo-off = Quitar la foto
 mobile-calendar = Calendario
 mobile-calendars = Calendarios
 mobile-calendars-far = De tus cuentas
@@ -651,3 +718,8 @@ mobile-assist-may-always = Siempre
 mobile-assist-may-once = Una vez
 mobile-crew-none = Crea uno en Folio para ordenador
 mobile-crew-room = { $used } de { $room }
+
+mobile-synced = Ajustes sincronizados
+mobile-synced-phone = Los de este teléfono
+mobile-synced-off = Este teléfono guarda los suyos.
+mobile-synced-look-sub = Tema, color, letra, idioma, barra y gestos.

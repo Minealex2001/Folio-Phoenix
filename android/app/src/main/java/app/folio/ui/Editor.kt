@@ -127,7 +127,7 @@ fun camera(phone: Phone, onPick: (ByteArray, String) -> Unit): () -> Unit {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     val file = File(c.cacheDir, "camera/photo.jpg")
-    val uri = remember { FileProvider.getUriForFile(c, "${c.packageName}.camera", file) }
+    val uri by remember { lazy { FileProvider.getUriForFile(c, "${c.packageName}.camera", file) } }
     val take = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         scope.launch {
             val r = withContext(Dispatchers.IO) { (if (ok && file.length() > 0) readPicture(c, uri) else null).also { file.delete() } }

@@ -9,7 +9,7 @@ mod chat;
 mod nano;
 mod run;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,6 +18,7 @@ use folio_i18n::{tr, tr_static};
 use folio_llm::{ErrorKind, LlmError, ProviderConfig, ProviderKind, Region};
 use folio_quill::providers::{self, chat_models, picker, region_suffix, short_label};
 use folio_quill::tools::{Action, Rule};
+use folio_sync::settings::{Doc, Here, Mine, SECRET};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -76,6 +77,8 @@ pub struct QuillNow {
     pub place: String,
     pub model: String,
     pub local: bool,
+    /// A photograph may go with a question.
+    pub sees: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -112,6 +115,10 @@ struct Prefs {
     models: HashMap<String, String>,
     regions: HashMap<String, String>,
     rules: HashMap<Action, Rule>,
+    /// The connection of each provider, as the desktop writes it (`crates/app/src/quill/prefs.rs`), by its id.
+    conns: BTreeMap<String, Value>,
+    /// Which one is used, of those of a provider.
+    picks: HashMap<String, String>,
 }
 
 fn known(id: &str) -> Option<ProviderKind> {
@@ -135,12 +142,20 @@ impl Prefs {
                 .into_iter()
                 .filter_map(|(a, r)| Some((Action::from_id(&a)?, match r.as_str() { "always" => Rule::Always, "never" => Rule::Never, _ => return None })))
                 .collect(),
+            conns: v.get("connections").and_then(Value::as_object).map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default(),
+            picks: words("picks"),
         }
+    }
+
+    /// The id of the connection of `kind`.
+    fn conn(&self, kind: ProviderKind) -> Option<&String> {
+        let of = |v: &Value| v["provider"] == kind.id();
+        self.picks.get(kind.id()).filter(|id| self.conns.get(*id).is_some_and(of)).or_else(|| self.conns.iter().find(|(_, v)| of(v)).map(|(id, _)| id))
     }
 
     fn write(&self, me: &Inner) -> Res<()> {
         let rules: HashMap<&str, &str> = self.rules.iter().filter_map(|(a, r)| Some((a.id(), match r { Rule::Always => "always", Rule::Never => "never", Rule::Ask => return None }))).collect();
-        let v = json!({ "provider": self.provider.map(ProviderKind::id), "models": self.models, "regions": self.regions, "rules": rules });
+        let v = json!({ "provider": self.provider.map(ProviderKind::id), "models": self.models, "regions": self.regions, "rules": rules, "connections": self.conns, "picks": self.picks });
         let to = me.data.join("quill.json");
         let new = me.data.join("quill.json.new");
         std::fs::write(&new, serde_json::to_vec(&v)?)?;
@@ -169,12 +184,22 @@ fn keep(me: &Inner, f: impl FnOnce(&mut Prefs)) -> Res<()> {
     p.write(me)
 }
 
-fn base_url(kind: ProviderKind, region: Option<Region>) -> String {
+fn base_url(p: &Prefs, kind: ProviderKind, region: Option<Region>) -> String {
+    if let Some(u) = p.conn(kind).and_then(|id| p.conns.get(id)?["url"].as_str()).filter(|u| !u.is_empty()) {
+        return u.to_string();
+    }
     region.and_then(|r| kind.region_base_url(r)).unwrap_or(kind.default_base_url()).to_string()
 }
 
+fn conn_key(id: &str) -> String {
+    format!("quill/connection/{id}")
+}
+
 fn key_of(me: &Inner, kind: ProviderKind) -> Option<Zeroizing<String>> {
-    let b = me.place.secrets.get(&key_name(kind)).ok().flatten()?;
+    let id = Prefs::read(me).conn(kind).cloned();
+    let of = |name: &str| me.place.secrets.get(name).ok().flatten();
+    // (before they had an id of their own)
+    let b = id.and_then(|id| of(&conn_key(&id))).or_else(|| of(&key_name(kind)))?;
     Some(Zeroizing::new(std::str::from_utf8(&b).ok()?.to_string()))
 }
 
@@ -224,7 +249,7 @@ fn setup(me: &Inner) -> std::result::Result<Setup, LlmError> {
         return Err(LlmError::new(ErrorKind::Auth, kind.label()));
     }
     let model = p.model(kind);
-    let provider = folio_llm::provider_for(ProviderConfig { kind, base_url: base_url(kind, region), model: model.clone(), api_key: key, timeout: Duration::from_secs(60) });
+    let provider = folio_llm::provider_for(ProviderConfig { kind, base_url: base_url(&p, kind, region), model: model.clone(), api_key: key, timeout: Duration::from_secs(60) });
     Ok(Setup { kind, region, model, context: CLOUD_CONTEXT, provider })
 }
 
@@ -262,7 +287,7 @@ impl Folio {
         let p = Prefs::read(&self.0);
         let k = p.provider?;
         let model = if k == ProviderKind::Nano { String::new() } else { p.model(k) };
-        Some(QuillNow { provider: k.id().into(), name: short_label(k).into(), place: place_of(k, p.region(k)), model, local: !k.is_cloud() })
+        Some(QuillNow { provider: k.id().into(), name: short_label(k).into(), place: place_of(k, p.region(k)), model, local: !k.is_cloud(), sees: k.sees_images() })
     }
 
     /// The models of an account. `key`: the one just typed, or `None` for the one kept.
@@ -272,7 +297,7 @@ impl Folio {
         let Some(kind) = known(&provider) else { return Err(Problem::again()) };
         let region = region.and_then(|r| Region::from_id(&r)).or(p.region(kind));
         let key = key.map(|k| Zeroizing::new(k.trim().to_string())).filter(|k| !k.is_empty()).or_else(|| key_of(me, kind));
-        let asked = folio_llm::provider_for(ProviderConfig { kind, base_url: base_url(kind, region), model: String::new(), api_key: key, timeout: Duration::from_secs(12) });
+        let asked = folio_llm::provider_for(ProviderConfig { kind, base_url: base_url(&p, kind, region), model: String::new(), api_key: key, timeout: Duration::from_secs(12) });
         let list = asked.list_models().map_err(|e| {
             folio_log::warn("phone: quill: no list of models", &[("provider", kind.id().into()), ("kind", providers::error_word(e.kind).into()), ("detail", e.detail.as_deref().map(folio_log::text).into())]);
             let (title, body) = said(&e, kind, region);
@@ -288,17 +313,32 @@ impl Folio {
         let me = &self.0;
         let Some(kind) = known(&provider) else { return Err(Problem::again()) };
         if let Some(k) = key.map(|k| Zeroizing::new(k.trim().to_string())).filter(|k| !k.is_empty()) {
-            me.place.secrets.put(&key_name(kind), k.as_bytes()).map_err(|_| Problem::Other { text: tr!("mobile-quill-key-not-kept") })?;
+            let id = give_id(me, kind)?;
+            me.place.secrets.put(&conn_key(&id), k.as_bytes()).map_err(|_| Problem::Other { text: tr!("mobile-quill-key-not-kept") })?;
+            let _ = me.place.secrets.delete(&key_name(kind));
         }
         keep(me, |p| {
             p.provider = Some(kind);
+            let region = region.filter(|r| Region::from_id(r).is_some());
+            if let Some(c) = p.conn(kind).cloned().and_then(|id| p.conns.get_mut(&id)) {
+                if let Some(r) = &region {
+                    c["region"] = json!(r);
+                }
+                if let Some(all) = c["models"].as_array_mut()
+                    && !model.is_empty()
+                    && !all.iter().any(|m| *m == model)
+                {
+                    all.push(json!(model));
+                }
+            }
             if !model.is_empty() {
                 p.models.insert(kind.id().into(), model);
             }
-            if let Some(r) = region.filter(|r| Region::from_id(r).is_some()) {
+            if let Some(r) = region {
                 p.regions.insert(kind.id().into(), r);
             }
         })?;
+        me.settings_sync();
         folio_log::info("phone: quill: provider chosen", &[("provider", kind.id().into())]);
         Ok(())
     }
@@ -308,11 +348,18 @@ impl Folio {
         let me = &self.0;
         let Some(kind) = known(&provider) else { return Ok(()) };
         let _ = me.place.secrets.delete(&key_name(kind));
+        let ids: Vec<String> = Prefs::read(me).conns.iter().filter(|(_, v)| v["provider"] == kind.id()).map(|(id, _)| id.clone()).collect();
+        for id in &ids {
+            let _ = me.place.secrets.delete(&conn_key(id));
+        }
         keep(me, |p| {
+            p.conns.retain(|id, _| !ids.contains(id));
+            p.picks.remove(kind.id());
             if p.provider == Some(kind) {
                 p.provider = None;
             }
         })?;
+        me.settings_sync();
         Ok(())
     }
 
@@ -324,8 +371,149 @@ impl Folio {
 
     pub fn set_quill_rule(&self, id: String, may: QuillMay) -> Result<()> {
         let Some(a) = Action::from_id(&id).filter(|a| a.can_always()) else { return Ok(()) };
-        Ok(keep_rule(&self.0, a, match may { QuillMay::Ask => Rule::Ask, QuillMay::Always => Rule::Always, QuillMay::Never => Rule::Never })?)
+        keep_rule(&self.0, a, match may { QuillMay::Ask => Rule::Ask, QuillMay::Always => Rule::Always, QuillMay::Never => Rule::Never })?;
+        self.0.settings_sync();
+        Ok(())
     }
+}
+
+/// The connection of `kind`, made if there is none.
+fn give_id(me: &Inner, kind: ProviderKind) -> Res<String> {
+    let mut id = String::new();
+    keep(me, |p| {
+        id = match p.conn(kind) {
+            Some(id) => id.clone(),
+            None => {
+                let id = folio_cloud_proto::Uuid::new_v4().to_string();
+                let models: Vec<&String> = p.models.get(kind.id()).into_iter().collect();
+                let c = json!({ "id": id, "provider": kind.id(), "name": "", "region": p.region(kind).map(Region::id), "url": "", "models": models });
+                p.conns.insert(id.clone(), c);
+                id
+            }
+        };
+    })?;
+    Ok(id)
+}
+
+// ------------------------------------------------------------------ what the other devices have (settings.rs)
+
+/// Every provider with a key has a connection, whose name the key has.
+pub(crate) fn one_each(me: &Inner) -> Res<()> {
+    for kind in providers::cloud_kinds() {
+        if let Some(k) = me.place.secrets.get(&key_name(kind)).ok().flatten() {
+            let id = give_id(me, kind)?;
+            if me.place.secrets.put(&conn_key(&id), &k).is_ok() {
+                let _ = me.place.secrets.delete(&key_name(kind));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn shared(me: &Inner, out: &mut Here) {
+    let p = Prefs::read(me);
+    for (id, v) in &p.conns {
+        out.insert(format!("quill/connections/{id}"), Mine::Is(v.to_string()));
+        if let Some(k) = me.place.secrets.get(&conn_key(id)).ok().flatten()
+            && let Ok(k) = std::str::from_utf8(&k)
+        {
+            out.insert(format!("{SECRET}{}", conn_key(id)), Mine::Is(k.to_string()));
+        }
+    }
+    let active = match p.provider {
+        None => Mine::Plain,
+        Some(k) => match p.conn(k) {
+            Some(id) if k != ProviderKind::Nano => Mine::Is(json!({ "connection": id, "model": p.model(k) }).to_string()),
+            _ => Mine::Held,
+        },
+    };
+    out.insert("quill/active".into(), active);
+    for (a, r) in &p.rules {
+        let word = match r { Rule::Always => "always", Rule::Never => "never", Rule::Ask => continue };
+        out.insert(format!("quill/permissions/{}", a.id()), Mine::Is(json!(word).to_string()));
+    }
+}
+
+/// The same provider here and there, before sharing, is one connection: that of here takes the other's id.
+pub(crate) fn same_ones(me: &Inner, doc: &Doc) -> Res<bool> {
+    let p = Prefs::read(me);
+    let mut any = false;
+    for (id, v) in p.conns.iter().filter(|(id, _)| !doc.items.contains_key(&format!("quill/connections/{id}"))) {
+        let same = doc.items.iter().filter_map(|(k, i)| Some((k.strip_prefix("quill/connections/")?, serde_json::from_str::<Value>(&i.now.v).ok()?))).find(|(to, w)| {
+            w["provider"] == v["provider"] && w["url"].as_str().unwrap_or("") == v["url"].as_str().unwrap_or("") && !p.conns.contains_key(*to)
+        });
+        let Some((to, _)) = same else { continue };
+        if let Some(k) = me.place.secrets.get(&conn_key(id)).ok().flatten() {
+            me.place.secrets.put(&conn_key(to), &k).map_err(|_| anyhow::anyhow!("a key could not be kept"))?;
+            let _ = me.place.secrets.delete(&conn_key(id));
+        }
+        keep(me, |p| {
+            if let Some(mut c) = p.conns.remove(id) {
+                c["id"] = json!(to);
+                p.conns.insert(to.to_string(), c);
+            }
+            p.picks.retain(|_, x| x != id);
+        })?;
+        any = true;
+        break;
+    }
+    Ok(any)
+}
+
+/// Put what came here.
+pub(crate) fn take(me: &Inner, came: &[(String, String)]) -> Res<()> {
+    for (id, v) in came.iter().filter_map(|(k, v)| Some((k.strip_prefix(SECRET)?.strip_prefix("quill/connection/")?, v))) {
+        if v.is_empty() {
+            let _ = me.place.secrets.delete(&conn_key(id));
+        } else {
+            me.place.secrets.put(&conn_key(id), v.as_bytes()).map_err(|_| anyhow::anyhow!("a key could not be kept"))?;
+        }
+    }
+    let came: Vec<(&str, Option<Value>)> = came.iter().filter_map(|(k, v)| Some((k.strip_prefix("quill/")?, serde_json::from_str(v).ok()))).collect();
+    if came.is_empty() {
+        return Ok(());
+    }
+    keep(me, |p| {
+        for (k, v) in &came {
+            match (k.split_once('/'), v) {
+                (Some(("connections", id)), Some(v)) => {
+                    if let (Some(kind), Some(r)) = (v["provider"].as_str(), v["region"].as_str()) {
+                        p.regions.insert(kind.into(), r.into());
+                    }
+                    p.conns.insert(id.into(), v.clone());
+                }
+                (Some(("connections", id)), None) => {
+                    let was = p.conns.remove(id).and_then(|v| known(v["provider"].as_str()?));
+                    if was.is_some() && p.provider == was && p.conn(was.unwrap_or(ProviderKind::Nano)).is_none() {
+                        p.provider = None;
+                    }
+                }
+                (Some(("permissions", a)), v) => {
+                    let Some(a) = Action::from_id(a) else { continue };
+                    match v.as_ref().and_then(Value::as_str) {
+                        Some("always") => p.rules.insert(a, Rule::Always),
+                        Some("never") => p.rules.insert(a, Rule::Never),
+                        _ => p.rules.remove(&a),
+                    };
+                }
+                _ => {}
+            }
+        }
+        // (once its connection is here)
+        if let Some((_, v)) = came.iter().find(|(k, _)| *k == "active") {
+            let of = v.as_ref().and_then(|v| Some((v["connection"].as_str()?, v["model"].as_str()?)));
+            match of {
+                Some((id, model)) => {
+                    if let Some(kind) = p.conns.get(id).and_then(|c| known(c["provider"].as_str()?)) {
+                        p.provider = Some(kind);
+                        p.picks.insert(kind.id().into(), id.into());
+                        p.models.insert(kind.id().into(), model.into());
+                    }
+                }
+                None => p.provider = None,
+            }
+        }
+    })
 }
 
 fn keep_rule(me: &Inner, a: Action, r: Rule) -> Res<()> {

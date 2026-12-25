@@ -108,7 +108,11 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
     }
     index(chat, cancel)?;
 
-    let Some((question, open)) = chat.quietly(at, |t| (t.question.clone(), t.open.clone())) else { return Err(LlmError::cancelled()) };
+    let Some((question, open, images)) = chat.quietly(at, |t| (t.question.clone(), t.open.clone(), t.images.clone())) else { return Err(LlmError::cancelled()) };
+    // It was changed after the photograph was taken.
+    if !images.is_empty() && !kind.sees_images() {
+        return Err(LlmError::new(ErrorKind::BadRequest, tr!("quillui-ctx-no-vision", name = super::short_label(kind))));
+    }
     let context = set.context;
     let (mut sources, memory) = nb
         .read(|s| {
@@ -128,14 +132,14 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
     let today = today();
     let mut past = chat.past(at);
     let mut summary = past.summary.as_ref().map(|s| s.text.clone());
-    let need = |tools: bool| budget::need_for(context, &question, &sources, 0, kind, &memory.profile, summary.as_deref(), &past.history, tools, today);
+    let need = |tools: bool| budget::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &past.history, tools, today);
     let with = need(true);
     // Gemini Nano has no room for them, and Folio does not give them to it.
     let tools = kind != folio_llm::ProviderKind::Nano && budget::tools_fit(&with);
     let plan = if tools { with } else { need(false) }.plan();
     let mut compacted = 0;
     match plan {
-        Plan::TooBig { over } => return Err(LlmError::new(ErrorKind::ContextTooLong, budget::too_big_message(&set.model, 0, chat.pages.len() + usize::from(open.is_some()))).with_detail(format!("{over} tokens too many for {context}"))),
+        Plan::TooBig { over } => return Err(LlmError::new(ErrorKind::ContextTooLong, budget::too_big_message(&set.model, images.len(), chat.pages.len() + usize::from(open.is_some()))).with_detail(format!("{over} tokens too many for {context}"))),
         Plan::Compact { fold, sources: fit } => {
             chat.turn(at, |t| t.end = End::Going(tr!("mobile-quill-summing")));
             let fold = fold.min(past.titled.len());
@@ -162,7 +166,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
     };
     chat.turn(at, |t| (t.sent, t.egress, t.end) = (sent, Some(set.provider.egress()), End::Going(doing)));
 
-    let opts = AskOptions { profile: memory.profile, summary, context_tokens: Some(context as u32), ..AskOptions::for_context(context) };
+    let opts = AskOptions { images, profile: memory.profile, summary, context_tokens: Some(context as u32), ..AskOptions::for_context(context) };
     let mut told = Instant::now();
     let mut on_token = |s: &str| {
         // Whoever was asking closed the notebook.

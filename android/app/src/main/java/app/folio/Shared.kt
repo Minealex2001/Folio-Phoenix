@@ -15,7 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 
 /** What another app gives to Folio. */
-class Sent(val text: String, val files: List<Uri>)
+class Sent(val text: String, val files: List<Uri> = emptyList(), /** Taken here, and their names. */ val pictures: List<Pair<ByteArray, String>> = emptyList())
 
 /**
  * Where other apps share to. It gives it to Folio's only window: a second one, inside the other app, would open the
@@ -84,3 +84,13 @@ private fun upright(bytes: ByteArray, name: String): Pair<ByteArray, String> {
         ByteArrayOutputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 92, it); it.toByteArray() } to name.substringBeforeLast('.') + ".jpg"
     }.getOrDefault(bytes to name)
 }
+
+/** As large as Quill's desktop sends them. `null` if it cannot be read. */
+fun smaller(bytes: ByteArray, most: Int = 1536): ByteArray? = runCatching {
+    val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { d, i, _ ->
+        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        val k = most.toFloat() / maxOf(i.size.width, i.size.height)
+        if (k < 1) d.setTargetSize((i.size.width * k).toInt().coerceAtLeast(1), (i.size.height * k).toInt().coerceAtLeast(1))
+    }
+    ByteArrayOutputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 85, it); it.toByteArray() }
+}.getOrNull()

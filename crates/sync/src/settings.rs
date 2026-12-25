@@ -184,7 +184,8 @@ pub fn merge(kept: &Kept, here: &Here, doc: &Doc, who: &Who, now_ms: i64, first:
         let take = |out: &mut Merged| out.apply.push((k.clone(), i.now.v.clone()));
         match kept.seen.get(k) {
             None if v.is_empty() => take(&mut out),
-            None if !begun(k) => match first {
+            // (what this device said, and did not hear the answer, is not somebody else's)
+            None if !begun(k) && !(first == First::Ask && i.now.device == who.device) => match first {
                 First::Ask => return Merged { doc: doc.clone(), ask: true, ..Default::default() },
                 First::Account => take(&mut out),
                 First::Mine => {
@@ -200,7 +201,8 @@ pub fn merge(kept: &Kept, here: &Here, doc: &Doc, who: &Who, now_ms: i64, first:
                     continue;
                 }
                 let elsewhere = seen.is_none_or(|s| (s.at_ms, s.device) != (i.now.at_ms, i.now.device));
-                match (seen.is_none() || kept.changed_here(k, v, digest), elsewhere) {
+                let changed = seen.is_none() || kept.changed_here(k, v, digest);
+                match (changed, elsewhere && !(changed && i.now.device == who.device)) {
                     (false, false) => {}
                     (false, true) => take(&mut out),
                     (true, false) => {
@@ -405,6 +407,27 @@ mod tests {
         a.sync(&mut doc, 31);
         b.sync(&mut doc, 32);
         assert_eq!(b.has("key.x"), "");
+    }
+
+    #[test]
+    fn nobody_clashes_with_itself() {
+        // What it said arrived, and the answer did not: meanwhile it changed again.
+        let mut doc = Doc::default();
+        let mut a = Dev::new(1, &[("tema", "claro")]);
+        let before = a.kept.clone();
+        a.sync(&mut doc, 10);
+        a.kept = before.clone();
+        a.set("tema", "oscuro", 12);
+        let m = a.sync(&mut doc, 13);
+        assert!(!m.ask && m.clashes.is_empty());
+        assert_eq!((doc.items["tema"].now.v.as_str(), &doc.items["tema"].other), ("oscuro", &None));
+        let known = a.kept.clone();
+        a.set("tema", "claro", 14);
+        a.sync(&mut doc, 15);
+        a.kept = known;
+        a.set("tema", "sistema", 16);
+        assert!(a.sync(&mut doc, 17).clashes.is_empty());
+        assert_eq!(doc.items["tema"].now.v, "sistema");
     }
 
     #[test]

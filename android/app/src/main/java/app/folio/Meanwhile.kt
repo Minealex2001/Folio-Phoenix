@@ -6,7 +6,6 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.workDataOf
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -18,7 +17,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * With the app closed, brings now and then what other devices wrote, and with it the tasks to tell. The notebook that was
- * open last; one with a password stays shut. Android decides when, 15 minutes apart at least.
+ * open last and those of the widgets; one with a password stays shut. Android decides when, 15 minutes apart at least.
  *
  * https://developer.android.com/develop/background-work/background-tasks/persistent
  */
@@ -26,15 +25,18 @@ class Meanwhile(context: Context, params: WorkerParameters) : CoroutineWorker(co
     override suspend fun doWork(): Result {
         val app = applicationContext as FolioPhone
         if (app.taken || app.meets.going != null) return Result.success()
-        val notebook = withContext(app.calls) {
-            if (app.taken || app.folio.resume() == null) null else app.folio.openLast()
-        } ?: return Result.success()
-        // What was ticked in the widget.
-        val (page, block) = inputData.getString("page") to inputData.getString("block")
-        if (page != null && block != null) withContext(app.calls) {
-            runCatching { if (inputData.getBoolean("real", true)) notebook.setStatus(page, block, "done") else notebook.setDone(page, block, true) }
+        // Those of the widgets too, one after another.
+        val all = withContext(app.calls) {
+            if (app.taken || app.folio.resume() == null) emptyList()
+            else (listOfNotNull(app.folio.notebooksHere().firstOrNull()?.id) + app.widgets.shown()).distinct()
         }
-        withContext(app.calls) { runCatching { app.today.write(notebook) } }
+        all.forEachIndexed { i, id -> if (!app.taken && !isStopped) one(app, id, i == 0) }
+        return Result.success()
+    }
+
+    private suspend fun one(app: FolioPhone, id: String, last: Boolean) {
+        val notebook = withContext(app.calls) { if (app.taken) null else runCatching { app.folio.visit(id) }.getOrNull() } ?: return
+        withContext(app.calls) { runCatching { app.widgets.write(notebook) } }
         // Not at the first «done»: that is from before asking the server.
         var calm = 0
         for (i in 0 until 90) {
@@ -48,19 +50,19 @@ class Meanwhile(context: Context, params: WorkerParameters) : CoroutineWorker(co
         }
         withContext(app.calls) {
             if (!app.taken) {
-                app.reminders.plan(notebook)
-                app.today.write(notebook)
+                runCatching {
+                    if (last) app.reminders.plan(notebook)
+                    app.widgets.write(notebook)
+                }
                 app.folio.closeNotebook()
             }
         }
-        return Result.success()
     }
 
     companion object {
         /** At once, one after another, with or without network. */
-        fun now(context: Context, page: String? = null, block: String? = null, real: Boolean = true) {
-            val work = OneTimeWorkRequestBuilder<Meanwhile>().setInputData(workDataOf("page" to page, "block" to block, "real" to real)).build()
-            WorkManager.getInstance(context).enqueueUniqueWork("now", ExistingWorkPolicy.APPEND_OR_REPLACE, work)
+        fun now(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork("now", ExistingWorkPolicy.APPEND_OR_REPLACE, OneTimeWorkRequestBuilder<Meanwhile>().build())
         }
 
         fun often(context: Context) {

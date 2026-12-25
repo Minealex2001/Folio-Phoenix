@@ -16,7 +16,7 @@ enum class Tool(val icon: String, val label: String) {
     Record("mic", "mobile-record"),
 }
 
-/** How this phone is liked: it stays on it. */
+/** How this phone is liked. Some of it goes to the person's other devices (`Synced.kt`); the rest stays on it. */
 class Likes(c: Context) {
     private val kept = c.getSharedPreferences("likes", Context.MODE_PRIVATE)
 
@@ -59,8 +59,18 @@ class Likes(c: Context) {
         return said + Tool.entries.filter { t -> said.none { it.first == t } }.map { it to (it != Tool.Back && it != Tool.Record) }
     }
 
-    private fun keep(k: String, v: String) = kept.edit().putString(k, v).apply()
-    private fun keep(k: String, v: Boolean) = kept.edit().putBoolean(k, v).apply()
+    /** One of those that are shared changed here. */
+    var heard: () -> Unit = {}
+    @Volatile private var quiet = false
+    private fun tell(k: String) { if (!quiet && k in setOf("theme", "accent", "serif", "language", "tools", "pull", "slide-bar", "slide-block")) heard() }
+    /** What is put here came from elsewhere. */
+    fun quietly(f: () -> Unit) { quiet = true; try { f() } finally { quiet = false } }
+    /** Empty: as Folio comes. */
+    fun toolsSaid(): String = kept.getString("tools", null).orEmpty()
+    fun takeTools(v: String) { kept.edit().apply { if (v.isEmpty()) remove("tools") else putString("tools", v) }.apply(); tools = read() }
+
+    private fun keep(k: String, v: String) { kept.edit().putString(k, v).apply(); tell(k) }
+    private fun keep(k: String, v: Boolean) { kept.edit().putBoolean(k, v).apply(); tell(k) }
 
     fun theme(v: String) { theme = v; keep("theme", v) }
     fun accent(v: String) { accent = v; keep("accent", v) }

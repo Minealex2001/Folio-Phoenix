@@ -337,6 +337,73 @@ mobile-widget-count = { $n ->
    *[other] { $n } tasks
 }
 mobile-widget-more = And { $n } more
+mobile-widget-none-week = Nothing these days
+mobile-widget-none-agenda = Nothing ahead
+mobile-widget-untick = Mark as not done
+mobile-widget-events = { $n ->
+    [one] 1 event
+   *[other] { $n } events
+}
+mobile-widget-week = Next days
+mobile-widget-agenda = Agenda
+mobile-widget-make = Create
+mobile-widget-full = Folio
+mobile-widget-page = Page
+mobile-widget-page-none = Empty page
+mobile-widget-board = Board
+mobile-widget-board-none = No open cards
+mobile-widget-gone = No longer here
+mobile-widget-all-notebooks = All notebooks
+mobile-widget-all-day = All day
+mobile-widget-day-free = Nothing for today.
+mobile-widget-day-tasks = { $n ->
+    [one] Today you have 1 task.
+   *[other] Today you have { $n } tasks.
+}
+mobile-widget-day-events = { $n ->
+    [one] Today you have 1 event.
+   *[other] Today you have { $n } events.
+}
+mobile-widget-day = Today you have { $tasks ->
+    [one] 1 task
+   *[other] { $tasks } tasks
+} and { $events ->
+    [one] 1 event
+   *[other] { $events } events
+}.
+mobile-widget-set = Set up
+mobile-widget-last = Last opened
+mobile-widget-all = All
+mobile-widget-only-count = Of those with a password, only how many.
+mobile-widget-locked = Only from notebooks without a password.
+mobile-widget-what = What it shows
+mobile-widget-today = Today and overdue
+mobile-widget-seven = Next 7 days
+mobile-widget-a-board = A board
+mobile-widget-which-board = Board
+mobile-widget-no-boards = No boards
+mobile-widget-look = Look
+mobile-widget-look-phone = Like the phone
+mobile-widget-look-clear = Transparent
+mobile-widget-ask = Ask Quill…
+mobile-widget-ask-photo = Ask with a photo
+mobile-widget-ask-voice = Ask aloud
+mobile-widget-task = Task
+mobile-widget-dictate = Dictate
+mobile-widget-dictated = Dictation
+mobile-widget-meeting = Meeting
+mobile-widget-photo = Photo
+mobile-folio-page = Folio page
+mobile-folio-page-sub = A page of the home screen, only for Folio
+mobile-folio-page-1 = Remove the page on the left
+mobile-folio-page-1-how = Hold the home screen. On Samsung, go to the first page and turn its switch off. On Pixel, turn the Google app off in the home settings.
+mobile-folio-page-2 = Make a page on the left
+mobile-folio-page-2-how = If your home screen can’t put it before the main one, any other will do.
+mobile-folio-page-3 = Place the widget and stretch it
+mobile-folio-page-3-how = Take it to that page and pull its edges until it fills it.
+mobile-folio-page-3-hand = Hold the home screen, choose “Widgets” and look for Folio.
+mobile-folio-page-add = Add
+mobile-quill-photo-off = Remove the photo
 mobile-calendar = Calendar
 mobile-calendars = Calendars
 mobile-calendars-far = From your accounts
@@ -651,3 +718,8 @@ mobile-assist-may-always = Always
 mobile-assist-may-once = Once
 mobile-crew-none = Make one in Folio on a computer
 mobile-crew-room = { $used } of { $room }
+
+mobile-synced = Synced settings
+mobile-synced-phone = This phone’s
+mobile-synced-off = This phone keeps its own.
+mobile-synced-look-sub = Theme, colour, font, language, bar and gestures.

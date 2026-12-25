@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/cells"
+    android:layout_width="match_parent"
+    android:layout_height="74dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+    <LinearLayout
+        android:id="@+id/make_page"
+        style="@style/W.Cell">
+        <ImageView
+            android:id="@+id/make_page_icon"
+            style="@style/W.CellIcon"
+            android:src="@drawable/w_page" />
+        <TextView
+            android:id="@+id/make_page_text"
+            style="@style/W.CellText"
+            android:text="@string/w_s_new_page" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/make_task"
+        style="@style/W.Cell">
+        <ImageView
+            android:id="@+id/make_task_icon"
+            style="@style/W.CellIcon"
+            android:src="@drawable/w_task" />
+        <TextView
+            android:id="@+id/make_task_text"
+            style="@style/W.CellText"
+            android:text="@string/w_s_new_task" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/make_talk"
+        style="@style/W.Cell">
+        <ImageView
+            android:id="@+id/make_talk_icon"
+            style="@style/W.CellIcon"
+            android:src="@drawable/w_mic" />
+        <TextView
+            android:id="@+id/make_talk_text"
+            style="@style/W.CellText"
+            android:text="@string/w_s_dictate" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/make_meet"
+        style="@style/W.Cell">
+        <ImageView
+            android:id="@+id/make_meet_icon"
+            style="@style/W.CellIcon"
+            android:src="@drawable/w_video" />
+        <TextView
+            android:id="@+id/make_meet_text"
+            style="@style/W.CellText"
+            android:text="@string/w_s_meeting" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/make_shot"
+        style="@style/W.Cell">
+        <ImageView
+            android:id="@+id/make_shot_icon"
+            style="@style/W.CellIcon"
+            android:src="@drawable/w_camera" />
+        <TextView
+            android:id="@+id/make_shot_text"
+            style="@style/W.CellText"
+            android:text="@string/w_s_photo" />
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only for the example in the list of widgets: the real one is drawn at its hour. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <gradient android:angle="270" android:endColor="#5C7A48" android:startColor="#7FAACB" />
+            <corners android:radius="16dp" />
+        </shape>
+    </item>
+</layer-list>

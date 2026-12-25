@@ -31,6 +31,8 @@ impl Certificates for Quiet {
 }
 
 impl Listener for Quiet {
+    fn settings(&self, _: Vec<folio_mobile::Setting>) {}
+    fn settings_state(&self) {}
     fn changed(&self, _: Vec<String>, _: bool) {}
     fn files(&self) {}
     fn sync(&self, _: SyncNow) {}
@@ -236,7 +238,7 @@ fn a_key_stays_in_the_safe_and_each_notebook_says_yes() {
     let p = phone();
     let key = uniq();
     p.folio.quill_use("mistral".into(), Some("eu".into()), "mistral-small-latest".into(), Some(format!(" {key} "))).unwrap();
-    assert_eq!(p.safe.0.lock().unwrap().get("quill/provider/mistral"), Some(&key.clone().into_bytes()));
+    assert!(p.safe.0.lock().unwrap().iter().any(|(k, v)| k.starts_with("quill/connection/") && *v == key.as_bytes()));
     let written = std::fs::read_to_string(p.dir.path().join("quill.json")).unwrap();
     assert!(written.contains("mistral-small-latest") && !written.contains(&key));
     let now = p.folio.quill_now().unwrap();
@@ -311,4 +313,18 @@ fn gemini_nano_answers_in_the_phone() {
     }
     *nano.1.lock().unwrap() = NanoEnd::Wait { why: "BUSY".into() };
     assert!(ask(&c, "¿Y ahora?", None).trouble.is_some());
+}
+
+#[test]
+fn a_photograph_goes_with_its_question() {
+    let p = phone();
+    p.model("fake");
+    assert!(p.folio.quill_now().unwrap().sees);
+    let c = p.chat(None, false);
+    assert!(c.clone().ask_with("¿Qué es esto?".into(), None, Some(b"\xff\xd8\xffjpeg".to_vec())).unwrap());
+    until("it answers", || !c.answering());
+    assert_eq!((last(&c).pictures, last(&c).trouble.is_none()), (1, true));
+    // It is kept with the chat, and only that question has it.
+    ask(&c, "¿Y ahora?", None);
+    assert_eq!(p.chat(c.id(), false).turns().iter().map(|t| t.pictures).collect::<Vec<_>>(), [1, 0]);
 }

@@ -127,7 +127,6 @@ impl Notebook {
             let _ = std::fs::remove_file(gone);
         }
         let cloud = account::linked_notebook(&store)?;
-        folio_store::notebooks::touch(&info);
         let n = Arc::new(Notebook {
             folio: Arc::downgrade(folio),
             info,

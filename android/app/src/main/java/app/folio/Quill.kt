@@ -50,6 +50,12 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
     var talk by mutableStateOf(Talk(false))
         private set
     var draft by mutableStateOf("")
+    /** A photograph for the next question (JPEG). */
+    var photo: ByteArray? by mutableStateOf(null)
+    /** The keyboard comes with the window. */
+    var typing by mutableStateOf(false)
+    /** It is not for whoever answers now. */
+    val blind get() = photo != null && now?.sees == false
     /** The page behind goes with the question. */
     var withPage by mutableStateOf(true)
     /** Asked before the notebook said yes. */
@@ -66,6 +72,7 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
         talk = Talk(false)
         waiting = null
         draft = ""
+        photo = null
         open = false
         look()
     }
@@ -124,16 +131,17 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
         val n = phone.notebook ?: return
         val said = text.trim()
         val t = talk
-        if (said.isEmpty() || t.busy) return
+        if (said.isEmpty() || t.busy || blind) return
+        val shot = photo
         // What was just written in the page is there to be read.
         phone.page?.flush()
         val about = page?.id
         phone.call(failed = { t.busy = false; phone.notice = it.said }, f = {
             if (quillNow() == null || !n.quillAllowed()) return@call false
             val c = t.chat ?: n.quillOpen(null, t.temporary, t).also { t.chat = it }
-            c.ask(said, about)
+            c.askWith(said, about, shot)
         }, then = { went ->
-            if (went) { draft = ""; waiting = null } else if (!t.busy) { draft = said; waiting = said; look() }
+            if (went) { draft = ""; photo = null; waiting = null } else if (!t.busy) { draft = said; waiting = said; look() }
         })
     }
 

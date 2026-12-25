@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Quill, as in ui/Mascot.kt: change it there and here. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="40dp" android:height="40dp" android:viewportWidth="196" android:viewportHeight="196">
+    <group android:translateX="-2" android:translateY="6">
+        <group android:pivotX="118" android:pivotY="68" android:scaleX="1.3" android:scaleY="1.3">
+            <path android:fillColor="#95A866" android:strokeColor="#1C1C19" android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M116 70 C110 44 128 22 172 12 C170 34 160 56 142 66 L148 74 C140 76 128 78 116 70 Z" />
+            <path android:strokeColor="#1C1C19" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M120 68 C130 52 144 38 158 28" />
+        </group>
+        <path android:fillColor="#FBF8F5" android:strokeColor="#1C1C19" android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M98 52 C126 52 146 68 156 90 C168 114 178 132 176 150 C173 172 148 181 99 181 C52 181 27 172 24 150 C22 128 37 100 52 78 C63 62 78 52 98 52 Z" />
+        <path android:strokeColor="#1C1C19" android:strokeWidth="4.5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M79 92 C83 86 91 85 98 89" />
+        <path android:strokeColor="#1C1C19" android:strokeWidth="4.5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M106 100 C110 94 118 93 125 97" />
+        <group android:pivotX="88" android:pivotY="110" android:rotation="18">
+            <path android:fillColor="#1C1C19" android:pathData="M82 110a6 12 0 1 0 12 0a6 12 0 1 0 -12 0z" />
+        </group>
+        <group android:pivotX="112" android:pivotY="118" android:rotation="18">
+            <path android:fillColor="#1C1C19" android:pathData="M106 118a6 12 0 1 0 12 0a6 12 0 1 0 -12 0z" />
+        </group>
+        <path android:fillColor="#1C1C19" android:pathData="M92 131 C94 141 106 146 113 138 C106 139 98 137 92 131 Z" />
+    </group>
+</vector>

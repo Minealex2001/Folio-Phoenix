@@ -38,7 +38,11 @@ sealed interface Said {
     data object SignedOut : Said
     data class Invitations(val said: List<String>) : Said
     data object People : Said
-    data class Ticked(val page: String, val block: String, val real: Boolean) : Said
+    /** Settings of the person's changed in another device, and are here already. */
+    class Liked(val language: Boolean) : Said
+    /** How sharing them goes. */
+    data object Synced : Said
+    class Ticked(val it: app.folio.Ticked) : Said
 }
 
 open class FolioPhone : Application() {
@@ -56,7 +60,7 @@ open class FolioPhone : Application() {
     @Volatile var front = false
     val meets by lazy { Meets(this) }
     val reminders by lazy { Reminders(this) }
-    val today by lazy { Today(this) }
+    val widgets by lazy { Widgets(this) }
 
     val likes by lazy { Likes(this) }
     val gemini by lazy { Gemini() }
@@ -75,7 +79,20 @@ open class FolioPhone : Application() {
 
     /** Opened by whoever asks first, away from the interface's thread. */
     val folio: Folio by lazy {
-        Folio(filesDir.path, language, deviceName(), Keystore(File(noBackupFilesDir, "vault")), Trust(), Ears(said)).also { it.setNano(gemini); watchNetwork(it) }
+        Folio(filesDir.path, language, deviceName(), Keystore(File(noBackupFilesDir, "vault")), Trust(), Ears(said, ::liked)).also {
+            it.setNano(gemini)
+            watchNetwork(it)
+            likes.heard = { sayLikes(it) }
+            sayLikes(it)
+        }
+    }
+
+    private fun sayLikes(f: Folio) = f.settingsSay(likes.said())
+
+    private fun liked(came: List<app.folio.core.Setting>) {
+        val other = likes.take(came)
+        if (other) speak()
+        said.tryEmit(Said.Liked(other))
     }
 
     private fun deviceName(): String =
@@ -89,13 +106,15 @@ open class FolioPhone : Application() {
     }
 }
 
-private class Ears(private val said: MutableSharedFlow<Said>) : Listener {
+private class Ears(private val said: MutableSharedFlow<Said>, private val liked: (List<app.folio.core.Setting>) -> Unit) : Listener {
     override fun changed(pages: List<String>, tree: Boolean) { said.tryEmit(Said.Changed(pages.toSet(), tree)) }
     override fun files() { said.tryEmit(Said.Files) }
     override fun sync(state: SyncNow) { said.tryEmit(Said.Sync(state)) }
     override fun signedOut() { said.tryEmit(Said.SignedOut) }
     override fun invitations(said: List<String>) { this.said.tryEmit(Said.Invitations(said)) }
     override fun people() { said.tryEmit(Said.People) }
+    override fun settings(came: List<app.folio.core.Setting>) = liked(came)
+    override fun settingsState() { said.tryEmit(Said.Synced) }
 }
 
 /** Android's own answer about a server's certificates, those the person added included. Its name is looked at by the core. */

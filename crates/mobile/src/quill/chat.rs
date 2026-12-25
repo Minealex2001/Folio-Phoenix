@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use anyhow::{Context as _, Result as Res, anyhow};
 use folio_i18n::tr;
-use folio_llm::{CancelToken, Egress, ErrorKind, LlmError, ProviderKind, Region};
+use folio_llm::{CancelToken, Egress, ErrorKind, ImagePart, LlmError, ProviderKind, Region};
 use folio_quill::actions::{self, BlockChangeKind, Plan, Preview, Undo, UndoCtx, UndoOutcome};
 use folio_quill::permits::{Resolution, TaintFrom, card_title, destination, res_from, res_id, taint_why, third_is_no, title_or};
 use folio_quill::providers::{error_from_word, error_word, title_from};
@@ -118,6 +118,8 @@ pub struct QuillTrouble {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct QuillTurn {
     pub question: String,
+    /// How many photographs went with it.
+    pub pictures: u32,
     /// Folio's inline Markdown, with `[n]` where it cites.
     pub text: String,
     /// What it is doing. `None`: it ended.
@@ -179,6 +181,7 @@ pub(super) enum End {
 pub(super) struct Turn {
     pub question: String,
     pub open: Option<OpenPage>,
+    pub images: Vec<ImagePart>,
     pub text: String,
     pub cites: Vec<Citation>,
     pub steps: Vec<Step>,
@@ -199,10 +202,11 @@ pub(super) struct Turn {
 }
 
 impl Turn {
-    fn new(question: String, open: Option<OpenPage>) -> Turn {
+    fn new(question: String, open: Option<OpenPage>, images: Vec<ImagePart>) -> Turn {
         Turn {
             question,
             open,
+            images,
             text: String::new(),
             cites: Vec::new(),
             steps: Vec::new(),
@@ -256,6 +260,7 @@ impl Turn {
         }
         QuillTurn {
             question: self.question.clone(),
+            pictures: self.images.len() as u32,
             text: self.text.clone(),
             working: match &self.end {
                 End::Going(s) => Some(s.clone()),
@@ -494,7 +499,7 @@ impl QuillChat {
             return Ok(());
         }
         let nb = self.notebook()?;
-        let Some((question, open)) = self.quietly(at, |t| (t.question.clone(), t.open.clone())) else { return Ok(()) };
+        let Some((question, open, images)) = self.quietly(at, |t| (t.question.clone(), t.open.clone(), t.images.clone())) else { return Ok(()) };
         let (conv, msg) = nb.write(|s| {
             let conv = match self.conversation() {
                 Some(c) => c,
@@ -503,6 +508,13 @@ impl QuillChat {
             let mut extra = Map::new();
             if let Some(o) = &open {
                 extra.insert("openPage".into(), json!(o.page_id));
+            }
+            if !images.is_empty() {
+                let mut list = Vec::new();
+                for i in &images {
+                    list.push(json!({ "hash": s.quill_add_chat_image(&conv, &i.data, &i.mime)?.hash, "mime": i.mime, "name": "" }));
+                }
+                extra.insert("images".into(), Value::Array(list));
             }
             s.quill_append_message(&conv, &QuillNewMessage { role: "user".into(), text: question, citations: json!([]), status: QUILL_MSG_DONE.into(), extra, ..Default::default() })?;
             let m = s.quill_append_message(&conv, &QuillNewMessage { role: "assistant".into(), status: QUILL_MSG_STREAMING.into(), ..Default::default() })?;
@@ -600,13 +612,15 @@ impl Turn {
 /// The turns of a chat, as they were stored here or on a computer.
 fn load(s: &Store, id: &str) -> Res<Vec<Turn>> {
     let mut out = Vec::new();
-    let mut asked: Option<(String, Option<String>)> = None;
+    let mut asked: Option<(String, Option<String>, Vec<ImagePart>)> = None;
     for m in s.quill_messages(id)? {
         if m.role == "user" {
-            asked = Some((m.text, m.extra.get("openPage").and_then(Value::as_str).map(str::to_string)));
+            // One that has not come from another device yet is only not there.
+            let images = m.extra.get("images").and_then(Value::as_array).into_iter().flatten().filter_map(|i| Some(ImagePart::new(i.get("mime").and_then(Value::as_str).unwrap_or("image/jpeg"), s.read_attachment(i.get("hash")?.as_str()?).ok()?))).collect();
+            asked = Some((m.text, m.extra.get("openPage").and_then(Value::as_str).map(str::to_string), images));
             continue;
         }
-        let Some((question, open)) = asked.take() else { continue };
+        let Some((question, open, images)) = asked.take() else { continue };
         let flag = |k: &str| m.extra.get(k).and_then(Value::as_bool).unwrap_or(false);
         let count = |k: &str| m.extra.get(k).and_then(Value::as_u64).unwrap_or(0) as usize;
         let word = |k: &str| m.extra.get(k).and_then(Value::as_str);
@@ -614,7 +628,7 @@ fn load(s: &Store, id: &str) -> Res<Vec<Turn>> {
             let title = s.quill_page_source(&p).ok().flatten().map(|p| p.title).unwrap_or_default();
             OpenPage { page_id: p, title }
         });
-        let mut t = Turn::new(question, open);
+        let mut t = Turn::new(question, open, images);
         t.end = match m.status.as_str() {
             QUILL_MSG_DONE => End::Done,
             QUILL_MSG_CANCELLED => End::Stopped,
@@ -701,6 +715,12 @@ impl QuillChat {
 
     /// Ask it. The answer comes to [`QuillEars`]. `page`: the one being looked at. `false`: it is still answering.
     pub fn ask(self: Arc<Self>, question: String, page: Option<String>) -> Result<bool> {
+        self.ask_with(question, page, None)
+    }
+
+    /// The same with a photograph (JPEG), already as small as it is going to be sent.
+    pub fn ask_with(self: Arc<Self>, question: String, page: Option<String>, photo: Option<Vec<u8>>) -> Result<bool> {
+        let images = photo.map(|p| ImagePart::new("image/jpeg", p)).into_iter().collect();
         let question = question.trim().to_string();
         if question.is_empty() || self.busy.swap(true, Ordering::SeqCst) {
             return Ok(false);
@@ -712,7 +732,7 @@ impl QuillChat {
             };
             let at = {
                 let mut turns = lock(&self.turns);
-                turns.push(Turn::new(question, open));
+                turns.push(Turn::new(question, open, images));
                 turns.len() - 1
             };
             self.turn(at, |_| ());
@@ -738,7 +758,7 @@ impl QuillChat {
             match turns.last_mut().filter(|t| !matches!(t.end, End::Done) && t.changes.is_empty()) {
                 None => None,
                 Some(t) => {
-                    let new = Turn { msg: t.msg, ..Turn::new(t.question.clone(), t.open.clone()) };
+                    let new = Turn { msg: t.msg, ..Turn::new(t.question.clone(), t.open.clone(), t.images.clone()) };
                     *t = new;
                     Some(at)
                 }

@@ -1,5 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="w_today">Tareas de hoy</string>
-    <string name="w_today_what">Lo que vence hoy, para marcarlo desde la pantalla de inicio</string>
+    <!-- Android reads these itself, for its list of widgets: their names and the examples (w_s_). -->
+    <string name="w_today">Tareas</string>
+    <string name="w_today_what">Las tuyas: por libreta, por días o de un tablero</string>
+    <string name="w_quill">Quill</string>
+    <string name="w_quill_what">Pregunta escribiendo, con una foto o hablando</string>
+    <string name="w_make">Crear</string>
+    <string name="w_make_what">Página, tarea, dictado, reunión o foto</string>
+    <string name="w_agenda">Agenda</string>
+    <string name="w_agenda_what">Eventos y tareas de los próximos días</string>
+    <string name="w_page">Página</string>
+    <string name="w_page_what">Una de las tuyas, siempre a la vista, con sus casillas</string>
+    <string name="w_full">Folio</string>
+    <string name="w_full_what">Tu día en una pantalla entera</string>
+    <string name="w_s_today">Hoy</string>
+    <string name="w_s_home">Casa</string>
+    <string name="w_s_ask">Pregunta a Quill…</string>
+    <string name="w_s_new_page">Página</string>
+    <string name="w_s_new_task">Tarea</string>
+    <string name="w_s_dictate">Dictar</string>
+    <string name="w_s_meeting">Reunión</string>
+    <string name="w_s_photo">Foto</string>
+    <string name="w_s_day">Viernes 25</string>
+    <string name="w_s_count">2 eventos · 1 tarea</string>
+    <string name="w_s_t1">Regar las macetas</string>
+    <string name="w_s_t2">Llamar al dentista</string>
+    <string name="w_s_t3">Comprar los billetes</string>
+    <string name="w_s_e1">Comida en familia</string>
+    <string name="w_s_e2">Llamada con Leo</string>
+    <string name="w_s_page">Lista de la compra</string>
+    <string name="w_s_p1">Tomates</string>
+    <string name="w_s_p2">Pan</string>
+    <string name="w_s_p3">Café</string>
+    <string name="w_s_hello">Buenos días</string>
+    <string name="w_s_hello2">Hoy tienes 3 tareas y 2 eventos</string>
 </resources>

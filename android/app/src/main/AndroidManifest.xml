@@ -110,6 +110,18 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/camera" />
         </provider>
+        <!-- How a widget is. The home screen opens it, some of them by themselves: it only takes the number of a widget of Folio. -->
+        <activity
+            android:name=".WidgetActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:theme="@style/Assist"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
         <receiver
             android:name=".TodayWidget"
             android:exported="false"
@@ -120,6 +132,61 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/today" />
+        </receiver>
+        <receiver
+            android:name=".QuillWidget"
+            android:exported="false"
+            android:label="@string/w_quill">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/w_quill" />
+        </receiver>
+        <receiver
+            android:name=".MakeWidget"
+            android:exported="false"
+            android:label="@string/w_make">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/w_make" />
+        </receiver>
+        <receiver
+            android:name=".AgendaWidget"
+            android:exported="false"
+            android:label="@string/w_agenda">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/w_agenda" />
+        </receiver>
+        <receiver
+            android:name=".PageWidget"
+            android:exported="false"
+            android:label="@string/w_page">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/w_page" />
+        </receiver>
+        <receiver
+            android:name=".FullWidget"
+            android:exported="false"
+            android:label="@string/w_full">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/w_full" />
         </receiver>
         <service
             android:name=".Recorder"

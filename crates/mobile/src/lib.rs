@@ -21,14 +21,18 @@ mod quick;
 mod quill;
 mod kanban;
 mod rich;
+mod settings;
 mod share;
 mod team;
 mod shelf;
 mod undo;
+mod widgets;
 
 pub use passkey::{PasskeyDialog, PasskeyIn, PasskeyRow, PasskeySaid};
 pub use publish::{PageOut, PageSeen, PageWant, PagesOut, address_of, is_address, is_page_link};
+pub use settings::{Setting, SettingClash, SettingSaid, SettingsNow, Whose};
 pub use shelf::Shelved;
+pub use widgets::{BoardAt, NotebookHere};
 pub use share::{Face, Invited, Part, Person, Sent, Shared};
 
 use std::path::PathBuf;
@@ -117,6 +121,10 @@ pub trait Listener: Send + Sync {
     fn invitations(&self, said: Vec<String>);
     /// Who is in the open notebook, or who has it open now, changed.
     fn people(&self);
+    /// Another device changed these of the app's own: to be put here.
+    fn settings(&self, came: Vec<settings::Setting>);
+    /// What [`Folio::settings_now`] says changed.
+    fn settings_state(&self);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -216,6 +224,7 @@ pub(crate) struct Inner {
     pub(crate) found: Mutex<Option<folio_sync::Found>>,
     /// Who is changing Quill's settings.
     quill_prefs: Mutex<()>,
+    pub(crate) settings: settings::Shared,
 }
 
 #[derive(uniffi::Object)]
@@ -291,7 +300,7 @@ impl Folio {
         folio_quill::actions::set_local_offset(calendar::offset_at);
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("folio-cloud").enable_all().build().map_err(anyhow::Error::from)?;
         let place = Place { data_dir: data.clone(), secrets: Arc::new(Secrets(vault)) };
-        let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None), nano: Mutex::new(None), hearing: Default::default(), sharing: Default::default(), found: Mutex::new(None), quill_prefs: Mutex::new(()) };
+        let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None), nano: Mutex::new(None), hearing: Default::default(), sharing: Default::default(), found: Mutex::new(None), quill_prefs: Mutex::new(()), settings: Default::default() };
         Ok(Arc::new(Folio(Arc::new(inner))))
     }
 
@@ -576,6 +585,7 @@ impl Inner {
                 match ev {
                     Ok(SyncEvent::Applied { notebook, pages, tree, .. }) if open() == Some(notebook) => me.listener.changed(pages.into_iter().collect(), tree),
                     Ok(SyncEvent::Attachments { notebook }) if open() == Some(notebook) => me.listener.files(),
+                    Ok(SyncEvent::SettingsChanged { .. }) => me.settings_sync(),
                     Ok(SyncEvent::InvitesChanged) => me.invites(),
                     Ok(SyncEvent::Presence { notebook, account, device, here }) if open() == Some(notebook) => me.presence(account, device, here),
                     Ok(SyncEvent::SessionEnded) => {
@@ -722,6 +732,7 @@ impl Inner {
         // The one that is open stays when this one does not open.
         let store = store(&n)?;
         let n = Notebook::open(self, n, store, password)?;
+        notebooks::touch(n.info());
         self.close();
         *lock(&self.open) = Some(n.clone());
         n.sync();

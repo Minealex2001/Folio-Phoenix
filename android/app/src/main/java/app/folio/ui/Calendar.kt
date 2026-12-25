@@ -150,6 +150,12 @@ fun Calendar(phone: Phone) {
         val to = start + 60
         editing = Editing(EventDraft(into.id, "", "", "", "$day", start.toUInt(), if (to > DAY) "${day.plusDays(1)}" else "$day", (if (to > DAY) to - DAY else to).toUInt(), allDay, null, emptyList()))
     }
+    // From a widget, once it is known which calendars there are.
+    LaunchedEffect(phone.making, phone.calendarRead) {
+        if (!phone.making || phone.calendarRead == 0) return@LaunchedEffect
+        phone.making = false
+        if (phone.writes) make(if (phone.day == LocalDate.now()) (LocalTime.now().hour + 1) * 60 else 10 * 60)
+    }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             val turn by animateFloatAsState(if (whole) 180f else 0f, label = "turn")

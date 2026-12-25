@@ -1,12 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="w_back">#FBFAF6</color>
-    <color name="w_strong">#191A16</color>
-    <color name="w_second">#5C5D55</color>
-    <color name="w_late">#B4412E</color>
-    <color name="w_accent">#61703C</color>
-    <color name="w_on">#FFFFFF</color>
-    <!-- Android reads these two itself, for its list of widgets. -->
-    <string name="w_today">Today\'s tasks</string>
-    <string name="w_today_what">What is due today, to tick from the home screen</string>
+    <color name="w_back">@color/w_back_light</color>
+    <color name="w_strong">@color/w_strong_light</color>
+    <color name="w_second">@color/w_second_light</color>
+    <color name="w_late">@color/w_late_light</color>
+    <color name="w_accent">@color/w_accent_light</color>
+    <color name="w_on">@color/w_on_light</color>
+    <color name="w_soft">@color/w_soft_light</color>
+    <color name="w_clear">#8CFBFAF6</color>
+    <!-- Android reads these itself, for its list of widgets: their names and the examples (w_s_). -->
+    <string name="w_today">Tasks</string>
+    <string name="w_today_what">Yours, by notebook, by days or from a board</string>
+    <string name="w_quill">Quill</string>
+    <string name="w_quill_what">Ask writing, with a photo or speaking</string>
+    <string name="w_make">Create</string>
+    <string name="w_make_what">A page, a task, a dictation, a meeting or a photo</string>
+    <string name="w_agenda">Agenda</string>
+    <string name="w_agenda_what">Events and tasks of the next days</string>
+    <string name="w_page">Page</string>
+    <string name="w_page_what">One of yours, always there, with its boxes</string>
+    <string name="w_full">Folio</string>
+    <string name="w_full_what">Your day on a whole screen</string>
+    <string name="w_s_today">Today</string>
+    <string name="w_s_home">Home</string>
+    <string name="w_s_ask">Ask Quill…</string>
+    <string name="w_s_new_page">Page</string>
+    <string name="w_s_new_task">Task</string>
+    <string name="w_s_dictate">Dictate</string>
+    <string name="w_s_meeting">Meeting</string>
+    <string name="w_s_photo">Photo</string>
+    <string name="w_s_day">Friday 25</string>
+    <string name="w_s_count">2 events · 1 task</string>
+    <string name="w_s_t1">Water the plants</string>
+    <string name="w_s_t2">Call the dentist</string>
+    <string name="w_s_t3">Buy the tickets</string>
+    <string name="w_s_e1">Family lunch</string>
+    <string name="w_s_e2">Call with Leo</string>
+    <string name="w_s_page">Shopping list</string>
+    <string name="w_s_p1">Tomatoes</string>
+    <string name="w_s_p2">Bread</string>
+    <string name="w_s_p3">Coffee</string>
+    <string name="w_s_hello">Good morning</string>
+    <string name="w_s_hello2">Today you have 3 tasks and 2 events</string>
 </resources>

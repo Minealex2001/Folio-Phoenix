@@ -113,17 +113,22 @@ private fun Said(a: Assistant, large: Boolean) {
 private fun Hearing(a: Assistant) {
     Row(Modifier.padding(top = 18.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconBtn("type", tr("mobile-assist-write")) { a.type() }
-        // One for each side of the voice, those of the middle taller.
-        val level by animateFloatAsState(a.level, label = "level")
-        Row(Modifier.weight(1f).height(44.dp), Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-            for (i in -8..8) { val k = 1f - kotlin.math.abs(i) / 9.5f; Box(Modifier.width(4.dp).height((5 + 34 * level * k * (if (i % 2 == 0) 1f else .62f)).dp).clip(CircleShape).background(colors.accent)) }
-        }
+        Loud(a.level, Modifier.weight(1f))
         Round("arrow-up", tr("mobile-quill-send"), onClick = a::enough)
     }
 }
 
+/** How loud: the bars of the middle are taller. */
 @Composable
-private fun Round(icon: String, label: String, enabled: Boolean = true, onClick: () -> Unit) =
+fun Loud(now: Float, modifier: Modifier) {
+    val level by animateFloatAsState(now, label = "level")
+    Row(modifier.height(44.dp), Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+        for (i in -8..8) { val k = 1f - kotlin.math.abs(i) / 9.5f; Box(Modifier.width(4.dp).height((5 + 34 * level * k * (if (i % 2 == 0) 1f else .62f)).dp).clip(CircleShape).background(colors.accent)) }
+    }
+}
+
+@Composable
+fun Round(icon: String, label: String, enabled: Boolean = true, onClick: () -> Unit) =
     Box(Modifier.size(48.dp).clip(CircleShape).background(if (enabled) colors.accent else colors.chip).clickable(enabled, role = Role.Button, onClick = onClick), Alignment.Center) { Glyph(icon, label, size = 21.dp, tint = if (enabled) colors.onAccent else colors.faint) }
 
 @Composable

@@ -5,7 +5,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use folio_mobile::{Certificates, Folio, Leaving, Listener, Next, Notebook, Problem, SyncLook, SyncNow, Vault};
+use folio_mobile::{Certificates, Folio, Leaving, Listener, Next, Notebook, Problem, Setting, SyncLook, SyncNow, Vault};
 
 #[derive(Default)]
 struct Memory(Mutex<HashMap<String, Vec<u8>>>);
@@ -32,7 +32,7 @@ impl Certificates for Nobody {
 }
 
 #[derive(Default)]
-struct Ears(Mutex<Vec<String>>, Mutex<Vec<String>>);
+struct Ears(Mutex<Vec<String>>, Mutex<Vec<String>>, Mutex<HashMap<String, String>>);
 
 impl Listener for Ears {
     fn changed(&self, pages: Vec<String>, _: bool) {
@@ -45,6 +45,10 @@ impl Listener for Ears {
         self.1.lock().unwrap().extend(said);
     }
     fn people(&self) {}
+    fn settings(&self, came: Vec<Setting>) {
+        self.2.lock().unwrap().extend(came.into_iter().map(|s| (s.key, s.value)));
+    }
+    fn settings_state(&self) {}
 }
 
 struct Phone {
@@ -762,4 +766,74 @@ fn publishing_a_page() {
     ana.folio.unpublish_page(p.id).unwrap();
     assert!(ana.folio.published().unwrap().pages.is_empty());
     assert!(leo.folio.page_of(open).is_err());
+}
+
+#[test]
+fn the_same_settings_in_both() {
+    use folio_mobile::{QuillMay, Whose};
+    let data = tempfile::tempdir().unwrap();
+    let srv = Server::start(data.path(), "127.0.0.1:0");
+    let base = srv.1.clone();
+    let one = |k: &str, v: &str| Setting { key: k.into(), value: v.into() };
+    let ana = with_account(&base, "Ana");
+    ana.folio.settings_say(vec![one("app/accent", "\"violet\""), one("app/titleFont", ""), one("phone/pull", "false")]);
+    let key = id();
+    ana.folio.quill_use("mistral".into(), None, "un-modelo".into(), Some(key.clone())).unwrap();
+    ana.folio.set_quill_rule("edit_page".into(), QuillMay::Always).unwrap();
+    let state = |p: &Phone| p.folio.settings_now().unwrap();
+    let done = folio_mobile::tr("cloud-prefs-done".into());
+    wait("they go up", || state(&ana).text == done);
+    std::thread::sleep(Duration::from_millis(500));
+
+    // Another phone of hers, with a colour of its own: it is asked.
+    let b = Phone::new("Otro");
+    b.folio.find_server(base.clone()).unwrap();
+    b.folio.send_code(base.clone(), "ana@example.com".into()).unwrap();
+    b.folio.check_code(base.clone(), "ana@example.com".into(), code(&base, "ana@example.com")).unwrap();
+    b.folio.unlock(ana.password.clone(), false).unwrap();
+    b.folio.settings_say(vec![one("app/accent", "\"blue\""), one("app/titleFont", ""), one("phone/pull", "")]);
+    wait("it is asked", || state(&b).ask.as_deref() == Some("Ana"));
+    assert!(b.folio.quill_now().is_none());
+    b.folio.settings_first(Whose::Account);
+    wait("they come", || state(&b).ask.is_none() && state(&b).text == done);
+    let has = |p: &Phone, k: &str| p.ears.2.lock().unwrap().get(k).cloned();
+    assert_eq!((has(&b, "app/accent").as_deref(), has(&b, "phone/pull").as_deref()), (Some("\"violet\""), Some("false")));
+    let q = b.folio.quill_now().unwrap();
+    assert_eq!((q.provider.as_str(), q.model.as_str()), ("mistral", "un-modelo"));
+    assert!(b.vault.0.lock().unwrap().values().any(|v| v == key.as_bytes()), "the key is in the other's vault");
+    assert!(b.folio.quill_rules().iter().any(|r| r.id == "edit_page" && r.may == QuillMay::Always));
+    // Nowhere in the server, nor in a file of either.
+    for d in [data.path(), ana.dir.path(), b.dir.path()] {
+        assert!(!holds(d, key.as_bytes()), "the key is in {}", d.display());
+    }
+
+    // The same one, neither knowing of the other.
+    ana.folio.online(false);
+    b.folio.online(false);
+    std::thread::sleep(Duration::from_millis(300));
+    ana.folio.settings_say(vec![one("app/accent", "\"amber\""), one("app/titleFont", ""), one("phone/pull", "false")]);
+    std::thread::sleep(Duration::from_millis(300));
+    b.folio.settings_say(vec![one("app/accent", ""), one("app/titleFont", "\"sans\""), one("phone/pull", "false")]);
+    ana.folio.online(true);
+    b.folio.online(true);
+    wait("it is seen in both", || state(&ana).clashes.len() == 1 && state(&b).clashes.len() == 1);
+    let c = state(&ana).clashes.remove(0);
+    assert_eq!(c.key, "app/accent", "{c:?}");
+    let amber = folio_mobile::tr("data-prefs-accent-amber".into());
+    assert_eq!([&c.now.value, &c.other.value].iter().filter(|v| **v == &amber).count(), 1);
+    wait("the font comes", || has(&ana, "app/titleFont").as_deref() == Some("\"sans\""));
+    ana.folio.settings_choose(c.key, c.other.value == amber).unwrap();
+    wait("it is over", || state(&ana).clashes.is_empty() && state(&b).clashes.is_empty() && has(&b, "app/accent").as_deref() == Some("\"amber\""));
+
+    // Forgotten in one, forgotten in both.
+    b.folio.quill_drop("mistral".into()).unwrap();
+    wait("it goes from the other", || ana.folio.quill_now().is_none());
+    wait("with its key", || !ana.vault.0.lock().unwrap().values().any(|v| v == key.as_bytes()));
+}
+
+fn holds(dir: &std::path::Path, what: &[u8]) -> bool {
+    std::fs::read_dir(dir).unwrap().flatten().any(|e| {
+        let p = e.path();
+        if p.is_dir() { holds(&p, what) } else { std::fs::read(&p).is_ok_and(|b| b.windows(what.len()).any(|w| w == what)) }
+    })
 }
