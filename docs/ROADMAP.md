@@ -205,9 +205,9 @@ El inventario tiene **607 funciones**. Quitando las 45 que no se migran y las 13
 
 | Estado | Funciones | % |
 |---|---|---|
-| Hecho | 386 (302) | 70 % (56 %) |
-| A medias | 46 (57) | 8 % (10 %) |
-| Falta | 117 (184) | 21 % (34 %) |
+| Hecho | 390 (302) | 71 % (56 %) |
+| A medias | 48 (57) | 9 % (10 %) |
+| Falta | 111 (184) | 20 % (34 %) |
 
 El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un atajo de teclado o toda la sincronización entre dispositivos. Sirve para ver la tendencia, no como medida de trabajo pendiente.
 
@@ -230,7 +230,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §21 Colaboración en tiempo real | 7 | 0 | 2 | 5 | 0 | 0 |
 | §22 Sincronización P2P entre dispositivos | 12 | 6 | 1 | 4 | 1 | 0 |
 | §23, §24 y §49 Quill | 49 | 32 | 9 | 8 | 0 | 0 |
-| §24.1 Copias en NAS o servidor | 13 | 6 | 0 | 6 | 0 | 1 |
+| §24.1 Copias en NAS o servidor | 13 | 10 | 2 | 0 | 0 | 1 |
 | §25 Folio Cloud | 41 | 18 | 7 | 9 | 3 | 4 |
 | §26 y §56 Seguridad y almacenamiento | 22 | 20 | 2 | 0 | 0 | 0 |
 | §27, §28 y §40 Importar y exportar | 9 | 7 | 0 | 2 | 0 | 0 |
@@ -245,7 +245,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §46 y §47 Personalización avanzada | 23 | 3 | 0 | 0 | 0 | 20 |
 | §51 a §55 Licencias, Staff, organizaciones y tienda | 23 | 7 | 2 | 5 | 0 | 9 |
 | Funciones que FEATURES.md menciona de paso | 14 | 6 | 2 | 6 | 0 | 0 |
-| **Total** | **607** | **386** | **46** | **117** | **13** | **45** |
+| **Total** | **607** | **390** | **48** | **111** | **13** | **45** |
 
 ### §1 Plataformas
 
@@ -614,16 +614,16 @@ dictado y chat temporal.
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
 | 24.1 | Copia cifrada programada | Hecho | A una carpeta | |
-| 24.1 | Copia incremental (solo lo que cambia) | Falta | Las copias son completas | Beta |
+| 24.1 | Copia incremental (solo lo que cambia) | Hecho | En el servidor o NAS: un adjunto solo se envía una vez. Las del equipo siguen siendo un archivo entero | |
 | 24.1 | Exportación manual a un archivo | Hecho | `.foliobackup` | |
-| 24.1 | Destino: carpeta de red SMB/UNC con credenciales | Falta | Vale una unidad ya montada | Beta |
-| 24.1 | Destino: WebDAV | Falta | | Beta |
+| 24.1 | Destino: carpeta de red SMB/UNC con credenciales | A medias | Vale cualquier carpeta que el sistema ya abra; el usuario y la contraseña se los pide el sistema, no Folio | Beta |
+| 24.1 | Destino: WebDAV | Hecho | Contraseña en el llavero; fuera de la red de casa, solo https | |
 | 24.1 | Combinar con la copia en Folio Cloud | Hecho | «Subir copias a Folio Cloud», una al día si hubo cambios | |
-| 24.1 | Intervalo «en cada cambio» | Falta | El mínimo son 5 minutos | Beta |
+| 24.1 | Intervalo «en cada cambio» | A medias | El mínimo son 5 minutos, y también al cerrar o bloquear | Beta |
 | 24.1 | Intervalo de 30 minutos a 24 horas | Hecho | Lo elige el usuario | |
-| 24.1 | Probar la conexión al configurar | Falta | | Beta |
+| 24.1 | Probar la conexión al configurar | Hecho | Escribe, lee y borra un archivo antes de darla por buena | |
 | 24.1 | Número de copias a conservar | Hecho | Guarda 10 | |
-| 24.1 | Listar y restaurar desde el NAS o servidor | Falta | | Beta |
+| 24.1 | Listar y restaurar desde el NAS o servidor | Hecho | También las de otras libretas y de otros equipos | |
 | 24.1 | Restaurar como libreta nueva | Hecho | | |
 | 24.1 | Restaurar sobrescribiendo la libreta activa | No se migra | Decisión: siempre como libreta nueva | |
 

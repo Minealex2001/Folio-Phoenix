@@ -49,7 +49,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn emit_backup(cx: &Context<Self>, a: BackupAction) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    pub(crate) fn emit_backup(cx: &Context<Self>, a: BackupAction) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
         let f = Self::bind(cx, move |_: &mut Self, _: (), cx| cx.emit(SettingsEvent::Backup(a.clone())));
         move |_, w, cx| f((), w, cx)
     }
@@ -222,6 +222,7 @@ impl SettingsView {
         );
         col = col
             .child(SettingsSection::new(folio_i18n::tr!("data-backup-now-section")).child(SettingsGroup::new().row(now_row)))
+            .children(self.far_section(&b, t, cx))
             .children(cloud)
             .children(in_cloud)
             .child(SettingsSection::new(folio_i18n::tr!("data-backup-list-section")).child(fade_in(div().w_full().child(list), replay_id("set-bk-list", b.list.len()), t)));
@@ -279,6 +280,10 @@ impl FolioApp {
             if cloud {
                 let item = StatusItem::new(folio_i18n::tr!("cloud-copy-status-failed")).icon(IconName::CloudOff).color(t.danger).on_click(open(cx));
                 out.push(fade_in(div().child(item), replay_id("bk-status-cloud", 0), t).into_any_element());
+            }
+            if p.far && p.far_error.is_some() && self.far.is_set() && !self.far.running() {
+                let item = StatusItem::new(folio_i18n::tr!("data-backup-far-status")).icon(IconName::CloudOff).color(t.danger).on_click(open(cx));
+                out.push(fade_in(div().child(item), replay_id("bk-status-far", 0), t).into_any_element());
             }
             if p.failed() && p.last_error.as_ref().is_some_and(|e| e.2) {
                 let item = StatusItem::new(folio_i18n::tr!("data-backup-status-failed")).icon(IconName::CircleAlert).color(t.danger).on_click(open(cx));
@@ -354,6 +359,21 @@ impl FolioApp {
                         .children(about.filter(|a| a.locked).map(|_| fact(folio_i18n::tr!("data-backup-fact-encrypted"), folio_i18n::tr!("data-backup-fact-encrypted-yes"))))
                         .action(Button::new("rs-no-cloud", folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.cancel_restore(cx))))
                         .action(Button::new("rs-fetch", folio_i18n::tr!("data-backup-restore-as-new")).primary().on_click(cx.listener(|this, _, _, cx| this.fetch_cloud_restore(cx)))),
+                )
+            }
+            RestoreStep::FarConfirm(b) => {
+                let m = &b.manifest;
+                (
+                    5,
+                    Dialog::new(folio_i18n::tr!("data-backup-confirm-title"))
+                        .icon(IconName::Upload, false)
+                        .subtitle(folio_i18n::tr!("cloud-copy-restore-sub"))
+                        .child(fact(folio_i18n::tr!("data-backup-fact-notebook"), m.notebook_name.clone()))
+                        .child(fact(folio_i18n::tr!("data-backup-fact-date"), backups::date_time_label(m.created_ms, crate::clock::Clock::now().offset_ms)))
+                        .child(fact(folio_i18n::tr!("data-backup-fact-size"), backups::size_label(m.total_bytes())))
+                        .children(m.encrypted.then(|| fact(folio_i18n::tr!("data-backup-fact-encrypted"), folio_i18n::tr!("data-backup-fact-encrypted-yes"))))
+                        .action(Button::new("rs-no-far", folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.cancel_restore(cx))))
+                        .action(Button::new("rs-fetch-far", folio_i18n::tr!("data-backup-restore-as-new")).primary().on_click(cx.listener(|this, _, _, cx| this.fetch_far_restore(cx)))),
                 )
             }
             RestoreStep::Fetching => (

@@ -10,6 +10,7 @@ mod ask;
 mod app_menu_ui;
 mod crash;
 mod deep_link;
+mod far;
 mod crash_ui;
 mod desktop_only;
 mod formula_view;

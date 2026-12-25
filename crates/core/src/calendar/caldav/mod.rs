@@ -58,8 +58,8 @@
 //! 412 → [`FetchErrorKind::Conflict`]. Only whole resources (series): [`Scope::All`].
 
 mod ical;
-mod url;
-mod xml;
+pub(crate) mod url;
+pub(crate) mod xml;
 
 #[cfg(test)]
 mod tests;

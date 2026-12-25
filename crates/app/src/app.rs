@@ -208,6 +208,8 @@ pub struct FolioApp {
     /// Folio Cloud: the account, its sync engine and their state (`cloud/`).
     pub(crate) cloud: gpui::Entity<crate::cloud::Cloud>,
     pub(crate) cloud_ui: crate::cloud::ui::CloudUi,
+    /// Backups on a server or a NAS.
+    pub(crate) far: crate::far::Far,
     /// Meetings from the calendar: notices, prepared notes, the end-of-event question (`cal_meet.rs`).
     pub(crate) calmeet: crate::cal_meet::CalMeet,
     pub(crate) calls: crate::call_detect::Calls,
@@ -506,6 +508,7 @@ impl FolioApp {
             quill,
             cloud,
             cloud_ui: Default::default(),
+            far: crate::far::Far::load(settings_dir.as_deref()),
             screens,
             meet,
             page,

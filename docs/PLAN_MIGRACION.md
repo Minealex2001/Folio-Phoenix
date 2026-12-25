@@ -1906,7 +1906,7 @@ estaba ya antes», no solo por MCP.
 | 3 | Notas: plantillas, bloques sincronizados, importar HTML, exportar TXT, enlaces `folio://`, atajos globales y a medida | Maqueta antes |
 | 4 | Medios: visor de PDF, vídeo y audio en la página, marcadores con título e icono | Maqueta antes |
 | 5 | Inicio y aspecto: módulos que se ordenan y se ocultan, OLED, más acentos, iconos importados, ca, eu, gl y pt | Maqueta antes |
-| 6 | Copias: WebDAV, carpeta de red, incrementales | |
+| 6 | Copias: WebDAV, carpeta de red, incrementales | Hecho (2026-12-25) |
 | 7 | Quill y reuniones: modo Plan, flujos, instrucciones propias, asistente en directo, métricas por hablante | |
 | 8 | Integraciones: Google Calendar, Jira, GitHub, GitLab, Trello, YouTrack, Slack, Teams, Discord, Spotify, control de medios | |
 | 9 | Comentarios y chat al compartir, y repaso pantalla por pantalla | Maqueta antes |
@@ -1960,3 +1960,20 @@ estaba ya antes», no solo por MCP.
   misma regla que las copias.
 - Probado en Linux bajo Xvfb (enlace desde fuera, página que no existe, importar y exportar). El registro en Windows y macOS, sin probar.
 - Falta: plantillas, bloques sincronizados y atajos (remapear y globales).
+
+### Bloque 6: copias en un servidor o NAS (hecho)
+
+- **Motor**: `crates/store/src/backup_far.rs`, sobre `Place` (listar, crear carpeta, enviar, traer, borrar). En el destino,
+  `Folio/<libreta>/<equipo>/files/<sha256>` y `copies/<ms>.json`: el manifiesto se escribe el último, así una copia a medias no existe.
+  Un adjunto se envía una sola vez; lo que ninguna copia usa se borra al podar. Al traerla se rehace un `.foliobackup` normal, que se
+  comprueba y se restaura por el camino de siempre.
+- **Destinos**: WebDAV (`crates/app/src/far/dav.rs`, direcciones y listado en `folio_core::webdav`) o una carpeta. Uno por equipo
+  (`backup-server.json`, sin la contraseña, que va al llavero: `backups/server`); cada libreta puede quedarse fuera. `http` solo en
+  la red de casa; no se siguen redirecciones. Sin llavero, la contraseña vale hasta cerrar Folio.
+- **Cuándo**: con la frecuencia y el número de las demás copias, y al cerrar o bloquear. Si el servidor no contesta, se reintenta cada
+  media hora y solo se avisa cuando lleva tres días así; una contraseña mala o un disco lleno, al momento.
+- **Interfaz**: Ajustes › Copias de seguridad › «Servidor o NAS», en su propia fila (`far/ui.rs`). No sale en la web.
+- Una libreta sin contraseña se copia sin cifrar, y su fila lo dice.
+- Probado en Linux bajo Xvfb contra un servidor WebDAV de prueba y una carpeta: contraseña mala, dirección sin https, enviar,
+  restaurar, servidor apagado y dejar de usarlo. Sin probar: un NAS de verdad, el llavero (allí no había) y una libreta con contraseña
+  en la app.

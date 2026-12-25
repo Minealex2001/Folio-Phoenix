@@ -39,13 +39,13 @@ use crate::crypto::{self, Dek, header_path_for};
 
 /// File extension (without the dot).
 pub const BACKUP_EXT: &str = "foliobackup";
-const FORMAT: &str = "folio-backup";
+pub(crate) const FORMAT: &str = "folio-backup";
 /// Version of the layout above; a newer file is refused with a clear message.
 pub const FORMAT_VERSION: u32 = 1;
-const DB_ENTRY: &str = "notebook.db";
-const KEYS_ENTRY: &str = "notebook.keys";
-const MANIFEST_ENTRY: &str = "manifest.json";
-const CHUNK: usize = 1 << 20;
+pub(crate) const DB_ENTRY: &str = "notebook.db";
+pub(crate) const KEYS_ENTRY: &str = "notebook.keys";
+pub(crate) const MANIFEST_ENTRY: &str = "manifest.json";
+pub(crate) const CHUNK: usize = 1 << 20;
 
 /// Why a backup could not be made, read or restored, in words for the person (the app shows them).
 #[derive(Debug)]
@@ -144,16 +144,16 @@ pub struct BackupEntry {
 
 // ------------------------------------------------------------------ helpers
 
-fn hex(b: &[u8]) -> String {
+pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn cancelled(cancel: &AtomicBool) -> Result<()> {
+pub(crate) fn cancelled(cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::Relaxed) { Err(BackupError::Cancelled.into()) } else { Ok(()) }
 }
 
 /// Copy `r` into `w` in 1 MiB steps, hashing, counting into `done`, checking `cancel`.
-fn pump(r: &mut dyn Read, w: &mut dyn Write, done: &mut u64, total: u64, phase: Phase, progress: Progress, cancel: &AtomicBool) -> Result<(String, u64)> {
+pub(crate) fn pump(r: &mut dyn Read, w: &mut dyn Write, done: &mut u64, total: u64, phase: Phase, progress: Progress, cancel: &AtomicBool) -> Result<(String, u64)> {
     let mut h = Sha256::new();
     let mut buf = vec![0u8; CHUNK];
     let mut n_total = 0u64;
@@ -214,7 +214,7 @@ pub fn change_marker(db: &Path, dek: Option<&Dek>) -> Result<i64> {
 
 /// Consistent copy of the live database into the new file `dst` (same key; plain stays plain), checked.
 /// Returns the change marker of the copy.
-fn snapshot_db(db: &Path, dek: Option<&Dek>, dst: &Path) -> Result<i64> {
+pub(crate) fn snapshot_db(db: &Path, dek: Option<&Dek>, dst: &Path) -> Result<i64> {
     if !db.is_file() {
         bail!("{} does not exist", db.display());
     }
@@ -258,7 +258,7 @@ fn snapshot_db(db: &Path, dek: Option<&Dek>, dst: &Path) -> Result<i64> {
 /// update covers every notebook, locked ones too). It stays encrypted. Without the key it cannot run
 /// `integrity_check`, so it refuses a database that is open or was not closed cleanly (a non-empty
 /// `-wal` or a `-journal` beside it): the copy would not be consistent. Returns change marker 0.
-fn snapshot_sealed(db: &Path, dst: &Path, cancel: &AtomicBool) -> Result<i64> {
+pub(crate) fn snapshot_sealed(db: &Path, dst: &Path, cancel: &AtomicBool) -> Result<i64> {
     if !db.is_file() {
         bail!("{} does not exist", db.display());
     }
@@ -281,7 +281,7 @@ fn snapshot_sealed(db: &Path, dst: &Path, cancel: &AtomicBool) -> Result<i64> {
     Ok(0)
 }
 
-fn sfx(p: &Path, s: &str) -> PathBuf {
+pub(crate) fn sfx(p: &Path, s: &str) -> PathBuf {
     let mut o = p.as_os_str().to_owned();
     o.push(s);
     PathBuf::from(o)
@@ -296,7 +296,7 @@ fn unique_path(dir: &Path, name: &str) -> PathBuf {
     (2..).map(|i| dir.join(format!("{stem} ({i}).{BACKUP_EXT}"))).find(|p| !p.exists() && !sfx(p, ".partial").exists()).expect("a free name")
 }
 
-fn attachment_blobs(db: &Path) -> Vec<(String, PathBuf)> {
+pub(crate) fn attachment_blobs(db: &Path) -> Vec<(String, PathBuf)> {
     let dir = attachments_dir_for(db);
     let mut files = Vec::new();
     walk_files(&dir, &mut files);
@@ -312,7 +312,7 @@ fn attachment_blobs(db: &Path) -> Vec<(String, PathBuf)> {
     v
 }
 
-fn entry_for_blob(hash: &str) -> String {
+pub(crate) fn entry_for_blob(hash: &str) -> String {
     format!("attachments/{}/{}/{hash}", &hash[0..2], &hash[2..4])
 }
 
@@ -324,7 +324,7 @@ fn blob_of_entry(name: &str) -> Option<&str> {
     (it.next().is_none() && valid_hash(h) && a == &h[0..2] && b == &h[2..4]).then_some(h)
 }
 
-fn options(size: u64) -> zip::write::SimpleFileOptions {
+pub(crate) fn options(size: u64) -> zip::write::SimpleFileOptions {
     zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(size >= u32::MAX as u64 / 2)
 }
 

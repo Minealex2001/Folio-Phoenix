@@ -14,6 +14,7 @@ mod inline;
 pub mod meeting;
 mod queue;
 pub mod table;
+pub mod webdav;
 mod vault;
 mod write;
 

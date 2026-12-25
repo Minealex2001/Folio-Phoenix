@@ -33,10 +33,10 @@ pub(super) fn scratch_dir(data: &Path) -> PathBuf {
 }
 
 /// A folder of its own that goes with this.
-pub(crate) struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Scratch {
-    fn new(data: &Path) -> std::io::Result<Self> {
+    pub(crate) fn new(data: &Path) -> std::io::Result<Self> {
         let dir = scratch_dir(data).join(Uuid::new_v4().to_string());
         folio_store::fs::create_dir_all(&dir)?;
         Ok(Self(dir))

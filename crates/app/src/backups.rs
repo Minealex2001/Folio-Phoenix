@@ -66,11 +66,15 @@ pub struct BackupPrefs {
     pub cloud_last: Option<(i64, i64)>,
     /// Why the last one could not be sent, if none was sent since.
     pub cloud_error: Option<String>,
+    /// Also on the server or NAS of this computer, if there is one (`far.rs`).
+    pub far: bool,
+    pub far_last: Option<(i64, i64)>,
+    pub far_error: Option<String>,
 }
 
 impl Default for BackupPrefs {
     fn default() -> Self {
-        Self { enabled: true, every_minutes: DEFAULT_EVERY, folder: None, keep: DEFAULT_KEEP, last: None, last_error: None, cloud_last: None, cloud_error: None }
+        Self { enabled: true, every_minutes: DEFAULT_EVERY, folder: None, keep: DEFAULT_KEEP, last: None, last_error: None, cloud_last: None, cloud_error: None, far: true, far_last: None, far_error: None }
     }
 }
 
@@ -85,6 +89,9 @@ impl BackupPrefs {
             "lastError": self.last_error.as_ref().map(|(ms, m, auto)| json!({"ms": ms, "message": m, "auto": auto})),
             "cloudLast": self.cloud_last,
             "cloudError": self.cloud_error,
+            "far": self.far,
+            "farLast": self.far_last,
+            "farError": self.far_error,
         })
     }
 
@@ -111,6 +118,9 @@ impl BackupPrefs {
             last_error,
             cloud_last: v.get("cloudLast").and_then(|l| Some((l.get(0)?.as_i64()?, l.get(1)?.as_i64()?))),
             cloud_error: v.get("cloudError").and_then(Value::as_str).map(str::to_string),
+            far: v.get("far").and_then(Value::as_bool).unwrap_or(d.far),
+            far_last: v.get("farLast").and_then(|l| Some((l.get(0)?.as_i64()?, l.get(1)?.as_i64()?))),
+            far_error: v.get("farError").and_then(Value::as_str).map(str::to_string),
         }
     }
 
@@ -305,6 +315,8 @@ pub struct Job {
 pub enum RestoreStep {
     /// One of Folio Cloud: whether to bring it.
     CloudConfirm(folio_sync::CloudBackup),
+    /// The same, one of the server or NAS.
+    FarConfirm(folio_store::backup_far::FarBackup),
     Fetching,
     Checking,
     Confirm { manifest: Manifest, size: u64, new_name: String },
@@ -422,6 +434,12 @@ pub enum BackupAction {
     CloudCancel,
     CloudRestore(folio_sync::CloudBackup),
     CloudDelete(folio_sync::CloudBackup),
+    /// The server or NAS: the one to use from now on (it already answered), or none.
+    FarSet(Option<crate::far::Config>),
+    FarOn(bool),
+    FarNow,
+    FarCancel,
+    FarRestore(folio_store::backup_far::FarBackup),
 }
 
 /// A snapshot of everything the settings pane shows.
@@ -429,6 +447,8 @@ pub enum BackupAction {
 pub struct BackupPane {
     pub has_notebook: bool,
     pub notebook_name: String,
+    pub notebook_id: String,
+    pub encrypted: bool,
     pub prefs: BackupPrefs,
     pub folder: Option<PathBuf>,
     pub folder_ok: bool,
@@ -440,6 +460,8 @@ pub struct BackupPane {
     pub offset_ms: i64,
     /// `None`: the notebook is not in Folio Cloud.
     pub cloud: Option<crate::cloud::copies::CloudPane>,
+    /// `None`: none was set up.
+    pub far: Option<crate::far::FarPane>,
 }
 
 fn progress_label(p: &Prog, what: &str) -> String {
@@ -467,6 +489,7 @@ impl FolioApp {
         self.bk.last_check = None;
         self.bk.open_error = None;
         self.cloud_ui.copies.look_again();
+        self.far.look_again();
         self.refresh_backup_folder_state();
         self.refresh_backup_list(cx);
     }
@@ -474,6 +497,7 @@ impl FolioApp {
     /// Look at once whether something is due.
     pub(crate) fn backup_check_now(&mut self) {
         self.cloud_ui.copies.look_again();
+        self.far.look_again();
         self.bk.last_check = None;
     }
 
@@ -534,6 +558,8 @@ impl FolioApp {
         BackupPane {
             has_notebook: self.bk.prefs.is_some(),
             notebook_name: self.notebook_name.to_string(),
+            notebook_id: self.notebook_id.clone().unwrap_or_default(),
+            encrypted: self.current_is_encrypted(),
             folder: prefs.folder_in_use(),
             custom_folder: prefs.folder.is_some(),
             folder_ok: self.bk.folder_ok,
@@ -543,6 +569,7 @@ impl FolioApp {
             meeting_busy: self.meet.busy(),
             offset_ms: Clock::now().offset_ms,
             cloud: self.cloud_copies_pane(cx),
+            far: self.far_pane(),
         }
     }
 
@@ -555,7 +582,7 @@ impl FolioApp {
 
     /// Every 120 ms (from `tick`): progress, files to open, and now and then the automatic backup.
     pub(crate) fn backup_tick(&mut self, cx: &mut Context<Self>) {
-        if self.bk.job.is_some() || self.cloud_ui.copies.job.is_some() {
+        if self.bk.job.is_some() || self.cloud_ui.copies.job.is_some() || self.far.running() {
             self.push_backup_pane(cx);
             cx.notify();
         }
@@ -582,7 +609,8 @@ impl FolioApp {
             self.refresh_backup_folder_state();
             if let Some(t) = self.backup_target() {
                 self.maybe_auto_backup(t.clone(), cx);
-                self.maybe_cloud_copy(t, cx);
+                self.maybe_cloud_copy(t.clone(), cx);
+                self.maybe_far_copy(t, cx);
             }
         }
     }
@@ -779,6 +807,7 @@ impl FolioApp {
             BackupAction::Shown => {
                 self.cloud.update(cx, |c, cx| c.refresh_info(cx));
                 self.load_cloud_copies(cx);
+                self.load_far_copies(cx);
             }
             BackupAction::CloudNow => {
                 if let Some(t) = self.backup_target() {
@@ -788,6 +817,19 @@ impl FolioApp {
             BackupAction::CloudCancel => self.cancel_cloud_copy(cx),
             BackupAction::CloudRestore(b) => self.ask_cloud_restore(b, cx),
             BackupAction::CloudDelete(b) => self.delete_cloud_copy(b, cx),
+            BackupAction::FarSet(c) => self.set_far(c, cx),
+            BackupAction::FarOn(on) => {
+                self.edit_backup_prefs(|p| p.far = on, cx);
+                self.far.look_again();
+                self.backup_check_now();
+            }
+            BackupAction::FarNow => {
+                if let Some(t) = self.backup_target() {
+                    self.send_far_copy(t, false, cx);
+                }
+            }
+            BackupAction::FarCancel => self.far.cancel(),
+            BackupAction::FarRestore(b) => self.ask_far_restore(b, cx),
         }
     }
 
@@ -911,6 +953,7 @@ impl FolioApp {
             // Dropping the task stops it.
             Some(RestoreStep::Fetching) => {
                 if let Some(r) = &mut self.bk.restore {
+                    r.cancel.store(true, Ordering::Relaxed);
                     r.task = None;
                 }
                 self.close_restore(cx);
@@ -1015,7 +1058,7 @@ pub fn restore_as_new_notebook(data: &Path, file: &Path, name: &str, progress: b
 }
 
 /// Debug builds: a path given by the environment instead of the native picker (automated runs).
-fn test_pick(var: &str) -> Option<PathBuf> {
+pub(crate) fn test_pick(var: &str) -> Option<PathBuf> {
     if !cfg!(debug_assertions) {
         return None;
     }

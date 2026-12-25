@@ -200,6 +200,10 @@ pub struct SettingsView {
     /// «Copias de seguridad»: what the app says, the interval field and its unit (see `backup_ui.rs`).
     pub(crate) bk: Option<crate::backups::BackupPane>,
     pub(crate) bk_every: Entity<TextField>,
+    /// The server or NAS being set up, in its row, and how the others' backups show.
+    pub(crate) far_form: Option<Entity<crate::far::ui::FarForm>>,
+    pub(crate) far_others: bool,
+    pub(crate) far_stop: bool,
     pub(crate) bk_unit: usize,
     pub(crate) bk_err: Option<&'static str>,
     pub(crate) bk_shown_every: u32,
@@ -281,6 +285,9 @@ impl SettingsView {
             _subs: vec![sub, sub2],
             bk: None,
             bk_every,
+            far_form: None,
+            far_others: false,
+            far_stop: false,
             bk_unit: 2,
             bk_err: None,
             bk_shown_every: 0,
