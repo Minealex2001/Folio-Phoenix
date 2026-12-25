@@ -149,6 +149,7 @@ impl FolioApp {
                 Err(OpenOutcome::NeedsPassword(info)) => view.update(cx, |v, cx| v.notebook_ready(info, cx)),
                 Err(OpenOutcome::NoNotebooks) => {}
                 Err(OpenOutcome::Failed(e)) => view.update(cx, |v, cx| v.show_error(e, cx)),
+                Err(OpenOutcome::Damaged) => view.update(cx, |v, cx| v.show_error(folio_i18n::tr!("data-rescue-damaged"), cx)),
             }
             return;
         }
@@ -189,9 +190,15 @@ impl FolioApp {
                 self.sidebar_message = None;
                 self.show_onboarding(true, cx);
             }
+            Err(OpenOutcome::Damaged) => {
+                self.drop_lock_view(cx);
+                self.notebook_opened(Err(folio_i18n::tr!("data-rescue-damaged")), cx);
+                self.rescue_open_failed(true, cx);
+            }
             Err(OpenOutcome::Failed(e)) => {
                 self.drop_lock_view(cx);
                 self.notebook_opened(Err(e), cx);
+                self.rescue_open_failed(false, cx);
             }
         }
     }
@@ -592,11 +599,15 @@ impl FolioApp {
         let (settings, nb) = (self.settings.clone(), self.notebook_security());
         let (app, cloud) = (cx.weak_entity(), self.cloud.clone());
         let cloud = cx.new(|cx| crate::cloud::settings_ui::CloudSettings::new(app, cloud, cx));
+        let data = self.data_dir_for_menu();
         let view = cx.new(|cx| SettingsView::new(settings, nb, cx));
         view.update(cx, |v, cx| {
             v.set_autostart(autostart, cx);
             v.set_integrations(integ, cx);
             v.set_cloud(cloud, cx);
+            if let Some(d) = data {
+                v.set_pictures(crate::attach::remote_cache(&d), cx);
+            }
         });
         self.sec.settings_sub = Some(cx.subscribe(&view, |this, view, ev: &SettingsEvent, cx| match ev {
             SettingsEvent::Changed(s, sys) => this.settings_changed(s.clone(), *sys, cx),

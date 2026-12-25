@@ -295,7 +295,8 @@ mod tests {
     /// method cannot be added without classifying it here.
     #[test]
     fn every_writing_method_checks() {
-        const EXEMPT: &[&str] = &["set_actor", "set_key_jitter"];
+        // (`mend_search` only builds an index again from what the notebook holds)
+        const EXEMPT: &[&str] = &["set_actor", "set_key_jitter", "mend_search"];
         let files: &[(&str, &str)] = &[
             ("attachments.rs", include_str!("attachments.rs")),
             ("backup.rs", include_str!("backup.rs")),

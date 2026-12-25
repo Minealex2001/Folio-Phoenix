@@ -78,6 +78,8 @@ pub enum SearchEvent {
 struct Hit {
     page_id: String,
     block_id: Option<String>,
+    /// What matched is the page's description, tags or properties: shown like the text of a block.
+    about: bool,
     title: String,
     snippet: String,
     emoji: Option<SharedString>,
@@ -262,6 +264,7 @@ impl SearchView {
                                 is_section: look.is_section,
                                 page_id: h.page_id,
                                 block_id: h.block_id,
+                                about: h.about,
                                 snippet: h.snippet,
                             }})
                             .collect();
@@ -310,7 +313,7 @@ impl Render for SearchView {
         if !empty_query {
             for (i, h) in self.hits.iter().enumerate() {
                 let i = i + off;
-                let (detail, hits) = if h.block_id.is_some() { folio_store::search::split_hits(&crate::composite_view::tidy_snippet(&h.snippet).unwrap_or_else(|| h.snippet.clone()).replace('\n', " ")) } else { (String::new(), Vec::new()) };
+                let (detail, hits) = if h.block_id.is_some() || h.about { folio_store::search::split_hits(&crate::composite_view::tidy_snippet(&h.snippet).unwrap_or_else(|| h.snippet.clone()).replace('\n', " ")) } else { (String::new(), Vec::new()) };
                 let look = PageLook { title: String::new(), emoji: h.emoji.clone(), folder: h.folder, section: None, is_section: h.is_section };
                 let (icon, emoji) = hit_icon(h.block_id.is_some(), &look);
                 let mut item = PaletteItem::new(icon, SharedString::from(h.title.clone()))

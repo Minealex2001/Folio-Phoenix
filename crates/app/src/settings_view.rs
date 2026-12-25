@@ -190,6 +190,8 @@ pub struct SettingsView {
     room: gpui::Pixels,
     /// On a phone or in a narrow window, where the list and the page do not fit together: the page is shown.
     in_page: bool,
+    /// The remembered remote pictures: where, and what they take.
+    pictures: Option<(std::path::PathBuf, u64)>,
     query: Entity<TextField>,
     focus_request: bool,
     /// Has the keys when no field of Ajustes has them.
@@ -220,6 +222,28 @@ impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
     /// Ajustes with the current preferences, opened on General, the first category.
+    /// Where remote pictures are remembered: what they take is counted now, off the UI thread.
+    pub fn set_pictures(&mut self, dir: std::path::PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let d = dir.clone();
+            let n = cx.background_spawn(async move { crate::attach::cache_size(&d) }).await;
+            this.update(cx, |this, cx| {
+                this.pictures = Some((dir, n));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn empty_pictures(&mut self, cx: &mut Context<Self>) {
+        let Some((dir, n)) = &mut self.pictures else { return };
+        *n = 0;
+        let dir = dir.clone();
+        cx.background_spawn(async move { crate::attach::empty_cache(&dir) }).detach();
+        cx.notify();
+    }
+
     pub fn new(settings: Settings, nb: NotebookSecurity, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| TextField::plain("set-search", folio_i18n::tr_static!("shell-settings-search"), cx));
         let sub = cx.subscribe(&query, |this, _, ev: &FieldEvent, cx| match ev {
@@ -249,6 +273,7 @@ impl SettingsView {
             cat: Cat::General,
             cat_epoch: 0,
             in_page: false,
+            pictures: None,
             query,
             room: px(0.),
             focus: cx.focus_handle(),
@@ -840,11 +865,21 @@ impl SettingsView {
         let remote = Switch::new("set-remote", s.remote_images)
             .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.remote_images = v, cx)));
         col = col.child(
-            SettingsSection::new(folio_i18n::tr_static!("shell-settings-privacy")).child(SettingsGroup::new().row(
-                SettingsRow::new(folio_i18n::tr_static!("shell-settings-remote-images"))
-                    .description(folio_i18n::tr_static!("shell-settings-remote-images-detail"))
-                    .control(remote),
-            )),
+            SettingsSection::new(folio_i18n::tr_static!("shell-settings-privacy")).child({
+                let g = SettingsGroup::new().row(
+                    SettingsRow::new(folio_i18n::tr_static!("shell-settings-remote-images"))
+                        .description(folio_i18n::tr_static!("shell-settings-remote-images-detail"))
+                        .control(remote),
+                );
+                match self.pictures.as_ref().map(|p| p.1).filter(|n| *n > 0) {
+                    Some(n) => g.row(
+                        SettingsRow::new(folio_i18n::tr_static!("shell-settings-pictures"))
+                            .description(folio_i18n::tr!("shell-settings-pictures-detail", size = crate::backups::size_label(n)))
+                            .control(Button::new("set-pictures", folio_i18n::tr_static!("shell-settings-pictures-empty")).sm().on_click(cx.listener(|this, _, _, cx| this.empty_pictures(cx)))),
+                    ),
+                    None => g,
+                }
+            }),
         );
 
         if nb.encrypted {

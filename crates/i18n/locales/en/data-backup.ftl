@@ -85,7 +85,6 @@ data-backup-section = Backups
 data-backup-status-failed = The last backup failed
 data-backup-status-folder = Backup folder unavailable
 data-backup-open-error = Couldn't open the notebook
-data-backup-err-restore = Restore from a backup…
 data-backup-err-new = New notebook
 data-backup-purge-confirm = Delete permanently
 data-backup-checking-title = Checking the backup…

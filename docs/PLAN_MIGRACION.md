@@ -1902,7 +1902,7 @@ estaba ya antes», no solo por MCP.
 | Bloque | Qué | Estado |
 |---|---|---|
 | 1 | Editor y tareas | Hecho (2026-12-25) |
-| 2 | Solidez: búsqueda completa, libreta grande, integridad al abrir, pantalla de recuperación, imágenes remotas | |
+| 2 | Solidez: búsqueda completa, libreta grande, integridad al abrir, pantalla de recuperación, imágenes remotas | Hecho (2026-12-25) |
 | 3 | Notas: plantillas, bloques sincronizados, importar HTML, exportar TXT, enlaces `folio://`, atajos globales y a medida | Maqueta antes |
 | 4 | Medios: visor de PDF, vídeo y audio en la página, marcadores con título e icono | Maqueta antes |
 | 5 | Inicio y aspecto: módulos que se ordenan y se ocultan, OLED, más acentos, iconos importados, ca, eu, gl y pt | Maqueta antes |
@@ -1927,3 +1927,21 @@ estaba ya antes», no solo por MCP.
   con el cursor en un bloque, Ctrl+N creaba la página sin dejar escribir el título y las teclas dejaban de responder.
 - Probado en Linux bajo Xvfb con `tools/ui-test/drive.sh` (nuevo: también prueba los atajos con Ctrl). Windows y macOS, solo en CI.
   En Android, solo las pruebas del núcleo.
+
+### Bloque 2: solidez (hecho)
+
+- **La búsqueda lo encuentra todo**: celdas, notas y personas de las tareas, pies, enlaces, etiquetas, propiedades y resúmenes de
+  reuniones, además del texto (migración 21, índices que mantiene SQLite con disparadores: `schema.rs`, `SEARCH_EXTRAS`).
+- **Una libreta dañada se puede salvar** (`folio_store::rescue`, `crates/app/src/rescue.rs`): se copia a una libreta nueva lo que aún se
+  lee, tabla a tabla y saltando los huecos; la dañada no se toca. Una cifrada sigue cifrada con su contraseña. La nueva no
+  sigue unida a Folio Cloud. Si no se abre, la pantalla ofrece primero la última copia.
+- **Comprobación del archivo** una vez por semana, en segundo plano (`watch_health`); con daños, aviso con «Rescatar». El índice de
+  búsqueda se rehace solo. En la web no se hace.
+- **Exportar una libreta cifrada** pide antes su contraseña.
+- **Imágenes de internet**: nunca de este equipo ni de la red local, tampoco por una redirección (`folio_web::fetch::picture`); las
+  guardadas ocupan 256 MB como mucho y 90 días, y se vacían en Ajustes › Seguridad. Las de una libreta cifrada no se guardan.
+- **Libreta grande**: `docs/RENDIMIENTO.md`.
+- **Fallo encontrado en Android** (lo vio la CI a las 22:14): un evento creado de noche se guardaba, pero quedaba tapado por la barra
+  de abajo.
+- Para probarlo: `FOLIO_TEST_HEALTH=1` (debug) comprueba el archivo al segundo de abrir. Recorrido en Linux bajo Xvfb; Windows y macOS,
+  solo en CI.

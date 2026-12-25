@@ -519,7 +519,7 @@ impl FolioApp {
     pub(crate) fn update_busy(&self, cx: &gpui::App) -> Busy {
         let restoring = matches!(
             self.bk.restore.as_ref().map(|r| &r.step),
-            Some(crate::backups::RestoreStep::Checking | crate::backups::RestoreStep::Restoring { .. })
+            Some(crate::backups::RestoreStep::Checking | crate::backups::RestoreStep::Restoring { .. } | crate::backups::RestoreStep::Rescuing { .. })
         );
         busy_from(self.meet.busy(), self.bk.job.is_some() || restoring, self.impex_running(cx))
     }

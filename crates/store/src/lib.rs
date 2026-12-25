@@ -21,6 +21,7 @@ pub mod queries;
 pub mod schema;
 pub mod search;
 pub mod readable;
+pub mod rescue;
 pub mod roles;
 pub mod synth;
 

@@ -126,7 +126,7 @@ se indica. De macOS y Linux se dice «probado en CI» o «solo compila»; nadie 
 | **Privacidad y condiciones** | Sin empezar | Los textos los pone el dueño. Código visible, licencia propietaria |
 | **Licencias de terceros** | Hecho | Inventario, avisos y pantalla «Acerca de»; ver `docs/LICENCIAS.md` |
 | **macOS y Linux** | En curso | Compilan, pasan las pruebas y arrancan en GitHub, con prueba de humo e instaladores («probado en CI»); Linux además probado a mano bajo Xvfb. Falta probar en un Mac de verdad (`docs/INSTALAR_EN_MAC.md`) y los guiones de prueba de interfaz fuera de Windows (PR #5, solo el encargo) |
-| Rendimiento con una libreta grande | Sin medir | Probar con miles de páginas (PR #8, solo el encargo) |
+| Rendimiento con una libreta grande | Medido con 10.000 y 50.000 páginas en Linux | `docs/RENDIMIENTO.md`; faltan Windows y macOS |
 | Repaso de calidad pantalla por pantalla | En curso | Hecho en Reuniones y en el calendario; falta en el resto, y tema claro y «Reducir movimiento» en lo nuevo |
 
 ### Orden propuesto
@@ -205,9 +205,9 @@ El inventario tiene **607 funciones**. Quitando las 45 que no se migran y las 13
 
 | Estado | Funciones | % |
 |---|---|---|
-| Hecho | 381 (302) | 69 % (56 %) |
-| A medias | 48 (57) | 9 % (10 %) |
-| Falta | 120 (184) | 22 % (34 %) |
+| Hecho | 384 (302) | 70 % (56 %) |
+| A medias | 46 (57) | 8 % (10 %) |
+| Falta | 119 (184) | 22 % (34 %) |
 
 El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un atajo de teclado o toda la sincronización entre dispositivos. Sirve para ver la tendencia, no como medida de trabajo pendiente.
 
@@ -224,7 +224,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §9 Atajos Markdown al escribir | 8 | 7 | 0 | 0 | 1 | 0 |
 | §10 Atajos de la app e historial de navegación | 12 | 11 | 0 | 1 | 0 | 0 |
 | §11 a §14 Selección, arrastre, duplicado y apariencia | 15 | 15 | 0 | 0 | 0 | 0 |
-| §15 y §16 Historial y deshacer | 11 | 10 | 1 | 0 | 0 | 0 |
+| §15 y §16 Historial y deshacer | 11 | 11 | 0 | 0 | 0 | 0 |
 | §17 a §19 Medios y pegado | 15 | 9 | 4 | 2 | 0 | 0 |
 | §20 y §50 Reuniones | 30 | 23 | 2 | 5 | 0 | 0 |
 | §21 Colaboración en tiempo real | 7 | 0 | 2 | 5 | 0 | 0 |
@@ -232,7 +232,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §23, §24 y §49 Quill | 49 | 32 | 9 | 8 | 0 | 0 |
 | §24.1 Copias en NAS o servidor | 13 | 6 | 0 | 6 | 0 | 1 |
 | §25 Folio Cloud | 41 | 18 | 7 | 9 | 3 | 4 |
-| §26 y §56 Seguridad y almacenamiento | 22 | 18 | 3 | 1 | 0 | 0 |
+| §26 y §56 Seguridad y almacenamiento | 22 | 20 | 2 | 0 | 0 | 0 |
 | §27, §28 y §40 Importar y exportar | 9 | 5 | 0 | 4 | 0 | 0 |
 | §29 Integraciones | 19 | 1 | 0 | 18 | 0 | 0 |
 | §30 y §31 Búsqueda y captura rápida | 11 | 11 | 0 | 0 | 0 | 0 |
@@ -245,7 +245,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §46 y §47 Personalización avanzada | 23 | 3 | 0 | 0 | 0 | 20 |
 | §51 a §55 Licencias, Staff, organizaciones y tienda | 23 | 7 | 2 | 5 | 0 | 9 |
 | Funciones que FEATURES.md menciona de paso | 14 | 6 | 2 | 6 | 0 | 0 |
-| **Total** | **607** | **381** | **48** | **120** | **13** | **45** |
+| **Total** | **607** | **384** | **46** | **119** | **13** | **45** |
 
 ### §1 Plataformas
 
@@ -459,7 +459,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 15 | Ocultar o borrar una versión | Hecho | Borrar una versión no toca las demás páginas, que era para lo que servía ocultarla | |
 | 15 | Migración del formato v0 (`vault.bin`) | Hecho | Como importación del Folio anterior (PR #4) | |
 | 15 | Una línea rota en los datos detiene la carga en vez de perder bloques | Hecho | Al importar el Folio anterior, una página dañada entra sin bloques y se cuenta | |
-| 15 | Pantalla de recuperación: `.bak`, copia previa a la migración, ZIP, exportación de emergencia | A medias | Solo ofrece restaurar una copia | AA |
+| 15 | Pantalla de recuperación: `.bak`, copia previa a la migración, ZIP, exportación de emergencia | Hecho | Dice qué pasa y ofrece la última copia o rescatar en una libreta nueva lo que aún se lee (`rescue.rs`), también de una cifrada | |
 | 16 | Deshacer y rehacer por página, pilas independientes | Hecho | | |
 | 16 | Límite de 100 pasos | Hecho | El límite es de 2.000 pasos | |
 | 16 | La escritura seguida cuenta como un solo paso | Hecho | Pulsaciones a menos de un segundo | |
@@ -685,7 +685,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 26 | Contraseña maestra con mostrar y ocultar | Hecho | Con medidor de fortaleza y mínimo de 10 | |
 | 26 | Passkeys | A medias | Para la cuenta de Folio Cloud, sí; para desbloquear una libreta, no | Después |
 | 26 | Windows Hello | Hecho | Solo compila; lo prueba el dueño. Además Touch ID y llavero | |
-| 26 | Diálogo para verificar la identidad | A medias | Pide la contraseña para cambiarla, quitarla, la clave de recuperación y el desbloqueo rápido; exportar no pide nada | AA |
+| 26 | Diálogo para verificar la identidad | Hecho | También antes de exportar una libreta cifrada | |
 | 26 | Pantalla de bloqueo | Hecho | Con vista «libre/ocupado» del calendario | |
 | 26 | Bloqueo automático por inactividad | Hecho | De 1 a 60 minutos o nunca; también al minimizar | |
 | 26 | Límite de intentos de desbloqueo | Hecho | | |
@@ -701,7 +701,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 26 | No hacer copia de una libreta vacía sobre un destino con contenido | Hecho | Por diseño: cada copia es un fichero nuevo. Una copia de libreta vacía sí cuenta entre las 10 que se guardan | |
 | 56 | Formato de libreta en disco | Hecho | Formato propio; el de la anterior se importa | |
 | 56 | Escritura atómica | Hecho | Transacciones de SQLite y ficheros con temporal y renombrado | |
-| 56 | Comprobación de integridad al abrir | Falta | La integridad se comprueba en copias y restauraciones, no al abrir | AA |
+| 56 | Comprobación de integridad al abrir | Hecho | Una vez por semana, en segundo plano; si hay daños avisa y ofrece rescatar, y el índice de búsqueda se rehace solo | |
 | 56 | Copia previa antes de un cambio destructivo | Hecho | Copia automática antes de cada cambio de formato | |
 
 ### §27, §28 y §40 Importar y exportar
@@ -746,7 +746,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 30 | Búsqueda global en títulos y contenido | Hecho | Falta comprobar que lo cubre todo (PR #10) | AA |
+| 30 | Búsqueda global en títulos y contenido | Hecho | También celdas, notas y personas de las tareas, pies, enlaces, etiquetas, propiedades y reuniones | |
 | 30 | Resultados con teclado | Hecho | | |
 | 31 | Captura rápida con Ctrl+Shift+T | Hecho | | |
 | 31 | Captura rápida desde la barra lateral | Hecho | «Nueva tarea» en el «+» de Notas | |

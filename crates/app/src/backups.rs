@@ -311,6 +311,9 @@ pub enum RestoreStep {
     Restoring { new_name: String },
     Done { info: NotebookInfo, encrypted: bool },
     Failed(String),
+    /// Getting what can be read of a damaged notebook into a new one (`rescue.rs`), and how it went.
+    Rescuing { name: String },
+    Rescued { info: NotebookInfo, out: folio_store::rescue::Rescued },
 }
 
 /// The restore dialog.
@@ -353,6 +356,12 @@ pub struct BackupState {
     pub purge_presence: Presence,
     /// The notebook could not be opened: the main area offers a way out.
     pub open_error: Option<String>,
+    /// … because its file is damaged.
+    pub open_damaged: bool,
+    /// The notebook being opened (`rescue.rs`: what can be done if it does not open), with its latest backup.
+    pub opening: Option<(NotebookInfo, Option<BackupEntry>)>,
+    /// Looks now and then whether the file of the open notebook is sound.
+    pub health: Option<Task<()>>,
     /// The first open finished (opened, needs a password, none exists, or failed): a backup file given
     /// at start may be shown from now on (never over the unlock screen).
     pub settled: bool,
@@ -384,6 +393,9 @@ impl Default for BackupState {
             purge_target: None,
             purge_presence: Presence::new(false),
             open_error: None,
+            open_damaged: false,
+            opening: None,
+            health: None,
             settled: false,
         }
     }
@@ -547,7 +559,7 @@ impl FolioApp {
             self.push_backup_pane(cx);
             cx.notify();
         }
-        if matches!(self.bk.restore.as_ref().map(|r| &r.step), Some(RestoreStep::Fetching | RestoreStep::Checking | RestoreStep::Restoring { .. })) {
+        if matches!(self.bk.restore.as_ref().map(|r| &r.step), Some(RestoreStep::Fetching | RestoreStep::Checking | RestoreStep::Restoring { .. } | RestoreStep::Rescuing { .. })) {
             cx.notify();
         }
         // A backup file given on the command line, by a second launch or by the OS: never over the
@@ -811,7 +823,7 @@ impl FolioApp {
 
     /// One is being brought, checked or restored.
     pub(crate) fn restore_running(&self) -> bool {
-        matches!(self.bk.restore.as_ref().map(|r| &r.step), Some(RestoreStep::Fetching | RestoreStep::Checking | RestoreStep::Restoring { .. }))
+        matches!(self.bk.restore.as_ref().map(|r| &r.step), Some(RestoreStep::Fetching | RestoreStep::Checking | RestoreStep::Restoring { .. } | RestoreStep::Rescuing { .. }))
     }
 
     /// `brought`: it comes from Folio Cloud, and restoring it was already asked.
@@ -921,7 +933,7 @@ impl FolioApp {
 
     /// «Abrir» after restoring: an encrypted one asks for its password, as any other.
     pub(crate) fn open_restored(&mut self, cx: &mut Context<Self>) {
-        let Some(RestoreStep::Done { info, .. }) = self.bk.restore.as_ref().map(|r| &r.step) else { return };
+        let Some(RestoreStep::Done { info, .. } | RestoreStep::Rescued { info, .. }) = self.bk.restore.as_ref().map(|r| &r.step) else { return };
         let id = info.id.clone();
         self.close_restore(cx);
         self.leave_create_flow(cx);

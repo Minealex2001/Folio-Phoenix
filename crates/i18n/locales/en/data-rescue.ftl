@@ -1,0 +1,22 @@
+### A notebook that does not open, or whose file is damaged (`rescue.rs`).
+data-rescue-title = “{ $name }” could not be opened
+data-rescue-damaged = The notebook's file is damaged.
+data-rescue-hint = Nothing in it is deleted or changed.
+data-rescue-go = Rescue what can be read
+data-rescue-go-detail = Into a new notebook.
+data-rescue-latest = Restore the latest backup
+data-rescue-other-copy = Another backup…
+data-rescue-retry = Try again
+data-rescue-folder = Open its folder
+data-rescue-running = Rescuing the notebook
+data-rescue-running-detail = Reading everything that can be read…
+data-rescue-done = Notebook rescued
+data-rescue-pages = Pages
+data-rescue-untitled = Without their title
+data-rescue-some-lost = Some of it could not be read. The damaged notebook is still where it was.
+data-rescue-all = All of it could be read.
+data-rescue-failed = Nothing could be rescued: { $error }
+data-rescue-name = { $name } (rescued)
+data-rescue-lost-page = Recovered page
+data-rescue-found = This notebook's file is damaged.
+data-rescue-found-go = Rescue

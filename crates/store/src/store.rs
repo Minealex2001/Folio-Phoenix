@@ -605,6 +605,12 @@ impl Store {
         Some(total)
     }
 
+    /// Whether the file reads well from end to end (`quick_check`: everything but the order of the indexes).
+    pub fn is_sound(&self) -> Result<bool> {
+        let r: String = self.conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+        Ok(r == "ok")
+    }
+
     /// Cross-checks: SQLite integrity, FTS indexes against their content
     /// tables, orphan blocks, duplicate order keys. Returns problems found.
     pub fn check_consistency(&self) -> Result<Vec<String>> {
@@ -613,7 +619,7 @@ impl Store {
         if ic != "ok" {
             bad.push(format!("integrity_check: {ic}"));
         }
-        for t in ["blocks_fts", "pages_fts"] {
+        for t in crate::search::INDEXES {
             let r = self
                 .conn
                 .execute(&format!("INSERT INTO {t}({t}, rank) VALUES('integrity-check', 1)"), []);

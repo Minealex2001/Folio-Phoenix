@@ -15,7 +15,7 @@ use rusqlite::{TransactionBehavior, params};
 use serde_json::{Map, Value};
 
 use crate::order;
-use crate::schema::{DROP_FTS_TRIGGERS, FTS_TRIGGERS};
+use crate::schema::{DROP_EXTRAS_TRIGGERS, DROP_FTS_TRIGGERS, EXTRAS_FILL, EXTRAS_TRIGGERS, FTS_TRIGGERS};
 use crate::store::{Store, extra_to_sql, fresh_block_id, log_op, now_ms};
 
 #[derive(Debug, Clone)]
@@ -233,6 +233,7 @@ impl Store {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(DROP_FTS_TRIGGERS)?;
+        tx.execute_batch(DROP_EXTRAS_TRIGGERS)?;
 
         let mut blocks_total = 0usize;
         let mut failed = 0usize;
@@ -326,6 +327,8 @@ impl Store {
         tx.execute("INSERT INTO pages_fts(pages_fts) VALUES('rebuild')", [])?;
         tx.execute("INSERT INTO blocks_fts(blocks_fts) VALUES('rebuild')", [])?;
         tx.execute_batch(FTS_TRIGGERS)?;
+        tx.execute_batch(EXTRAS_FILL)?;
+        tx.execute_batch(EXTRAS_TRIGGERS)?;
         // Quill's dirty triggers are not dropped above, but mark everything anyway: an import that
         // bypassed them (now or in a later change) must still leave the whole notebook to index.
         crate::quill::mark_all_dirty(&tx)?;

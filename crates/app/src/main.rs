@@ -161,6 +161,7 @@ mod page_props;
 mod page_quill;
 mod page_float;
 mod registry;
+mod rescue;
 mod slash;
 use folio_core::table;
 mod chrome;

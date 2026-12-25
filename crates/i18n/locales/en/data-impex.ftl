@@ -115,6 +115,7 @@ data-impex-scope-page-detail = “{ $title }”, without its subpages.
 data-impex-scope-tree-detail = A folder that reproduces the page tree.
 data-impex-scope-all-detail = All the pages of “{ $name }”.
 data-impex-zip = Compress into a ZIP file
+data-impex-export-pw = Notebook password
 data-impex-warn-encrypted = This notebook is encrypted, but the export will NOT be: anyone who has the files will be able to read them.
 data-impex-warn-plain = The export is not encrypted: anyone who has the files will be able to read them.
 data-impex-prev-folio = Previous Folio

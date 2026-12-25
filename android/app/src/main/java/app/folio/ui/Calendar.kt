@@ -53,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,6 +84,8 @@ import app.folio.core.Reach
 import app.folio.core.Task
 import app.folio.core.tr
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
@@ -304,8 +307,13 @@ private fun Day(phone: Phone, onNew: (Int) -> Unit, onEvent: (CalEvent) -> Unit,
         if (!k.allDay) {
             val a = (k.minute.toInt() / 60f * hour).roundToInt()
             val b = a + (hour / 2).roundToInt()
-            val y = (a - (40 / 60f * hour).roundToInt()).coerceIn(0, scroll.maxValue)
-            if (a < scroll.value || b > scroll.value + scroll.viewportSize) { if (still) scroll.scrollTo(y) else scroll.animateScrollTo(y, tween(320)) }
+            // (the sheet is still leaving and the bar below still coming: there is less room in a moment)
+            withTimeoutOrNull(1200) {
+                snapshotFlow { scroll.viewportSize to scroll.maxValue }.collectLatest { (room, most) ->
+                    val y = (a - (40 / 60f * hour).roundToInt()).coerceIn(0, most)
+                    if (a < scroll.value || b > scroll.value + room) { if (still) scroll.scrollTo(y) else scroll.animateScrollTo(y, tween(320)) }
+                }
+            }
         }
         phone.kept = null
     }

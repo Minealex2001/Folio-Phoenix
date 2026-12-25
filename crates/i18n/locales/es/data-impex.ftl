@@ -115,6 +115,7 @@ data-impex-scope-page-detail = «{ $title }», sin sus subpáginas.
 data-impex-scope-tree-detail = Una carpeta que reproduce el árbol de páginas.
 data-impex-scope-all-detail = Todas las páginas de «{ $name }».
 data-impex-zip = Comprimir en un archivo ZIP
+data-impex-export-pw = Contraseña de la libreta
 data-impex-warn-encrypted = Esta libreta está cifrada, pero lo exportado NO lo estará: cualquiera que tenga los archivos podrá leerlos.
 data-impex-warn-plain = Lo exportado no está cifrado: cualquiera que tenga los archivos podrá leerlos.
 data-impex-prev-folio = Folio anterior

@@ -643,7 +643,7 @@ fn restore_backup_inner(path: &Path, dest_db: &Path, progress: Progress, cancel:
 /// Hello key, a keychain item), which belong to this computer. A restored or copied notebook asks for the
 /// password. Re-signing the header needs the data key; a sealed backup (notebook locked) keeps the bytes as
 /// they are, and the app ignores those slots anyway because they name the original notebook folder.
-fn header_for_backup(db: &Path, dek: Option<&Dek>) -> Result<Vec<u8>> {
+pub(crate) fn header_for_backup(db: &Path, dek: Option<&Dek>) -> Result<Vec<u8>> {
     let bytes = fs::read(header_path_for(db)).context("reading the key header")?;
     let Some(dek) = dek else { return Ok(bytes) };
     let (mut h, raw) = crypto::Header::decode(&bytes).map_err(|e| anyhow::anyhow!("reading the key header: {e}"))?;

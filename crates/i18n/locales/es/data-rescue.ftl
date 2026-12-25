@@ -1,0 +1,22 @@
+### Una libreta que no se abre, o cuyo archivo está dañado (`rescue.rs`).
+data-rescue-title = No se pudo abrir «{ $name }»
+data-rescue-damaged = El archivo de la libreta está dañado.
+data-rescue-hint = No se borra ni se cambia nada de ella.
+data-rescue-go = Rescatar lo que se pueda
+data-rescue-go-detail = En una libreta nueva.
+data-rescue-latest = Restaurar la última copia
+data-rescue-other-copy = Otra copia…
+data-rescue-retry = Reintentar
+data-rescue-folder = Abrir su carpeta
+data-rescue-running = Rescatando la libreta
+data-rescue-running-detail = Leyendo todo lo que se puede leer…
+data-rescue-done = Libreta rescatada
+data-rescue-pages = Páginas
+data-rescue-untitled = Sin su título
+data-rescue-some-lost = Una parte no se podía leer. La libreta dañada sigue donde estaba.
+data-rescue-all = Se ha podido leer todo.
+data-rescue-failed = No se pudo rescatar nada: { $error }
+data-rescue-name = { $name } (rescatada)
+data-rescue-lost-page = Página recuperada
+data-rescue-found = El archivo de esta libreta tiene daños.
+data-rescue-found-go = Rescatar

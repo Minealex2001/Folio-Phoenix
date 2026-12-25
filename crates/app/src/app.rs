@@ -748,6 +748,7 @@ impl FolioApp {
         self.drop_snapshot(cx);
         self.sidebar_message = Some((folio_i18n::tr!("shell-app-opening").into(), false));
         self.page.update(cx, |p, cx| p.set_empty(folio_i18n::tr!("shell-app-opening"), cx));
+        self.rescue_opening(&startup.source);
         self._startup_task = Some(cx.spawn(async move |this, cx| {
             // An encrypted notebook comes back as a "needs password" outcome (the unlock screen), never as a failure.
             let opened = cx.background_spawn(async move { crate::lock::open_guarded(&startup) }).await;
@@ -771,7 +772,8 @@ impl FolioApp {
                     self.settings_dir = Some(n.data_dir.clone());
                 }
                 // Remote pictures are cached next to the notebooks, never inside one.
-                let cache = n.data_dir.join("cache").join("remote-images");
+                let cache = crate::attach::remote_cache(&n.data_dir);
+                crate::attach::remember_remote(&n.data_dir, !crate::keys::is_encrypted(&n.info.db));
                 let auto = self.settings.remote_images;
                 self.page.update(cx, |p, cx| p.set_remote(auto, Some(cache), cx));
                 self.rows = rows_from(n.tree);
@@ -798,6 +800,7 @@ impl FolioApp {
                 self.page.update(cx, |p, _| p.set_writer(Some(n.writer.clone())));
                 self.writer = Some(n.writer);
                 self.quill_notebook(cx);
+                self.watch_health(cx);
                 self.start_cal_sync(cx);
                 if !self.in_memory {
                     self.cloud.update(cx, |c, cx| c.opened(n.info.db.clone(), cx));

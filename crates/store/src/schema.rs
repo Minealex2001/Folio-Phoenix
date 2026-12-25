@@ -855,6 +855,88 @@ CREATE TRIGGER cal_shared_ad AFTER DELETE ON cal_shared WHEN old.digest IS NOT N
 END;
 ";
 
+/// Kinds whose `text` is JSON and is searched through `block_extras_fts` (their readable strings only)
+/// instead of `blocks_fts`. Canvases and databases have their own reader (`readable.rs`).
+/// `$b`: `new`, `old` or the alias of `blocks`.
+macro_rules! json_text { ($b:literal) => { concat!(
+    "(", $b, ".kind IN ('task','kanban','table','column_list','template_button','drive','toggle')
+      AND substr(", $b, ".text, 1, 1) IN ('{','[') AND json_valid(", $b, ".text))"
+) }; }
+
+/// The condition of a search in `blocks_fts` (alias `b`): not one of the blocks above.
+pub(crate) const PLAIN_TEXT: &str = concat!("NOT ", json_text!("b"));
+
+/// What a block says outside its plain text: the readable strings of its JSON (a task's notes, a cell, a
+/// column's name) and of `extra` (address, caption, a meeting's title, notes and summary). NULL when nothing.
+macro_rules! block_extras { ($b:literal) => { concat!("
+  (SELECT group_concat(v, char(10)) FROM (
+    SELECT value AS v FROM json_tree(CASE WHEN ", json_text!($b), " THEN ", $b, ".text ELSE '0' END)
+     WHERE type = 'text' AND value <> '' AND (
+       key IN ('title','text','label','name','description','assignee','blockedReason','caption','body')
+       OR path LIKE '%.tags' OR path LIKE '%.cells' OR path LIKE '$.rows[%' OR path LIKE '%.customProperties')
+    UNION ALL
+    SELECT CASE WHEN key = 'url' THEN replace(replace(value, 'https://', ''), 'http://', '') ELSE value END
+      FROM json_tree(CASE WHEN json_valid(", $b, ".extra) THEN ", $b, ".extra ELSE '0' END)
+     WHERE type = 'text' AND value <> '' AND value NOT LIKE 'attachments/%' AND (
+       key IN ('url','caption','title','description','heading','meetingNoteTitle','meetingNotePrepNotes','narrative','assignee')
+       OR (key IN ('text','label') AND (path LIKE '%.decisions[%' OR path LIKE '$.meetingNoteBookmarks[%'))
+       OR path LIKE '%.keyPoints' OR path LIKE '%.decisions' OR path LIKE '%.meetingNoteTags' OR path LIKE '%.tags')))"
+) }; }
+
+/// What a page says besides its title: description, tags and the values of its properties.
+macro_rules! page_extras { ($p:literal) => { concat!("
+  (SELECT group_concat(value, char(10)) FROM json_tree(CASE WHEN json_valid(", $p, ".extra) THEN ", $p, ".extra ELSE '0' END)
+    WHERE type IN ('text','integer','real') AND value <> '' AND value NOT LIKE 'attachments/%' AND (
+      fullkey = '$.description' OR path = '$.tags'
+      OR (path LIKE '$.properties[%' AND (key = 'value' OR path LIKE '%].value')
+          AND (type = 'text' OR abs(value) < 100000000000))))"
+) }; }
+
+macro_rules! extras_triggers { () => { concat!("
+CREATE TRIGGER block_extras_ai AFTER INSERT ON blocks BEGIN
+  INSERT INTO block_extras_fts(rowid, text) SELECT new.seq, v FROM (SELECT ", block_extras!("new"), " AS v) WHERE v IS NOT NULL;
+END;
+CREATE TRIGGER block_extras_ad AFTER DELETE ON blocks BEGIN
+  DELETE FROM block_extras_fts WHERE rowid = old.seq;
+END;
+CREATE TRIGGER block_extras_au AFTER UPDATE OF text, kind, extra ON blocks
+WHEN new.extra IS NOT old.extra OR new.kind <> old.kind OR ", json_text!("new"), " OR ", json_text!("old"), " BEGIN
+  DELETE FROM block_extras_fts WHERE rowid = old.seq;
+  INSERT INTO block_extras_fts(rowid, text) SELECT new.seq, v FROM (SELECT ", block_extras!("new"), " AS v) WHERE v IS NOT NULL;
+END;
+CREATE TRIGGER page_extras_ai AFTER INSERT ON pages BEGIN
+  INSERT INTO page_extras_fts(rowid, text) SELECT new.seq, v FROM (SELECT ", page_extras!("new"), " AS v) WHERE v IS NOT NULL;
+END;
+CREATE TRIGGER page_extras_ad AFTER DELETE ON pages BEGIN
+  DELETE FROM page_extras_fts WHERE rowid = old.seq;
+END;
+CREATE TRIGGER page_extras_au AFTER UPDATE OF extra ON pages WHEN new.extra IS NOT old.extra BEGIN
+  DELETE FROM page_extras_fts WHERE rowid = old.seq;
+  INSERT INTO page_extras_fts(rowid, text) SELECT new.seq, v FROM (SELECT ", page_extras!("new"), " AS v) WHERE v IS NOT NULL;
+END;
+") }; }
+macro_rules! extras_fill { () => { concat!("
+DELETE FROM block_extras_fts;
+DELETE FROM page_extras_fts;
+INSERT INTO block_extras_fts(rowid, text) SELECT seq, v FROM (SELECT b.seq AS seq, ", block_extras!("b"), " AS v FROM blocks b) WHERE v IS NOT NULL;
+INSERT INTO page_extras_fts(rowid, text) SELECT seq, v FROM (SELECT p.seq AS seq, ", page_extras!("p"), " AS v FROM pages p) WHERE v IS NOT NULL;
+") }; }
+pub(crate) const EXTRAS_TRIGGERS: &str = extras_triggers!();
+/// Builds both extras indexes again from the rows.
+pub(crate) const EXTRAS_FILL: &str = extras_fill!();
+pub(crate) const DROP_EXTRAS_TRIGGERS: &str = "
+DROP TRIGGER block_extras_ai; DROP TRIGGER block_extras_ad; DROP TRIGGER block_extras_au;
+DROP TRIGGER page_extras_ai;  DROP TRIGGER page_extras_ad;  DROP TRIGGER page_extras_au;
+";
+
+/// Version 21: the search reaches what `blocks_fts` (the block's text as stored) does not. Plain SQL, so
+/// every way of writing a row keeps it up to date.
+const SEARCH_EXTRAS: &str = concat!("
+CREATE INDEX blocks_json_text ON blocks(seq) WHERE kind IN ('canvas', 'database');
+CREATE VIRTUAL TABLE block_extras_fts USING fts5(text, tokenize='unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE page_extras_fts USING fts5(text, tokenize='unicode61 remove_diacritics 2');
+", extras_fill!(), extras_triggers!());
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -876,6 +958,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "cloud_versions", sql: CLOUD_VERSIONS },
     Migration { name: "cal_shared", sql: CAL_SHARED },
     Migration { name: "cal_joint", sql: CAL_JOINT },
+    Migration { name: "search_extras", sql: SEARCH_EXTRAS },
 ];
 
 pub fn latest_version() -> i64 {

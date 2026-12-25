@@ -166,6 +166,8 @@ pub struct ImpexView {
     /// Encrypt the new notebook with the old password (on by default).
     old_encrypt: bool,
     old_error: Option<String>,
+    /// The password is being checked before an export.
+    checking: bool,
     old_run: Option<Arc<OldRun>>,
     /// Focus the password field when next drawn.
     focus_pw: bool,
@@ -219,8 +221,11 @@ impl ImpexView {
         };
         let mut presence = Presence::new(false);
         presence.set(true, tokens(cx).motion_base, cx);
-        let old_pw = cx.new(|cx| TextField::secret("old-pw", &folio_i18n::tr!("data-impex-old-pw-placeholder"), cx));
+        let out = matches!(job, Job::Export { .. });
+        let hint = if out { String::new() } else { folio_i18n::tr!("data-impex-old-pw-placeholder") };
+        let old_pw = cx.new(|cx| TextField::secret("old-pw", &hint, cx));
         let subs = vec![cx.subscribe(&old_pw, |this, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit if matches!(this.job, Job::Export { .. }) => this.ask_then_export(cx),
             FieldEvent::Submit => this.start_old_import(cx),
             FieldEvent::Changed => {
                 this.old_error = None;
@@ -240,6 +245,7 @@ impl ImpexView {
             old_pw,
             old_encrypt: true,
             old_error: None,
+            checking: false,
             old_run: None,
             focus_pw: false,
             teamspaces: Vec::new(),
@@ -316,6 +322,48 @@ impl ImpexView {
     }
 
     // -- export -------------------------------------------------------------------------------
+
+    /// What comes out of an encrypted notebook is not encrypted: whoever takes it out shows first that it is theirs.
+    fn ask_then_export(&mut self, cx: &mut Context<Self>) {
+        if self.checking {
+            return;
+        }
+        if !self.encrypted {
+            return self.start_export(cx);
+        }
+        if self.old_pw.read(cx).is_empty() {
+            self.old_pw.update(cx, |f, cx| f.fail(cx));
+            return;
+        }
+        let pw = Zeroizing::new(self.old_pw.read(cx).value().to_string());
+        let db = self.db.clone();
+        self.checking = true;
+        self.old_error = None;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { crate::keys::verify_password(&db, &pw) }).await;
+            this.update(cx, |this, cx| {
+                this.checking = false;
+                match res {
+                    Ok(()) => {
+                        this.old_pw.update(cx, |f, cx| f.clear(cx));
+                        this.start_export(cx);
+                    }
+                    Err(e) => {
+                        crate::diag::info("export: the password was not accepted", &[("error", crate::diag::err(&e))]);
+                        this.old_error = Some(match e.downcast_ref::<folio_store::CryptoError>() {
+                            Some(folio_store::CryptoError::WrongPassword) => folio_i18n::tr!("data-security-dlg-wrong-pw"),
+                            Some(folio_store::CryptoError::LockedOut { retry_after_ms }) => folio_i18n::tr!("data-security-dlg-too-many", secs = crate::keys::countdown_secs(*retry_after_ms) as i64),
+                            _ => folio_i18n::tr!("data-security-dlg-failed", error = format!("{e:#}").as_str()),
+                        });
+                        this.old_pw.update(cx, |f, cx| f.fail(cx));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
 
     fn start_export(&mut self, cx: &mut Context<Self>) {
         let Some(format) = exporters().get(self.format).map(|(_, f)| *f) else { return };
@@ -1036,6 +1084,18 @@ impl ImpexView {
             folio_i18n::tr!("data-impex-warn-plain")
         };
         out.push(Callout::new().tone(if self.encrypted { CalloutTone::Warning } else { CalloutTone::Info }).icon(IconName::ShieldCheck).text(warn).into_any_element());
+        if self.encrypted {
+            out.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_2)
+                    .child(label(folio_i18n::tr!("data-impex-export-pw")))
+                    .child(self.old_pw.clone())
+                    .children(self.old_error.clone().map(|e| div().text_size(t.text_sm).text_color(t.danger).child(e)))
+                    .into_any_element(),
+            );
+        }
         out
     }
 
@@ -1388,7 +1448,7 @@ impl Render for ImpexView {
         d = match self.phase {
             Phase::Choose if export => d
                 .action(DialogButton::new(folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
-                .action(DialogButton::new(folio_i18n::tr!("data-impex-export-btn")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.start_export(cx)))),
+                .action(DialogButton::new(folio_i18n::tr!("data-impex-export-btn")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.ask_then_export(cx)))),
             Phase::Choose if matches!(self.job, Job::SectionOut { .. }) => d
                 .action(DialogButton::new(folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
                 .action(DialogButton::new(folio_i18n::tr!("data-impex-move")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.start_section_out(cx)))),

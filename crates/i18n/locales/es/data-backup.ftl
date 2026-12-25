@@ -85,7 +85,6 @@ data-backup-section = Copias de seguridad
 data-backup-status-failed = La última copia falló
 data-backup-status-folder = Carpeta de copias no disponible
 data-backup-open-error = No se pudo abrir la libreta
-data-backup-err-restore = Restaurar desde una copia…
 data-backup-err-new = Nueva libreta
 data-backup-purge-confirm = Eliminar definitivamente
 data-backup-checking-title = Comprobando la copia…

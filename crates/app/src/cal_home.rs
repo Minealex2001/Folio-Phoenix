@@ -158,17 +158,17 @@ pub struct EventHit {
     pub all_day: bool,
 }
 
-/// Whether every word of `query` (folded) is in the title or the place.
-pub fn matches(query: &str, title: &str, place: &str) -> bool {
+/// Whether every word of `query` (folded) is in one of the `texts` (title, place, notes).
+pub fn matches(query: &str, texts: &[&str]) -> bool {
     let q = crate::graph_model::fold(query.trim());
     if q.is_empty() {
         return false;
     }
-    let hay = format!("{} {}", crate::graph_model::fold(title), crate::graph_model::fold(place));
+    let hay = crate::graph_model::fold(&texts.join(" "));
     q.split_whitespace().all(|w| hay.contains(w))
 }
 
-/// Events of visible calendars (own, subscriptions, accounts) whose title or place match `query`:
+/// Events of visible calendars (own, subscriptions, accounts) whose title, place or notes match `query`:
 /// the next occurrence of each (the last one when a series is over), upcoming first, at most
 /// `limit`. Reads the whole cache; run it off the UI thread.
 pub fn search_events(store: &Store, query: &str, clock: &Clock, offset: &dyn Fn(i64) -> i64, limit: usize) -> Result<Vec<EventHit>> {
@@ -190,14 +190,14 @@ pub fn search_events(store: &Store, query: &str, clock: &Clock, offset: &dyn Fn(
     };
     for e in store.cal_all_events()? {
         let Some(c) = cal.get(e.calendar_id.as_str()) else { continue };
-        if !matches(query, &e.data.title, &e.data.location) {
+        if !matches(query, &[&e.data.title, &e.data.location, &e.data.notes]) {
             continue;
         }
         pick(m::occurrence_items(Origin::Event, &e.id, &e.calendar_id, &c.color, &e.data, fc::ItemKind::Event, true, &fc::SyncStatus::Synced, from, to, offset));
     }
     for (sid, it) in store.cal_source_items_all()? {
         let Some(s) = src.get(sid.as_str()) else { continue };
-        if !matches(query, &it.data.title, &it.data.location) {
+        if !matches(query, &[&it.data.title, &it.data.location, &it.data.notes]) {
             continue;
         }
         pick(m::occurrence_items(Origin::External, &it.external_id, &sid, &s.color, &it.data, it.kind, crate::cal_sync::may_edit(&it), &it.sync, from, to, offset));
@@ -343,11 +343,11 @@ mod tests {
 
     #[test]
     fn search_matches_every_word_ignoring_case_and_accents() {
-        assert!(matches("reunion", "Reunión de equipo", ""));
-        assert!(matches("EQUIPO reunión", "Reunión de equipo", ""));
-        assert!(matches("sala 3", "Revisión", "Sala 3, planta 2"));
-        assert!(!matches("equipo cena", "Reunión de equipo", ""));
-        assert!(!matches("  ", "Reunión", ""));
+        assert!(matches("reunion", &["Reunión de equipo", ""]));
+        assert!(matches("EQUIPO reunión", &["Reunión de equipo", ""]));
+        assert!(matches("sala 3", &["Revisión", "Sala 3, planta 2"]));
+        assert!(!matches("equipo cena", &["Reunión de equipo", ""]));
+        assert!(!matches("  ", &["Reunión", ""]));
     }
 
     fn store() -> (tempfile::TempDir, Store) {
