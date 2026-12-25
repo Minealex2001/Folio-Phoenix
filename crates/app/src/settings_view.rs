@@ -387,6 +387,11 @@ impl SettingsView {
         }
     }
 
+    /// Folio Cloud › «Ajustes».
+    pub(crate) fn open_prefs(&mut self, cx: &mut Context<Self>) {
+        self.select_sub(SubPage::Cloud(crate::cloud::settings_ui::CloudPage::Prefs), cx);
+    }
+
     /// Folio Cloud › «Equipo».
     pub(crate) fn open_team(&mut self, cx: &mut Context<Self>) {
         self.select_sub(SubPage::Cloud(crate::cloud::settings_ui::CloudPage::Team), cx);
@@ -572,7 +577,7 @@ impl SettingsView {
                 SettingsGroup::new()
                     .row(SettingsRow::new(folio_i18n::tr!("language-title")).description(folio_i18n::tr!("language-detail")).control(language))
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-theme")).description(crate::wording::theme_setting_note()).control(theme))
-                    .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-density")).description(folio_i18n::tr_static!("shell-settings-density-detail")).control(density))
+                    .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(folio_i18n::tr_static!("shell-settings-density")).description(folio_i18n::tr_static!("shell-settings-density-detail")).control(density), cx))
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-accent")).description(folio_i18n::tr_static!("shell-settings-accent-detail")).control(swatches))
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-title-font")).description(folio_i18n::tr_static!("shell-settings-title-font-detail")).control(font))
                     .rows(nav)
@@ -634,13 +639,11 @@ impl SettingsView {
             )
             .child(
                 SettingsGroup::new()
-                    .row(
-                        SettingsRow::new(crate::wording::tray_close_title())
+                    .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(crate::wording::tray_close_title())
                             .description(crate::wording::tray_close_detail())
-                            .control(close),
-                    )
-                    .row(SettingsRow::new(crate::wording::minimize_title()).description(crate::wording::minimize_detail()).control(min))
-                    .row(SettingsRow::new(crate::wording::autostart_title()).description(crate::wording::autostart_detail()).control(auto)),
+                            .control(close), cx),)
+                    .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(crate::wording::minimize_title()).description(crate::wording::minimize_detail()).control(min), cx))
+                    .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(crate::wording::autostart_title()).description(crate::wording::autostart_detail()).control(auto), cx)),
             );
         let replay = Self::bind(cx, |_: &mut Self, _: (), cx| cx.emit(SettingsEvent::ReplayWelcome));
         let welcome = SettingsSection::new(folio_i18n::tr_static!("shell-settings-welcome")).child(SettingsGroup::new().row(

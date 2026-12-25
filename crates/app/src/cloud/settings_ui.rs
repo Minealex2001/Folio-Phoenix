@@ -33,6 +33,7 @@ const NEARLY_FULL: f32 = 0.8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloudPage {
     Account,
+    Prefs,
     Team,
     Published,
     Devices,
@@ -41,11 +42,12 @@ pub enum CloudPage {
 }
 
 impl CloudPage {
-    pub const ALL: [CloudPage; 6] = [CloudPage::Account, CloudPage::Team, CloudPage::Published, CloudPage::Devices, CloudPage::Security, CloudPage::Server];
+    pub const ALL: [CloudPage; 7] = [CloudPage::Account, CloudPage::Prefs, CloudPage::Team, CloudPage::Published, CloudPage::Devices, CloudPage::Security, CloudPage::Server];
 
     pub fn label(self) -> &'static str {
         match self {
             CloudPage::Account => folio_i18n::tr_static!("cloud-set-page-account"),
+            CloudPage::Prefs => folio_i18n::tr_static!("cloud-prefs-page"),
             CloudPage::Team => folio_i18n::tr_static!("cloud-team-page"),
             CloudPage::Published => folio_i18n::tr_static!("cloud-pub-page"),
             CloudPage::Devices => folio_i18n::tr_static!("cloud-set-page-devices"),
@@ -91,6 +93,10 @@ pub struct CloudSettings {
     devices: Load<Vec<DeviceInfo>>,
     notebooks: Load<usize>,
     gone: Option<Gone>,
+    /// «¿Qué ajustes usamos aquí?»: those of this computer.
+    use_mine: bool,
+    /// Of each setting changed in two places, whether the other is marked.
+    picked: std::collections::HashMap<String, bool>,
     /// «Equipo», from the first time it is seen.
     team: Option<Entity<super::team_ui::TeamPage>>,
     published: Option<Entity<super::publish_ui::PublishedPage>>,
@@ -101,6 +107,23 @@ pub struct CloudSettings {
     load_task: Option<Task<()>>,
     gone_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
+}
+
+/// One of two to choose from, with where it comes from.
+fn side_card(id: String, what: String, from: String, on: bool, t: &Tokens, click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static) -> impl IntoElement {
+    folio_ui::tap(SharedString::from(id))
+        .flex_1()
+        .min_w(gpui::px(180.))
+        .px(t.space_3)
+        .py(t.space_2_5)
+        .rounded(t.radius_md)
+        .border_1()
+        .border_color(if on { t.accent } else { t.border })
+        .when(on, |d| d.bg(t.accent_soft))
+        .cursor_pointer()
+        .child(div().truncate().text_size(t.text_md).text_color(t.text_strong).child(what))
+        .child(div().text_size(t.text_sm).text_color(t.text_muted).child(from))
+        .on_click(click)
 }
 
 /// Why there is no server there, and what to do about it.
@@ -168,6 +191,8 @@ impl CloudSettings {
             devices: Load::Waiting,
             notebooks: Load::Waiting,
             gone: None,
+            use_mine: false,
+            picked: Default::default(),
             team: None,
             published: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -637,6 +662,117 @@ impl CloudSettings {
             .into_any_element()
     }
 
+    /// «Ajustes»: which ones are shared, and what the person has to say about them.
+    fn prefs_page(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        use super::prefs_sync::{self, AI, How, KEYS, LOOK};
+        let c = self.cloud.read(cx);
+        let (on, away, how, ask) = (c.shares_settings(), c.is_away(), c.sharing().how.clone(), c.sharing().ask.clone());
+        let groups = [LOOK, AI, KEYS].map(|g| c.shares_group(g));
+        let clashes = c.settings_clashes();
+        self.picked.retain(|k, _| clashes.iter().any(|c| &c.key == k));
+        let line = if !on {
+            tr!("cloud-prefs-off")
+        } else {
+            match how {
+                _ if ask.is_some() => tr!("cloud-prefs-asking"),
+                How::Waiting => tr!("cloud-prefs-waiting"),
+                How::Done => tr!("cloud-prefs-done"),
+                How::OldServer => tr!("cloud-prefs-old-server"),
+                How::Failed(e) => e,
+            }
+        };
+        let mut g = SettingsGroup::new().row(
+            SettingsRow::new(tr!("cloud-prefs-all"))
+                .description(line)
+                .control(Switch::new("cset-prefs", on).on_change({
+                    let me = cx.entity();
+                    move |on, _, cx| me.update(cx, |this, cx| this.cloud.update(cx, |c, cx| c.share_settings(on, cx)))
+                })),
+        );
+        if on {
+            let ai = groups[1];
+            for (i, (which, title, sub)) in [
+                (LOOK, tr!("cloud-prefs-look"), tr!("cloud-prefs-look-sub")),
+                (AI, tr!("cloud-prefs-quill"), tr!("cloud-prefs-quill-sub")),
+                (KEYS, tr!("cloud-prefs-keys"), if away { tr!("cloud-prefs-keys-away") } else { tr!("cloud-prefs-keys-sub") }),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                // The keys go with what they are for.
+                let idle = which == KEYS && (away || !ai);
+                let me = cx.entity();
+                let sw = Switch::new(SharedString::from(format!("cset-prefs-{which}")), groups[i] && !idle)
+                    .disabled(idle)
+                    .on_change(move |on, _, cx| me.update(cx, |this, cx| this.cloud.update(cx, |c, cx| c.share_group(which, on, cx))));
+                g = g.row(SettingsRow::new(title).description(sub).control(sw));
+            }
+        }
+        let mut col = div().flex().flex_col().gap(t.space_6);
+        if let Some(whose) = ask.filter(|_| on) {
+            col = col.child(self.whose_card(whose, t, cx));
+        }
+        if !clashes.is_empty() {
+            let mut g = SettingsGroup::new();
+            for c in clashes {
+                let other = self.picked.get(&c.key).copied().unwrap_or(false);
+                let clock = crate::clock::Clock::now();
+                let sides = [&c.now, &c.other].map(|s| {
+                    let what = prefs_sync::value_of(&c.key, &s.v);
+                    let from = tr!("cloud-prefs-from", device = s.name.as_str(), when = crate::clock::relative(&clock, s.at_ms).as_str());
+                    (what.unwrap_or_else(|| s.name.clone()), from)
+                });
+                let (k, k2) = (c.key.clone(), c.key.clone());
+                let pick = div().flex().flex_wrap().gap(t.space_2).children(sides.into_iter().enumerate().map(|(i, (what, from))| {
+                    let k = k.clone();
+                    side_card(format!("cset-pick-{k}-{i}"), what, from, (i == 1) == other, t, cx.listener(move |this, _, _, cx| {
+                        this.picked.insert(k.clone(), i == 1);
+                        cx.notify();
+                    }))
+                }));
+                let done = Button::new(SharedString::from(format!("cset-pick-ok-{k2}")), tr!("cloud-prefs-ready"))
+                    .sm()
+                    .on_click(cx.listener(move |this, _, _, cx| this.cloud.update(cx, |cl, cx| cl.settings_choose(k2.clone(), other, cx))));
+                g = g.row(SettingsRow::new(prefs_sync::name_of(&c.key, &c.now.v, &c.other.v)).control(done).below(pick));
+            }
+            col = col.child(SettingsSection::new(tr!("cloud-prefs-clash-title")).child(g));
+        }
+        col.child(SettingsSection::new(tr!("cloud-prefs-title")).child(g)).into_any_element()
+    }
+
+    /// «¿Qué ajustes usamos aquí?», once.
+    fn whose_card(&self, whose: String, t: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+        let mine = self.use_mine;
+        let account = if whose.is_empty() { tr!("cloud-prefs-first-account-any") } else { tr!("cloud-prefs-first-account-sub", device = whose.as_str()) };
+        let side = |id: &str, what: String, sub: String, is: bool, cx: &mut Context<Self>| {
+            let card = side_card(id.to_string(), what, sub, mine == is, t, cx.listener(move |this, _, _, cx| {
+                this.use_mine = is;
+                cx.notify();
+            }));
+            card.into_any_element()
+        };
+        let pick = div()
+            .flex()
+            .flex_wrap()
+            .gap(t.space_2)
+            .child(side("cset-first-account", tr!("cloud-prefs-first-account"), account, false, cx))
+            .child(side("cset-first-mine", tr!("cloud-prefs-first-mine"), tr!("cloud-prefs-first-mine-sub"), true, cx));
+        let foot = div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap(t.space_2)
+            .px(t.space_4)
+            .py(t.space_3)
+            .child(Button::new("cset-first-no", tr!("cloud-prefs-first-no")).ghost().on_click(cx.listener(|this, _, _, cx| this.cloud.update(cx, |c, cx| c.share_settings(false, cx)))))
+            .child(Button::new("cset-first-go", tr!("cloud-prefs-first-go")).primary().on_click(cx.listener(move |this, _, _, cx| {
+                let first = if mine { folio_sync::settings::First::Mine } else { folio_sync::settings::First::Account };
+                this.cloud.update(cx, |c, cx| c.settings_first(first, cx));
+            })));
+        let row = SettingsRow::new(tr!("cloud-prefs-first-title")).description(tr!("cloud-prefs-first-sub")).below(pick);
+        fade_in(div().child(SettingsSection::new(tr!("cloud-prefs-first-section")).child(SettingsGroup::new().row(row).row(foot))), "cset-first", t)
+    }
+
     fn team_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let (app, cloud) = (self.app.clone(), self.cloud.clone());
         self.team.get_or_insert_with(|| cx.new(|cx| super::team_ui::TeamPage::new(app, cloud, cx))).clone().into_any_element()
@@ -904,6 +1040,7 @@ impl Render for CloudSettings {
                 let email = self.cloud.read(cx).email().unwrap_or_default();
                 let body = match self.page {
                     CloudPage::Account => self.account_page(email, &t, cx),
+                    CloudPage::Prefs => self.prefs_page(&t, cx),
                     CloudPage::Team => self.team_page(cx),
                     CloudPage::Published => self.published_page(cx),
                     CloudPage::Devices => self.devices_page(&t, cx),

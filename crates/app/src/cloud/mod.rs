@@ -32,6 +32,7 @@ pub mod notebooks_dialog;
 pub mod notebooks_page;
 mod others;
 pub mod password;
+pub mod prefs_sync;
 pub(crate) mod publish;
 pub(crate) mod publish_ui;
 pub mod settings_ui;
@@ -223,6 +224,14 @@ pub enum CloudEvent {
     Versions,
     /// An invitation this account made or received changed (`share.rs`).
     Invites,
+    /// What Ajustes says of the shared settings changed (`prefs_sync.rs`).
+    Settings,
+    /// These came from another device (the keys are in the keychain already).
+    SettingsCame(Vec<(String, String)>),
+    /// The person has to say whose settings are used here.
+    SettingsAsk,
+    /// This setting was changed here and in another device.
+    SettingsClash(String),
     /// Where another device is in a notebook, or that it left.
     Presence { notebook: Uuid, account: Uuid, device: Uuid, here: Option<folio_cloud_proto::presence::Here> },
     /// The cloud did not take the password put, changed or taken away on this computer.
@@ -255,6 +264,7 @@ pub struct Cloud {
     boxes: boxes::Boxes,
     /// What the cloud needs for the password of the open notebook, while it waits (`password.rs`).
     typed: Option<Arc<password::Typed>>,
+    sharing: prefs_sync::Sharing,
     password_waits: bool,
     /// Bumped whenever the open notebook changes: what an earlier one says later is ignored.
     generation: u64,
@@ -441,7 +451,8 @@ impl Cloud {
         let server = Server::load(&data);
         notebooks::clear_unfinished(&data);
         let notes = Notes::load(&data);
-        let mut me = Self { data, wants_away: false, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, others: Default::default(), boxes: Default::default(), typed: None, password_waits: false, generation: 0, _watch: None, _task: None };
+        let mut me = Self { data, wants_away: false, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, others: Default::default(), boxes: Default::default(), typed: None, sharing: Default::default(), password_waits: false, generation: 0, _watch: None, _task: None };
+        me.settings_watch(cx);
         match folio_sync::account::saved_account(&me.data) {
             Ok(Some((base, email))) => {
                 // The account says which server it is on.
@@ -576,6 +587,7 @@ impl Cloud {
         if self.notes.going.take().is_some() {
             self.notes.save(&self.data);
         }
+        self.settings_in(&a);
         self.session = Session::In(a);
         self.status = engine.status().borrow().clone();
         self.watch(&engine, cx);
@@ -611,6 +623,7 @@ impl Cloud {
     pub fn sign_out(&mut self, cx: &mut Context<Self>) -> Task<Result<()>> {
         self.stop_engine();
         self.discard_boxes(cx);
+        self.settings_out(cx);
         let was = std::mem::replace(&mut self.session, Session::None);
         self.info = None;
         if self.notes.exported_ms.take().is_some() {
@@ -902,6 +915,7 @@ impl Cloud {
             SyncEvent::Applied { .. } | SyncEvent::Attachments { .. } => {}
             SyncEvent::LinkRequested(r) => cx.emit(CloudEvent::LinkRequested(r)),
             SyncEvent::LinkEnded { link } => cx.emit(CloudEvent::LinkEnded(link)),
+            SyncEvent::SettingsChanged { .. } => self.settings_sync(cx),
             SyncEvent::PasskeysChanged => cx.emit(CloudEvent::PasskeysChanged),
             SyncEvent::InvitesChanged => cx.emit(CloudEvent::Invites),
             SyncEvent::Presence { notebook, account, device, here } => cx.emit(CloudEvent::Presence { notebook, account, device, here }),

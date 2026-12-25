@@ -38,6 +38,8 @@
 //! | `GET /notebooks/{id}/history/{version}` | – | the sealed version |
 //! | `POST /notebooks/{id}/history/drop` | [`DropVersions`] | – |
 //! | `GET /backups` | – | [`Backups`] |
+//! | `GET /account/settings` | – | [`AccountSettings`] |
+//! | `PUT /account/settings` | [`AccountSettings`], with the revision it comes after | the new revision (409: there is another) |
 //! | `GET /pages` | – | [`Pages`] |
 //! | `POST /pages` | [`PutPage`] | [`PageStart`] (403: the plan, or only a reader; 409: the address is taken) |
 //! | `PUT /pages/{id}/file/{n}` | a file of it ([`crate::page`]) | – |
@@ -785,6 +787,14 @@ pub struct BackupRow {
 }
 
 // ------------------------------------------------------------------ published pages
+
+/// The settings the account's devices share ([`crate::settings::Doc::seal`]). Revision 0: there are none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSettings {
+    pub rev: u64,
+    #[serde(with = "serde_bytes")]
+    pub sealed: Vec<u8>,
+}
 
 /// `POST /pages`: a page is about to come, or another version of one that is there. The files follow, and nothing
 /// changes for who reads it until `POST /pages/{id}/done`. 409: the address is somebody else's.

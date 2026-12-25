@@ -550,6 +550,21 @@ viene de un miembro del roster.
 Lo que cada cuenta guarda de lo suyo (título, página, opciones y la clave del enlace) va sellado con la clave de la cuenta. El visor lo sirve el servidor:
 uno malicioso podría cambiarlo para quien abra el enlace en el navegador. Folio, al duplicar, no lo usa.
 
+## Ajustes de la cuenta (2026-12-25)
+
+Un documento por cuenta (`cloud-proto/src/settings.rs`, `/account/settings`, tabla `account_settings`): los ajustes que se comparten entre
+los equipos y las claves de los proveedores de IA y de los buscadores.
+
+- **Clave:** HKDF de la AK con `account-settings` y la cuenta. Solo la tiene quien puede abrir la cuenta; una sesión que solo ha
+  demostrado el correo no llega ni a los bytes (`Proven`).
+- **Forma:** `wrap(largo ‖ CBOR ‖ ceros)`, rellenado a 4, 16, 64 o 256 KiB, con la cuenta como datos asociados.
+- **Dentro**, por cada ajuste: valor (JSON), cuándo, en qué equipo y, si se cambió en dos sitios, también el otro valor.
+- **Orden:** el servidor solo guarda el último, y acepta uno nuevo si va sobre la revisión que tiene; si no, 409 y se rehace.
+- **En cada equipo** solo queda un resumen con clave de cada valor (`digest`), nunca el valor: las claves van de llavero a llavero.
+- **No viajan:** contraseñas de calendarios, secretos de herramientas externas ni nada de una libreta. En un ordenador ajeno, tampoco
+  las claves de los proveedores.
+- **Pendiente:** un servidor malicioso puede devolver un documento anterior de la misma cuenta; no puede escribir uno.
+
 ## Qué ve el servidor y qué no
 
 Ve: correos, ids de cuentas, dispositivos, libretas y miembros; claves públicas (identidades, dispositivos, MK); los
@@ -557,7 +572,7 @@ rosters y listas de dispositivos (firmados, en claro: quién es miembro de qué,
 (rellenados por tramos), horas y número de lotes; IP de las conexiones; si una libreta tiene contraseña propia; el
 tamaño en tres tramos del nombre de cada libreta y si tiene; espacio usado; etiqueta y último uso de cada equipo; el
 idioma de la cuenta; qué adjuntos son grabaciones de reuniones (C4, para poder decir cuánto ocupan y quitarlas); de cada versión y cada copia, su
-tamaño, su hora, el equipo que la mandó y su libreta (no la página); de cada invitación, quién invita, a qué dirección, a qué libreta y con qué papel; de cada equipo, quién está en él, con qué papel, qué libretas tiene, quién entra en cada una y su actividad de un año (nunca su nombre ni su icono); quién está conectado y cada cuánto se mueve por una libreta (C7); de cada página publicada, de qué cuenta y libreta es, su dirección y su tamaño, y su contenido solo si es para cualquiera (C8); los registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al
+tamaño, su hora, el equipo que la mandó y su libreta (no la página); de cada invitación, quién invita, a qué dirección, a qué libreta y con qué papel; de cada equipo, quién está en él, con qué papel, qué libretas tiene, quién entra en cada una y su actividad de un año (nunca su nombre ni su icono); quién está conectado y cada cuánto se mueve por una libreta (C7); de cada página publicada, de qué cuenta y libreta es, su dirección y su tamaño, y su contenido solo si es para cualquiera (C8); de los ajustes compartidos, cuándo cambian y su tamaño en cuatro tramos; los registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al
 ritmo de Argon2id).
 
 También ve las credenciales de las passkeys (clave pública, id, nombre, último uso y si tienen ranura) y, al usar un equipo con

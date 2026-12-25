@@ -635,7 +635,8 @@ Ampliado por el dueño el 2026-12-20: «memoria sí, los chats también, el índ
 | **Índice de Quill** (trozos y vectores) | Un fichero cifrado por página indexada, con el **id del modelo de embeddings** y su versión. Otro dispositivo con el mismo modelo lo usa tal cual; con otro modelo, lo rehace en local y no sube el suyo encima. Se sube desde el dispositivo que indexó, sin prisa y solo con wifi en el móvil |
 | Índice de búsqueda (FTS) | No viaja: SQLite lo rellena solo al escribir las filas (es gratis). Bajar el de otro tardaría más que rehacerlo |
 | Ajustes «Solo esta libreta» | En el documento de la libreta |
-| Ajustes globales, estado de ventana, cachés, registros | No (son del dispositivo) |
+| **Ajustes globales y claves de proveedores de IA** | Sí (2026-12-25), en un documento de la cuenta, ajuste por ajuste (`docs/FOLIO_CLOUD_CRIPTO.md`, «Ajustes de la cuenta»). No los que son de cada equipo: bandeja, inicio, tamaño, micrófono y audio, modelos descargados, proveedores locales |
+| Estado de ventana, cachés, registros | No (son del dispositivo) |
 | Grabaciones de reuniones (audio) | Como adjuntos, con el interruptor «Subir el audio de las reuniones» (por libreta, **apagado por defecto**, decidido por el dueño). La transcripción y la página sí se sincronizan siempre |
 | Eventos de calendarios propios (`cal_events`, `cal_calendars`) | Documento CRDT (4.3) |
 | Suscripciones ICS y eventos bajados de cuentas (`cal_sources`, `cal_source_items`) | La suscripción sí, cifrada para su dueño (decidido el 2026-12-23); los eventos bajados no, cada dispositivo los vuelve a bajar |
@@ -1417,7 +1418,11 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 comentarios; passkey nativa en macOS (necesita la app firmada).
 
 **Ajustes en todos los equipos** (pedido por el dueño el 2026-12-25; antes estaba descartado): los ajustes generales y las claves de los
-proveedores de IA, cifrados con la clave de la cuenta, ajuste por ajuste. Maqueta `crates/ui/mockup/ajustes-nube/`, sin aprobar todavía.
+proveedores de IA, cifrados con la clave de la cuenta, ajuste por ajuste. Maqueta `crates/ui/mockup/ajustes-nube/`, aprobada.
+Hecho en el escritorio (2026-12-25): `cloud-proto/src/settings.rs`, `cloud-server/src/settings.rs`, `sync/src/settings.rs` y
+`app/src/cloud/prefs_sync.rs`, con su página en Ajustes › Folio Cloud › «Ajustes». Gana el último cambio; si dos equipos cambian lo mismo sin
+saberlo, se avisa y se puede elegir el otro. La primera vez que un equipo con ajustes propios entra, pregunta cuáles se usan. Los mismos
+proveedores puestos en dos equipos se juntan en uno. No viajan las contraseñas de calendarios ni los secretos de herramientas externas.
 
 ### 10.2 Lo que se ha ido haciendo
 

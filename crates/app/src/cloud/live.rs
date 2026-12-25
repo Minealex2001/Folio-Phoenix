@@ -93,7 +93,10 @@ impl FolioApp {
             }
             CloudEvent::LinkRequested(r) => self.cloud_link_requested(r.clone(), cx),
             CloudEvent::LinkEnded(link) => self.cloud_link_ended(*link, cx),
-            CloudEvent::PasskeysChanged => {}
+            CloudEvent::PasskeysChanged | CloudEvent::Settings => {}
+            CloudEvent::SettingsCame(came) => self.settings_came(came, cx),
+            CloudEvent::SettingsAsk => self.settings_ask(cx),
+            CloudEvent::SettingsClash(key) => self.settings_clash(key, cx),
             CloudEvent::Presence { notebook, account, device, here } => self.cloud_presence(*notebook, *account, *device, here.clone(), cx),
             CloudEvent::Invites => self.cloud_invites_changed(cx),
             CloudEvent::Versions => self.history.update(cx, |h, cx| h.refresh(cx)),

@@ -470,7 +470,7 @@ pub async fn next_event(events: &mut tokio::sync::broadcast::Receiver<folio_sync
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             match events.recv().await.unwrap() {
-                folio_sync::SyncEvent::InvitesChanged => {}
+                folio_sync::SyncEvent::InvitesChanged | folio_sync::SyncEvent::SettingsChanged { .. } => {}
                 e => return e,
             }
         }

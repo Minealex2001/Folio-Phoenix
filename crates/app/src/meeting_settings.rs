@@ -287,7 +287,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
             };
             let me = cx.entity();
             models = models
-                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-model")).description(folio_i18n::tr!("meet-settings-model-desc")).control(ctl))
+                .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(folio_i18n::tr!("meet-settings-model")).description(folio_i18n::tr!("meet-settings-model-desc")).control(ctl), cx))
                 .row(
                     SettingsRow::new(folio_i18n::tr!("meet-settings-manage-models")).description(folio_i18n::tr!("meet-settings-manage-models-desc")).control(
                         Button::new("mt-all-models", if unfolded { folio_i18n::tr!("meet-settings-hide") } else { folio_i18n::tr!("meet-settings-show") }).ghost().sm().icon(if unfolded { IconName::ChevronUp } else { IconName::ChevronDown }).on_click(move |_, _, app| {
@@ -414,12 +414,12 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
     col = col.child(
         SettingsSection::new(folio_i18n::tr!("meet-settings-section-devices")).child(
             SettingsGroup::new()
-                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-mic")).description(folio_i18n::tr!("meet-settings-mic-desc")).control(
+                .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(folio_i18n::tr!("meet-settings-mic")).description(folio_i18n::tr!("meet-settings-mic-desc")).control(
                     device_list(t, menu, "mt-mic", &p.mic, &status.mic_devices, installed, cx, |p, v| p.mic = v),
-                ))
-                .row(SettingsRow::new(folio_i18n::tr!("meet-settings-system")).description(folio_i18n::tr!("meet-settings-system-desc")).control(
+                ), cx))
+                .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(folio_i18n::tr!("meet-settings-system")).description(folio_i18n::tr!("meet-settings-system-desc")).control(
                     device_list(t, menu, "mt-sys", &p.system, &status.system_devices, installed, cx, |p, v| p.system = v),
-                ))
+                ), cx))
                 .row(SettingsRow::new(folio_i18n::tr!("meet-settings-language")).description(folio_i18n::tr!("meet-settings-language-desc")).control(langs)),
         ),
     );

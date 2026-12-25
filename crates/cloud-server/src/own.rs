@@ -218,6 +218,7 @@ impl Db {
         let mut st = self.conn.prepare("SELECT team_id, role, added_at FROM team_members WHERE account_id = ?1 ORDER BY added_at")?;
         let teams: Vec<Value> =
             st.query_map([&id], |r| Ok(json!({ "id": r.get::<_, String>(0)?, "role": r.get::<_, String>(1)?, "since_ms": r.get::<_, i64>(2)? })))?.collect::<rusqlite::Result<_>>()?;
+        let settings: Option<i64> = self.conn.query_row("SELECT updated_at FROM account_settings WHERE account_id = ?1", [&id], |r| r.get(0)).optional()?;
         let mut st = self.conn.prepare("SELECT notebook_id, slug, open, find, at, bytes, withdrawn_at IS NOT NULL FROM pages WHERE account_id = ?1 ORDER BY at")?;
         let pages: Vec<Value> = st
             .query_map([&id], |r| {
@@ -237,6 +238,8 @@ impl Db {
             "backups": backups,
             "teams": teams,
             "pages": pages,
+            // Encrypted: only when they changed.
+            "settings_changed_ms": settings,
         })))
     }
 }

@@ -78,15 +78,17 @@ class WholeTest {
     }
 
     /** The bar comes up with the keyboard: touched on its way, the finger lands where it no longer is. */
-    private fun still(label: String): UiObject2 {
-        var was = find(By.desc(label)).visibleBounds
+    private fun still(label: String) = still(By.desc(label))
+
+    private fun still(by: BySelector): UiObject2 {
+        var was = find(by).visibleBounds
         repeat(20) {
             Thread.sleep(400)
-            val o = find(By.desc(label))
+            val o = find(by)
             if (o.visibleBounds == was) return o
             was = o.visibleBounds
         }
-        failed("never still: $label")
+        failed("never still: $by")
     }
 
     private fun type(label: String, text: String) {
@@ -233,7 +235,7 @@ class WholeTest {
         press(tr("mobile-block-add"))
         still(tr("mobile-insert")).click()
         type(tr("mobile-insert"), tr("mobile-kind-canvas"))
-        find(By.text(tr("mobile-kind-canvas")).clazz("android.widget.TextView")).click()
+        still(By.text(tr("mobile-kind-canvas")).clazz("android.widget.TextView")).click()
         val canvas = find(By.desc(tr("mobile-canvas-full"))).let { phone.displayWidth to phone.displayHeight }
         phone.waitForIdle(1000)
         phone.swipe(canvas.first / 4, canvas.second / 3, canvas.first * 3 / 4, canvas.second / 2, 20)

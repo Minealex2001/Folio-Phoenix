@@ -266,6 +266,7 @@ impl Conn {
                 _ if self.minor < wire::MINOR_ACCOUNT => {}
                 ServerMsg::LinkRequested(r) if r.device == self.who.device => {}
                 ServerMsg::InvitesChanged if self.minor < wire::MINOR_SHARE => {}
+                ServerMsg::SettingsChanged { .. } if self.minor < wire::MINOR_SETTINGS => {}
                 m => send(sink, m).await?,
             },
         }

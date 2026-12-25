@@ -50,6 +50,7 @@ mod removals;
 #[doc(hidden)] // the app's own tasks go with it
 pub mod rt;
 pub mod secrets;
+pub mod settings;
 pub mod share;
 pub mod space;
 pub mod team;

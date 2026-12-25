@@ -25,6 +25,7 @@
 //! - [`backup`]: a notebook's backup, sealed in pieces with the account key.
 //! - [`versions`]: a page's versions (its history), sealed with the notebook keys.
 //! - [`page`]: a page published in the web: its files, the HTML that is taken, the private link.
+//! - [`settings`]: the settings an account's devices share.
 //! - [`api`]: HTTP bodies of the account and key routes.
 //!
 //! Formats and labels: docs/FOLIO_CLOUD_CRIPTO.md.
@@ -49,6 +50,7 @@ pub mod prf;
 pub mod recovery;
 pub mod roster;
 pub mod seal;
+pub mod settings;
 pub mod team;
 pub mod versions;
 pub mod wire;

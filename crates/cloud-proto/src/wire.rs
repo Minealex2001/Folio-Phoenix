@@ -40,7 +40,9 @@ pub const PROTO_MAJOR: u8 = 1;
 /// 12: teams ([`crate::team`], `/teams`), asked only of servers that say at least [`MINOR_TEAMS`]. `InvitesChanged` also
 /// says that something of a team changed.
 /// 13: published pages ([`crate::page`], `/pages`), asked only of servers that say at least [`MINOR_PAGES`].
-pub const PROTO_MINOR: u16 = 13;
+/// 14: the settings the account's devices share ([`crate::settings`], `/account/settings`); `SettingsChanged` is sent
+/// only to clients that say at least [`MINOR_SETTINGS`].
+pub const PROTO_MINOR: u16 = 14;
 pub const MINOR_ACCOUNT: u16 = 1;
 pub const MINOR_UNSUBSCRIBE: u16 = 2;
 pub const MINOR_USED: u16 = 6;
@@ -50,6 +52,7 @@ pub const MINOR_REKEY: u16 = 9;
 pub const MINOR_PLANS: u16 = 10;
 pub const MINOR_SHARE: u16 = 11;
 pub const MINOR_PAGES: u16 = 13;
+pub const MINOR_SETTINGS: u16 = 14;
 pub const MINOR_TEAMS: u16 = 12;
 
 /// The snapshot document key that covers the whole notebook. Only a snapshot under this key lets
@@ -130,6 +133,8 @@ pub enum ServerMsg {
     PasskeysChanged,
     /// An invitation this account made or received changed: ask again.
     InvitesChanged,
+    /// The settings the account's devices share have another revision.
+    SettingsChanged { rev: u64 },
     Ping { nonce: u64 },
     Pong { nonce: u64 },
     /// Fatal for the connection: the server closes after it.

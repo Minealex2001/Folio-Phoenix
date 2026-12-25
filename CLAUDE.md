@@ -264,6 +264,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   «Actualizar sola». El nombre y «Que se pueda duplicar», a decisión de quien publica. Una etiqueta HTML nueva en `interop/src/html.rs` tiene que entrar en
   `page::TAGS`, y una clase, en `cloud-server/src/web/page/page.css`, o la página no se publica o sale sin estilo. Avisos y retirar: «Publicado» en el panel. Las
   páginas pueden tener su propio nombre (`--pages-domain`, ajuste `pages`): ahí no contesta nada más.
+  **Ajustes en todos los equipos** (dueño, 2026-12-25, maqueta aprobada `crates/ui/mockup/ajustes-nube/`): `settings.rs` en `cloud-proto`, `cloud-server` y
+  `sync`; en la app, `cloud/prefs_sync.rs` y Ajustes › Folio Cloud › «Ajustes». Un ajuste nuevo que valga para todos los equipos va en `APP`, `MEET` o `QUILL`
+  de `prefs_sync.rs` (con nombre en `name_of`); el que sea de cada equipo lleva `prefs_sync::only_here` en su fila. Las claves de los proveedores viajan
+  selladas y solo de llavero a llavero; las contraseñas de calendarios y los secretos de herramientas externas, no.
   **Asistente del teléfono** (dueño, 2026-12-24, maqueta `crates/ui/mockup/asistente/`): `Assistant.kt`, `Hands.kt`, `ui/Assistant.kt`; lo que se dice lo entiende
   `crates/mobile/src/orders.rs` sin modelo (linterna, llamar, alarma…). No puede servir solo para la libreta: también maneja el teléfono. Sin probar en un teléfono.
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de

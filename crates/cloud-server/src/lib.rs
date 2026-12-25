@@ -50,6 +50,7 @@ mod pages;
 pub mod plans;
 pub mod proxy;
 pub mod setup_key;
+mod settings;
 mod site;
 mod space;
 mod teams;

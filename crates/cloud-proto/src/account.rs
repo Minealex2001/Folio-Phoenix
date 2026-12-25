@@ -70,6 +70,11 @@ impl AccountKey {
         crypto::hkdf32(&self.0[..], AK_SALT, &[b"published-page", account.as_bytes(), page.as_bytes()])
     }
 
+    /// Seals the settings the account's devices share (`settings.rs`).
+    pub(crate) fn settings_key(&self, account: Uuid) -> Zeroizing<[u8; 32]> {
+        crypto::hkdf32(&self.0[..], AK_SALT, &[b"account-settings", account.as_bytes()])
+    }
+
     fn identity_key(&self, account: Uuid) -> Zeroizing<[u8; 32]> {
         crypto::hkdf32(&self.0[..], AK_SALT, &[b"identity", account.as_bytes()])
     }

@@ -452,6 +452,8 @@ pub enum SyncEvent {
     /// An invitation this account made or received changed: read them again and, for the notebooks it owns,
     /// [`crate::Account::settle_sharing`]. Also after connecting.
     InvitesChanged,
+    /// The settings the account's devices share may have changed: [`crate::settings`]. Also after connecting.
+    SettingsChanged { rev: Option<u64> },
     /// Where another device is in a notebook (another person's, or this account's own); `None`: no longer there.
     Presence { notebook: Uuid, account: Uuid, device: Uuid, here: Option<folio_cloud_proto::presence::Here> },
     /// The server no longer accepts this device's session (removed, or expired): sign in again. Once; the
@@ -2765,6 +2767,9 @@ impl<T: Transport> Core<T> {
             // What changed while there was no connection.
             let _ = self.events.send(SyncEvent::InvitesChanged);
         }
+        if self.server_minor >= wire::MINOR_SETTINGS {
+            let _ = self.events.send(SyncEvent::SettingsChanged { rev: None });
+        }
         self.connected = true;
         self.offline_since = None;
         self.error = None;
@@ -3025,6 +3030,7 @@ impl<T: Transport> Core<T> {
             ServerMsg::LinkEnded { link } => ctx.emit(SyncEvent::LinkEnded { link: *link }),
             ServerMsg::PasskeysChanged => ctx.emit(SyncEvent::PasskeysChanged),
             ServerMsg::InvitesChanged => ctx.emit(SyncEvent::InvitesChanged),
+            ServerMsg::SettingsChanged { rev } => ctx.emit(SyncEvent::SettingsChanged { rev: Some(*rev) }),
             ServerMsg::Error { code: wire::ErrorCode::Unauthorized, .. } => return Err(SessionOver.into()),
             ServerMsg::Error { code, message } => return Err(Refused(format!("server error {code:?}: {message}"), SyncProblem::of_code(code)).into()),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
@@ -3148,7 +3154,7 @@ mod tests {
         let ev = loop {
             let ev = tokio::time::timeout(Duration::from_secs(5), events_b.recv()).await.expect("an event").unwrap();
             // Said on every connection.
-            if ev != SyncEvent::InvitesChanged {
+            if !matches!(ev, SyncEvent::InvitesChanged | SyncEvent::SettingsChanged { .. }) {
                 break ev;
             }
         };

@@ -827,7 +827,7 @@ mod tests {
                 let t = include_str!("web/page/aside.html");
                 let all = texts(l).iter().fold(t.to_string(), |t, (k, v)| t.replace(&format!("{{{{{k}}}}}"), v));
                 assert!(all.contains(&format!("data-is=\"{v}\"")));
-                let left: Vec<&str> = all.split("{{").skip(1).filter_map(|p| p.split("}}").next()).filter(|k| !["lang", "root", "slug", "view"].contains(k)).collect();
+                let left: Vec<&str> = all.split("{{").skip(1).filter_map(|p| p.split("}}").next()).filter(|k| !["lang", "root", "slug", "view", "web"].contains(k)).collect();
                 assert!(left.is_empty(), "{left:?}");
             }
         }

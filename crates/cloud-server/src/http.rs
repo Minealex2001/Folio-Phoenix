@@ -38,7 +38,7 @@ use serde::Deserialize;
 use crate::App;
 use crate::account as acct;
 use crate::mail::Lang;
-use crate::{copies, desktop, invites, link, oauth, own, pages, passkey, space, teams, versions};
+use crate::{copies, desktop, invites, link, oauth, own, pages, passkey, settings, space, teams, versions};
 use crate::db::Authed;
 
 pub struct HttpErr(pub StatusCode, pub ApiError);
@@ -147,6 +147,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/link/{id}/done", post(link::done))
         .route("/link/{id}/cancel", post(link::cancel))
         .route("/account/info", get(acct::account_info))
+        .route("/account/settings", get(settings::get).put(settings::put))
         .route("/account/space", get(space::report))
         .route("/account/email/start", post(own::email_start))
         .route("/account/email/finish", post(own::email_finish))
@@ -263,6 +264,8 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("GET", "/account/passkeys", Proven),
         ("DELETE", "/account/passkeys/{cred}", Proven),
         ("GET", "/account/info", Proven),
+        ("GET", "/account/settings", Proven),
+        ("PUT", "/account/settings", Proven),
         ("GET", "/account/space", Proven),
         ("POST", "/account/email/start", Proven),
         ("POST", "/account/email/finish", Proven),
