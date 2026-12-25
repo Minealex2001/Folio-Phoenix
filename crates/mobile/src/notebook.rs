@@ -169,7 +169,7 @@ impl Notebook {
         self.open_store("folio-sync")
     }
 
-    fn open_store(&self, by: &str) -> Res<Store> {
+    pub(crate) fn open_store(&self, by: &str) -> Res<Store> {
         match &self.key {
             Some(k) => Store::open_with_dek(&self.info.db, opts(by), k),
             None => Store::open(&self.info.db, opts(by)),

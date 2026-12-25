@@ -415,7 +415,8 @@ pub async fn put(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho
     if !change.is_object() || change.get("ready").is_some() {
         return Err(AdminErr::bad("not settings"));
     }
-    if let Some(d) = change.get_mut("domain") {
+    for d in ["domain", "pages"] {
+        let Some(d) = change.get_mut(d) else { continue };
         *d = json!(d.as_str().unwrap_or_default().trim().trim_end_matches('.').to_ascii_lowercase());
     }
     let app = a.app.clone();
@@ -441,6 +442,7 @@ pub async fn put(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho
         if new.way == Way::Tunnel && moved {
             return Ok(Err(AdminErr::bad("way")));
         }
+        let pages = old.pages != new.pages;
         let restart = app.home.is_some() && old.restarts(&new);
         if restart && crate::admin::health::running(&app) {
             return Ok(Err(AdminErr::conflict("a backup is being made")));
@@ -463,6 +465,10 @@ pub async fn put(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho
             h.set_cloudflare(&db, k)?;
         }
         drop(db);
+        if let Some(h) = app.home.as_ref().filter(|_| pages) {
+            h.pages_now.notify_one();
+            h.cloudflare_now.notify_one();
+        }
         if let Some(c) = app.copies.as_ref().filter(|_| fewer && !crate::admin::health::running(&app)) {
             c.store.prune(n)?;
         }

@@ -277,8 +277,10 @@ impl App {
         let home = own
             .map(|s| -> Result<_> {
                 let certs = home::tls::Certs::new(&setup, cfg.data_dir.join("tls"))?;
-                if let Err(e) = if s.domain.is_empty() { Ok(()) } else { certs.load(&s.domain) } {
-                    folio_log::error("home: the certificate kept cannot be used", &[("error", folio_log::err(&e))]);
+                for name in [&s.domain, &s.pages].into_iter().filter(|n| !n.is_empty()) {
+                    if let Err(e) = certs.load(name) {
+                        folio_log::error("home: the certificate kept cannot be used", &[("error", folio_log::err(&e))]);
+                    }
                 }
                 let tag = home::key_tag(&setup);
                 db.set_setting("home_key", &tag)?;

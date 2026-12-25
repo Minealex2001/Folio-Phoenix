@@ -131,6 +131,20 @@ async fn an_open_page_is_read_by_anybody_until_it_is_taken_out() {
     let (copy, files) = f.copy(|_| Ok(vec![3, 99]), quiet()).await.unwrap();
     assert_eq!((copy.as_slice(), files.len(), files[0].2.as_slice()), (&br#"{"pages":[]}"#[..], 1, &b"\x89PNG"[..]));
 
+    // It goes in the server's backups, and comes back from them whole.
+    let (db, blobs, kept) = (srv.dir.path().join("folio-cloud.db"), srv.dir.path().join("blobs"), tempfile::tempdir().unwrap());
+    let backup = kept.path().join("backups");
+    folio_cloud::admin::backup::Backups::new(backup.clone()).unwrap().make(&db, &blobs, &|_| {}).unwrap();
+    let back = kept.path().join("back");
+    folio_cloud::admin::backup::restore(&backup, None, &back).unwrap();
+    let pages = |d: &std::path::Path| {
+        let mut v: Vec<_> = walk(&d.join("blobs")).iter().filter_map(|f| f.split_once("/page/").map(|(_, f)| f.to_string())).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(pages(&back), pages(srv.dir.path()));
+    assert!(!pages(&back).is_empty());
+
     a.acct.unpublish_page(id).await.unwrap();
     assert_eq!(get(&link, None).await.status, 404);
     assert_eq!(why(&Found::look(&link, None).await.err().unwrap()), Some(&AccountError::PageGone));

@@ -701,6 +701,12 @@ impl InviteDialog {
         }
     }
 
+    #[cfg(target_family = "wasm")]
+    pub(super) fn follow(&mut self, link: String, cx: &mut Context<Self>) {
+        self.f_link.update(cx, |f, cx| f.set_value(&link, cx));
+        self.go(cx);
+    }
+
     fn close(&mut self, cx: &mut Context<Self>) {
         if self.busy || !self.presence.is_open() {
             return;

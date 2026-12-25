@@ -245,7 +245,7 @@ impl Inner {
         *lock(&self.sharing.people) = Default::default();
     }
 
-    fn shared_now(&self) -> Result<(Arc<Account>, Uuid, Arc<Notebook>)> {
+    pub(crate) fn shared_now(&self) -> Result<(Arc<Account>, Uuid, Arc<Notebook>)> {
         let a = self.account().ok_or_else(Problem::again)?;
         let n = lock(&self.open).clone().ok_or_else(Problem::again)?;
         // Its first way up may not have ended.

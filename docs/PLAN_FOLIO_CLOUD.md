@@ -1390,7 +1390,16 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 
 **C8, publicar**
 - Copia pública y enlace privado; lista de lo publicado en Ajustes.
-- Avisar de un abuso en una página pública y retirarla desde el panel **(propuesta)**.
+- Avisar de un abuso en una página pública y retirarla desde el panel.
+- **Hecha (2026-12-25)**, con la maqueta `crates/ui/mockup/publicar/`, que el dueño aprobó ese día («sí a todo»; el nombre de quien publica, «a su
+  decisión»; y «como Notion, que se pueda crear una copia en su Folio»):
+  - Menú «…» de la página › «Publicar…», en el panel derecho; «Solo con el enlace» (cifrada) o «Cualquiera»; subpáginas; «Actualizar» o «Actualizar sola»
+    (25 s después del último cambio); «Duplicar en mi Folio», también desde la web y sin cuenta; Ajustes › Folio Cloud › «Publicado».
+  - En una libreta compartida publica quien la lleva; los que editan, solo si se enciende «Publicar páginas» en «Compartir».
+  - Publicar es un dato del plan (interruptor en el panel), encendido en todos en la beta.
+  - Avisos y retirar, en «Publicado» del panel. Quien la publicó recibe un correo y no puede volver a publicarla.
+  - Las páginas pueden tener su propio nombre (`paginas.folio.com.es` en el servidor de Folio): `FOLIO_PAGES_DOMAIN` con `deploy/docker/`, o en Ajustes del panel.
+  - Probado en Linux con dos cuentas y en Chromium. Sin probar en Windows ni en un Mac. En Android, sin un teléfono de verdad.
 
 **C9, pagos**
 - Compra, facturas y cancelación en la web; «Mejorar plan» en Ajustes; suscripciones y licencias vendidas en el panel del dueño.

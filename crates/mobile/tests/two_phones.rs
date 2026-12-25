@@ -696,3 +696,70 @@ fn taking_notebooks_away() {
     f.purge_notebook(id).unwrap();
     assert!(f.shelved().is_empty() && f.notebooks().is_empty());
 }
+
+#[test]
+fn publishing_a_page() {
+    use folio_mobile::{PageWant, is_address, is_page_link, address_of};
+    let data = tempfile::tempdir().unwrap();
+    let srv = Server::start(data.path(), "127.0.0.1:0");
+    let base = srv.1.clone();
+    let (ana, leo) = (with_account(&base, "Ana"), with_account(&base, "Leo"));
+    let nb = ana.folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Compra de Ana".into()).unwrap();
+    nb.add(page.clone(), None, "paragraph".into(), "Pan".into(), None, id()).unwrap();
+    let below = nb.create_page(Some(page.clone()), "Mercado".into()).unwrap();
+    nb.add(below, None, "paragraph".into(), "Fruta".into(), None, id()).unwrap();
+    wait("it goes up", || ana.folio.state().look == SyncLook::Done);
+    assert_eq!(nb.subpages(page.clone()).unwrap(), 1);
+    assert_eq!(address_of("Compra de Ana".into()), "compra-de-ana");
+    assert!(is_address("compra-de-ana".into()) && !is_address("Compra de".into()));
+
+    // Only with its link.
+    let mut want = PageWant { open: false, slug: "compra-de-ana".into(), find: false, subpages: true, copy: true, author: None, auto: false };
+    let now = ana.folio.published().unwrap();
+    assert!(now.allowed && now.may && now.pages.is_empty());
+    assert_eq!(ana.folio.publish_page(page.clone(), None, want.clone()).unwrap(), 0);
+    let p = ana.folio.published().unwrap().pages.remove(0);
+    assert_eq!((p.page.clone(), p.here, p.want.open, p.withdrawn), (Some(page.clone()), true, false, false));
+    let link = p.link.clone().unwrap();
+    assert!(is_page_link(link.clone()) && link.contains('#') && !is_page_link("https://example.com/i#x".into()));
+    assert!(ana.folio.page_up_to_date(p.id.clone()).unwrap());
+
+    // Somebody takes a copy of it, and what they write is theirs.
+    let his = leo.folio.create_notebook("La de Leo".into()).unwrap();
+    let seen = leo.folio.page_of(link.clone()).unwrap();
+    assert_eq!((seen.title.as_str(), seen.pages, seen.author, seen.copy), ("Compra de Ana", 2, None, true));
+    let copy = leo.folio.copy_page().unwrap();
+    assert_ne!(copy, page);
+    assert!(texts(&his, &copy).contains(&"Pan".to_string()));
+    assert!(his.tree().unwrap().iter().any(|r| r.title == "Mercado" && r.parent.as_ref() == Some(&copy)));
+
+    // It updates by itself, with the same link.
+    nb.add(page.clone(), None, "paragraph".into(), "Leche".into(), None, id()).unwrap();
+    assert!(!ana.folio.page_up_to_date(p.id.clone()).unwrap());
+    assert!(!ana.folio.freshen_pages().unwrap());
+    ana.folio.page_by_itself(p.id.clone(), true).unwrap();
+    assert!(ana.folio.freshen_pages().unwrap() && !ana.folio.freshen_pages().unwrap());
+    assert!(ana.folio.page_up_to_date(p.id.clone()).unwrap());
+    leo.folio.page_of(link.clone()).unwrap();
+    let copy = leo.folio.copy_page().unwrap();
+    assert!(texts(&his, &copy).contains(&"Leche".to_string()));
+
+    // For anybody, with a name and not to be copied.
+    (want.open, want.copy, want.author) = (true, false, Some("Ana".into()));
+    ana.folio.publish_page(page.clone(), Some(p.id.clone()), want.clone()).unwrap();
+    let open = ana.folio.published().unwrap().pages.remove(0).link.unwrap();
+    assert!(open.ends_with("/compra-de-ana"));
+    let seen = leo.folio.page_of(open.clone()).unwrap();
+    assert_eq!((seen.author.as_deref(), seen.copy), (Some("Ana"), false));
+    assert!(leo.folio.copy_page().is_err());
+    assert!(leo.folio.page_of(link).is_err());
+    // The address is hers.
+    wait("his goes up", || leo.folio.state().look == SyncLook::Done);
+    let other = his.create_page(None, "Otra".into()).unwrap();
+    assert!(leo.folio.publish_page(other, None, want).is_err());
+
+    ana.folio.unpublish_page(p.id).unwrap();
+    assert!(ana.folio.published().unwrap().pages.is_empty());
+    assert!(leo.folio.page_of(open).is_err());
+}

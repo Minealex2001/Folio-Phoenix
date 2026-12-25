@@ -537,6 +537,7 @@ pub(crate) fn icon_bytes(path: &str) -> Option<&'static [u8]> {
         "icons/filter.svg" => include_bytes!("../assets/icons/filter.svg"),
         "icons/folder.svg" => include_bytes!("../assets/icons/folder.svg"),
         "icons/folder-open.svg" => include_bytes!("../assets/icons/folder-open.svg"),
+        "icons/globe.svg" => include_bytes!("../assets/icons/globe.svg"),
         "icons/git-branch.svg" => include_bytes!("../assets/icons/git-branch.svg"),
         "icons/grip-vertical.svg" => include_bytes!("../assets/icons/grip-vertical.svg"),
         "icons/hash.svg" => include_bytes!("../assets/icons/hash.svg"),

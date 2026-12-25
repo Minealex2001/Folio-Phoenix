@@ -36,6 +36,10 @@ import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
 import app.folio.ui.BoardView
 import app.folio.core.EventDraft
+import app.folio.core.PageSeen
+import app.folio.core.PagesOut
+import app.folio.core.PageOut
+import app.folio.core.PageWant
 import app.folio.core.MeetingLook
 import app.folio.core.CanvasAct
 import app.folio.core.DataAct
@@ -312,6 +316,38 @@ class Pictures {
             ui { phone.crews.answer(invited) }
             snap("crews-invited")
             ui { phone.crews.answering = null; phone.goBack() }
+        }
+    }
+
+    /** Publishing a page, as if the server had said it. */
+    @Test
+    fun publish() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val (nb, page) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").let { it to fill(it).first } } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        ui { phone.opened(nb) }
+        val want = PageWant(true, "huerto-de-casa", false, true, true, "Ana", true)
+        val one = PageOut("1", page, "Huerto de casa", true, want, "https://paginas.example.org/huerto-de-casa", System.currentTimeMillis() - 7_200_000, 90_000uL, false, null)
+        val other = one.copy(id = "2", page = "x", title = "Recetas", want = want.copy(open = false), link = "https://paginas.example.org/x#y")
+        val none = PagesOut(true, true, "https://paginas.example.org/", emptyList())
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t); phone.go(Place.Page(page)) }
+            ui { phone.pages.show(page, "Huerto de casa") }
+            ui { phone.pages.failed = null; phone.pages.all = none }
+            snap("publish")
+            screen.onAllNodesWithText(tr("cloud-pub-anyone")).onLast().performClick(); rest(1000)
+            snap("publish-open")
+            ui { phone.pages.all = none.copy(pages = listOf(one, other)) }
+            snap("publish-there")
+            ui { phone.pages.close(); phone.go(Place.Published) }
+            ui { phone.pages.failed = null; phone.pages.all = none.copy(pages = listOf(one, other)) }
+            snap("publish-all")
+            ui { phone.pages.found(PageSeen("Ruta por Asturias", null, 3u, "Leo", true)) }
+            snap("publish-copy")
+            ui { phone.pages.seen = null; phone.goBack() }
         }
     }
 

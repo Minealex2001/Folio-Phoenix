@@ -63,6 +63,8 @@ pub(crate) struct Home {
     cloudflare_wrong: Mutex<Option<&'static str>>,
     cloudflare_now: tokio::sync::Notify,
     tunnel_down: Arc<AtomicBool>,
+    /// The pages have another name: its certificate is wanted now.
+    pub(crate) pages_now: tokio::sync::Notify,
 }
 
 impl Home {
@@ -80,6 +82,7 @@ impl Home {
             cloudflare: RwLock::new(cloudflare),
             cloudflare_wrong: Default::default(),
             cloudflare_now: Default::default(),
+            pages_now: Default::default(),
             tunnel_down: Default::default(),
         }
     }
@@ -326,17 +329,22 @@ pub(crate) fn every_so_often(app: &App) -> Result<()> {
     check_backup(app, &s)
 }
 
-/// Renew the certificate of the server's name, or get the first if the wizard could not.
+/// Renew the certificates of the server's name and of the pages', or get the first if there is none.
 pub(crate) async fn renew(app: Arc<App>) {
     let Some(h) = app.home.clone() else { return };
     let mut wait = Duration::from_secs(60);
     loop {
-        tokio::time::sleep(wait).await;
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = h.pages_now.notified() => {}
+        }
         wait = Duration::from_secs(12 * 3600);
         let s = h.settings();
-        if s.way == Way::Domain && h.certs.until(&s.domain).is_none_or(|u| u - now_ms() < acme::RENEW_MS) {
-            let _one = h.asking.lock().await;
-            let _ = acme::obtain(&h.certs, &app.cfg.data_dir.join("tls"), &s.domain, app.cfg.acme_directory.as_deref()).await;
+        for name in [&s.domain, &s.pages].into_iter().filter(|n| s.way == Way::Domain && !n.is_empty()) {
+            if h.certs.until(name).is_none_or(|u| u - now_ms() < acme::RENEW_MS) {
+                let _one = h.asking.lock().await;
+                let _ = acme::obtain(&h.certs, &app.cfg.data_dir.join("tls"), name, app.cfg.acme_directory.as_deref()).await;
+            }
         }
     }
 }

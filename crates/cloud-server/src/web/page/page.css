@@ -55,6 +55,9 @@ th { background: var(--panel); color: var(--strong); font-weight: 600; }
 .done { color: var(--muted); text-decoration: line-through; }
 .callout { display: flex; gap: 12px; margin: 1em 0; padding: 13px 16px; border-radius: 10px; background: var(--panel); }
 .callout > :last-child { flex: 1; min-width: 0; } .callout p:first-child { margin-top: 0; } .callout p:last-child { margin-bottom: 0; }
+.card { display: block; margin: 1em 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; color: var(--strong); text-decoration: none; transition: background .15s; }
+.card:hover { background: var(--hover); } .card small { display: block; color: var(--muted); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note { color: var(--muted); font-size: 14.5px; }
 .meta { color: var(--muted); font-size: 14.5px; }
 mark { padding: 0 .15em; border-radius: 3px; background: #fff3a3; color: var(--mark); }
 .hl-green { background: #bbfabb; } .hl-pink { background: #ffb8eb; } .hl-blue { background: #adccff; } .hl-orange { background: #ffb86c; }

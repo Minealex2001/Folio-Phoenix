@@ -10,6 +10,7 @@ import app.folio.core.Invited
 import app.folio.core.Part
 import app.folio.core.Shared
 import app.folio.core.isCrewLink
+import app.folio.core.isPageLink
 
 /** What the phone knows of sharing: who is in the open notebook, who has it open, and who invites this account. */
 class People(private val phone: Phone) {
@@ -135,6 +136,7 @@ class People(private val phone: Phone) {
         if (busy) return
         busy = true
         wrong = null
+        if (isPageLink(link)) return phone.call({ busy = false; wrong = it.said }, { pageOf(link) }) { busy = false; pasting = false; phone.pages.found(it) }.let {}
         phone.call({ busy = false; wrong = it.said }, { if (isCrewLink(link)) crewInvitationOf(link) to null else null to invitationOf(link) }) { (crew, notebook) ->
             busy = false
             pasting = false

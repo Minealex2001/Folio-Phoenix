@@ -804,6 +804,10 @@ impl FolioApp {
                     // A notebook opens at its Home, whether Folio starts, it is unlocked or another one was open.
                     None => self.show_main(crate::screens::MainView::Home, cx),
                 }
+                #[cfg(target_family = "wasm")]
+                if let Some(link) = crate::web::to_copy() {
+                    self.cloud_page_open(link, cx);
+                }
             }
         }
         self.apply_start_view(cx);

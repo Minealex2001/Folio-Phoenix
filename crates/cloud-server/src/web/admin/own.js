@@ -35,21 +35,21 @@ const OWN = (() => {
   const nav = [['home', 'house'], ['settings', 'sliders']];
   const navOn = () => S.route === 'settings' || S.route === 'log' ? 'settings' : 'home';
   function needs() {
-    return ({home: ['overview', 'own', 'accounts', 'invites', 'codes'], account: ['account/' + S.arg, 'overview', 'accounts', 'own'], log: ['log/' + LOGS[S.logF], 'own'],
+    return ({home: ['overview', 'own', 'accounts', 'invites', 'codes'], account: ['account/' + S.arg, 'overview', 'accounts', 'own'], log: ['log/' + LOGS[S.logF], 'own'], pages: ['pages', 'overview', 'own'],
       settings: S.arg === 'backup' ? ['overview', 'own'] : ['own'], setup: S.arg === 'pass' ? ['restorable'] : ['own']})[S.route] || [];
   }
   function routeOwn(err = '') {
     closeMenu(); $$('.backdrop').forEach(b => b._close?.(null));
     if (own() && LOGS.includes('plan')) LOGS.splice(LOGS.indexOf('plan'), 1);
     const [r = '', a = ''] = location.hash.replace(/^#\//, '').split('/');
-    let to = ['home', 'settings', 'setup', 'account', 'log', 'login'].includes(r) ? r : 'home', arg = a;
+    let to = ['home', 'settings', 'setup', 'account', 'log', 'pages', 'login'].includes(r) ? r : 'home', arg = a;
     if (!S.me.password) { to = 'setup'; arg = 'pass'; }
     else if (!S.me.signed_in) { if (to !== 'login') S.after = location.hash; to = 'login'; arg = ''; }
     else if (!S.me.ready) { to = 'setup'; arg = STEPS.indexOf(a) > 0 && r === 'setup' ? a : 'address'; }
     else if (to === 'login' || (to === 'setup' && a !== 'address' && a !== 'mail')) { to = 'home'; arg = ''; }
     if (to === 'settings' && arg && !PAGES.flat().some(p => p[0] === arg)) arg = '';
     if (to === 'account') { try { arg = decodeURIComponent(a); } catch { arg = ''; } }
-    if (to === 'home' || to === 'login' || to === 'log') arg = '';
+    if (to === 'home' || to === 'login' || to === 'log' || to === 'pages') arg = '';
     const hash = '#/' + to + (arg ? '/' + encodeURIComponent(arg) : '');
     if (location.hash !== hash) history.replaceState(null, '', hash);
     if (to !== S.route || arg !== S.arg) { const key = o.key, pw = o.pw; fresh(); o.key = key; if (arg === 'pass') o.pw = pw; }
@@ -60,7 +60,7 @@ const OWN = (() => {
   }
   function title() {
     const k = S.route === 'setup' ? 'own.title.setup' : S.route === 'settings' ? S.arg ? 'own.set.' + S.arg : 'nav.settings' : 'title.' + S.route;
-    document.title = `${t(S.route === 'home' || S.route === 'log' ? 'nav.' + S.route : k)} · Folio Cloud`;
+    document.title = `${t(S.route === 'home' || S.route === 'log' || S.route === 'pages' ? 'nav.' + S.route : k)} · Folio Cloud`;
   }
   async function state() { S.me = await send('GET', '/state'); }
 
@@ -406,10 +406,11 @@ const OWN = (() => {
       + (has('disk') ? callout('warn', 'hard-drive', t('home.disk_title'), t('home.disk_text'), link(t('home.disk_see'), '#/settings/space'), 'b-disk') : '')
       + (has('backup') ? backupCallout(ov.backup) : '')
       + (has('mail') ? callout('warn', 'mail', t('home.mail_title'), t('inv.mail_text'), link(t('inv.mail_see'), '#/settings/mail'), 'b-mail') : '')
-      + cfWarn() + keyWarn() + connectCard() + sec(t('home.people'), people) + invites + byHand()
+      + pagesWarn() + cfWarn() + keyWarn() + connectCard() + sec(t('home.people'), people) + invites + byHand()
       + sec(t('nav.server'), grp([
         row(t('own.space.title'), '', val(t('size.of', {a: size(x.disk.folio), b: size(c.space_max)})), {href: '#/settings/space', belowH: bar(x.disk.folio / c.space_max, x.disk.folio / c.space_max >= c.warn_at / 100 ? 'warn' : '')}),
-        row(t('home.backup'), '', val(last), {href: '#/settings/backup'})]));
+        row(t('home.backup'), '', val(last), {href: '#/settings/backup'}),
+        row(t('nav.pages'), '', '', {href: '#/pages'})]));
   }
   async function invited(done, r) {
     await Promise.all([load('accounts'), load('codes'), load('own')]);

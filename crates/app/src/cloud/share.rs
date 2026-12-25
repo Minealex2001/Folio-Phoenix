@@ -591,6 +591,15 @@ impl FolioApp {
         cx.notify();
     }
 
+    /// The link of a published page that came from outside: it is shown, to take a copy.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn cloud_page_open(&mut self, link: String, cx: &mut Context<Self>) {
+        self.cloud_invitation_open(None, cx);
+        if let Some((v, _)) = &self.cloud_ui.share.invite {
+            v.clone().update(cx, |v, cx| v.follow(link, cx));
+        }
+    }
+
     /// It said yes: the notebook comes once its owner's Folio sees it.
     pub(super) fn cloud_share_await(&mut self, i: &Invitation, password: Option<Zeroizing<String>>, cx: &mut Context<Self>) {
         self.cloud_ui.share.invitations.retain(|x| x.id != i.id);

@@ -61,6 +61,8 @@ pub enum Mail {
     NewRecoveryKey,
     /// The account's owner asked for it to be deleted on that day.
     Deleting { at_ms: i64 },
+    /// The administrator took a page of theirs down. `slug`: of one anybody could read.
+    PageWithdrawn { slug: Option<String> },
     /// For an administrator: does the mail work?
     Test,
     /// For the administrators: problems (`disk`, `backup`) that have just begun.
@@ -93,6 +95,7 @@ impl Mail {
             Mail::NewPassword => "new_password",
             Mail::NewRecoveryKey => "new_recovery_key",
             Mail::Deleting { .. } => "deleting",
+            Mail::PageWithdrawn { .. } => "page_withdrawn",
             Mail::Test => "test",
             Mail::Alert { .. } => "alert",
         }
@@ -198,12 +201,27 @@ impl Mail {
                     },
                 )
             }
+            Mail::PageWithdrawn { slug } => {
+                let which = match slug {
+                    Some(s) => t(&format!("La página publicada en /{s}"), &format!("The page published at /{s}")),
+                    None => t("Una página que publicaste solo con enlace", "A page you published only with its link"),
+                };
+                (
+                    t("Han retirado una página que publicaste", "A page you published was taken down"),
+                    if es {
+                        format!("{which} ya no se puede ver: la ha retirado quien lleva el servidor. En tu libreta sigue como estaba.\n\nSi crees que es un error, escríbele.\n")
+                    } else {
+                        format!("{which} can no longer be seen: whoever runs the server took it down. In your notebook it is as it was.\n\nIf you think it is a mistake, write to them.\n")
+                    },
+                )
+            }
             Mail::Test => (t("Folio Cloud: prueba", "Folio Cloud: test"), t("El correo del servidor funciona.\n", "The server's mail works.\n")),
             Mail::Alert { problems, panel } => {
                 let line = |p: &String| match p.as_str() {
                     "disk" => t("El disco está casi lleno.", "The disk is almost full."),
                     "backup" => t("La copia del servidor ha fallado o lleva días sin hacerse.", "The server's backup failed, or has not run for days."),
                     "version" => t("Hay una versión nueva de Folio Cloud.", "There is a new version of Folio Cloud."),
+                    "pages" => t("Hay avisos sobre una página publicada.", "There are reports about a published page."),
                     "login" => t("Alguien ha fallado varias veces la contraseña del panel.", "Someone got the panel's password wrong several times."),
                     _ => t("Hay algo que mirar.", "Something needs a look."),
                 };

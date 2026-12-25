@@ -136,8 +136,8 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
             "--public-url" => cfg.public_url = Some(val(a)?),
             "--pages-domain" => {
                 let d = val(a)?.trim().to_ascii_lowercase();
-                anyhow::ensure!(folio_cloud::home::settings::is_domain(&d), "--pages-domain: only the name, e.g. pages.example.org");
-                cfg.pages_domain = Some(d);
+                anyhow::ensure!(d.is_empty() || folio_cloud::home::settings::is_domain(&d), "--pages-domain: only the name, e.g. pages.example.org");
+                cfg.pages_domain = Some(d).filter(|d| !d.is_empty());
             }
             "--rp-id" => cfg.rp_id = Some(val(a)?),
             "--android-cert" => cfg.android_certs.push(folio_cloud::android::parse(&val(a)?).context("--android-cert")?),

@@ -151,7 +151,8 @@ pub fn prepare(store: &Store, ask: &Asked) -> Result<Ready> {
     let (none, headings, mut notes) = (HashMap::new(), HashMap::new(), Tally::default());
     let mut pages = Vec::with_capacity(picked.len());
     for (m, blocks) in picked.iter().zip(&all) {
-        let shown = crate::obsidian::expand_embeds(store, blocks.clone(), &mut vec![m.id.clone()]);
+        let mut shown = crate::obsidian::expand_embeds(store, blocks.clone(), &mut vec![m.id.clone()]);
+        shown.retain(|b| !is_blank(b));
         let toc = shown
             .iter()
             .filter_map(|b| Some(Heading { level: heading(b)?, text: line(&inline::plain(&b.text)), id: anchor(&b.id) }))
@@ -188,6 +189,15 @@ pub fn prepare(store: &Store, ask: &Asked) -> Result<Ready> {
         }
     }
     Ok(Ready { manifest, files: list, sum: h.finalize().into(), left_out: files.too_big.len() })
+}
+
+/// A file, picture or link nobody chose yet, or an empty drive: nothing to see for who reads.
+fn is_blank(b: &Block) -> bool {
+    match b.kind.as_str() {
+        "image" | "file" | "audio" | "video" | "bookmark" | "embed" => b.text.trim().is_empty() && b.extra.get("url").and_then(Value::as_str).unwrap_or_default().trim().is_empty(),
+        "drive" => crate::drive::tree(&b.text).is_some_and(|t| t.is_empty()),
+        _ => false,
+    }
 }
 
 fn heading(b: &Block) -> Option<u8> {

@@ -352,7 +352,8 @@ fun Notebooks(phone: Phone) {
         if (phone.email == null) {
             Spacer(Modifier.height(10.dp))
             Btn(tr("mobile-welcome-in"), Modifier.fillMaxWidth(), "cloud", primary = false) { phone.go(Place.SignIn) }
-        } else TextBtn(tr("cloud-share-paste"), Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)) { phone.people.wrong = null; phone.people.pasting = true }
+        }
+        if (phone.email != null || phone.notebook != null) TextBtn(tr("cloud-share-paste"), Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)) { phone.people.wrong = null; phone.people.pasting = true }
     }
     if (naming) NewNotebook(phone) { naming = false }
     more?.let { NotebookMenu(phone, it) { more = null } }

@@ -334,6 +334,14 @@ fn a_tunnel_from_nothing_to_nothing() {
     assert!(!v.to_string().contains(&token));
     until("the program runs", || f.runs().last().is_some_and(|l| l.starts_with("start")));
 
+    // The pages may have a name of their own; with another, the last one goes away.
+    let led = |f: &Fake, n: &str| f.w().records.iter().any(|r| r["type"] == "CNAME" && r["name"] == n) && f.w().ways_in.to_string().contains(n);
+    h.no("PUT", "/api/own", json!({ "pages": NAME }), "bad");
+    h.ok("PUT", "/api/own", json!({ "pages": "Paginas.casa.test" }));
+    until("the pages' name", || led(&f, "paginas.casa.test") && led(&f, NAME));
+    h.ok("PUT", "/api/own", json!({ "pages": "p.casa.test" }));
+    until("the other one", || led(&f, "p.casa.test") && !f.w().records.iter().any(|r| r["name"] == "paginas.casa.test"));
+
     // Back home: what Folio made goes away, and only that.
     h.ok("PUT", "/api/own", json!({ "way": "home" }));
     h.back();

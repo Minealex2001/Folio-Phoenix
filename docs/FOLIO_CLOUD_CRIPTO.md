@@ -537,6 +537,19 @@ contador que no baja, para que el servidor no repita una antigua. No se guarda: 
 y la olvida. Se repite cada 20 s y a los 50 s sin noticias se da a alguien por ido. Como los lotes, no la aceptan los demás si no
 viene de un miembro del roster.
 
+## Páginas publicadas (C8)
+
+`cloud-proto/src/page.rs`. Una página es un índice (`Manifest`) y sus ficheros. Hay dos formas:
+
+- **Cualquiera:** en claro, a propósito y tras preguntarlo. El servidor solo acepta el HTML que escribe Folio (lista de etiquetas y atributos) y lo enseña
+  aislado, sin scripts ajenos.
+- **Solo con el enlace:** una clave de 32 bytes al azar que va detrás de la `#` del enlace; el navegador no la envía. Cada fichero se sella con
+  AES-256-GCM, con la dirección de la página y su número como datos asociados. El nonce sale de la clave, esos datos y el SHA-256 del contenido: el mismo
+  contenido da lo mismo (no se vuelve a subir) y otro da otro nonce. Los textos se rellenan. El servidor ve cuántos ficheros son, su tamaño, y nada de lo que dicen.
+
+Lo que cada cuenta guarda de lo suyo (título, página, opciones y la clave del enlace) va sellado con la clave de la cuenta. El visor lo sirve el servidor:
+uno malicioso podría cambiarlo para quien abra el enlace en el navegador. Folio, al duplicar, no lo usa.
+
 ## Qué ve el servidor y qué no
 
 Ve: correos, ids de cuentas, dispositivos, libretas y miembros; claves públicas (identidades, dispositivos, MK); los
@@ -544,7 +557,7 @@ rosters y listas de dispositivos (firmados, en claro: quién es miembro de qué,
 (rellenados por tramos), horas y número de lotes; IP de las conexiones; si una libreta tiene contraseña propia; el
 tamaño en tres tramos del nombre de cada libreta y si tiene; espacio usado; etiqueta y último uso de cada equipo; el
 idioma de la cuenta; qué adjuntos son grabaciones de reuniones (C4, para poder decir cuánto ocupan y quitarlas); de cada versión y cada copia, su
-tamaño, su hora, el equipo que la mandó y su libreta (no la página); de cada invitación, quién invita, a qué dirección, a qué libreta y con qué papel; de cada equipo, quién está en él, con qué papel, qué libretas tiene, quién entra en cada una y su actividad de un año (nunca su nombre ni su icono); quién está conectado y cada cuánto se mueve por una libreta (C7); los registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al
+tamaño, su hora, el equipo que la mandó y su libreta (no la página); de cada invitación, quién invita, a qué dirección, a qué libreta y con qué papel; de cada equipo, quién está en él, con qué papel, qué libretas tiene, quién entra en cada una y su actividad de un año (nunca su nombre ni su icono); quién está conectado y cada cuánto se mueve por una libreta (C7); de cada página publicada, de qué cuenta y libreta es, su dirección y su tamaño, y su contenido solo si es para cualquiera (C8); los registros OPAQUE (con ellos y la clave de configuración se pueden probar contraseñas sin conexión, al
 ritmo de Argon2id).
 
 También ve las credenciales de las passkeys (clave pública, id, nombre, último uso y si tienen ranura) y, al usar un equipo con

@@ -32,7 +32,6 @@ cloud-pub-left-out = { $count ->
 cloud-pub-same = Up to date
 cloud-pub-dirty = There are unpublished changes
 cloud-pub-live = Published
-cloud-pub-when = Published on { $date }
 cloud-pub-update = Update
 cloud-pub-copy-link = Copy link
 cloud-pub-stop = Stop publishing

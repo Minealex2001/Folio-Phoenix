@@ -231,6 +231,7 @@ fun PageMenu(phone: Phone, page: PageState, onClose: () -> Unit) {
                     onClose()
                     c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", "folio://open/${page.id}"))
                 }, lead = { Lead("link") })
+                if (phone.email != null && !phone.out) Item(tr("cloud-pub-menu"), onClick = { onClose(); phone.pages.show(page.id, page.title.orEmpty()) }, lead = { Lead("globe") })
                 if (page.writable) Item(tr("mobile-delete-page"), onClick = { onClose(); phone.trashPage(page.id) }, danger = true, lead = { Lead("trash-2") })
             }
             Part.Icon -> Icons(page) { page.set { setIcon(page.id, it) }; onClose() }

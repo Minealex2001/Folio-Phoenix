@@ -687,3 +687,53 @@ fn another_code_is_only_for_an_administrator_there_is() {
     terminal_code(&srv);
     assert_eq!(p.ok("POST", "/api/first/ask", json!({})).get("code"), None, "it is only said in the log");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_page_somebody_reports_is_taken_down_and_put_back() {
+    use folio_cloud_proto::page::{About, FileCard, HTML, Manifest, PageCard};
+    let srv = Server::start(PANEL);
+    let mut p = Panel::open(&srv);
+    let mut a = Client::signup(&srv, "a@example.test", "a").await;
+    a.create_local();
+    let nb = a.publish().await;
+    let page = |id: Uuid| folio_sync::ToPublish {
+        id,
+        notebook: nb,
+        slug: "ofertas".into(),
+        open: true,
+        find: false,
+        about: About { title: "Ofertas".into(), page: "p".into(), ..Default::default() },
+        manifest: Manifest { lang: "es".into(), author: None, copy: None, pages: vec![PageCard { title: "Ofertas".into(), file: 1, ..Default::default() }], files: vec![FileCard { name: String::new(), mime: HTML.into() }] },
+    };
+    let send = async |id: Uuid| a.acct.publish_page(page(id), Arc::new(|_| Ok(b"<p>Gratis</p>".to_vec())), Arc::new(|_, _| {})).await;
+    let id = Uuid::new_v4();
+    send(id).await.unwrap();
+    let url = format!("{}/p/ofertas", srv.base);
+    let agent = || -> ureq::Agent { ureq::Agent::config_builder().http_status_as_error(false).proxy(None).build().into() };
+    let seen = || agent().get(&url).call().unwrap().status().as_u16();
+    let warned = |p: &mut Panel| p.get("/api/overview")["problems"].as_array().unwrap().contains(&json!("pages"));
+    assert_eq!((seen(), warned(&mut p)), (200, false));
+    assert_eq!(p.get("/api/pages")["pages"], json!([]), "nobody complained: the panel lists none");
+
+    assert_eq!(agent().post(format!("{url}/report")).send(r#"{"text":"Se hace pasar por mi banco"}"#).unwrap().status().as_u16(), 200);
+    assert!(warned(&mut p));
+    let l = p.get("/api/pages");
+    assert_eq!((&l["open"], &l["pages"][0]["slug"], &l["pages"][0]["texts"][0]["text"]), (&json!(1), &json!("ofertas"), &json!("Se hace pasar por mi banco")));
+    assert!(!l.to_string().contains("example.test"), "not who published it");
+
+    let one = format!("/api/pages/{id}");
+    assert_eq!(code_of(&p.call("POST", &format!("{one}/withdraw"), json!({}))), (403, "confirm"));
+    p.confirm();
+    p.ok("POST", &format!("{one}/withdraw"), json!({}));
+    assert_eq!((seen(), warned(&mut p)), (404, false));
+    assert!(a.acct.pages().await.unwrap().pages[0].withdrawn);
+    assert!(matches!(send(id).await.unwrap_err().downcast_ref(), Some(AccountError::PageWithdrawn)));
+    let told = || agent().get(format!("{}/dev/mails?email=a@example.test", srv.base)).call().unwrap().body_mut().read_to_string().unwrap();
+    wait_until(T, "the mail", || told().contains("/ofertas")).await;
+
+    p.ok("POST", &format!("{one}/restore"), json!({}));
+    assert_eq!((seen(), &p.get("/api/pages")["pages"]), (200, &json!([])));
+    send(id).await.unwrap();
+    let log = p.get("/api/log?kind=page")["entries"].as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(log, ["page_restore", "page_withdraw"]);
+}

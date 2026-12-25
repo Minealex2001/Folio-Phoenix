@@ -61,6 +61,14 @@ los del resaltado: Folio no tiene color de bloque.
   invitación (también por enlace) y elegir la contraseña propia de una libreta. Crear un equipo, pasarle libretas y elegir quién ve cada una, en el ordenador.
 - Calendario conjunto: se enciende en «Compartir» y cada calendario propio se enseña desde la hoja «Calendarios».
 
+## Publicar páginas
+
+`crates/mobile/src/publish.rs`, `Pages.kt`, `ui/Publish.kt`; lo mismo que en el ordenador (`docs/FOLIO_CLOUD_CRIPTO.md`, «Páginas publicadas»).
+
+- «…» de la página › «Publicar…»: con enlace (cifrada) o para cualquiera, dirección, subpáginas, nombre, si se puede duplicar, «Actualizar» y «Dejar de publicar». Ajustes › «Publicado» las enseña todas.
+- «Actualizar sola»: al salir de la página, al dejar Folio y al abrir la libreta, no mientras se escribe.
+- Un enlace de página en «Tengo un enlace» ofrece «Duplicar en mi Folio», en la libreta abierta.
+
 ## Quitar y eliminar libretas
 
 Libretas › «…» de cada una (`crates/mobile/src/shelf.rs`, `NotebookMenu` en `ui/Start.kt`):

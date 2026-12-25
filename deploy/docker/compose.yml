@@ -17,6 +17,7 @@ services:
       - --trusted-proxy=private
       - --admin-listen=0.0.0.0:23651
       - --admin-url=${FOLIO_PANEL_DOMAIN:+https://}${FOLIO_PANEL_DOMAIN:-}
+      - --pages-domain=${FOLIO_PAGES_DOMAIN:-}
       # The mail is set up in the panel. These are for whoever would rather have it here.
       - --smtp-host=${SMTP_HOST:-}
       - --smtp-port=${SMTP_PORT:-587}
@@ -48,6 +49,7 @@ services:
     environment:
       FOLIO_DOMAIN: ${FOLIO_DOMAIN:?}
       FOLIO_PANEL_DOMAIN: ${FOLIO_PANEL_DOMAIN:-http://panel.invalid}
+      FOLIO_PAGES_DOMAIN: ${FOLIO_PAGES_DOMAIN:-http://pages.invalid}
     ports:
       # Ports nothing else uses. The router sends its 80 and 443 to them: the certificate is asked for through those.
       - ${HTTP_PORT:-23653}:80

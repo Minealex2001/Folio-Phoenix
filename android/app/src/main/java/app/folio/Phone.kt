@@ -49,6 +49,7 @@ sealed interface Place {
     data object Settings : Place
     data object Bars : Place
     data object Crews : Place
+    data object Published : Place
     data object Quill : Place
     data object Assistant : Place
     data object Trash : Place
@@ -178,6 +179,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
 
     val people = People(this)
     val crews = Crews(this)
+    val pages = Pages(this)
     /** The server of the account lets this app use its passkeys. */
     var passkeys by mutableStateOf(false)
     /** The open notebook is only of this phone because this person left it. */
@@ -403,6 +405,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
 
     private fun leavePage() {
         page?.flush()
+        if (page != null) pages.freshen(5_000)
         page = null
     }
 
@@ -421,6 +424,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     /** Out of sight. */
     fun left() {
         page?.flush()
+        if (page != null) pages.freshen(0)
         if (people.faces.isNotEmpty() || people.read > 0) tellHere(false)
         leftAt = SystemClock.elapsedRealtime()
         val n = notebook ?: return
@@ -434,6 +438,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         page?.flush()
         quill.leave()
         people.leave()
+        pages.leave()
         catching = false
         meeting = null
         treeOpen = false
@@ -604,7 +609,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         then()
     }
 
-    fun signOut() = call(f = { signOut() }, then = { email = null; people.signedOut(); crews.signedOut() })
+    fun signOut() = call(f = { signOut() }, then = { email = null; people.signedOut(); crews.signedOut(); pages.leave() })
 
     /** Read again the list, if it is on the screen. */
     fun relist() { if (place == Place.Notebooks) viewModelScope.launch { listNotebooks() } }
@@ -647,6 +652,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
         show(Place.Home)
         quill.leave()
         people.leave()
+        pages.leave()
+        // What was written with no connection.
+        pages.freshen(15_000)
         call(f = { staysOut() }, then = { out = it })
         people.see()
         arrive()

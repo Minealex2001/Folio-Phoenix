@@ -36,6 +36,14 @@ pub fn own_server() -> Option<String> {
     if here { w.location().origin().ok() } else { None }
 }
 
+/// The published page this one was opened to duplicate (`#copy=<link>`), once.
+pub fn to_copy() -> Option<String> {
+    let at = web_sys::window()?.location();
+    let link = js_sys::decode_uri_component(at.hash().ok()?.strip_prefix("#copy=")?).ok()?;
+    let _ = at.set_hash("");
+    Some(link.into())
+}
+
 /// What this device is called in the list of the account.
 pub fn browser() -> Option<String> {
     let agent = web_sys::window()?.navigator().user_agent().ok()?;

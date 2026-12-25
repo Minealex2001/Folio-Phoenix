@@ -35,7 +35,7 @@ const ACME: &[u8] = b"acme-tls/1";
 const PATIENCE: Duration = Duration::from_secs(10);
 const WAITING: usize = 256;
 
-/// The certificate of Let's Encrypt.
+/// A certificate of Let's Encrypt.
 struct Named {
     domain: String,
     key: Arc<CertifiedKey>,
@@ -46,7 +46,8 @@ struct Named {
 pub struct Certs {
     own: Arc<CertifiedKey>,
     fingerprint: String,
-    named: RwLock<Option<Named>>,
+    /// Of the server's name and of the pages'.
+    named: RwLock<Vec<Named>>,
     challenges: RwLock<HashMap<String, Arc<CertifiedKey>>>,
     dir: PathBuf,
 }
@@ -92,7 +93,7 @@ impl Certs {
         let c = Certs {
             own: self_signed("folio.local", &key, None)?,
             fingerprint: folio_cloud_proto::pin::fingerprint(&key.subject_public_key_info()),
-            named: RwLock::new(None),
+            named: RwLock::new(Vec::new()),
             challenges: RwLock::new(HashMap::new()),
             dir,
         };
@@ -120,7 +121,10 @@ impl Certs {
         let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(chain.as_bytes()).collect::<Result<_, _>>().map_err(|e| anyhow::anyhow!("the certificate: {e}"))?;
         let until_ms = not_after_ms(chain.first().context("an empty certificate")?).context("the certificate has no end")?;
         let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).map_err(|e| anyhow::anyhow!("the certificate's key: {e}"))?;
-        *self.named.write().unwrap_or_else(|e| e.into_inner()) = Some(Named { domain: domain.into(), key: certified(chain, key)?, until_ms });
+        let new = Named { domain: domain.into(), key: certified(chain, key)?, until_ms };
+        let mut named = self.named.write().unwrap_or_else(|e| e.into_inner());
+        named.retain(|n| n.domain != domain);
+        named.push(new);
         Ok(())
     }
 
@@ -134,7 +138,7 @@ impl Certs {
 
     /// Until when the certificate of `domain` is good.
     pub fn until(&self, domain: &str) -> Option<i64> {
-        self.named.read().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|n| n.domain == domain).map(|n| n.until_ms)
+        self.named.read().unwrap_or_else(|e| e.into_inner()).iter().find(|n| n.domain == domain).map(|n| n.until_ms)
     }
 
     /// Answer Let's Encrypt for `domain` until [`Certs::unprove`].
@@ -156,7 +160,7 @@ impl ResolvesServerCert for Certs {
             return self.challenges.read().unwrap_or_else(|e| e.into_inner()).get(&name?).cloned();
         }
         let named = self.named.read().unwrap_or_else(|e| e.into_inner());
-        Some(named.as_ref().filter(|n| Some(&n.domain) == name.as_ref()).map_or_else(|| self.own.clone(), |n| n.key.clone()))
+        Some(named.iter().find(|n| Some(&n.domain) == name.as_ref()).map_or_else(|| self.own.clone(), |n| n.key.clone()))
     }
 }
 

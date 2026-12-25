@@ -258,6 +258,12 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   (`syscal::elsewhere`). Los calendarios propios piden `Action::OwnCalendars`: quien edita solo los pone si está encendido.
   En Android (2026-12-24): `crates/mobile/src/{share,team}.rs`, `ui/People.kt`, `ui/Crews.kt`; solo caras, sin cursores ajenos. Un equipo se crea, y se le pasan
   libretas, solo en el ordenador.
+  **C8, publicar páginas** (2026-12-25, maqueta aprobada `crates/ui/mockup/publicar/`): `cloud-proto/src/page.rs`, `interop/src/web.rs` (la página como HTML y la
+  copia), `sync/src/pages.rs`, `cloud-server/src/pages.rs` (`/p/…`), `cloud/publish.rs` y `publish_ui.rs`; en Android, `publish.rs`, `Pages.kt`, `ui/Publish.kt`.
+  «Solo con el enlace» va cifrada (la clave, tras la `#`, nunca llega al servidor) y «Cualquiera» no. Es una copia: lo que cambia sale con «Actualizar» o
+  «Actualizar sola». El nombre y «Que se pueda duplicar», a decisión de quien publica. Una etiqueta HTML nueva en `interop/src/html.rs` tiene que entrar en
+  `page::TAGS`, y una clase, en `cloud-server/src/web/page/page.css`, o la página no se publica o sale sin estilo. Avisos y retirar: «Publicado» en el panel. Las
+  páginas pueden tener su propio nombre (`--pages-domain`, ajuste `pages`): ahí no contesta nada más.
   **Asistente del teléfono** (dueño, 2026-12-24, maqueta `crates/ui/mockup/asistente/`): `Assistant.kt`, `Hands.kt`, `ui/Assistant.kt`; lo que se dice lo entiende
   `crates/mobile/src/orders.rs` sin modelo (linterna, llamar, alarma…). No puede servir solo para la libreta: también maneja el teléfono. Sin probar en un teléfono.
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de

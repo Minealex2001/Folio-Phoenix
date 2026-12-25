@@ -1,3 +1,7 @@
+@font-face { font-family: "Folio Serif"; src: url(serif.woff2) format("woff2"); font-weight: 200 900; font-display: swap; }
+@font-face { font-family: "Folio Sans"; src: url(inter.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+body { font-family: "Folio Sans", system-ui, sans-serif; }
+h1 { font-family: "Folio Serif", Georgia, serif; }
 body[data-view="gone"] [data-is="gone"], body[data-view="copy"] [data-is="copy"], body[data-view^="report"] [data-is="report"],
 body[data-view="thanks"] [data-is="thanks"] { display: block; animation: enter .22s cubic-bezier(.2, .7, .2, 1); }
 label { display: block; margin: 14px 0 6px; }

@@ -12,6 +12,7 @@ pub mod cli;
 pub(crate) mod db;
 pub(crate) mod disk;
 pub(crate) mod health;
+pub(crate) mod pages;
 pub(crate) mod people;
 mod plans;
 
@@ -184,6 +185,10 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("POST", "/api/accounts/{id}/undelete", SignedIn),
         ("DELETE", "/api/accounts/{id}/devices", SignedIn),
         ("DELETE", "/api/accounts/{id}/devices/{device}", SignedIn),
+        ("GET", "/api/pages", SignedIn),
+        ("POST", "/api/pages/{id}/withdraw", Confirmed),
+        ("POST", "/api/pages/{id}/restore", SignedIn),
+        ("DELETE", "/api/pages/{id}/reports", SignedIn),
         ("GET", "/api/server", SignedIn),
         ("POST", "/api/backups", SignedIn),
         ("POST", "/api/backups/{id}/check", SignedIn),
@@ -267,6 +272,10 @@ pub(crate) fn router(a: Arc<Admin>) -> Router {
         .route("/api/accounts/{id}/undelete", post(people::undelete))
         .route("/api/accounts/{id}/devices", delete(people::sign_out_all))
         .route("/api/accounts/{id}/devices/{device}", delete(people::sign_out_one))
+        .route("/api/pages", get(pages::list))
+        .route("/api/pages/{id}/withdraw", post(pages::withdraw))
+        .route("/api/pages/{id}/restore", post(pages::restore))
+        .route("/api/pages/{id}/reports", delete(pages::dismiss))
         .route("/api/server", get(health::server))
         .route("/api/backups", post(health::backup))
         .route("/api/backups/{id}/check", post(health::check))

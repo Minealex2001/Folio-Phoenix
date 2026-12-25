@@ -16,6 +16,7 @@ mod notebook;
 mod orders;
 mod page;
 mod passkey;
+mod publish;
 mod quick;
 mod quill;
 mod kanban;
@@ -26,6 +27,7 @@ mod shelf;
 mod undo;
 
 pub use passkey::{PasskeyDialog, PasskeyIn, PasskeyRow, PasskeySaid};
+pub use publish::{PageOut, PageSeen, PageWant, PagesOut, address_of, is_address, is_page_link};
 pub use shelf::Shelved;
 pub use share::{Face, Invited, Part, Person, Sent, Shared};
 
@@ -210,6 +212,8 @@ pub(crate) struct Inner {
     nano: Mutex<Option<Arc<dyn Nano>>>,
     pub(crate) hearing: meeting::Hearing,
     pub(crate) sharing: share::Sharing,
+    /// The page of a link, until it is copied.
+    pub(crate) found: Mutex<Option<folio_sync::Found>>,
     /// Who is changing Quill's settings.
     quill_prefs: Mutex<()>,
 }
@@ -287,7 +291,7 @@ impl Folio {
         folio_quill::actions::set_local_offset(calendar::offset_at);
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("folio-cloud").enable_all().build().map_err(anyhow::Error::from)?;
         let place = Place { data_dir: data.clone(), secrets: Arc::new(Secrets(vault)) };
-        let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None), nano: Mutex::new(None), hearing: Default::default(), sharing: Default::default(), quill_prefs: Mutex::new(()) };
+        let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None), nano: Mutex::new(None), hearing: Default::default(), sharing: Default::default(), found: Mutex::new(None), quill_prefs: Mutex::new(()) };
         Ok(Arc::new(Folio(Arc::new(inner))))
     }
 

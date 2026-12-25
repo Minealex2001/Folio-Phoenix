@@ -61,6 +61,7 @@ fn health(app: &App) -> anyhow::Result<Health> {
     let backup_failed = db.setting("backup_failed")?.is_some_and(|v| v == "1");
     let mail = db.mail_state()?;
     let used = db.all_used()?;
+    let pages = db.pages_to_look_at()?;
     drop(db);
     let own = app.settings();
     let backups_on = own.backup.on;
@@ -76,6 +77,9 @@ fn health(app: &App) -> anyhow::Result<Health> {
     }
     if mail.0 == Some(false) || (!app.is_own() && !app.has_mail()) {
         problems.push("mail".into());
+    }
+    if pages {
+        problems.push("pages".into());
     }
     Ok(Health { disk, copies, backup_failed, mail, problems })
 }

@@ -90,6 +90,10 @@ impl From<anyhow::Error> for Problem {
                 AlreadyMember => other(tr!("cloud-share-err-member")),
                 CannotTakeNotebook => other(tr!("mobile-share-cannot-take")),
                 SharesNotebooks => other(tr!("cloud-yours-shared-sub")),
+                PageTaken => other(tr!("cloud-pub-err-taken")),
+                PageWithdrawn => other(tr!("cloud-pub-withdrawn")),
+                PageGone => other(tr!("cloud-pub-err-gone")),
+                PageNotCopied => other(tr!("cloud-pub-err-not-copied")),
                 _ => other(tr!("cloud-acct-err-other")),
             };
         }

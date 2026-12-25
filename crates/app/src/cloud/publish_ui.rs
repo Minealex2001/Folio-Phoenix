@@ -525,7 +525,7 @@ impl PublishPanel {
 
 /// «Publicada el 25 de diciembre».
 fn when(ms: i64) -> String {
-    tr!("cloud-pub-when", date = super::account_dialog::day(ms).as_str())
+    super::account_dialog::day(ms)
 }
 
 impl Render for PublishPanel {

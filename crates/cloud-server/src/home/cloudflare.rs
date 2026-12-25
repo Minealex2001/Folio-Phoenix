@@ -104,6 +104,8 @@ struct Gone {
 #[serde(default)]
 pub(crate) struct Kept {
     pub(crate) link: Option<Link>,
+    /// The pages' name led with it, and its zone (empty: somebody else leads it).
+    pages: Option<(String, String)>,
     gone: Vec<Gone>,
     /// Names whose things could not be removed, and will not be: the owner is told.
     left: Vec<String>,
@@ -117,7 +119,15 @@ impl Kept {
     /// The link is no longer used: what it made is to be removed.
     pub(crate) fn unlink(&mut self) {
         if let Some(l) = self.link.take() {
+            self.no_pages(&l);
             self.gone.push(Gone { zone: l.zone, account: l.account, token: l.token, domain: l.domain, tunnel: l.tunnel });
+        }
+    }
+
+    /// The name the pages had is to be removed.
+    fn no_pages(&mut self, l: &Link) {
+        if let Some((domain, zone)) = self.pages.take().filter(|p| !p.1.is_empty()) {
+            self.gone.push(Gone { zone, account: l.account.clone(), token: l.token.clone(), domain, tunnel: String::new() });
         }
     }
 
@@ -343,8 +353,10 @@ impl Api<'_> {
 
     /// Everything that comes for the server's name goes to Folio's port, and nothing else goes anywhere: never to the
     /// panel's.
-    fn ways_in(&self, account: &str, tunnel: &str, domain: &str, to: &str) -> Result<(), Fail> {
-        let all = json!({ "config": { "ingress": [{ "hostname": domain, "service": to, "originRequest": {} }, { "service": "http_status:404" }] } });
+    fn ways_in(&self, account: &str, tunnel: &str, names: &[&str], to: &str) -> Result<(), Fail> {
+        let mut ways: Vec<Value> = names.iter().filter(|n| !n.is_empty()).map(|n| json!({ "hostname": n, "service": to, "originRequest": {} })).collect();
+        ways.push(json!({ "service": "http_status:404" }));
+        let all = json!({ "config": { "ingress": ways } });
         self.ask(For::Tunnel, "PUT", &format!("/accounts/{account}/cfd_tunnel/{tunnel}/configurations"), Some(all)).map(drop)
     }
 
@@ -442,13 +454,17 @@ pub(crate) fn tunnel(app: &App) -> Option<tunnel::Tunnel> {
 /// Once at the start, everything as it should be; later, only the address of home if it is another.
 fn look_after(app: &App, first: bool) -> Result<(), Fail> {
     let (Some(h), at) = (&app.home, &app.cfg.cloudflare) else { return Ok(()) };
-    let Some(mut l) = h.cloudflare().link else { return Ok(()) };
+    let kept = h.cloudflare();
+    let Some(mut l) = kept.link else { return Ok(()) };
+    let pages = h.settings().pages;
+    let moved = kept.pages.as_ref().map_or("", |p| p.0.as_str()) != pages;
+    let first = first || moved;
     let api = Api { at: &at.api, token: &l.token };
     if l.by == By::Tunnel {
         if !first {
             return Ok(());
         }
-        api.ways_in(&l.account, &l.tunnel, &l.domain, &folios_port(app))?;
+        api.ways_in(&l.account, &l.tunnel, &[&l.domain, &pages], &folios_port(app))?;
     } else {
         let ip = public_ip(at).map_err(|e| {
             folio_log::info("home: the address of home is not known now", &[("error", folio_log::err(&e))]);
@@ -464,6 +480,31 @@ fn look_after(app: &App, first: bool) -> Result<(), Fail> {
     }
     if api.lead(&l.zone, &h.mark(), &record(&l, &h.mark()), false)?.is_some() {
         return Err(Fail::is("cf_other"));
+    }
+    // The pages' name leads where the server's does.
+    let mut led = None;
+    if !pages.is_empty() {
+        let zone = match api.zone(&pages) {
+            Ok((_, zone, _)) => zone,
+            // It is somewhere else, and whoever has it leads it here.
+            Err(e) if e.code == "cf_zone" => String::new(),
+            Err(e) => return Err(e),
+        };
+        if !zone.is_empty() && api.lead(&zone, &h.mark(), &record(&Link { domain: pages.clone(), ..l.clone() }, &h.mark()), false)?.is_some() {
+            return Err(Fail::is("cf_other"));
+        }
+        led = Some((pages, zone));
+    }
+    if moved {
+        let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
+        let mut k = h.cloudflare();
+        if k.link.as_ref().is_some_and(|x| x.token == l.token) {
+            k.no_pages(&l);
+            k.pages = led;
+            if let Err(e) = h.set_cloudflare(&db, k) {
+                folio_log::error("home: the name of the pages could not be kept", &[("error", folio_log::err(&e))]);
+            }
+        }
     }
     if l.by == By::Direct {
         folio_log::info("home: the name leads to the address of home", &[]);
@@ -653,7 +694,7 @@ fn make(app: &App, h: &Arc<Home>, who: &AdminWho, req: Setup) -> Result<Made, Ad
         AdminErr::from(e)
     };
     if l.by == By::Tunnel {
-        api.ways_in(&l.account, &l.tunnel, &domain, &folios_port(app)).map_err(undo)?;
+        api.ways_in(&l.account, &l.tunnel, &[&domain, &h.settings().pages], &folios_port(app)).map_err(undo)?;
     }
     if let Some(r) = api.lead(&l.zone, &mark, &record(&l, &mark), req.replace).map_err(undo)? {
         return Ok(Made::There(r));

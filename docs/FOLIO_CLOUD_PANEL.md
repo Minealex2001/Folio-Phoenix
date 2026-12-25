@@ -62,6 +62,9 @@ Los errores son `{"code": "…", "message": "…"}`: 401 `signed_out`, 403 `conf
 | `PUT /api/plans/{id}/draft`; `DELETE /api/plans/{id}/draft` | `Plan`; | `{}`. Un borrador no cambia nada para nadie |
 | `POST /api/plans/publish` **confirma** | `{drafts: {id: Plan}}`, los que vio el administrador | `{}`; 409 si cambiaron mientras. Vale al momento para quien tenga el plan |
 | `DELETE /api/plans/{id}` **confirma** | | `{}`; 409 si alguien lo tiene o es Gratis |
+| `GET /api/pages` | | `{open, sealed, base, name, pages: [{id, slug, open, bytes, withdrawn, reports, texts: [{at, text, link}]}]}`: solo las que tienen avisos o están retiradas; nunca de quién son |
+| `POST /api/pages/{id}/withdraw` **confirma** | | `{}`. Deja de verse y se le escribe a quien la publicó, que no puede volver a publicarla |
+| `POST /api/pages/{id}/restore`; `DELETE /api/pages/{id}/reports` | | `{}`. Volver a ponerla; descartar sus avisos |
 | `PUT /api/accounts/{id}/plan` **confirma** | `{plan, until}` (`until` nulo: sin fin) | `{}`; `DELETE`, también **confirma**, lo quita y vuelve a Gratis |
 | `GET /api/accounts/{id}` | | `Account` y además `{grant: {plan, until}, books: [{bytes, last, shared}], attachments, devices: [Device]}` |
 | `PUT /api/accounts/{id}/limit` | `{bytes}` (nulo: el de su plan) | `{}` |
