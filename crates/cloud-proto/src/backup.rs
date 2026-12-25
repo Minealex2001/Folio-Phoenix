@@ -68,13 +68,26 @@ fn about_ad(account: Uuid, backup: Uuid) -> Vec<u8> {
 /// Seals and opens one backup.
 pub struct Sealer {
     key: Zeroizing<[u8; 32]>,
+    /// Of the account keys before this one: only to open.
+    former: Vec<Zeroizing<[u8; 32]>>,
     account: Uuid,
     backup: Uuid,
 }
 
 impl Sealer {
     pub fn new(ak: &AccountKey, account: Uuid, backup: Uuid) -> Sealer {
-        Sealer { key: ak.backup_key(account, backup), account, backup }
+        Sealer { key: ak.backup_key(account, backup), former: ak.former().map(|k| k.backup_key(account, backup)).collect(), account, backup }
+    }
+
+    fn unwrap(&self, ad: &[u8], sealed: &[u8], len: usize) -> Result<Zeroizing<Vec<u8>>, KeyError> {
+        let mut last = Err(KeyError::Open);
+        for k in std::iter::once(&self.key).chain(&self.former) {
+            last = crypto::unwrap(k, ad, sealed, len);
+            if last != Err(KeyError::Open) {
+                break;
+            }
+        }
+        last
     }
 
     /// Piece `n` (from 0) of `of`. Only the last may be short of [`PIECE`].
@@ -88,7 +101,7 @@ impl Sealer {
     /// The piece's bytes, the last one still with its zeros: [`About::len`] says where the file ends.
     pub fn open(&self, n: u32, of: u32, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, KeyError> {
         let len = sealed.len().checked_sub(WRAP_OVERHEAD).filter(|l| *l <= PIECE).ok_or(KeyError::Malformed)?;
-        crypto::unwrap(&self.key, &piece_ad(self.account, self.backup, n, of), sealed, len)
+        self.unwrap(&piece_ad(self.account, self.backup, n, of), sealed, len)
     }
 
     pub fn seal_about(&self, about: &About) -> Result<Vec<u8>, KeyError> {
@@ -107,7 +120,7 @@ impl Sealer {
     }
 
     pub fn open_about(&self, sealed: &[u8]) -> Result<About, KeyError> {
-        let plain = crypto::unwrap(&self.key, &about_ad(self.account, self.backup), sealed, ABOUT)?;
+        let plain = self.unwrap(&about_ad(self.account, self.backup), sealed, ABOUT)?;
         let n = u16::from_be_bytes([plain[0], plain[1]]) as usize;
         ciborium::from_reader(plain.get(2..2 + n).ok_or(KeyError::Malformed)?).map_err(|_| KeyError::Malformed)
     }

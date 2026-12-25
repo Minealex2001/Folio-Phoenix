@@ -329,6 +329,11 @@ type Fails = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
 /// A proxy in front of the server (HTTP only) that loses the requests `fails` says (method, path): the
 /// server never sees them.
 pub async fn failing(srv: &Server, fails: Fails) -> String {
+    refusing(srv, fails, 502).await
+}
+
+/// [`failing`], answering `status`.
+pub async fn refusing(srv: &Server, fails: Fails, status: u16) -> String {
     use axum::http::{HeaderMap, Method, StatusCode, Uri};
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
@@ -337,7 +342,7 @@ pub async fn failing(srv: &Server, fails: Fails) -> String {
         let (to, fails) = (to.clone(), fails.clone());
         async move {
             if fails(method.as_str(), uri.path()) {
-                return (StatusCode::BAD_GATEWAY, Vec::new());
+                return (StatusCode::from_u16(status).unwrap(), Vec::new());
             }
             tokio::task::spawn_blocking(move || {
                 let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();

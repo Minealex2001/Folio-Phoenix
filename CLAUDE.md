@@ -282,6 +282,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de
   invitación que abren la app (`passkey.rs`, `Passkeys.kt`): solo cuando el servidor conoce la firma de Folio (`crates/cloud-server/android-cert.txt`, vacío hasta
   que el dueño cree la clave; pasos en `docs/FOLIO_MOVIL.md`). Sin probar en un teléfono.
+  **Clave de cuenta nueva al quitar un equipo** (dueño, 2026-12-25; `cloud-proto/src/renew.rs`, `sync/src/ring.rs`, `cloud-server/src/rotate.rs`, migración 19): lo
+  que se selle con la clave de cuenta se abre con `Ring::keys` (la de ahora y las anteriores) y se sella solo con la de ahora; una identidad ajena se compara
+  siguiendo su cadena (`Lines`), nunca a secas.
   La Nightly y las de desarrollo usan otro servidor (`cloud::folio_server`), nunca el definitivo.
   **minealexgames.com es la página principal de Folio** (descargas, planes, pagos y cuenta); se entra con la cuenta de Folio
   (C3d). Lo que necesita quien la programa está en `docs/FOLIO_CLOUD_WEB.md`. Planes y precios nunca van escritos en el código:

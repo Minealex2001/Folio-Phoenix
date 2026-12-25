@@ -50,6 +50,7 @@ mod own;
 pub mod mail;
 pub mod metrics;
 mod passkey;
+mod rotate;
 mod pages;
 pub mod plans;
 pub mod proxy;

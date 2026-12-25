@@ -8,15 +8,17 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use folio_cloud_proto::account::{self as acct, Purpose, SlotKind};
-use folio_cloud_proto::api::{AccountSpace, EnvelopePut, Devices, JoinSize, MemberChallenge, MemberProof, Notebooks, OpaqueScope, PutAccountSlots, PutName, PutSlots, RekeyNotebook, Slot};
+use folio_cloud_proto::api::{AccountSpace, EnvelopePut, Devices, JoinSize, MemberChallenge, MemberProof, Notebooks, OpaqueScope, PutName, PutSlots, RekeyNotebook, Slot};
+use folio_cloud_proto::opaque::ExportKey;
 use folio_cloud_proto::recovery::RecoveryKey;
+use folio_cloud_proto::renew;
 use folio_cloud_proto::roster::{self, NotebookKey, Recipient};
 use folio_cloud_proto::wire::{self, Reject, Role, Status};
 use folio_cloud_proto::{Uuid, names, opaque};
 use folio_store::{Store, StoreOptions};
 use zeroize::Zeroizing;
 
-use crate::account::{Account, AccountError, Unlock, cloud_notebook, linked_notebook, needs_password, opaque_register, remember_kind};
+use crate::account::{Account, AccountError, Unlock, cloud_notebook, linked_notebook, needs_password, opaque_register, put_slot, remember_kind, slots_of};
 use crate::engine::{KV_BUNDLE, KV_ENVELOPES, KV_RESEAL, blocking};
 use crate::rt;
 use crate::secrets;
@@ -115,8 +117,9 @@ impl Account {
     pub async fn new_recovery_key(&self) -> Result<RecoveryKey> {
         let rk = RecoveryKey::generate();
         let owner = opaque::owner_account(self.account);
-        let s = Slot { kind: SlotKind::Recovery, wrapped: acct::seal_recovery_slot(&rk, Purpose::AccountKey, &owner, self.ak.bytes()) };
-        self.t.cbor::<_, ()>("PUT", "/account/slots", Some(&PutAccountSlots { slots: vec![s], recovery_proof: Some(*rk.proof(self.account)) }), true).await.map_err(needs_password)?;
+        self.up_to_date().await?;
+        let wrapped = slots_of(&self.keys().ak, |ak| renew::seal_recovery(&rk, &owner, ak), |k| acct::seal_recovery_slot(&rk, Purpose::AccountKey, &owner, k))?;
+        put_slot(&self.t, SlotKind::Recovery, wrapped, Some(*rk.proof(self.account))).await.map_err(needs_password)?;
         folio_log::info("sync: recovery key replaced", &[("account", folio_log::text(self.account.to_string()))]);
         Ok(rk)
     }
@@ -134,7 +137,7 @@ impl Account {
             .into_iter()
             .map(|n| CloudNotebook {
                 id: n.id,
-                name: n.name.and_then(|s| names::open(&self.ak, self.account, n.id, &s).ok()).or_else(|| there(n.id)),
+                name: n.name.and_then(|s| names::open(&self.keys().ak, self.account, n.id, &s).ok()).or_else(|| there(n.id)),
                 team: n.team,
                 own_password: n.own_password,
                 owned: n.role == Role::Owner,
@@ -146,7 +149,7 @@ impl Account {
 
     /// Set the name this account sees for a notebook (encrypted).
     pub async fn name_notebook(&self, notebook: Uuid, name: &str) -> Result<()> {
-        let sealed = names::seal(&self.ak, self.account, notebook, name.trim());
+        let sealed = names::seal(&self.keys().ak, self.account, notebook, name.trim());
         self.t.cbor("PUT", &format!("/notebooks/{notebook}/name"), Some(&PutName { sealed }), true).await
     }
 
@@ -217,7 +220,7 @@ impl Account {
     pub async fn set_notebook_password(&self, notebook: Uuid, password: &[u8]) -> Result<()> {
         let key = self.prove_member_key(notebook).await?;
         let owner = opaque::owner_notebook(notebook, self.account);
-        opaque_register(&self.t, OpaqueScope::Notebook(notebook), &owner, password, Some((Purpose::MemberKey, &*key))).await?;
+        opaque_register(&self.t, OpaqueScope::Notebook(notebook), &owner, password, Some(&|ek: &ExportKey| Ok(vec![acct::seal_opaque_slot(ek, Purpose::MemberKey, &owner, &key)]))).await?;
         folio_log::info("sync: notebook password replaced", &[("notebook", folio_log::text(notebook.to_string()))]);
         Ok(())
     }
@@ -279,7 +282,7 @@ impl Account {
             }
             None => {
                 self.prove_member_key(id).await?;
-                (Recipient::Identity, self.identity.x25519.public())
+                (Recipient::Identity, self.keys().identity.x25519.public())
             }
         };
         for attempt in 0..5 {
@@ -307,7 +310,7 @@ impl Account {
                 // Before the server has it: the answer may be lost.
                 self.place.put(&secrets::member_key(self.account, id), mk.secret())?;
             }
-            let req = RekeyNotebook { roster: next.sign(self.account, &self.identity.ed25519), envelopes, slots: slots.clone() };
+            let req = RekeyNotebook { roster: next.sign(self.account, &self.keys().identity.ed25519), envelopes, slots: slots.clone() };
             match self.t.cbor::<_, ()>("POST", &format!("/notebooks/{id}/rekey"), Some(&req), true).await {
                 Ok(()) => {
                     folio_log::info("sync: notebook opens another way", &[("notebook", folio_log::text(id.to_string())), ("own_password", password.is_some().into()), ("epoch", (epoch as i64).into()), ("reseal", reseal.into())]);

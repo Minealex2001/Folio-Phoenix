@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use folio_cloud_proto::Uuid;
-use folio_cloud_proto::account::AccountKey;
 use folio_cloud_proto::api::{LinkAnswer, LinkClaim, LinkClaimed, LinkEnd, LinkGrant, LinkList, LinkOffer, LinkPhase, LinkRequest, LinkStarted, LinkView};
 use folio_cloud_proto::link::{GuestRun, HostRun, LinkCode, LinkContext, MAX_TRIES, Party};
 use zeroize::Zeroizing;
@@ -175,7 +174,7 @@ pub struct LinkHost {
     code: LinkCode,
     ctx: LinkContext,
     run: Option<HostRun>,
-    ak: AccountKey,
+    ring: std::sync::Arc<crate::ring::Ring>,
 }
 
 impl std::fmt::Debug for LinkHost {
@@ -202,7 +201,7 @@ impl Account {
             host: Party { device: self.device.id(), key: self.device.public_key() },
             guest: Party { device: req.device, key: req.device_key },
         };
-        let mut h = LinkHost { f: Follow::new(self.t.clone(), req.link, req.expires_in_ms), code, ctx, run: None, ak: AccountKey::from_bytes(self.ak.bytes()) };
+        let mut h = LinkHost { f: Follow::new(self.t.clone(), req.link, req.expires_in_ms), code, ctx, run: None, ring: self.ring.clone() };
         h.offer().await?;
         Ok(h)
     }
@@ -244,7 +243,7 @@ impl LinkHost {
             match self.f.next().await? {
                 LinkPhase::Answered { run, message, confirm } if run == self.ctx.run => {
                     let r = self.run.take().ok_or_else(|| anyhow!("answered twice"))?;
-                    match r.finish(&message, &confirm, &self.ak) {
+                    match r.finish(&message, &confirm, &self.ring.keys().ak) {
                         Ok((confirm, wrapped)) => self.f.post::<_, ()>("grant", Some(&LinkGrant { run, confirm, wrapped })).await.map_err(link_error)?,
                         Err(_) => {
                             folio_log::info("sync: a device link was answered with a wrong code", &[("link", folio_log::text(self.f.link.to_string())), ("try", run.into())]);

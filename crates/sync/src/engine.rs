@@ -52,11 +52,12 @@ use anyhow::{Context, Result, anyhow, bail};
 use folio_cloud_proto::seal::{self, Counters};
 use std::collections::{HashMap, HashSet};
 
-use folio_cloud_proto::account::{AccountKey, DeviceList};
-use folio_cloud_proto::api::{CreateNotebook, DropVersions, LinkRequest, MAX_PURGE, MemberKeys, PURGE_CTX, Purge, PutRoster, PutVersion, RosterBundle, SignedPurge, UsedBlobs, UsedReply, Versions};
-use folio_cloud_proto::crypto::X25519Pair;
+use folio_cloud_proto::account::DeviceList;
+use folio_cloud_proto::api::{CreateNotebook, DropVersions, EnvelopeOut, LinkRequest, MAX_PURGE, MemberKeys, PURGE_CTX, Purge, PutRoster, PutVersion, RosterBundle, SignedPurge, UsedBlobs, UsedReply, Versions};
+use folio_cloud_proto::crypto::{KeyError, X25519Pair};
 use folio_cloud_proto::keys;
-use folio_cloud_proto::roster::{self, OwnerPin, Recipient, Roster};
+use folio_cloud_proto::renew::Lines;
+use folio_cloud_proto::roster::{self, NotebookKey, OwnerPin, Recipient, Roster};
 use folio_cloud_proto::wire::{self, BatchPage, ClientMsg, Limits, Reject, Role, ServerMsg, Sub, WHOLE_NOTEBOOK};
 use folio_cloud_proto::{Kind, NotebookKeys, Uuid};
 use folio_store::{ImportAuth, RosterEntry, Store};
@@ -66,6 +67,7 @@ use web_time::Instant;
 
 use crate::account::AccountError;
 use crate::device::Device;
+use crate::ring::{Keys, Ring};
 use crate::rt;
 use crate::transport::{Channels, Rejected, Transport, Unreachable, http_status};
 
@@ -129,6 +131,19 @@ pub struct NotebookAccess {
     pub identity_ed25519: [u8; 32],
 }
 
+impl NotebookAccess {
+    /// Open one of this account's envelopes. Those from before its keys changed are sealed to the identity it had.
+    pub(crate) fn open(&self, own: Option<&Keys>, notebook: Uuid, e: &EnvelopeOut, check: &[u8; 32]) -> Result<NotebookKey, KeyError> {
+        let open = |p: &X25519Pair| roster::open_envelope(&e.sealed, p, notebook, e.epoch, self.account, self.kind, check);
+        let first = match open(&self.recipient) {
+            Ok(k) => return Ok(k),
+            Err(e) => e,
+        };
+        let own = own.filter(|_| self.kind == Recipient::Identity);
+        own.into_iter().flat_map(Keys::pairs).find_map(|p| open(p).ok()).ok_or(first)
+    }
+}
+
 impl std::fmt::Debug for NotebookAccess {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NotebookAccess").field("account", &self.account).field("kind", &self.kind).finish_non_exhaustive()
@@ -182,7 +197,7 @@ fn untrusted(why: impl std::fmt::Display) -> anyhow::Error {
 
 /// The server does not accept this device's session.
 #[derive(Debug)]
-struct SessionOver;
+pub(crate) struct SessionOver;
 
 impl std::fmt::Display for SessionOver {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -349,9 +364,9 @@ pub struct EngineConfig {
     pub versions_every: Duration,
     /// What this device is called on the versions it takes.
     pub device_name: String,
-    /// The account key: what a notebook keeps only for this account (Quill's conversations and memory) is sealed with
-    /// keys made from it. Without it those are passed on unread.
-    pub own: Option<AccountKey>,
+    /// The account's keys: what a notebook keeps only for this account (Quill's conversations and memory) is sealed with
+    /// others made from them. Without them those are passed on unread.
+    pub own: Option<Arc<Ring>>,
     /// Keeps this device in the account's signed list.
     pub(crate) keeper: Option<Arc<crate::account::Keeper>>,
     pub(crate) owners: Owners,
@@ -1241,11 +1256,20 @@ impl Nb {
         let (id, me) = (self.id, self.access.account);
         let pinned: Option<OwnerPin> = blocking(&self.store, |s| Ok(s.kv_get(KV_OWNER)?.and_then(|v| serde_json::from_slice(&v).ok()))).await?;
         let handovers: Vec<Vec<u8>> = bundle.handovers.iter().map(|h| h.to_vec()).collect();
-        let (r, pin) = Roster::verify(&bundle.roster, id, pinned.as_ref(), &handovers).map_err(untrusted)?;
-        if r.owner == me && pin.ed25519 != self.access.identity_ed25519 {
+        let lines = Lines::open(&bundle.lines).map_err(|e| untrusted(format!("the identities of the members: {e}")))?;
+        // Another device changed the keys of this account: the notebook's next ones are sealed to those.
+        if let (Some(own), Some(k)) = (&ctx.cfg.own, &ctx.cfg.keeper) {
+            if own.keys().behind(&me, &lines) {
+                k.catch_up().await?;
+            }
+        }
+        let own = ctx.cfg.own.as_ref().map(|o| o.keys());
+        let mine = |ed: &[u8; 32]| *ed == self.access.identity_ed25519 || own.as_ref().is_some_and(|o| o.knows(ed));
+        let (r, pin) = Roster::verify_along(&bundle.roster, id, pinned.as_ref(), &handovers, &lines).map_err(untrusted)?;
+        if r.owner == me && !mine(&pin.ed25519) {
             return Err(untrusted("the roster claims this account owns the notebook with another identity key"));
         }
-        if r.member(&me).is_some_and(|m| m.identity.ed25519 != self.access.identity_ed25519) {
+        if r.member(&me).is_some_and(|m| !mine(&m.identity.ed25519)) {
             return Err(untrusted("the roster lists this account with another identity key"));
         }
         let fits = |m: &roster::RosterMember| match self.access.kind {
@@ -1273,7 +1297,7 @@ impl Nb {
         let mut versions = Vec::new();
         for m in &r.members {
             let Some(sd) = bundle.devices.iter().find(|d| d.account == m.account) else { continue };
-            let list = DeviceList::verify(&sd.signed, m.account, &m.identity.ed25519).map_err(|e| untrusted(format!("device list of {}: {e}", m.account)))?;
+            let list = DeviceList::verify(&sd.signed, m.account, &lines.now(&m.account, &m.identity).ed25519).map_err(|e| untrusted(format!("device list of {}: {e}", m.account)))?;
             if let Some(v) = seen.get(&m.account) {
                 if list.version < *v {
                     return Err(untrusted(format!("device list of {} rolled back (version {} after {v})", m.account, list.version)));
@@ -1292,7 +1316,7 @@ impl Nb {
             keep(&self.store, KV_ENVELOPES, wire::encode(&mk)).await?;
             for env in mk.envelopes.iter().filter(|e| want.contains(&e.epoch)) {
                 let check = r.epoch_info(env.epoch).ok_or_else(|| untrusted("envelope of an unknown epoch"))?.key_check;
-                let nk = roster::open_envelope(&env.sealed, &self.access.recipient, id, env.epoch, me, self.access.kind, &check).map_err(|e| untrusted(format!("envelope of epoch {}: {e}", env.epoch)))?;
+                let nk = self.access.open(own.as_deref(), id, env, &check).map_err(|e| untrusted(format!("envelope of epoch {}: {e}", env.epoch)))?;
                 self.keyring.insert(env.epoch, Arc::new(nk.keys(id, env.epoch)));
             }
         }
@@ -1317,9 +1341,9 @@ impl Nb {
         keep(&self.store, KV_BUNDLE, wire::encode(&bundle)).await?;
         self.verified = Some(Verified { roster: r, devices, head: bundle.head });
         // Before anything is applied: what this account keeps in the notebook can be read from now on.
-        if let Some(ak) = &ctx.cfg.own {
-            let key = ak.own_key(me, id);
-            let rep = blocking(&self.store, move |s| s.sync_own(*key)).await?;
+        if let Some(o) = &own {
+            let (key, before) = (o.ak.own_key(me, id), o.ak.former_own_keys(me, id));
+            let rep = blocking(&self.store, move |s| s.sync_own_after(*key, before)).await?;
             self.events_at = None;
             if rep.memory || rep.calendar || rep.voices || !rep.chats.is_empty() {
                 ctx.emit(SyncEvent::Applied { notebook: id, pages: BTreeSet::new(), tree: false, calendar: rep.calendar, settings: false, chats: rep.chats, memory: rep.memory, voices: rep.voices, accounts_gone: rep.accounts_gone });
@@ -3112,7 +3136,7 @@ mod tests {
         let (acc_a, acc_b, nb) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let hub = MemoryHub::new();
         let (ida, idb) = (Identity::generate(), Identity::generate());
-        let list = |account, id: &Identity, d: &Arc<Device>| DeviceList { account, version: 1, devices: vec![ListedDevice { id: d.id(), ed25519: d.public_key(), added_ms: 0 }], removed: vec![] }.sign(&id.ed25519);
+        let list = |account, id: &Identity, d: &Arc<Device>| DeviceList { account, version: 1, devices: vec![ListedDevice { id: d.id(), ed25519: d.public_key(), added_ms: 0, x25519: None }], removed: vec![] }.sign(&id.ed25519);
         hub.set_device_list(acc_a, list(acc_a, &ida, &da));
         hub.set_device_list(acc_b, list(acc_b, &idb, &db));
         // The owner's first roster, then B added as an editor in epoch 1.
@@ -3193,7 +3217,7 @@ mod tests {
         let (acc, nb) = (Uuid::new_v4(), Uuid::new_v4());
         let hub = MemoryHub::new();
         let id = Identity::generate();
-        let listed = |d: &Arc<Device>| ListedDevice { id: d.id(), ed25519: d.public_key(), added_ms: 0 };
+        let listed = |d: &Arc<Device>| ListedDevice { id: d.id(), ed25519: d.public_key(), added_ms: 0, x25519: None };
         hub.set_device_list(acc, DeviceList { account: acc, version: 1, devices: vec![listed(&da), listed(&db)], removed: vec![] }.sign(&id.ed25519));
         let (k1, k2) = (NotebookKey::generate(), NotebookKey::generate());
         let r1 = Roster::new(nb, acc, id.public(), None, &k1);

@@ -261,12 +261,16 @@ impl Account {
         if s.rev == 0 {
             return Ok(Some((0, Doc::default())));
         }
-        Ok(Some((s.rev, Doc::open(&self.ak, self.account, &s.sealed).context("the settings of the account")?)))
+        let open = || Doc::open(&self.keys().ak, self.account, &s.sealed);
+        if open().is_err() {
+            self.up_to_date().await?;
+        }
+        Ok(Some((s.rev, open().context("the settings of the account")?)))
     }
 
     /// Put it over revision `rev`. Its own; `None`: another device was first.
     pub async fn put_settings(&self, rev: u64, doc: &Doc) -> Result<Option<u64>> {
-        let sealed = doc.seal(&self.ak, self.account).context("too many settings")?;
+        let sealed = doc.seal(&self.keys().ak, self.account).context("too many settings")?;
         match self.t.cbor("PUT", "/account/settings", Some(&AccountSettings { rev, sealed }), true).await {
             Ok(rev) => Ok(Some(rev)),
             Err(e) if http_status(&e) == Some(409) => Ok(None),
@@ -275,7 +279,7 @@ impl Account {
     }
 
     pub fn settings_digest(&self, k: &str, v: &str) -> String {
-        settings::digest(&self.ak, self.account, k, v)
+        settings::digest(&self.keys().ak, self.account, k, v)
     }
 }
 

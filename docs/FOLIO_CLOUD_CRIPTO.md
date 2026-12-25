@@ -127,6 +127,9 @@ claves, ranuras, equipos ni libretas, ni conectarse a `/ws`; el servidor contest
 Formato de envoltura (`crypto::wrap`): `1` (versión) ‖ nonce (24) ‖ XChaCha20-Poly1305(clave, nonce, secreto de 32 bytes,
 AD). Total 73 bytes.
 
+Las de la AK son desde el 2026-12-25 de otra forma, renovable («Clave nueva al quitar un equipo»); esta sigue en las de las MK y en
+las cuentas anteriores.
+
 - AD de toda ranura: `folio-cloud/slot/v1\0` ‖ propósito ‖ `\0` ‖ tipo ‖ `\0` ‖ dueño, con propósito `account-key` o
   `member-key`, tipo `opaque`, `recovery` o `prf:<id de la credencial>` y dueño `acct:<cuenta>` o `nb:<libreta>:<cuenta>`. Una ranura no se puede mover
   a otra cuenta, a otro propósito ni a otro tipo.
@@ -168,8 +171,9 @@ added_ms}]}` y `sig` = Ed25519(identidad, `folio-cloud/device-list/v1\0` ‖ bod
 
 **Quitar un dispositivo** (C3c, `Account::remove_device`; exige haber demostrado la contraseña en los últimos 10 minutos):
 
+0. Si la ranura de la contraseña es de una versión anterior y no se puede renovar, se pide la contraseña antes de nada.
 1. `DELETE /devices/{id}`: el servidor borra sus sesiones, cierra su conexión, y contesta con el último contador que le aceptó.
-2. La lista se firma sin él; pasa a `removed: [{id, ed25519, removed_ms, last_counter}]` (campo que las versiones anteriores
+2. La cuenta cambia de AK y de identidad («Clave nueva al quitar un equipo») y la lista se firma sin él; pasa a `removed: [{id, ed25519, removed_ms, last_counter}]` (campo que las versiones anteriores
    ignoran). Los demás siguen aceptando sus lotes hasta ese contador, y ninguno posterior aunque el servidor lo guarde. Si vuelve a
    entrar, sale de `removed`.
 3. Las libretas que son de esta cuenta cambian de época.
@@ -181,9 +185,10 @@ instantánea sellada por un equipo quitado se acepta.
 **Un equipo robado, después de quitarlo.** Conserva lo que ya tenía: sus copias de las libretas, la AK, la identidad y las MK de su
 llavero. Aunque su ladrón lea también el correo, el servidor no le da nada nuevo. Lo que queda:
 
-- **No cambia la AK ni la identidad.** Los sobres de las épocas nuevas van a la misma identidad: un servidor deshonesto (o quien robe
-  su base de datos) **junto con** la AK robada abre las libretas sin contraseña propia, también lo escrito después, y las que la
-  tienen si el equipo guardaba su MK. Se evita rotando la AK y la identidad: pendiente.
+- **Con lo que se llevó y la base de datos del servidor** abre lo que se escribió antes de quitarlo, y nada de lo posterior: la AK
+  y la identidad son otras (apartado siguiente).
+- **Las libretas con contraseña propia**: si el equipo guardaba su MK, esa MK sigue valiendo (no sale de la AK). Para esas, además,
+  cambiar la contraseña de la libreta.
 - **Una passkey guardada en ese equipo** sigue entrando si se sabe su PIN o su biometría. Hay que quitarla de la lista de passkeys:
   quitar el equipo no lo hace, porque el servidor no sabe en qué equipo está cada una.
 - **Antes de quitarlo**, su sesión vale como la de cualquier equipo, y puede ayudar a entrar a otro.
@@ -191,6 +196,44 @@ llavero. Aunque su ladrón lea también el correo, el servidor no le da nada nue
   gastar los intentos de la contraseña y de la clave de recuperación, que se bloquean un rato.
 
 **Clave de recuperación nueva** (`Account::new_recovery_key`, misma exigencia): sustituye la ranura; la anterior deja de abrir.
+
+### Clave nueva al quitar un equipo
+
+`cloud-proto/src/renew.rs`, `sync/src/ring.rs`, `cloud-server/src/rotate.rs` (2026-12-25). Quien quita el equipo hace una AK y una
+identidad nuevas y lo manda todo en una sola llamada, `POST /account/rotate` (o entra entero o no entra nada):
+
+- **Ranuras renovables (v2, 154 bytes).** De la clave de la ranura (contraseña, clave de recuperación o PRF) sale un par X25519
+  (HKDF-SHA256, sal `folio-cloud/slot-pair/v2`); la AK va sellada a él con HPKE, y su pública va al lado envuelta con una clave
+  sacada de la AK. Así, quien tiene la AK puede poner la siguiente sin pedir ningún secreto, y nadie más puede cambiar la pública.
+  Lo que abre la cuenta sigue siendo lo mismo: contraseña, clave de recuperación y passkeys no cambian.
+- **Una caja por equipo que se queda** (HPKE, a un par sacado de la semilla del equipo; su pública está en la lista firmada). El
+  equipo la encuentra solo, sin preguntar nada. El que sale no tiene.
+- **Claves anteriores**: las AK e identidades de antes, selladas con la nueva (como mucho 256). Con ellas se lee lo viejo; nada nuevo
+  se sella con ellas. Los ajustes, los nombres, lo de Quill y las copias se vuelven a sellar al escribirse; los nombres de fichero
+  en el servidor salen siempre de la primera, para que no cambien.
+- **Sucesión**: la identidad vieja firma la nueva y la nueva firma que viene de la vieja. Los demás (miembros, equipos) la siguen
+  desde la que conocían. Quien no pueda llegar por firmas a la identidad que da el servidor, la rechaza.
+
+Después, cada libreta de la cuenta cambia de época. En las de otros, y en los equipos, lo hace el Folio de quien decide en cuanto lo ve
+(`settle_sharing`, `settle_teams`); si quien quitó el equipo administraba un equipo, este cambia también de identidad.
+
+El servidor comprueba: sesión demostrada, contraseña de los últimos 10 minutos (salvo para terminar una eliminación ya empezada), que
+la sucesión salga de la identidad que tiene, que en la lista no entre nadie ni quede uno quitado, y que no aparezcan ranuras que no
+había ni falte una renovable. Nunca ve ninguna clave.
+
+**Versiones anteriores.** Una ranura v1 pasa a v2 sola la próxima vez que se use su secreto. Al quitar un equipo, las que sigan siendo
+v1 dejan de valer: con la clave de recuperación, Folio avisa y ofrece crear otra; una passkey entra y pide la contraseña. Un equipo
+que no haya publicado su clave de caja (con un Folio anterior) tiene que actualizarse y volver a entrar; un Folio anterior tampoco
+puede entrar de nuevo en una cuenta que ya tiene ranuras v2. Con un servidor
+anterior se hace lo de antes: solo la lista y las épocas.
+
+**Límites.**
+
+- Un servidor deshonesto **y activo**, con la Ed25519 robada, puede enseñar una sucesión falsa a quien todavía no haya visto la
+  buena. La copia de su base de datos sola no basta.
+- Un equipo que aún no se ha puesto al día sigue sellando un momento con la clave vieja.
+- Las invitaciones pendientes de las libretas de la cuenta se anulan (el equipo robado podía conocerlas): hay que volver a mandarlas.
+- El código de seguridad de «Compartir» cambia.
 
 ## Abrir la cuenta sin conexión (C3c)
 
@@ -596,6 +639,5 @@ Lo que un servidor malicioso **sí** podría hacer y queda pendiente:
 ## Pendiente
 
 - Probar el envío real de correos por SMTP.
-- Rotar la AK y la identidad al quitar un dispositivo («Un equipo robado, después de quitarlo»).
 - Passkeys: probarlas con Windows Hello (lo hace el dueño), la vía nativa de macOS (con la app firmada y el dominio asociado), y rotar la AK al quitar una. Detrás de un proxy, los límites por IP necesitan `--trusted-proxy`.
 - La pantalla de «Compartir» (C7): invitar, papeles, quitar, abandonar, traspasar y comparar huellas. Por dentro está hecho.

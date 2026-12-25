@@ -49,6 +49,7 @@ cloud-set-key-created = Created on { $date }. If you make another, this one stop
 cloud-set-key-none = You have none.
 cloud-set-key-new = Make a new one…
 cloud-set-key-make = Create…
+cloud-set-key-ended = Your recovery key no longer works
 cloud-set-locked = Locked notebooks
 cloud-set-locked-sync = Sync while the notebook is locked
 cloud-set-locked-sync-sub = What arrives stays encrypted until you open it.

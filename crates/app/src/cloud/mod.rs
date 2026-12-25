@@ -236,6 +236,8 @@ pub enum CloudEvent {
     Presence { notebook: Uuid, account: Uuid, device: Uuid, here: Option<folio_cloud_proto::presence::Here> },
     /// The cloud did not take the password put, changed or taken away on this computer.
     PasswordNotChanged,
+    /// The account's recovery key ended with the key it opened (a device was taken out, and an older Folio had made it).
+    RecoveryKeyEnded,
 }
 
 pub struct Cloud {
@@ -789,6 +791,9 @@ impl Cloud {
         cx.spawn(async move |this, cx| match t.await {
             Ok(i) => {
                 this.update(cx, |this, cx| {
+                    if i.recovery_ms.is_none() && this.info.as_ref().is_some_and(|b| b.recovery_ms.is_some()) {
+                        cx.emit(CloudEvent::RecoveryKeyEnded);
+                    }
                     this.info = Some(i);
                     this.info_failed = None;
                     cx.emit(CloudEvent::Account);

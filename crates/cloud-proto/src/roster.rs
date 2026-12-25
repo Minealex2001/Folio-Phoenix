@@ -22,6 +22,7 @@ use zeroize::Zeroizing;
 
 use crate::account::{IdentityPublic, Signed, from_cbor, to_cbor};
 use crate::crypto::{self, KeyError, X25519Pair};
+use crate::renew::Lines;
 use crate::wire::Role;
 
 const ROSTER_CTX: &[u8] = b"folio-cloud/roster/v1\0";
@@ -302,7 +303,21 @@ impl Roster {
     pub fn admit(&mut self, a: &crate::invite::Acceptance, role: Role) {
         self.set_role(a.account, a.identity, a.member_key, Some(role));
         if let Some(m) = self.members.iter_mut().find(|m| m.account == a.account) {
+            m.identity = a.identity;
             m.invites.push(a.invite);
+        }
+    }
+
+    /// The members whose account has another identity now, known by the one listed.
+    pub fn outdated(&self, lines: &Lines) -> Vec<Uuid> {
+        self.current_members().filter(|m| lines.now(&m.account, &m.identity) != m.identity).map(|m| m.account).collect()
+    }
+
+    /// List every member with the identity it has now. A new epoch ([`Roster::rotate`]) goes with it: who has the
+    /// identity before could open the keys there were.
+    pub fn adopt(&mut self, lines: &Lines) {
+        for m in &mut self.members {
+            m.identity = lines.now(&m.account, &m.identity);
         }
     }
 
@@ -370,7 +385,7 @@ impl Roster {
         Ok((s.signer, r))
     }
 
-    fn verify_with(signed: &[u8], key: &[u8; 32]) -> Result<(Uuid, Roster), RosterError> {
+    pub fn verify_with(signed: &[u8], key: &[u8; 32]) -> Result<(Uuid, Roster), RosterError> {
         let s: Signed = from_cbor(signed, MAX_ROSTER).map_err(|_| RosterError::Malformed("cbor"))?;
         crypto::verify(key, ROSTER_CTX, &s.body, &s.sig).map_err(|_| RosterError::BadSignature)?;
         let r: Roster = from_cbor(&s.body, MAX_ROSTER).map_err(|_| RosterError::Malformed("cbor"))?;
@@ -387,6 +402,27 @@ impl Roster {
     ///
     /// Returns the roster and the pin to store.
     pub fn verify(signed: &[u8], notebook: Uuid, pin: Option<&OwnerPin>, handovers: &[Vec<u8>]) -> Result<(Roster, OwnerPin), RosterError> {
+        Roster::verify_along(signed, notebook, pin, handovers, &Lines::default())
+    }
+
+    /// Signed by the identity `by` had when it was known, or by one that came after it. The key that signed.
+    fn verify_by(signed: &[u8], by: &Signer, lines: &Lines) -> Result<(Uuid, Roster, [u8; 32]), RosterError> {
+        let mut e = match Roster::verify_with(signed, &by.ed25519) {
+            Ok((s, r)) => return Ok((s, r, by.ed25519)),
+            Err(e) => e,
+        };
+        for i in lines.after(&by.account, &by.ed25519) {
+            match Roster::verify_with(signed, &i.ed25519) {
+                Ok((s, r)) => return Ok((s, r, i.ed25519)),
+                Err(other) => e = other,
+            }
+        }
+        Err(e)
+    }
+
+    /// [`Roster::verify`], where the accounts may have changed their identity since they were known. The pin goes on
+    /// with them: once a roster signed by the new one is accepted, the old one signs nothing more.
+    pub fn verify_along(signed: &[u8], notebook: Uuid, pin: Option<&OwnerPin>, handovers: &[Vec<u8>], lines: &Lines) -> Result<(Roster, OwnerPin), RosterError> {
         let (signer, unverified) = Roster::peek(signed)?;
         if unverified.notebook != notebook {
             return Err(RosterError::WrongNotebook);
@@ -401,7 +437,8 @@ impl Roster {
                     if by != pin.account || old.notebook != notebook || old.version <= pin.version || old.version >= unverified.version {
                         continue;
                     }
-                    let (by, r) = Roster::verify_with(h, &pin.ed25519)?;
+                    let (by, r, key) = Roster::verify_by(h, &Signer { account: pin.account, ed25519: pin.ed25519 }, lines)?;
+                    pin.ed25519 = key;
                     if by == pin.account && r.owner != pin.account {
                         pin = pin.handed_over(&r)?;
                     }
@@ -422,13 +459,14 @@ impl Roster {
             Some(s) if unverified.version == pin.version => s.clone(),
             _ => Signer { account: pin.account, ed25519: pin.ed25519 },
         };
-        let (signer, r) = Roster::verify_with(signed, &by.ed25519).map_err(|e| if e == RosterError::BadSignature { RosterError::BadSigner } else { e })?;
+        let (signer, r, key) = Roster::verify_by(signed, &by, lines).map_err(|e| if e == RosterError::BadSignature { RosterError::BadSigner } else { e })?;
         if signer != by.account {
             return Err(RosterError::BadSigner);
         }
         if r.version == pin.version {
             return if r.owner == pin.account { Ok((r, pin)) } else { Err(RosterError::BadSigner) };
         }
+        pin.ed25519 = key;
         if r.owner != pin.account {
             // This roster itself hands the notebook over.
             pin = pin.handed_over(&r)?;
@@ -518,6 +556,47 @@ mod tests {
         assert_eq!(r2.current_members().count(), 1);
         let env = envelopes_for(&r2, &NotebookKey::generate(), 2).unwrap();
         assert!(env.contains_key(&a) && !env.contains_key(&b));
+    }
+
+    #[test]
+    fn the_owner_and_a_member_change_their_identity() {
+        use crate::renew::{Line, Succession};
+        let (a, b) = (Uuid::from_bytes([2; 16]), Uuid::from_bytes([3; 16]));
+        let (ia, ia2, ib, ib2) = (Identity::generate(), Identity::generate(), Identity::generate(), Identity::generate());
+        let line = |account, x: &Identity, y: &Identity| Line { account, signed: vec![serde_bytes::ByteBuf::from(Succession::sign(account, x, y, 1))] };
+        let lines = Lines::open(&[line(a, &ia, &ia2), line(b, &ib, &ib2)]).unwrap();
+        let mut r1 = Roster::new(nb(), a, ia.public(), None, &NotebookKey::generate());
+        r1.set_role(b, ib.public(), None, Some(Role::Editor));
+        let s1 = r1.sign(a, &ia.ed25519);
+        let (_, pin) = Roster::verify_along(&s1, nb(), None, &[], &lines).unwrap();
+        assert_eq!(pin.ed25519, ia.public().ed25519, "still signed by the one before");
+        let mut out = r1.outdated(&lines);
+        out.sort();
+        assert_eq!(out, [a, b]);
+        // The new identity signs the next one, with everybody's of now and new keys.
+        let mut r2 = r1.next();
+        r2.adopt(&lines);
+        let nk = NotebookKey::generate();
+        r2.rotate(&nk, 9, &[]);
+        assert!(r2.outdated(&lines).is_empty() && r2.member(&b).unwrap().identity == ib2.public());
+        let s2 = r2.sign(a, &ia2.ed25519);
+        assert_eq!(Roster::verify(&s2, nb(), Some(&pin), &[]).unwrap_err(), RosterError::BadSigner, "nobody said that one follows the other");
+        let (_, pin2) = Roster::verify_along(&s2, nb(), Some(&pin), &[], &lines).unwrap();
+        assert_eq!(pin2.ed25519, ia2.public().ed25519);
+        let env = envelopes_for(&r2, &nk, 2).unwrap();
+        let check = r2.epoch_info(2).unwrap().key_check;
+        assert!(open_envelope(&env[&b], &ib.x25519, nb(), 2, b, Recipient::Identity, &check).is_err());
+        assert!(open_envelope(&env[&b], &ib2.x25519, nb(), 2, b, Recipient::Identity, &check).is_ok());
+        // From then on the old one signs nothing.
+        assert_eq!(Roster::verify_along(&r2.next().sign(a, &ia.ed25519), nb(), Some(&pin2), &[], &lines).unwrap_err(), RosterError::BadSigner);
+        // A handover signed by the new one, for who only knew the old one; and then b, by its new one.
+        let mut r3 = r2.next();
+        r3.owner = b;
+        r3.set_role(a, ia2.public(), None, Some(Role::Editor));
+        r3.set_role(b, ib2.public(), None, Some(Role::Owner));
+        let (s3, s4) = (r3.sign(a, &ia2.ed25519), r3.next().sign(b, &ib2.ed25519));
+        let (_, p) = Roster::verify_along(&s4, nb(), Some(&pin), std::slice::from_ref(&s3), &lines).unwrap();
+        assert_eq!((p.account, p.ed25519), (b, ib2.public().ed25519));
     }
 
     #[test]

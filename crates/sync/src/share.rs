@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use folio_cloud_proto::account::{self as acct, AccountKey, Purpose, SlotKind};
+use folio_cloud_proto::account::{self as acct, Purpose, SlotKind};
 use folio_cloud_proto::api::{AcceptInvite, AccountCard, EnvelopePut, InviteGot, InviteSent, Invites, OpaqueScope, People, PutInvite, PutInviteSecret, PutRoster, Slot};
 use folio_cloud_proto::invite::{self, Acceptance, Card, Invite, Secret};
 use folio_cloud_proto::recovery::RecoveryKey;
+use folio_cloud_proto::renew::Lines;
 use folio_cloud_proto::roster::{self, NotebookKey, OwnerPin, Recipient, Roster};
 use folio_cloud_proto::wire::Role;
 use folio_cloud_proto::{Uuid, opaque};
@@ -135,7 +136,7 @@ impl Account {
         let p = self.people_of(notebook).await?;
         let team = if r.owner == self.account { None } else { self.holds().await?.into_iter().find(|h| h.doc.signer(&r.owner).is_some()) };
         let lead = match &team {
-            None => (r.owner == self.account).then(|| Lead::Mine(self.identity.clone(), AccountKey::from_bytes(self.ak.bytes()))),
+            None => (r.owner == self.account).then(|| Lead::Mine(self.keys())),
             Some(h) => h.admin().is_ok().then(|| Lead::Team(h.clone())),
         };
         let mut people: Vec<SharedWith> = r
@@ -212,7 +213,7 @@ impl Account {
             .into_iter()
             .filter_map(|g| {
                 let sealed = g.sealed.as_deref()?;
-                let secret = Secret::open_sealed(sealed, &self.identity.x25519, g.id, g.notebook, self.account).ok()?;
+                let secret = self.keys().pairs().find_map(|p| Secret::open_sealed(sealed, p, g.id, g.notebook, self.account).ok())?;
                 let id = g.id;
                 self.invitation(g, secret).inspect_err(|e| folio_log::warn("sync: an invitation does not check", &[("invite", folio_log::text(id.to_string())), ("error", folio_log::err(e))])).ok()
             })
@@ -266,8 +267,9 @@ impl Account {
             let (s, public, rk) = self.new_member_key(i.notebook, pw, with_recovery).await?;
             (slots, member, recovery) = (s, Some(public), rk);
         }
+        self.up_to_date().await?;
         let ed = i.owner.identity.ed25519;
-        let acceptance = Acceptance::sign(&i.invite, &ed, &i.secret, self.account, &self.identity, member, folio_log::now_ms());
+        let acceptance = Acceptance::sign(&i.invite, &ed, &i.secret, self.account, &self.keys().identity, member, folio_log::now_ms());
         self.t.cbor::<_, ()>("POST", &format!("/invites/{}/accept", i.id), Some(&AcceptInvite { acceptance, slots }), true).await.map_err(invite_error)?;
         // Whoever the server says owns it when this device joins, it has to come from this one.
         let pin = OwnerPin { account: i.owner.account, ed25519: ed, version: 0, handed_by: None };
@@ -311,13 +313,17 @@ impl Account {
     /// Finish what waits for the owner of `notebook`: new keys without who left, the secret of an invitation for who
     /// has made an account since, and in with who said yes. Any device of the owner; again if it fails.
     pub async fn settle_sharing(&self, notebook: Uuid, store: Option<&Kept>) -> Result<Settled> {
-        let (r, _) = self.checked_roster(notebook, store).await?;
+        let (r, _, _, lines) = self.roster_of(notebook, store).await?;
         if r.owner != self.account {
             // In a team's notebook, what its document says too. Who decides nothing in it has nothing to finish.
             return match self.holds().await?.iter().find(|h| h.admin().is_ok() && h.doc.signer(&r.owner).is_some()) {
                 Some(h) => self.align(h, notebook).await,
                 None => Ok(Settled::default()),
             };
+        }
+        // Somebody in it has new keys (they took a device out): so has the notebook, or that device still opens it.
+        if !r.outdated(&lines).is_empty() {
+            self.lead_roster(notebook, store, None).await?;
         }
         let p = self.people_of(notebook).await?;
         let mut done = Settled::default();
@@ -357,7 +363,7 @@ impl Account {
                 let ok = self.own_invite(notebook, &lead, &r.owner, i).zip(Secret::open_kept(&i.kept, &lead.kept(&r.owner)?, i.id, notebook).ok()).zip(i.accepted.as_deref());
                 let Some(((v, secret), signed)) = ok else { continue };
                 // Against `next`: two invitations of one account, or one used by two.
-                match Acceptance::verify(signed, &v, &secret, &next) {
+                match Acceptance::verify(signed, &v, &secret, &next, &Lines::default()) {
                     Ok(a) => {
                         next.admit(&a, v.role);
                         came.push(a);

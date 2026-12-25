@@ -238,6 +238,13 @@ impl Db {
         }
     }
 
+    /// The admins of the teams an account is in.
+    pub(crate) fn team_leaders_of(&self, account: Uuid) -> Result<Vec<Uuid>> {
+        let mut st = self.conn.prepare("SELECT DISTINCT a.account_id FROM team_members m JOIN team_members a ON a.team_id = m.team_id AND a.role = 'admin' WHERE m.account_id = ?1")?;
+        let v = st.query_map([account.to_string()], |r| uuid_of(r.get(0)?))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
     /// Who has access, the oldest first.
     fn people_of(&self, team: Uuid) -> Result<Vec<(Uuid, TeamRole)>> {
         let mut st = self.conn.prepare("SELECT account_id, role FROM team_members WHERE team_id = ?1 ORDER BY added_at, account_id")?;
@@ -407,7 +414,7 @@ impl Db {
         // Who comes in said yes, and with the identity its account has.
         let mut came = Vec::new();
         for m in &doc.members {
-            if self.identity_of(m.account)? != Some(m.identity) {
+            if !self.has_been(m.account, &m.identity)? {
                 return bad("a member with another identity");
             }
             if prev.is_none() || self.team_role(id, m.account)?.is_some() {
@@ -613,6 +620,7 @@ impl Db {
             space: self.team_space(team, default)?,
             invites: if admin { self.team_sent(team)? } else { Vec::new() },
             leaving: if admin { doc.members.iter().map(|m| m.account).filter(|a| !people.iter().any(|(p, _)| p == a)).collect() } else { Vec::new() },
+            lines: self.lines(doc.members.iter().map(|m| m.account).chain(doc.gone.iter().map(|g| g.account)))?,
             doc: t.doc,
         })
     }
@@ -627,6 +635,12 @@ impl Db {
         let asks = ids("SELECT account_id FROM team_asks WHERE notebook_id = ?1")?;
         let named = ids("SELECT account_id FROM team_names WHERE notebook_id = ?1")?;
         let roster = roster_of(&self.conn, nb)?;
+        // Somebody in it changed their identity: other keys.
+        for m in roster.current_members().filter(|m| m.account != roster.owner) {
+            if self.identity_of(m.account)?.is_some_and(|i| i != m.identity) {
+                return Ok(true);
+            }
+        }
         for (a, _) in people {
             let (now, want) = (roster.member(a).and_then(|m| m.role_now(&roster)), doc.role_in(&nb, a));
             // It has to choose its password first.

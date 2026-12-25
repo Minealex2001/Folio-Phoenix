@@ -484,7 +484,7 @@ impl Db {
         tx.execute("UPDATE devices SET label = NULL, revoked_at = COALESCE(revoked_at, ?2) WHERE account_id = ?1", params![id, now_ms()])?;
         // What it pays stops as soon as Stripe answers. Its licences stay: a company's server lives on one.
         tx.execute("INSERT OR IGNORE INTO billing_ends(subscription) SELECT id FROM subscriptions WHERE account_id = ?1 AND status <> 'ended'", [&id])?;
-        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts", "web_sessions", "plan_grants", "departures", "team_names", "team_asks", "account_settings", "students", "student_codes", "checkouts", "ink_left", "ink_orders"] {
+        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts", "web_sessions", "plan_grants", "departures", "team_names", "team_asks", "account_settings", "students", "student_codes", "checkouts", "ink_left", "ink_orders", "key_boxes"] {
             tx.execute(&format!("DELETE FROM {t} WHERE account_id = ?1"), [&id])?;
         }
         // What was spent still counts for the month; not whose it was.
@@ -499,7 +499,7 @@ impl Db {
             tx.execute(&format!("DELETE FROM {t} WHERE email = (SELECT email FROM accounts WHERE id = ?1)"), [&id])?;
         }
         tx.execute(
-            "UPDATE accounts SET email = 'deleted:' || id, display_name = NULL, sealed_identity = NULL, recovery_proof_hash = NULL, suspended_at = NULL, delete_after = NULL, delete_own = 0, lang = NULL, deleted_at = ?2 WHERE id = ?1",
+            "UPDATE accounts SET email = 'deleted:' || id, display_name = NULL, sealed_identity = NULL, former_keys = NULL, recovery_proof_hash = NULL, suspended_at = NULL, delete_after = NULL, delete_own = 0, lang = NULL, deleted_at = ?2 WHERE id = ?1",
             params![id, now_ms()],
         )?;
         tx.commit()?;

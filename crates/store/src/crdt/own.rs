@@ -49,7 +49,21 @@ pub(crate) const VOICES: &str = "v";
 const KV_OWN: &str = "local.sync.own";
 const PAD: usize = 64;
 
-pub(crate) type Key = Zeroizing<[u8; 32]>;
+/// What a person's values are sealed with, and what they were before the account changed its key (another of its devices
+/// was taken out). Those only open. The names made with a key (`entry_id`, `file_id`) are the first one's for good:
+/// the documents would say everything twice otherwise.
+#[derive(Clone)]
+pub(crate) struct Key {
+    now: Zeroizing<[u8; 32]>,
+    /// The newest first.
+    before: Vec<Zeroizing<[u8; 32]>>,
+}
+
+impl Key {
+    fn names(&self) -> &Zeroizing<[u8; 32]> {
+        self.before.last().unwrap_or(&self.now)
+    }
+}
 
 fn doc_id(member: &str, conversation: Option<&str>) -> String {
     format!("q:{member}:{}", conversation.unwrap_or(MEMORY))
@@ -81,20 +95,21 @@ fn open(key: &Key, doc: &str, entry: &str, b: &[u8]) -> Option<Value> {
 
 fn seal_bytes(key: &Key, aad: &[u8], plain: &[u8]) -> Result<Vec<u8>> {
     let nonce: [u8; 24] = crate::crypto::random_bytes();
-    let ct = XChaCha20Poly1305::new((&**key).into()).encrypt(&XNonce::from(nonce), Payload { msg: plain, aad }).map_err(|_| anyhow!("sealing a value"))?;
+    let ct = XChaCha20Poly1305::new((&*key.now).into()).encrypt(&XNonce::from(nonce), Payload { msg: plain, aad }).map_err(|_| anyhow!("sealing a value"))?;
     Ok([&[1u8][..], &nonce, &ct].concat())
 }
 
 fn open_bytes(key: &Key, aad: &[u8], b: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     let (nonce, ct) = b.strip_prefix(&[1u8])?.split_at_checked(24)?;
     let nonce: [u8; 24] = nonce.try_into().ok()?;
-    XChaCha20Poly1305::new((&**key).into()).decrypt(&XNonce::from(nonce), Payload { msg: ct, aad }).ok().map(Zeroizing::new)
+    let open = |k: &Zeroizing<[u8; 32]>| XChaCha20Poly1305::new((&**k).into()).decrypt(&XNonce::from(nonce), Payload { msg: ct, aad }).ok().map(Zeroizing::new);
+    std::iter::once(&key.now).chain(&key.before).find_map(open)
 }
 
 /// The id on the server of a picture of a conversation (as long as any other attachment's).
 fn file_id(key: &Key, hash: &str) -> String {
     let mut out = [0u8; 32];
-    hkdf::Hkdf::<sha2::Sha256>::new(Some(b"folio-cloud/own-file/v1"), &**key).expand(hash.as_bytes(), &mut out).expect("32 bytes");
+    hkdf::Hkdf::<sha2::Sha256>::new(Some(b"folio-cloud/own-file/v1"), &**key.names()).expand(hash.as_bytes(), &mut out).expect("32 bytes");
     out.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -205,7 +220,7 @@ fn entry_id(key: &Key, kind: &str, id: &str) -> String {
     if !matches!(kind, "learnt" | "speaker") {
         return id.to_string();
     }
-    let k: Zeroizing<String> = Zeroizing::new(key.iter().map(|b| format!("{b:02x}")).collect());
+    let k: Zeroizing<String> = Zeroizing::new(key.names().iter().map(|b| format!("{b:02x}")).collect());
     io::hash_hex(&format!("{kind} {} {id}", *k))
 }
 
@@ -616,15 +631,21 @@ impl Store {
     /// notebook only). The first time with a key, everything there is of that person is read from the documents and
     /// written to them. Returns what that changed here.
     pub fn sync_own(&mut self, key: [u8; 32]) -> Result<CrdtImportReport> {
+        self.sync_own_after(key, Vec::new())
+    }
+
+    /// [`Store::sync_own`] of an account that had other keys (`before`, the newest first): what they sealed is read, and
+    /// what is written from now on is sealed with `key`.
+    pub fn sync_own_after(&mut self, key: [u8; 32], before: Vec<Zeroizing<[u8; 32]>>) -> Result<CrdtImportReport> {
         self.require(Action::Read)?;
-        let key = Zeroizing::new(key);
+        let key = Key { now: Zeroizing::new(key), before };
         let mut rep = CrdtImportReport::default();
         self.crdt.own = Some(key.clone());
         let me = self.crdt.member.clone();
         if me == LOCAL_MEMBER {
             return Ok(rep);
         }
-        let mark = io::hash_hex(&format!("own {me} {}", io::hash_hex(&key.iter().map(|b| format!("{b:02x}")).collect::<String>())));
+        let mark = io::hash_hex(&format!("own {me} {}", io::hash_hex(&key.now.iter().map(|b| format!("{b:02x}")).collect::<String>())));
         if self.kv_get(KV_OWN)?.is_some_and(|v| v == mark.as_bytes()) {
             return Ok(rep);
         }
@@ -672,6 +693,10 @@ mod tests {
 
     pub(super) const ANA: [u8; 32] = [1; 32];
     pub(super) const BEA: [u8; 32] = [2; 32];
+
+    fn only(k: [u8; 32]) -> Key {
+        Key { now: Zeroizing::new(k), before: Vec::new() }
+    }
 
     fn open_at(path: &std::path::Path, device: &str, member: &str) -> Store {
         let o = StoreOptions { synchronous: Synchronous::Off, device: Some(device.into()), ..Default::default() };
@@ -731,6 +756,38 @@ mod tests {
         assert_eq!(b.page_tree().unwrap().len(), c.page_tree().unwrap().len());
     }
 
+    /// The account changed its key: what the one before sealed is read, and nothing new opens with it.
+    #[test]
+    fn another_key_reads_what_the_one_before_sealed() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (one, two, three) = ([1; 32], [2; 32], [3; 32]);
+        let mut a = device(&dir, "a", "ana", one);
+        let c = a.quill_create_conversation("first", "chat", None, &Default::default()).unwrap();
+        ask(&mut a, &c.id, "hello");
+        let mut gone = device(&dir, "gone", "ana", one);
+        give(&mut a, &mut gone);
+        let sealed = a.sync_seal_own("f", b"a picture").unwrap();
+        let name = file_id(&only(one), &"ab".repeat(32));
+
+        let before = |k: &[[u8; 32]]| k.iter().map(|k| Zeroizing::new(*k)).collect::<Vec<_>>();
+        a.sync_own_after(two, before(&[one])).unwrap();
+        a.sync_own_after(three, before(&[two, one])).unwrap();
+        ask(&mut a, &c.id, "after");
+        let new = a.sync_seal_own("f", b"another").unwrap();
+        // One that comes later has all of it; the files keep their names.
+        let mut b = device(&dir, "b", "ana", three);
+        b.sync_own_after(three, before(&[two, one])).unwrap();
+        give(&mut a, &mut b);
+        assert_eq!(texts(&b, &c.id), ["hello", "hello!", "after", "after!"]);
+        assert_eq!(**b.sync_open_own("f", &sealed).unwrap().unwrap(), *b"a picture");
+        assert_eq!(file_id(b.crdt.own.as_ref().unwrap(), &"ab".repeat(32)), name);
+        // The one that stayed with the first key gets the documents and reads nothing new.
+        gone.crdt_import(&a.crdt_export_all().unwrap()).unwrap();
+        assert!(!texts(&gone, &c.id).iter().any(|t| t.starts_with("after")));
+        assert!(gone.sync_open_own("f", &new).unwrap().is_none());
+        assert!(b.check_crdt_consistency().unwrap().is_empty());
+    }
+
     fn msg(role: &str, text: &str, status: &str) -> QuillNewMessage {
         QuillNewMessage { role: role.into(), text: text.into(), status: status.into(), ..Default::default() }
     }
@@ -762,12 +819,12 @@ mod tests {
 
     #[test]
     fn values_open_only_in_their_place() {
-        let k = Zeroizing::new(ANA);
+        let k = only(ANA);
         let b = seal(&k, "q:ana:m", "memory", &json!("x")).unwrap();
         assert_eq!(open(&k, "q:ana:m", "memory", &b), Some(json!("x")));
         assert_eq!(open(&k, "q:ana:c", "memory", &b), None);
         assert_eq!(open(&k, "q:ana:m", "other", &b), None);
-        assert_eq!(open(&Zeroizing::new(BEA), "q:ana:m", "memory", &b), None);
+        assert_eq!(open(&only(BEA), "q:ana:m", "memory", &b), None);
         // The length says little.
         assert_eq!(b.len(), seal(&k, "q:ana:m", "memory", &json!("a longer one")).unwrap().len());
         for n in 0..b.len() {
@@ -828,7 +885,7 @@ mod tests {
         });
         let vv = doc.oplog_vv();
         for i in 0..20 {
-            doc.get_map("r").insert(&e, LoroValue::Binary(seal(&Zeroizing::new(ANA), "q:ana:m", &e, &json!([format!("Bea {i}"), true, 1])).unwrap().into())).unwrap();
+            doc.get_map("r").insert(&e, LoroValue::Binary(seal(&only(ANA), "q:ana:m", &e, &json!([format!("Bea {i}"), true, 1])).unwrap().into())).unwrap();
         }
         doc.commit();
         let mut l = Loaded { id: "q:ana:m".into(), doc, generation: 0, new: false, vv_before: vv };

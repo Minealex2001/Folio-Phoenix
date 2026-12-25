@@ -50,7 +50,7 @@ impl std::fmt::Debug for PrfOutput {
     }
 }
 
-fn slot_key(prf: &PrfOutput, cred: &CredId, purpose: Purpose, owner: &str) -> Zeroizing<[u8; 32]> {
+pub(crate) fn slot_key(prf: &PrfOutput, cred: &CredId, purpose: Purpose, owner: &str) -> Zeroizing<[u8; 32]> {
     crypto::hkdf32(&prf.0[..], PRF_WRAP_SALT, &[purpose.label(), b"\0", owner.as_bytes(), b"\0", cred.as_str().as_bytes()])
 }
 

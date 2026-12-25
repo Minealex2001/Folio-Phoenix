@@ -204,7 +204,7 @@ impl World {
 
     fn device(&mut self, name: &'static str) -> Dev {
         let device = Arc::new(Device::load_or_create(Box::new(FileKeyStore::in_data_dir(&self.dir.path().join(name)))).unwrap());
-        self.devices.push(ListedDevice { id: device.id(), ed25519: device.public_key(), added_ms: 0 });
+        self.devices.push(ListedDevice { id: device.id(), ed25519: device.public_key(), added_ms: 0, x25519: None });
         let list = DeviceList { account: self.account, version: self.devices.len() as u64, devices: self.devices.clone(), removed: vec![] };
         self.hub.set_device_list(self.account, list.sign(&self.id.ed25519));
         let mut cfg = EngineConfig::new(self.account, "");

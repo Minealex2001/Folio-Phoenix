@@ -289,6 +289,7 @@ async fn a_device_is_taken_out() {
     b.acct = account::sign_in(&srv.base, &b.email, &code, Unlock::Password(b.password.as_bytes()), &b.place(), "b again").await.unwrap();
     b.t = b.acct.transport();
     b.cfg = fast_cfg(b.account, &b.acct.session);
+    b.cfg.own = b.acct.engine_config().own;
     b.start(nb).await;
     converge(&[&a, &b, &c], nb, T).await;
     assert!(texts(&a).iter().any(|t| t == "from b, after"));
@@ -580,24 +581,33 @@ async fn the_account_opens_with_no_connection() {
 async fn the_engine_puts_this_device_back_in_the_list() {
     let srv = Server::start(&[]);
     let a = Client::signup(&srv, "list@example.test", "a").await;
+    let row = || -> (Vec<u8>, u64) {
+        let q = "SELECT device_list, device_list_version FROM accounts WHERE id = ?1";
+        srv.db().conn().query_row(q, [a.account.to_string()], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64))).unwrap()
+    };
+    let before = row();
     let b = Client::another_device(&srv, &a, "b").await;
     // A list from before B, as if B's change had been lost (signed by the account: it verifies).
+    let q = "UPDATE accounts SET device_list = ?2, device_list_version = ?3 WHERE id = ?1";
+    srv.db().conn().execute(q, (a.account.to_string(), &before.0, before.1 as i64)).unwrap();
+    let e = b.acct.start_engine(b.acct.engine_config());
+    wait_until(T, "connected", || matches!(e.status().borrow().state, SyncState::UpToDate)).await;
+    wait_until(T, "in the list", || row().1 == before.1 + 1).await;
+    e.stop().await;
+
+    // Taken out, and a server that lets it in all the same: it has none of the account's new keys.
     a.acct.confirm_password(a.password.as_bytes()).await.unwrap();
-    let list = srv.db().device_list_version(a.account).unwrap();
     a.acct.remove_device(b.device.id()).await.unwrap();
+    let list = row().1;
     srv.db().conn().execute("UPDATE devices SET revoked_at = NULL WHERE id = ?1", [b.device.id().to_string()]).unwrap();
-    let c = code(&srv, &b.email).await;
-    let s = account::sign_in_code(&srv.base, &b.email, &c, &b.place(), "b").await.unwrap();
-    drop(s);
     let b2 = bare_session(&srv, &b.email, &b.device).await;
     prove(&srv, &b2);
     let secrets = folio_sync::secrets::FileSecrets::in_data_dir(b.dir.path());
     folio_secrets::SecretStore::put(&secrets, &folio_sync::secrets::session_key(b.device.id()), b2.as_bytes()).unwrap();
     let acct = Account::resume_local(&b.place()).await.unwrap().unwrap();
-    let e: Engine = acct.start_engine(acct.engine_config());
-    wait_until(T, "connected", || matches!(e.status().borrow().state, SyncState::UpToDate)).await;
-    assert_eq!(srv.db().device_list_version(a.account).unwrap(), list + 2);
-    assert_eq!(a.acct.devices().await.unwrap().len(), 2);
+    let e = acct.start_engine(acct.engine_config());
+    wait_until(T, "its session is over", || matches!(e.status().borrow().state, SyncState::Error { problem: SyncProblem::SessionEnded, .. })).await;
+    assert_eq!(row().1, list);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

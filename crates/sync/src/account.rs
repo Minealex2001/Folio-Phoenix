@@ -31,10 +31,11 @@ use folio_cloud_proto::api::{
     AccountCard, AccountKeys, AccountSetup, AccountState, ChangeEmail, ChangeEmailFinish, CreateNotebook, Deleting, EmailStart, EmailVerify, EnvelopePut, MemberKeys, OpaqueFinish, OpaqueReply, OpaqueScope,
     OpaqueStart, PasskeyAdded, PasskeyInfo, PasskeyList, PasskeyLoginFinish, PasskeyOptions, PasskeyRegisterFinish, PasskeySession, PutAccountSlots, PutDeviceList, PutRoster, RecoveryProof, SessionInfo, Slot,
 };
-use folio_cloud_proto::crypto::{X25519Pair, hex, unhex};
+use folio_cloud_proto::crypto::{KeyError, X25519Pair, hex, unhex};
 use folio_cloud_proto::opaque::{self, ExportKey};
 use folio_cloud_proto::prf::{self, PrfOutput};
 use folio_cloud_proto::recovery::RecoveryKey;
+use folio_cloud_proto::renew::{self, Lines};
 use folio_cloud_proto::roster::{self, NotebookKey, OwnerPin, Recipient, Roster};
 use folio_cloud_proto::wire::{self, Reject, Role};
 use folio_cloud_proto::Uuid;
@@ -51,8 +52,9 @@ use folio_cloud_proto::api::DesktopPurpose;
 use crate::passkey::page::{self, Browser};
 use crate::passkey::{self, PasskeyAnswer, PasskeyProvider, PasskeyRequest};
 use crate::removals::Shared;
+use crate::ring::{Keys, Ring, open_keys};
 use crate::rt;
-use crate::team::TeamRole;
+use crate::team::{Lead, TeamRole};
 use crate::secrets;
 use crate::transport::{Rejected, Transport, WsTransport, http_status, rejected_locked};
 
@@ -282,6 +284,46 @@ struct Saved {
     /// The identity's private keys sealed with the account key.
     #[serde(default)]
     sealed_identity: Option<String>,
+    /// Those from before, the same way ([`renew::seal_former`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sealed_former: Option<String>,
+}
+
+impl Saved {
+    fn put_keys(&mut self, k: &Keys) {
+        self.identity_x25519 = hex(&k.identity.x25519.public());
+        self.identity_ed25519 = hex(&k.identity.ed25519.public());
+        self.sealed_identity = Some(hex(&k.identity.seal(&k.ak, self.account)));
+        self.sealed_former = (!k.former.is_empty()).then(|| hex(&renew::seal_former(&k.ak, self.account, &k.former)));
+    }
+
+    fn identity(&self) -> Result<IdentityPublic> {
+        let key = |h: &str| unhex(h).and_then(|b| <[u8; 32]>::try_from(b).ok()).context("the saved identity is malformed");
+        Ok(IdentityPublic { x25519: key(&self.identity_x25519)?, ed25519: key(&self.identity_ed25519)? })
+    }
+
+    /// The keys, if `ak` opens them.
+    fn keys(&self, ak: &AccountKey, public: &IdentityPublic) -> Result<Option<Keys>> {
+        let Some(sealed) = &self.sealed_identity else { return Ok(None) };
+        let sealed = unhex(sealed).context("the saved identity is malformed")?;
+        let Ok(identity) = Identity::open(ak, self.account, &sealed, public) else { return Ok(None) };
+        let former = match &self.sealed_former {
+            None => Vec::new(),
+            Some(f) => match renew::open_former(ak, self.account, &unhex(f).context("the saved keys are malformed")?) {
+                Ok(f) => f,
+                Err(_) => return Ok(None),
+            },
+        };
+        Ok(Some(Keys::new(ak.clone(), identity, former)))
+    }
+}
+
+/// Keep the account's new keys.
+pub(crate) fn save_keys(place: &Place, account: Uuid, k: &Keys) -> Result<()> {
+    let mut s = read_saved(&place.data_dir)?.filter(|s| s.account == account).context("not signed in")?;
+    place.put(&secrets::account_key(account), k.ak.bytes())?;
+    s.put_keys(k);
+    write_saved(&place.data_dir, &s)
 }
 
 fn saved_path(data_dir: &Path) -> PathBuf {
@@ -344,8 +386,7 @@ pub struct Account {
     pub account: Uuid,
     pub session: String,
     pub device: Arc<Device>,
-    pub(crate) ak: AccountKey,
-    pub(crate) identity: Arc<Identity>,
+    pub(crate) ring: Arc<Ring>,
     pub(crate) place: Place,
     pub(crate) t: WsTransport,
     pub(crate) shared: Arc<Shared>,
@@ -385,13 +426,65 @@ async fn verify_code(base: &str, email: &str, code: &str, place: &Place, label: 
     }
 }
 
-/// Register a password. `replaces`: over an existing one, the secret its slot keeps: both change at once.
-pub(crate) async fn opaque_register(t: &WsTransport, scope: OpaqueScope, owner: &str, password: &[u8], replaces: Option<(Purpose, &[u8; 32])>) -> Result<ExportKey> {
+/// The slot a password opens, sealed in each of the ways a server may take, the best one first.
+pub(crate) type SlotsOf<'a> = &'a (dyn Fn(&ExportKey) -> Result<Vec<Vec<u8>>> + Send + Sync);
+
+/// The slot of the account key: one that can be renewed ([`renew`]) and, for a server from before those, a plain one.
+pub(crate) fn slots_of(ak: &AccountKey, new: impl Fn(&AccountKey) -> Result<Vec<u8>, KeyError>, plain: impl Fn(&[u8; 32]) -> Vec<u8>) -> Result<Vec<Vec<u8>>> {
+    Ok(vec![new(ak).map_err(|e| anyhow!("sealing the account key: {e}"))?, plain(ak.bytes())])
+}
+
+fn opaque_slots(ek: &ExportKey, owner: &str, ak: &AccountKey) -> Result<Vec<Vec<u8>>> {
+    slots_of(ak, |ak| renew::seal_opaque(ek, owner, ak), |k| acct::seal_opaque_slot(ek, Purpose::AccountKey, owner, k))
+}
+
+/// The first of `ways` the server takes.
+async fn first_taken<W, F: Future<Output = Result<()>>>(ways: Vec<W>, put: impl Fn(W) -> F) -> Result<()> {
+    let n = ways.len();
+    for (i, w) in ways.into_iter().enumerate() {
+        match put(w).await {
+            Err(e) if http_status(&e) == Some(400) && i + 1 < n => {}
+            r => return r,
+        }
+    }
+    bail!("nothing to put")
+}
+
+/// Put one of the slots of the account key.
+pub(crate) async fn put_slot(t: &WsTransport, kind: SlotKind, ways: Vec<Vec<u8>>, recovery_proof: Option<[u8; 32]>) -> Result<()> {
+    let put = |wrapped| {
+        let req = PutAccountSlots { slots: vec![Slot { kind: kind.clone(), wrapped }], recovery_proof };
+        async move { t.cbor::<_, ()>("PUT", "/account/slots", Some(&req), true).await }
+    };
+    first_taken(ways, put).await
+}
+
+/// The slot that was just opened is one that cannot be renewed, and this server knows better: put another in its place.
+/// It needs what proves it, so it is done whenever that is at hand; if it fails, the next time.
+async fn better_slot(t: &WsTransport, keys: &AccountKeys, kind: SlotKind, sealed: Result<Vec<u8>, KeyError>, recovery_proof: Option<[u8; 32]>) {
+    if !keys.renews || slot(&keys.slots, kind.clone()).is_none_or(renew::renews) {
+        return;
+    }
+    let done = async { put_slot(t, kind, vec![sealed.map_err(|e| anyhow!("{e}"))?], recovery_proof).await };
+    if let Err(e) = done.await {
+        folio_log::warn("sync: a slot stays as it was", &[("error", folio_log::err(&e))]);
+    }
+}
+
+/// Register a password. `replaces`: over an existing one, what its slot keeps: both change at once.
+pub(crate) async fn opaque_register(t: &WsTransport, scope: OpaqueScope, owner: &str, password: &[u8], replaces: Option<SlotsOf<'_>>) -> Result<ExportKey> {
     let (req, st) = opaque::client_register_start(password).map_err(|e| anyhow!("{e}"))?;
     let r: OpaqueReply = t.cbor("POST", "/opaque/register/start", Some(&OpaqueStart { scope, message: req }), true).await?;
     let (upload, ek) = st.finish(password, owner, &r.message).map_err(|e| anyhow!("{e}"))?;
-    let slot = replaces.map(|(purpose, secret)| Slot { kind: SlotKind::Opaque, wrapped: acct::seal_opaque_slot(&ek, purpose, owner, secret) });
-    t.cbor::<_, ()>("POST", "/opaque/register/finish", Some(&OpaqueFinish { scope, login: None, message: upload, slot }), true).await?;
+    let ways = match replaces {
+        None => vec![None],
+        Some(f) => f(&ek)?.into_iter().map(|wrapped| Some(Slot { kind: SlotKind::Opaque, wrapped })).collect(),
+    };
+    let put = |slot| {
+        let req = OpaqueFinish { scope, login: None, message: upload.clone(), slot };
+        async move { t.cbor::<_, ()>("POST", "/opaque/register/finish", Some(&req), true).await }
+    };
+    first_taken(ways, put).await?;
     Ok(ek)
 }
 
@@ -652,12 +745,13 @@ async fn open_with_passkey(signed: SignedIn, credential: CredId, prf: PrfOutput)
         },
     };
     let owner = opaque::owner_account(signed.info.account);
-    let opened = slot(&keys.slots, SlotKind::Prf(credential.clone())).and_then(|w| prf::open_prf_slot(&prf, &credential, Purpose::AccountKey, &owner, w).ok());
+    let opened = slot(&keys.slots, SlotKind::Prf(credential.clone())).and_then(|w| renew::open_prf(&prf, &credential, &owner, w).ok());
     let Some(ak) = opened else {
         folio_log::info("sync: signed in with a passkey that does not open the keys", &[]);
         return Ok(SignIn::Locked(signed));
     };
-    let a = signed.open(AccountKey::from_bytes(&ak)).await?;
+    better_slot(&signed.t, &keys, SlotKind::Prf(credential.clone()), renew::seal_prf(&prf, &credential, &owner, &ak), None).await;
+    let a = signed.open(ak).await?;
     folio_log::info("sync: device signed in with a passkey", &[("account", folio_log::text(a.account.to_string())), ("device", folio_log::text(a.device.id().to_string()))]);
     Ok(SignIn::Open(a))
 }
@@ -683,20 +777,27 @@ async fn create_with(base: &str, email: &str, info: SessionInfo, device: Arc<Dev
     let ek = opaque_register(&t, OpaqueScope::Account, &owner, password, None).await.map_err(exists)?;
     let ak = AccountKey::generate();
     let identity = Identity::generate();
-    let mut slots = vec![Slot { kind: SlotKind::Opaque, wrapped: acct::seal_opaque_slot(&ek, Purpose::AccountKey, &owner, ak.bytes()) }];
+    let mut ways: Vec<Vec<Slot>> = opaque_slots(&ek, &owner, &ak)?.into_iter().map(|wrapped| vec![Slot { kind: SlotKind::Opaque, wrapped }]).collect();
     if let Some(rk) = recovery {
-        slots.push(Slot { kind: SlotKind::Recovery, wrapped: acct::seal_recovery_slot(rk, Purpose::AccountKey, &owner, ak.bytes()) });
+        let slots = slots_of(&ak, |ak| renew::seal_recovery(rk, &owner, ak), |k| acct::seal_recovery_slot(rk, Purpose::AccountKey, &owner, k))?;
+        for (w, wrapped) in ways.iter_mut().zip(slots) {
+            w.push(Slot { kind: SlotKind::Recovery, wrapped });
+        }
     }
-    let list = DeviceList { account: info.account, version: 1, devices: vec![acct::ListedDevice { id: device.id(), ed25519: device.public_key(), added_ms: folio_log::now_ms() }], removed: Vec::new() };
-    let setup = AccountSetup {
-        identity: identity.public(),
-        sealed_identity: identity.seal(&ak, info.account),
-        slots,
-        device_list: list.sign(&identity.ed25519),
-        recovery_proof: recovery.map(|rk| *rk.proof(info.account)),
+    let list = DeviceList { account: info.account, version: 1, devices: vec![acct::ListedDevice { id: device.id(), ed25519: device.public_key(), added_ms: folio_log::now_ms(), x25519: Some(device.pair().public()) }], removed: Vec::new() };
+    let put = |slots| {
+        let setup = AccountSetup {
+            identity: identity.public(),
+            sealed_identity: identity.seal(&ak, info.account),
+            slots,
+            device_list: list.sign(&identity.ed25519),
+            recovery_proof: recovery.map(|rk| *rk.proof(info.account)),
+        };
+        let t = &t;
+        async move { t.cbor::<_, ()>("PUT", "/account/setup", Some(&setup), true).await }
     };
-    t.cbor::<_, ()>("PUT", "/account/setup", Some(&setup), true).await.map_err(|e| if http_status(&e) == Some(409) { AccountError::AccountExists.into() } else { e.context("putting the account keys") })?;
-    let a = Account { base: base.trim_end_matches('/').to_string(), email: normalize(email), account: info.account, session: info.session, device, ak, identity: Arc::new(identity), place: place.clone(), t, shared: Arc::default() };
+    first_taken(ways, put).await.map_err(|e| if http_status(&e) == Some(409) { AccountError::AccountExists.into() } else { e.context("putting the account keys") })?;
+    let a = Account { base: base.trim_end_matches('/').to_string(), email: normalize(email), account: info.account, session: info.session, device, ring: Ring::new(Keys::new(ak, identity, Vec::new())), place: place.clone(), t, shared: Arc::default() };
     a.save()?;
     folio_log::info("sync: account created", &[("account", folio_log::text(a.account.to_string())), ("recovery_key", recovery.is_some().into())]);
     Ok(a)
@@ -711,16 +812,20 @@ async fn sign_in_with(base: &str, email: &str, info: SessionInfo, device: Arc<De
             let ek = opaque_login(&t, OpaqueScope::Account, &owner, pw).await?;
             let keys: AccountKeys = t.cbor::<(), _>("GET", "/account/keys", None, true).await.map_err(deleting)?;
             let s = slot(&keys.slots, SlotKind::Opaque).context("the account has no password slot")?;
-            AccountKey::from_bytes(&*acct::open_opaque_slot(&ek, Purpose::AccountKey, &owner, s).map_err(|_| AccountError::WrongPassword { left: None })?)
+            let ak = renew::open_opaque(&ek, &owner, s).map_err(|_| AccountError::WrongPassword { left: None })?;
+            better_slot(&t, &keys, SlotKind::Opaque, renew::seal_opaque(&ek, &owner, &ak), None).await;
+            ak
         }
         Unlock::Recovery(rk) => {
             // Proved first: before that the server gives nothing of the account.
             let proof = rk.proof(info.account);
             prove_recovery(&t, &proof).await?;
-            recovered = Some(proof);
             let keys: AccountKeys = t.cbor::<(), _>("GET", "/account/keys", None, true).await.map_err(deleting)?;
             let s = slot(&keys.slots, SlotKind::Recovery).ok_or(AccountError::WrongRecoveryKey)?;
-            AccountKey::from_bytes(&*acct::open_recovery_slot(rk, Purpose::AccountKey, &owner, s).map_err(|_| AccountError::WrongRecoveryKey)?)
+            let ak = renew::open_recovery(rk, &owner, s).map_err(|_| AccountError::WrongRecoveryKey)?;
+            better_slot(&t, &keys, SlotKind::Recovery, renew::seal_recovery(rk, &owner, &ak), Some(*proof)).await;
+            recovered = Some(proof);
+            ak
         }
     };
     let a = Account::open(base, email, info.account, info.session, device, ak, place, t).await?;
@@ -736,37 +841,36 @@ impl Account {
         if keys.account != account {
             bail!("the server answered for another account");
         }
-        // A device that knew this account before must see the same identity.
-        if let Some(saved) = read_saved(&place.data_dir)? {
-            if saved.account == account && (saved.identity_ed25519 != hex(&keys.identity.ed25519) || saved.identity_x25519 != hex(&keys.identity.x25519)) {
-                bail!("the server lists another identity for this account than this device saw before");
-            }
-        }
-        let identity = Identity::open(&ak, account, &keys.sealed_identity, &keys.identity).map_err(|e| anyhow!("the account identity: {e}"))?;
-        let a = Account { base: base.trim_end_matches('/').to_string(), email: normalize(email), account, session, device, ak, identity: Arc::new(identity), place: place.clone(), t, shared: Arc::default() };
+        // A device that knew this account before must see the same identity, or one that comes from it.
+        let known = read_saved(&place.data_dir)?.filter(|s| s.account == account).map(|s| s.identity()).transpose()?;
+        let ring = Ring::new(open_keys(&keys, ak, &device, known)?);
+        let a = Account { base: base.trim_end_matches('/').to_string(), email: normalize(email), account, session, device, ring, place: place.clone(), t, shared: Arc::default() };
         a.keeper().add_to(&keys.device_list).await?;
         a.save()?;
         Ok(a)
     }
 
     fn save(&self) -> Result<()> {
-        self.place.put(&secrets::account_key(self.account), self.ak.bytes())?;
+        let keys = self.keys();
+        self.place.put(&secrets::account_key(self.account), keys.ak.bytes())?;
         self.place.put(&secrets::session_key(self.device.id()), self.session.as_bytes())?;
-        let s = Saved {
+        let mut s = Saved {
             format: 2,
             base: self.base.clone(),
             email: self.email.clone(),
             account: self.account,
             device: self.device.id(),
-            identity_x25519: hex(&self.identity.x25519.public()),
-            identity_ed25519: hex(&self.identity.ed25519.public()),
-            sealed_identity: Some(hex(&self.identity.seal(&self.ak, self.account))),
+            identity_x25519: String::new(),
+            identity_ed25519: String::new(),
+            sealed_identity: None,
+            sealed_former: None,
         };
+        s.put_keys(&keys);
         write_saved(&self.place.data_dir, &s)
     }
 
     pub(crate) fn keeper(&self) -> Keeper {
-        Keeper { t: self.t.clone(), account: self.account, device: self.device.clone(), identity: self.identity.clone() }
+        Keeper { t: self.t.clone(), account: self.account, device: self.device.clone(), ring: self.ring.clone(), place: self.place.clone() }
     }
 
     /// The account this data folder signed in to before, if its session and keys are still good
@@ -793,18 +897,16 @@ impl Account {
         let device = place.device()?;
         let Some((ak, session)) = kept_secrets(place, &s, &device)? else { return Ok(None) };
         let t = WsTransport::new(&s.base, &session);
-        let Some(sealed) = &s.sealed_identity else {
+        // (Cut short between the keychain and the file, the two are not of the same keys.)
+        let public = s.identity()?;
+        let Some(keys) = s.keys(&ak, &public)? else {
             return match Account::open(&s.base, &s.email, s.account, session, device, ak, place, t).await {
                 Ok(a) => Ok(Some(a)),
                 Err(e) if http_status(&e) == Some(401) => Ok(None),
                 Err(e) => Err(e),
             };
         };
-        let key = |h: &str| unhex(h).and_then(|b| <[u8; 32]>::try_from(b).ok()).context("the saved identity is malformed");
-        let public = IdentityPublic { x25519: key(&s.identity_x25519)?, ed25519: key(&s.identity_ed25519)? };
-        let sealed = unhex(sealed).context("the saved identity is malformed")?;
-        let identity = Identity::open(&ak, s.account, &sealed, &public).map_err(|e| anyhow!("the saved identity: {e}"))?;
-        Ok(Some(Account { base: s.base, email: s.email, account: s.account, session, device, ak, identity: Arc::new(identity), place: place.clone(), t, shared: Arc::default() }))
+        Ok(Some(Account { base: s.base, email: s.email, account: s.account, session, device, ring: Ring::new(keys), place: place.clone(), t, shared: Arc::default() }))
     }
 
     /// Forget this device's session (here and on the server) and its account key.
@@ -832,11 +934,11 @@ impl Account {
     }
 
     pub fn identity_public(&self) -> IdentityPublic {
-        self.identity.public()
+        self.keys().identity.public()
     }
 
     pub fn engine_config(&self) -> EngineConfig {
-        EngineConfig { keeper: Some(Arc::new(self.keeper())), own: Some(self.ak.clone()), owners: self.shared.owners.clone(), ..EngineConfig::new(self.account, &self.session) }
+        EngineConfig { keeper: Some(Arc::new(self.keeper())), own: Some(self.ring.clone()), owners: self.shared.owners.clone(), ..EngineConfig::new(self.account, &self.session) }
     }
 
     /// Start the sync engine for this account (on the current tokio runtime), and finish the removal of a
@@ -852,7 +954,9 @@ impl Account {
     /// computer does.
     pub async fn reset_password(&self, password: &[u8]) -> Result<()> {
         let owner = opaque::owner_account(self.account);
-        let put = || async { opaque_register(&self.t, OpaqueScope::Account, &owner, password, Some((Purpose::AccountKey, self.ak.bytes()))).await.map_err(needs_password) };
+        self.up_to_date().await?;
+        let slots = |ek: &ExportKey| opaque_slots(ek, &owner, &self.keys().ak);
+        let put = || async { opaque_register(&self.t, OpaqueScope::Account, &owner, password, Some(&slots)).await.map_err(needs_password) };
         let recovery = self.shared.recovery.lock().unwrap_or_else(|e| e.into_inner()).clone();
         match (put().await, recovery) {
             // Someone who came in with the recovery key and took longer than that to choose.
@@ -934,7 +1038,14 @@ impl Account {
     /// Prove the encryption password to the server: adding or removing a passkey, removing a device, a new
     /// recovery key and deleting a notebook need it ([`AccountError::ConfirmPassword`]).
     pub async fn confirm_password(&self, password: &[u8]) -> Result<()> {
-        opaque_login(&self.t, OpaqueScope::Account, &opaque::owner_account(self.account), password).await.map(|_| ())
+        let owner = opaque::owner_account(self.account);
+        let ek = opaque_login(&self.t, OpaqueScope::Account, &owner, password).await?;
+        // At hand now: the account's key cannot change while the password opens a slot from before those that are renewed.
+        match self.keeper().catch_up().await {
+            Ok(keys) => better_slot(&self.t, &keys, SlotKind::Opaque, renew::seal_opaque(&ek, &owner, &self.keys().ak), None).await,
+            Err(e) => folio_log::warn("sync: the password's slot was not looked at", &[("error", folio_log::err(&e))]),
+        }
+        Ok(())
     }
 
     pub async fn passkeys(&self) -> Result<Vec<PasskeyInfo>> {
@@ -977,8 +1088,12 @@ impl Account {
     async fn keep_prf(&self, cred: &CredId, prf: Option<PrfOutput>) -> bool {
         let Some(prf) = prf else { return false };
         let owner = opaque::owner_account(self.account);
-        let s = Slot { kind: SlotKind::Prf(cred.clone()), wrapped: prf::seal_prf_slot(&prf, cred, Purpose::AccountKey, &owner, self.ak.bytes()) };
-        match self.t.cbor::<_, ()>("PUT", "/account/slots", Some(&PutAccountSlots { slots: vec![s], recovery_proof: None }), true).await {
+        let put = async {
+            self.up_to_date().await?;
+            let ways = slots_of(&self.keys().ak, |ak| renew::seal_prf(&prf, cred, &owner, ak), |k| prf::seal_prf_slot(&prf, cred, Purpose::AccountKey, &owner, k))?;
+            put_slot(&self.t, SlotKind::Prf(cred.clone()), ways, None).await
+        };
+        match put.await {
             Ok(()) => true,
             Err(e) => {
                 folio_log::warn("sync: could not store the new passkey's slot; it will not open the keys", &[("error", folio_log::err(&e))]);
@@ -996,8 +1111,9 @@ impl Account {
     // -------------------------------------------------------------- notebooks
 
     fn identity_access(&self) -> NotebookAccess {
-        let x = X25519Pair::from_secret(self.identity.x25519.secret()).expect("own identity key");
-        NotebookAccess { account: self.account, recipient: Arc::new(x), kind: Recipient::Identity, identity_ed25519: self.identity.ed25519.public() }
+        let identity = &self.keys().identity;
+        let x = X25519Pair::from_secret(identity.x25519.secret()).expect("own identity key");
+        NotebookAccess { account: self.account, recipient: Arc::new(x), kind: Recipient::Identity, identity_ed25519: identity.ed25519.public() }
     }
 
     /// What opens `notebook`'s keys for this account: the identity (no own password), or the member
@@ -1046,7 +1162,7 @@ impl Account {
 
     fn member_access(&self, secret: &[u8; 32]) -> Result<NotebookAccess> {
         let pair = X25519Pair::from_secret(secret).map_err(|e| anyhow!("member key: {e}"))?;
-        Ok(NotebookAccess { account: self.account, recipient: Arc::new(pair), kind: Recipient::Member, identity_ed25519: self.identity.ed25519.public() })
+        Ok(NotebookAccess { account: self.account, recipient: Arc::new(pair), kind: Recipient::Member, identity_ed25519: self.keys().identity.ed25519.public() })
     }
 
     /// Put a local notebook in the cloud (this account as owner) and upload its first snapshot.
@@ -1065,6 +1181,8 @@ impl Account {
         if let Some(id) = already {
             return Ok((id, false, None));
         }
+        self.up_to_date().await?;
+        let own = self.keys();
         let id = Uuid::new_v4();
         let nk = NotebookKey::generate();
         let mut slots = Vec::new();
@@ -1083,12 +1201,12 @@ impl Account {
                 }
                 self.place.put(&secrets::member_key(self.account, id), mk.secret())?;
                 let public = mk.public();
-                (Some(public), NotebookAccess { account: self.account, recipient: Arc::new(mk), kind: Recipient::Member, identity_ed25519: self.identity.ed25519.public() })
+                (Some(public), NotebookAccess { account: self.account, recipient: Arc::new(mk), kind: Recipient::Member, identity_ed25519: self.keys().identity.ed25519.public() })
             }
         };
-        let r = Roster::new(id, self.account, self.identity.public(), member_key, &nk);
+        let r = Roster::new(id, self.account, own.identity.public(), member_key, &nk);
         let envelopes = roster::envelopes_for(&r, &nk, 1).map_err(|e| anyhow!("{e}"))?.into_iter().map(|(account, sealed)| EnvelopePut { account, epoch: 1, sealed }).collect();
-        let create = CreateNotebook { notebook: id, roster: r.sign(self.account, &self.identity.ed25519), envelopes, slots };
+        let create = CreateNotebook { notebook: id, roster: r.sign(self.account, &own.identity.ed25519), envelopes, slots };
         let kind = access.kind;
         if let Err(e) = crate::bootstrap::publish(&self.t, &self.device, &self.engine_config(), NotebookSync { notebook: id, access, store: store.clone() }, create).await {
             // Local again, as it was.
@@ -1187,25 +1305,27 @@ impl Account {
     /// The notebook's roster, verified against the owner this device pinned for it (`store`: the
     /// local copy, where the pin is kept; `None`: what the engine saw of it since Folio opened, or trust on first sight).
     pub(crate) async fn checked_roster(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>) -> Result<(Roster, u64)> {
-        self.roster_of(notebook, store).await.map(|(r, head, _)| (r, head))
+        self.roster_of(notebook, store).await.map(|(r, head, _, _)| (r, head))
     }
 
-    /// [`Account::checked_roster`], with it as signed.
-    pub(crate) async fn roster_of(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>) -> Result<(Roster, u64, Vec<u8>)> {
+    /// [`Account::checked_roster`], with it as signed and the identities its people have had.
+    pub(crate) async fn roster_of(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>) -> Result<(Roster, u64, Vec<u8>, Lines)> {
         let b = self.t.roster(notebook).await?;
+        let lines = Lines::open(&b.lines).map_err(|e| anyhow!("the identities of the members: {e}"))?;
+        self.follow(&lines).await?;
         let pin: Option<OwnerPin> = match store {
             Some(s) => blocking(s, |s| Ok(s.kv_get("local.sync.owner")?.and_then(|v| serde_json::from_slice(&v).ok()))).await?,
             None => self.shared.owners.lock().unwrap().get(&notebook).cloned(),
         };
         let handovers: Vec<Vec<u8>> = b.handovers.iter().map(|h| h.to_vec()).collect();
-        let (r, _) = Roster::verify(&b.roster, notebook, pin.as_ref(), &handovers).map_err(|e| anyhow!("{e}"))?;
-        Ok((r, b.head, b.roster))
+        let (r, _) = Roster::verify_along(&b.roster, notebook, pin.as_ref(), &handovers, &lines).map_err(|e| anyhow!("{e}"))?;
+        Ok((r, b.head, b.roster, lines))
     }
 
     /// [`Account::checked_roster`] of a notebook this account owns, to change it.
     pub(crate) async fn verified_roster(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>) -> Result<(Roster, u64)> {
-        let (r, head) = self.checked_roster(notebook, store).await?;
-        if r.owner != self.account || r.member(&self.account).is_none_or(|m| m.identity != self.identity.public()) {
+        let (r, head, lead) = self.lead_roster(notebook, store, None).await?;
+        if !matches!(lead, Lead::Mine(_)) {
             bail!("only the notebook's owner changes its roster");
         }
         Ok((r, head))
@@ -1218,7 +1338,7 @@ impl Account {
         let mut out = Vec::new();
         for e in &mk.envelopes {
             let check = r.epoch_info(e.epoch).context("envelope of an unknown epoch")?.key_check;
-            out.push((e.epoch, roster::open_envelope(&e.sealed, &access.recipient, notebook, e.epoch, self.account, access.kind, &check).map_err(|e| anyhow!("{e}"))?));
+            out.push((e.epoch, access.open(Some(&*self.keys()), notebook, e, &check).map_err(|e| anyhow!("{e}"))?));
         }
         Ok(out)
     }
@@ -1256,10 +1376,16 @@ impl Account {
         if removed.contains(&self.account) {
             bail!("the owner cannot remove itself");
         }
+        self.new_epoch(notebook, store, None, removed).await
+    }
+
+    /// Of a notebook this account leads. Everybody goes on in it with the identity they have now.
+    pub(crate) async fn new_epoch(&self, notebook: Uuid, store: Option<&Arc<Mutex<Store>>>, held: Option<&Arc<crate::team::Held>>, removed: &[Uuid]) -> Result<u32> {
         for attempt in 0..5 {
-            let (r, head, lead) = self.lead_roster(notebook, store, None).await?;
+            let (r, head, lead, lines) = self.lead_roster_as_is(notebook, store, held).await?;
             let nk = NotebookKey::generate();
             let mut next = r.next();
+            next.adopt(&lines);
             if removed.contains(&r.owner) {
                 bail!("the owner cannot be removed");
             }
@@ -1294,8 +1420,9 @@ impl Account {
             let mut next = r.next();
             next.owner = to;
             next.set_role(to, new, None, Some(Role::Owner));
-            next.set_role(self.account, self.identity.public(), None, Some(Role::Editor));
-            match self.t.put_roster(notebook, PutRoster { roster: next.sign(self.account, &self.identity.ed25519), envelopes: Vec::new() }).await {
+            let own = self.keys();
+            next.set_role(self.account, own.identity.public(), None, Some(Role::Editor));
+            match self.t.put_roster(notebook, PutRoster { roster: next.sign(self.account, &own.identity.ed25519), envelopes: Vec::new() }).await {
                 Ok(()) => {
                     folio_log::info("sync: notebook handed over", &[("notebook", folio_log::text(notebook.to_string())), ("to", folio_log::text(to.to_string()))]);
                     return Ok(());
@@ -1333,10 +1460,11 @@ fn kept_secrets(place: &Place, s: &Saved, device: &Device) -> Result<Option<(Acc
 
 /// Keeps this device in the account's signed list.
 pub(crate) struct Keeper {
-    t: WsTransport,
-    account: Uuid,
-    device: Arc<Device>,
-    identity: Arc<Identity>,
+    pub(crate) t: WsTransport,
+    pub(crate) account: Uuid,
+    pub(crate) device: Arc<Device>,
+    pub(crate) ring: Arc<Ring>,
+    pub(crate) place: Place,
 }
 
 impl std::fmt::Debug for Keeper {
@@ -1348,26 +1476,26 @@ impl std::fmt::Debug for Keeper {
 impl Keeper {
     /// The list the server has now, verified.
     pub(crate) async fn list(&self) -> Result<DeviceList> {
-        let keys: AccountKeys = self.t.cbor::<(), _>("GET", "/account/keys", None, true).await?;
-        self.verify(&keys.device_list)
+        self.verify(&self.catch_up().await?.device_list)
     }
 
-    fn verify(&self, signed: &[u8]) -> Result<DeviceList> {
-        DeviceList::verify(signed, self.account, &self.identity.ed25519.public()).map_err(|e| anyhow!("the account's device list: {e}"))
+    pub(crate) fn verify(&self, signed: &[u8]) -> Result<DeviceList> {
+        DeviceList::verify(signed, self.account, &self.ring.keys().identity.ed25519.public()).map_err(|e| anyhow!("the account's device list: {e}"))
     }
 
     pub(crate) async fn put(&self, list: &DeviceList) -> Result<()> {
-        self.t.cbor("PUT", "/account/devices", Some(&PutDeviceList { signed: list.sign(&self.identity.ed25519) }), true).await
+        self.t.cbor("PUT", "/account/devices", Some(&PutDeviceList { signed: list.sign(&self.ring.keys().identity.ed25519) }), true).await
     }
 
-    /// Add this device if it is not in `signed` (or has another key there).
+    /// Add this device if it is not in `signed` (or has other keys there).
     async fn add_to(&self, signed: &[u8]) -> Result<()> {
         let mut list = self.verify(signed)?;
         for attempt in 0..5 {
-            if list.device(&self.device.id()).is_some_and(|d| d.ed25519 == self.device.public_key()) {
+            let x = self.device.pair().public();
+            if list.device(&self.device.id()).is_some_and(|d| d.ed25519 == self.device.public_key() && d.x25519 == Some(x)) {
                 return Ok(());
             }
-            match self.put(&list.with_device(self.device.id(), self.device.public_key(), folio_log::now_ms())).await {
+            match self.put(&list.with_device(self.device.id(), self.device.public_key(), Some(x), folio_log::now_ms())).await {
                 Ok(()) => return Ok(()),
                 // Another device changed the list meanwhile.
                 Err(e) if http_status(&e) == Some(409) && attempt < 4 => list = self.list().await?,
@@ -1378,8 +1506,7 @@ impl Keeper {
     }
 
     pub(crate) async fn ensure_listed(&self) -> Result<()> {
-        let keys: AccountKeys = self.t.cbor::<(), _>("GET", "/account/keys", None, true).await?;
-        self.add_to(&keys.device_list).await
+        self.add_to(&self.catch_up().await?.device_list).await
     }
 }
 

@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::account::{AccountKey, Identity, IdentityPublic};
 use crate::crypto::{self, KeyError, WRAP_OVERHEAD, X25519Pair};
+use crate::renew::Lines;
 use crate::roster::{Roster, Signer};
 use crate::wire::Role;
 
@@ -83,7 +84,7 @@ impl Secret {
     }
 
     pub fn open_kept(kept: &[u8], ak: &AccountKey, invite: Uuid, notebook: Uuid) -> Result<Secret, KeyError> {
-        Ok(Secret(crypto::unwrap32(&ak.invites_key(), &ids(invite, notebook), kept)?))
+        Ok(Secret(ak.try_each(|ak| crypto::unwrap32(&ak.invites_key(), &ids(invite, notebook), kept))?))
     }
 }
 
@@ -254,7 +255,7 @@ impl Acceptance {
     }
 
     /// Everything the owner checks before it adds the account to `roster`.
-    pub fn verify(signed: &[u8], invite: &Invite, secret: &Secret, roster: &Roster) -> Result<Acceptance, Refused> {
+    pub fn verify(signed: &[u8], invite: &Invite, secret: &Secret, roster: &Roster, lines: &Lines) -> Result<Acceptance, Refused> {
         let a = Acceptance::peek(signed).map_err(|_| Refused::Bad)?;
         let owner = roster.member(&roster.owner).ok_or(Refused::Bad)?;
         let same = a.invite == invite.id && a.notebook == invite.notebook && invite.notebook == roster.notebook && invite.owner == roster.owner && a.account != roster.owner;
@@ -267,8 +268,8 @@ impl Acceptance {
         if roster.members.iter().any(|m| m.invites.contains(&invite.id)) {
             return Err(Refused::Used);
         }
-        // An account keeps the identity it was first in with: what it wrote is checked against it.
-        if roster.member(&a.account).is_some_and(|m| m.identity != a.identity) {
+        // An account keeps the identity it was first in with, or one that came after it: what it wrote is checked against it.
+        if roster.member(&a.account).is_some_and(|m| m.identity != a.identity && !lines.after(&a.account, &m.identity.ed25519).any(|i| *i == a.identity)) {
             return Err(Refused::Bad);
         }
         Ok(a)
@@ -314,7 +315,7 @@ mod tests {
             Acceptance::sign(&self.invite, &self.owner.public().ed25519, secret, self.guest_id, who, mk, at)
         }
         fn check(&self, signed: &[u8]) -> Result<Acceptance, Refused> {
-            Acceptance::verify(signed, &self.invite, &self.secret, &self.roster)
+            Acceptance::verify(signed, &self.invite, &self.secret, &self.roster, &Lines::default())
         }
     }
 

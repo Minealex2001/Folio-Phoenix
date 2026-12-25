@@ -154,7 +154,7 @@ impl About {
     }
 
     pub fn open(ak: &AccountKey, account: Uuid, id: Uuid, sealed: &[u8]) -> Result<About, KeyError> {
-        let plain = crypto::unwrap(&ak.page_key(account, id), &about_ad(account, id), sealed, ABOUT)?;
+        let plain = ak.try_each(|ak| crypto::unwrap(&ak.page_key(account, id), &about_ad(account, id), sealed, ABOUT))?;
         let n = u16::from_be_bytes([plain[0], plain[1]]) as usize;
         ciborium::from_reader(plain.get(2..2 + n).ok_or(KeyError::Malformed)?).map_err(|_| KeyError::Malformed)
     }

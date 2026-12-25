@@ -20,6 +20,7 @@ use zeroize::Zeroizing;
 use crate::account::{AccountKey, Identity, IdentityPublic, Signed, from_cbor, to_cbor};
 use crate::crypto::{self, HPKE_OVERHEAD, KeyError, WRAP_OVERHEAD, X25519Pair};
 use crate::invite::{Card, Refused, Secret, SignedBody, open_body};
+use crate::renew::Lines;
 use crate::roster::{OwnerPin, Signer};
 use crate::wire::Role;
 use crate::names;
@@ -138,6 +139,9 @@ pub struct TeamDoc {
     /// Who was in it: they stay in no notebook but by an invitation to it, and what they signed is still theirs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gone: Vec<Signer>,
+    /// The identities its people had before: what they signed then is still theirs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past: Vec<Signer>,
     /// The notebooks with something to say; any other of the team is [`Access::Team`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub books: Vec<TeamBook>,
@@ -282,6 +286,7 @@ impl TeamDoc {
             about: seal_about(&keys, team, name, icon)?,
             members: Vec::new(),
             gone: Vec::new(),
+            past: Vec::new(),
             books: Vec::new(),
         };
         d.put_member(account, me, TeamRole::Admin, &identity, &keys)?;
@@ -343,11 +348,33 @@ impl TeamDoc {
 
     /// Bring in who accepted ([`TeamAcceptance::verify`]).
     pub fn admit(&mut self, a: &TeamAcceptance, role: TeamRole, team: &Identity, keys: &TeamKeys) -> Result<(), KeyError> {
+        let left = self.gone.iter().filter(|g| g.account == a.account && g.ed25519 != a.identity.ed25519).cloned();
+        self.past.extend(left);
         self.gone.retain(|g| g.account != a.account);
         self.put_member(a.account, &a.identity, role, team, keys)?;
         let m = self.members.iter_mut().find(|m| m.account == a.account).expect("just put");
         m.invites.push(a.invite);
         Ok(())
+    }
+
+    /// The people whose account has another identity now, known by the one listed.
+    pub fn outdated(&self, lines: &Lines) -> Vec<&TeamMember> {
+        self.members.iter().filter(|m| lines.now(&m.account, &m.identity) != m.identity).collect()
+    }
+
+    /// List everybody with the identity they have now. New keys go with it: [`TeamDoc::rotate`] if one of them
+    /// administrates the team, [`TeamDoc::rekey`] if not.
+    pub fn adopt(&mut self, lines: &Lines) {
+        for m in &mut self.members {
+            let now = lines.now(&m.account, &m.identity);
+            if now != m.identity {
+                self.past.push(Signer { account: m.account, ed25519: m.identity.ed25519 });
+                m.identity = now;
+            }
+        }
+        // (The oldest go first.)
+        let over = self.past.len().saturating_sub(MAX_PEOPLE);
+        self.past.drain(..over);
     }
 
     /// Who stops administrating keeps the identity it had: [`TeamDoc::rotate`] goes with it.
@@ -465,7 +492,7 @@ impl TeamDoc {
         if self.version == 0 {
             return Err(M("version 0"));
         }
-        if self.members.len() > MAX_PEOPLE || self.books.len() > MAX_BOOKS || self.former.len() > MAX_FORMER || self.older_keys.len() > MAX_FORMER {
+        if self.members.len() > MAX_PEOPLE || self.books.len() > MAX_BOOKS || self.former.len() > MAX_FORMER || self.older_keys.len() > MAX_FORMER || self.past.len() > MAX_PEOPLE {
             return Err(M("size"));
         }
         let mut seen = HashSet::new();
@@ -551,14 +578,15 @@ impl TeamDoc {
     }
 
     /// What to expect of the roster of one of its notebooks, signed by `signer` for `owner` as version `version`: `None` if
-    /// they are not the team's nor one of its people's who handed it over.
-    pub fn roster_pin(&self, signer: Uuid, owner: Uuid, version: u64) -> Option<OwnerPin> {
+    /// they are not the team's nor one of its people's who handed it over. `is`: whether it is signed with a key (one of
+    /// them may have had several).
+    pub fn roster_pin(&self, signer: Uuid, owner: Uuid, version: u64, is: impl Fn(&[u8; 32]) -> bool) -> Option<OwnerPin> {
         let o = self.signer(&owner)?;
         if signer == owner {
             return Some(OwnerPin { account: owner, ed25519: o.ed25519, version: 0, handed_by: None });
         }
-        let person = || self.member(&signer).map(|m| Signer { account: signer, ed25519: m.identity.ed25519 });
-        let by = self.signer(&signer).or_else(person).or_else(|| self.gone.iter().find(|g| g.account == signer).cloned())?;
+        let people = self.members.iter().map(|m| Signer { account: m.account, ed25519: m.identity.ed25519 }).chain(self.gone.iter().chain(&self.past).cloned());
+        let by = self.signer(&signer).or_else(|| people.into_iter().find(|p| p.account == signer && is(&p.ed25519)))?;
         Some(OwnerPin { account: owner, ed25519: o.ed25519, version, handed_by: Some(by) })
     }
 }
@@ -692,7 +720,7 @@ impl TeamAcceptance {
     }
 
     /// Everything an admin checks before it lets the account into `doc`.
-    pub fn verify(signed: &[u8], invite: &TeamInvite, secret: &Secret, doc: &TeamDoc) -> Result<TeamAcceptance, Refused> {
+    pub fn verify(signed: &[u8], invite: &TeamInvite, secret: &Secret, doc: &TeamDoc, lines: &Lines) -> Result<TeamAcceptance, Refused> {
         let a = TeamAcceptance::peek(signed).map_err(|_| Refused::Bad)?;
         let same = a.invite == invite.id && a.team == invite.team && invite.team == doc.team && invite.owner == doc.owner;
         if !same || a.owner != (Signer { account: doc.owner, ed25519: doc.identity.ed25519 }) || !crypto::ct_eq(&a.mac, &a.mac_of(secret)) {
@@ -704,8 +732,9 @@ impl TeamAcceptance {
         if doc.members.iter().any(|m| m.invites.contains(&invite.id) || m.account == a.account) {
             return Err(Refused::Used);
         }
-        // An account keeps the identity it was first in with.
-        if doc.gone.iter().any(|g| g.account == a.account && g.ed25519 != a.identity.ed25519) {
+        // An account keeps the identity it was first in with, or one that came after it.
+        let same = |g: &Signer| g.ed25519 == a.identity.ed25519 || lines.after(&a.account, &g.ed25519).any(|i| *i == a.identity);
+        if doc.gone.iter().any(|g| g.account == a.account && !same(g)) {
             return Err(Refused::Bad);
         }
         Ok(a)
@@ -757,10 +786,10 @@ mod tests {
             let team = d.identity.ed25519;
             let inv = TeamInvite::verify(&inv.sign(s.identity()), &team).unwrap();
             let yes = TeamAcceptance::sign(&inv, &team, &secret, self.0, &self.1, 5);
-            assert_eq!(TeamAcceptance::verify(&yes, &inv, &Secret::generate(), d), Err(Refused::Bad), "without the secret");
-            let a = TeamAcceptance::verify(&yes, &inv, &secret, d).unwrap();
+            assert_eq!(TeamAcceptance::verify(&yes, &inv, &Secret::generate(), d, &Lines::default()), Err(Refused::Bad), "without the secret");
+            let a = TeamAcceptance::verify(&yes, &inv, &secret, d, &Lines::default()).unwrap();
             d.admit(&a, inv.role, s.identity(), &s.keys).unwrap();
-            assert_eq!(TeamAcceptance::verify(&yes, &inv, &secret, d), Err(Refused::Used));
+            assert_eq!(TeamAcceptance::verify(&yes, &inv, &secret, d, &Lines::default()), Err(Refused::Used));
         }
     }
 
@@ -860,9 +889,9 @@ mod tests {
         assert_eq!(o.identity_of(&d.owner).unwrap().public(), d.identity, "the former ones are still there");
         assert_eq!(now.keys(&caro.0, &caro.1.x25519).unwrap().open_name(d.team, nb, &name).unwrap(), "Clientes", "sealed two keys ago");
         // Rosters: signed by an identity of the team, or handed over by one of its people.
-        let p = now.roster_pin(d.owner, three.owner, 7).unwrap();
+        let p = now.roster_pin(d.owner, three.owner, 7, |_| true).unwrap();
         assert_eq!((p.version, p.handed_by.unwrap().account), (7, d.owner));
-        assert!(now.roster_pin(bea.0, three.owner, 7).is_some() && now.roster_pin(Uuid::new_v4(), three.owner, 7).is_none());
+        assert!(now.roster_pin(bea.0, three.owner, 7, |_| true).is_some() && now.roster_pin(Uuid::new_v4(), three.owner, 7, |_| true).is_none());
     }
 
     #[test]

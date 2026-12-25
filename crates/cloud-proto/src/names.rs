@@ -52,7 +52,7 @@ pub fn open(ak: &AccountKey, account: Uuid, notebook: Uuid, sealed: &[u8]) -> Re
     if !valid_len(sealed.len()) {
         return Err(KeyError::Malformed);
     }
-    let plain = crypto::unwrap(&ak.names_key(account), &ad(account, notebook), sealed, sealed.len() - WRAP_OVERHEAD)?;
+    let plain = ak.try_each(|ak| crypto::unwrap(&ak.names_key(account), &ad(account, notebook), sealed, sealed.len() - WRAP_OVERHEAD))?;
     unpack(&plain)
 }
 

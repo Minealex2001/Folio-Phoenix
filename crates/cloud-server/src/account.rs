@@ -32,6 +32,7 @@ use folio_cloud_proto::api::{
 use folio_cloud_proto::api::team_log;
 use folio_cloud_proto::crypto::{WRAP_OVERHEAD, ct_eq, hex};
 use folio_cloud_proto::opaque;
+use folio_cloud_proto::renew::{PLAIN_SLOT_LEN, SLOT_LEN};
 use folio_cloud_proto::roster::{self, ENVELOPE_LEN, MAX_MEMBERS, OwnerPin, Roster};
 use folio_cloud_proto::wire::{self, ApiError, Reject, Role, WireError};
 use folio_cloud_proto::Uuid;
@@ -197,8 +198,17 @@ fn recovery_hash(slots: &[Slot], proof: Option<&[u8; 32]>) -> Result<Option<Vec<
 }
 
 /// Sizes and kinds: the account key may also have passkey slots (`passkeys`), a member key may not.
-fn check_slots(slots: &[Slot], passkeys: bool) -> Result<(), HttpErr> {
-    if slots.len() > MAX_SLOTS || slots.iter().any(|s| matches!(s.kind, SlotKind::Prf(_)) && !passkeys) || slots.iter().any(|s| s.wrapped.len() != WRAP_OVERHEAD + 32) {
+fn check_slots(slots: &[Slot]) -> Result<(), HttpErr> {
+    slots_ok(slots, false, &[PLAIN_SLOT_LEN])
+}
+
+/// Of the account key: they may be of those that are renewed (`renew.rs`).
+fn check_account_slots(slots: &[Slot], passkeys: bool) -> Result<(), HttpErr> {
+    slots_ok(slots, passkeys, &[PLAIN_SLOT_LEN, SLOT_LEN])
+}
+
+fn slots_ok(slots: &[Slot], passkeys: bool, lens: &[usize]) -> Result<(), HttpErr> {
+    if slots.len() > MAX_SLOTS || slots.iter().any(|s| matches!(s.kind, SlotKind::Prf(_)) && !passkeys) || slots.iter().any(|s| !lens.contains(&s.wrapped.len())) {
         return Err(plain(StatusCode::BAD_REQUEST, "bad slot"));
     }
     Ok(())
@@ -371,7 +381,10 @@ pub async fn register_finish(State(app): State<Arc<App>>, headers: HeaderMap, b:
         OpaqueScope::Notebook(nb) => (scope_tag(req.scope), Some(nb)),
     };
     if let Some(s) = &req.slot {
-        check_slots(std::slice::from_ref(s), false)?;
+        match req.scope {
+            OpaqueScope::Account => check_account_slots(std::slice::from_ref(s), false)?,
+            OpaqueScope::Notebook(_) => check_slots(std::slice::from_ref(s))?,
+        }
         if s.kind != SlotKind::Opaque {
             return Err(plain(StatusCode::BAD_REQUEST, "bad slot"));
         }
@@ -477,7 +490,7 @@ pub async fn login_finish(State(app): State<Arc<App>>, headers: HeaderMap, b: By
 pub async fn account_setup(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
     let who = auth_unproven(&app, &headers).await?;
     let req: AccountSetup = body(&b)?;
-    check_slots(&req.slots, false)?;
+    check_account_slots(&req.slots, false)?;
     let recovery = recovery_hash(&req.slots, req.recovery_proof.as_ref())?;
     if !req.slots.iter().any(|s| s.kind == SlotKind::Opaque) {
         return Err(plain(StatusCode::BAD_REQUEST, "the encryption password's slot is required"));
@@ -521,9 +534,10 @@ pub async fn account_setup(State(app): State<Arc<App>>, headers: HeaderMap, b: B
 pub async fn account_keys(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
     let who = ready(&app, &headers).await?;
     let acc = who.account;
-    let out = app.db(move |db| Ok(db.account_keys(acc)?.map(|k| (k, db.account_slots(acc))))).await?;
-    let Some(((identity, sealed_identity, device_list), slots)) = out else { return Err(plain(StatusCode::NOT_FOUND, "no keys")) };
-    Ok(cbor(wire::encode(&AccountKeys { account: acc, identity, sealed_identity, slots: slots?, device_list })))
+    let out = app.db(move |db| Ok(db.account_keys(acc)?.map(|k| (k, db.account_slots(acc), db.renewed(acc, who.device))))).await?;
+    let Some(((identity, sealed_identity, device_list), slots, renewed)) = out else { return Err(plain(StatusCode::NOT_FOUND, "no keys")) };
+    let (former, line, boxed) = renewed?;
+    Ok(cbor(wire::encode(&AccountKeys { account: acc, identity, sealed_identity, slots: slots?, device_list, renews: true, former, line, boxed })))
 }
 
 /// The session proves the account's recovery key. Tries are counted like a password's, apart from it.
@@ -553,13 +567,13 @@ pub async fn recover(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) 
 pub async fn put_account_slots(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
     let who = ready(&app, &headers).await?;
     let req: PutAccountSlots = body(&b)?;
-    check_slots(&req.slots, true)?;
+    check_account_slots(&req.slots, true)?;
     let recovery = recovery_hash(&req.slots, req.recovery_proof.as_ref())?;
     if !has_reauth(&app, &who.token_hash, &opaque::owner_account(who.account)) {
         return Err(needs_reauth());
     }
-    let (acc, new_key) = (who.account, recovery.is_some());
-    app.db(move |db| {
+    let acc = who.account;
+    let new_key = app.db(move |db| {
         for s in &req.slots {
             if let SlotKind::Prf(c) = &s.kind {
                 if db.passkey(c)?.is_none_or(|(owner, _)| owner != acc) {
@@ -567,8 +581,7 @@ pub async fn put_account_slots(State(app): State<Arc<App>>, headers: HeaderMap, 
                 }
             }
         }
-        db.put_account_slots(acc, &req.slots, recovery.as_deref())?;
-        Ok(Ok(()))
+        Ok(Ok(db.put_account_slots(acc, &req.slots, recovery.as_deref())?))
     })
     .await??;
     if new_key {
@@ -695,7 +708,7 @@ fn envelopes_ok(r: &Roster, env: &[folio_cloud_proto::api::EnvelopePut], epoch: 
 pub async fn create_notebook(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
     let who = ready(&app, &headers).await?;
     let req: CreateNotebook = body(&b)?;
-    check_slots(&req.slots, false)?;
+    check_slots(&req.slots)?;
     let acc = who.account;
     let id = req.notebook;
     let res = app
@@ -873,7 +886,8 @@ pub async fn get_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
             let accounts: Vec<Uuid> = Roster::peek(&roster).map(|(_, r)| r.members.iter().map(|m| m.account).collect()).unwrap_or_default();
             let devices = db.device_lists(&accounts)?.into_iter().map(|(account, signed)| SignedDevices { account, signed }).collect();
             let head = db.notebook(id)?.unwrap_or_default().head;
-            Ok(Ok(RosterBundle { roster, handovers: handovers.into_iter().map(serde_bytes::ByteBuf::from).collect(), devices, head }))
+            let lines = db.lines(accounts)?;
+            Ok(Ok(RosterBundle { lines, roster, handovers: handovers.into_iter().map(serde_bytes::ByteBuf::from).collect(), devices, head }))
         })
         .await??;
     Ok(cbor(wire::encode(&bundle)))
@@ -994,7 +1008,7 @@ pub async fn put_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
 pub async fn rekey(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, b: Bytes) -> Res {
     let who = ready(&app, &headers).await?;
     let req: RekeyNotebook = body(&b)?;
-    check_slots(&req.slots, false)?;
+    check_slots(&req.slots)?;
     let acc = who.account;
     let password = opaque::owner_notebook(id, acc);
     let proven = has_reauth(&app, &who.token_hash, &password);
@@ -1103,7 +1117,7 @@ pub async fn member_keys(State(app): State<Arc<App>>, headers: HeaderMap, Path(i
 pub async fn put_member_slots(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<Uuid>, b: Bytes) -> Res {
     let who = ready(&app, &headers).await?;
     let req: PutSlots = body(&b)?;
-    check_slots(&req.slots, false)?;
+    check_slots(&req.slots)?;
     let acc = who.account;
     let proven = has_reauth(&app, &who.token_hash, &opaque::owner_notebook(id, acc));
     app.db(move |db| {

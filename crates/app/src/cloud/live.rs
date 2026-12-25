@@ -100,6 +100,11 @@ impl FolioApp {
             CloudEvent::Presence { notebook, account, device, here } => self.cloud_presence(*notebook, *account, *device, here.clone(), cx),
             CloudEvent::Invites => self.cloud_invites_changed(cx),
             CloudEvent::Versions => self.history.update(cx, |h, cx| h.refresh(cx)),
+            CloudEvent::RecoveryKeyEnded => {
+                let make = std::rc::Rc::new(|this: &mut Self, cx: &mut Context<Self>| this.cloud_new_recovery_key(cx));
+                let show = std::time::Duration::from_secs(60);
+                self.toast_until_pressed(folio_i18n::tr!("cloud-set-key-ended"), folio_ui::IconName::KeyRound, folio_i18n::tr!("cloud-set-key-make"), make, show, cx)
+            }
             CloudEvent::PasswordNotChanged => self.toast_error(folio_i18n::tr!("cloud-set-password-not-changed"), cx),
         }
     }

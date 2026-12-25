@@ -108,6 +108,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/account/recover", post(acct::recover))
         .route("/account/slots", put(acct::put_account_slots))
         .route("/account/devices", put(acct::put_device_list))
+        .route("/account/rotate", post(crate::rotate::rotate))
         .route("/auth/passkey/login/start", post(passkey::login_start))
         .route("/auth/passkey/login/finish", post(passkey::login_finish))
         .route("/auth/passkey/register/start", post(passkey::register_start))
@@ -297,6 +298,7 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("GET", "/account/keys", Proven),
         ("PUT", "/account/slots", Proven),
         ("PUT", "/account/devices", Proven),
+        ("POST", "/account/rotate", Proven),
         ("GET", "/account/passkeys", Proven),
         ("DELETE", "/account/passkeys/{cred}", Proven),
         ("GET", "/account/info", Proven),

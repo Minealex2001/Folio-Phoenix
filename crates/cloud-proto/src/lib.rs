@@ -18,6 +18,7 @@
 //! - [`account`]: account key, slots, identity, signed device list.
 //! - [`prf`]: the account-key slot a passkey opens (WebAuthn PRF), and the PRF output sealed by the
 //!   server's page for the app.
+//! - [`renew`]: a new account key and identity when a device is taken out.
 //! - [`link`]: the account key from a signed-in device to a new one with a short code (SPAKE2).
 //! - [`invite`]: inviting someone to a notebook, and accepting.
 //! - [`roster`]: notebook keys per epoch, envelopes, member keys, signed roster.
@@ -49,6 +50,7 @@ pub mod page;
 pub mod pin;
 pub mod prf;
 pub mod recovery;
+pub mod renew;
 pub mod roster;
 pub mod seal;
 pub mod settings;

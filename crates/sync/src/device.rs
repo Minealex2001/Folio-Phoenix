@@ -12,6 +12,8 @@ use std::sync::Mutex;
 use anyhow::{Context, Result, bail};
 use folio_cloud_proto::seal::{DeviceSigner, SigningKeyPair};
 use folio_cloud_proto::Uuid;
+use folio_cloud_proto::crypto::X25519Pair;
+use folio_cloud_proto::renew;
 use folio_store::fs;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -209,6 +211,11 @@ impl Device {
 
     pub fn public_key_hex(&self) -> String {
         hex(&self.public_key())
+    }
+
+    /// What the account's new key is sealed to for this device (`renew.rs`).
+    pub(crate) fn pair(&self) -> X25519Pair {
+        renew::device_pair(&self.signer.seed())
     }
 
     pub fn signer(&self) -> &dyn DeviceSigner {

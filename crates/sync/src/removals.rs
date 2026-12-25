@@ -90,8 +90,8 @@ fn refused(e: &anyhow::Error) -> bool {
 }
 
 impl Account {
-    /// Take a device out: its session ends, it leaves the signed list, and the notebooks this account owns
-    /// change key. Needs [`Account::confirm_password`] first. Never this device (sign out instead).
+    /// Take a device out: its session ends, it leaves the signed list, and the account, the notebooks it owns and the
+    /// teams it administrates change key (those of others, when their owner's Folio sees it). Needs [`Account::confirm_password`] first. Never this device (sign out instead).
     /// Cut short, it is finished later by itself; it can also be asked again.
     pub async fn remove_device(&self, device: Uuid) -> Result<()> {
         if device == self.device.id() {
@@ -155,6 +155,11 @@ impl Account {
         let last_counter = match r.last_counter {
             Some(n) => n,
             None => {
+                // Before anything: what the password opens has to go on with the account's new key.
+                if self.may_renew().await? == Some(false) {
+                    keep(dir, &r, false)?;
+                    return Err(AccountError::ConfirmPassword.into());
+                }
                 let out = self.t.cbor::<(), DeviceRevoked>("DELETE", &format!("/devices/{}", r.device), None, true).await.map_err(needs_password);
                 match out {
                     Ok(d) => d.last_counter,
@@ -170,7 +175,11 @@ impl Account {
         r.last_counter = Some(last_counter);
         keep(dir, &r, true)?;
         if !r.unlisted {
-            match self.unlist(r.device, last_counter).await {
+            let out = match self.renew_keys(r.device, last_counter).await {
+                Ok(false) => self.unlist(r.device, last_counter).await,
+                o => o.map(drop),
+            };
+            match out {
                 Ok(()) => {}
                 // It signed in again meanwhile, and is a device like any other.
                 Err(e) if refused(&e) => {}

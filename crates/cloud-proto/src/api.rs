@@ -16,6 +16,7 @@
 //! | `GET /account/keys` | – | [`AccountKeys`] |
 //! | `PUT /account/slots` | [`PutAccountSlots`] | – |
 //! | `PUT /account/devices` | [`PutDeviceList`] | – |
+//! | `POST /account/rotate` | [`RotateAccount`] | – (409: the keys changed meanwhile) |
 //! | `GET /account/info` | – | [`AccountSpace`] |
 //! | `GET /account/space` | – | [`SpaceReport`] |
 //! | `POST /account/email/start` | [`ChangeEmail`] | – (409: the address has an account) |
@@ -115,6 +116,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::renew::Line;
 use crate::account::{CredId, IdentityPublic, SlotKind};
 
 /// Longest email accepted.
@@ -260,6 +262,46 @@ pub struct AccountKeys {
     pub slots: Vec<Slot>,
     #[serde(with = "serde_bytes")]
     pub device_list: Vec<u8>,
+    /// The server changes the account's keys ([`RotateAccount`]) and takes slots that can be renewed.
+    #[serde(default)]
+    pub renews: bool,
+    /// The keys before these ([`crate::renew::seal_former`]).
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    pub former: Option<Vec<u8>>,
+    /// The identities the account had, up to this one ([`crate::renew::Succession`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub line: Vec<serde_bytes::ByteBuf>,
+    /// The account key, sealed to the device that asks ([`crate::renew::seal_box`]).
+    #[serde(default, with = "serde_bytes", skip_serializing_if = "Option::is_none")]
+    pub boxed: Option<Vec<u8>>,
+}
+
+/// `POST /account/rotate`: a new account key and identity, all at once or nothing. 409: the account has another
+/// identity than the one the succession starts from, or a newer device list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RotateAccount {
+    /// [`crate::renew::Succession`]: from the identity of now to `identity`.
+    #[serde(with = "serde_bytes")]
+    pub succession: Vec<u8>,
+    pub identity: IdentityPublic,
+    #[serde(with = "serde_bytes")]
+    pub sealed_identity: Vec<u8>,
+    #[serde(with = "serde_bytes")]
+    pub former: Vec<u8>,
+    /// All the account has from now on: any other goes away.
+    pub slots: Vec<Slot>,
+    /// The new key for each of the other devices.
+    pub boxes: Vec<KeyBox>,
+    /// Signed by the new identity, one version up.
+    #[serde(with = "serde_bytes")]
+    pub device_list: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyBox {
+    pub device: Uuid,
+    #[serde(with = "serde_bytes")]
+    pub sealed: Vec<u8>,
 }
 
 /// `PUT /notebooks/{id}/slots`.
@@ -325,6 +367,9 @@ pub struct RosterBundle {
     pub devices: Vec<SignedDevices>,
     /// The notebook's latest seq (where a new epoch would start: `head + 1`).
     pub head: u64,
+    /// Of the accounts in the roster that changed their identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<Line>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -472,6 +517,9 @@ pub struct TeamRow {
     pub invites: Vec<InviteSent>,
     /// Who left and is still in the document.
     pub leaving: Vec<Uuid>,
+    /// Of its people (and of who left) that changed their identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<Line>,
 }
 
 /// Its limit is `per_person` for each one who edits. The plan of `payer` says how much that is.
@@ -1256,7 +1304,7 @@ mod tests {
     fn bodies_round_trip() {
         let v = OpaqueStart { scope: OpaqueScope::Notebook(Uuid::from_bytes([1; 16])), message: vec![1, 2] };
         assert_eq!(decode::<OpaqueStart>(&encode(&v)).unwrap(), v);
-        let b = RosterBundle { roster: vec![1], handovers: vec![serde_bytes::ByteBuf::from(vec![2])], devices: vec![], head: 3 };
+        let b = RosterBundle { roster: vec![1], handovers: vec![serde_bytes::ByteBuf::from(vec![2])], devices: vec![], head: 3, lines: vec![] };
         assert_eq!(decode::<RosterBundle>(&encode(&b)).unwrap(), b);
         let c = CredId::from_bytes(&[7; 20]).unwrap();
         for sealed_prf in [None, Some(vec![3; 80])] {

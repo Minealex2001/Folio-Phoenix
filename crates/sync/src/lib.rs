@@ -49,6 +49,7 @@ mod pinned;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod vouch;
 mod removals;
+mod ring;
 #[doc(hidden)] // the app's own tasks go with it
 pub mod rt;
 pub mod secrets;
@@ -65,6 +66,7 @@ pub use ink::InkAnswer;
 pub use link::{LinkGuest, LinkHost};
 pub use manage::{AccountInfo, CloudNotebook, DeviceInfo, ServerInfo};
 pub use pages::{Found, Published, PublishedPages, ToPublish};
+pub use ring::Ring;
 pub use share::{Invitation, Pending, Settled, Sharing, SharedWith, read_link};
 pub use space::CloudBackup;
 pub use team::{Access, Team, TeamDid, TeamEvent, TeamInvitation, TeamNotebook, TeamPending, TeamPerson, TeamRole, read_team_link};

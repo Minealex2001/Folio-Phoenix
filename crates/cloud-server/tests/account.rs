@@ -143,7 +143,7 @@ async fn a_device_list_forged_by_the_server_is_refused() {
     // The server swaps A's list for one listing a device of its own, signed by a key it made.
     let fake = Identity::generate();
     let rogue = folio_cloud_proto::crypto::Ed25519Pair::generate();
-    let forged = DeviceList { account: a.account, version: 9, devices: vec![ListedDevice { id: folio_cloud_proto::Uuid::new_v4(), ed25519: rogue.public(), added_ms: 0 }], removed: vec![] }.sign(&fake.ed25519);
+    let forged = DeviceList { account: a.account, version: 9, devices: vec![ListedDevice { id: folio_cloud_proto::Uuid::new_v4(), ed25519: rogue.public(), added_ms: 0, x25519: None }], removed: vec![] }.sign(&fake.ed25519);
     srv.db().put_device_list(a.account, &forged, 9).unwrap();
     // A new device of A refuses it while signing in.
     let (_d, place) = place();

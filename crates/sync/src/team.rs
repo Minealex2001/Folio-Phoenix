@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use folio_cloud_proto::account::{AccountKey, Identity};
+use folio_cloud_proto::renew::Lines;
 use folio_cloud_proto::api::{
     AcceptTeamInvite, AccountCard, BookName, EnvelopePut, InviteSent, PutAsk, PutBookNames, PutInvite, PutInviteSecret, PutRoster, PutTeam, TeamBookKeys, TeamInviteGot, TeamInvites, TeamLog, TeamRow, Teams,
     team_log as log,
@@ -25,6 +26,7 @@ use folio_store::Store;
 pub use folio_cloud_proto::team::{Access, TeamRole};
 
 use crate::account::{Account, AccountError, needs_password, url_escape};
+use crate::ring::Keys;
 use crate::rt;
 use crate::secrets;
 use crate::share::{Settled, invite_error};
@@ -178,6 +180,8 @@ pub(crate) struct Held {
     keys: TeamKeys,
     /// Only who administrates it.
     secrets: Option<TeamSecrets>,
+    /// The identities its people have had.
+    lines: Lines,
 }
 
 impl Held {
@@ -193,14 +197,14 @@ impl Held {
 /// With what this account does what the owner of a notebook does.
 #[derive(Clone)]
 pub(crate) enum Lead {
-    Mine(Arc<Identity>, AccountKey),
+    Mine(Arc<Keys>),
     Team(Arc<Held>),
 }
 
 impl Lead {
     pub(crate) fn identity(&self, owner: &Uuid) -> Result<&Identity> {
         match self {
-            Lead::Mine(i, _) => Ok(i),
+            Lead::Mine(k) => Ok(&k.identity),
             Lead::Team(h) => h.admin()?.identity_of(owner).context("not an identity of the team"),
         }
     }
@@ -208,7 +212,7 @@ impl Lead {
     /// Seals the secrets of the invitations.
     pub(crate) fn kept(&self, owner: &Uuid) -> Result<AccountKey> {
         Ok(match self {
-            Lead::Mine(_, ak) => AccountKey::from_bytes(ak.bytes()),
+            Lead::Mine(k) => k.ak.clone(),
             Lead::Team(_) => team::admin_key(self.identity(owner)?),
         })
     }
@@ -248,6 +252,9 @@ impl Account {
         let mut out = Vec::new();
         for row in rows {
             let id = row.id;
+            if let Ok(l) = Lines::open(&row.lines) {
+                self.follow(&l).await?;
+            }
             match self.hold(row) {
                 Ok(h) => out.push(Arc::new(h)),
                 Err(e) => folio_log::warn("sync: a team does not check", &[id_field("team", id), ("error", folio_log::err(&e))]),
@@ -262,16 +269,15 @@ impl Account {
         let handovers: Vec<Vec<u8>> = row.handovers.iter().map(|h| h.to_vec()).collect();
         let (doc, now) = TeamDoc::verify(&row.doc, row.id, pin.as_ref(), &handovers).map_err(key_error)?;
         let me = doc.member(&self.account).context("this account is not in the team's document")?;
-        if me.identity != self.identity.public() {
-            bail!("the team lists this account with another identity key");
-        }
+        let (own, lines) = (self.keys(), Lines::open(&row.lines).map_err(key_error)?);
+        let mine = own.pair(&me.identity.x25519).filter(|_| own.knows(&me.identity.ed25519)).context("the team lists this account with another identity key")?;
         let admin = me.role == TeamRole::Admin;
-        let secrets = admin.then(|| doc.open(&self.account, &self.identity.x25519)).transpose().map_err(key_error)?;
-        let keys = doc.keys(&self.account, &self.identity.x25519).map_err(key_error)?;
+        let secrets = admin.then(|| doc.open(&self.account, mine)).transpose().map_err(key_error)?;
+        let keys = doc.keys(&self.account, mine).map_err(key_error)?;
         if pin.as_ref() != Some(&now) {
             self.place.put(&name, &serde_json::to_vec(&now)?)?;
         }
-        Ok(Held { row, doc, keys, secrets })
+        Ok(Held { row, doc, keys, secrets, lines })
     }
 
     async fn held(&self, team: Uuid) -> Result<Arc<Held>> {
@@ -303,11 +309,11 @@ impl Account {
             .notebooks
             .iter()
             .map(|b| {
-                let own = |s: &[u8]| team::open_name_to(h.row.id, b.id, self.account, &self.identity.x25519, s);
+                let own = |s: &[u8]| self.open_team_name(h.row.id, b.id, s);
                 let may = h.doc.role_in(&b.id, &self.account).is_some();
                 TeamNotebook {
                     id: b.id,
-                    name: b.name.as_deref().and_then(|s| h.keys.open_name(h.row.id, b.id, s).or_else(|_| own(s)).ok()),
+                    name: b.name.as_deref().and_then(|s| h.keys.open_name(h.row.id, b.id, s).ok().or_else(|| own(s))),
                     own_password: b.own_password,
                     bytes: b.bytes,
                     changed_ms: b.changed_ms,
@@ -321,6 +327,11 @@ impl Account {
             .collect();
         let s = h.row.space;
         Ok(Team { id: h.row.id, name, icon, role: me.role, people, pending, notebooks, used_bytes: s.used_bytes, quota_bytes: s.quota_bytes, per_person: s.per_person, editors: s.editors, payer: s.payer, seats: s.seats })
+    }
+
+    /// The name of a notebook that is sealed to each one.
+    fn open_team_name(&self, team: Uuid, notebook: Uuid, sealed: &[u8]) -> Option<String> {
+        self.keys().pairs().find_map(|p| team::open_name_to(team, notebook, self.account, p, sealed).ok())
     }
 
     fn own_team_invite(&self, h: &Held, i: &InviteSent) -> Option<TeamInvite> {
@@ -355,7 +366,7 @@ impl Account {
                     log::DELETED => TeamDid::Deleted,
                     _ => return None, // of a newer server
                 };
-                let name = r.notebook.zip(r.name).and_then(|(n, s)| h.keys.open_name(team, n, &s).or_else(|_| team::open_name_to(team, n, self.account, &self.identity.x25519, &s)).ok());
+                let name = r.notebook.zip(r.name).and_then(|(n, s)| h.keys.open_name(team, n, &s).ok().or_else(|| self.open_team_name(team, n, &s)));
                 Some(TeamEvent { at_ms: r.at_ms, what, who: r.who_email, whom: r.whom_email, notebook: r.notebook, notebook_name: name, role: r.role.as_deref().and_then(TeamRole::parse) })
             })
             .collect())
@@ -367,7 +378,8 @@ impl Account {
     /// [`team::MAX_ICON`] bytes). [`AccountError::NoTeamPlan`]: its plan pays for none; [`AccountError::HasTeam`]: for
     /// no more.
     pub async fn create_team(&self, name: &str, icon: &str) -> Result<Uuid> {
-        let (doc, identity, _) = TeamDoc::new(self.account, &self.identity.public(), name.trim(), icon).map_err(key_error)?;
+        self.up_to_date().await?;
+        let (doc, identity, _) = TeamDoc::new(self.account, &self.keys().identity.public(), name.trim(), icon).map_err(key_error)?;
         // Before the server has it, so that it cannot give another in its place.
         let pin = OwnerPin { account: doc.owner, ed25519: doc.identity.ed25519, version: 0, handed_by: None };
         let name = secrets::team_pin(self.account, doc.team);
@@ -393,13 +405,16 @@ impl Account {
             let h = self.held(team).await?;
             let s = h.admin()?;
             let mut doc = h.doc.next();
+            // Who took a device out has new keys: so has the team, or that device still opens it.
+            let late: Vec<TeamRole> = h.doc.outdated(&h.lines).iter().map(|m| m.role).collect();
+            doc.adopt(&h.lines);
             for a in &h.row.leaving {
                 doc.remove(*a).map_err(team_error)?;
             }
             for i in h.row.invites.iter().filter(|i| i.accepted.is_some()) {
                 let ok = self.own_team_invite(&h, i).zip(Secret::open_kept(&i.kept, &team::admin_key(s.identity()), i.id, team).ok()).zip(i.accepted.as_deref());
                 let Some(((v, secret), signed)) = ok else { continue };
-                match TeamAcceptance::verify(signed, &v, &secret, &doc) {
+                match TeamAcceptance::verify(signed, &v, &secret, &doc, &h.lines) {
                     Ok(a) => doc.admit(&a, v.role, s.identity(), &s.keys).map_err(key_error)?,
                     Err(e) => {
                         folio_log::warn("sync: an acceptance is not good", &[id_field("invite", i.id), ("reason", folio_log::text(e.to_string()))]);
@@ -412,9 +427,9 @@ impl Account {
                 return Ok(());
             }
             let role = |d: &TeamDoc, a: &Uuid| d.member(a).map(|m| m.role);
-            if h.doc.admins().any(|m| role(&doc, &m.account) != Some(TeamRole::Admin)) {
+            if h.doc.admins().any(|m| role(&doc, &m.account) != Some(TeamRole::Admin)) || late.contains(&TeamRole::Admin) {
                 doc.rotate(s).map_err(key_error)?;
-            } else if h.doc.members.iter().any(|m| role(&doc, &m.account).is_none()) {
+            } else if h.doc.members.iter().any(|m| role(&doc, &m.account).is_none()) || !late.is_empty() {
                 doc.rekey(s.identity(), &s.keys).map_err(key_error)?;
             }
             match self.t.cbor::<_, ()>("PUT", &format!("/teams/{team}"), Some(&PutTeam { doc: doc.sign(h.doc.owner, s.identity()) }), true).await {
@@ -535,7 +550,7 @@ impl Account {
         Ok(all
             .into_iter()
             .filter_map(|g| {
-                let secret = Secret::open_sealed(g.sealed.as_deref()?, &self.identity.x25519, g.id, g.team, self.account).ok()?;
+                let secret = self.keys().pairs().find_map(|p| Secret::open_sealed(g.sealed.as_deref()?, p, g.id, g.team, self.account).ok())?;
                 let id = g.id;
                 self.team_invitation(g, secret).inspect_err(|e| folio_log::warn("sync: an invitation does not check", &[id_field("invite", id), ("error", folio_log::err(e))])).ok()
             })
@@ -579,8 +594,9 @@ impl Account {
 
     /// Say yes. The team comes when the Folio of somebody who administrates it sees it.
     pub async fn accept_team(&self, i: &TeamInvitation) -> Result<()> {
+        self.up_to_date().await?;
         let ed = i.owner.identity.ed25519;
-        let acceptance = TeamAcceptance::sign(&i.invite, &ed, &i.secret, self.account, &self.identity, folio_log::now_ms());
+        let acceptance = TeamAcceptance::sign(&i.invite, &ed, &i.secret, self.account, &self.keys().identity, folio_log::now_ms());
         self.t.cbor::<_, ()>("POST", &format!("/team-invites/{}/accept", i.id), Some(&AcceptTeamInvite { acceptance }), true).await.map_err(invite_error)?;
         // Whatever team the server says it is, it has to come from who signed the invitation.
         let pin = OwnerPin { account: i.owner.account, ed25519: ed, version: 0, handed_by: None };
@@ -599,13 +615,28 @@ impl Account {
     // -------------------------------------------------------------- its notebooks
 
     /// The roster of a notebook this account owns, or of a team it administrates, and with what it signs the next.
+    ///
+    /// Everybody in it is there with the identity they have now: if somebody had another, the notebook gets new keys first.
     pub(crate) async fn lead_roster(&self, notebook: Uuid, store: Option<&Kept>, held: Option<&Arc<Held>>) -> Result<(Roster, u64, Lead)> {
-        let (r, head, signed) = self.roster_of(notebook, store).await?;
+        for _ in 0..TRIES {
+            let (r, head, lead, lines) = self.lead_roster_as_is(notebook, store, held).await?;
+            if r.outdated(&lines).is_empty() {
+                return Ok((r, head, lead));
+            }
+            self.new_epoch(notebook, store, held, &[]).await?;
+        }
+        bail!("the notebook does not settle")
+    }
+
+    /// [`Account::lead_roster`], and the identities its people have had.
+    pub(crate) async fn lead_roster_as_is(&self, notebook: Uuid, store: Option<&Kept>, held: Option<&Arc<Held>>) -> Result<(Roster, u64, Lead, Lines)> {
+        let (r, head, signed, lines) = self.roster_of(notebook, store).await?;
         if r.owner == self.account {
-            if r.member(&self.account).is_none_or(|m| m.identity != self.identity.public()) {
+            let own = self.keys();
+            if r.member(&self.account).is_none_or(|m| !own.knows(&m.identity.ed25519)) {
                 bail!("the roster lists this account with another identity key");
             }
-            return Ok((r, head, Lead::Mine(self.identity.clone(), AccountKey::from_bytes(self.ak.bytes()))));
+            return Ok((r, head, Lead::Mine(own), lines));
         }
         let knows = |h: &&Arc<Held>| h.secrets.is_some() && h.doc.signer(&r.owner).is_some();
         let h = match held.filter(knows) {
@@ -613,13 +644,13 @@ impl Account {
             None => self.holds().await?.iter().find(knows).cloned().context("only the notebook's owner changes its roster")?,
         };
         self.check_team_roster(&h.doc, notebook, &signed)?;
-        Ok((r, head, Lead::Team(h)))
+        Ok((r, head, Lead::Team(h), lines))
     }
 
     /// Of the team, by its document: this device may never have opened the notebook.
     fn check_team_roster(&self, doc: &TeamDoc, notebook: Uuid, signed: &[u8]) -> Result<OwnerPin> {
         let (signer, r) = Roster::peek(signed).map_err(key_error)?;
-        let pin = doc.roster_pin(signer, r.owner, r.version).context("the notebook's roster is not the team's")?;
+        let pin = doc.roster_pin(signer, r.owner, r.version, |ed| Roster::verify_with(signed, ed).is_ok()).context("the notebook's roster is not the team's")?;
         if r.member(&r.owner).is_none_or(|m| m.identity.ed25519 != pin.ed25519) {
             bail!("the notebook's roster has another identity of the team");
         }
@@ -671,12 +702,13 @@ impl Account {
             let (r, _) = self.verified_roster(notebook, store).await?;
             self.put_team_names(&h, notebook, name).await?;
             let keys = self.epoch_keys(notebook, &r).await?;
+            let own = self.keys();
             let mut next = r.next();
             next.owner = h.doc.owner;
             next.set_role(h.doc.owner, h.doc.identity, None, Some(Role::Owner));
-            next.set_role(self.account, self.identity.public(), None, Some(Role::Editor));
+            next.set_role(self.account, own.identity.public(), None, Some(Role::Editor));
             let envelopes = to_team(&h.doc, notebook, &keys)?;
-            match self.t.put_roster(notebook, PutRoster { roster: next.sign(self.account, &self.identity.ed25519), envelopes }).await {
+            match self.t.put_roster(notebook, PutRoster { roster: next.sign(self.account, &own.identity.ed25519), envelopes }).await {
                 Ok(()) => {
                     folio_log::info("sync: notebook moved to a team", &[id_field("notebook", notebook), id_field("team", team)]);
                     self.settle_after(team).await;
@@ -752,7 +784,7 @@ impl Account {
     /// It enters when an admin's Folio sees it. `with_recovery` makes a recovery key for it, to show once.
     pub async fn choose_team_password(&self, notebook: Uuid, password: &[u8], with_recovery: bool) -> Result<Option<RecoveryKey>> {
         let (slots, member_key, recovery) = self.new_member_key(notebook, password, with_recovery).await?;
-        let ask = Ask { notebook, account: self.account, member_key }.sign(&self.identity);
+        let ask = Ask { notebook, account: self.account, member_key }.sign(&self.keys().identity);
         self.t.cbor::<_, ()>("POST", &format!("/notebooks/{notebook}/team/ask"), Some(&PutAsk { ask, slots }), true).await.map_err(invite_error)?;
         folio_log::info("sync: password chosen for a team's notebook", &[id_field("notebook", notebook)]);
         Ok(recovery)
@@ -765,6 +797,7 @@ impl Account {
     /// Whether anything changed.
     pub async fn settle_teams(&self) -> Result<bool> {
         let _one = self.shared.settling.lock().await;
+        self.up_to_date().await?;
         let (mut changed, mut failed) = (false, None);
         for h in self.holds().await? {
             if h.secrets.is_some() {
@@ -790,8 +823,8 @@ impl Account {
                 _ => {}
             }
         }
-        let people = !h.row.leaving.is_empty() || h.row.invites.iter().any(|i| i.accepted.is_some());
-        let all = all || !h.row.leaving.is_empty();
+        let people = !h.row.leaving.is_empty() || h.row.invites.iter().any(|i| i.accepted.is_some()) || !h.doc.outdated(&h.lines).is_empty();
+        let all = all || !h.row.leaving.is_empty() || !h.doc.outdated(&h.lines).is_empty();
         if people {
             self.update_team(team, |_, _| Ok(())).await?;
             h = self.held(team).await?;
@@ -836,6 +869,8 @@ impl Account {
                     lower.push(m);
                 }
             }
+            // What they signed with, now and before.
+            let signers = |a: &Uuid| doc.member(a).map(|m| m.identity.ed25519).into_iter().chain(doc.past.iter().filter(|p| p.account == *a).map(|p| p.ed25519)).collect::<Vec<_>>().into_iter();
             let handover = r.owner != doc.owner;
             let mut next = r.next();
             let mut envelopes = Vec::new();
@@ -864,7 +899,7 @@ impl Account {
                     let mut member_key = None;
                     if r.own_password {
                         // The password is chosen by who will use it.
-                        let ask = k.asks.iter().filter_map(|a| Ask::verify(a, &m.identity.ed25519).ok()).find(|a| a.account == m.account && a.notebook == notebook);
+                        let ask = k.asks.iter().filter_map(|a| signers(&m.account).find_map(|ed| Ask::verify(a, &ed).ok())).find(|a| a.account == m.account && a.notebook == notebook);
                         let Some(a) = ask else { continue };
                         member_key = Some(a.member_key);
                     }
@@ -886,7 +921,7 @@ impl Account {
                     if have.len() != who.len() || !who.iter().all(|w| have.contains(w)) {
                         let name = k.names.iter().find_map(|n| match n.account {
                             None => h.keys.open_name(h.row.id, notebook, &n.sealed).ok(),
-                            Some(a) if a == self.account => team::open_name_to(h.row.id, notebook, a, &self.identity.x25519, &n.sealed).ok(),
+                            Some(a) if a == self.account => self.open_team_name(h.row.id, notebook, &n.sealed),
                             _ => None,
                         });
                         if let Some(name) = name {

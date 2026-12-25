@@ -91,7 +91,7 @@ impl Account {
             .pages
             .into_iter()
             .map(|r| {
-                let about = if r.by.is_none() { About::open(&self.ak, self.account, r.id, &r.about).ok() } else { None };
+                let about = if r.by.is_none() { About::open(&self.keys().ak, self.account, r.id, &r.about).ok() } else { None };
                 let link = if r.open { Some(page::address(&base, &r.slug, &[])) } else { about.as_ref().filter(|a| a.key.len() == 32).map(|a| page::address(&base, &r.slug, &a.key)) };
                 Published { id: r.id, notebook: r.notebook, slug: r.slug, open: r.open, find: r.find, at_ms: r.at_ms, bytes: r.bytes, about, withdrawn: r.withdrawn, by: r.by, link }
             })
@@ -106,7 +106,7 @@ impl Account {
             return Err(anyhow!("that is not a page to publish"));
         }
         let manifest = serde_json::to_vec(&p.manifest)?;
-        let about = p.about.seal(&self.ak, self.account, p.id).map_err(|e| anyhow!("{e}"))?;
+        let about = p.about.seal(&self.keys().ak, self.account, p.id).map_err(|e| anyhow!("{e}"))?;
         let p = Arc::new(p);
         let (p2, read2, m2) = (p.clone(), read.clone(), manifest.clone());
         let files = work(move || {
@@ -148,7 +148,7 @@ impl Account {
 
     /// Change what this account keeps of a page (`auto`, for one), without publishing it again.
     pub async fn put_page_about(&self, id: Uuid, about: &About) -> Result<()> {
-        let b = about.seal(&self.ak, self.account, id).map_err(|e| anyhow!("{e}"))?;
+        let b = about.seal(&self.keys().ak, self.account, id).map_err(|e| anyhow!("{e}"))?;
         let (s, r) = self.t.call("PUT", &format!("/pages/{id}/about"), Some(("application/octet-stream", b)), true).await?;
         WsTransport::check(s, &r)
     }

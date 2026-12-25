@@ -49,6 +49,7 @@ cloud-set-key-created = Creada el { $date }. Si generas otra, esta deja de valer
 cloud-set-key-none = No tienes ninguna.
 cloud-set-key-new = Generar una nueva…
 cloud-set-key-make = Crear…
+cloud-set-key-ended = Tu clave de recuperación ya no vale
 cloud-set-locked = Libretas bloqueadas
 cloud-set-locked-sync = Sincronizar con la libreta bloqueada
 cloud-set-locked-sync-sub = Lo que llega se guarda cifrado hasta que la abras.

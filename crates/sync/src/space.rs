@@ -94,7 +94,7 @@ impl Account {
             .backups
             .into_iter()
             .map(|r| CloudBackup {
-                about: Sealer::new(&self.ak, self.account, r.id).open_about(&r.about).ok(),
+                about: Sealer::new(&self.keys().ak, self.account, r.id).open_about(&r.about).ok(),
                 id: r.id,
                 notebook: r.notebook,
                 at_ms: r.at_ms,
@@ -128,7 +128,7 @@ impl Account {
         .await?;
         let pieces = u32::try_from(backup::pieces(len)).ok().filter(|n| *n <= MAX_PIECES).context("the backup is too large")?;
         let id = Uuid::new_v4();
-        let sealer = Arc::new(Sealer::new(&self.ak, self.account, id));
+        let sealer = Arc::new(Sealer::new(&self.keys().ak, self.account, id));
         let about = sealer.seal_about(&About { name: name.into(), len, sha256, made_ms: folio_log::now_ms(), locked, device: device.into() }).map_err(|e| anyhow!("{e}"))?;
         let bytes = backup::sealed_len(len);
         let mut halfway = Halfway(Some((self.t.clone(), id)));
@@ -173,7 +173,7 @@ impl Account {
         if u64::from(b.pieces) != backup::pieces(about.len) {
             bail!("the backup is damaged");
         }
-        let sealer = Arc::new(Sealer::new(&self.ak, self.account, b.id));
+        let sealer = Arc::new(Sealer::new(&self.keys().ak, self.account, b.id));
         let part = dest.with_extension("part");
         let r = self.fetch_pieces(b, &about, sealer, &part, &progress).await.and_then(|()| fs::rename(&part, dest).map_err(Into::into));
         if r.is_err() {

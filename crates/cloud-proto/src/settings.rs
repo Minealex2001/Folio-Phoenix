@@ -84,15 +84,16 @@ impl Doc {
         if !valid_len(sealed.len()) {
             return Err(KeyError::Malformed);
         }
-        let plain = crypto::unwrap(&ak.settings_key(account), &ad(account), sealed, sealed.len() - WRAP_OVERHEAD)?;
+        let plain = ak.try_each(|ak| crypto::unwrap(&ak.settings_key(account), &ad(account), sealed, sealed.len() - WRAP_OVERHEAD))?;
         let n = u32::from_be_bytes(plain[..4].try_into().expect("four bytes")) as usize;
         ciborium::from_reader(plain.get(4..4usize.saturating_add(n)).ok_or(KeyError::Malformed)?).map_err(|_| KeyError::Malformed)
     }
 }
 
-/// What a device notes of a value to know later whether it is another, without keeping it (some are keys).
+/// What a device notes of a value to know later whether it is another, without keeping it (some are keys). It never leaves
+/// the device, and a new account key does not change it.
 pub fn digest(ak: &AccountKey, account: Uuid, key: &str, v: &str) -> String {
-    let d = crypto::hkdf32(v.as_bytes(), &ak.settings_key(account)[..], &[b"noted\0", key.as_bytes()]);
+    let d = crypto::hkdf32(v.as_bytes(), &ak.first().settings_key(account)[..], &[b"noted\0", key.as_bytes()]);
     d[..12].iter().map(|b| format!("{b:02x}")).collect()
 }
 

@@ -485,6 +485,8 @@ La AK va guardada en el servidor, envuelta en **ranuras**, como hoy la DEK local
 | **Clave de recuperación de la cuenta** | 8 grupos de 4 caracteres (el formato de las libretas), mostrada una vez | Todos |
 | **Este dispositivo** | La AK en el llavero del sistema de cada dispositivo con la sesión abierta | El dispositivo; en el día a día no se pide nada |
 
+- **Al quitar un equipo la AK cambia** (dueño, 2026-12-25), y con ella la identidad, sin que nadie tenga que hacer nada en los demás
+  (`docs/FOLIO_CLOUD_CRIPTO.md`, «Clave nueva al quitar un equipo»).
 - **Crear la cuenta:**
   1. Correo verificado con un código.
   2. Passkey.

@@ -618,7 +618,7 @@ impl Transport for MemoryTransport {
         let (roster, _) = s.rosters.get(&notebook).cloned().ok_or(Rejected(Reject::UnknownNotebook))?;
         let devices = s.device_lists.iter().map(|(a, d)| SignedDevices { account: *a, signed: d.clone() }).collect();
         let head = s.batches.get(&notebook).and_then(|v| v.last()).map_or(0, |b| b.seq);
-        Ok(RosterBundle { roster, handovers: Vec::new(), devices, head })
+        Ok(RosterBundle { roster, handovers: Vec::new(), devices, head, lines: Vec::new() })
     }
 
     async fn put_roster(&self, notebook: Uuid, req: PutRoster) -> Result<()> {

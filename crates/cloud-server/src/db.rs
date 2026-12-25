@@ -18,6 +18,7 @@ use crate::pages::SCHEMA_14;
 use crate::billing::store::SCHEMA_16;
 use crate::ink::SCHEMA_18;
 use crate::license::SCHEMA_17;
+use crate::rotate::SCHEMA_19;
 use crate::settings::SCHEMA_15;
 use crate::plans::{FREE, SCHEMA_10};
 use folio_cloud_proto::Uuid;
@@ -36,7 +37,7 @@ use sha2::{Digest, Sha256};
 /// (`oauth/db.rs`). 10: plans, backups and versions (`plans.rs`). 11: sessions on somebody else's computer.
 /// 12: C7 (`invites.rs`: invitations to notebooks, and members that left). 13: teams (`teams.rs`).
 /// 14: published pages (`pages.rs`).
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 19;
 
 /// Added in 11. `brief`: a browser on somebody else's computer ([`Db::make_brief`]).
 const SCHEMA_11: &str = "ALTER TABLE devices ADD COLUMN brief INTEGER NOT NULL DEFAULT 0;";
@@ -276,7 +277,7 @@ impl Db {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         // What each older schema still needs: all that came after it.
-        const STEPS: [&str; 17] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16, SCHEMA_17, SCHEMA_18];
+        const STEPS: [&str; 18] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16, SCHEMA_17, SCHEMA_18, SCHEMA_19];
         let steps: Option<&[&str]> = match v {
             0 => Some(&STEPS),
             2..SCHEMA_VERSION => Some(&STEPS[v as usize - 1..]),
@@ -450,6 +451,7 @@ impl Db {
             return Ok(None);
         }
         tx.execute("DELETE FROM sessions WHERE device_id = ?1", [&dev])?;
+        tx.execute("DELETE FROM key_boxes WHERE device_id = ?1", [&dev])?;
         let last: i64 = tx.query_row("SELECT COALESCE(MAX(last), 0) FROM device_counters WHERE device_id = ?1", [&dev], |r| r.get(0))?;
         tx.commit()?;
         Ok(Some(last as u64))
@@ -616,11 +618,19 @@ impl Db {
     }
 
     /// Put these slots and, with a recovery slot, the hash of its key's proof (all or none).
-    pub fn put_account_slots(&mut self, account: Uuid, slots: &[Slot], recovery_proof_hash: Option<&[u8]>) -> Result<()> {
+    /// Whether they bring another recovery key (the same one may come again, to be renewed later).
+    pub fn put_account_slots(&mut self, account: Uuid, slots: &[Slot], recovery_proof_hash: Option<&[u8]>) -> Result<bool> {
         let tx = self.conn.transaction()?;
+        let id = account.to_string();
+        let had: Option<Vec<u8>> = tx.query_row("SELECT recovery_proof_hash FROM accounts WHERE id = ?1", [&id], |r| r.get(0)).optional()?.flatten();
+        let new = recovery_proof_hash.is_some_and(|h| had.as_deref() != Some(h));
+        let made: Option<i64> = tx.query_row("SELECT updated_at FROM account_slots WHERE account_id = ?1 AND kind = 'recovery'", [&id], |r| r.get(0)).optional()?;
         Self::account_slots_in(&tx, account, slots, recovery_proof_hash)?;
+        if let (false, Some(at)) = (new, made) {
+            tx.execute("UPDATE account_slots SET updated_at = ?2 WHERE account_id = ?1 AND kind = 'recovery'", params![id, at])?;
+        }
         tx.commit()?;
-        Ok(())
+        Ok(new)
     }
 
     fn account_slots_in(tx: &rusqlite::Transaction, account: Uuid, slots: &[Slot], recovery_proof_hash: Option<&[u8]>) -> Result<()> {
@@ -1279,9 +1289,9 @@ impl Db {
 mod tests {
     use super::*;
 
-    /// A database of an earlier version (schema 2 to 16) opens, keeps what it had and gets what is new.
+    /// A database of an earlier version (schema 2 to 18) opens, keeps what it had and gets what is new.
     #[test]
-    fn schemas_2_to_16_are_migrated() {
+    fn schemas_2_to_18_are_migrated() {
         migrated(2, SCHEMA);
         migrated(3, &format!("{SCHEMA} {SCHEMA_3}"));
         migrated(4, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4}"));
@@ -1296,6 +1306,7 @@ mod tests {
         migrated(14, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12} {SCHEMA_13} {SCHEMA_14}"));
         migrated(15, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12} {SCHEMA_13} {SCHEMA_14} {SCHEMA_15}"));
         migrated(16, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12} {SCHEMA_13} {SCHEMA_14} {SCHEMA_15} {SCHEMA_16}"));
+        migrated(18, &[SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16, SCHEMA_17, SCHEMA_18].concat());
     }
 
     fn migrated(from: i64, schema: &str) {
