@@ -188,7 +188,8 @@ class WholeTest {
         find(By.checked(true).hasDescendant(By.desc("Llamar")))
 
         tap(tr("mobile-calendar"))
-        press(tr("mobile-event-new"))
+        // The section comes sliding, and its button with it.
+        still(tr("mobile-event-new")).click()
         type(tr("cal-sheet-title-placeholder"), "Dentista")
         tap(tr("mobile-event-keep"))
         find(By.textContains("Dentista"))

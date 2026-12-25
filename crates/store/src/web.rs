@@ -89,6 +89,9 @@ thread_local! {
     /// Nothing is kept ([`forget`]).
     static AWAY: Cell<bool> = const { Cell::new(false) };
     static FILES_HERE: RefCell<Option<Rc<Files>>> = const { RefCell::new(None) };
+    /// The secrets are on their way to the browser's storage, and they changed since they last left.
+    static KEEPING: Cell<bool> = const { Cell::new(false) };
+    static CHANGED: Cell<bool> = const { Cell::new(false) };
     static SECRETS: RefCell<BTreeMap<String, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
@@ -529,7 +532,7 @@ pub async fn start(name: &str) -> Result<()> {
 
 /// Something written is not in the browser's storage yet.
 pub fn busy() -> bool {
-    FILES_HERE.with(|h| h.borrow().as_ref().is_some_and(|f| f.busy()))
+    (KEEPING.get() && !AWAY.get()) || FILES_HERE.with(|h| h.borrow().as_ref().is_some_and(|f| f.busy()))
 }
 
 /// Why the last change could not be saved (there is no space, or the browser does not let it).
@@ -566,20 +569,25 @@ pub fn secret(name: &str) -> Option<Vec<u8>> {
 
 /// Keep it, or forget it.
 pub fn set_secret(name: &str, value: Option<&[u8]>) {
-    let all = SECRETS.with(|s| {
+    SECRETS.with(|s| {
         let mut s = s.borrow_mut();
         match value {
             Some(v) => drop(s.insert(name.into(), v.to_vec())),
             None => drop(s.remove(name)),
         }
-        serde_json::to_vec(&*s).unwrap_or_default()
     });
-    if AWAY.get() {
+    CHANGED.set(true);
+    if AWAY.get() || KEEPING.replace(true) {
         return;
     }
+    // One at a time: of two on their way, the older one could be the last to arrive.
     spawn_local(async move {
-        if let Err(e) = keep(&all).await {
-            folio_log::error("store: the browser did not keep a key", &[("error", folio_log::err(&why(e)))]);
+        while CHANGED.take() && !AWAY.get() {
+            let all = SECRETS.with(|s| serde_json::to_vec(&*s.borrow()).unwrap_or_default());
+            if let Err(e) = keep(&all).await {
+                folio_log::error("store: the browser did not keep a key", &[("error", folio_log::err(&why(e)))]);
+            }
         }
+        KEEPING.set(false);
     });
 }
