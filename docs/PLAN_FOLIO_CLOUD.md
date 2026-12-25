@@ -1416,7 +1416,8 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 **Después, sin fecha:** plan Familiar; tinta y Quill Cloud; sincronizar por la red local sin nube; Empresa (SSO y auditoría);
 comentarios; passkey nativa en macOS (necesita la app firmada).
 
-**Descartado por ahora:** llevar los ajustes generales de un equipo a otro. El Folio anterior lo hacía; aquí son de cada equipo (6.6).
+**Ajustes en todos los equipos** (pedido por el dueño el 2026-12-25; antes estaba descartado): los ajustes generales y las claves de los
+proveedores de IA, cifrados con la clave de la cuenta, ajuste por ajuste. Maqueta `crates/ui/mockup/ajustes-nube/`, sin aprobar todavía.
 
 ### 10.2 Lo que se ha ido haciendo
 

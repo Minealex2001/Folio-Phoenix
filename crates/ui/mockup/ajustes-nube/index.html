@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Folio · Ajustes en todos tus equipos</title>
+<meta name="claude:search" content="Maqueta interactiva de Folio: sincronizar los ajustes y las claves de los proveedores de IA entre los equipos de una cuenta, qué pasa si el mismo ajuste cambia en dos sitios, y la primera vez en un equipo nuevo.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap">
+<style>
+:root{--chrome:#f0efea;--content:#fbfaf6;--surface:#fff;--sunken:#f6f4ef;--hover:#e9e8e2;--sub:#e4e3dc;--border:#d9d8d0;--strong:#171814;--text:#24251f;--muted:#5d5e55;--accent:#5e7a2e;--soft:#d9dcc8;--atext:#3c5118;--warn:#a8681a;--out:cubic-bezier(.22,1,.36,1)}
+*{box-sizing:border-box}body{margin:0;background:#22231f;color:#ddd;font:14px/1.45 Inter,system-ui,sans-serif}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+nav{position:sticky;top:0;z-index:9;display:flex;gap:6px;overflow-x:auto;padding:10px 12px;background:#191a17;border-bottom:1px solid #34352f}
+nav button{flex:none;padding:7px 12px;border-radius:8px;border:1px solid #3a3b35;color:#c9cabf}nav button.on{background:#a9c06a;border-color:#a9c06a;color:#161a0c}
+#what{padding:12px 16px;max-width:1280px;margin:auto;color:#c9cabf}
+#wrap{margin:0 auto 40px;overflow:hidden}
+#st{position:relative;transform-origin:0 0;overflow:hidden;color:var(--text);user-select:none}
+#st.pc{width:1280px;height:800px;background:url(escritorio.webp) 0 0/1280px 800px}
+#st.ph{width:412px;height:839px;background:var(--content);border-radius:26px;padding:18px 16px}
+.menu{position:absolute;left:300px;top:398px;width:222px;height:371px;background:var(--content)}
+.menu div{position:absolute;display:flex;align-items:center;height:32px;border-radius:7px;padding-left:10px}
+.menu .s{left:35px;width:178px;color:var(--muted)}.menu .s.on{background:var(--sub);color:var(--strong)}
+.menu .b{left:6px;width:207px;height:38px;padding-left:37px;color:var(--strong)}.menu i{position:absolute;left:26px;top:2px;width:1px;height:234px;background:var(--border)}
+.page{position:absolute;left:530px;top:43px;width:750px;height:727px;background:var(--content);padding:26px 34px 0 36px;overflow:hidden}
+h3{margin:0 0 9px 4px;font:400 12px/1.4 Inter;letter-spacing:.02em;color:var(--muted);text-transform:uppercase}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:11px;margin-bottom:24px;overflow:hidden}
+.row{display:flex;align-items:center;gap:14px;padding:13px 16px;min-height:64px}.row+.row{border-top:1px solid var(--border)}
+.row>div:first-child{flex:1;min-width:0}.t{color:var(--strong)}.d{color:var(--muted);font-size:13px}
+.sw{flex:none;width:32px;height:18px;border-radius:9px;background:var(--sub);border:1px solid #c9c8bf;position:relative;transition:background .2s}
+.sw:after{content:"";position:absolute;left:2px;top:1px;width:14px;height:14px;border-radius:50%;background:#4a4b44;transition:.22s var(--out)}
+.sw.on{background:var(--accent);border-color:var(--accent)}.sw.on:after{left:15px;background:#fff}
+.row+div>.row:first-child{border-top:1px solid var(--border)}.off{opacity:.45;pointer-events:none;transition:opacity .2s}
+.seg{flex:none;display:flex;gap:2px;padding:3px;border-radius:9px;border:1px solid var(--border);background:var(--sunken)}
+.seg button{padding:4px 11px;border-radius:6px;color:var(--muted);text-align:left;line-height:1.3}.seg button small{display:block;font-size:11px}
+.seg button.on{background:var(--surface);box-shadow:0 1px 3px rgba(0,0,0,.14);color:var(--strong)}
+.btn{flex:none;padding:7px 13px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--strong)}.btn.main{background:var(--accent);border-color:var(--accent);color:#fff}
+.toast{position:absolute;right:14px;bottom:106px;width:410px;display:flex;gap:12px;align-items:center;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:11px;box-shadow:0 12px 32px rgba(40,40,30,.2);animation:up .3s var(--out)}
+.toast div{flex:1}.toast button{color:var(--atext);font-weight:500}
+.new{animation:up .3s var(--out)}@keyframes up{from{opacity:0;transform:translateY(8px)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.chip{display:inline-block;margin-left:7px;padding:1px 7px;border-radius:9px;background:var(--sunken);border:1px solid var(--border);font-size:11px;color:var(--muted)}
+.pick{display:flex;gap:10px;padding:0 16px 14px}.pick button{flex:1;text-align:left;border:1px solid var(--border);border-radius:9px;padding:11px 13px}.pick button.on{border-color:var(--accent);background:#e9ebdd}
+.ph h1{font:600 19px/1.3 Inter;color:var(--strong);margin:4px 0 24px;display:flex;gap:14px}.ph .card{border-radius:16px}.ph .row{flex-wrap:wrap}.ph .row>div:first-child{flex:1 1 200px}.ph .seg{width:100%}.ph .seg button{flex:1}
+</style></head><body><nav id="n"></nav><div id="what"></div><div id="wrap"><div id="st"></div></div>
+<script>
+const s={at:0,all:1,look:1,quill:1,keys:1,c:{tema:0,sem:1},left:['tema','sem'],first:0,done:0};
+const T=[["Ajustes","Folio Cloud › «Ajustes», una página nueva. Cada cosa se puede apagar en este equipo."],["Cambiado en dos sitios","Solo pasa si cambias el mismo ajuste en dos equipos sin conexión. Se usa el último; Folio avisa y eliges si quieres."],["Un equipo nuevo","Al entrar con tu cuenta en un equipo que ya tenía sus ajustes, pregunta una vez. Si está recién instalado, trae los de tu cuenta sin preguntar."],["Lo de cada equipo","Lo que depende del ordenador no viaja y lo dice."],["Teléfono","Lo mismo en el teléfono. Sus herramientas y gestos solo van a otros teléfonos."]];
+const $=i=>document.getElementById(i),sw=k=>`<button class="sw ${s[k]?'on':''}" data-k="${k}"></button>`,row=(t,d,x)=>`<div class="row"><div><div class="t">${t}</div>${d?`<div class="d">${d}</div>`:''}</div>${x||''}</div>`;
+const chip='<span class="chip">Solo este equipo</span>';
+const opts=()=>`<h3>Sincronizar</h3><div class="card">${row('Sincronizar ajustes',s.all?'Cifrados. Al día en 3 equipos.':'Este equipo guarda los suyos.',sw('all'))}<div class="${s.all?'':'off'}">${row('Aspecto y uso','Tema, color, editor, calendario y reuniones.',sw('look'))}${row('Quill','Proveedores, modelos y permisos.',sw('quill'))}${row('Claves de los proveedores','Folio Cloud no puede leerlas.',sw('keys'))}</div></div>`;
+const C={tema:['Tema',['Oscuro','PC de casa · 18:04'],['Claro','Portátil · 17:40']],sem:['La semana empieza en',['Domingo','PC de casa · ayer'],['Lunes','Portátil · hoy']]};
+const clash=()=>s.left.length?`<div class="new"><h3>Cambiado en dos sitios</h3><div class="card">${s.left.map(k=>`<div class="row"><div><div class="t">${C[k][0]}</div></div><div class="seg">${[0,1].map(i=>`<button class="${s.c[k]==i?'on':''}" data-c="${k}" data-i="${i}">${C[k][i+1][0]}<small>${C[k][i+1][1]}</small></button>`).join('')}</div><button class="btn" data-ok="${k}">Listo</button></div>`).join('')}</div></div>`:'';
+const menu=`<div class="menu"><i></i>${['Cuenta','Ajustes','Equipo','Publicado','Dispositivos','Seguridad','Servidor'].map((x,i)=>`<div class="s ${i==1?'on':''}" style="top:${2+i*34}px">${x}</div>`).join('')}<div class="b" style="top:243px">Quill e IA</div><div class="b" style="top:284px">Reuniones</div><div class="b" style="top:325px">Integraciones</div></div>`;
+function draw(){$('n').innerHTML=T.map((t,i)=>`<button class="${s.at==i?'on':''}" data-at="${i}">${t[0]}</button>`).join('');$('what').textContent=T[s.at][1];
+ const st=$('st');st.className=s.at==4?'ph':'pc';let h='';
+ if(s.at==0)h=menu+`<div class="page">${opts()}</div>`;
+ if(s.at==1)h=menu+`<div class="page">${clash()}${opts()}</div>`+(s.left.length==2?`<div class="toast"><div>«Tema» también cambió en Portátil</div><button data-ok="tema" data-u="1">Usar «Claro»</button><button data-ok="tema" style="color:var(--muted)">✕</button></div>`:'');
+ if(s.at==2)h=menu+`<div class="page">${s.done?'':`<div class="new"><h3>Este equipo</h3><div class="card"><div class="row"><div><div class="t">¿Qué ajustes usamos aquí?</div><div class="d">Los de este equipo y los de tu cuenta no son iguales.</div></div></div><div class="pick"><button class="${s.first==0?'on':''}" data-f="0"><div class="t">Los de tu cuenta</div><div class="d">Como en Portátil</div></button><button class="${s.first==1?'on':''}" data-f="1"><div class="t">Los de este equipo</div><div class="d">Y se llevan a los demás</div></button></div><div class="row" style="justify-content:flex-end"><button class="btn" data-d="2">No sincronizar aquí</button><button class="btn main" data-d="1">Usar</button></div></div></div>`}${opts()}</div>`;
+ if(s.at==3)h=menu+`<div class="page">${opts()}<h3>Así se ve en los demás ajustes</h3><div class="card">${row('Seguir en la bandeja al cerrar la ventana'+chip,'',sw('b1'))}${row('Micrófono'+chip,'','<span class="btn">Predeterminado</span>')}${row('Tamaño'+chip,'','<div class="seg"><button>Compacto</button><button class="on">Normal</button><button>Grande</button></div>')}${row('Tema','','<div class="seg"><button class="on">Sistema</button><button>Oscuro</button><button>Claro</button></div>')}</div></div>`;
+ if(s.at==4)h=`<h1><span>‹</span>Ajustes sincronizados</h1>${clash()}${opts()}`;
+ st.innerHTML=h;fit()}
+function fit(){const w=s.at==4?412:1280,H=s.at==4?839:800,k=Math.min(1,innerWidth/w);$('st').style.transform=`scale(${k})`;$('wrap').style.width=w*k+'px';$('wrap').style.height=H*k+'px'}
+s.b1=1;document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;if(d.at){s.at=+d.at;s.left=['tema','sem'];s.done=0}if(d.k)s[d.k]=!s[d.k];if(d.c)s.c[d.c]=+d.i;if(d.ok){if(d.u)s.c.tema=1;s.left=s.left.filter(x=>x!=d.ok)}if(d.f)s.first=+d.f;if(d.d){s.done=1;if(d.d==2)s.all=0}draw()});addEventListener('resize',fit);draw();
+</script></body></html>

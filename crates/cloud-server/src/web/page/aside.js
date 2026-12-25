@@ -7,7 +7,7 @@ const $ = (id) => document.getElementById(id);
 const whole = location.origin + at + location.hash;
 
 $("back").href = at + location.hash;
-$("web").href = "https://app.folio.com.es/#copy=" + encodeURIComponent(whole);
+$("web").href += "#copy=" + encodeURIComponent(whole);
 
 const copy = $("copy");
 const label = copy.textContent;

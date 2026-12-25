@@ -93,6 +93,8 @@ async fn an_open_page_is_read_by_anybody_until_it_is_taken_out() {
     for there in ["<title>Viaje &amp; &lt;más&gt;</title>", "Ana &lt;b&gt;", "href=\"/p/viaje-a-lisboa/1\"", "src=\"/p/viaje-a-lisboa/f/3\"", "Duplicar en mi Folio", "Hecho con Folio"] {
         assert!(g.body.contains(there), "{there}: {}", g.body);
     }
+    // This server has no Folio for the browser: Folio's website takes the copy.
+    assert!(get(&format!("{link}/copy"), None).await.body.contains("href=\"https://app.folio.com.es/\""));
     let g = get(&format!("{link}/1"), None).await;
     assert!(g.status == 200 && g.body.contains("Sol.") && g.body.contains("class=\"crumbs\""));
     // Never a page by itself.
@@ -211,6 +213,19 @@ async fn who_edits_publishes_and_who_leads_sees_it() {
     assert_eq!((seen.len(), seen[0].by.as_deref(), &seen[0].about), (1, Some("leo@example.test"), &None));
     a.acct.unpublish_page(seen[0].id).await.unwrap();
     assert!(b.acct.pages().await.unwrap().pages.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_with_its_own_web_takes_the_copy_there() {
+    let web = tempfile::tempdir().unwrap();
+    std::fs::write(web.path().join("index.html"), "<!doctype html>").unwrap();
+    let srv = Server::start(&["--web-dir", web.path().to_str().unwrap()]);
+    let mut a = Client::signup(&srv, "ana@example.test", "a").await;
+    a.create_local();
+    let nb = a.publish().await;
+    a.acct.publish_page(page(nb, "viaje", true), read(HTMLS[0]), quiet()).await.unwrap();
+    let g = get(&format!("{}/p/viaje/copy", srv.base), None).await;
+    assert!(g.status == 200 && g.body.contains("id=\"web\" class=\"button\" href=\"/\""), "{}", g.body);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

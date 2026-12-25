@@ -587,9 +587,15 @@ fn send(status: StatusCode, kind: &str, csp: &'static str, body: impl Into<axum:
     r
 }
 
+/// Folio in the browser, to take a copy there: this server's own if it has one, and if not Folio's website.
+fn folio_web(app: &App, here: &Here) -> String {
+    let own = app.cfg.web_dir.as_ref().and_then(|_| if here.is_none() { Some(String::new()) } else { app.cfg.public_url.clone() });
+    format!("{}/", own.as_deref().unwrap_or("https://app.folio.com.es").trim_end_matches('/'))
+}
+
 /// One of the small pages around a published one. `view`: which of its sections.
-fn aside(here: &Here, lang: Lang, slug: &str, view: &str, status: StatusCode) -> Response {
-    let mut t = include_str!("web/page/aside.html").replace("{{lang}}", lang.code()).replace("{{root}}", root(here)).replace("{{slug}}", slug).replace("{{view}}", view);
+fn aside(here: &Here, lang: Lang, slug: &str, view: &str, web: &str, status: StatusCode) -> Response {
+    let mut t = include_str!("web/page/aside.html").replace("{{web}}", &esc(web)).replace("{{lang}}", lang.code()).replace("{{root}}", root(here)).replace("{{slug}}", slug).replace("{{view}}", view);
     for (k, v) in texts(lang) {
         t = t.replace(&format!("{{{{{k}}}}}"), v);
     }
@@ -641,7 +647,7 @@ pub async fn view_n(State(app): State<Arc<App>>, here: Here, headers: HeaderMap,
         let to = page_at(&format!("https://{name}/{slug}"), n as usize);
         return Ok((StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, to)]).into_response());
     }
-    let none = || Ok(aside(&here, lang, "", "gone", StatusCode::NOT_FOUND));
+    let none = || Ok(aside(&here, lang, "", "gone", "", StatusCode::NOT_FOUND));
     let Some(p) = live(&app, &slug).await? else { return none() };
     let at = format!("{}/{slug}", root(&here));
     let head = HEAD.replace("{{lang}}", lang.code()) + &format!("<link rel=\"stylesheet\" href=\"{}/_/page.css\">\n", root(&here));
@@ -726,16 +732,19 @@ pub async fn file(State(app): State<Arc<App>>, Path((slug, n)): Path<(String, u3
 pub async fn copy(State(app): State<Arc<App>>, here: Here, headers: HeaderMap, Path(slug): Path<String>) -> Res {
     let lang = accept_lang(&headers);
     Ok(match live(&app, &slug).await? {
-        Some(p) if !p.open || manifest_of(&app, &p).await?.copy.is_some() => aside(&here, lang, &slug, "copy", StatusCode::OK),
-        _ => aside(&here, lang, "", "gone", StatusCode::NOT_FOUND),
+        Some(p) if !p.open || manifest_of(&app, &p).await?.copy.is_some() => {
+            let web = folio_web(&app, &here);
+            aside(&here, lang, &slug, "copy", &web, StatusCode::OK)
+        },
+        _ => aside(&here, lang, "", "gone", "", StatusCode::NOT_FOUND),
     })
 }
 
 pub async fn report(State(app): State<Arc<App>>, here: Here, headers: HeaderMap, Path(slug): Path<String>) -> Res {
     let lang = accept_lang(&headers);
     Ok(match live(&app, &slug).await? {
-        Some(p) => aside(&here, lang, &slug, if p.open { "report" } else { "report sealed" }, StatusCode::OK),
-        None => aside(&here, lang, "", "gone", StatusCode::NOT_FOUND),
+        Some(p) => aside(&here, lang, &slug, if p.open { "report" } else { "report sealed" }, "", StatusCode::OK),
+        None => aside(&here, lang, "", "gone", "", StatusCode::NOT_FOUND),
     })
 }
 
@@ -789,7 +798,7 @@ pub async fn part(Path(name): Path<String>) -> Response {
 }
 
 pub async fn nothing(here: Here, headers: HeaderMap) -> Response {
-    aside(&here, accept_lang(&headers), "", "gone", StatusCode::NOT_FOUND)
+    aside(&here, accept_lang(&headers), "", "gone", "", StatusCode::NOT_FOUND)
 }
 
 /// Before any route: at the pages' own name, `/x` is `/p/x`, and nothing else of this server answers.
