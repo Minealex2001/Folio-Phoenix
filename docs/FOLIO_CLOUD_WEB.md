@@ -3,14 +3,14 @@
 **Para quién es:** la IA (o persona) que hace la página web de Folio en **https://minealexgames.com** (`/es/folio`, `/en/folio`; Next.js
 en Vercel). Es la **página principal de Folio**: descargas, actualizaciones, planes de Folio Cloud, pagos y la cuenta. No hace falta
 leer nada más del repositorio para empezar. **Tu encargo, por pasos y con lo que cumple cada uno, está en la sección 12.**
-**Fecha:** 2026-12-25 (fase C9, pagos). **Servidor:** `folio-cloud` 0.1.0.
+**Fecha:** 2026-12-25 (fase C9, pagos: hecha en el servidor). **Servidor:** `folio-cloud` 0.1.0.
 
 **En una frase:** la persona entra en minealexgames.com **con la misma cuenta que usa en la app Folio**, y allí ve su plan, lo paga y
 lo gestiona. No hay una cuenta aparte de Minealex Games.
 
 ## 0. Lee esto primero
 
-1. **Marcas.** **[HECHO]**: el servidor ya lo hace. **[C9]**: el contrato está cerrado y se está programando; hasta entonces da 404. Haz la web
+1. **Marcas.** **[HECHO]**: el servidor ya lo hace. **[C10]**: el contrato está cerrado y falta programarlo; hasta entonces da 404. Haz la web
    contra el contrato con datos de mentira (sección 10) y cámbiala a la API real sin tocar las pantallas.
 2. **Las cuentas son de Folio, no de la web.** La web no guarda contraseñas, no crea su propia tabla de usuarios con clave y
    no manda códigos de acceso. Usa «Iniciar sesión con Folio», como se usa «Iniciar sesión con Google».
@@ -108,7 +108,7 @@ framework y no lo programes a mano.
 | Descubrimiento | `GET /.well-known/openid-configuration` (de aquí salen las demás direcciones) |
 | Rutas | `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, `/oauth/jwks` |
 | Tipo de cliente | Confidencial: `client_id` + `client_secret`, este solo en el servidor de la web |
-| Permisos (*scopes*) | `openid email account:read billing licenses`. Los dos últimos son **[C9]**: un servidor anterior los ignora, y la respuesta dice en `scope` los que ha dado |
+| Permisos (*scopes*) | `openid email account:read billing licenses`. La respuesta dice en `scope` los que ha dado: un servidor sin actualizar no da los dos últimos |
 | Firma del `id_token` | `ES256` (la dice el descubrimiento). Si configuras las rutas a mano en Auth.js, pon `id_token_signed_response_alg: "ES256"` en `client` |
 | Autenticación en `/oauth/token` | `client_secret_basic` o `client_secret_post` |
 | Idioma de la página | `ui_locales=es` o `ui_locales=en`; si falta, el del navegador |
@@ -148,15 +148,15 @@ Contenido del `id_token`:
 
 | Ruta | Qué hace | Permiso | Estado |
 |---|---|---|---|
-| `GET /web/v1/catalog` | Planes, licencias y precios a la venta | Ninguno | **[C9]** |
-| `GET /web/v1/account` | Cuenta, plan y espacio | `account:read` | **[HECHO]**; lo marcado abajo, **[C9]** |
-| `POST /web/v1/quote` | Cuánto saldría, también con un código de descuento | `billing` | **[C9]** |
-| `POST /web/v1/checkout` | Crea un pago y da la dirección a la que ir | `billing` | **[C9]** |
-| `POST /web/v1/portal` | Dirección para cambiar de plan o de tarjeta, ver facturas o cancelar | `billing` | **[C9]** |
-| `POST /web/v1/student/start`, `/student/verify` | Comprobar el correo universitario | `billing` | **[C9]** |
-| `GET /web/v1/licenses` | Licencias de servidor propio compradas | `licenses` | **[C9]** |
-| `GET /web/v1/activations/{código}` | Datos de un servidor que pide activarse | `licenses` | Fase C10 |
-| `POST /web/v1/activations/{código}/approve` | Aprueba esa activación con una licencia | `licenses` | Fase C10 |
+| `GET /web/v1/catalog` | Planes, licencias y precios a la venta | Ninguno | **[HECHO]** |
+| `GET /web/v1/account` | Cuenta, plan y espacio | `account:read` | **[HECHO]** |
+| `POST /web/v1/quote` | Cuánto saldría, también con un código de descuento | `billing` | **[HECHO]** |
+| `POST /web/v1/checkout` | Crea un pago y da la dirección a la que ir | `billing` | **[HECHO]** |
+| `POST /web/v1/portal` | Dirección para cambiar de plan o de tarjeta, ver facturas o cancelar | `billing` | **[HECHO]** |
+| `POST /web/v1/student/start`, `/student/verify` | Comprobar el correo de estudiante | `billing` | **[HECHO]** |
+| `GET /web/v1/licenses` | Licencias de servidor propio compradas | `licenses` | **[HECHO]** |
+| `GET /web/v1/activations/{código}` | Datos de un servidor que pide activarse | `licenses` | **[C10]** |
+| `POST /web/v1/activations/{código}/approve` | Aprueba esa activación con una licencia | `licenses` | **[C10]** |
 
 ### `GET /web/v1/account`
 
@@ -171,13 +171,12 @@ Contenido del `id_token`:
     "price": {"amount_cents": 0, "currency": "EUR", "interval": "year"}
   },
   "space": {"used_bytes": 52428800, "quota_bytes": 10737418240},
-  "student": {"email": "persona@universidad.example", "until_ms": 1800000000000},
+  "student": {"email": "persona@universidad.example", "until_ms": 1800000000000, "pending": false},
   "billing": true,
   "deletes_ms": null
 }
 ```
 
-- **[C9]**: `name`, `given`, `price`, `student` y `billing`. Si no vienen, trátalos como `null` o `false`.
 - `deletes_ms`: si no es `null`, la persona ha pedido borrar su cuenta y se borrará ese día. Se cancela desde Folio. Mientras, no puede comprar.
 - `plan.id`: `free`, o el de otro plan. Los crea el dueño en su panel, así que **la lista no es cerrada**: enseña `name`, no el `id`.
 - `plan.price`: lo que paga **esta** persona en su próxima renovación, por editor si `seats` no es `null`. Puede no ser el del catálogo.
@@ -195,7 +194,7 @@ Contenido del `id_token`:
 - Al acabar un plan, la cuenta pasa a Gratis. **No se borra nada:** si ocupa más de lo que cabe, deja de subir cambios nuevos y se puede bajar todo.
 - Si `state` es `new`, enseña «Abre Folio y entra con este correo para terminar tu cuenta».
 
-### `GET /web/v1/catalog` **[C9]**
+### `GET /web/v1/catalog` **[HECHO]**
 
 Sin sesión. Guárdalo en caché 5 minutos. Mientras no se pueda comprar, `on` es `false`: enseña los planes sin botón de comprar.
 
@@ -232,7 +231,7 @@ Sin sesión. Guárdalo en caché 5 minutos. Mientras no se pueda comprar, `on` e
 - El primero es siempre el plan Gratis (`free`), con `prices` vacío. Los demás llegan en el orden en que hay que enseñarlos.
 - `kind`: `plan` (suscripción) o `license` (pago único). Ignora los tipos que no conozcas. `max_editors: null` es «sin límite».
 - Con `per_seat`, el precio y `quota_bytes` son **por persona que edita**. Quien solo lee no cuenta.
-- `student`: solo lo compra quien ha comprobado su correo universitario.
+- `student`: solo lo compra quien ha comprobado su correo de estudiante.
 - Lo que incluye cada plan se pinta con sus campos (`quota_bytes`, `history_days`, `backups`, `publish`, `team`), con textos fijos de la web. **No
   anuncies nada más.** Sin límite de equipos en todos los planes.
 - **`offer`** es la rebaja que se anuncia. La calcula el servidor: **no calcules tú ni el precio, ni el tachado, ni el porcentaje**, porque la ley fija
@@ -242,7 +241,7 @@ Sin sesión. Guárdalo en caché 5 minutos. Mientras no se pueda comprar, `on` e
   - `payments`: cuántos pagos dura (`null`: todos). Si no son todos, di lo que cuesta después: «Luego, … al año».
 - Los descuentos con código no salen en el catálogo.
 
-### `POST /web/v1/quote` **[C9]**
+### `POST /web/v1/quote` **[HECHO]**
 
 Para comprobar un código o enseñar el total antes de ir a pagar: `{"price_id": "…", "seats": 3, "code": "ABCD-EFGH"}` (`seats` y `code` son opcionales).
 
@@ -251,6 +250,9 @@ Para comprobar un código o enseñar el total antes de ir a pagar: `{"price_id":
 ```
 
 `amount_cents` es el total de hoy y `normal_cents`, el total sin descuento, el de después si `payments` no es `null`. Un código que no vale da `409 code_invalid`.
+
+**Pídelo siempre en el resumen, haya código o no.** Cada descuento vale una vez por cuenta: quien ya lo usó no paga la oferta del catálogo, y solo `quote`
+lo sabe. Si otro descuento sale mejor que el del código, cuenta ese.
 
 ### Errores
 
@@ -266,18 +268,19 @@ Para comprobar un código o enseñar el total antes de ir a pagar: `{"price_id":
 | 404 | `not_found` | |
 | 409 | `already_subscribed` | Ya paga un plan: llévala al portal para cambiarlo |
 | 409 | `code_invalid` | «Ese código no vale.» Deja seguir sin él |
-| 409 | `student_required` | Llévala a comprobar su correo universitario |
+| 409 | `student_required` | Llévala a comprobar su correo de estudiante |
+| 409 | `not_academic`, `student_used`, `wrong_code` | Sección 6, «Estudiante» |
 | 409 | `not_for_sale` | El precio ha cambiado: vuelve a pedir el catálogo |
 | 409 | `deleting` | La cuenta se está borrando: se cancela desde Folio |
 | 409 | `nothing_to_manage` | No hay pagos que gestionar |
 | 409 | `billing_off` | Todavía no se puede comprar |
 | 409 | `already_activated` | La licencia ya está en otro servidor (C10) |
 | 429 | `rate_limited` | Espera lo que diga `Retry-After` |
-| 5xx | `unavailable` | Reintenta con espera creciente y avisa a la persona |
+| 5xx | `unavailable` u otro | Reintenta con espera creciente y avisa a la persona |
 
 Decide por `code`. `message` está en inglés y es para el registro: el texto que ve la gente lo pone la web, en español e inglés.
 
-## 6. Comprar **[C9]**
+## 6. Comprar **[HECHO]**
 
 Cobra Stripe, en su propia página. Puede salir como vendedor «Link», que es de Stripe y se ocupa del IVA; lo decide el dueño en el servidor y
 **a la web no le cambia nada**.
@@ -313,17 +316,23 @@ nunca antes. Cancelar tiene que verse tan fácil como comprar.
 Está en «Mi cuenta» y también al elegir un plan con `student`:
 
 1. `POST /web/v1/student/start` con `{"email": "…", "lang": "es"}` → `{}`. Folio manda un código a ese correo. `409 not_academic`: «Ese correo no es de
-   una universidad que conozcamos», con la dirección de ayuda.
-2. `POST /web/v1/student/verify` con `{"code": "12345678"}` → `{"until_ms": …}`. `409 wrong_code` si no vale; tras 5 intentos hay que pedir otro.
+   un centro de estudios» (Gmail y parecidos). `409 student_used`: «Ese correo ya lo usa otra cuenta».
+2. `POST /web/v1/student/verify` con `{"code": "12345678"}` → `{"until_ms": 1800000000000, "pending": false}`. `409 wrong_code` si no vale; tras 5
+   intentos hay que pedir otro.
+3. Con `"pending": true` (y `until_ms: null`), el correo es suyo, pero Folio no conoce ese centro y lo mira una persona: «Estamos comprobando tu centro. Te
+   avisamos por correo.» Se ve también en `student.pending` de la cuenta. Hasta entonces no puede comprar el plan de estudiante.
 
-Vale un año. Cuando falten 30 días, enseña «Vuelve a comprobar tu correo». El correo universitario no cambia el de la cuenta. Es la única vez que la web
-pide un código, y es de este correo, no de entrar.
+**Vale para cualquier estudiante,** no solo universitarios: universidades de todo el mundo, y universidades, institutos y FP de España. Escribe «tu correo de
+estudiante» o «el correo de tu centro», nunca «universitario».
+
+Vale un año. Cuando falten 30 días, enseña «Vuelve a comprobar tu correo». Si no lo hace, el plan **no se renueva** (queda `cancelled`, sin cobrar más); si lo
+comprueba antes de `ends_ms`, sigue solo. Este correo no cambia el de la cuenta. Es la única vez que la web pide un código, y es de este correo, no de entrar.
 
 ### Licencias de servidor propio (empresas)
 
 - Es un **pago único por versión mayor** (1.x, 2.x), no una suscripción, por tamaño: hasta 10 editores, hasta 50 o ilimitado.
 - Se compra igual (`checkout` con su precio). Una cuenta puede tener varias, y no tiene que ver con su plan.
-- `GET /web/v1/licenses` **[C9]**:
+- `GET /web/v1/licenses` **[HECHO]**:
 
   ```json
   {"licenses": [{"id": "<uuid>", "product": "selfhost-teams-10", "name": {"es": "…", "en": "…"}, "major": 1, "max_editors": 10,
@@ -411,8 +420,8 @@ pwsh -NoProfile -File ./x.ps1 run -p folio-cloud -- --dev --data-dir $env:TEMP\f
 pwsh -NoProfile -File ./x.ps1 run -p folio-cloud -- admin web add web http://localhost:3000/api/folio/auth/callback --data-dir $env:TEMP\folio-web
 ```
 
-Con `--dev`, los pagos los hace un Stripe de mentira que va dentro del servidor **[C9]**: `checkout` lleva a una página con «Pagar», «Cancelar» y «Que falle», y
-se puede recorrer todo sin cuenta de Stripe. El segundo comando, con el primero en marcha, escribe `FOLIO_CLIENT_ID` y `FOLIO_CLIENT_SECRET`. El emisor es
+Con `--dev`, los pagos los hace un Stripe de mentira que va dentro del servidor **[HECHO]**: `checkout` lleva a una página con «Pagar», «Cancelar» y «Que falle», el
+portal deja además cancelar, renovar o cambiar, y se puede recorrer todo sin cuenta de Stripe. El segundo comando, con el primero en marcha, escribe `FOLIO_CLIENT_ID` y `FOLIO_CLIENT_SECRET`. El emisor es
 `http://localhost:23650`, escrito así: con `127.0.0.1` no coincide. Los códigos no se envían por correo; se leen en
 `http://localhost:23650/dev/last-code?email=<correo>`.
 

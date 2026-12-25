@@ -157,7 +157,7 @@ async fn from_the_button_to_the_account() {
         let code = answer(&t, &site.origin, text(&to, "redirect"), "code");
         let account = srv.db().account_by_email("ana@example.test").unwrap().expect("created").to_string();
         let (s, tokens) = site.exchange(&t, &code);
-        assert_eq!((s, text(&tokens, "scope"), text(&tokens, "token_type"), &tokens["expires_in"]), (200, "openid email account:read", "Bearer", &json!(3600)));
+        assert_eq!((s, text(&tokens, "scope"), text(&tokens, "token_type"), &tokens["expires_in"]), (200, "openid email account:read billing", "Bearer", &json!(3600)));
 
         // The id_token, checked with the published key alone.
         let id_token = text(&tokens, "id_token").to_string();
@@ -442,6 +442,277 @@ async fn with_a_passkey() {
         let (_, to) = site.call("passkey/finish", json!({ "flow": flow, "credential": c }));
         let (_, tokens) = site.exchange(&t, &answer(&t, &site.origin, text(&to, "redirect"), "code"));
         assert_eq!(site.get("/web/v1/account", text(&tokens, "access_token")).1["id"], account.to_string());
+    })
+    .await;
+}
+
+// ------------------------------------------------------------------ buying (docs/FOLIO_CLOUD_WEB.md, 5 and 6)
+
+/// Somebody signed in to the website, who buys.
+struct Buyer {
+    site: Site,
+    token: String,
+    account: folio_cloud_proto::Uuid,
+}
+
+const HOME: &str = "https://example.org/cuenta";
+
+impl Buyer {
+    fn new(srv: &Server, email: &str) -> Buyer {
+        let site = Site::new(srv);
+        let (t, mut q) = site.start();
+        q.iter_mut().find(|p| p.0 == "scope").unwrap().1 = "openid account:read billing licenses".into();
+        let html = site.authorize(&q).2;
+        let flow = html.split_once("data-flow=\"").unwrap().1.split('"').next().unwrap().to_string();
+        site.call("email", json!({ "flow": flow, "email": email }));
+        let mut r = site.call("code", json!({ "flow": flow, "code": site.mail_code(email) })).1;
+        if r["view"] == "new" {
+            r = site.call("create", json!({ "flow": flow })).1;
+        }
+        let token = text(&site.exchange(&t, &answer(&t, &site.origin, text(&r, "redirect"), "code")).1, "access_token").to_string();
+        Buyer { site, token, account: srv.db().account_by_email(email).unwrap().unwrap() }
+    }
+
+    fn post(&self, path: &str, body: Value) -> (u16, Value) {
+        self.post_as(path, body, &folio_cloud_proto::Uuid::new_v4().to_string())
+    }
+
+    fn post_as(&self, path: &str, body: Value, idem: &str) -> (u16, Value) {
+        let r = agent().post(&format!("{}/web/v1/{path}", self.site.base)).header("Authorization", &format!("Bearer {}", self.token)).header("Idempotency-Key", idem).header("Content-Type", "application/json");
+        json_of(r.send(body.to_string()).unwrap())
+    }
+
+    fn ok(&self, path: &str, body: Value) -> Value {
+        let (s, v) = self.post(path, body);
+        assert_eq!(s, 200, "{path}: {v}");
+        v
+    }
+
+    fn no(&self, path: &str, body: Value) -> String {
+        let (s, v) = self.post(path, body);
+        assert!((400..500).contains(&s), "{path}: {s} {v}");
+        text(&v["error"], "code").to_string()
+    }
+
+    fn plan(&self) -> Value {
+        self.site.get("/web/v1/account", &self.token).1["plan"].clone()
+    }
+
+    fn checkout(&self, price: &str, more: Value) -> Value {
+        let mut b = json!({ "price_id": price, "return_url": HOME, "cancel_url": HOME });
+        for (k, v) in more.as_object().unwrap() {
+            b[k] = v.clone();
+        }
+        b
+    }
+
+    /// A button of the pretend Stripe: where it leads.
+    fn press(&self, url: &str, what: &str) -> String {
+        let r = agent().post(&url.replace("localhost", "127.0.0.1")).send_form([("do", what)]).unwrap();
+        assert_eq!(r.status().as_u16(), 303, "{what}");
+        r.headers()["location"].to_str().unwrap().to_string()
+    }
+
+    fn buy(&self, price: &str, more: Value) {
+        let v = self.ok("checkout", self.checkout(price, more));
+        assert_eq!(self.press(text(&v, "url"), "pay"), HOME);
+    }
+
+    /// Something done in Stripe's page of what one pays.
+    fn manage(&self, srv: &Server, what: &str) {
+        let url = self.ok("portal", json!({ "return_url": HOME }));
+        let id = srv.db().subs().unwrap().into_iter().find(|s| s.account == self.account).unwrap().id;
+        self.press(text(&url, "url"), &format!("{what}:{id}"));
+    }
+}
+
+fn plan(name: &str, f: impl FnOnce(&mut folio_cloud::plans::Plan)) -> folio_cloud::plans::Plan {
+    let mut p = folio_cloud::plans::Plan { name: folio_cloud::plans::Text { es: name.into(), en: name.into() }, history_days: 180, on_sale: true, ..Default::default() };
+    f(&mut p);
+    p
+}
+
+/// What there is to buy in these tests.
+fn shop(srv: &Server) -> Value {
+    let db = srv.db();
+    for (id, p) in [
+        ("personal", plan("Personal", |p| (p.month, p.year, p.space) = (Some(500), Some(5000), Some(10 << 30)))),
+        ("student", plan("Estudiante", |p| (p.year, p.student) = (Some(2500), true))),
+        ("teams", plan("Teams", |p| (p.month, p.team, p.space) = (Some(800), true, Some(20 << 30)))),
+        ("self10", plan("Licencia", |p| (p.once, p.license) = (Some(9900), Some(folio_cloud::plans::Edition { major: 1, max_editors: Some(10) })))),
+    ] {
+        db.set_draft(id, Some(&p)).unwrap();
+    }
+    db.publish_plans().unwrap();
+    catalog(srv)
+}
+
+fn catalog(srv: &Server) -> Value {
+    json_of(agent().get(&format!("{}/web/v1/catalog", srv.base)).call().unwrap()).1
+}
+
+fn price(c: &Value, plan: &str, every: Value) -> Value {
+    let p = c["products"].as_array().unwrap().iter().find(|p| p["id"] == plan).unwrap_or_else(|| panic!("no {plan} in {c}"));
+    p["prices"].as_array().unwrap().iter().find(|p| p["interval"] == every).unwrap().clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plan_is_bought_changed_and_ended() {
+    let srv = Server::start(&[]);
+    blocking(move || {
+        let c = shop(&srv);
+        assert_eq!((c["on"].as_bool(), text(&c["products"][0], "id")), (Some(true), "free"), "{c}");
+        let ana = Buyer::new(&srv, "ana@example.test");
+        assert_eq!(ana.plan()["status"], "none");
+        let year = text(&price(&c, "personal", json!("year")), "id").to_string();
+        assert_eq!(ana.ok("quote", json!({ "price_id": year }))["amount_cents"], 5000);
+        assert_eq!(ana.no("quote", json!({ "price_id": year, "seats": 3 })), "bad_request", "seats are of teams");
+        assert_eq!(ana.no("portal", json!({ "return_url": HOME })), "nothing_to_manage");
+        // Only to a page of the website.
+        for bad in ["https://evil.example/", "https://example.org.evil.example/", "javascript:alert(1)", "https://example.org@evil.example/"] {
+            assert_eq!(ana.no("checkout", ana.checkout(&year, json!({ "return_url": bad }))), "bad_request", "{bad}");
+        }
+
+        // The same click twice is the same payment; another one closes it.
+        let b = ana.checkout(&year, json!({}));
+        let (_, one) = ana.post_as("checkout", b.clone(), "the-same-click");
+        assert_eq!(ana.post_as("checkout", b.clone(), "the-same-click").1, one);
+        assert_eq!(ana.post_as("checkout", ana.checkout(text(&price(&c, "personal", json!("month")), "id"), json!({})), "the-same-click").0, 400);
+        let two = ana.ok("checkout", b.clone());
+        assert_ne!(one["url"], two["url"]);
+        assert!(agent().get(&text(&one, "url").replace("localhost", "127.0.0.1")).call().unwrap().into_body().read_to_string().unwrap().contains("ya no está abierto"));
+        assert_eq!(ana.press(text(&two, "url"), "cancel"), HOME);
+        assert_eq!(ana.plan()["id"], "free");
+        ana.press(text(&two, "url"), "pay");
+
+        let p = ana.plan();
+        assert_eq!((text(&p, "id"), text(&p, "status"), &p["price"]["amount_cents"], &p["seats"]), ("personal", "active", &json!(5000), &Value::Null));
+        assert_eq!(srv.db().quota_of(ana.account, 1).unwrap(), 10 << 30);
+        assert_eq!(ana.no("checkout", b), "already_subscribed");
+        // Dearer from now on, not for who has it.
+        srv.db().set_draft("personal", Some(&plan("Personal", |p| (p.year, p.space) = (Some(6000), Some(10 << 30))))).unwrap();
+        srv.db().publish_plans().unwrap();
+        assert_eq!((ana.plan()["price"]["amount_cents"].as_i64(), price(&catalog(&srv), "personal", json!("year"))["amount_cents"].as_i64()), (Some(5000), Some(6000)));
+        assert_eq!(ana.no("quote", json!({ "price_id": year })), "not_for_sale");
+
+        ana.manage(&srv, "late");
+        assert_eq!((ana.plan()["status"].as_str(), ana.plan()["id"].as_str()), (Some("past_due"), Some("personal")));
+        ana.manage(&srv, "resume");
+        ana.manage(&srv, "stop");
+        let p = ana.plan();
+        assert!(p["status"] == "cancelled" && p["id"] == "personal" && p["ends_ms"].is_i64() && p["renews_ms"].is_null(), "{p}");
+        ana.manage(&srv, "resume");
+        assert_eq!(ana.plan()["status"], "active");
+        ana.manage(&srv, "over");
+        assert_eq!((ana.plan()["id"].as_str(), ana.plan()["status"].as_str()), (Some("free"), Some("none")));
+        // Its pages' versions wait a month.
+        assert_eq!(srv.db().history_until_lately(ana.account).unwrap(), 180);
+        // And it can be bought again.
+        ana.buy(text(&price(&catalog(&srv), "personal", json!("year")), "id"), json!({}));
+        assert_eq!(ana.plan()["price"]["amount_cents"], 6000);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn discounts_seats_and_licences() {
+    use folio_cloud::billing::offers::Discount;
+    let srv = Server::start(&[]);
+    blocking(move || {
+        let c = shop(&srv);
+        let year = text(&price(&c, "personal", json!("year")), "id").to_string();
+        let long_ago = folio_log::now_ms() - 40 * 86_400_000;
+        srv.db().conn().execute("UPDATE prices SET from_ms = ?1", [long_ago]).unwrap();
+        let d = |f: &dyn Fn(&mut Discount)| {
+            let mut d = Discount { name: "Estreno".into(), to: Some(vec!["personal".into()]), from: folio_log::now_ms() - 1000, month: true, year: true, payments: Some(1), ..Default::default() };
+            f(&mut d);
+            d
+        };
+        srv.db().put_discount("aaaa", &d(&|d| d.percent = Some(20))).unwrap();
+        srv.db().put_discount("bbbb", &d(&|d| (d.percent, d.code, d.max) = (Some(50), Some("AMIGOS".into()), Some(1)))).unwrap();
+        let o = price(&catalog(&srv), "personal", json!("year"))["offer"].clone();
+        assert_eq!((o["amount_cents"].as_i64(), o["was_cents"].as_i64()), (Some(4000), Some(5000)), "{o}");
+
+        let (ana, bea) = (Buyer::new(&srv, "ana@example.test"), Buyer::new(&srv, "bea@example.test"));
+        assert_eq!(ana.no("quote", json!({ "price_id": year, "code": "NADA" })), "code_invalid");
+        let q = ana.ok("quote", json!({ "price_id": year, "code": " amigos" }));
+        assert_eq!((q["amount_cents"].as_i64(), q["normal_cents"].as_i64(), q["payments"].as_i64()), (Some(2500), Some(5000), Some(1)));
+        // The only one is hers while she pays, and after.
+        let v = ana.ok("checkout", ana.checkout(&year, json!({ "code": "AMIGOS" })));
+        assert_eq!(bea.no("quote", json!({ "price_id": year, "code": "AMIGOS" })), "code_invalid");
+        ana.press(text(&v, "url"), "pay");
+        assert_eq!(ana.plan()["price"]["amount_cents"], 5000, "what the next payment is");
+        assert_eq!(bea.no("quote", json!({ "price_id": year, "code": "AMIGOS" })), "code_invalid");
+        // Nobody gets the same one twice.
+        ana.manage(&srv, "over");
+        assert_eq!(ana.no("quote", json!({ "price_id": year, "code": "AMIGOS" })), "code_invalid");
+
+        // By editor.
+        let team = text(&price(&c, "teams", json!("month")), "id").to_string();
+        assert_eq!(bea.ok("quote", json!({ "price_id": team, "seats": 3 }))["amount_cents"], 2400);
+        bea.buy(&team, json!({ "seats": 3 }));
+        assert_eq!((bea.plan()["seats"].as_i64(), srv.db().seats_of(bea.account).unwrap()), (Some(3), Some(3)));
+        bea.manage(&srv, "more");
+        assert_eq!(srv.db().seats_of(bea.account).unwrap(), Some(4));
+
+        // A licence is no plan, and it is bought once.
+        let one = text(&price(&c, "self10", Value::Null), "id").to_string();
+        bea.buy(&one, json!({}));
+        assert_eq!(bea.plan()["id"], "teams");
+        let l = bea.site.get("/web/v1/licenses", &bea.token).1["licenses"][0].clone();
+        assert_eq!((text(&l, "product"), l["max_editors"].as_i64(), text(&l, "status")), ("self10", Some(10), "unused"));
+        let payment: String = srv.db().conn().query_row("SELECT payment FROM licenses", [], |r| r.get(0)).unwrap();
+        bea.press(&format!("{}/dev/stripe/{payment}", bea.site.origin), "refund");
+        assert_eq!(bea.site.get("/web/v1/licenses", &bea.token).1["licenses"][0]["status"], "refunded");
+
+        // Stripe's notices are signed; there is no secret here, so none is good.
+        let r = agent().post(&format!("{}/billing/webhook/stripe", srv.base)).header("Stripe-Signature", "t=1,v1=00").send("{}").unwrap();
+        assert_eq!(r.status().as_u16(), 400);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_students_plan_is_for_who_studies() {
+    let srv = Server::start(&[]);
+    blocking(move || {
+        let c = shop(&srv);
+        let year = text(&price(&c, "student", json!("year")), "id").to_string();
+        let ana = Buyer::new(&srv, "ana@example.test");
+        assert_eq!(ana.no("checkout", ana.checkout(&year, json!({}))), "student_required");
+        assert_eq!(ana.no("student/start", json!({ "email": "ana@gmail.com" })), "not_academic");
+        // A university of anywhere, a school of Spain.
+        for (who, at) in [(&ana, "ana@alu.murciaeduca.es"), (&Buyer::new(&srv, "bea@example.test"), "bea@ox.ac.uk")] {
+            who.ok("student/start", json!({ "email": at }));
+            assert_eq!(who.no("student/verify", json!({ "code": "00000000" })), "wrong_code");
+            let v = who.ok("student/verify", json!({ "code": who.site.mail_code(at) }));
+            assert!(v["until_ms"].is_i64() && v["pending"] == false, "{v}");
+            who.buy(&year, json!({}));
+            assert_eq!(who.plan()["id"], "student");
+        }
+        // The same address does not make two.
+        let eva = Buyer::new(&srv, "eva@example.test");
+        assert_eq!(eva.no("student/start", json!({ "email": "ANA@alu.murciaeduca.es" })), "student_used");
+        // A school with a name of its own waits for the administrator, once.
+        eva.ok("student/start", json!({ "email": "eva@iesdelpueblo.test" }));
+        let v = eva.ok("student/verify", json!({ "code": eva.site.mail_code("eva@iesdelpueblo.test") }));
+        assert!(v["until_ms"].is_null() && v["pending"] == true, "{v}");
+        assert_eq!(eva.no("checkout", eva.checkout(&year, json!({}))), "student_required");
+        assert_eq!(srv.db().set_school("iesdelpueblo.test", true).unwrap(), [eva.account]);
+        eva.buy(&year, json!({}));
+
+        // A year later nobody proved it again: it does not renew, and it does if they do.
+        let look = || assert_eq!(agent().post(&format!("{}/dev/stripe", srv.base)).send_empty().unwrap().status().as_u16(), 200);
+        srv.db().conn().execute("UPDATE students SET until = 1 WHERE account_id = ?1", [ana.account.to_string()]).unwrap();
+        let renews = srv.db().sub_of(ana.account).unwrap().unwrap().renews;
+        look();
+        assert_eq!(ana.plan()["status"], "active", "there is time");
+        srv.db().conn().execute("UPDATE subscriptions SET renews = ?1 WHERE account_id = ?2", rusqlite::params![folio_log::now_ms() + 86_400_000, ana.account.to_string()]).unwrap();
+        look();
+        assert_eq!(ana.plan()["status"], "cancelled");
+        srv.db().conn().execute("UPDATE students SET until = ?1 WHERE account_id = ?2", rusqlite::params![renews + 1, ana.account.to_string()]).unwrap();
+        look();
+        assert_eq!(ana.plan()["status"], "active");
     })
     .await;
 }

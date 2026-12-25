@@ -44,7 +44,7 @@ impl Db {
     /// How many days the notebook's owner keeps versions.
     fn version_days(&self, notebook: Uuid) -> Result<u32> {
         Ok(match self.owner_of(notebook)? {
-            Some(o) => self.plan_for(o)?.history_days,
+            Some(o) => self.plan_for(o)?.history_days.max(self.history_until_lately(o)?),
             None => 0,
         })
     }

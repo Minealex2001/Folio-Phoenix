@@ -141,6 +141,8 @@ pub enum AccountError {
     NoTeamPlan,
     /// The account's plan pays for a team already.
     HasTeam,
+    /// Nobody else can edit with what the team pays.
+    NoSeats,
     TeamHasNotebooks,
     /// The account's owner is deleting it: [`SignedIn::keep`], or it goes then.
     Deleting { at_ms: i64 },
@@ -186,6 +188,7 @@ impl std::fmt::Display for AccountError {
             AccountError::SharesNotebooks => "the account owns notebooks others use",
             AccountError::LastAdmin => "nobody else administrates the team",
             AccountError::NoTeamPlan => "the account's plan has no teams",
+            AccountError::NoSeats => "nobody else can edit with what the team pays",
             AccountError::HasTeam => "the account's plan pays for a team already",
             AccountError::TeamHasNotebooks => "the team still has notebooks",
             AccountError::Deleting { .. } => "the account is being deleted",

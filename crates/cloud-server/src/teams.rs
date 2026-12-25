@@ -331,11 +331,18 @@ impl Db {
             Some((_, p)) => p.space.map_or_else(|| self.default_limit(default), Ok)?,
             None => 0,
         };
-        let mut quota_bytes = per_person.saturating_mul(editors.max(0) as u64);
+        let seats = payer.as_ref().map(|(a, _)| self.seats_of(*a)).transpose()?.flatten();
+        let mut quota_bytes = per_person.saturating_mul(seats.map_or(editors.max(0) as u64, u64::from));
         if let Some(all) = self.policy.space_max {
             quota_bytes = quota_bytes.min(used_bytes.saturating_add(all.saturating_sub(self.all_used()?)));
         }
-        Ok(TeamSpace { used_bytes, quota_bytes, per_person, editors: editors.max(0) as u32, payer: payer.map(|p| p.0) })
+        Ok(TeamSpace { used_bytes, quota_bytes, per_person, editors: editors.max(0) as u32, payer: payer.map(|p| p.0), seats })
+    }
+
+    /// How many more may edit; `None`: as many as they are.
+    fn seats_left(&self, team: Uuid) -> Result<Option<u32>> {
+        let s = self.team_space(team, 0)?;
+        Ok(s.seats.map(|n| n.saturating_sub(s.editors)))
     }
 
     // -------------------------------------------------------------- the document
@@ -409,6 +416,11 @@ impl Db {
             came.push(m.account);
         }
         let before = self.people_of(id)?;
+        let edits = |r: TeamRole| r != TeamRole::Reader;
+        let more = doc.members.iter().filter(|m| edits(m.role)).count().saturating_sub(before.iter().filter(|(_, r)| edits(*r)).count());
+        if prev.is_some() && more > 0 && self.seats_left(id)?.is_some_and(|n| more > n as usize) {
+            return Ok(Err(plain(StatusCode::PAYMENT_REQUIRED, "nobody else can edit with what the team pays")));
+        }
         let all = books(&self.conn, id)?;
 
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -902,6 +914,16 @@ pub async fn invite(State(app): State<Arc<App>>, headers: HeaderMap, Path(team):
             let open: i64 = db.conn.query_row("SELECT COUNT(*) FROM team_invites WHERE team_id = ?1", [team.to_string()], |r| r.get(0))?;
             if open >= MAX_OPEN || db.people_of(team)?.len() as i64 + open >= MAX_PEOPLE as i64 {
                 return Ok(Err(plain(StatusCode::UNPROCESSABLE_ENTITY, "too many invitations")));
+            }
+            if i.role != TeamRole::Reader
+                && let Some(left) = db.seats_left(team)?
+            {
+                let mut st = db.conn.prepare("SELECT invite FROM team_invites WHERE team_id = ?1")?;
+                let sent: Vec<Vec<u8>> = st.query_map([team.to_string()], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                let editing = sent.iter().filter(|v| TeamInvite::verify(v, &identity.ed25519).is_ok_and(|v| v.role != TeamRole::Reader)).count();
+                if editing >= left as usize {
+                    return Ok(Err(plain(StatusCode::PAYMENT_REQUIRED, "nobody else can edit with what the team pays")));
+                }
             }
             let sealed_for = req.sealed.as_ref().and(account).map(|a| a.to_string());
             let n = db.conn.execute(

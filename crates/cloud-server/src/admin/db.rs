@@ -482,7 +482,9 @@ impl Db {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM sessions WHERE device_id IN (SELECT id FROM devices WHERE account_id = ?1)", [&id])?;
         tx.execute("UPDATE devices SET label = NULL, revoked_at = COALESCE(revoked_at, ?2) WHERE account_id = ?1", params![id, now_ms()])?;
-        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts", "web_sessions", "plan_grants", "departures", "team_names", "team_asks", "account_settings"] {
+        // What it pays stops as soon as Stripe answers. Its licences stay: a company's server lives on one.
+        tx.execute("INSERT OR IGNORE INTO billing_ends(subscription) SELECT id FROM subscriptions WHERE account_id = ?1 AND status <> 'ended'", [&id])?;
+        for t in ["passkeys", "account_slots", "members", "member_slots", "notebook_key_envelopes", "notebook_names", "server_error_accounts", "web_sessions", "plan_grants", "departures", "team_names", "team_asks", "account_settings", "students", "student_codes", "checkouts"] {
             tx.execute(&format!("DELETE FROM {t} WHERE account_id = ?1"), [&id])?;
         }
         tx.execute("DELETE FROM opaque_records WHERE owner = 'acct:' || ?1 OR owner LIKE 'nb:%:' || ?1", [&id])?;

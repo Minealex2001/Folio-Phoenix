@@ -31,6 +31,7 @@ use serde_json::json;
 use webauthn_rs::prelude::Url;
 
 use crate::App;
+use crate::billing::panel as billing;
 use crate::home::{cloudflare, routes as own};
 use crate::passkey::Passkeys;
 use db::AdminWho;
@@ -175,6 +176,18 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("DELETE", "/api/plans/{id}", Confirmed),
         ("PUT", "/api/plans/{id}/draft", SignedIn),
         ("DELETE", "/api/plans/{id}/draft", SignedIn),
+        ("GET", "/api/billing", SignedIn),
+        ("PUT", "/api/billing", Confirmed),
+        ("GET", "/api/discounts", SignedIn),
+        ("POST", "/api/discounts", Confirmed),
+        ("PUT", "/api/discounts/{id}", Confirmed),
+        ("POST", "/api/discounts/{id}/stop", SignedIn),
+        ("DELETE", "/api/discounts/{id}", SignedIn),
+        ("GET", "/api/subscriptions", SignedIn),
+        ("GET", "/api/licenses", SignedIn),
+        ("GET", "/api/schools", SignedIn),
+        ("PUT", "/api/schools", SignedIn),
+        ("DELETE", "/api/schools/{domain}", SignedIn),
         ("PUT", "/api/accounts/{id}/plan", Confirmed),
         ("DELETE", "/api/accounts/{id}/plan", Confirmed),
         ("GET", "/api/accounts/{id}", SignedIn),
@@ -264,6 +277,14 @@ pub(crate) fn router(a: Arc<Admin>) -> Router {
         .route("/api/plans/publish", post(plans::publish))
         .route("/api/plans/{id}", delete(plans::delete))
         .route("/api/plans/{id}/draft", put(plans::draft).delete(plans::discard))
+        .route("/api/billing", get(billing::get).put(billing::put))
+        .route("/api/discounts", get(billing::discounts).post(billing::new_discount))
+        .route("/api/discounts/{id}", put(billing::edit_discount).delete(billing::delete_discount))
+        .route("/api/discounts/{id}/stop", post(billing::stop_discount))
+        .route("/api/subscriptions", get(billing::subscriptions))
+        .route("/api/licenses", get(billing::licenses))
+        .route("/api/schools", get(billing::schools).put(billing::set_school))
+        .route("/api/schools/{domain}", delete(billing::forget_school))
         .route("/api/accounts/{id}/plan", put(plans::give).delete(plans::take))
         .route("/api/accounts/{id}", get(people::account).delete(people::delete))
         .route("/api/accounts/{id}/limit", put(people::limit))
@@ -317,7 +338,7 @@ pub(crate) fn router(a: Arc<Admin>) -> Router {
 /// What not every server has: a panel opened with a password has no passkeys, and one's own server, no plans.
 fn in_edition(path: &str, app: &App) -> bool {
     const PASSKEYS: &[&str] = &["/api/first/", "/api/login/", "/api/confirm/", "/api/passkeys", "/api/settings"];
-    const PLANS: &[&str] = &["/api/plans", "/api/registration", "/api/accounts/{id}/plan", "/api/backups/keep", "/api/mail/test"];
+    const PLANS: &[&str] = &["/api/plans", "/api/billing", "/api/discounts", "/api/subscriptions", "/api/licenses", "/api/schools", "/api/registration", "/api/accounts/{id}/plan", "/api/backups/keep", "/api/mail/test"];
     let of = |all: &[&str]| all.iter().any(|f| path.starts_with(f));
     if app.home.is_none() { !path.starts_with("/api/own") } else { !of(PASSKEYS) && !(app.is_own() && of(PLANS)) }
 }
@@ -455,6 +476,7 @@ async fn file(Path(name): Path<String>) -> Response {
     found(match name.as_str() {
         "admin.css" => Some((CSS, include_bytes!("../web/admin/admin.css"))),
         "admin.js" => Some((JS, include_bytes!("../web/admin/admin.js"))),
+        "billing.js" => Some((JS, include_bytes!("../web/admin/billing.js"))),
         "own.js" => Some((JS, include_bytes!("../web/admin/own.js"))),
         "es.js" => Some((JS, include_bytes!("../web/admin/es.js"))),
         "en.js" => Some((JS, include_bytes!("../web/admin/en.js"))),
@@ -476,6 +498,7 @@ mod tests {
     fn the_page_has_both_languages_and_nothing_from_elsewhere() {
         let file = |f: &'static [u8]| std::str::from_utf8(f).unwrap();
         let (es, en, js, css, html) = (file(include_bytes!("../web/admin/es.js")), file(include_bytes!("../web/admin/en.js")), file(include_bytes!("../web/admin/admin.js")), file(include_bytes!("../web/admin/admin.css")), file(include_bytes!("../web/admin/index.html")));
+        let pay = file(include_bytes!("../web/admin/billing.js"));
         // Each key and the values it takes.
         let texts = |t: &str| {
             let entry = |l: &str| Some((l.trim().strip_prefix('"')?.split_once("\": ")?.0.to_string(), l.to_string()));
@@ -483,10 +506,10 @@ mod tests {
         };
         assert_eq!(texts(es), texts(en));
         assert!(texts(es).len() > 100);
-        for t in [es, en, js, css, html] {
+        for t in [es, en, js, pay, css, html] {
             assert!(!t.contains("http://") && !t.contains("https://") && !t.contains("@import") && !t.contains("eval("));
         }
-        assert!(!html.contains("style=") && !html.contains("<style") && !js.contains("style=\"") && !js.contains(" onclick="));
+        assert!(!html.contains("style=") && !html.contains("<style") && [js, pay].iter().all(|j| !j.contains("style=\"") && !j.contains(" onclick=")));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Plans in the panel (C4): what each one gives, edited in a draft and published all at once; and giving a plan to
-//! an account by hand. Prices and what is for sale come with the payments (C9).
+//! an account by hand. What is for sale, and for how much, goes with them (`billing/`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -136,7 +136,7 @@ pub async fn give(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWh
         return Err(AdminErr::bad("that day has passed"));
     }
     change(&a, who, id, true, "plan_give", move |db, _| {
-        let Some(p) = db.plan(&req.plan)? else { return Ok(Err(AdminErr::gone())) };
+        let Some(p) = db.plan(&req.plan)?.filter(|p| p.license.is_none()) else { return Ok(Err(AdminErr::gone())) };
         db.set_grant(id, Some((&req.plan, req.until)))?;
         Ok(Ok(((), json!({ "plan": p.name, "until": req.until }))))
     })

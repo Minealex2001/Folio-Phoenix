@@ -15,6 +15,7 @@ use crate::oauth::db::SCHEMA_9;
 use crate::invites::SCHEMA_12;
 use crate::teams::SCHEMA_13;
 use crate::pages::SCHEMA_14;
+use crate::billing::store::SCHEMA_16;
 use crate::settings::SCHEMA_15;
 use crate::plans::{FREE, SCHEMA_10};
 use folio_cloud_proto::Uuid;
@@ -33,7 +34,7 @@ use sha2::{Digest, Sha256};
 /// (`oauth/db.rs`). 10: plans, backups and versions (`plans.rs`). 11: sessions on somebody else's computer.
 /// 12: C7 (`invites.rs`: invitations to notebooks, and members that left). 13: teams (`teams.rs`).
 /// 14: published pages (`pages.rs`).
-const SCHEMA_VERSION: i64 = 15;
+const SCHEMA_VERSION: i64 = 16;
 
 /// Added in 11. `brief`: a browser on somebody else's computer ([`Db::make_brief`]).
 const SCHEMA_11: &str = "ALTER TABLE devices ADD COLUMN brief INTEGER NOT NULL DEFAULT 0;";
@@ -270,7 +271,7 @@ impl Db {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         // What each older schema still needs: all that came after it.
-        const STEPS: [&str; 14] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15];
+        const STEPS: [&str; 15] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16];
         let steps: Option<&[&str]> = match v {
             0 => Some(&STEPS),
             2..SCHEMA_VERSION => Some(&STEPS[v as usize - 1..]),
@@ -498,7 +499,7 @@ impl Db {
         let (plan_id, plan) = self.plan_of(account)?;
         let recovery_ms =
             self.conn.query_row("SELECT updated_at FROM account_slots WHERE account_id = ?1 AND kind = ?2", params![account.to_string(), SlotKind::Recovery.text()], |r| r.get(0)).optional()?;
-        Ok(Some(AccountSpace { email, used_bytes: self.used_bytes(account)?, quota_bytes: self.quota_of(account, default_quota)?, recovery_ms, plan: Some(plan.info(&plan_id)) }))
+        Ok(Some(AccountSpace { email, used_bytes: self.used_bytes(account)?, quota_bytes: self.quota_of(account, default_quota)?, recovery_ms, plan: Some(plan.info(&plan_id)), plans_at: None, paid: self.paid_plan(account)? }))
     }
 
     // ------------------------------------------------------------ email codes
@@ -1272,7 +1273,7 @@ mod tests {
 
     /// A database of an earlier version (schema 2 to 14) opens, keeps what it had and gets what is new.
     #[test]
-    fn schemas_2_to_14_are_migrated() {
+    fn schemas_2_to_15_are_migrated() {
         migrated(2, SCHEMA);
         migrated(3, &format!("{SCHEMA} {SCHEMA_3}"));
         migrated(4, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4}"));
@@ -1285,6 +1286,7 @@ mod tests {
         migrated(12, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12}"));
         migrated(13, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12} {SCHEMA_13}"));
         migrated(14, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12} {SCHEMA_13} {SCHEMA_14}"));
+        migrated(15, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12} {SCHEMA_13} {SCHEMA_14} {SCHEMA_15}"));
     }
 
     fn migrated(from: i64, schema: &str) {

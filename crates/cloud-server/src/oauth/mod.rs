@@ -42,8 +42,8 @@ use crate::http::{HttpErr, Res, plain};
 use crate::mail::{Lang, Mail};
 use crate::passkey::{Ceremony, enabled};
 
-/// What a website may ask for. The ones for paying come with C9.
-pub(crate) const SCOPES: [&str; 3] = ["openid", "email", "account:read"];
+/// What a website may ask for.
+pub(crate) const SCOPES: [&str; 5] = ["openid", "email", "account:read", "billing", "licenses"];
 /// How long the website has to exchange the code.
 const CODE_TTL: Duration = Duration::from_secs(60);
 /// A code used stays known this long, to notice a second use.

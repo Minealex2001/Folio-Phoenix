@@ -109,7 +109,7 @@ impl From<HttpErr> for OAuthErr {
 }
 
 /// An error of the website's API (docs/FOLIO_CLOUD_WEB.md, 5).
-pub struct ApiErr(StatusCode, &'static str, &'static str);
+pub struct ApiErr(pub(crate) StatusCode, pub(crate) &'static str, pub(crate) &'static str);
 
 impl IntoResponse for ApiErr {
     fn into_response(self) -> Response {
@@ -117,6 +117,10 @@ impl IntoResponse for ApiErr {
         let auth = match self.1 {
             "invalid_token" => "Bearer error=\"invalid_token\"",
             "insufficient_scope" => "Bearer error=\"insufficient_scope\"",
+            "rate_limited" => {
+                r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("600"));
+                return r;
+            }
             _ => return r,
         };
         r.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(auth));
@@ -275,7 +279,7 @@ fn has(s: &WebSession, scope: &str) -> bool {
 }
 
 /// Whose access token it is, if it reaches `scope`. A device's session is not one, nor the other way round.
-async fn caller(app: &Arc<App>, headers: &HeaderMap, scope: &str) -> Result<WebSession, ApiErr> {
+pub(crate) async fn caller(app: &Arc<App>, headers: &HeaderMap, scope: &str) -> Result<WebSession, ApiErr> {
     let t = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
     let s = match t.and_then(|t| read(&app.setup, ACCESS, t)) {
         Some((id, turn)) => app.db(move |db| db.web_access(id, turn)).await?,
@@ -300,20 +304,23 @@ pub async fn userinfo(State(app): State<Arc<App>>, headers: HeaderMap) -> Result
     Ok(private(Json(v)))
 }
 
-/// `GET /web/v1/account`. There are no plans to buy yet (C9): it has the free one, or the one it was given.
+/// `GET /web/v1/account`.
 pub async fn account(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, ApiErr> {
     let s = caller(&app, &headers, "account:read").await?;
-    let (id, quota) = (s.account, app.cfg.quota_bytes);
-    let (space, ready, leaving) = app.db(move |db| Ok((db.space(id, quota)?, db.account_ready(id)?, db.leaving_at(id)?))).await?;
+    let (id, quota, a) = (s.account, app.cfg.quota_bytes, app.clone());
+    let (space, ready, leaving, pays) = app.db(move |db| Ok((db.space(id, quota)?, db.account_ready(id)?, db.leaving_at(id)?, crate::billing::web::account_plan(&a, db, id)?))).await?;
     let space = space.ok_or(ApiErr(StatusCode::UNAUTHORIZED, "invalid_token", "the account is gone"))?;
-    Ok(private(Json(json!({
+    let mut v = json!({
         "id": id,
         "email": space.email,
         "state": if ready { "ready" } else { "new" },
-        "plan": { "id": space.plan.map_or_else(|| "free".into(), |p| p.id), "status": "none", "renews_ms": null, "ends_ms": null, "seats": null },
         "space": { "used_bytes": space.used_bytes, "quota_bytes": space.quota_bytes },
         "deletes_ms": leaving,
-    }))))
+    });
+    for (k, x) in pays.as_object().into_iter().flatten() {
+        v[k] = x.clone();
+    }
+    Ok(private(Json(v)))
 }
 
 // ------------------------------------------------------------------ discovery

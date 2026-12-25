@@ -42,6 +42,9 @@ pub struct AccountInfo {
     pub recovery_ms: Option<i64>,
     /// `None`: a server from before there were plans.
     pub plan: Option<folio_cloud_proto::api::PlanInfo>,
+    /// Where plans are seen and changed, on the web.
+    pub plans_at: Option<String>,
+    pub paid: Option<folio_cloud_proto::api::PaidPlan>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,7 +87,7 @@ pub async fn probe_server(base: &str) -> Result<ServerInfo> {
 impl Account {
     pub async fn info(&self) -> Result<AccountInfo> {
         let s: AccountSpace = self.t.cbor::<(), _>("GET", "/account/info", None, true).await?;
-        Ok(AccountInfo { email: s.email, used_bytes: s.used_bytes, quota_bytes: s.quota_bytes, recovery_ms: s.recovery_ms, plan: s.plan })
+        Ok(AccountInfo { email: s.email, used_bytes: s.used_bytes, quota_bytes: s.quota_bytes, recovery_ms: s.recovery_ms, plan: s.plan, plans_at: s.plans_at.filter(|u| u.starts_with("https://") || (cfg!(debug_assertions) && u.starts_with("http://"))), paid: s.paid })
     }
 
     /// The account's devices, this one first, then the last seen.

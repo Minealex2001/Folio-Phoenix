@@ -55,6 +55,8 @@ pub struct Team {
     pub editors: u32,
     /// Whose plan it is on. `None`: nobody's now, so nothing more is uploaded.
     pub payer: Option<Uuid>,
+    /// How many may edit; `None`: the plan does not say.
+    pub seats: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -318,7 +320,7 @@ impl Account {
             })
             .collect();
         let s = h.row.space;
-        Ok(Team { id: h.row.id, name, icon, role: me.role, people, pending, notebooks, used_bytes: s.used_bytes, quota_bytes: s.quota_bytes, per_person: s.per_person, editors: s.editors, payer: s.payer })
+        Ok(Team { id: h.row.id, name, icon, role: me.role, people, pending, notebooks, used_bytes: s.used_bytes, quota_bytes: s.quota_bytes, per_person: s.per_person, editors: s.editors, payer: s.payer, seats: s.seats })
     }
 
     fn own_team_invite(&self, h: &Held, i: &InviteSent) -> Option<TeamInvite> {
@@ -421,6 +423,7 @@ impl Account {
                     return Ok(());
                 }
                 Err(e) if http_status(&e) == Some(409) && attempt + 1 < TRIES => wait(attempt).await,
+                Err(e) if http_status(&e) == Some(402) => return Err(AccountError::NoSeats.into()),
                 Err(e) => return Err(e),
             }
         }
@@ -511,6 +514,7 @@ impl Account {
         };
         self.t.cbor::<_, ()>("POST", &format!("/teams/{team}/invites"), Some(&req), true).await.map_err(|e| match http_status(&e) {
             Some(403) => AccountError::CannotInvite.into(),
+            Some(402) => AccountError::NoSeats.into(),
             _ => invite_error(e),
         })?;
         folio_log::info("sync: invited to a team", &[id_field("team", team), ("by_link", req.email.is_none().into())]);

@@ -646,7 +646,10 @@ pub async fn list_devices(State(app): State<Arc<App>>, headers: HeaderMap) -> Re
 pub async fn account_info(State(app): State<Arc<App>>, headers: HeaderMap) -> Res {
     let who = ready(&app, &headers).await?;
     let quota = app.cfg.quota_bytes;
-    let space = app.db(move |db| db.space(who.account, quota)).await?.ok_or_else(|| plain(StatusCode::NOT_FOUND, "no such account"))?;
+    let a = app.clone();
+    let (space, page) = app.db(move |db| Ok((db.space(who.account, quota)?, crate::billing::page(&a, db)?))).await?;
+    let mut space = space.ok_or_else(|| plain(StatusCode::NOT_FOUND, "no such account"))?;
+    space.plans_at = page;
     Ok(cbor(wire::encode(&space)))
 }
 

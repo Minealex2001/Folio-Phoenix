@@ -262,6 +262,7 @@ impl Settings {
             // There is nothing to pay on a server of one's own.
             team: true,
             publish: true,
+            ..Default::default()
         }
     }
 }

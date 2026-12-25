@@ -140,7 +140,7 @@ const SAID = {offline: 'err.offline', wait: 'err.wait', gone: 'err.gone', confli
   cancelled: 'err.confirm', refused: 'login.refused', unsupported: 'err.unsupported', wrong_code: 'first.wrong', code_gone: 'first.gone', no_admin: 'first.no_admin', exists: 'make.exists', shared: 'err.shared', signed_out: 'err.signed_out'};
 const said = e => t(pw() && e.code === 'refused' ? 'own.wrong_password' : SAID[e.code] || 'err.internal');
 
-const PATHS = {own: '/own', settings: '/settings', codes: '/own/codes', restorable: '/own/restorable', overview: '/overview', invites: '/invites', accounts: '/accounts', plans: '/plans', pages: '/pages', server: '/server'};
+const PATHS = {own: '/own', settings: '/settings', codes: '/own/codes', restorable: '/own/restorable', overview: '/overview', invites: '/invites', accounts: '/accounts', plans: '/plans', billing: '/billing', discounts: '/discounts', subs: '/subscriptions', licenses: '/licenses', schools: '/schools', pages: '/pages', server: '/server'};
 const pathOf = k => PATHS[k] || (k.startsWith('account/') ? '/accounts/' + encodeURIComponent(k.slice(8)) : '/log?kind=' + k.slice(4));
 const data = k => S.d[k]?.v;
 // Keeps what is on screen while it asks again; only the last answer counts.
@@ -158,7 +158,7 @@ async function load(k) {
   render(first && needs()[0] === k ? 'fresh' : '');
 }
 const drop = (...ks) => ks.forEach(k => { if (S.d[k]) S.d[k].seq++; });
-const needs = () => own() || S.route === 'setup' ? OWN.needs() : ({home: pw() ? ['overview', 'own', 'codes'] : ['overview'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts'], plans: ['plans', 'overview'], plan: ['plans', 'overview'], pages: ['pages', 'overview', setKey()], server: S.arg ? [setKey(), 'server', 'overview'] : ['server', 'overview', setKey()], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
+const needs = () => own() || S.route === 'setup' ? OWN.needs() : ({home: [...(pw() ? ['overview', 'own', 'codes'] : ['overview']), 'subs', 'schools'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts', 'subs', 'licenses'], ...BILL.needs, pages: ['pages', 'overview', setKey()], server: S.arg ? [setKey(), 'server', 'overview'] : ['server', 'overview', setKey()], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
 const reload = () => Promise.all(needs().map(load));
 const inNet = () => S.me?.signed_in;
 
@@ -259,7 +259,7 @@ const gerr = () => S.gateErr ? errLine(S.gateErr) : '';
 const gate = (h, p, inner) => `<div class="gate-in"><div class="hd">${ic('leaf', 34)}<h1 tabindex="-1">${esc(h)}</h1><p>${esc(p)}</p></div>${inner}</div>`;
 
 // ---------- screens ----------
-const NAV = [['home', 'house'], ['invites', 'mail'], ['accounts', 'users'], ['plans', 'tag'], ['pages', 'globe'], ['server', 'server'], ['log', 'history']];
+const NAV = [['home', 'house'], ['invites', 'mail'], ['accounts', 'users'], ['plans', 'tag'], ['subs', 'credit-card'], ['licenses', 'shield-check'], ['pages', 'globe'], ['server', 'server'], ['log', 'history']];
 const LOGS = ['', 'acc', 'inv', 'plan', 'page', 'srv'];
 const SORTS = ['last', 'email', 'used', 'devices', 'books'];
 const INV = {sent: ['inv.sent', ''], accepted: ['inv.accepted', 'acc'], expired: ['inv.expired', 'warn'], failed: ['inv.failed', 'dang']};
@@ -306,7 +306,7 @@ const V = {
       + sec(t('home.people'), grp([
         row(t('home.connected'), '', val(num(o.connected)), {href: '#/accounts', icon: 'activity'}),
         row(t('nav.accounts'), details, val(num(o.accounts)), {href: '#/accounts', icon: 'users'}),
-        row(t('home.pending'), o.open ? t('home.open') : '', val(num(o.pending_invites)), {href: '#/invites', icon: 'user-plus'})]));
+        row(t('home.pending'), o.open ? t('home.open') : '', val(num(o.pending_invites)), {href: '#/invites', icon: 'user-plus'}), ...BILL.homeRow()]));
   },
 
   invites() {
@@ -363,34 +363,42 @@ const V = {
     const names = data('accounts')?.plans || {}, name = planName(names[a.plan]), g = a.grant && a.grant.plan === a.plan ? a.grant : null;
     return sec(t('one.plan'), grp([g
       ? row(name, g.until ? t('one.plan_until', {date: date(g.until, 1)}) : t('one.plan_no_end'), btn(t('one.plan_change'), 'give') + btn(t('one.plan_take'), 'ungive'), {icon: 'gift', badgeH: chip(t('one.plan_given'), 'acc')})
-      : row(name, '', btn(t('one.plan_give'), 'give'), {icon: 'tag'})]));
+      : BILL.subOf(a) ? '' : row(name, '', btn(t('one.plan_give'), 'give'), {icon: 'tag'}), ...BILL.accRows(a, !g)].filter(Boolean))) + BILL.accLicenses(a);
   },
 
   plans() {
-    return top_(t('nav.plans'), btn(t('plan.new'), 'newPlan', {icon: 'plus', busy: S.busy.has('newPlan')})) + guard('plans', 3, d => {
-      const ds = d.plans.filter(p => p.draft);
+    return top_(t('nav.plans'), select(t('plan.new_any'), 'newMenu', 'newB', '')) + BILL.tabs(0) + BILL.till() + guard('plans', 3, d => {
+      const ds = d.plans.filter(p => p.draft), of = l => d.plans.filter(p => !!planNow(p).license === l), L = of(true);
+      const one = p => { const x = planNow(p), price = planPrice(x);
+        return row(planName(x.name), [...planLine(x, d.default_space), held(p, x)].join(' \u00b7 '), price && `<span class="row-v pv">${price.map((c, i) => i ? `<small>${esc(c)}</small>` : `<span>${esc(c)}</span>`).join('')}</span>`,
+          {href: '#/plan/' + encodeURIComponent(p.id), icon: x.license ? 'shield-check' : 'tag', id: p.id, badgeH: (p.draft ? chip(t('plan.draft'), 'warn') : '') + (x.on_sale ? chip(t('plan.on_sale'), 'acc') : '') + BILL.offChip(p)}); };
       return (ds.length ? callout('info', 'pencil', t('plan.drafts', {n: ds.length}), ds.map(p => planName(p.draft.name)).join(', '), btn(t('plan.review'), 'publish', {v: 'pri'}), 'b-draft') : '')
-        + grp(d.plans.map(p => { const x = p.draft || p.published;
-          return row(planName(x.name), planLine(x, d.default_space).join(' · '), val(heldBy(p.holders)), {href: '#/plan/' + encodeURIComponent(p.id), icon: 'tag', id: p.id, badgeH: p.draft ? chip(t('plan.draft'), 'warn') : ''}); })); });
+        + sec(t('plan.section'), grp(of(false).map(one))) + (L.length ? sec(t('plan.licenses'), grp(L.map(one))) : ''); });
   },
   plan() {
     const back = `<a class="back" href="#/plans">${ic('chevron-left')}${T('nav.plans')}</a>`, d = data('plans');
     if (!d) return back + (S.d.plans?.st === 'error' ? failed() : skeleton(2) + skeleton(3));
     const p = d.plans.find(x => x.id === S.arg);
     if (!p) return back + empty('tag', t('plan.gone'));
-    const e = editing(p, d), x = e.form, bad = wrong(x);
-    const fld = (f, label, o = {}) => `<label class="fl"><span class="lbl">${T(label)}</span><span class="field ${bad[f] ? 'bad' : ''}"><input data-f="${f}" value="${esc(x[f])}"${o.num ? ' inputmode="decimal"' : ` maxlength="${o.max}"`} autocomplete="off" spellcheck="${!o.num}">${o.suf ? `<span class="note suf">${T(o.suf)}</span>` : ''}</span></label>`;
+    const e = editing(p, d), x = e.form, bad = wrong(x), lic = !!e.was.license, free = p.id === 'free';
+    const fld = (f, label, o = {}) => `<label class="fl"><span class="lbl">${T(label)}</span><span class="field ${bad[f] ? 'bad' : ''}"><input data-f="${f}" value="${esc(x[f])}"${o.num ? ' inputmode="decimal"' : ` maxlength="${o.max}"`}${o.ph ? ` placeholder="${T(o.ph)}"` : ''} autocomplete="off" spellcheck="${!o.num}">${o.suf ? `<span class="note suf">${T(o.suf)}</span>` : ''}</span></label>`;
     const box = (inner, f = []) => { const m = f.map(k => bad[k]).find(Boolean); return `<div class="grp"><div class="row"><div class="two">${inner}</div>${m ? errLine(t(m)) : ''}</div></div>`; };
+    const sw = (f, label, text = '') => row(t(label), text && t(text), `<button type="button" class="sw ${x[f] ? 'on' : ''}" role="switch" aria-checked="${!!x[f]}" aria-label="${T(label)}" data-act="planSet" data-arg="${f}"><i></i></button>`);
     const space = gb(x.space), over = p.over && !bad.space ? `<div class="note">${T('plan.over', {n: p.over})}</div>` : '';
-    return back + `<header class="top"><div class="tt"><h1 tabindex="-1">${esc(planName(x))}</h1><div class="sub">${p.draft ? chip(t('plan.draft'), 'warn') : chip(t('plan.live'), 'acc')}<span>${esc(heldBy(p.holders))}</span></div></div>${p.draft && p.published ? btn(t('plan.discard'), 'discard', {busy: S.busy.has('discard')}) : ''}${p.draft ? btn(t('plan.review'), 'publish', {v: 'pri', dis: Object.keys(bad).length > 0}) : ''}</header>`
+    return back + `<header class="top"><div class="tt"><h1 tabindex="-1">${esc(planName(x))}</h1><div class="sub">${p.draft ? chip(t('plan.draft'), 'warn') : chip(t('plan.live'), 'acc')}<span>${esc(held(p, planNow(p)))}</span></div></div>${p.draft && p.published ? btn(t('plan.discard'), 'discard', {busy: S.busy.has('discard')}) : ''}${p.draft ? btn(t('plan.review'), 'publish', {v: 'pri', dis: Object.keys(bad).length > 0}) : ''}</header>`
       + sec(t('plan.name'), box(fld('es', 'plan.es', {max: 40}) + fld('en', 'plan.en', {max: 40}), ['es', 'en']))
       + sec(t('plan.about'), box(fld('aboutEs', 'plan.es', {max: 200}) + fld('aboutEn', 'plan.en', {max: 200})))
-      + sec(t('one.space'), box(fld('space', 'plan.per_account', {num: 1, suf: 'plan.gb'}), ['space']) + (space ? over : ''))
+      + (free ? '' : lic ? sec(t('plan.price'), box(fld('once', 'plan.once', {num: 1, suf: 'plan.eur', ph: 'plan.no_price'}), ['once']))
+          + sec(t('plan.license'), p.published ? grp([row(t('plan.editors'), '', val(editors(e.was.license))), row(t('plan.major'), t('plan.major_text'), val(e.was.license.major + '.x'))])
+            : box(fld('editors', 'plan.editors', {num: 1, ph: 'plan.no_limit'}) + fld('major', 'plan.major', {num: 1}), ['editors', 'major']))
+        : sec(t('plan.price'), box(fld('month', 'plan.month', {num: 1, suf: x.team ? 'plan.eur_seat' : 'plan.eur', ph: 'plan.no_price'}) + fld('year', 'plan.year', {num: 1, suf: x.team ? 'plan.eur_seat' : 'plan.eur', ph: 'plan.no_price'}), ['month', 'year'])))
+      + (free ? '' : sec(t('plan.sale'), grp([sw('on_sale', 'plan.on_sale'), ...(lic ? [] : [sw('student', 'plan.student', 'plan.student_text')])])))
+      + (lic ? '' : sec(t('one.space'), box(fld('space', 'plan.per_account', {num: 1, suf: 'plan.gb'}), ['space']) + (space ? over : ''))
       + sec(t('plan.history'), box(fld('history', 'plan.kept', {num: 1, suf: 'plan.days'}), ['history']))
-      + sec(t('plan.teams'), grp([row(t('plan.has_team'), t('plan.team_text'), `<button type="button" class="sw ${x.team ? 'on' : ''}" role="switch" aria-checked="${!!x.team}" aria-label="${T('plan.has_team')}" data-act="planTeam"><i></i></button>`)]))
-      + sec(t('plan.pages'), grp([row(t('plan.has_publish'), '', `<button type="button" class="sw ${x.publish ? 'on' : ''}" role="switch" aria-checked="${!!x.publish}" aria-label="${T('plan.has_publish')}" data-act="planPublish"><i></i></button>`)]))
-      + sec(t('plan.backups'), `<div class="grp">${row(t('plan.has_backups'), t('plan.backups_text'), `<button type="button" class="sw ${x.backups ? 'on' : ''}" role="switch" aria-checked="${x.backups}" aria-label="${T('plan.has_backups')}" data-act="planCopies"><i></i></button>`)}<div class="fold ${x.backups ? 'open' : ''}"><div><div class="row"><div class="two">${fld('keep', 'plan.keep', {num: 1, suf: 'plan.copies'})}${fld('lock', 'plan.lock', {num: 1, suf: 'plan.days'})}</div>${bad.keep || bad.lock ? errLine(t(bad.keep || bad.lock)) : ''}</div></div></div></div>`)
-      + (p.id === 'free' ? '' : sec(t('one.section_plan'), grp([row(t('one.delete'), t(p.deletable ? 'plan.nobody' : 'plan.somebody'), btn(t('one.delete_do'), 'delPlan', {v: 'dan', dis: !p.deletable}))])));
+      + sec(t('plan.teams'), grp([sw('team', 'plan.has_team', 'plan.team_text')]))
+      + sec(t('plan.pages'), grp([sw('publish', 'plan.has_publish')]))
+      + sec(t('plan.backups'), `<div class="grp">${sw('backups', 'plan.has_backups', 'plan.backups_text')}<div class="fold ${x.backups ? 'open' : ''}"><div><div class="row"><div class="two">${fld('keep', 'plan.keep', {num: 1, suf: 'plan.copies'})}${fld('lock', 'plan.lock', {num: 1, suf: 'plan.days'})}</div>${bad.keep || bad.lock ? errLine(t(bad.keep || bad.lock)) : ''}</div></div></div></div>`))
+      + (p.id === 'free' ? '' : sec(t('one.section_plan'), grp([row(t('one.delete'), p.deletable ? t('plan.nobody') : held(p, planNow(p)) || t('plan.somebody'), btn(t('one.delete_do'), 'delPlan', {v: 'dan', dis: !p.deletable}))])));
   },
 
   pages() {
@@ -446,7 +454,11 @@ const V = {
 // ---------- plans ----------
 const heldBy = n => n ? t('plan.holders', {n}) : t('plan.nobody').replace(/\.$/, '');
 const planName = n => n?.[S.lang]?.trim() || n?.es?.trim() || n?.en?.trim() || t('plan.unnamed');
-const planLine = (x, def) => [size(x.space ?? def), t('plan.line_history', {n: x.history_days}), x.backups ? t('plan.line_backups', {n: x.backup_keep, days: t('plan.n_days', {n: x.backup_days})}) : t('plan.line_no_backups'), ...(x.team ? [t('plan.line_team')] : []), ...(x.publish ? [] : [t('plan.line_no_publish')])];
+const planNow = p => p.draft || p.published;
+const held = (p, x) => x.license ? BILL.sold(p.id) : heldBy(p.holders);
+const editors = l => l.max_editors ? t('plan.up_to', {n: l.max_editors}) : t('plan.any_editors');
+const planPrice = x => [['once', x.once], ['year', x.year], ['month', x.month]].filter(([k, c]) => c != null && (k === 'once') === !!x.license).map(([k, c]) => perText(c, k) + (x.team ? ' ' + t('plan.per_seat') : ''));
+const planLine = (x, def) => x.license ? [editors(x.license), x.license.major + '.x'] : [size(x.space ?? def), t('plan.line_history', {n: x.history_days}), x.backups ? t('plan.line_backups', {n: x.backup_keep, days: t('plan.n_days', {n: x.backup_days})}) : t('plan.line_no_backups'), ...(x.team ? [t('plan.line_team')] : []), ...(x.publish ? [] : [t('plan.line_no_publish')]), ...(x.student ? [t('plan.student')] : [])];
 const plain = n => new Intl.NumberFormat(S.lang, {maximumFractionDigits: 6, useGrouping: false}).format(n);
 const gb = s => { s = String(s).trim().replace(',', '.'); return /^\d+(\.\d*)?$|^\.\d+$/.test(s) ? Math.round(+s * GB) : 0; };
 const whole = (s, lo, hi) => { s = String(s).trim(); return /^\d{1,5}$/.test(s) && +s >= lo && +s <= hi ? +s : null; };
@@ -454,13 +466,22 @@ const whole = (s, lo, hi) => { s = String(s).trim(); return /^\d{1,5}$/.test(s) 
 function editing(p, d) {
   if (S.edit?.id === p.id) return S.edit;
   const x = p.draft || p.published;
-  S.edit = {id: p.id, was: x, form: {es: x.name.es, en: x.name.en, aboutEs: x.about.es, aboutEn: x.about.en, space: plain((x.space ?? d.default_space) / GB), history: String(x.history_days), backups: x.backups, keep: String(x.backup_keep), lock: String(x.backup_days), team: !!x.team, publish: !!x.publish}};
+  S.edit = {id: p.id, was: x, form: {es: x.name.es, en: x.name.en, aboutEs: x.about.es, aboutEn: x.about.en, space: plain((x.space ?? d.default_space) / GB), history: String(x.history_days), backups: x.backups, keep: String(x.backup_keep), lock: String(x.backup_days), team: !!x.team, publish: !!x.publish,
+    month: euros(x.month), year: euros(x.year), once: euros(x.once), on_sale: !!x.on_sale, student: !!x.student, editors: String(x.license?.max_editors ?? ''), major: String(x.license?.major ?? '')}};
   S.edit.first = S.edit.form.space;
   return S.edit;
 }
 function wrong(x) {
   const w = {};
   if (!x.es.trim() || !x.en.trim()) w[x.es.trim() ? 'en' : 'es'] = 'plan.need_name';
+  const prices = S.edit?.was.license ? ['once'] : ['month', 'year'];
+  for (const k of prices) if (cents(x[k]) === undefined) w[k] = 'plan.need_price';
+  if (x.on_sale && prices.every(k => cents(x[k]) === null)) w[prices[0]] = 'plan.need_any_price';
+  if (S.edit?.was.license) {
+    if (x.editors.trim() && whole(x.editors, 1, 99999) === null) w.editors = 'plan.need_editors';
+    if (whole(x.major, 1, 999) === null) w.major = 'plan.need_major';
+    return w;
+  }
   if (gb(x.space) < 1048576) w.space = 'limit.number';
   if (whole(x.history, 0, 3650) === null) w.history = 'plan.need_history';
   if (x.backups && whole(x.keep, 1, 100) === null) w.keep = 'plan.need_keep';
@@ -469,8 +490,11 @@ function wrong(x) {
 }
 function planOf(e) { // the plan as it goes to the server; a number that is not one keeps what there was
   const x = e.form, was = e.was;
-  return {name: {es: x.es.trim(), en: x.en.trim()}, about: {es: x.aboutEs.trim(), en: x.aboutEn.trim()}, space: x.space === e.first ? was.space : gb(x.space) || was.space,
-    history_days: whole(x.history, 0, 3650) ?? was.history_days, backups: x.backups, backup_keep: whole(x.keep, 1, 100) ?? was.backup_keep, backup_days: whole(x.lock, 0, 365) ?? was.backup_days, team: x.team, publish: x.publish};
+  const price = k => { const c = cents(x[k]); return c === undefined ? was[k] ?? null : c; }, l = was.license;
+  return {...was, name: {es: x.es.trim(), en: x.en.trim()}, about: {es: x.aboutEs.trim(), en: x.aboutEn.trim()}, space: x.space === e.first ? was.space : gb(x.space) || was.space,
+    history_days: whole(x.history, 0, 3650) ?? was.history_days, backups: x.backups, backup_keep: whole(x.keep, 1, 100) ?? was.backup_keep, backup_days: whole(x.lock, 0, 365) ?? was.backup_days, team: x.team, publish: x.publish,
+    month: price('month'), year: price('year'), once: price('once'), on_sale: x.on_sale, student: x.student,
+    license: l && {major: whole(x.major, 1, 999) ?? l.major, max_editors: x.editors.trim() ? whole(x.editors, 1, 99999) ?? l.max_editors : null}};
 }
 let saving = null;
 function savePlan() { // a moment after the last key
@@ -486,22 +510,27 @@ async function flushPlan(e) {
 }
 function changes(p, d) { // what publishing changes of a plan, in words
   const a = p.published, b = p.draft, out = [], ch = (k, x, y) => { if (x !== y) out.push(t('plan.change', {what: t(k), from: x, to: y})); };
-  if (!a) return [t('plan.is_new'), ...planLine(b, d.default_space)];
+  if (!a) return [t(b.license ? 'plan.is_license' : 'plan.is_new'), ...planLine(b, d.default_space), ...planPrice(b), t(b.on_sale ? 'plan.on_sale' : 'plan.off_sale')];
   ch('plan.name', planName(a.name), planName(b.name));
   if (a.name.es !== b.name.es || a.name.en !== b.name.en) { if (!out.length) out.push(t('plan.name')); }
   if (a.about.es !== b.about.es || a.about.en !== b.about.en) out.push(t('plan.about'));
+  const yes = v => t(v ? 'plan.yes' : 'plan.no'), eur = c => c == null ? t('plan.no_price') : money(c);
+  for (const k of ['month', 'year', 'once']) ch('plan.' + (k === 'once' ? 'price' : k), eur(a[k]), eur(b[k]));
+  if (['month', 'year'].some(k => a[k] != null && a[k] !== b[k])) out.push(t('plan.keeps_price'));
+  ch('plan.on_sale', yes(a.on_sale), yes(b.on_sale)); ch('plan.student', yes(a.student), yes(b.student));
+  if (b.license) return out;
   ch('one.space', size(a.space ?? d.default_space), size(b.space ?? d.default_space));
   ch('plan.history', t('plan.n_days', {n: a.history_days}), t('plan.n_days', {n: b.history_days}));
   const c = x => x.backups ? t('plan.line_backups', {n: x.backup_keep, days: t('plan.n_days', {n: x.backup_days})}) : t('plan.no');
   ch('plan.backups', c(a), c(b));
-  ch('plan.teams', t(a.team ? 'plan.yes' : 'plan.no'), t(b.team ? 'plan.yes' : 'plan.no'));
-  ch('plan.pages', t(a.publish ? 'plan.yes' : 'plan.no'), t(b.publish ? 'plan.yes' : 'plan.no'));
+  ch('plan.teams', yes(a.team), yes(b.team));
+  ch('plan.pages', yes(a.publish), yes(b.publish));
   return out;
 }
 
 const ACC_FILTERS = [() => true, a => a.state === 'active', a => a.state === 'suspended', near];
 
-const LOG_ICONS = {page_withdraw: 'ban', page_restore: 'undo-2', page_dismiss: 'check', invite: 'mail', invite_resend: 'send', invite_remove: 'x', registration: 'users', limit: 'hard-drive', default_limit: 'hard-drive', plan_publish: 'tag', plan_delete: 'trash-2', plan_give: 'gift', plan_take: 'undo-2', suspend: 'ban', resume: 'check', delete: 'trash-2', undelete: 'undo-2', deleted: 'trash-2', delete_own: 'trash-2', keep_own: 'undo-2', email_own: 'mail',
+const LOG_ICONS = {billing: 'credit-card', discount_new: 'percent', discount_edit: 'percent', discount_stop: 'ban', discount_delete: 'trash-2', school_yes: 'check', school_no: 'x', page_withdraw: 'ban', page_restore: 'undo-2', page_dismiss: 'check', invite: 'mail', invite_resend: 'send', invite_remove: 'x', registration: 'users', limit: 'hard-drive', default_limit: 'hard-drive', plan_publish: 'tag', plan_delete: 'trash-2', plan_give: 'gift', plan_take: 'undo-2', suspend: 'ban', resume: 'check', delete: 'trash-2', undelete: 'undo-2', deleted: 'trash-2', delete_own: 'trash-2', keep_own: 'undo-2', email_own: 'mail',
   sign_out: 'log-out', backup: 'download', backup_check: 'check', keep: 'layers', mail_test: 'send', passkey_add: 'key-round', passkey_remove: 'key-round', admin_new: 'user-plus', web_add: 'key-round', web_remove: 'key-round', sign_in: 'shield-check', settings: 'sliders', key: 'key-round', password: 'key-round'};
 function phrase(l) { // icon and sentence of one entry of the log
   const a = l.args || {}, no = a.ok === false ? '_bad' : '';
@@ -545,16 +574,16 @@ function render(how = '') {
   $('#app').classList.toggle('wiz', screen === 'setup');
   if (how === 'enter') { for (const k in segPos) delete segPos[k]; v.innerHTML = V[screen](); } else morph(v, V[screen]());
   if (how) v.className = how;
-  widths(v); placeSegs(); renderNav();
+  BILL.after(v); widths(v); placeSegs(); renderNav();
   if (pw() || (S.route === 'server' && S.arg)) OWN.after(how);
   const q = $('#q'); if (q && q.value !== S.q) q.value = S.q;
   if (menu?.at.isConnected) { menu.at.classList.add('open'); menu.at.setAttribute('aria-expanded', 'true'); } else closeMenu();
   if (mine && !v.contains(document.activeElement) && !$('#layers .backdrop:not(.leaving)')) ((sel && $(sel, v)) || $('h1', v))?.focus({preventScroll: true});
 }
 function renderNav() {
-  const el = $('#nav'), cur = S.route === 'account' ? 'accounts' : S.route === 'plan' ? 'plans' : S.route, look = data('overview')?.problems.some(p => p !== 'pages');
-  el.setAttribute('aria-label', t('nav.label')); $('#host').textContent = S.me?.host || '';
-  morph(el, '<span class="nav-pill"></span>' + (own() ? OWN.nav : NAV).map(([k, i]) => `<a class="navi ${k === (own() ? OWN.navOn() : cur) ? 'on' : ''}" href="#/${k}" data-row="${k}"${k === (own() ? OWN.navOn() : cur) ? ' aria-current="page"' : ''} aria-label="${T('nav.' + k)}">${ic(i)}<span class="t">${T('nav.' + k)}</span>${k === 'server' && look || k === 'pages' && data('overview')?.problems.includes('pages') ? `<span class="dot" title="${T('nav.look')}"></span>` : ''}</a>`).join(''));
+  const el = $('#nav'), cur = S.route === 'account' ? 'accounts' : BILL.navOn[S.route] || S.route, look = data('overview')?.problems.some(p => p !== 'pages');
+  el.setAttribute('aria-label', t('nav.label')); el.classList.toggle('many', !own()); $('#host').textContent = S.me?.host || '';
+  morph(el, '<span class="nav-pill"></span>' + (own() ? OWN.nav : NAV).map(([k, i]) => `<a class="navi ${k === (own() ? OWN.navOn() : cur) ? 'on' : ''}" href="#/${k}" data-row="${k}"${k === (own() ? OWN.navOn() : cur) ? ' aria-current="page"' : ''} aria-label="${T('nav.' + k)}">${ic(i)}<span class="t">${T('nav.' + k)}</span>${k === 'server' && look || k === 'pages' && data('overview')?.problems.includes('pages') || k === 'plans' && BILL.waiting() ? `<span class="dot" title="${T('nav.look')}"></span>` : ''}</a>`).join(''));
   const mail = S.me?.email || '', me = $('#me'); me.setAttribute('aria-label', mail);
   morph(me, `<span class="avatar">${esc(([...mail][0] || '').toUpperCase())}</span><span>${esc(mail)}</span>${ic('chevron-up', 14)}`);
   if (pw()) OWN.who(me);
@@ -567,7 +596,7 @@ function route(err = '') {
   if (!S.me || S.restarting) return render('enter');
   if (own() || firstRun() || (pw() && /^#\/setup\/(address|mail)$/.test(location.hash))) return OWN.route(err);
   const [r, a] = location.hash.replace(/^#\//, '').split('/');
-  let to = [...NAV.map(n => n[0]), 'account', 'plan', 'login', 'first'].includes(r) ? r : 'home';
+  let to = [...NAV.map(n => n[0]), 'account', 'plan', 'discounts', 'discount', 'students', 'login', 'first'].includes(r) ? r : 'home';
   const out = to === 'login' || to === 'first';
   if (!inNet() && !out) { S.after = location.hash; to = 'login'; }
   if (!inNet() && !S.me.has_admin) to = 'first';
@@ -575,7 +604,7 @@ function route(err = '') {
   if (to !== r) history.replaceState(null, '', '#/' + to);
   if (to !== S.route) { S.openErr = ''; S.fresh.clear(); }
   if (S.edit) { flushPlan(S.edit); S.edit = null; }
-  let arg = ''; try { arg = to === 'account' || to === 'plan' ? decodeURIComponent(a || '') : to === 'server' && OWN.has(a) ? a : ''; } catch { /* a broken address: no such account */ }
+  let arg = ''; try { arg = to === 'account' || to === 'plan' || to === 'discount' ? decodeURIComponent(a || '') : to === 'server' && OWN.has(a) ? a : ''; } catch { /* a broken address: no such account */ }
   if (to !== S.route || arg !== S.arg) OWN.reset();
   S.route = to; S.arg = arg; S.gateErr = err;
   if (to === 'first') { S.step = 'code'; S.setup = null; S.code = ''; }
@@ -583,7 +612,7 @@ function route(err = '') {
   ($('#fc') || $('#view h1'))?.focus({preventScroll: true});
   if (inNet()) reload();
 }
-const title = () => { document.title = `${t(S.route === 'server' && S.arg ? 'own.set.' + S.arg : NAV.some(n => n[0] === S.route) ? 'nav.' + S.route : 'title.' + S.route)} · Folio Cloud`; };
+const title = () => { document.title = `${t(BILL.titles[S.route] ? BILL.titles[S.route] : S.route === 'server' && S.arg ? 'own.set.' + S.arg : NAV.some(n => n[0] === S.route) ? 'nav.' + S.route : 'title.' + S.route)} · Folio Cloud`; };
 async function boot() {
   S.me = null; S.boot = ''; render('enter');
   try { S.me = await send('GET', '/state'); } catch (e) { S.boot = e.code === 'home_only' ? 'home' : 'error'; return render('enter'); }
@@ -741,7 +770,7 @@ const ACT = {
   invite: inviteDlg,
   retry() { if (!S.me) return boot(); for (const k of needs()) if (S.d[k]?.st === 'error') delete S.d[k]; render(); reload(); $('#view h1')?.focus({preventScroll: true}); },
   check: () => run('check', () => Promise.all([load('overview'), wait(400)])),
-  seg(a) { const [k, i] = a.split(':'); if (k === 'mailBy') return OWN.mailBy(+i); S[k] = +i; if (k === 'logF') load(needs()[0]); render(); },
+  seg(a) { const [k, i] = a.split(':'); if (k === 'mailBy') return OWN.mailBy(+i); if (k === 'plT') return go(BILL.TABS[i]); S[k] = +i; if (k === 'logF') load(needs()[0]); render(); },
   openReg() {
     const set = async open => { await api('PUT', '/registration', {open}); await reload(); toast(t(open ? 'reg.opened' : 'reg.shut')); };
     if (data('invites').open) return run('reg', () => set(false));
@@ -778,29 +807,29 @@ const ACT = {
       run: async s => { const r = await onAccount('DELETE', '', {}, s); await reload(); toast(t('one.deleting', {date: date(r.delete_at, 1)})); $('#main').scrollTo({top: 0, behavior: calm.matches ? 'auto' : 'smooth'}); }}); },
   undelete: () => run('undelete', async () => { await onAccount('POST', '/undelete'); await fold('del'); await reload(); toast(t('one.undeleted')); }),
 
-  newPlan: () => run('newPlan', async () => { const f = data('plans').plans.find(p => p.id === 'free').published, {default_space} = data('plans');
-    const {id} = await api('POST', '/plans', {...f, name: {es: '', en: ''}, about: {es: '', en: ''}, space: f.space ?? default_space}); await load('plans'); go('plan/' + id); }),
-  planPublish() { S.edit.form.publish = !S.edit.form.publish; savePlan(); render(); },
+  newMenu(_, b) { showMenu(b, [{icon: 'tag', t: t('one.plan')}, {icon: 'shield-check', lic: 1, t: t('plan.license')}], i => ACT.newPlan(i.lic)); },
+  newPlan: lic => run('newPlan', async () => { const P = data('plans').plans, f = P.find(p => p.id === 'free').published, {default_space} = data('plans');
+    const license = lic ? {major: Math.max(1, ...P.map(p => planNow(p).license?.major || 0)), max_editors: 10} : null;
+    const {id} = await api('POST', '/plans', {...f, name: {es: '', en: ''}, about: {es: '', en: ''}, space: f.space ?? default_space, license, month: null, year: null, once: null, on_sale: false, student: false}); await load('plans'); go('plan/' + id); }),
+  planSet(f) { S.edit.form[f] = !S.edit.form[f]; savePlan(); render(); },
   pageOut(id) { const p = data('pages').pages.find(x => x.id === id);
     ask({icon: 'ban', dang: 1, key: 1, title: t('page.ask', {slug: p.slug}), text: t('page.ask_text'), ok: t('page.withdraw_do'), run: async s => { await api('POST', `/pages/${encodeURIComponent(id)}/withdraw`, {}, s); await reload(); toast(t('page.done')); }}); },
   pageBack: id => run('page' + id, async () => { await api('POST', `/pages/${encodeURIComponent(id)}/restore`, {}); await reload(); render(); toast(t('page.back')); }),
   pageFine: id => run('page' + id, async () => { await api('DELETE', `/pages/${encodeURIComponent(id)}/reports`); await reload(); render(); toast(t('page.dismissed')); }),
-  planTeam() { S.edit.form.team = !S.edit.form.team; savePlan(); render(); },
-  planCopies() { S.edit.form.backups = !S.edit.form.backups; savePlan(); render(); },
   discard: () => run('discard', async () => { clearTimeout(saving); S.edit.dirty = false; await api('DELETE', `/plans/${encodeURIComponent(S.arg)}/draft`); S.edit = null; await load('plans'); render('enter'); toast(t('plan.discarded')); }),
   delPlan() { const p = data('plans').plans.find(x => x.id === S.arg);
     ask({icon: 'trash-2', dang: 1, key: 1, title: t('plan.delete', {name: planName((p.draft || p.published).name)}), text: t('plan.delete_text'), ok: t('one.delete'),
       run: async s => { S.edit = null; await api('DELETE', '/plans/' + encodeURIComponent(p.id), {}, s); await load('plans'); go('plans'); toast(t('plan.deleted')); }}); },
   async publish() {
     if (S.edit && !await flushPlan(S.edit)) return;
-    const d = data('plans'), ds = d.plans.filter(p => p.draft), broken = ds.find(p => !p.draft.name.es || !p.draft.name.en);
-    if (broken) { toast(t('plan.need_name'), {bad: 1}); return go('plan/' + broken.id); }
+    const d = data('plans'), ds = d.plans.filter(p => p.draft), noPrice = x => x.on_sale && planPrice(x).length === 0, broken = ds.find(p => !p.draft.name.es || !p.draft.name.en || noPrice(p.draft));
+    if (broken) { toast(t(noPrice(broken.draft) ? 'plan.need_any_price' : 'plan.need_name'), {bad: 1}); return go('plan/' + broken.id); }
     ask({icon: 'tag', key: 1, title: t('plan.publish_title'), text: t('plan.publish_text'), ok: t('plan.publish'),
-      bodyH: `<div class="grp scroll">${ds.map(p => `<div class="row"><div class="row-title"><span>${esc(planName(p.draft.name))}</span></div><div class="row-d">${changes(p, d).map(esc).join('<br>')}</div><div class="note">${esc(heldBy(p.holders))}</div>${p.over ? errLine(t('plan.over', {n: p.over})) : ''}</div>`).join('')}</div>`,
+      bodyH: `<div class="grp scroll">${ds.map(p => `<div class="row"><div class="row-title"><span>${esc(planName(p.draft.name))}</span></div><div class="row-d">${changes(p, d).map(esc).join('<br>')}</div><div class="note">${esc(held(p, p.draft))}</div>${p.over && !p.draft.license ? errLine(t('plan.over', {n: p.over})) : ''}</div>`).join('')}</div>`,
       run: async s => { await api('POST', '/plans/publish', {drafts: Object.fromEntries(ds.map(p => [p.id, p.draft]))}, s); S.edit = null; await reload(); render(); toast(t('plan.published')); }}); },
   async give() {
     if (!data('plans')) await load('plans');
-    const a = acct(), P = (data('plans')?.plans || []).filter(p => p.published), g = a.grant && a.grant.plan === a.plan ? a.grant : null;
+    const a = acct(), P = (data('plans')?.plans || []).filter(p => p.published && !p.published.license), g = a.grant && a.grant.plan === a.plan ? a.grant : null;
     if (!P.length) return toast(t('state.failed'), {bad: 1});
     let to = a.plan, months = g ? g.until ? -1 : 0 : 0;
     const end = m => { if (m === -1) return g.until; if (!m) return null; const x = new Date(); x.setMonth(x.getMonth() + m); return x.getTime(); };
@@ -847,6 +876,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { S.q = e.target.value; render(); }
+  if (e.target.dataset.d) BILL.typed(e.target);
   if (e.target.dataset.f && S.edit) { S.edit.form[e.target.dataset.f] = e.target.value; savePlan(); render(); }
   if (e.target.id === 'fc') { const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8); e.target.value = v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v; S.code = v; render(); }
 });

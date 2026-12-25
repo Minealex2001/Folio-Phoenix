@@ -95,12 +95,35 @@ list: [{id, at, bytes, checked}]}, mail: {ok, last, dev}, errors: [{kind, count,
 `system` es lo demás que ocupa el disco. `errors[].kind`: `mail`, `too_large`, `internal`, `backup`; la página pone el título y qué hacer.
 
 `Plan`: `{name: {es, en}, about: {es, en}, space, history_days, backups, backup_keep, backup_days, team}`; `team`: quien lo tiene paga equipos y
-`space` es por persona que edita; `space` nulo es el de `--quota-bytes`. Sin precio ni
-venta hasta la C9.
+`space` es por persona que edita; `space` nulo es el de `--quota-bytes`.
+Con lo de vender (C9): `month`, `year` (céntimos o nulo), `on_sale`, `student` y, si es una licencia de servidor propio, `license: {major, max_editors}` y
+`once`. Publicar otro precio no cambia el de quien ya paga.
+
+### Cobros (C9)
+
+Todo en `crates/cloud-server/src/billing/` (rutas en `panel.rs`). Un servidor propio no vende nada: ahí no existen.
+
+| Ruta | Qué |
+|---|---|
+| `GET`, `PUT /api/billing` | `{on, stripe, managed, page, address}`. `stripe`: `live`, `test`, `dev` (el de mentira de `--dev`) o nulo. `PUT` admite además `key`, que nunca vuelve |
+| `GET`, `POST /api/discounts`, `PUT`, `DELETE /{id}`, `POST /{id}/stop` | Descuentos, con lo que hacen a cada precio (`on`). Uno que ya tiene alguien solo cambia de nombre, de fin y de cuántos |
+| `GET /api/subscriptions`, `GET /api/licenses` | Quién paga y qué se ha vendido |
+| `GET`, `PUT /api/schools`, `DELETE /{domain}` | Centros de estudio que no están en las listas |
+
+- **Al poner la clave,** Folio la prueba, crea en Stripe el aviso (*webhook*) y guarda su secreto: no hay nada más que copiar. Los productos, precios, cupones y
+  la página de gestión se crean solos la primera vez que hacen falta. No se puede cambiar a otra cuenta de Stripe mientras alguien pague con la primera.
+- **`managed`:** Stripe es el vendedor y se ocupa del IVA (Managed Payments). Apagado, vende quien tiene la cuenta.
+- **Lo que manda es lo que dice Stripe** al preguntarle; un aviso solo hace que se pregunte. Cada hora se repasa lo que no avisó.
+- **Un descuento vale una vez por cuenta,** y quien está pagando reserva el suyo. El precio tachado es el más bajo de los 30 días anteriores.
+- **Al acabar un plan** no se borra nada; el historial de páginas espera 30 días antes de recortarse.
+- **Estudiantes:** `data/academic.txt` (todo el mundo, de JetBrains/swot, MIT; se rehace con `tools/ci/academic.py`), `data/academic-es.txt` (universidades,
+  institutos y FP de España, a mano) y `data/not-academic.txt` (correo gratuito). Lo que no está espera a que el administrador diga si es un centro; vale para
+  todos sus alumnos. Se comprueba cada año; sin renovarlo, el plan se detiene en vez de cobrarse.
+- **Editores de un equipo:** los que se pagan. El límite lo cumple el servidor (402) al invitar y al dar permiso para editar.
 
 Registro: `kind` es `acc`, `inv`, `srv` o `plan`. `action` y `args` (la página escribe la frase en su idioma): `invite {email}`,
 `invite_resend {email}`, `invite_remove {email}`, `registration {open}`, `limit {email, bytes}` (nulo: el de su plan),
-`plan_publish {names}`, `plan_delete {name}`, `plan_give {email, plan, until}`, `plan_take {email, plan}`, `suspend {email}`, `resume {email}`, `delete {email}`, `undelete {email}`, `deleted {email}` (pasados los 30
+`plan_publish {names}`, `plan_delete {name}`, `plan_give {email, plan, until}`, `billing {on, managed, key}`, `discount_new`, `discount_edit`, `discount_stop`, `discount_delete {name}`, `school_yes`, `school_no {domain}`, `plan_take {email, plan}`, `suspend {email}`, `resume {email}`, `delete {email}`, `undelete {email}`, `deleted {email}` (pasados los 30
 días), `delete_own {email}`, `keep_own {email}` y `email_own {email, from}` (los hace la propia persona, que sale en `who`), `sign_out {email, device}` (`device` nulo: todos), `backup {ok}`, `backup_check {ok}`, `keep {n}`, `mail_test {ok}`,
 `passkey_add {label}`, `passkey_remove {label}`, `admin_new {email}`, `web_add {name}`, `web_remove {name}` (`who`: `terminal`), `sign_in {}`. `who` es un correo,
 `terminal` o `server`.

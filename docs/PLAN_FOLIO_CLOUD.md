@@ -1402,7 +1402,9 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   - Las páginas pueden tener su propio nombre (`paginas.folio.com.es` en el servidor de Folio): `FOLIO_PAGES_DOMAIN` con `deploy/docker/`, o en Ajustes del panel.
   - Probado en Linux con dos cuentas y en Chromium. Sin probar en Windows ni en un Mac. En Android, sin un teléfono de verdad.
 
-**C9, pagos**
+**C9, pagos** (servidor hecho el 2026-12-25; detalle en `docs/FOLIO_CLOUD_PANEL.md`, «Cobros», y contrato en `docs/FOLIO_CLOUD_WEB.md`)
+- Estudiantes (dueño, 2026-12-25): universidades de todo el mundo, y universidades, institutos y FP de España.
+- Probado con un Stripe de mentira. Falta una compra con una cuenta de Stripe en modo de prueba, que tiene que crear el dueño.
 - Compra, facturas y cancelación en la web; «Mejorar plan» en Ajustes; suscripciones y licencias vendidas en el panel del dueño.
 - **Descuentos** (pedido por el dueño el 2026-12-22): los crea él en su panel, para un plan, varios o todos. En la maqueta del panel.
 - Correo universitario, comprobado cada año **(nuevo)**.
@@ -1648,7 +1650,7 @@ Las de los dos primeros borradores ya están contestadas (ver «Decisiones del d
 
 1. **Confirmar la propuesta de planes y precios** del 2026-12-21 (9.2), dejar Familiar para después, y lo abierto de la licencia
    de empresa (7.9): precio de cada banda, cortesía antes de la 2.0 y qué cubre.
-2. **Proveedor de pago:** Stripe (el dueño es el vendedor y lleva el IVA de cada país) o un vendedor legal (Paddle, Lemon
+2. **Quién vende** (Stripe en los dos casos; se elige en el panel, «Cobros»). Lo que se valoró: Stripe (el dueño es el vendedor y lleva el IVA de cada país) o un vendedor legal (Paddle, Lemon
    Squeezy). Mejor con su gestoría.
 3. **La conversación con Muse:** si salió algo más que no está en las issues #59 y #60, añadirlo aquí.
 4. **Qué viaja de calendario y voces: resuelta el 2026-12-23:** las suscripciones, las cuentas sin su clave y las voces.

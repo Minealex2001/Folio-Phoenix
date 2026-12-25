@@ -31,6 +31,7 @@ mod account;
 pub mod android;
 mod copies;
 pub mod admin;
+pub mod billing;
 pub mod blob;
 pub mod db;
 mod desktop;
@@ -238,6 +239,10 @@ pub struct App {
     pub(crate) admin_url: Mutex<Option<String>>,
     /// `None`: a server started with options, whose panel is opened with a passkey.
     pub(crate) home: Option<Arc<home::Home>>,
+    /// The pretend Stripe of `--dev`.
+    pub(crate) fake: Option<Arc<billing::fake::Fake>>,
+    /// Held while a payment is begun.
+    pub(crate) paying: Mutex<()>,
     /// What the panel of Folio's own server changes (a server of one's own has them in `home`).
     rules: RwLock<home::settings::Settings>,
 }
@@ -288,7 +293,10 @@ impl App {
                 Ok(Arc::new(home::Home::new(s, certs, codes, tag, home::cloudflare::Kept::read(&db)?)))
             })
             .transpose()?;
+        let fake = cfg.dev.then(|| Arc::new(billing::fake::Fake::new(cfg.data_dir.join("dev-stripe.json"), passkeys.as_ref().map(|p| p.origin.clone()).unwrap_or_default())));
         Ok(Arc::new(App {
+            fake,
+            paying: Mutex::new(()),
             home,
             cfg,
             copies,
@@ -693,6 +701,9 @@ pub async fn serve(kept: &mut Config) -> Result<End> {
                 }
             }
         });
+    }
+    if !app.is_own() {
+        tokio::spawn(billing::watch(app.clone()));
     }
     let own = app.home.clone();
     if own.is_some() {

@@ -35,6 +35,7 @@ use folio_cloud_proto::wire::{self, ApiError, BatchPage, Reject, Status};
 use folio_cloud_proto::{Kind, Uuid};
 use serde::Deserialize;
 
+use crate::billing::{self, web};
 use crate::App;
 use crate::account as acct;
 use crate::mail::Lang;
@@ -138,6 +139,14 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/oauth/revoke", post(oauth::token::revoke))
         .route("/oauth/userinfo", get(oauth::token::userinfo).post(oauth::token::userinfo))
         .route("/web/v1/account", get(oauth::token::account))
+        .route("/web/v1/catalog", get(web::catalog))
+        .route("/web/v1/quote", post(web::quote))
+        .route("/web/v1/checkout", post(web::checkout))
+        .route("/web/v1/portal", post(web::portal))
+        .route("/web/v1/licenses", get(web::licenses))
+        .route("/web/v1/student/start", post(web::student_start))
+        .route("/web/v1/student/verify", post(web::student_verify))
+        .route("/billing/webhook/stripe", post(billing::webhook))
         .route("/link", post(link::start).get(link::list))
         .route("/link/{id}", get(link::view))
         .route("/link/{id}/offer", post(link::offer))
@@ -219,6 +228,8 @@ pub fn router(app: Arc<App>) -> Router {
     if app.cfg.dev {
         r = r.route("/dev/last-code", get(acct::dev_last_code));
         r = r.route("/dev/mails", get(own::dev_mails));
+        r = r.route("/dev/stripe", post(billing::dev_tick));
+        r = r.route("/dev/stripe/{id}", get(billing::dev_page).post(billing::dev_press));
     }
     r.layer(middleware::from_fn_with_state(app.clone(), guard)).layer(DefaultBodyLimit::max(limit)).with_state(app)
 }
@@ -305,6 +316,16 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("GET", "/oauth/userinfo", Website),
         ("POST", "/oauth/userinfo", Website),
         ("GET", "/web/v1/account", Website),
+        // What is for sale is for anybody to see.
+        ("GET", "/web/v1/catalog", Public),
+        ("POST", "/web/v1/quote", Website),
+        ("POST", "/web/v1/checkout", Website),
+        ("POST", "/web/v1/portal", Website),
+        ("GET", "/web/v1/licenses", Website),
+        ("POST", "/web/v1/student/start", Website),
+        ("POST", "/web/v1/student/verify", Website),
+        // Signed by Stripe.
+        ("POST", "/billing/webhook/stripe", Public),
         ("POST", "/link", Unproven),
         ("GET", "/link", Proven),
         ("GET", "/link/{id}", Unproven),
@@ -389,6 +410,9 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("GET", "/blobs/{notebook}/{blob}", Proven),
         ("GET", "/dev/last-code", Public),
         ("GET", "/dev/mails", Public),
+        ("POST", "/dev/stripe", Public),
+        ("GET", "/dev/stripe/{id}", Public),
+        ("POST", "/dev/stripe/{id}", Public),
     ]
 };
 

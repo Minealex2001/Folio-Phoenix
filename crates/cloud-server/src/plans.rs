@@ -10,6 +10,7 @@ use folio_cloud_proto::api::{BackupPolicy, PlanInfo};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
+use crate::billing::offers::Every;
 use crate::db::{Db, now_ms};
 
 /// The plan of who has no other. It is always there.
@@ -65,9 +66,47 @@ pub struct Plan {
     /// Its people may publish pages.
     #[serde(default)]
     pub publish: bool,
+    /// Prices in cents, with taxes; for each person who edits, if it is for teams. `billing/` sells it.
+    #[serde(default)]
+    pub month: Option<i64>,
+    #[serde(default)]
+    pub year: Option<i64>,
+    #[serde(default)]
+    pub on_sale: bool,
+    /// Only for who has shown to be a student.
+    #[serde(default)]
+    pub student: bool,
+    /// It is not a plan of an account, but a licence to run Folio Cloud oneself, paid once (`once`).
+    #[serde(default)]
+    pub license: Option<Edition>,
+    #[serde(default)]
+    pub once: Option<i64>,
 }
 
+/// What a licence is for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edition {
+    /// The major version of Folio Cloud.
+    pub major: u32,
+    /// `None`: no limit.
+    pub max_editors: Option<u32>,
+}
+
+/// What Stripe takes: fifty cents at least. https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts
+const CENTS: std::ops::RangeInclusive<i64> = 50..=99_999_999;
+
 impl Plan {
+    /// What it costs, if it can be bought.
+    pub fn price(&self, every: Every) -> Option<i64> {
+        let c = match (every, &self.license) {
+            (Every::Month, None) => self.month,
+            (Every::Year, None) => self.year,
+            (Every::Once, Some(_)) => self.once,
+            _ => None,
+        };
+        c.filter(|_| self.on_sale)
+    }
+
     /// What is wrong with it, if it cannot be published.
     pub fn problem(&self) -> Option<&'static str> {
         let short = |t: &str, n: usize| t.chars().count() <= n;
@@ -85,6 +124,13 @@ impl Plan {
         }
         if self.backups && !((1..=100).contains(&self.backup_keep) && self.backup_days <= 365) {
             return Some("backups");
+        }
+        if self.license.as_ref().is_some_and(|l| !(1..=999).contains(&l.major) || l.max_editors == Some(0)) {
+            return Some("license");
+        }
+        let prices = if self.license.is_some() { vec![self.once] } else { vec![self.month, self.year] };
+        if prices.iter().flatten().any(|c| !CENTS.contains(c)) || (self.on_sale && prices.iter().all(Option::is_none)) {
+            return Some("price");
         }
         None
     }
@@ -128,13 +174,14 @@ impl Db {
         parse(self.conn.query_row("SELECT published FROM plans WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten())
     }
 
-    /// The account's plan: the one given to it, the one it has, or `free`.
+    /// The account's plan: the one given to it, the one it pays, the one it has, or `free`.
     pub fn plan_of(&self, account: Uuid) -> Result<(String, Plan)> {
         let id = account.to_string();
         let given: Option<String> = self.conn.query_row("SELECT plan FROM plan_grants WHERE account_id = ?1 AND (until IS NULL OR until > ?2)", params![id, now_ms()], |r| r.get(0)).optional()?;
         let own: Option<String> = self.conn.query_row("SELECT plan FROM accounts WHERE id = ?1", [&id], |r| r.get(0)).optional()?;
-        for p in given.into_iter().chain(own) {
-            if let Some(plan) = self.plan(&p)? {
+        let paid = self.sub_of(account)?.map(|s| s.plan);
+        for p in given.into_iter().chain(paid).chain(own) {
+            if let Some(plan) = self.plan(&p)?.filter(|p| p.license.is_none()) {
                 return Ok((p, plan));
             }
         }
@@ -173,13 +220,14 @@ impl Db {
     /// The drafts count from now on.
     pub fn publish_plans(&self) -> Result<()> {
         self.conn.execute("UPDATE plans SET published = draft, draft = NULL WHERE draft IS NOT NULL", [])?;
-        Ok(())
+        self.put_prices(now_ms())
     }
 
     /// Whether some account has the plan, or it was given to it (also if that ended).
     pub fn plan_held(&self, id: &str) -> Result<bool> {
         Ok(self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM accounts WHERE plan = ?1 AND deleted_at IS NULL) OR EXISTS(SELECT 1 FROM plan_grants WHERE plan = ?1)",
+            "SELECT EXISTS(SELECT 1 FROM accounts WHERE plan = ?1 AND deleted_at IS NULL) OR EXISTS(SELECT 1 FROM plan_grants WHERE plan = ?1)
+             OR EXISTS(SELECT 1 FROM subscriptions WHERE plan = ?1) OR EXISTS(SELECT 1 FROM licenses WHERE plan = ?1)",
             [id],
             |r| r.get(0),
         )?)
@@ -187,6 +235,6 @@ impl Db {
 
     pub fn delete_plan(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM plans WHERE id = ?1 AND id <> 'free'", [id])?;
-        Ok(())
+        self.put_prices(now_ms())
     }
 }

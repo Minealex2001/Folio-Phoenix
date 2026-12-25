@@ -103,6 +103,11 @@ impl Db {
         Ok(self.web_clients()?.into_iter().find(|c| c.id == id))
     }
 
+    /// The website whose session it is.
+    pub(crate) fn web_session_client(&self, id: Uuid) -> Result<Option<String>> {
+        Ok(self.conn().query_row("SELECT client_id FROM web_sessions WHERE id = ?1", [id.to_string()], |r| r.get(0)).optional()?)
+    }
+
     pub(crate) fn web_client_secret(&self, id: &str, secret: &str) -> Result<bool> {
         let kept: Option<Vec<u8>> = self.conn().query_row("SELECT secret_hash FROM web_clients WHERE id = ?1", [id], |r| r.get(0)).optional()?;
         Ok(kept.is_some_and(|k| ct_eq(&k, &secret_hash(secret))))

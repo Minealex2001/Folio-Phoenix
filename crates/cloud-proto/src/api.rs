@@ -483,6 +483,9 @@ pub struct TeamSpace {
     pub editors: u32,
     /// `None`: nobody pays for it now, so nothing more is uploaded.
     pub payer: Option<Uuid>,
+    /// How many may edit; `None`: as many as there are.
+    #[serde(default)]
+    pub seats: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -660,6 +663,22 @@ pub struct AccountSpace {
     /// From minor 10 on.
     #[serde(default)]
     pub plan: Option<PlanInfo>,
+    /// The website where plans are seen and changed; `None`: nothing is for sale there.
+    #[serde(default)]
+    pub plans_at: Option<String>,
+    /// The plan is one that is paid.
+    #[serde(default)]
+    pub paid: Option<PaidPlan>,
+}
+
+/// How the payments of a plan go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaidPlan {
+    pub renews_ms: i64,
+    /// It was cancelled: until when it lasts.
+    pub ends_ms: Option<i64>,
+    /// The last payment failed.
+    pub late: bool,
 }
 
 /// What the account's plan gives, besides its space. The administrator sets it: nothing here is fixed.

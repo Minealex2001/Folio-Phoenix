@@ -730,7 +730,10 @@ impl TeamPage {
             Some(Asked::Dissolve) => self.question(tr!("cloud-team-dissolve-title", name = team.name.as_str()), tr!("cloud-team-dissolve-sub"), tr!("cloud-team-dissolve-go"), true, t, cx),
             _ => {
                 let face = if admin { self.icon_button("cteam-face", &team.icon, t, cx) } else { tile(icon_for(&team.icon), t) };
-                let facts = format!("{} · {}", tr!("cloud-share-people", count = team.people.len() as i64), tr!("cloud-team-editors", count = team.editors as i64));
+                let facts = format!("{} · {}", tr!("cloud-share-people", count = team.people.len() as i64), match team.seats {
+                    Some(n) => tr!("cloud-team-seats", count = team.editors as i64, of = n as i64),
+                    None => tr!("cloud-team-editors", count = team.editors as i64),
+                });
                 let more = IconButton::new("cteam-more", IconName::Ellipsis).tooltip(tr!("shell-chrome-more-options")).on_click(cx.listener(|this, e: &ClickEvent, _, cx| this.open_menu(Of::Team, e.position(), cx)));
                 Self::row(face, team.name.clone(), facts, more.into_any_element(), t)
             }

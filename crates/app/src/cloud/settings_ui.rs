@@ -27,6 +27,32 @@ use crate::field::{FieldEvent, TextField};
 use crate::recovery_pdf::spanish_date;
 
 /// From here the space is said in another colour.
+/// The plan, and the way to the website, which is where it is bought and changed. Nothing where there is nothing to say: a
+/// server that sells nothing.
+fn plan_row(i: &folio_sync::AccountInfo) -> Option<SettingsRow> {
+    let plan = i.plan.as_ref()?;
+    let free = plan.id == "free";
+    if free && i.plans_at.is_none() {
+        return None;
+    }
+    let day = |ms: i64| super::account_dialog::day(ms);
+    let line = i.paid.map(|p| match p.ends_ms {
+        Some(at) => tr!("cloud-plan-ends", date = day(at).as_str()),
+        None if p.late => tr!("cloud-plan-late"),
+        None => tr!("cloud-plan-renews", date = day(p.renews_ms).as_str()),
+    });
+    let mut row = SettingsRow::new(tr!("cloud-plan-title", name = super::copies::plan_name(plan).as_str()));
+    if let Some(l) = line {
+        row = row.description(l);
+    }
+    if let Some(at) = i.plans_at.clone() {
+        let text = if free { tr!("cloud-plan-more") } else { tr!("cloud-plan-manage") };
+        let b = Button::new("cset-plan", text).icon(IconName::ExternalLink);
+        row = row.control(if free { b.primary() } else { b.outline() }.on_click(move |_, _, cx| cx.open_url(&at)));
+    }
+    Some(row)
+}
+
 const NEARLY_FULL: f32 = 0.8;
 
 /// The sub-pages, under the category in the sidebar while signed in.
@@ -626,6 +652,9 @@ impl CloudSettings {
         let mut g = SettingsGroup::new().row(head);
         let mut full = matches!(open_state(self.cloud.read(cx)), Some(OpenState::Full));
         if let Some(i) = info {
+            if let Some(row) = plan_row(&i) {
+                g = g.row(row);
+            }
             let size = super::sync_dialog::space_label;
             let mut space = SettingsRow::new(tr!("cloud-set-space"))
                 .control(Button::new("cset-what", tr!("cloud-set-what-takes")).outline().on_click(cx.listener(|this, _, _, cx| this.app(cx, |a, cx| a.open_cloud_space(cx)))));

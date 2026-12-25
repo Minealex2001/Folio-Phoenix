@@ -240,7 +240,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Quill en Android (2026-12-24, `crates/mobile/src/quill/`, `ui/Quill.kt`, `Gemini.kt`): mismos chats y permisos que en el PC (lo común vive en `folio-quill`: `permits.rs`,
   `providers.rs`, `budget.rs`), con clave propia o **Gemini Nano** en el teléfono, que solo contesta (sin herramientas). Los chats guardados tienen el formato del escritorio.
   Libretas con contraseña en Android (2026-12-24): crear, clave de recuperación, huella (`crates/mobile/src/quick.rs`, `Finger.kt`, sin probar en un teléfono) y cierre automático al volver.
-  Compartir hacia Folio (`Shared.kt`), cámara, widget «Tareas de hoy» y accesos del icono (`Today.kt`); de una libreta con contraseña, el widget solo dice cuántas.
+  Compartir hacia Folio (`Shared.kt`), cámara, seis widgets configurables, también de una libreta que no es la abierta (2026-12-25, maqueta aprobada
+  `crates/ui/mockup/widgets/`: `Widgets.kt`, `WidgetLooks.kt`, `crates/mobile/src/widgets.rs`) y accesos del icono; de una libreta con contraseña, el widget solo dice cuántas tareas.
   Reuniones en Android (2026-12-24, `crates/mobile/src/meeting.rs`, `Meetings.kt`, `ui/Meetings.kt`): solo el micrófono, con el motor de `crates/meeting` y Whisper en el
   teléfono (`whisper.rs`), sin separar hablantes. En el PC, «Transcribir otra vez» (menú de la reunión, con un hablante como mucho; `meet_again`, `journal::stage`) la rehace con hablantes. El modelo de la reunión vive en `folio-core::meeting`. Sin probar en un teléfono.
   Una reunión recuerda qué aparato la graba (`meetingNoteRecorder`, `Meeting::elsewhere`): los demás dicen «Grabándose en…», nunca «interrumpida», durante 24 h.
@@ -268,6 +269,11 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `sync`; en la app, `cloud/prefs_sync.rs` y Ajustes › Folio Cloud › «Ajustes». Un ajuste nuevo que valga para todos los equipos va en `APP`, `MEET` o `QUILL`
   de `prefs_sync.rs` (con nombre en `name_of`); el que sea de cada equipo lleva `prefs_sync::only_here` en su fila. Las claves de los proveedores viajan
   selladas y solo de llavero a llavero; las contraseñas de calendarios y los secretos de herramientas externas, no.
+  En Android (2026-12-25), `crates/mobile/src/settings.rs` y `Synced.kt`: solo los que tienen sentido en el teléfono.
+  **C9, planes y pagos** (dueño, 2026-12-25; `crates/cloud-server/src/billing/`, migración 16; `docs/FOLIO_CLOUD_PANEL.md`, «Cobros»): Stripe, todo desde el panel, con un
+  Stripe de mentira en `--dev` (`/dev/stripe/…`). Un aviso de Stripe solo hace que se le pregunte: nunca se cree lo que trae. En Folio, `plan_row` en
+  `cloud/settings_ui.rs` lleva a la web; en el móvil no se vende ni se enlaza. **Estudiantes: de cualquier tipo** (universidades de todo el mundo, institutos y FP de
+  España); un centro desconocido lo aprueba el dueño en el panel. Sin probar con una cuenta de Stripe de verdad.
   **Asistente del teléfono** (dueño, 2026-12-24, maqueta `crates/ui/mockup/asistente/`): `Assistant.kt`, `Hands.kt`, `ui/Assistant.kt`; lo que se dice lo entiende
   `crates/mobile/src/orders.rs` sin modelo (linterna, llamar, alarma…). No puede servir solo para la libreta: también maneja el teléfono. Sin probar en un teléfono.
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de

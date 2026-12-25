@@ -63,6 +63,12 @@ pub enum Mail {
     Deleting { at_ms: i64 },
     /// The administrator took a page of theirs down. `slug`: of one anybody could read.
     PageWithdrawn { slug: Option<String> },
+    /// To the address a school gave a student.
+    StudentCode { code: Zeroizing<String> },
+    /// The administrator said whether their school is one.
+    School { ok: bool },
+    /// Their plan ends that day unless they show again that they study.
+    StudentAgain { at_ms: i64 },
     /// For an administrator: does the mail work?
     Test,
     /// For the administrators: problems (`disk`, `backup`) that have just begun.
@@ -96,6 +102,9 @@ impl Mail {
             Mail::NewRecoveryKey => "new_recovery_key",
             Mail::Deleting { .. } => "deleting",
             Mail::PageWithdrawn { .. } => "page_withdrawn",
+            Mail::StudentCode { .. } => "student_code",
+            Mail::School { .. } => "school",
+            Mail::StudentAgain { .. } => "student_again",
             Mail::Test => "test",
             Mail::Alert { .. } => "alert",
         }
@@ -215,6 +224,33 @@ impl Mail {
                     },
                 )
             }
+            Mail::StudentCode { code } => (
+                format!("Folio: {}", **code),
+                if es {
+                    format!("Tu código para el plan de estudiante de Folio: {}\n\nCaduca en 10 minutos. Si no lo has pedido tú, no hagas nada.\n", **code)
+                } else {
+                    format!("Your code for Folio's student plan: {}\n\nIt expires in 10 minutes. If you did not ask for it, do nothing.\n", **code)
+                },
+            ),
+            Mail::School { ok: true } => (
+                t("Ya tienes el precio de estudiante en Folio", "You now have Folio's student price"),
+                t("Hemos comprobado tu centro. Vale un año desde hoy.\n", "We checked your school. It lasts a year from today.\n"),
+            ),
+            Mail::School { ok: false } => (
+                t("No hemos podido comprobar tu centro", "We could not check your school"),
+                t("El correo que diste no es de un centro de estudios que podamos comprobar. Si tienes otro de tu centro, prueba con él.\n", "The address you gave is not of a school we can check. If you have another one from yours, try it.\n"),
+            ),
+            Mail::StudentAgain { at_ms } => {
+                let d = day(*at_ms);
+                (
+                    t("¿Sigues estudiando? Tu plan de Folio acaba pronto", "Still studying? Your Folio plan ends soon"),
+                    if es {
+                        format!("Tu plan de estudiante acaba el {d} y no se te cobrará nada más. Para conservarlo, vuelve a comprobar tu correo de estudiante antes de ese día, en tu cuenta de la web de Folio.\n")
+                    } else {
+                        format!("Your student plan ends on {d} and you will not be charged again. To keep it, check your student address again before that day, in your account on Folio's website.\n")
+                    },
+                )
+            }
             Mail::Test => (t("Folio Cloud: prueba", "Folio Cloud: test"), t("El correo del servidor funciona.\n", "The server's mail works.\n")),
             Mail::Alert { problems, panel } => {
                 let line = |p: &String| match p.as_str() {
@@ -274,7 +310,7 @@ impl Mailer for DevMailer {
         if to.ends_with("@mail-fails.test") {
             return Err(MailError { detail: "SMTP 535".into(), cause: anyhow::anyhow!("a test address") });
         }
-        if let Mail::Code { code } | Mail::ChangeCode { code } = mail {
+        if let Mail::Code { code } | Mail::ChangeCode { code } | Mail::StudentCode { code } = mail {
             self.codes.lock().unwrap_or_else(|e| e.into_inner()).insert(to.to_string(), code.to_string());
         }
         let mut sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());

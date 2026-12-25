@@ -1,6 +1,7 @@
 cloud-team-err-last = Antes, otra persona tiene que administrar el equipo.
 cloud-team-err-plan = Tu plan no incluye equipos.
 cloud-team-err-has = Tu plan ya paga un equipo.
+cloud-team-err-seats = Ya no quedan editores en el plan del equipo.
 cloud-team-err-notebooks = El equipo todavía tiene libretas.
 cloud-team-page = Equipo
 cloud-team-none = Un sitio para las libretas de todos
@@ -29,6 +30,7 @@ cloud-team-editors = { $count ->
     [one] { $count } edita
    *[other] { $count } editan
 }
+cloud-team-seats = { $count } de { $of } editores
 cloud-team-space = Espacio común
 cloud-team-each = { $size } por cada persona que edita
 cloud-team-unpaid = Sin plan de equipo: no se sube nada nuevo

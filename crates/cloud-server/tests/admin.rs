@@ -587,7 +587,7 @@ async fn plans_are_published_given_and_taken() {
     let srv = Server::start(PANEL);
     let mut p = Panel::open(&srv);
     let a = Client::signup(&srv, "a@example.test", "a").await;
-    let plan = json!({ "name": { "es": "Grande", "en": "Big" }, "about": { "es": "", "en": "" }, "space": 50_000_000_000u64, "history_days": 30, "backups": false, "backup_keep": 7, "backup_days": 14 });
+    let plan = json!({ "name": { "es": "Grande", "en": "Big" }, "about": { "es": "", "en": "" }, "space": null, "backups": false, "backup_keep": 7, "backup_days": 0, "history_days": 30, "space": 50_000_000_000u64, "history_days": 30, "backups": false, "backup_keep": 7, "backup_days": 14 });
     let (_, made) = p.call("POST", "/api/plans", plan.clone());
     let id = made["id"].as_str().unwrap().to_string();
     let mine = format!("/api/accounts/{}/plan", a.account);
@@ -736,4 +736,87 @@ async fn a_page_somebody_reports_is_taken_down_and_put_back() {
     send(id).await.unwrap();
     let log = p.get("/api/log?kind=page")["entries"].as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     assert_eq!(log, ["page_restore", "page_withdraw"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn prices_discounts_and_schools() {
+    let srv = Server::start(PANEL);
+    let ana = Client::signup(&srv, "ana@example.test", "a").await.account;
+    tokio::task::spawn_blocking(move || {
+        let mut p = Panel::open(&srv);
+        let refused = |p: &mut Panel, m: &str, path: &str, b: Value| code_of(&p.call(m, path, b)).1.to_string();
+        let publish = |p: &mut Panel| {
+            let drafts: serde_json::Map<String, Value> = p.get("/api/plans")["plans"].as_array().unwrap().iter().filter(|r| !r["draft"].is_null()).map(|r| (r["id"].as_str().unwrap().into(), r["draft"].clone())).collect();
+            p.call("POST", "/api/plans/publish", json!({ "drafts": drafts }))
+        };
+        let text = json!({ "es": "Personal", "en": "Personal" });
+        let id = p.ok("POST", "/api/plans", json!({ "name": text, "about": { "es": "", "en": "" }, "space": null, "backups": false, "backup_keep": 7, "backup_days": 0, "history_days": 30, "on_sale": true }));
+        let id = id["id"].as_str().unwrap().to_string();
+        let draft = format!("/api/plans/{id}/draft");
+        let plan = |year: Value| json!({ "name": text, "about": { "es": "", "en": "" }, "space": null, "backups": false, "backup_keep": 7, "backup_days": 0, "history_days": 30, "on_sale": true, "year": year });
+        // On sale for nothing.
+        let (s, _) = p.call("PUT", &draft, plan(Value::Null));
+        if s == 200 {
+            p.confirm();
+            assert_eq!(publish(&mut p).0, 400);
+        }
+        p.ok("PUT", &draft, plan(json!(5000)));
+        p.confirm();
+        assert_eq!(publish(&mut p).0, 200);
+
+        // A discount: nobody makes one without the passkey, and what it does is seen.
+        let d = |over: Value| {
+            let mut d = json!({ "name": "Estreno", "to": [id], "percent": 20, "cents": null, "code": null, "from": 0, "until": null, "max": null, "month": true, "year": true, "payments": 1 });
+            for (k, v) in over.as_object().unwrap() {
+                d[k] = v.clone();
+            }
+            d
+        };
+        assert_eq!(refused(&mut p, "POST", "/api/discounts", d(json!({}))), "confirm");
+        p.confirm();
+        let one = p.ok("POST", "/api/discounts", d(json!({ "code": " ami gos" })))["id"].as_str().unwrap().to_string();
+        p.confirm();
+        assert_eq!(refused(&mut p, "POST", "/api/discounts", d(json!({ "code": "AMIGOS" }))), "code_taken");
+        for bad in [json!({ "percent": 0 }), json!({ "percent": 101 }), json!({ "percent": null }), json!({ "to": ["nothing"] }), json!({ "to": ["free"] })] {
+            p.confirm();
+            assert_eq!(refused(&mut p, "POST", "/api/discounts", d(bad.clone())), "bad", "{bad}");
+        }
+        let list = p.get("/api/discounts")["discounts"].clone();
+        assert_eq!((list[0]["code"].as_str(), list[0]["state"].as_str(), list[0]["on"][0]["after"].as_i64(), list[0]["held"].as_bool()), (Some("AMIGOS"), Some("on"), Some(4000), Some(false)), "{list}");
+        // Somebody has it: it does not change under them.
+        srv.db().use_discount(&one, ana).unwrap();
+        p.confirm();
+        assert_eq!(refused(&mut p, "PUT", &format!("/api/discounts/{one}"), d(json!({ "code": "AMIGOS", "percent": 10, "from": list[0]["from"] }))), "conflict");
+        p.confirm();
+        p.ok("PUT", &format!("/api/discounts/{one}"), d(json!({ "code": "AMIGOS", "max": 5, "from": list[0]["from"] })));
+        assert_eq!(refused(&mut p, "DELETE", &format!("/api/discounts/{one}"), Value::Null), "conflict");
+        p.ok("POST", &format!("/api/discounts/{one}/stop"), json!({}));
+        assert_eq!(p.get("/api/discounts")["discounts"][0]["state"], "stopped");
+
+        // Who charges. The key of a server without a public address is not taken, and none is shown.
+        assert_eq!(p.get("/api/billing"), json!({ "on": true, "stripe": "dev", "managed": true, "page": "", "address": null }));
+        for (b, code) in [(json!({ "key": "nothing" }), "bad"), (json!({ "key": format!("sk_test_{}", "a1".repeat(12)) }), "no_address"), (json!({ "page": "http://" }), "bad"), (json!({ "hook": "x" }), "bad")] {
+            p.confirm();
+            assert_eq!(refused(&mut p, "PUT", "/api/billing", b.clone()), code, "{b}");
+        }
+        p.confirm();
+        assert_eq!(p.ok("PUT", "/api/billing", json!({ "page": "https://example.org/planes", "managed": false })), json!({ "on": true, "stripe": "dev", "managed": false, "page": "https://example.org/planes", "address": null }));
+
+        // Schools.
+        srv.db().put_student(ana, "ana@iesdelpueblo.test").unwrap();
+        assert_eq!(p.get("/api/schools")["schools"][0]["domain"], "iesdelpueblo.test");
+        assert_eq!(refused(&mut p, "PUT", "/api/schools", json!({ "domain": "gmail.com", "ok": true })), "free_mail");
+        assert_eq!(refused(&mut p, "PUT", "/api/schools", json!({ "domain": "no", "ok": true })), "bad");
+        p.ok("PUT", "/api/schools", json!({ "domain": "@IESdelPueblo.test", "ok": true }));
+        assert!(srv.db().student(ana).unwrap().unwrap().until.is_some());
+        assert_eq!((p.get("/api/subscriptions"), p.get("/api/licenses")), (json!({ "subscriptions": [], "month_cents": 0 }), json!({ "licenses": [] })));
+        // A licence is not given as a plan is.
+        let l = p.ok("POST", "/api/plans", json!({ "name": text, "about": { "es": "", "en": "" }, "space": null, "backups": false, "backup_keep": 7, "backup_days": 0, "history_days": 30, "license": { "major": 1, "max_editors": 10 }, "on_sale": true, "once": 9900 }))["id"].as_str().unwrap().to_string();
+        p.confirm();
+        assert_eq!(publish(&mut p).0, 200);
+        p.confirm();
+        assert_ne!(p.call("PUT", &format!("/api/accounts/{ana}/plan"), json!({ "plan": l, "until": null })).0, 200);
+    })
+    .await
+    .unwrap();
 }
