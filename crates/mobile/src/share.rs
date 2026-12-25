@@ -59,7 +59,13 @@ pub struct Shared {
     /// The owner first.
     pub people: Vec<Person>,
     pub sent: Vec<Sent>,
+    /// This person decides on it: it is theirs, or of a team they administrate.
     pub owned: bool,
+    /// The team it is of, and the accounts in it: those are not taken out from here.
+    pub team: Option<String>,
+    pub mates: Vec<String>,
+    /// People may show their calendars here.
+    pub calendars: bool,
 }
 
 /// An invitation to this account.
@@ -93,6 +99,8 @@ pub(crate) struct Sharing {
     /// One at a time: what another call would find half done.
     one: tokio::sync::Mutex<()>,
     invitations: Mutex<Vec<Invitation>>,
+    /// To teams.
+    pub(crate) crews: Mutex<Vec<folio_sync::TeamInvitation>>,
     /// Who is in the open notebook, in the order of their colours.
     people: Mutex<(Option<Uuid>, Vec<(Uuid, String)>)>,
     /// By device: whose it is and its page.
@@ -120,7 +128,7 @@ fn invited(i: &Invitation) -> Invited {
     }
 }
 
-fn uuid(s: &str) -> Res<Uuid> {
+pub(crate) fn uuid(s: &str) -> Res<Uuid> {
     s.parse().context("not an id")
 }
 
@@ -170,6 +178,9 @@ impl Inner {
                 said.push(tr!("cloud-share-came", who = who.as_str(), name = name.as_str()));
             }
         }
+        if let Err(e) = a.settle_teams().await {
+            folio_log::warn("phone: could not finish what waits in the teams", &[("error", folio_log::err(&e))]);
+        }
         for (id, name) in self.awaited() {
             let Some(nb) = list.iter().find(|n| n.id == id) else { continue };
             if nb.name.is_none() {
@@ -179,6 +190,7 @@ impl Inner {
             said.push(tr!("mobile-share-ready", name = name.as_str()));
         }
         *lock(&self.sharing.invitations) = a.invitations().await?;
+        *lock(&self.sharing.crews) = a.team_invitations().await?;
         Ok(said)
     }
 
@@ -198,6 +210,11 @@ impl Inner {
         let Some(a) = self.account() else { return };
         match a.sharing(notebook, None).await {
             Ok(s) => {
+                if let Some(n) = lock(&self.open).clone().filter(|n| n.cloud() == Some(notebook)) {
+                    if let Err(e) = n.write(|w| w.set_leads(s.owned)) {
+                        folio_log::warn("phone: could not note who decides on the notebook", &[("error", folio_log::text(&format!("{e:?}")))]);
+                    }
+                }
                 *lock(&self.sharing.people) = (Some(notebook), s.people.iter().map(|p| (p.account, person(p.email.as_deref()))).collect());
                 self.listener.people();
             }
@@ -247,9 +264,19 @@ impl Folio {
     /// Who is in the open notebook, and who is invited.
     pub fn sharing(&self) -> Result<Shared> {
         let me = &self.0;
-        let (a, nb, _) = me.shared_now()?;
-        let s = me.rt.block_on(a.sharing(nb, None))?;
+        let (a, nb, n) = me.shared_now()?;
+        let (s, team) = me.rt.block_on(async {
+            let s = a.sharing(nb, None).await?;
+            let team = match s.team {
+                Some(id) => a.teams().await?.into_iter().find(|t| t.id == id),
+                None => None,
+            };
+            Ok::<_, anyhow::Error>((s, team))
+        })?;
         Ok(Shared {
+            calendars: n.read(|s| s.cal_joint_allowed())?,
+            mates: team.iter().flat_map(|t| &t.people).map(|p| p.account.to_string()).collect(),
+            team: team.map(|t| t.name),
             people: s
                 .people
                 .into_iter()
@@ -271,6 +298,15 @@ impl Folio {
         let me = &self.0;
         let (a, nb, _) = me.shared_now()?;
         Ok(me.rt.block_on(a.withdraw_invite(nb, uuid(&id)?))?)
+    }
+
+    /// Whether people may show their calendars in the open notebook. Only for who decides on it ([`Shared::owned`]).
+    pub fn let_calendars(&self, on: bool) -> Result<()> {
+        let (_, _, n) = self.0.shared_now()?;
+        n.write(|s| {
+            s.set_leads(true)?;
+            s.cal_joint_allow(on)
+        })
     }
 
     pub fn set_part(&self, account: String, part: Part) -> Result<()> {
@@ -323,6 +359,11 @@ impl Folio {
             n.come_in();
             n.sync();
         }
+    }
+
+    /// Somebody in the open notebook.
+    pub fn name_of(&self, account: String) -> String {
+        lock(&self.0.sharing.people).1.iter().find(|(a, _)| a.to_string() == account).map_or_else(|| person(None), |(_, n)| n.clone())
     }
 
     /// The code of this account, for others to compare.

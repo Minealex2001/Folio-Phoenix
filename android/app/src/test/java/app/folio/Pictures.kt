@@ -291,6 +291,31 @@ class Pictures {
     /** Quill, with the provider of the tests: a question, a change it asks for, its settings. */
     /** Sharing, as if there were an account: what the server says is put by hand. */
     @Test
+    fun crews() {
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun mate(n: String, d: app.folio.core.Duty, me: Boolean = false) = app.folio.core.Mate(n, n, "${n.lowercase()}@example.com", d, me, "3f9a12c07be45d81")
+        val crew = app.folio.core.Crew("1", "Cometa", "rocket", true,
+            listOf(mate("Ana", app.folio.core.Duty.ADMIN, true), mate("Leo", app.folio.core.Duty.EDITOR), mate("Eva", app.folio.core.Duty.READER)),
+            listOf(app.folio.core.CrewSent("2", "nora@example.com", app.folio.core.Duty.EDITOR, "x", false)),
+            listOf(app.folio.core.CrewBook("3", "Estudio Cometa", false, false), app.folio.core.CrewBook("4", "Clientes", true, false)), 6_300_000_000uL, 20_000_000_000uL)
+        val invited = app.folio.core.CrewInvited("9", "Taller", "leaf", "Leo", "leo@example.com", app.folio.core.Duty.EDITOR, 4u, 2u, false)
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t); phone.go(Place.Crews) }
+            ui { phone.crews.failed = null; phone.crews.all = listOf(crew); phone.crews.invitations = listOf(invited) }
+            snap("crews")
+            screen.onAllNodesWithText("Leo").onLast().performClick(); rest(1200)
+            snap("crews-one")
+            screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }; rest(1200)
+            ui { phone.crews.answer(invited) }
+            snap("crews-invited")
+            ui { phone.crews.answering = null; phone.goBack() }
+        }
+    }
+
+    @Test
     fun people() {
         val app = screen.activity.application as FolioPhone
         val phone = ViewModelProvider(screen.activity)[Phone::class.java]
@@ -300,7 +325,7 @@ class Pictures {
         rest(1500)
         val code = "3f9a12c07be45d81"
         fun who(n: String, part: Part, me: Boolean = false) = Person(n, n, "${n.lowercase()}@example.com", part, me, code)
-        val mine = Shared(listOf(who("Ana", Part.OWNER, true), who("Leo", Part.EDITOR), who("Eva", Part.READER)), listOf(Pending("1", "nora@example.com", Part.EDITOR, "x", false), Pending("2", null, Part.READER, "x", false)), true)
+        val mine = Shared(listOf(who("Ana", Part.OWNER, true), who("Leo", Part.EDITOR), who("Eva", Part.READER)), listOf(Pending("1", "nora@example.com", Part.EDITOR, "x", false), Pending("2", null, Part.READER, "x", false)), true, null, emptyList(), true)
         val invited = Invited("9", "Viaje a Lisboa", "Leo", "leo@example.com", Part.EDITOR, true, 3u, false, code)
         fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
         fun tap(t: String) { screen.onAllNodesWithText(t).onLast().performClick(); rest(1200) }

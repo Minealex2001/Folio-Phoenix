@@ -77,6 +77,8 @@ fun SettingsScreen(phone: Phone) {
                 Divide()
                 Item(tr("cloud-share-code"), tr("cloud-share-code-sub"), { phone.call(f = { myCode() }, then = { code = it }) }, lead = { Lead("shield-check") }) { more() }
                 Divide()
+                Item(tr("cloud-team-page"), onClick = { phone.go(Place.Crews) }, lead = { Lead("users") }) { more() }
+                Divide()
                 var keys by remember { mutableStateOf(false) }
                 if (keys) PasskeysSheet(phone) { keys = false }
                 val c = LocalContext.current

@@ -48,6 +48,7 @@ sealed interface Place {
     data object Tabs : Place
     data object Settings : Place
     data object Bars : Place
+    data object Crews : Place
     data object Quill : Place
     data object Assistant : Place
     data object Trash : Place
@@ -176,6 +177,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     private var wanted: Wanted? = null
 
     val people = People(this)
+    val crews = Crews(this)
     /** The server of the account lets this app use its passkeys. */
     var passkeys by mutableStateOf(false)
     /** The open notebook is only of this phone because this person left it. */
@@ -200,10 +202,10 @@ class Phone(app: Application) : AndroidViewModel(app) {
                     Said.Files -> files++
                     is Said.Sync -> { heard++; sync = it.now }
                     is Said.Ticked -> change { if (it.real) setStatus(it.page, it.block, "done") else setDone(it.page, it.block, true) }
-                    is Said.Invitations -> people.heard(it.said)
+                    is Said.Invitations -> { people.heard(it.said); crews.heard() }
                     Said.People -> people.changed()
                     Said.SignedOut -> {
-                        people.signedOut()
+                        people.signedOut(); crews.signedOut()
                         email = null
                         notice = tr("mobile-signed-out")
                     }
@@ -602,7 +604,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         then()
     }
 
-    fun signOut() = call(f = { signOut() }, then = { email = null; people.signedOut() })
+    fun signOut() = call(f = { signOut() }, then = { email = null; people.signedOut(); crews.signedOut() })
 
     /** Read again the list, if it is on the screen. */
     fun relist() { if (place == Place.Notebooks) viewModelScope.launch { listNotebooks() } }

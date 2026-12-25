@@ -52,6 +52,11 @@ pub fn is_far(provider: &str) -> bool {
     provider == FAR
 }
 
+/// Whether the events of `provider` are read on another device or by somebody else: here they are only shown.
+pub fn elsewhere(provider: &str) -> bool {
+    is_far(provider) || provider == folio_store::CAL_JOINT
+}
+
 /// The provider an event is known by everywhere, so that its meeting is the same on every computer.
 pub fn everywhere(provider: &str) -> &str {
     if is_far(provider) { PROVIDER } else { provider }

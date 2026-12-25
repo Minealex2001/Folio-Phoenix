@@ -869,3 +869,114 @@ async fn a_calendar_read_on_one_device_is_seen_on_the_others() {
         c.engine.unwrap().stop().await;
     }
 }
+
+/// The calendars people show to the others of a notebook: only once it is allowed, only those chosen, and without what is
+/// of their person alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn calendars_shown_to_the_others() {
+    use folio_core::calendar::{ExternalItem, ItemData, ItemKind, Source, SyncStatus, When};
+    let srv = Server::start(&["--unused-secs", "2", "--compact-every-secs", "1"]);
+    let mut a = Client::signup(&srv, "a@example.test", "a").await;
+    let mut b = Client::signup(&srv, "b@example.test", "b").await;
+    a.create_local();
+    let source = |id: &str| Source {
+        id: id.into(),
+        provider: "ics".into(),
+        name: format!("Cal {id}"),
+        config: serde_json::json!({ "url": "https://example.com/private" }),
+        color: "info".into(),
+        visible: true,
+        interval_min: 15,
+        last_attempt_ms: None,
+        last_ok_ms: None,
+        last_error: None,
+        sort: 0,
+    };
+    let read = |c: &Client, id: &str, titles: &[&str], at: i64| {
+        let items: Vec<ExternalItem> = titles
+            .iter()
+            .map(|t| {
+                let mut data = ItemData::new(*t, When::Date(20_000), None);
+                (data.notes, data.attendees, data.alarms) = ("only mine".into(), vec!["Somebody".into()], vec![5]);
+                ExternalItem { external_id: format!("uid-{t}"), kind: ItemKind::Event, data, editable: true, sync: SyncStatus::Synced }
+            })
+            .collect();
+        c.edit(|s| {
+            s.cal_replace_items(id, &items).unwrap();
+            s.cal_set_source_status(id, at, Some(at), None).unwrap();
+        })
+    };
+    // What `c` sees of the others: calendar, event.
+    let sees = |c: &Client| {
+        c.read(|s| {
+            let of: Vec<Source> = s.cal_sources().unwrap().into_iter().filter(|s| s.provider == folio_store::CAL_JOINT).collect();
+            let mut v: Vec<(String, String)> = s
+                .cal_source_items_all()
+                .unwrap()
+                .into_iter()
+                .filter_map(|(id, i)| {
+                    assert!(id != "joint:home", "a calendar nobody shows");
+                    let c = of.iter().find(|s| s.id == id)?;
+                    assert!(!i.editable && i.data.notes.is_empty() && i.data.attendees.is_empty() && i.data.alarms.is_empty());
+                    Some((c.name.clone(), i.data.title))
+                })
+                .collect();
+            v.sort();
+            (of.len(), v)
+        })
+    };
+    let one = |cal: &str, titles: &[&str]| (1, titles.iter().map(|t| (cal.to_string(), t.to_string())).collect::<Vec<_>>());
+    a.edit(|s| {
+        s.cal_put_source(&source("work")).unwrap();
+        s.cal_put_source(&source("home")).unwrap();
+    });
+    read(&a, "work", &["review"], 1000);
+    read(&a, "home", &["dentist"], 1000);
+    let nb = a.publish().await;
+    a.add_member(nb, &b, Role::Editor).await;
+    b.join(nb).await;
+    for c in [&mut a, &mut b] {
+        c.cfg.used_every = Duration::from_millis(200);
+        c.start(nb).await;
+    }
+    // Not allowed at first: whoever edits has none of theirs here, nor lets anybody.
+    b.edit(|s| {
+        assert!(s.cal_put_source(&source("bea")).is_err() && s.cal_joint_allow(true).is_err());
+    });
+    assert!(a.edit(|s| s.cal_joint_show("work", true).is_err()));
+    a.edit(|s| {
+        s.cal_joint_allow(true).unwrap();
+        s.cal_joint_show("work", true).unwrap();
+    });
+    wait_until(T, "what a shows", || sees(&b) == one("Cal work", &["review"])).await;
+    b.edit(|s| {
+        s.cal_put_source(&source("bea")).unwrap();
+        s.cal_joint_show("bea", true).unwrap();
+    });
+    read(&b, "bea", &["trip"], 1000);
+    wait_until(T, "what b shows", || sees(&a) == one("Cal bea", &["trip"])).await;
+    // It is hidden on this device alone, and goes on.
+    b.edit(|s| {
+        let mut c = s.cal_sources().unwrap().into_iter().find(|s| s.provider == folio_store::CAL_JOINT).unwrap();
+        c.visible = false;
+        s.cal_put_source(&c).unwrap();
+    });
+    read(&a, "work", &["lunch", "review"], 2000);
+    wait_until(T, "the change", || sees(&b) == one("Cal work", &["lunch", "review"])).await;
+    assert!(b.read(|s| s.cal_sources().unwrap().iter().any(|s| s.provider == folio_store::CAL_JOINT && !s.visible)));
+    // The server deletes what nobody uses: these are in use.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut c = Client::another_device(&srv, &b, "b2").await;
+    c.join(nb).await;
+    c.start(nb).await;
+    wait_until(T, "a new device", || sees(&c) == one("Cal work", &["lunch", "review"])).await;
+
+    a.edit(|s| s.cal_joint_show("work", false).unwrap());
+    wait_until(T, "not shown any more", || sees(&b).0 == 0).await;
+    // Whoever is removed takes theirs, and what is no longer allowed goes from everywhere.
+    a.edit(|s| s.cal_joint_allow(false).unwrap());
+    wait_until(T, "nobody shows any", || sees(&a).0 == 0 && b.read(|s| s.cal_joint_mine().unwrap().is_empty())).await;
+    a.edit(|s| s.cal_joint_allow(true).unwrap());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!((sees(&a).0, sees(&b).0), (0, 0), "until they choose again");
+}

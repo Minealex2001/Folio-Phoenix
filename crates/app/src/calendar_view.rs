@@ -159,6 +159,8 @@ pub struct CalendarScreen {
     registry: Arc<folio_core::calendar::Registry>,
     view: View,
     anchor: i64,
+    /// Who the others in the notebook are, by account.
+    people: std::collections::HashMap<String, String>,
     /// Weekday the weeks start on (0 Monday, 5 Saturday, 6 Sunday): the «La semana empieza en» setting.
     week_start: u32,
     data: Option<CalData>,
@@ -249,6 +251,7 @@ impl CalendarScreen {
             registry: Arc::new(cal_data::registry()),
             view: View::Month,
             anchor: today,
+            people: std::collections::HashMap::new(),
             week_start: 0,
             data: None,
             error: None,
@@ -748,6 +751,9 @@ impl CalendarScreen {
         if cfg!(target_arch = "wasm32") {
             return cx.emit(CalEvent::DesktopOnly);
         }
+        if self.data.as_ref().is_some_and(|d| !d.may_own) {
+            return cx.emit(CalEvent::Info(tr!("cal-joint-not-here")));
+        }
         let d = cx.new(|cx| ConnectDialog::new(self.writer.clone(), self.registry.clone(), self.db.clone(), window, cx));
         self.connect_subs = vec![cx.subscribe(&d, |this, _, ev: &ConnectEvent, cx| match ev {
             ConnectEvent::Close => this.close_connect(cx),
@@ -983,6 +989,25 @@ impl CalendarScreen {
         }
     }
 
+    /// Show a calendar of this person to the others in the notebook, or stop.
+    fn show_to_all(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some((mine, name)) = self.data.as_mut().and_then(|d| Some((d.joint.as_mut()?, d.sources.iter().find(|s| s.id == id)?.name.clone()))) else { return };
+        let on = !mine.remove(id);
+        if on {
+            mine.insert(id.to_string());
+        }
+        cx.emit(CalEvent::Info(if on { tr!("cal-joint-now", name = name.as_str()) } else { tr!("cal-joint-no-more", name = name.as_str()) }));
+        let id = id.to_string();
+        self.write(move |w| cal_data::show_source(w, id, on), cx);
+    }
+
+    pub(crate) fn set_people(&mut self, people: std::collections::HashMap<String, String>, cx: &mut Context<Self>) {
+        if self.people != people {
+            self.people = people;
+            cx.notify();
+        }
+    }
+
     fn remove_source(&mut self, id: String, cx: &mut Context<Self>) {
         self.write(move |w| cal_data::delete_source(w, id), cx);
     }
@@ -1173,7 +1198,7 @@ fn source_status(s: &Source, count: i64, now: i64, account: bool) -> (String, bo
         }
         (None, Some(ok)) if account => (tr!("cal-view-synced", age = age_text(now - ok)), false),
         (None, Some(ok)) => (tr!("cal-view-items-age", count = count, age = age_text(now - ok)), false),
-        (None, None) if cfg!(target_arch = "wasm32") || crate::syscal::is_far(&s.provider) => (tr!("cal-view-web-waits"), false),
+        (None, None) if cfg!(target_arch = "wasm32") || crate::syscal::elsewhere(&s.provider) => (tr!("cal-view-web-waits"), false),
         (None, None) => (tr!("cal-view-never-synced"), false),
     }
 }
@@ -1379,7 +1404,7 @@ impl CalendarScreen {
     /// «Sincronizar»: every account and subscription shown, now. Only when there is any; it turns
     /// while that sync runs.
     fn sync_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let any = self.data.as_ref().is_some_and(|d| d.sources.iter().any(|s| s.visible && !crate::syscal::is_far(&s.provider)));
+        let any = self.data.as_ref().is_some_and(|d| d.sources.iter().any(|s| s.visible && !crate::syscal::elsewhere(&s.provider)));
         if !any || cfg!(target_arch = "wasm32") {
             return None;
         }
@@ -1624,7 +1649,7 @@ impl CalendarScreen {
                 .iter()
                 .map(|(name, ids)| (name.clone(), ids.iter().filter_map(|id| d.sources.iter().find(|s| &s.id == id)).collect()))
                 .collect();
-            let subs: Vec<&Source> = d.sources.iter().filter(|s| !in_account.contains(s.id.as_str())).collect();
+            let subs: Vec<&Source> = d.sources.iter().filter(|s| s.provider != folio_store::CAL_JOINT && !in_account.contains(s.id.as_str())).collect();
             if !subs.is_empty() {
                 groups.push((subs_label.clone(), subs));
             }
@@ -1639,11 +1664,44 @@ impl CalendarScreen {
                     let sub = source_status(s, d.source_counts.get(&s.id).copied().unwrap_or(0), now, account);
                     let busy = self.refreshing.contains(&s.id);
                     let sub = if busy { (if account { tr!("cal-view-syncing") } else { tr!("cal-view-refreshing") }, false) } else { sub };
+                    let shown = d.joint.as_ref().map(|j| j.contains(&s.id));
                     col = col.child(
                         self.side_row(SharedString::from(format!("ss-{}", s.id)), cal_color(t, &s.color), s.name.clone(), s.visible, Some(sub), Some(count_of(&s.id)), t)
+                            .children(shown.map(|on| {
+                                let id = s.id.clone();
+                                // (the row under it hides the calendar)
+                                div().flex_none().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
+                                    IconButton::new(SharedString::from(format!("sj-{id}")), IconName::Users)
+                                        .sm()
+                                        .selected(on)
+                                        .tooltip(if on { tr!("cal-joint-shown") } else { tr!("cal-joint-show") })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.show_to_all(&id, cx)
+                                        })),
+                                )
+                            }))
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_source(&id, cx))),
                     );
                 }
+            }
+            let others: Vec<&Source> = d.sources.iter().filter(|s| s.provider == folio_store::CAL_JOINT).collect();
+            let mine = d.joint.as_ref().is_some_and(|j| !j.is_empty());
+            if (d.joint.is_some() && !mine) || !others.is_empty() {
+                col = col.child(head(tr!("cal-joint-title")));
+                if others.is_empty() {
+                    col = col.child(div().px(t.space_2).text_size(t.text_xs).text_color(t.text_faint).child(tr!("cal-joint-empty")));
+                }
+            }
+            for s in others {
+                let id = s.id.clone();
+                let who = s.config["by"].as_str().and_then(|a| self.people.get(a)).cloned().unwrap_or_else(|| tr!("cloud-share-somebody"));
+                let waits = s.last_ok_ms.is_none();
+                let sub = if waits { format!("{who} · {}", tr!("cal-view-web-waits")) } else { who };
+                col = col.child(
+                    self.side_row(SharedString::from(format!("ss-{}", s.id)), cal_color(t, &s.color), s.name.clone(), s.visible, Some((sub, false)), Some(count_of(&s.id)), t)
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_source(&id, cx))),
+                );
             }
         }
         div()

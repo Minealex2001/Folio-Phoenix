@@ -430,7 +430,7 @@ impl FolioApp {
         };
         let week_start = self.settings.week_start;
         let sync = self.screens.cal_sync.clone();
-        let mut view = cx.new(|cx| CalendarScreen::new(db, writer, sync, cx));
+        let view = cx.new(|cx| CalendarScreen::new(db, writer, sync, cx));
         view.update(cx, |c, cx| c.set_week_start(week_start, cx));
         if let Ok(v) = std::env::var("FOLIO_CAL_VIEW") {
             let v = match v.as_str() {
@@ -443,7 +443,8 @@ impl FolioApp {
                 view.update(cx, |c, cx| c.set_view(v, cx));
             }
         }
-        let _ = &mut view;
+        let people = self.cloud_people_names();
+        view.update(cx, |c, cx| c.set_people(people, cx));
         self.screens.calendar_sub = Some(cx.subscribe(&view, |this, _, ev: &CalEvent, cx| this.on_calendar_event(ev, cx)));
         self.screens.calendar = Some(view);
     }

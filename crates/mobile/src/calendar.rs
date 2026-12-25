@@ -29,6 +29,10 @@ pub struct CalendarRow {
     pub shown: bool,
     /// Of the notebook: its events are made here. The others come from another computer.
     pub own: bool,
+    /// Who shows it to the notebook, if it is somebody else's.
+    pub of: Option<String>,
+    /// Of this person and not of the notebook: whether they show it to the others. `None`: it cannot be.
+    pub told: Option<bool>,
 }
 
 /// One time an event happens.
@@ -288,10 +292,15 @@ impl Notebook {
         };
         self.read(|s| {
             let far = s.cal_sources()?;
+            let mine = if may && s.cal_joint_allowed()? { Some(s.cal_joint_mine()?) } else { None };
+            let of = |c: &folio_core::calendar::Source| (c.provider == folio_store::CAL_JOINT).then(|| c.config["by"].as_str().unwrap_or_default().to_string());
             Ok(own
                 .into_iter()
-                .map(|c| CalendarRow { id: c.id, name: c.name, color: palette_key(&c.color).into(), shown: c.visible, own: true })
-                .chain(far.into_iter().map(|c| CalendarRow { id: c.id, name: c.name, color: palette_key(&c.color).into(), shown: c.visible, own: false }))
+                .map(|c| CalendarRow { id: c.id, name: c.name, color: palette_key(&c.color).into(), shown: c.visible, own: true, of: None, told: None })
+                .chain(far.into_iter().map(|c| CalendarRow {
+                    of: of(&c),
+                    told: mine.as_ref().filter(|_| c.provider != folio_store::CAL_JOINT).map(|m| m.contains(&c.id)),
+                    id: c.id, name: c.name, color: palette_key(&c.color).into(), shown: c.visible, own: false }))
                 .collect())
         })
     }
@@ -408,6 +417,11 @@ impl Notebook {
             c.visible = on;
             s.cal_put_source(&c)
         })
+    }
+
+    /// Show one of this person's to the others in the notebook ([`CalendarRow::told`]), or stop.
+    pub fn tell_calendar(&self, id: String, on: bool) -> Result<()> {
+        self.write(|s| s.cal_joint_show(&id, on))
     }
 
     /// With all its events.

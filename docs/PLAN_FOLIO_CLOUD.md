@@ -1384,6 +1384,9 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
   Reuniones en Ajustes van arriba, una al lado de otra.
 - Suscripciones y cuentas de calendario ante los demás miembros: apagado de serie; quien administra la libreta lo permite y cada persona elige
   cuáles enseña, en un calendario conjunto (**dueño**, 2026-12-24).
+  **Hecho (2026-12-25):** interruptor en «Compartir» para quien decide sobre la libreta, botón «Enseñar a la libreta» en cada calendario suscrito o de
+  cuenta y grupo «Calendario conjunto» con el nombre de quien enseña cada uno. Probado con dos cuentas en el escritorio (Linux) y contra el servidor en
+  `crates/cloud-server/tests/sync.rs`. En Android, lo mismo. Las notas, los asistentes, los enlaces y los avisos de los eventos no salen.
 
 **C8, publicar**
 - Copia pública y enlace privado; lista de lo publicado en Ajustes.

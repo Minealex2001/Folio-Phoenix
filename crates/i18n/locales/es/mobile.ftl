@@ -649,3 +649,5 @@ mobile-assist-gemini = Preguntar a Gemini
 mobile-assist-may-never = Nunca
 mobile-assist-may-always = Siempre
 mobile-assist-may-once = Una vez
+mobile-crew-none = Crea uno en Folio para ordenador
+mobile-crew-room = { $used } de { $room }

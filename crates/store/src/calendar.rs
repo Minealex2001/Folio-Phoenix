@@ -16,8 +16,11 @@ use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
 use crate::store::{Store, now_ms};
 
 mod accounts;
+mod joint;
 mod shared;
 pub(crate) use accounts::delete_account;
+pub(crate) use joint::{ALLOWED as JOINT_ALLOWED, is_joint, settle as settle_joint};
+pub use joint::{CAL_JOINT, JointEvents};
 pub use accounts::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
 
 pub use shared::{CAL_SYSTEM_FAR, EVENTS_MAX, SharedEvents};
@@ -80,6 +83,7 @@ pub(crate) fn delete_source(conn: &rusqlite::Connection, id: &str) -> Result<()>
     conn.execute("DELETE FROM cal_outbox WHERE source_id = ?1", [id])?;
     conn.execute("DELETE FROM cal_source_items WHERE source_id = ?1", [id])?;
     conn.execute("DELETE FROM cal_shared WHERE source_id = ?1", [id])?;
+    conn.execute("DELETE FROM cal_joint WHERE id = ?1", [id])?;
     conn.execute("DELETE FROM cal_sources WHERE id = ?1", [id])?;
     Ok(())
 }
@@ -200,7 +204,12 @@ impl Store {
 
     /// Create or update a subscription's settings (not its fetch status).
     pub fn cal_put_source(&mut self, s: &Source) -> Result<()> {
-        self.require(Action::ManageNotebookSettings)?;
+        if s.provider == CAL_JOINT {
+            // (its color and whether it is seen, on this device)
+            self.require(Action::LocalDevice)?;
+        } else {
+            self.require(Action::OwnCalendars)?;
+        }
         self.conn.execute(
             "INSERT INTO cal_sources(id, provider, name, config, color, visible, interval_min, sort, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -212,7 +221,7 @@ impl Store {
 
     /// Delete a subscription, its cached items and its queued changes.
     pub fn cal_delete_source(&mut self, id: &str) -> Result<()> {
-        self.require(Action::ManageNotebookSettings)?;
+        self.require(Action::OwnCalendars)?;
         let tx = self.conn.transaction()?;
         delete_source(&tx, id)?;
         tx.commit()?;
@@ -222,7 +231,7 @@ impl Store {
     /// Record the outcome of a fetch attempt: on success `ok_ms` is the new age of the copy and the
     /// error is cleared; on failure the copy (and its age) stay as they were.
     pub fn cal_set_source_status(&mut self, id: &str, attempt_ms: i64, ok_ms: Option<i64>, error: Option<&str>) -> Result<()> {
-        self.require(Action::ManageNotebookSettings)?;
+        self.require(Action::OwnCalendars)?;
         self.conn.execute(
             "UPDATE cal_sources SET last_attempt_ms = ?2, last_ok_ms = COALESCE(?3, last_ok_ms), last_error = ?4 WHERE id = ?1",
             params![id, attempt_ms, ok_ms, error],
@@ -232,7 +241,7 @@ impl Store {
 
     /// Replace the cached items of a source by a fresh fetch, in one transaction.
     pub fn cal_replace_items(&mut self, source_id: &str, items: &[ExternalItem]) -> Result<()> {
-        self.require(Action::ManageNotebookSettings)?;
+        self.require(Action::OwnCalendars)?;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM cal_source_items WHERE source_id = ?1", [source_id])?;
         {

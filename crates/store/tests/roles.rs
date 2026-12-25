@@ -89,7 +89,7 @@ fn a_reader_changes_nothing() {
     let counts = s.counts().unwrap();
     let (p, b) = (f.page.as_str(), f.block.as_str());
     let patch = BlockPatch { text: Some("x".into()), ..Default::default() };
-    use Action::{DeleteForever as D, Edit as E, ManageMembers as M, ManageNotebookSettings as S};
+    use Action::{DeleteForever as D, Edit as E, ManageMembers as M, OwnCalendars as S};
 
     // store.rs
     denied(s.create_page(None, "x"), E, "create_page");
@@ -201,9 +201,9 @@ fn an_editor_edits_but_does_not_manage() {
     denied(s.set_role("r", Role::Editor), Action::ManageMembers, "set_role");
     denied(s.remove_member("r"), Action::ManageMembers, "remove_member");
     denied(s.transfer_ownership("e"), Action::ManageMembers, "transfer_ownership");
-    denied(s.secret_put("acct/1", b"x"), Action::ManageNotebookSettings, "secret_put");
-    denied(s.cal_delete_account("acct"), Action::ManageNotebookSettings, "cal_delete_account");
-    denied(s.cal_delete_source("src"), Action::ManageNotebookSettings, "cal_delete_source");
+    denied(s.secret_put("acct/1", b"x"), Action::OwnCalendars, "secret_put");
+    denied(s.cal_delete_account("acct"), Action::OwnCalendars, "cal_delete_account");
+    denied(s.cal_delete_source("src"), Action::OwnCalendars, "cal_delete_source");
 
     // The ops rows name the member and the device.
     let ops = s.ops_since(0).unwrap();

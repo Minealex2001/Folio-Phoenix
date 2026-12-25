@@ -41,6 +41,10 @@ pub struct CalData {
     /// The accounts of the notebook, in order, with the ids of their calendars (the side list groups
     /// them under the account; sources not listed here are subscriptions).
     pub accounts: Vec<(String, Vec<String>)>,
+    /// Calendars of one's own may be here. (In a shared notebook, only if who administrates it lets.)
+    pub may_own: bool,
+    /// People may show theirs to the others, and those this person shows.
+    pub joint: Option<std::collections::HashSet<String>>,
     /// Changes to accounts' events that the server refused.
     pub conflicts: Vec<crate::calendar_view::conflict::Conflict>,
 }
@@ -144,7 +148,9 @@ pub fn load_store(store: &folio_store::Store, from: i64, to: i64, clock: &Clock,
         let ids = store.cal_account_sources(&a.account.id)?.into_iter().map(|(s, _)| s.id).collect();
         accounts.push((account_heading(&a.account.provider, &a.account.display), ids));
     }
-    Ok(CalData { from, to, today, calendars, sources, source_counts, items, open_tasks, loaded_ms: clock.now_ms, accounts, conflicts })
+    let joint = if store.cal_joint_allowed()? && store.may(folio_store::Action::Edit) { Some(store.cal_joint_mine()?) } else { None };
+    let may_own = store.may(folio_store::Action::OwnCalendars);
+    Ok(CalData { may_own, joint, from, to, today, calendars, sources, source_counts, items, open_tasks, loaded_ms: clock.now_ms, accounts, conflicts })
 }
 
 /// How the side list names an account: «ana@icloud.com · iCloud».
@@ -277,6 +283,11 @@ pub fn restore_calendars(writer: &WriterHandle, put: Vec<Calendar>, events: Vec<
 
 pub fn put_source(writer: &WriterHandle, src: Source) -> Result<()> {
     run(writer, move |s| s.cal_put_source(&src))
+}
+
+/// Show a calendar of this person to the others in the notebook, or stop.
+pub fn show_source(writer: &WriterHandle, id: String, on: bool) -> Result<()> {
+    run(writer, move |s| s.cal_joint_show(&id, on))
 }
 
 pub fn delete_source(writer: &WriterHandle, id: String) -> Result<()> {

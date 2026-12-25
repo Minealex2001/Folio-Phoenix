@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -231,13 +232,22 @@ fun CalendarsSheet(phone: Phone, onClose: () -> Unit) {
     var deleting by remember { mutableStateOf(false) }
     Sheet(onClose) {
         Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState())) {
+            val names = remember { mutableStateMapOf<String, String>() }
+            val of = phone.calendars.mapNotNull { it.of }.distinct()
+            LaunchedEffect(of) { phone.call({}, { of.associateWith { nameOf(it) } }) { names.putAll(it) } }
             for (own in listOf(true, false)) {
-                val list = phone.calendars.filter { it.own == own }
+                val list = phone.calendars.filter { it.own == own && it.of == null }
                 if (list.isEmpty()) continue
                 Text(tr(if (own) "mobile-calendars" else "mobile-calendars-far"), Modifier.padding(top = if (own) 0.dp else 16.dp, bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
-                for (c in list) Item(c.name, onClick = if (own && phone.writes) ({ editing = c }) else null, lead = { Box(Modifier.width(26.dp)) { Dot(c.color, 12) } }) { if (phone.writes) Toggle(c.shown, c.name) { phone.change { showCalendar(c.id, it) } } }
+                for (c in list) Item(c.name, if (c.told == true) tr("cal-joint-shown") else null, onClick = if (own && phone.writes) ({ editing = c }) else null, lead = { Box(Modifier.width(26.dp)) { Dot(c.color, 12) } }) {
+                    c.told?.let { told -> IconBtn("users", tr(if (told) "cal-joint-shown" else "cal-joint-show"), on = told) { phone.change { tellCalendar(c.id, !told) } } }
+                    if (phone.writes) Toggle(c.shown, c.name) { phone.change { showCalendar(c.id, it) } }
+                }
             }
-            if (phone.writes) Item(tr("mobile-calendar-new"), onClick = { editing = CalendarRow("", "", calendarColors().firstOrNull { k -> phone.calendars.none { it.color == k } } ?: "accent", true, true) }, lead = { Box(Modifier.width(26.dp)) { Glyph("plus", null, size = 17.dp, tint = colors.muted) } })
+            val others = phone.calendars.filter { it.of != null }
+            if (others.isNotEmpty()) Text(tr("cal-joint-title"), Modifier.padding(top = 16.dp, bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
+            for (c in others) Item(c.name, names[c.of], lead = { Box(Modifier.width(26.dp)) { Dot(c.color, 12) } }) { Toggle(c.shown, c.name) { phone.change { showCalendar(c.id, it) } } }
+            if (phone.writes) Item(tr("mobile-calendar-new"), onClick = { editing = CalendarRow("", "", calendarColors().firstOrNull { k -> phone.calendars.none { it.color == k } } ?: "accent", true, true, null, null) }, lead = { Box(Modifier.width(26.dp)) { Glyph("plus", null, size = 17.dp, tint = colors.muted) } })
         }
     }
     editing?.let { was ->

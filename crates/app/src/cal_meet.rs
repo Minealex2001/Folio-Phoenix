@@ -547,7 +547,7 @@ fn read(db: &Path, today: i64, offset_at: &dyn Fn(i64) -> i64) -> Result<Look> {
         if it.kind != ItemKind::Event {
             continue;
         }
-        if let Some(s) = sources.iter().find(|s| s.id == sid && s.visible) {
+        if let Some(s) = sources.iter().find(|s| s.id == sid && s.visible && s.provider != folio_store::CAL_JOINT) {
             items.push((crate::syscal::everywhere(&s.provider).to_string(), s.id.clone(), s.name.clone(), it.external_id, it.data));
         }
     }

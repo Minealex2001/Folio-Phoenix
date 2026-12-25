@@ -9,7 +9,7 @@ use folio_ui::forms::{SettingsGroup, StrengthMeter};
 use folio_ui::motion::{Presence, fade_in};
 use folio_ui::overlays::{Dialog, Menu, MenuItem, MenuSeparator, floating_presence};
 use folio_ui::prelude::*;
-use folio_ui::primitives::{Avatar, Button};
+use folio_ui::primitives::{Avatar, Button, Switch};
 use folio_ui::surfaces::EmptyState;
 use folio_ui::{Tokens, tokens};
 use gpui::prelude::*;
@@ -83,6 +83,9 @@ pub struct SharePanel {
     state: Load<Sharing>,
     /// The team it is of: its name, and who is in it. The rest come from outside.
     team: Option<(String, Vec<Uuid>)>,
+    /// People may show their calendars here (`None`: not read yet).
+    joint: Option<bool>,
+    joint_task: Option<Task<()>>,
     f_mail: Entity<TextField>,
     role: Role,
     /// The row that asks: this person's, or the one at the foot (`Asked::Leave`).
@@ -118,6 +121,8 @@ impl SharePanel {
             name,
             state: Load::Waiting,
             team: None,
+            joint: None,
+            joint_task: None,
             f_mail,
             role: Role::Editor,
             asking: None,
@@ -157,6 +162,7 @@ impl SharePanel {
                     Ok((s, team)) => {
                         this.state = Load::Ready(s);
                         this.team = team;
+                        this.set_joint(None, cx);
                     }
                     Err(e) => {
                         crate::diag::info("cloud: could not read who is in the notebook", &[("error", crate::diag::err(&e))]);
@@ -265,6 +271,26 @@ impl SharePanel {
     fn close_menu(&mut self, cx: &mut Context<Self>) {
         let hold = tokens(cx).motion_fast;
         self.menu_presence.set(false, hold, cx);
+        cx.notify();
+    }
+
+    fn set_joint(&mut self, set: Option<bool>, cx: &mut Context<Self>) {
+        let app = self.app.clone();
+        self.joint_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(t) = app.update(cx, |a, cx| a.cloud_joint(set, cx)) else { return };
+            let r = t.await;
+            this.update(cx, |this, cx| {
+                match r {
+                    Ok(on) => this.joint = Some(on),
+                    Err(e) => {
+                        crate::diag::warn("cloud: the joint calendar could not be changed", &[("error", crate::diag::err(&e))]);
+                        this.joint = this.joint.map(|j| if set.is_some() { !j } else { j });
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
         cx.notify();
     }
 
@@ -552,6 +578,17 @@ impl SharePanel {
                 let nb = self.nb;
                 div().flex().child(Button::new("cshare-leave", tr!("cloud-share-leave")).ghost().icon(IconName::LogOut).on_click(cx.listener(move |this, _, _, cx| this.ask(nb, Asked::Leave, cx)))).into_any_element()
             });
+        }
+        if let Some(on) = self.joint.filter(|_| owned) {
+            let this = cx.weak_entity();
+            let switch = Switch::new("cshare-joint", on).on_change(move |v, _, cx| {
+                this.update(cx, |this, cx| {
+                    this.joint = Some(v);
+                    this.set_joint(Some(v), cx);
+                })
+                .ok();
+            });
+            d = d.child(SettingsGroup::new().row(self.row(tile(IconName::Calendar, t), tr!("cal-joint-title"), tr!("cal-joint-about"), switch.into_any_element(), t)));
         }
         if self.state.ready().is_some_and(|s| s.team.is_some()) {
             d = d.child(div().flex().child(Button::new("cshare-team", tr!("cloud-team-see")).ghost().icon(IconName::Users).on_click(cx.listener(|this, _, _, cx| this.see_team(cx)))));

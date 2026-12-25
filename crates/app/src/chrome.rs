@@ -1168,7 +1168,6 @@ impl FolioApp {
         }
         let title = self.trash_target.as_ref().map(|(_, t)| t.clone()).unwrap_or_default();
         let target = self.trash_target.as_ref().and_then(|(id, _)| self.rows.iter().position(|r| &r.id == id));
-        let folder = target.is_some_and(|ix| self.rows[ix].folder);
         let full_folder = self.trash_target_is_full_folder();
         let dialog = if let (Some(fate), Some(ix)) = (self.tree_ui.section_fate.clone(), target) {
             self.render_section_delete(ix, fate, &title, cx)
@@ -1203,21 +1202,7 @@ impl FolioApp {
                 .action(DialogButton::new(folio_i18n::tr_static!("common-cancel")).on_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx))))
                 .into_any_element()
         } else {
-            let message = if folder {
-                folio_i18n::tr!("shell-chrome-folder-to-trash", title = title.to_string())
-            } else {
-                folio_i18n::tr!("shell-chrome-page-to-trash", title = title.to_string())
-            };
-            ConfirmDialog::new(folio_i18n::tr_static!("shell-chrome-move-to-trash"), message)
-                .confirm_label(folio_i18n::tr_static!("shell-chrome-move-to-trash"))
-                .cancel_label(folio_i18n::tr_static!("common-cancel"))
-                .danger(true)
-                .layer(true)
-                .leaving(!self.trash_dialog.is_open())
-                .epoch(self.trash_dialog.epoch())
-                .on_confirm(cx.listener(|this, _, window, cx| this.do_trash(window, cx)))
-                .on_cancel(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)))
-                .into_any_element()
+            return None;
         };
         Some(
             // Fills the window (the dialog's backdrop is sized to its parent), without taking a flex slot.

@@ -75,6 +75,8 @@ const KV_COUNTERS: &str = "local.sync.counters";
 pub(crate) const KV_BLOB_UP: &str = "local.sync.blob.";
 /// Before the hash of a big attachment that did not finish going up: the epoch, the size of its parts and how many went.
 const KV_BLOB_PARTS: &str = "local.sync.parts.";
+/// Before a calendar shown to the others, among those that failed.
+const JOINT: &str = "joint:";
 /// Before the hash of a picture of this account's conversations with Quill, where attachments are listed: it goes to the
 /// server sealed for this account too, and with another id.
 const OWN: &str = "own/";
@@ -1771,11 +1773,11 @@ impl Nb {
         let every = ctx.cfg.used_every;
         self.used_check = Some(Instant::now() + every.min(Duration::from_secs(600)));
         let now = std::mem::take(&mut self.used_now);
-        let (due, hashes, recordings, own, others, index, events) = blocking(&self.store, move |s| {
+        let (due, hashes, recordings, own, others, index, (events, joint)) = blocking(&self.store, move |s| {
             let last = s.kv_get(KV_USED_AT)?.and_then(|v| String::from_utf8(v).ok()?.parse::<i64>().ok()).unwrap_or(0);
             // A clock put back does not leave it for later.
             let due = now || !(0..every.as_millis() as i64).contains(&(folio_log::now_ms() - last));
-            Ok(if due { (due, s.sync_attachments_used()?, s.sync_attachments_recordings()?, s.sync_own_pictures()?, s.sync_own_files()?, s.sync_index_used()?, s.sync_events_used()?) } else { Default::default() })
+            Ok(if due { (due, s.sync_attachments_used()?, s.sync_attachments_recordings()?, s.sync_own_pictures()?, s.sync_own_files()?, s.sync_index_used()?, (s.sync_events_used()?, s.sync_joint_used()?)) } else { Default::default() })
         })
         .await?;
         if !due {
@@ -1788,7 +1790,7 @@ impl Nb {
         used.extend(own.into_iter().map(|(h, id)| (format!("{OWN}{h}"), vec![id])));
         let index: Vec<(folio_store::IndexPage, Vec<String>)> = index.into_iter().map(|p| (p.clone(), self.index_ids(&p))).collect();
         // Other members' too: this device cannot open them, but they are in use.
-        let ids: Vec<String> = used.iter().flat_map(|(_, ids)| ids.iter().cloned()).chain(index.iter().flat_map(|(_, ids)| ids.iter().cloned())).chain(others).chain(events.iter().map(|e| e.1.clone())).collect();
+        let ids: Vec<String> = used.iter().flat_map(|(_, ids)| ids.iter().cloned()).chain(index.iter().flat_map(|(_, ids)| ids.iter().cloned())).chain(others).chain(events.iter().map(|e| e.1.clone())).chain(joint.iter().flat_map(|j| self.joint_ids(&j.digest))).collect();
         let n = used.len();
         let r = match ctx.t.put_used(self.id, UsedBlobs { cursor: self.cursor, ids, audio }).await {
             Ok(r) => r,
@@ -1807,8 +1809,12 @@ impl Nb {
         let gone: Vec<String> = used.into_iter().filter(|(_, ids)| ids.iter().all(|i| missing.contains(i))).map(|(h, _)| h).collect();
         let index: Vec<_> = index.into_iter().filter(|(_, ids)| ids.iter().all(|i| missing.contains(i))).map(|(p, _)| p).collect();
         let events: Vec<String> = events.into_iter().filter(|(_, id)| missing.contains(id)).map(|(s, _)| s).collect();
+        let joint: Vec<String> = joint.into_iter().filter(|j| self.joint_ids(&j.digest).iter().all(|i| missing.contains(i))).map(|j| j.source).collect();
         let again = blocking(&self.store, move |s| {
             let mut again = 0;
+            if !joint.is_empty() && s.may(folio_store::Action::Edit) {
+                s.sync_joint_gone(&joint)?;
+            }
             s.sync_index_gone(&index)?;
             s.sync_events_gone(&events)?;
             for h in gone {
@@ -1865,6 +1871,7 @@ impl Nb {
             ctx.emit(SyncEvent::Applied { notebook: self.id, pages: BTreeSet::new(), tree: false, calendar: true, settings: false, chats: BTreeSet::new(), memory: false, voices: false, accounts_gone: BTreeSet::new() });
         }
         r?;
+        self.joint(ctx, writes, started).await?;
         while writes && started.elapsed() < BLOB_TURN {
             let k = skip.clone();
             let Some((e, content)) = blocking(&self.store, move |s| s.sync_events_send(&k)).await? else { return Ok(()) };
@@ -1880,6 +1887,78 @@ impl Nb {
             }
         }
         Ok(())
+    }
+
+    /// The calendars people show to the others here (`calendar/joint.rs` in the store). `Err`: the connection.
+    async fn joint<T: Transport>(&mut self, ctx: &Ctx<'_, T>, writes: bool, started: Instant) -> Result<()> {
+        let mut changed = blocking(&self.store, |s| s.sync_joint_settle()).await?;
+        let mut skip: std::collections::HashSet<String> = self.events_failed.keys().filter_map(|k| k.strip_prefix(JOINT)).map(str::to_string).collect();
+        let mut lost = Ok(());
+        while started.elapsed() < BLOB_TURN {
+            let k = skip.clone();
+            let Some(e) = blocking(&self.store, move |s| s.sync_joint_want(&k)).await? else { break };
+            skip.insert(e.source.clone());
+            let source = e.source.clone();
+            let done = match self.fetch_joint(ctx, &e).await {
+                Ok(content) => blocking(&self.store, move |s| s.sync_joint_take(&e, &content)).await,
+                Err(e) => Err(e),
+            };
+            match done {
+                Ok(()) => changed = true,
+                Err(e) if of_connection(&e) => {
+                    lost = Err(e);
+                    break;
+                }
+                Err(e) => self.joint_failed(ctx, source, "did not come", &e),
+            }
+        }
+        if changed {
+            ctx.emit(SyncEvent::Applied { notebook: self.id, pages: BTreeSet::new(), tree: false, calendar: true, settings: false, chats: BTreeSet::new(), memory: false, voices: false, accounts_gone: BTreeSet::new() });
+        }
+        lost?;
+        while writes && started.elapsed() < BLOB_TURN {
+            let k = skip.clone();
+            let Some((e, content)) = blocking(&self.store, move |s| s.sync_joint_send(&k)).await? else { break };
+            skip.insert(e.source.clone());
+            let source = e.source.clone();
+            match self.send_joint(ctx, e, content).await {
+                Ok(()) => {}
+                Err(e) if of_connection(&e) => return Err(e),
+                Err(e) => self.joint_failed(ctx, source, "was not sent", &e),
+            }
+        }
+        Ok(())
+    }
+
+    fn joint_failed<T: Transport>(&mut self, ctx: &Ctx<'_, T>, source: String, what: &'static str, e: &anyhow::Error) {
+        folio_log::warn("sync: a calendar shown to the others", &[("what", what.into()), ("source", folio_log::text(&source)), ("error", folio_log::err(e))]);
+        self.events_failed.insert(format!("{JOINT}{source}"), Instant::now() + ctx.cfg.retry_refused * 20);
+    }
+
+    /// The ids a file of `digest` may have on the server, the newest epoch first.
+    fn joint_ids(&self, digest: &str) -> Vec<String> {
+        sha256_of_hex(digest).map(|sha| self.keyring.values().rev().map(|k| k.blob_id(&sha)).collect()).unwrap_or_default()
+    }
+
+    async fn fetch_joint<T: Transport>(&mut self, ctx: &Ctx<'_, T>, e: &folio_store::JointEvents) -> Result<Vec<u8>> {
+        for id in self.joint_ids(&e.digest) {
+            let Some(sealed) = ctx.t.get_blob(self.id, &id).await? else { continue };
+            return match self.check_and_open(ctx, &sealed, Kind::Attachment, None, MAX_BLOB_PLAIN).await? {
+                Ok(Opened::Plain { plain, .. }) => folio_cloud_proto::seal::unpack(&plain, folio_store::EVENTS_MAX).context("unpacking"),
+                Ok(Opened::Own) => bail!("it cannot be opened yet"),
+                Err(reason) => bail!("refused: {reason}"),
+            };
+        }
+        bail!("the server does not have it")
+    }
+
+    async fn send_joint<T: Transport>(&mut self, ctx: &Ctx<'_, T>, e: folio_store::JointEvents, content: Vec<u8>) -> Result<()> {
+        let keys = self.current_keys().context("no key")?;
+        let id = keys.blob_id(&sha256_of_hex(&e.digest).context("a digest")?);
+        let sealed = ctx.seal(Kind::Attachment, keys, 0, id.as_bytes().to_vec(), folio_cloud_proto::seal::pack(&content)?).await?;
+        ctx.t.put_blob(self.id, &id, sealed).await?;
+        folio_log::debug("sync: a calendar shown to the others sent", &[("source", folio_log::text(&e.source)), ("bytes", content.len().into())]);
+        blocking(&self.store, move |s| s.sync_joint_sent(&e)).await
     }
 
     async fn fetch_events<T: Transport>(&mut self, ctx: &Ctx<'_, T>, e: &folio_store::SharedEvents) -> Result<Vec<u8>> {

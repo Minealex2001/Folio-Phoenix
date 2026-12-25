@@ -1294,11 +1294,17 @@ impl FolioApp {
         let (id, title, section) = (row.id.clone(), row.display_title(), row.section);
         // A section asks where its pages go: another section first, else out of sections, else nothing to ask.
         self.tree_ui.section_fate = section.then(|| match self.other_sections(&id).first() {
+            _ if self.section_pages(ix).is_empty() => crate::tree_ui::SectionFate::Trash,
             Some(&r) => crate::tree_ui::SectionFate::To(self.rows[r].id.clone()),
-            None if !self.section_pages(ix).is_empty() => crate::tree_ui::SectionFate::Loose,
-            None => crate::tree_ui::SectionFate::Trash,
+            None => crate::tree_ui::SectionFate::Loose,
         });
         self.trash_target = Some((id, title));
+        // Asked only where there is something to choose: the rest is taken back with «Deshacer».
+        let choose = self.trash_target_is_full_folder() || !matches!(self.tree_ui.section_fate, None | Some(crate::tree_ui::SectionFate::Trash));
+        if !choose {
+            window.focus(&self.sidebar_focus, cx);
+            return self.trash_now(cx);
+        }
         let hold = tokens(cx).motion_base;
         self.trash_dialog.set(true, hold, cx);
         window.focus(&self.confirm_focus, cx);
@@ -1321,6 +1327,10 @@ impl FolioApp {
         let hold = tokens(cx).motion_base;
         self.trash_dialog.set(false, hold, cx);
         window.focus(&self.sidebar_focus, cx);
+        self.trash_now(cx);
+    }
+
+    fn trash_now(&mut self, cx: &mut Context<Self>) {
         let (Some(writer), Some((id, title))) = (self.writer.clone(), self.trash_target.clone()) else { return };
         if let Some(fate) = self.tree_ui.section_fate.take() {
             self.delete_section(&id, fate, cx);

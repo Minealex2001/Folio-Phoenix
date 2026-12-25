@@ -819,6 +819,21 @@ CREATE TRIGGER snapshots_gone AFTER DELETE ON snapshots WHEN OLD.sent = 1 AND OL
 BEGIN INSERT OR IGNORE INTO cloud_drops(uid) VALUES (OLD.uid); END;
 ";
 
+/// Version 20: the calendars people show to the others in the notebook (`calendar/joint.rs`). `seen`: the last_ok_ms of the
+/// source already looked at, on the device that reads it.
+const CAL_JOINT: &str = "
+CREATE TABLE cal_joint (id TEXT PRIMARY KEY, member TEXT NOT NULL, name TEXT NOT NULL, color TEXT NOT NULL, digest TEXT NOT NULL, at INTEGER NOT NULL, seen INTEGER) WITHOUT ROWID;
+CREATE TRIGGER cal_joint_ai AFTER INSERT ON cal_joint BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('joint', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER cal_joint_au AFTER UPDATE OF member, name, color, digest, at ON cal_joint BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('joint', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER cal_joint_ad AFTER DELETE ON cal_joint BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('joint', old.id) ON CONFLICT DO NOTHING;
+END;
+";
+
 /// Version 19: what each calendar brought, between devices (`calendar/shared.rs`).
 const CAL_SHARED: &str = "
 CREATE TABLE cal_shared (
@@ -860,6 +875,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "quill_shared", sql: QUILL_SHARED },
     Migration { name: "cloud_versions", sql: CLOUD_VERSIONS },
     Migration { name: "cal_shared", sql: CAL_SHARED },
+    Migration { name: "cal_joint", sql: CAL_JOINT },
 ];
 
 pub fn latest_version() -> i64 {

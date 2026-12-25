@@ -347,6 +347,20 @@ impl FolioApp {
             this.update(cx, |this, cx| match r {
                 Ok(s) => {
                     this.cloud_ui.share.people = s.people;
+                    // (what the notebook lets this person do beyond its role)
+                    if let Some(w) = this.writer.clone() {
+                        let owned = s.owned;
+                        cx.background_spawn(async move {
+                            if let Ok(Err(e)) = w.run_job_now("leads", move |s| s.set_leads(owned)).recv_timeout(Duration::from_secs(20)) {
+                                crate::diag::warn("cloud: could not note who decides on the notebook", &[("error", crate::diag::text(&e))]);
+                            }
+                        })
+                        .detach();
+                    }
+                    if let Some(c) = this.screens.calendar.clone() {
+                        let names = this.cloud_people_names();
+                        c.update(cx, |c, cx| c.set_people(names, cx));
+                    }
                     this.cloud_here(cx);
                     this.cloud_peers(cx);
                     cx.notify();
@@ -355,6 +369,37 @@ impl FolioApp {
             })
             .ok();
         }));
+    }
+
+    /// The people of the open notebook, by account.
+    pub(crate) fn cloud_people_names(&self) -> HashMap<String, String> {
+        self.cloud_ui.share.people.iter().filter_map(|p| Some((p.account.to_string(), person(p.email.as_deref()?)))).collect()
+    }
+
+    /// Whether people may show their calendars in the open notebook, or that they may.
+    pub(super) fn cloud_joint(&mut self, set: Option<bool>, cx: &mut Context<Self>) -> Task<anyhow::Result<bool>> {
+        let Some(w) = self.writer.clone() else { return Task::ready(Err(anyhow::anyhow!("no notebook is open"))) };
+        let t = cx.background_spawn(async move {
+            let rx = w.run_job_now("joint calendars", move |s| {
+                if let Some(on) = set {
+                    // (only offered to who decides on the notebook, as the server's signed lists say)
+                    s.set_leads(true)?;
+                    s.cal_joint_allow(on)?;
+                }
+                s.cal_joint_allowed()
+            });
+            rx.recv_timeout(Duration::from_secs(20)).map_err(|_| anyhow::anyhow!("the notebook did not answer"))?.map_err(anyhow::Error::msg)
+        });
+        cx.spawn(async move |this, cx| {
+            let r = t.await;
+            this.update(cx, |this, cx| {
+                if let Some(c) = this.screens.calendar.clone().filter(|_| set.is_some()) {
+                    c.update(cx, |c, cx| c.reload(cx));
+                }
+            })
+            .ok();
+            r
+        })
     }
 
     /// The open notebook is somebody else's to change: say so instead of doing it.

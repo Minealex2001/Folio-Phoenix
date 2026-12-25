@@ -57,6 +57,9 @@ los del resaltado: Folio no tiene color de bloque.
 - Una libreta aceptada aparece en la lista y se baja al tocarla. Una abandonada se queda en el teléfono y no vuelve a subir sola (fichero `alone` en
   su carpeta; Ajustes › «Sincronizar esta libreta»).
 - De los demás se ven las caras, no los cursores; el teléfono sí dice dónde escribe. Pruebas: `--test two_phones sharing` y `Pictures.people`.
+- Equipos: Ajustes › «Equipo» (`crates/mobile/src/team.rs`, `Crews.kt`, `ui/Crews.kt`): quién está, invitar, papeles, quitar, salir, responder a una
+  invitación (también por enlace) y elegir la contraseña propia de una libreta. Crear un equipo, pasarle libretas y elegir quién ve cada una, en el ordenador.
+- Calendario conjunto: se enciende en «Compartir» y cada calendario propio se enseña desde la hoja «Calendarios».
 
 ## Quitar y eliminar libretas
 

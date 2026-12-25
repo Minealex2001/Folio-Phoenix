@@ -521,6 +521,14 @@ El servidor comprueba firma y versión del documento, que quien entra haya acept
 No puede añadir a nadie ni abrir nada. Lo que hace solo es quitar: en la misma transacción que guarda el documento, corta el acceso a las
 libretas y baja a lector a quien toque, sin esperar a los rosters.
 
+## Calendario conjunto (C7)
+
+- En el documento `cal` de la libreta va un registro por calendario enseñado: de quién es, nombre, color, SHA-256 de su contenido y hora. Vale solo si
+  lo escribió la persona que nombra (el autor de cada cambio lo firma su dispositivo).
+- Los eventos (título, hora, lugar y repetición) son un fichero aparte, comprimido y sellado como un adjunto con la clave de la libreta: lo puede abrir
+  cualquiera que esté en ella, y nadie más. El servidor ve su tamaño y cuándo cambia.
+- Dejar de enseñarlo quita el registro y el fichero deja de estar en uso, así que el servidor lo borra. Quien ya lo tenía puede haberlo guardado.
+
 ## Presencia (C7)
 
 `cloud-proto/src/presence.rs` y `sync/src/engine/presence.rs`. Quién está en una libreta y dónde: página, bloque y selección, nunca

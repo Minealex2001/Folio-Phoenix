@@ -251,7 +251,11 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   (`crates/ui/mockup/equipos/`), diseño en `docs/FOLIO_CLOUD_EQUIPOS.md`. El menú de libretas es solo para elegir (dueño, 2026-12-24: «se está llenando mucho»).
   Equipos hechos (2026-12-24): `team.rs` en `cloud-proto` y `sync`, `cloud-server/src/teams.rs`, y Ajustes › Folio Cloud › «Equipo» (`cloud/team_ui.rs`). El dueño
   de la libreta es el equipo: quien administra es `Editor` en el almacén, y si decide lo dice `Sharing::owned`. Un plan de equipo (`Plan::team`) se da en el panel.
-  En Android (2026-12-24): `crates/mobile/src/share.rs`, `ui/People.kt`; solo caras, sin cursores ajenos.
+  **Calendario conjunto** (dueño, 2026-12-24; `crates/store/src/calendar/joint.rs`, migración 20): apagado de serie; lo enciende quien decide sobre la libreta
+  (Compartir) y cada persona enseña los suyos (solo título, hora, lugar y repetición). Los ajenos son fuentes `joint`: solo se ven, nunca se leen ni se escriben
+  (`syscal::elsewhere`). Los calendarios propios piden `Action::OwnCalendars`: quien edita solo los pone si está encendido.
+  En Android (2026-12-24): `crates/mobile/src/{share,team}.rs`, `ui/People.kt`, `ui/Crews.kt`; solo caras, sin cursores ajenos. Un equipo se crea, y se le pasan
+  libretas, solo en el ordenador.
   **Asistente del teléfono** (dueño, 2026-12-24, maqueta `crates/ui/mockup/asistente/`): `Assistant.kt`, `Hands.kt`, `ui/Assistant.kt`; lo que se dice lo entiende
   `crates/mobile/src/orders.rs` sin modelo (linterna, llamar, alarma…). No puede servir solo para la libreta: también maneja el teléfono. Sin probar en un teléfono.
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de

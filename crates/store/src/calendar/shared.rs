@@ -35,7 +35,7 @@ const VERSION: u32 = 1;
 /// In the config of the system's account: its calendars are seen on the person's other devices.
 pub(crate) const SHARE: &str = "share";
 /// Whether the calendar `s` may leave this computer.
-pub(crate) const MAY_SHARE: &str = "(s.provider <> 'system' OR EXISTS (SELECT 1 FROM cal_accounts a WHERE a.id = s.account_id AND json_extract(a.config, '$.share') = 1))";
+pub(crate) const MAY_SHARE: &str = "(s.provider NOT IN ('system', 'joint') OR EXISTS (SELECT 1 FROM cal_accounts a WHERE a.id = s.account_id AND json_extract(a.config, '$.share') = 1))";
 /// The provider of the system's calendars of another computer: they are shown, never read.
 pub const CAL_SYSTEM_FAR: &str = "system-far";
 
@@ -67,14 +67,14 @@ pub struct SharedEvents {
     pub at: i64,
 }
 
-fn digest(b: &[u8]) -> String {
+pub(super) fn digest(b: &[u8]) -> String {
     Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl Store {
     /// Show the calendars of this computer's system on the person's other devices, or stop: then they go from there.
     pub fn cal_account_share(&mut self, account: &str, on: bool) -> Result<()> {
-        self.require(Action::ManageNotebookSettings)?;
+        self.require(Action::OwnCalendars)?;
         let tx = self.conn.transaction()?;
         tx.execute("UPDATE cal_accounts SET config = json_set(config, '$.share', json(?2)) WHERE id = ?1", params![account, if on { "true" } else { "false" }])?;
         // Its calendars go, or are taken back, with it.

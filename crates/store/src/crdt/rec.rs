@@ -14,6 +14,8 @@
 //! if that member wrote it, so nobody who may edit can, say, accept a cloud provider in someone else's name. They
 //! enter the document once the notebook has an account (kv `settings.notebook` until then). What refers to this
 //! computer ([`LOCAL_PREFS`]) stays here.
+//!
+//! **Calendars people show** to the others (`calendar/joint.rs`), in `cal`: one counts only if the person it names wrote it.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -52,7 +54,7 @@ pub(crate) fn is(id: &str) -> bool {
 /// The document of a kind of record (`crdt_dirty_recs.kind`).
 fn doc_of(kind: &str) -> Result<&'static str> {
     Ok(match kind {
-        "calendar" | "event" | "flag" => CAL,
+        "calendar" | "event" | "flag" | "joint" => CAL,
         "pref" => PREFS,
         _ => bail!("unknown kind of record"),
     })
@@ -163,6 +165,18 @@ fn row(conn: &Connection, kind: &str, id: &str) -> Result<Option<Fields>> {
                 .optional()?;
             r.and_then(|(c, d)| event_fields(c, &d))
         }
+        "joint" => conn
+            .prepare_cached("SELECT member, name, color, digest, at FROM cal_joint WHERE id = ?1")?
+            .query_row([id], |r| {
+                Ok(Fields::from([
+                    ("member".into(), json!(r.get::<_, String>(0)?)),
+                    ("name".into(), json!(r.get::<_, String>(1)?)),
+                    ("color".into(), json!(r.get::<_, String>(2)?)),
+                    // (one without the other says nothing)
+                    ("is".into(), json!([r.get::<_, String>(3)?, r.get::<_, i64>(4)?])),
+                ]))
+            })
+            .optional()?,
         "flag" => kv(conn, id)?.map(|_| Fields::from([("on".into(), json!(true))])),
         "pref" => stored_prefs(conn)?.map(|o| o.into_iter().filter(|(k, _)| !LOCAL_PREFS.contains(&k.as_str())).collect()),
         _ => None,
@@ -178,7 +192,7 @@ fn rows(conn: &Connection, doc: &str, me: &str) -> Result<Vec<(&'static str, Str
         }
         return Ok(out);
     }
-    for (kind, sql) in [("calendar", "SELECT id FROM cal_calendars ORDER BY id"), ("event", "SELECT id FROM cal_events ORDER BY id")] {
+    for (kind, sql) in [("calendar", "SELECT id FROM cal_calendars ORDER BY id"), ("event", "SELECT id FROM cal_events ORDER BY id"), ("joint", "SELECT id FROM cal_joint ORDER BY id")] {
         for id in conn.prepare_cached(sql)?.query_map([], |r| r.get::<_, String>(0))? {
             out.push((kind, id?));
         }
@@ -290,6 +304,7 @@ pub(crate) fn ensure(conn: &Connection, st: &mut CrdtState, id: &str) -> Result<
 pub(crate) enum Change {
     Calendar { id: String, f: Fields },
     Event { id: String, calendar: String, data: Box<ItemData> },
+    Joint { id: String, f: Fields },
     Delete { kind: &'static str, id: String },
     Seeded,
     Prefs(Map<String, Value>),
@@ -297,6 +312,11 @@ pub(crate) enum Change {
 
 /// Days a date may be from 1970 (some 27,000 years): what others write is not trusted to be near any limit.
 const MAX_DAY: i64 = 10_000_000;
+
+/// Can the dates of an item written by somebody else be worked with?
+pub(crate) fn sane_item(d: &ItemData) -> bool {
+    sane(&d.start) && d.end.as_ref().is_none_or(sane) && d.exdates.iter().all(sane)
+}
 
 fn sane(w: &When) -> bool {
     let day = match w {
@@ -318,7 +338,7 @@ fn event(f: &Fields) -> Option<(String, ItemData)> {
     let mut o = f.get("when")?.as_object()?.clone();
     o.extend(f.iter().filter(|(k, v)| !v.is_null() && *k != "calendar" && *k != "when").map(|(k, v)| (k.clone(), v.clone())));
     let d: ItemData = serde_json::from_value(Value::Object(o)).ok()?;
-    (sane(&d.start) && d.end.as_ref().is_none_or(sane) && d.exdates.iter().all(sane)).then_some((calendar, d))
+    sane_item(&d).then_some((calendar, d))
 }
 
 impl Change {
@@ -327,6 +347,7 @@ impl Change {
         match self {
             Change::Calendar { id, .. } => format!("calendar {id}"),
             Change::Event { id, .. } => format!("event {id}"),
+            Change::Joint { id, .. } => format!("joint {id}"),
             Change::Delete { kind, id } => format!("{kind} {id} (deleted)"),
             Change::Seeded => KV_SEEDED.into(),
             Change::Prefs(_) => KV_PREFS.into(),
@@ -361,9 +382,10 @@ pub(crate) fn plan(conn: &Connection, doc: &LoroDoc, id: &str, me: &str) -> Resu
         let have = row(conn, kind, rid)?;
         let same = have.as_ref().is_some_and(|h| h.iter().all(|(k, v)| r.fields.get(k).unwrap_or(&Value::Null) == v));
         match kind.as_str() {
-            "calendar" | "event" if !live => {
+            "calendar" | "event" | "joint" if !live => {
                 if have.is_some() {
-                    out.push(Change::Delete { kind: if kind == "event" { "event" } else { "calendar" }, id: rid.clone() });
+                    let kind = ["event", "joint"].into_iter().find(|k| k == kind).unwrap_or("calendar");
+                    out.push(Change::Delete { kind, id: rid.clone() });
                 }
             }
             _ if same => {}
@@ -375,6 +397,13 @@ pub(crate) fn plan(conn: &Connection, doc: &LoroDoc, id: &str, me: &str) -> Resu
             "event" => {
                 if let Some((calendar, data)) = event(&r.fields) {
                     out.push(Change::Event { id: rid.clone(), calendar, data: Box::new(data) });
+                }
+            }
+            "joint" => {
+                let by = doc.get_map("r").get_last_editor(&key(kind, rid, "is")).map(|p| io::peer_member(conn, p)).transpose()?.flatten();
+                let who = r.fields.get("member").and_then(Value::as_str);
+                if rid == crate::calendar::JOINT_ALLOWED || by.is_some_and(|(m, _)| Some(m.as_str()) == who) {
+                    out.push(Change::Joint { id: rid.clone(), f: r.fields.clone() });
                 }
             }
             "flag" if rid == KV_SEEDED && have.is_none() => out.push(Change::Seeded),
@@ -407,7 +436,21 @@ pub(crate) fn materialize(conn: &Connection, doc: &LoroDoc, id: &str, me: &str) 
             }
             Change::Event { id, calendar, data } => crate::calendar::write_event(conn, id, calendar, data)?,
             Change::Delete { kind, id } => {
-                conn.execute(if *kind == "event" { "DELETE FROM cal_events WHERE id = ?1" } else { "DELETE FROM cal_calendars WHERE id = ?1" }, [id])?;
+                let sql = match *kind {
+                    "event" => "DELETE FROM cal_events WHERE id = ?1",
+                    "joint" => "DELETE FROM cal_joint WHERE id = ?1",
+                    _ => "DELETE FROM cal_calendars WHERE id = ?1",
+                };
+                conn.execute(sql, [id])?;
+            }
+            Change::Joint { id, f } => {
+                let text = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or_default();
+                let is = f.get("is").unwrap_or(&Value::Null);
+                conn.prepare_cached(
+                    "INSERT INTO cal_joint(id, member, name, color, digest, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(id) DO UPDATE SET member = ?2, name = ?3, color = ?4, digest = ?5, at = ?6",
+                )?
+                .execute(params![id, text("member"), text("name"), text("color"), is[0].as_str().unwrap_or_default(), is[1].as_i64().unwrap_or(0)])?;
             }
             Change::Seeded => {
                 conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![KV_SEEDED, b"1".as_slice()])?;
@@ -416,6 +459,9 @@ pub(crate) fn materialize(conn: &Connection, doc: &LoroDoc, id: &str, me: &str) 
                 conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![KV_PREFS, serde_json::to_vec(o)?])?;
             }
         }
+    }
+    if todo.iter().any(|c| matches!(c, Change::Joint { .. } | Change::Delete { kind: "joint", .. })) {
+        crate::calendar::settle_joint(conn, me)?;
     }
     if !todo.is_empty() {
         folio_log::debug("crdt: records changed", &[("doc", folio_log::text(id)), ("records", todo.len().into())]);

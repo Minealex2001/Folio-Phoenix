@@ -17,5 +17,7 @@ Abajo, una sola palabra: «Sincronizado» si la libreta está en la nube y «Gua
 ## Estado
 
 - Hecho (2026-12-24): Libretas (con su papelera dentro), Compartir en el panel derecho, eliminar una libreta con «Deshacer».
+- Hecho (2026-12-25): una página, una carpeta vacía o una sección vacía va a la papelera sin preguntar, con «Deshacer». Solo se pregunta cuando hay que
+  elegir qué pasa con lo de dentro.
 - Durante el primer uso no hay pestañas: allí «En Folio Cloud» y la papelera de libretas siguen siendo ventanas.
 - Falta: Ajustes (pendiente de que el dueño decida) y el resto de ventanas.

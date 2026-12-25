@@ -21,6 +21,7 @@ mod quill;
 mod kanban;
 mod rich;
 mod share;
+mod team;
 mod shelf;
 mod undo;
 

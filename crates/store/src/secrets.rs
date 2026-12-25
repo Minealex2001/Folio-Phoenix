@@ -28,7 +28,7 @@ impl Store {
 
     /// Store or replace a secret. Fails when the notebook is not encrypted.
     pub fn secret_put(&mut self, key: &str, value: &[u8]) -> Result<()> {
-        self.require(Action::ManageNotebookSettings)?;
+        self.require(Action::OwnCalendars)?;
         if !self.secrets_allowed() {
             bail!("secrets can only be stored in an encrypted notebook");
         }
@@ -42,7 +42,7 @@ impl Store {
 
     /// Remove a secret; a missing key is fine.
     pub fn secret_delete(&mut self, key: &str) -> Result<()> {
-        self.require(Action::ManageNotebookSettings)?;
+        self.require(Action::OwnCalendars)?;
         self.conn.execute("DELETE FROM secrets WHERE key = ?1", [key])?;
         Ok(())
     }

@@ -311,6 +311,9 @@ fn op_from_row(r: &rusqlite::Row) -> rusqlite::Result<OpRecord> {
 
 pub(crate) const BLOCK_COLS: &str = "id, kind, text, depth, checked, extra";
 
+/// Whether this device's person administrates the team that owns the notebook.
+const KV_LEADS: &str = "local.leads";
+
 impl Store {
     // ------------------------------------------------------------ open/create
 
@@ -498,7 +501,27 @@ impl Store {
 
     /// May this handle's member do `action`?
     pub fn may(&self, action: crate::roles::Action) -> bool {
+        use crate::roles::{Action, Role};
         crate::roles::allows_opt(self.role, action)
+            // Who administrates the team the notebook is of is an editor in it, and decides as an owner does.
+            || match action {
+                Action::ManageNotebookSettings => self.role == Some(Role::Editor) && self.leads(),
+                Action::OwnCalendars => self.role == Some(Role::Editor) && (self.leads() || self.cal_joint_allowed().unwrap_or(false)),
+                _ => false,
+            }
+    }
+
+    fn leads(&self) -> bool {
+        self.kv_get(KV_LEADS).is_ok_and(|v| v.is_some_and(|v| v == b"1"))
+    }
+
+    /// Whether this person decides on the notebook without owning it: what the server's signed lists say.
+    pub fn set_leads(&mut self, on: bool) -> Result<()> {
+        self.require(crate::roles::Action::LocalDevice)?;
+        if self.leads() != on {
+            self.kv_set(KV_LEADS, if on { b"1" } else { b"0" })?;
+        }
+        Ok(())
     }
 
     /// The permission check every writing method starts with (`roles.rs`). Nothing is written on refusal.

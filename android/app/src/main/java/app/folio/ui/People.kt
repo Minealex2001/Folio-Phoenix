@@ -91,6 +91,7 @@ fun Faces(phone: Phone, all: List<Face> = phone.people.faces) {
 /** An invitation nobody has answered, where it is seen. */
 @Composable
 fun Invitations(phone: Phone, heading: Boolean) {
+    CrewInvitations(phone, heading)
     val all = phone.people.invitations
     if (all.isEmpty()) return
     if (heading) Heading(tr("mobile-share-invitations")) else Spacer(Modifier.height(14.dp))
@@ -122,11 +123,12 @@ fun PeopleSheets(phone: Phone) {
     val people = phone.people
     if (people.open) Sheet(people::close) { ShareBody(phone) }
     if (people.pasting) Sheet({ people.pasting = false }) { Paste(phone) }
+    phone.crews.answering?.let { i -> Sheet({ phone.crews.answering = null }) { AnswerCrew(phone, i) } }
     people.answering?.let { i -> Sheet({ people.answering = null }) { Answer(phone, i) } }
 }
 
 @Composable
-private fun Title(text: String, sub: String? = null) {
+internal fun SheetTitle(text: String, sub: String? = null) {
     Text(text, Modifier.padding(bottom = if (sub == null) 12.dp else 4.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
     sub?.let { Text(it, Modifier.padding(bottom = 14.dp), colors.second, style = MaterialTheme.typography.bodyMedium) }
 }
@@ -149,28 +151,28 @@ private fun ShareBody(phone: Phone) {
                         }
                     }
                     val owned = people.now?.owned == true
-                    if (owned) {
+                    if (owned && at.p.account !in people.now?.mates.orEmpty()) {
                         val parts = listOf(Part.EDITOR, Part.READER)
                         Choose(parts.map(::say), parts.indexOf(at.p.part)) { if (parts[it] != at.p.part) people.part(at.p.account, parts[it]); one = null }
                         Spacer(Modifier.height(10.dp))
                     }
                     Item(trWith("cloud-share-check", "name", at.p.name), onClick = { one = One.Check(at.p) }, lead = { Lead("shield-check") })
-                    if (owned) {
-                        Item(tr("cloud-share-give"), onClick = { one = One.Give(at.p) }, lead = { Lead("user") })
+                    if (owned && at.p.account !in people.now?.mates.orEmpty()) {
+                        if (people.now?.team == null) Item(tr("cloud-share-give"), onClick = { one = One.Give(at.p) }, lead = { Lead("user") })
                         Item(tr("cloud-share-remove"), onClick = { one = One.Remove(at.p) }, danger = true, lead = { Lead("x") })
                     }
                     TextBtn(tr("mobile-back"), Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)) { one = null }
                 }
                 is One.Check -> {
-                    Title(trWith("cloud-share-check-title", "name", at.p.name), tr("cloud-share-check-sub"))
-                    Code(at.p.code)
+                    SheetTitle(trWith("cloud-share-check-title", "name", at.p.name), tr("cloud-share-check-sub"))
+                    PersonCode(at.p.code)
                     TextBtn(tr("mobile-back"), Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp)) { one = null }
                 }
                 is One.Remove -> Sure(trWith("cloud-share-remove-title", "name", at.p.name), tr("cloud-share-remove-sub"), tr("common-remove"), { one = null }) { people.remove(at.p.account); one = null }
                 is One.Give -> Sure(trOf("cloud-share-give-title", "name" to name, "who" to at.p.name), tr("cloud-share-give-sub"), tr("cloud-share-give-go"), { one = null }) { people.give(at.p.account); one = null }
                 One.Leave -> Sure(trWith("cloud-share-leave-title", "name", name), tr("mobile-share-leave-sub"), tr("cloud-share-leave-go"), { one = null }) { people.leaveShared(); one = null }
                 is One.Invite -> {
-                    Title(at.s.email ?: tr("cloud-share-link-sent"), say(at.s.part))
+                    SheetTitle(at.s.email ?: tr("cloud-share-link-sent"), say(at.s.part))
                     val copy = copier()
                     at.s.link?.takeIf { !at.s.accepted }?.let { l -> Item(tr("cloud-share-link-again"), onClick = { copy(l); one = null; phone.notice = tr("cloud-share-link-copied") }, lead = { Lead("link") }) }
                     Item(tr("cloud-share-withdraw"), onClick = { people.withdraw(at.s.id); one = null }, danger = true, lead = { Lead("x") })
@@ -182,22 +184,22 @@ private fun ShareBody(phone: Phone) {
 }
 
 @Composable
-private fun copier(): (String) -> Unit {
+internal fun copier(): (String) -> Unit {
     val scope = rememberCoroutineScope()
     val board = LocalClipboard.current
     return { scope.launch { board.setClipEntry(ClipEntry(ClipData.newPlainText("Folio", it))) } }
 }
 
 @Composable
-private fun Sure(title: String, sub: String, go: String, onBack: () -> Unit, onGo: () -> Unit) = Column(Modifier.fillMaxWidth()) {
-    Title(title, sub)
+internal fun Sure(title: String, sub: String, go: String, onBack: () -> Unit, onGo: () -> Unit) = Column(Modifier.fillMaxWidth()) {
+    SheetTitle(title, sub)
     Btn(go, Modifier.fillMaxWidth(), onClick = onGo)
     TextBtn(tr("mobile-back"), Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp), onBack)
 }
 
 /** `a1b2 c3d4 …`: easier to follow with a finger, or to say. */
 @Composable
-private fun Code(code: String) = Text(
+internal fun PersonCode(code: String) = Text(
     code.chunked(4).joinToString(" "),
     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.sunken).border(1.dp, colors.lineStrong, RoundedCornerShape(14.dp)).padding(18.dp),
     colors.strong, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium.copy(fontFamily = mono),
@@ -207,7 +209,7 @@ private fun Code(code: String) = Text(
 private fun Everybody(phone: Phone, name: String, onOne: (One) -> Unit) = Column(Modifier.fillMaxWidth()) {
     val people = phone.people
     val now = people.now
-    Title(trWith("cloud-share-title", "name", name), tr("cloud-share-sub"))
+    SheetTitle(now?.team?.let { trOf("cloud-team-shares", "name" to name, "team" to it) } ?: trWith("cloud-share-title", "name", name), tr("cloud-share-sub"))
     if (now == null) {
         val failed = people.failed
         if (failed == null) return@Column Box(Modifier.fillMaxWidth().height(140.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), colors.accent, 2.dp) }
@@ -239,14 +241,18 @@ private fun Everybody(phone: Phone, name: String, onOne: (One) -> Unit) = Column
             now.people.forEachIndexed { i, p ->
                 if (i > 0) Divide(58.dp)
                 val more = !p.me && (now.owned || p.part == Part.OWNER)
-                Item(if (p.me) trWith("cloud-share-you", "name", p.name) else p.name, p.email, if (more) ({ onOne(One.Who(p, i)) }) else null, lead = { Avatar(p.name, i); Spacer(Modifier.width(12.dp)) }) { Role(say(p.part), more) }
+                Item(if (p.me) trWith("cloud-share-you", "name", p.name) else p.name, p.email, if (more) ({ onOne(One.Who(p, i)) }) else null, lead = { Avatar(p.name, i); Spacer(Modifier.width(12.dp)) }) { PartOf(say(p.part), more) }
             }
             for (s in now.sent) {
                 Divide(58.dp)
-                Item(s.email ?: tr("cloud-share-link-sent"), tr(if (s.accepted) "cloud-share-accepted" else if (s.email == null) "cloud-share-once" else "cloud-share-sent"), { onOne(One.Invite(s)) }, lead = { Box(Modifier.width(44.dp).padding(start = 7.dp)) { Glyph(if (s.email == null) "link" else "mail", null, size = 18.dp, tint = colors.muted) } }) { Role(say(s.part), true) }
+                Item(s.email ?: tr("cloud-share-link-sent"), tr(if (s.accepted) "cloud-share-accepted" else if (s.email == null) "cloud-share-once" else "cloud-share-sent"), { onOne(One.Invite(s)) }, lead = { Box(Modifier.width(44.dp).padding(start = 7.dp)) { Glyph(if (s.email == null) "link" else "mail", null, size = 18.dp, tint = colors.muted) } }) { PartOf(say(s.part), true) }
             }
         }
-        if (!now.owned) {
+        if (now.owned) {
+            Spacer(Modifier.height(12.dp))
+            Card { Item(tr("cal-joint-title"), tr("cal-joint-about"), lead = { Lead("calendar") }) { Toggle(now.calendars, tr("cal-joint-title"), people::calendars) } }
+        }
+        if (!now.owned && now.team == null) {
             Failed(people.failed)
             Spacer(Modifier.height(14.dp))
             Btn(tr("cloud-share-leave"), Modifier.fillMaxWidth(), "log-out", primary = false, busy = people.busy) { onOne(One.Leave) }
@@ -255,7 +261,7 @@ private fun Everybody(phone: Phone, name: String, onOne: (One) -> Unit) = Column
 }
 
 @Composable
-private fun Role(text: String, more: Boolean) {
+internal fun PartOf(text: String, more: Boolean) {
     Text(text, Modifier.padding(start = 8.dp), colors.muted, style = MaterialTheme.typography.labelSmall)
     if (more) { Spacer(Modifier.width(4.dp)); Glyph("chevron-right", null, size = 14.dp, tint = colors.faint) }
 }
@@ -264,7 +270,7 @@ private fun Role(text: String, more: Boolean) {
 private fun Paste(phone: Phone) = Column(Modifier.fillMaxWidth().imePadding()) {
     var link by remember { mutableStateOf("") }
     fun go() { if (link.isNotBlank()) phone.people.paste(link.trim()) }
-    Title(tr("cloud-share-paste-title"))
+    SheetTitle(tr("cloud-share-paste-title"))
     Field(link, tr("cloud-share-paste-hint"), focus = true, error = phone.people.wrong != null, onDone = ::go) { link = it; phone.people.wrong = null }
     Failed(phone.people.wrong)
     Spacer(Modifier.height(18.dp))
@@ -275,7 +281,7 @@ private fun Paste(phone: Phone) = Column(Modifier.fillMaxWidth().imePadding()) {
 private fun Answer(phone: Phone, i: Invited) = Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())) {
     val people = phone.people
     if (i.waiting) {
-        Title(trWith("cloud-share-waiting", "who", i.who), trWith("cloud-share-waiting-sub", "name", i.name))
+        SheetTitle(trWith("cloud-share-waiting", "who", i.who), trWith("cloud-share-waiting-sub", "name", i.name))
         return@Column Btn(tr("cloud-share-ok"), Modifier.fillMaxWidth()) { people.answering = null; if (phone.notebook == null) phone.go(Place.Notebooks) }
     }
     var secret by remember { mutableStateOf("") }
@@ -284,13 +290,13 @@ private fun Answer(phone: Phone, i: Invited) = Column(Modifier.fillMaxWidth().im
     val short = secret.length < SHORTEST
     val can = !i.password || !short && secret == again
     fun go() { if (can) people.accept(i, secret.takeIf { i.password }) }
-    Title(trOf("cloud-share-invited", "who" to i.who, "name" to i.name), i.email)
+    SheetTitle(trOf("cloud-share-invited", "who" to i.who, "name" to i.name), i.email)
     Row(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(8.dp)) {
         Chip(tr(if (i.part == Part.READER) "cloud-share-you-read" else "cloud-share-you-edit"), if (i.part == Part.READER) "eye" else "pencil")
         Chip(trOf("cloud-share-people", "count" to i.people.toInt()), "users")
     }
     Item(trWith("cloud-share-check", "name", i.who), onClick = { checking = !checking }, lead = { Lead("shield-check") })
-    AnimatedVisibility(checking) { Column { Text(tr("cloud-share-check-sub"), Modifier.padding(bottom = 10.dp), colors.second, style = MaterialTheme.typography.bodySmall); Code(i.code) } }
+    AnimatedVisibility(checking) { Column { Text(tr("cloud-share-check-sub"), Modifier.padding(bottom = 10.dp), colors.second, style = MaterialTheme.typography.bodySmall); PersonCode(i.code) } }
     if (i.password) {
         Spacer(Modifier.height(10.dp))
         Field(secret, tr("cloud-share-password"), secret = true, last = false) { secret = it; people.wrong = null }
@@ -309,6 +315,6 @@ private fun Answer(phone: Phone, i: Invited) = Column(Modifier.fillMaxWidth().im
 /** «Tu código», for another person to check that it is this one. */
 @Composable
 fun MyCode(code: String, onClose: () -> Unit) = Sheet(onClose) {
-    Title(tr("cloud-share-code"), tr("cloud-share-code-sub"))
-    Code(code)
+    SheetTitle(tr("cloud-share-code"), tr("cloud-share-code-sub"))
+    PersonCode(code)
 }

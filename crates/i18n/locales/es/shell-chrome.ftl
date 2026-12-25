@@ -86,8 +86,6 @@ shell-chrome-words = { $count ->
     }
 shell-chrome-more-headings = … y { $count } títulos más
 shell-chrome-delete-folder-title = ¿Eliminar la carpeta «{ $title }»?
-shell-chrome-folder-to-trash = La carpeta «{ $title }» se moverá a la papelera.
-shell-chrome-page-to-trash = «{ $title }» y sus subpáginas se moverán a la papelera.
 shell-chrome-move-them-to = Moverlas a «{ $name }»
 shell-chrome-delete-section-button = Borrar sección
 shell-chrome-share = Compartir

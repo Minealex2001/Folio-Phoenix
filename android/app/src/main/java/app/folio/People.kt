@@ -9,6 +9,7 @@ import app.folio.core.Folio
 import app.folio.core.Invited
 import app.folio.core.Part
 import app.folio.core.Shared
+import app.folio.core.isCrewLink
 
 /** What the phone knows of sharing: who is in the open notebook, who has it open, and who invites this account. */
 class People(private val phone: Phone) {
@@ -74,6 +75,10 @@ class People(private val phone: Phone) {
 
     fun invite(email: String?, part: Part, then: (String) -> Unit) = act({ invite(email, part) }, then)
     fun withdraw(id: String) = act({ withdraw(id) })
+    fun calendars(on: Boolean) {
+        now = now?.copy(calendars = on)
+        act({ letCalendars(on) }) { phone.look() }
+    }
     fun part(account: String, part: Part) = act({ setPart(account, part) })
     fun remove(account: String) = act({ removePerson(account) })
     fun give(account: String) = act({ giveTo(account) })
@@ -130,7 +135,12 @@ class People(private val phone: Phone) {
         if (busy) return
         busy = true
         wrong = null
-        phone.call({ busy = false; wrong = it.said }, { invitationOf(link) }) { busy = false; answer(it) }
+        phone.call({ busy = false; wrong = it.said }, { if (isCrewLink(link)) crewInvitationOf(link) to null else null to invitationOf(link) }) { (crew, notebook) ->
+            busy = false
+            pasting = false
+            crew?.let(phone.crews::answer)
+            notebook?.let(::answer)
+        }
     }
 
     fun accept(i: Invited, password: String?) {

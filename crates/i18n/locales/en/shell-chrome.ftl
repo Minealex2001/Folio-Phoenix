@@ -86,8 +86,6 @@ shell-chrome-words = { $count ->
     }
 shell-chrome-more-headings = … and { $count } more headings
 shell-chrome-delete-folder-title = Delete the folder “{ $title }”?
-shell-chrome-folder-to-trash = The folder “{ $title }” will be moved to Trash.
-shell-chrome-page-to-trash = “{ $title }” and its subpages will be moved to Trash.
 shell-chrome-move-them-to = Move them to “{ $name }”
 shell-chrome-delete-section-button = Delete section
 shell-chrome-share = Share

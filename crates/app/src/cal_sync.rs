@@ -180,7 +180,10 @@ impl CalSync {
         cx.spawn(async move |this, cx| {
             let sources = cx
                 .background_spawn(async move {
-                    crate::opener::open_reader(&db).and_then(|r| r.cal_sources())
+                    crate::opener::open_reader(&db).and_then(|r| {
+                        // Calendars of one's own are not allowed (any more) in this shared notebook.
+                        if r.may(folio_store::Action::OwnCalendars) { r.cal_sources() } else { Ok(Vec::new()) }
+                    })
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -280,7 +283,7 @@ pub fn may_edit(it: &folio_core::calendar::ExternalItem) -> bool {
 
 /// Whether `which` takes `s` at `now`. Hidden calendars only sync when asked by name.
 fn pick(which: &Which, s: &Source, now: i64) -> bool {
-    if crate::syscal::is_far(&s.provider) {
+    if crate::syscal::elsewhere(&s.provider) {
         return false;
     }
     match which {

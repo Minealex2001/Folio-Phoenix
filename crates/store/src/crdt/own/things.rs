@@ -89,6 +89,9 @@ fn private(conn: &Connection, source: &str) -> Result<bool> {
 }
 
 pub(super) fn row(conn: &Connection, kind: &str, id: &str) -> Result<Row> {
+    if kind == "source" && crate::calendar::is_joint(id) {
+        return Ok(Row::NotYet); // of somebody else (`calendar/joint.rs`)
+    }
     let f = match kind {
         "account" => {
             let a = conn

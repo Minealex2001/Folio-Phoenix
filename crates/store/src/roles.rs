@@ -20,6 +20,7 @@
 //! | `PublishWeb`             | yes   | yes    | no     | no      |
 //! | `ManageMembers`          | yes   | no     | no     | no      |
 //! | `ManageNotebookSettings` | yes   | no     | no     | no      |
+//! | `OwnCalendars`           | yes   | no     | no     | no      |
 //! | `RestoreOverShared`      | yes   | no     | no     | no      |
 //! | `DeleteNotebookForAll`   | yes   | no     | no     | no      |
 //! | `Leave`                  | no    | yes    | yes    | no      |
@@ -65,12 +66,15 @@
 //! `purge_trashed_page`, `empty_trash`; `history.rs` `delete_snapshot`, `prune_snapshots`,
 //! `prune_snapshots_at`; `attachments.rs` `gc_attachments`, `gc_attachments_at`.
 //!
-//! **ManageNotebookSettings** (owner): calendar sources and accounts and their sync bookkeeping
+//! **ManageNotebookSettings** (owner, and who administrates the team it is of): `cal_joint_allow` (calendar/joint.rs)
+//!
+//! **OwnCalendars** (the same, and editors where people may show their calendars): calendar sources and accounts and their sync bookkeeping
 //! (the account secrets live in the owner's keyring, so only the owner's devices sync them):
 //! - calendar.rs: `cal_put_source`, `cal_delete_source`, `cal_set_source_status`, `cal_replace_items`
 //! - calendar/accounts.rs: `cal_put_account`, `cal_set_account_status`, `cal_delete_account`, `cal_account_share` (shared.rs),
 //!   `cal_put_account_source`, `cal_reset_sync_state`, `cal_apply_delta`, `cal_outbox_done`,
 //!   `cal_outbox_failed`, `cal_outbox_conflict`
+//! - calendar/joint.rs: `cal_joint_show`
 //! - secrets.rs: `secret_put`, `secret_delete`
 //!
 //! **ManageMembers** (owner): `add_member`, `set_role`, `remove_member`, `transfer_ownership`
@@ -168,6 +172,9 @@ pub enum Action {
     ManageMembers,
     /// Notebook-wide settings («Solo esta libreta»), calendar accounts and sources, secrets.
     ManageNotebookSettings,
+    /// The accounts and subscriptions of calendars of this person, in this notebook. In one that is shared, who does not own
+    /// or administrate it only if people may show theirs (`Store::may`).
+    OwnCalendars,
     /// Publish a page on the web.
     PublishWeb,
     /// Restore a backup over the shared notebook.
@@ -193,6 +200,7 @@ impl Action {
             Action::DeleteForever => "delete_forever",
             Action::ManageMembers => "manage_members",
             Action::ManageNotebookSettings => "manage_notebook_settings",
+            Action::OwnCalendars => "own_calendars",
             Action::PublishWeb => "publish_web",
             Action::RestoreOverShared => "restore_over_shared",
             Action::DeleteNotebookForAll => "delete_notebook_for_all",
@@ -226,7 +234,7 @@ pub fn allows(role: Role, action: Action) -> bool {
     match action {
         Read | Comment | QuillData | DerivedIndex | LocalDevice => true,
         Edit | DeleteForever | PublishWeb => matches!(role, Owner | Editor),
-        ManageMembers | ManageNotebookSettings | RestoreOverShared | DeleteNotebookForAll => role == Owner,
+        ManageMembers | ManageNotebookSettings | OwnCalendars | RestoreOverShared | DeleteNotebookForAll => role == Owner,
         Leave => matches!(role, Editor | Reader),
     }
 }
@@ -274,7 +282,7 @@ mod tests {
         for a in [Edit, DeleteForever, PublishWeb] {
             assert!(allows(Role::Owner, a) && allows(Role::Editor, a) && !allows(Role::Reader, a));
         }
-        for a in [ManageMembers, ManageNotebookSettings, RestoreOverShared, DeleteNotebookForAll] {
+        for a in [ManageMembers, ManageNotebookSettings, OwnCalendars, RestoreOverShared, DeleteNotebookForAll] {
             assert!(allows(Role::Owner, a) && !allows(Role::Editor, a) && !allows(Role::Reader, a));
         }
         assert!(!allows(Role::Owner, Leave) && allows(Role::Editor, Leave) && allows(Role::Reader, Leave));
@@ -294,6 +302,7 @@ mod tests {
             ("bulk.rs", include_str!("bulk.rs")),
             ("calendar.rs", include_str!("calendar.rs")),
             ("calendar/accounts.rs", include_str!("calendar/accounts.rs")),
+            ("calendar/joint.rs", include_str!("calendar/joint.rs")),
             ("crdt/remote.rs", include_str!("crdt/remote.rs")),
             ("crdt/sync.rs", include_str!("crdt/sync.rs")),
             ("encrypted.rs", include_str!("encrypted.rs")),
