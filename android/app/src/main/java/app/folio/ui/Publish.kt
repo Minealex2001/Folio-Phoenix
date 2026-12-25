@@ -138,7 +138,7 @@ private fun Common(want: PageWant, name: String?, onSet: (PageWant) -> Unit) {
 }
 
 @Composable
-private fun Switch(name: String, sub: String?, on: Boolean, onChange: (Boolean) -> Unit) = Item(name, sub, { onChange(!on) }) { Toggle(on, name, onChange) }
+internal fun Switch(name: String, sub: String?, on: Boolean, onChange: (Boolean) -> Unit) = Item(name, sub, { onChange(!on) }) { Toggle(on, name, onChange) }
 
 /** One that is. */
 @Composable

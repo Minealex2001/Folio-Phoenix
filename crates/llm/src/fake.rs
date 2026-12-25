@@ -375,7 +375,7 @@ fn fake_error(kind: ErrorKind) -> LlmError {
         ErrorKind::ContextTooLong => "La pregunta y las fuentes no caben en el contexto del modelo.",
         ErrorKind::BadRequest => "Proveedor de prueba rechazó la petición (HTTP 400).",
         ErrorKind::Engine => "El motor de Folio no está listo.",
-        ErrorKind::ToolsUnsupported => "El modelo «fake» no puede usar herramientas.",
+        ErrorKind::ToolsUnsupported | ErrorKind::Ink => "El modelo «fake» no puede usar herramientas.",
         ErrorKind::Cancelled => "Cancelado",
         ErrorKind::Server => "Proveedor de prueba devolvió un error (HTTP 500).",
     };

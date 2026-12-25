@@ -122,6 +122,11 @@ impl QuillHub {
             return Some(error_card(t, IconName::Sparkles, tr_static!("quillui-chat-off"), tr_static!("quillui-chat-off-desc"), vec![on.into_any_element()]));
         }
         if !self.prefs.configured() {
+            if folio_quill::cloud::now().is_some_and(|i| !folio_quill::cloud::choices(&i, self.prefs.cloud_eu).is_empty()) {
+                let cloud = Button::new("quill-gate-cloud", tr_static!("quillset-cloud-use")).primary().icon(IconName::Droplet).on_click(cx.listener(|this, _, _, cx| this.use_connection(super::prefs::CLOUD_ID, cx)));
+                let other = Button::new("quill-gate-other", tr_static!("quillset-cloud-other-model")).outline().on_click(cx.listener(|this, _, _, cx| this.open_setup(None, cx)));
+                return Some(error_card(t, IconName::Sparkles, tr_static!("quillui-chat-needs-model"), tr_static!("quillset-cloud-gate"), vec![cloud.into_any_element(), other.into_any_element()]));
+            }
             let engine = Button::new("quill-gate-engine", tr_static!("quillui-chat-gate-engine")).primary().icon(IconName::Zap).on_click(cx.listener(|this, _, _, cx| this.open_setup(Some(SetupPath::Engine), cx)));
             let server = Button::new("quill-gate-server", tr_static!("quillui-chat-gate-server")).outline().icon(IconName::Monitor).on_click(cx.listener(|this, _, _, cx| this.open_setup(Some(SetupPath::Server), cx)));
             let key = Button::new("quill-gate-key", tr_static!("quillui-chat-gate-key")).outline().icon(IconName::KeyRound).on_click(cx.listener(|this, _, _, cx| this.open_setup(Some(SetupPath::Key), cx)));
@@ -603,7 +608,9 @@ fn egress_detail(turn: &UiTurn, egress: &Egress, place: &Place, provider: Option
             Egress::Network { host } => tr!("quillui-chat-eg-who-network", host = host.as_str()),
             Egress::Cloud { provider } => cloud_who(*provider, place),
         };
-        if let (Egress::Cloud { provider }, Some(host)) = (egress, &place.via) {
+        if let (Egress::Cloud { provider }, Some(host)) = (egress, &place.via)
+            && *provider != ProviderKind::Cloud
+        {
             lines.push(tr!("quillui-chat-eg-via", host = host.as_str(), provider = provider.label()));
         }
         if left {
@@ -655,7 +662,8 @@ fn egress_detail(turn: &UiTurn, egress: &Egress, place: &Place, provider: Option
         } else {
             String::new()
         };
-        let foot = left.then(|| tr!("quillui-chat-eg-foot", model = model));
+        let model = provider.map_or_else(|| model.to_string(), |k| super::service::model_display(k, model));
+        let foot = left.then(|| tr!("quillui-chat-eg-foot", model = model.as_str()));
         (title, lines, foot)
     }
 }
@@ -664,6 +672,9 @@ impl QuillHub {
     /// The f-err cards, by what failed.
     #[allow(clippy::too_many_arguments)]
     fn render_failure(&mut self, turn: u64, kind: ErrorKind, message: &str, provider: Option<ProviderKind>, last: bool, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        if provider == Some(ProviderKind::Cloud) && !matches!(kind, ErrorKind::Cancelled | ErrorKind::ContextTooLong) && message != super::backend::UNFINISHED {
+            return self.render_cloud_failure(turn, kind, message, last, t, cx);
+        }
         let name = provider_name(provider);
         let local = matches!(provider, Some(ProviderKind::Ollama | ProviderKind::LmStudio));
         let mut actions: Vec<AnyElement> = Vec::new();
@@ -774,7 +785,7 @@ impl QuillHub {
                 }
                 (IconName::CircleAlert, tr!("quillui-chat-err-unfinished"), String::new())
             }
-            ErrorKind::Server | ErrorKind::BadRequest | ErrorKind::ToolsUnsupported => {
+            ErrorKind::Server | ErrorKind::BadRequest | ErrorKind::ToolsUnsupported | ErrorKind::Ink => {
                 if last {
                     actions.push(retry(tr_static!("common-retry"), cx));
                 }
@@ -1077,7 +1088,7 @@ impl QuillHub {
             .pb(pb)
             .border_t_1()
             .border_color(t.border_subtle)
-            .child(inner.children(notice).children(self.render_ctx_warning(surface, t, cx)).child(boxed).when(has_foot, |d| d.child(foot)));
+            .child(inner.children(notice).children(self.render_ink_low(sid, t)).children(self.render_ctx_warning(surface, t, cx)).child(boxed).when(has_foot, |d| d.child(foot)));
         if let Some(img) = self.compose.viewing.clone() {
             root = root.child(self.image_viewer(&img, t, window, cx));
         }

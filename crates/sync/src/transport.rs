@@ -157,6 +157,55 @@ struct Call<'a> {
     got: Option<Got>,
 }
 
+/// A good answer goes here as it comes, instead of being kept until it ends.
+type Flow = mpsc::UnboundedSender<Vec<u8>>;
+
+/// An answer that is being written ([`WsTransport::flow`]). Dropped, the call is given up at once.
+pub(crate) struct Flowing {
+    rx: mpsc::UnboundedReceiver<Vec<u8>>,
+    /// The status, and the body where it was not 200.
+    end: tokio::sync::oneshot::Receiver<Result<(u16, Vec<u8>)>>,
+    _stop: Box<dyn Send>,
+}
+
+impl Flowing {
+    /// The next bytes; `None` when it ended well or `stop` says so. On a computer it stops the thread it runs on (it never
+    /// waits, so it needs no runtime); in a browser it is waited for.
+    pub(crate) async fn next(&mut self, stop: &dyn Fn() -> bool) -> Result<Option<Vec<u8>>> {
+        use mpsc::error::TryRecvError;
+        loop {
+            if stop() {
+                return Ok(None);
+            }
+            match self.rx.try_recv() {
+                Ok(b) => return Ok(Some(b)),
+                Err(TryRecvError::Empty) => pause().await,
+                Err(TryRecvError::Disconnected) => loop {
+                    match self.end.try_recv() {
+                        Ok(r) => {
+                            let (status, body) = r?;
+                            WsTransport::check(status, &body)?;
+                            return Ok(None);
+                        }
+                        Err(tokio::sync::oneshot::error::TryRecvError::Empty) => pause().await,
+                        Err(_) => bail!("the call ended by itself"),
+                    }
+                },
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn pause() {
+    std::thread::sleep(Duration::from_millis(10));
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn pause() {
+    rt::sleep(Duration::from_millis(16)).await;
+}
+
 /// What arrives over a WebSocket.
 enum Frame {
     Data(Vec<u8>),
@@ -262,6 +311,14 @@ impl WsTransport {
 
     pub(crate) async fn call(&self, method: &'static str, path: &str, body: Option<(&'static str, Vec<u8>)>, auth: bool) -> Result<(u16, Vec<u8>)> {
         self.call_with(method, path, body, auth, None).await
+    }
+
+    /// A POST whose answer is taken as it is written.
+    pub(crate) fn flow(&self, path: &str, body: Vec<u8>) -> Flowing {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let c = Call { method: "POST", path, body: Some(("application/octet-stream", body)), token: Some(format!("Bearer {}", self.session)), got: None };
+        let (end, stop) = self.net.flow(c, tx);
+        Flowing { rx, end, _stop: stop }
     }
 
     async fn call_with(&self, method: &'static str, path: &str, body: Option<(&'static str, Vec<u8>)>, auth: bool, got: Option<Got>) -> Result<(u16, Vec<u8>)> {

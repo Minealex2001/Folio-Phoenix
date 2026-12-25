@@ -35,7 +35,7 @@ use yours::{YoursDialog, YoursEvent};
 pub(crate) use yours::Kind as Yours;
 
 /// A day as the dialogs say it, in local time.
-pub(super) fn day(ms: i64) -> String {
+pub(crate) fn day(ms: i64) -> String {
     crate::recovery_pdf::spanish_date(ms + crate::clock::Clock::now().offset_ms)
 }
 

@@ -15,6 +15,9 @@ folio-log.workspace = true
 folio-core.workspace = true
 folio-store = { path = "../store" }
 folio-llm = { path = "../llm" }
+# Quill Cloud: the account it is asked with.
+folio-sync = { path = "../sync" }
+folio-cloud-proto = { path = "../cloud-proto" }
 # Markdown from the model or an MCP client → blocks: the same reader as Markdown import (owner, 2026-12-15: one
 # importer, not two).
 folio-interop = { path = "../interop" }

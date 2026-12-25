@@ -78,10 +78,23 @@ demostrado su contraseña. La misma pregunta enviada dos veces no se contesta do
 - Si quien pregunta para la respuesta, paga lo que se llegó a escribir. Si queda poca tinta, se pide una respuesta más corta.
 - Pruebas: `crates/cloud-server/tests/ink.rs`; una busca lo preguntado y lo contestado en todos los ficheros del servidor.
 
+## En Folio
+
+- `crates/sync/src/ink.rs` (red) y `crates/quill/src/cloud.rs` (el proveedor, común a escritorio, web y teléfono): lo que ofrece el servidor (`now`), quién puede
+  contestar, el permiso, el saldo y los errores en palabras. No guarda nada: se vuelve a leer al entrar en la cuenta, al fallar y donde se enseña, una vez por minuto.
+- El permiso es de cada libreta: una entrada por empresa (`quill-cloud:<sello>`) y otra por la clave del servidor (`quill-cloud-key:`). Solo se manda como permitido lo
+  que está ahí. El sello cambia si cambia la empresa, dónde está o lo que guarda.
+- Escritorio y web: `quill/cloud_ui.rs`. Es una conexión fija (`CLOUD_ID`) que nunca se guarda en `connections`; la elección y «Solo proveedores de la Unión
+  Europea» viajan con los ajustes. Quién contestó se guarda en `via`, como ya se hacía con las direcciones propias.
+- Sin tinta, la pregunta se queda y se puede hacer con otro modelo. El saldo solo sale junto al chat cuando queda poco.
+- Android: `quill.rs` y `ui/Quill.kt`. Sin precio, botón ni enlace de compra.
+- La memoria nunca usa Quill Cloud; resumir una reunión, solo con el botón.
+
 ## Pasos
 
 1. **Q1:** maqueta y este documento.
 2. **Q2, servidor (hecho el 2026-12-25; probado con proveedores de mentira, sin una cuenta de verdad):** proveedores y claves, modelos y balanceador, gotas (reserva, cobro, devolución), relevo sellado, topes; el panel; los tinteros con Stripe y
    su contrato para la web.
-3. **Q3, Folio:** la conexión en escritorio, web y Android; permiso, saldo, sin tinta, consumo.
+3. **Q3, Folio (hecho el 2026-12-25; probado contra el servidor real con un proveedor de mentira):** la conexión en escritorio, web y Android; permiso, saldo,
+   sin tinta, consumo.
 4. **Después:** transcribir reuniones y crear imágenes en la nube.

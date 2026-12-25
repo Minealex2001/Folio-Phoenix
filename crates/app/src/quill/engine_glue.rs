@@ -301,6 +301,7 @@ pub fn engine_ctx(prefs: &QuillPrefs, model: &str) -> u32 {
         model: model.to_string(),
         key: super::keys::KeyRef { id: super::prefs::ENGINE_ID.into(), kind: folio_llm::ProviderKind::Embedded, legacy: false },
         context: super::context::chosen_level(prefs, super::prefs::ENGINE_ID),
+        cloud: Default::default(),
     };
     super::context::context_tokens(&setup) as u32
 }

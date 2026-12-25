@@ -60,7 +60,8 @@ pub fn image_tokens(kind: ProviderKind) -> usize {
         ProviderKind::Anthropic => 1600,
         ProviderKind::OpenAi | ProviderKind::Meta => 1100,
         ProviderKind::Gemini => 1300,
-        ProviderKind::Mistral => 3000,
+        // (whoever answers: the most any of them takes)
+        ProviderKind::Mistral | ProviderKind::Cloud => 3000,
         ProviderKind::DeepSeek | ProviderKind::Copilot | ProviderKind::Nano => 0,
         ProviderKind::Embedded | ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::Fake => 1500,
     }

@@ -262,3 +262,84 @@ async fn limits_and_the_door() {
     .await
     .unwrap();
 }
+
+/// As Quill asks it, from the choices to the ink that is left.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn as_folio_asks_it() {
+    use folio_llm::{CancelToken, ChatEvent, ChatProvider as _, ChatRequest, ErrorKind, Message, ProviderKind};
+    use folio_quill::cloud;
+
+    let srv = Server::start(&[]);
+    let (m, far) = (Model::start().await, Model::start().await);
+    let c = Client::signup(&srv, "a@example.test", "a").await;
+    let account = std::sync::Arc::new(folio_sync::Account::resume(&c.place(), &srv.base).await.unwrap().unwrap());
+    let ask = |model: &str, eu: bool, given: &[String], cancel: &CancelToken| {
+        let (p, mut text, mut answer) = (cloud::Cloud::new(model, eu, given), String::new(), None);
+        let req = ChatRequest { messages: vec![Message::user(SECRET)], max_tokens: 500, ..Default::default() };
+        let r = p.chat(&req, cancel, &mut |e| {
+            if let ChatEvent::Token(t) = e {
+                text.push_str(&t);
+                if text.len() > 40 && model == "endless" {
+                    cancel.cancel();
+                }
+            }
+        });
+        if r.is_ok() {
+            answer = p.answered_by();
+        }
+        (r.map(|_| text), answer)
+    };
+    let go = CancelToken::new();
+
+    assert_eq!(ask("fast", true, &[], &go).0.unwrap_err().kind, ErrorKind::Auth, "nobody is in");
+    cloud::set_account(Some(account.clone()));
+    assert!(!cloud::refresh().await.unwrap() && cloud::now().is_none(), "this server has none");
+    assert_eq!(ask("fast", true, &[], &go).0.unwrap_err().kind, ErrorKind::Network);
+
+    let near = provider("a", &m, Place::Eu);
+    setup(&srv, vec![near.clone()], &[("fast", vec![route("a", "good")]), ("endless", vec![route("a", "endless")])]);
+    drops(&srv, 40);
+    assert!(cloud::refresh().await.unwrap());
+    let i = cloud::now().unwrap();
+    assert_eq!((cloud::name_of("fast").as_str(), cloud::name_of("gone")), ("Rápida", ProviderKind::Cloud.label().to_string()));
+    assert_eq!(cloud::left_line(&i).unwrap(), "Quedan 40 gotas de tinta");
+
+    // Nothing is sent before saying yes to who may answer.
+    let mut given = vec!["mistral".to_string()];
+    assert!(!cloud::agreed(true, &given));
+    assert!(ask("fast", true, &given, &go).0.is_err() && m.heard().is_empty());
+    cloud::agree(true, &mut given);
+    assert!(cloud::agreed(true, &given) && given[0] == "mistral");
+    let (text, by) = ask("fast", true, &given, &go);
+    assert_eq!((text.unwrap().is_empty(), by.as_deref()), (false, Some("Provider a (UE)")));
+    assert_eq!(cloud::left(cloud::now().unwrap().ink.as_ref().unwrap()), 40 * DROP - TAKES, "it is counted here");
+    cloud::refresh().await.unwrap();
+    assert_eq!(cloud::left(cloud::now().unwrap().ink.as_ref().unwrap()), 40 * DROP - TAKES, "as it is there");
+    assert_eq!(cloud::now().unwrap().used.iter().map(|u| (u.model.as_str(), u.answers)).collect::<Vec<_>>(), [("fast", 1)]);
+
+    // Stopped at once, though it would never end.
+    let stop = CancelToken::new();
+    assert_eq!(ask("endless", true, &given, &stop).0.unwrap_err().kind, ErrorKind::Cancelled);
+
+    // One more, of outside: it is of no concern to whom only takes those of the Union, and the others are asked.
+    setup(&srv, vec![near, provider("b", &far, Place::Other)], &[("fast", vec![route("a", "good")]), ("far", vec![route("b", "good")])]);
+    cloud::refresh().await.unwrap();
+    assert!(cloud::agreed(true, &given) && !cloud::agreed(false, &given));
+    assert_eq!(cloud::choices(&cloud::now().unwrap(), true).len(), 1);
+    assert!(ask("far", true, &given, &go).0.is_err() && far.heard().is_empty());
+    cloud::agree(false, &mut given);
+    assert_eq!(ask("far", false, &given, &go).1.as_deref(), Some("Provider b"));
+
+    // It runs out: the question is said not to have gone, and until it is asked again there is none.
+    drops(&srv, 1);
+    let e = loop {
+        if let (Err(e), _) = ask("fast", true, &given, &go) {
+            break e;
+        }
+    };
+    assert_eq!((e.kind, e.message.as_str()), (ErrorKind::Ink, "No queda tinta"));
+    assert!(cloud::is_low(cloud::now().unwrap().ink.as_ref().unwrap()));
+    cloud::set_account(None);
+    assert!(cloud::now().is_none());
+    nothing_stays(&srv);
+}

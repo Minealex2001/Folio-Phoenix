@@ -4,6 +4,7 @@
 use folio_ui::overlays::Dialog;
 use folio_ui::prelude::*;
 use folio_i18n::tr;
+use folio_llm::ProviderKind;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div, px, relative};
 
@@ -32,6 +33,9 @@ impl QuillHub {
             return None;
         }
         let ask = self.consent.clone()?;
+        if ask.kind == ProviderKind::Cloud {
+            return self.render_cloud_consent(cx);
+        }
         let t = tokens(cx).clone();
         let name = ask.kind.label();
         // Where it will really go: the address the set-up flow is testing, or the saved one.

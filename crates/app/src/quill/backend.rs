@@ -37,6 +37,14 @@ pub struct ProviderSetup {
     /// The context level chosen for the connection (Folio's engine: llama-server `-c`; Ollama: `options.num_ctx`).
     /// `None`: the default (see `context::context_tokens`).
     pub context: Option<u32>,
+    /// Quill Cloud: only the European Union, and who may be asked ([`folio_quill::cloud::needed`]).
+    pub cloud: (bool, Vec<String>),
+}
+
+/// What [`ProviderSetup::cloud`] is with these preferences.
+pub fn cloud_of(p: &QuillPrefs, kind: ProviderKind) -> (bool, Vec<String>) {
+    let given = if kind == ProviderKind::Cloud { p.consent.iter().filter(|c| folio_quill::cloud::is_permission(c)).cloned().collect() } else { Vec::new() };
+    (p.cloud_eu, given)
 }
 
 impl ProviderSetup {
@@ -64,7 +72,7 @@ impl ProviderSetup {
         let model = if kind == ProviderKind::Fake && model.is_empty() { fake_model() } else { model.to_string() };
         let key = super::keys::KeyRef::of(c);
         let context = if super::context::has_levels(kind) || kind == ProviderKind::Fake { super::context::chosen_level(p, &c.id) } else { None };
-        Some(Self { kind, base_url: c.base_url(), model, key, context })
+        Some(Self { kind, base_url: c.base_url(), model, key, context, cloud: cloud_of(p, kind) })
     }
 
     /// The active connection and model.
@@ -77,7 +85,7 @@ impl ProviderSetup {
             None => super::keys::KeyRef { id: String::new(), kind, legacy: true },
         };
         let context = if super::context::has_levels(kind) || kind == ProviderKind::Fake { super::context::chosen_level(p, &key.id) } else { None };
-        Some(Self { kind, base_url: p.base_url_for(kind), model, key, context })
+        Some(Self { kind, base_url: p.base_url_for(kind), model, key, context, cloud: cloud_of(p, kind) })
     }
 }
 
@@ -129,6 +137,9 @@ fn make_provider_uncounted(setup: &ProviderSetup, engine: &EngineHandle, cancel:
     if setup.model.trim().is_empty() {
         crate::diag::warn("quill: no model chosen", &[("provider", kind.id().into())]);
         return Err(LlmError::new(ErrorKind::ModelNotFound, tr!("quillset-backend-no-model")).with_detail(format!("provider {} with no model in the preferences", kind.id())));
+    }
+    if kind == ProviderKind::Cloud {
+        return Ok(Box::new(folio_quill::cloud::Cloud::new(&setup.model, setup.cloud.0, &setup.cloud.1)));
     }
     if kind == ProviderKind::Embedded {
         return engine.chat_provider(&setup.model, super::context::context_tokens(setup) as u32, cancel, step);

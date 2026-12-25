@@ -30,7 +30,7 @@ use crate::app::FolioApp;
 use crate::meeting_prefs::MeetingPrefs;
 use crate::prefs::{PrefsGlobal, Settings};
 use crate::quill::keys::{self, KeyRef};
-use crate::quill::prefs::{Connection, ENGINE_ID, QuillPrefs};
+use crate::quill::prefs::{CLOUD_ID, Connection, ENGINE_ID, QuillPrefs};
 
 /// Of `settings.json`.
 const APP: [&str; 20] = [
@@ -43,7 +43,7 @@ const MEET: [&str; 17] = [
     "calPrepMin", "calEndAsk", "calNotesNewTab", "callDetect", "callMuted",
 ];
 /// Of `quill.json`, those that are one value.
-const QUILL: [&str; 6] = ["enabled", "corner/shown", "corner/inRail", "web/enabled", "web/engine", "web/searxngUrl"];
+const QUILL: [&str; 7] = ["enabled", "cloud/eu", "corner/shown", "corner/inRail", "web/enabled", "web/engine", "web/searxngUrl"];
 
 pub const LOOK: &str = "look";
 pub const AI: &str = "quill";
@@ -109,7 +109,8 @@ fn goes(c: &Connection) -> bool {
 
 /// What is chosen, by the connection it is of.
 fn chosen(p: &QuillPrefs, connection: &str, v: &Value) -> Mine {
-    if p.connections.iter().any(|c| c.id == connection && goes(c)) { Mine::Is(v.to_string()) } else { Mine::Held }
+    // (every device of the account has the same Quill Cloud)
+    if connection == CLOUD_ID || p.connections.iter().any(|c| c.id == connection && goes(c)) { Mine::Is(v.to_string()) } else { Mine::Held }
 }
 
 fn quill_here(p: &QuillPrefs, out: &mut Here) {
@@ -829,6 +830,7 @@ pub fn name_of(k: &str, v: &str, w: &str) -> String {
         "quill/enabled" => tr!("quillset-set-enable"),
         "quill/corner/shown" => tr!("quillset-set-corner"),
         "quill/corner/inRail" => tr!("quillset-set-corner-where"),
+        "quill/cloud/eu" => tr!("quillset-cloud-eu"),
         "quill/active" => tr!("cloud-prefs-model"),
         _ if k.starts_with("app/homeHeader/") => tr!("shell-settings-home-header"),
         _ if k.starts_with("meet/") => tr!("cloud-prefs-meetings"),

@@ -324,6 +324,9 @@ impl ChatProvider for Counting {
     fn model_context_max_later(&self) -> folio_llm::Later<'_, Option<u32>> {
         self.inner.model_context_max_later()
     }
+    fn answered_by(&self) -> Option<String> {
+        self.inner.answered_by()
+    }
     fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
         folio_llm::now(self.chat_later(req, cancel, on_event))
     }

@@ -15,7 +15,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortController, BinaryType, Headers, MessageEvent, ReadableStreamDefaultReader, Request, RequestCache, RequestCredentials, RequestInit, RequestRedirect, Response, WebSocket};
 
-use super::{Call, Frame, Got, MAX_HTTP_BODY, PROBE, Unreachable};
+use super::{Call, Flow, Frame, Got, MAX_HTTP_BODY, PROBE, Unreachable};
 use crate::rt;
 
 #[wasm_bindgen]
@@ -50,6 +50,16 @@ impl Net {
     }
 
     pub(super) fn call(&self, c: Call<'_>) -> impl Future<Output = Result<(u16, Vec<u8>)>> + Send + use<> {
+        let rx = self.begin(c, None);
+        async move { rx.await.context("HTTP task")? }
+    }
+
+    /// Whoever reads it gone, it is given up.
+    pub(super) fn flow(&self, c: Call<'_>, to: Flow) -> (oneshot::Receiver<Result<(u16, Vec<u8>)>>, Box<dyn Send>) {
+        (self.begin(c, Some(to)), Box::new(()))
+    }
+
+    fn begin(&self, c: Call<'_>, flow: Option<Flow>) -> oneshot::Receiver<Result<(u16, Vec<u8>)>> {
         let Call { method, path, body, token, got } = c;
         let url = format!("{}{}", self.base, path);
         let stall = self.stall;
@@ -64,14 +74,14 @@ impl Net {
             }
             let r = async {
                 let stop = Stop(AbortController::new().map_err(|e| anyhow::anyhow!("{}", js(e)))?);
-                exchange(method, &url, body, token, got, stall, &stop.0).await
+                exchange(method, &url, body, token, got, flow, stall, &stop.0).await
             };
             tokio::select! {
                 r = r => drop(tx.send(r)),
                 _ = tx.closed() => {}
             }
         });
-        async move { rx.await.context("HTTP task")? }
+        rx
     }
 
     /// A new WebSocket: where its messages go, and what arrives.
@@ -104,7 +114,8 @@ impl Net {
     }
 }
 
-async fn exchange(method: &str, url: &str, body: Option<(&'static str, Vec<u8>)>, token: Option<String>, got: Option<Got>, stall: Duration, stop: &AbortController) -> Result<(u16, Vec<u8>)> {
+#[allow(clippy::too_many_arguments)]
+async fn exchange(method: &str, url: &str, body: Option<(&'static str, Vec<u8>)>, token: Option<String>, got: Option<Got>, flow: Option<Flow>, stall: Duration, stop: &AbortController) -> Result<(u16, Vec<u8>)> {
     let what = |e: String| Unreachable(format!("{method} {}: {e}", url.rsplit_once("//").map_or(url, |x| x.1)));
     let asked = |e: JsValue| anyhow::anyhow!("{method}: {}", js(e));
     let headers = Headers::new().map_err(asked)?;
@@ -133,6 +144,7 @@ async fn exchange(method: &str, url: &str, body: Option<(&'static str, Vec<u8>)>
     let r: Response = r.unchecked_into();
     let status = r.status();
     let got = got.filter(|_| status == 200);
+    let flow = flow.filter(|_| status == 200);
     let mut bytes = Vec::new();
     let Some(body) = r.body() else { return Ok((status, bytes)) };
     let reader: ReadableStreamDefaultReader = body.get_reader().unchecked_into();
@@ -145,6 +157,12 @@ async fn exchange(method: &str, url: &str, body: Option<(&'static str, Vec<u8>)>
         let value: Uint8Array = value.unchecked_into();
         if (bytes.len() as u64).saturating_add(u64::from(value.length())) > MAX_HTTP_BODY {
             bail!("the answer is too big");
+        }
+        if let Some(f) = &flow {
+            if f.send(value.to_vec()).is_err() {
+                bail!("the call was given up");
+            }
+            continue;
         }
         let at = bytes.len();
         bytes.resize(at + value.length() as usize, 0);

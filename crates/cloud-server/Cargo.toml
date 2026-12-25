@@ -70,6 +70,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 folio-sync = { path = "../sync" }
 folio-store = { path = "../store" }
 folio-secrets = { path = "../secrets" }
+# Quill Cloud as Folio asks it (`ink.rs`).
+folio-quill = { path = "../quill" }
+folio-llm = { path = "../llm" }
 folio-core.workspace = true
 tempfile = "3"
 # A passkey authenticator in software, to run the whole WebAuthn exchange without the system's dialogs

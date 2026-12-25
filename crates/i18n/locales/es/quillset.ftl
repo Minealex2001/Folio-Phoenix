@@ -688,3 +688,42 @@ quillset-memset-import-desc = Trae lo que ChatGPT, Claude o Gemini recuerdan de 
 quillset-memset-import-btn = Importar…
 quillset-memset-learn-from = Aprender de
 quillset-search-failed = No se pudo buscar
+
+quillset-cloud-yours = Con tu cuenta de Folio
+quillset-cloud-server = Con los modelos de tu servidor
+quillset-cloud-away = No disponible ahora
+quillset-cloud-buy = Comprar tinta
+quillset-cloud-ask-other = Preguntar con { $name }
+quillset-cloud-eu = Solo proveedores de la Unión Europea
+quillset-cloud-eu-desc = Si no hay ninguno libre, Quill lo dice y no pregunta fuera.
+quillset-cloud-nobody-eu = Nadie de la Unión Europea
+quillset-cloud-drops = { $n ->
+    [one] gota
+   *[other] gotas
+}
+quillset-cloud-n-drops = { $n ->
+    [one] 1 gota
+   *[other] { $shown } gotas
+}
+quillset-cloud-month = Este mes
+quillset-cloud-renews = Se renueva el { $date }
+quillset-cloud-of = { $left } de { $all }
+quillset-cloud-bought = Comprada
+quillset-cloud-keeps = No caduca
+quillset-cloud-no-limit = Sin límite
+quillset-cloud-answers = { $n ->
+    [one] 1 respuesta este mes
+   *[other] { $n } respuestas este mes
+}
+quillset-cloud-before = Antes de usar Quill Cloud
+quillset-cloud-sent = Se envían tu pregunta, los fragmentos de tus notas que hagan falta y las imágenes que adjuntes.
+quillset-cloud-sent-meeting = Se envían la transcripción de la reunión, sus notas y los nombres de los asistentes.
+quillset-cloud-one-of = Responde uno de estos:
+quillset-cloud-through = Si se añade otro, Quill te vuelve a preguntar. Pasa por el servidor de Folio, que no lo guarda.
+quillset-cloud-through-own = Si se añade otro, Quill te vuelve a preguntar. Pasa por tu servidor, que no lo guarda.
+quillset-cloud-key-changed = El servidor ha cambiado su clave. Acepta solo si lo esperabas.
+quillset-cloud-not-now = Ahora no
+quillset-cloud-allow = Permitir
+quillset-cloud-use = Usar Quill Cloud
+quillset-cloud-other-model = Otro modelo
+quillset-cloud-gate = Con tu cuenta de Folio, sin configurar nada.

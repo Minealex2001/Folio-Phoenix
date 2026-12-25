@@ -232,6 +232,11 @@ pub fn b64url(b: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
 }
 
+pub fn b64url_decode(s: &str) -> Result<Vec<u8>, KeyError> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).map_err(|_| KeyError::Malformed)
+}
+
 pub fn unb64url(s: &str) -> Option<Vec<u8>> {
     use base64::Engine as _;
     base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).ok()

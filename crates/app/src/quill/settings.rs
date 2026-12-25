@@ -229,7 +229,7 @@ impl QuillHub {
 
         // -- consent per cloud provider
         let mut privacy = SettingsGroup::new();
-        let consented: Vec<ProviderKind> = p.consent.iter().filter_map(|id| ProviderKind::from_id(id)).filter(|k| needs_consent(*k)).collect();
+        let consented: Vec<ProviderKind> = p.consent.iter().filter_map(|id| ProviderKind::from_id(id)).filter(|k| needs_consent(*k)).chain(p.consent.iter().any(|c| folio_quill::cloud::is_permission(c)).then_some(ProviderKind::Cloud)).collect();
         if consented.is_empty() {
             privacy = privacy.row(SettingsRow::new(tr!("quillset-set-no-consent")).badge(crate::notebook_prefs::chip()).description(tr!("quillset-set-no-consent-desc")));
         }
@@ -247,6 +247,9 @@ impl QuillHub {
 
     /// One connection in Ajustes: name, provider, where it sends, key, models; «Usar», «Cambiar…», «Eliminar».
     fn connection_card(&mut self, c: &Connection, engine_models: &[String], t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        if c.id == super::prefs::CLOUD_ID {
+            return self.cloud_card(c, t, cx);
+        }
         let p = &self.prefs;
         let active = p.active.as_ref().filter(|a| a.connection == c.id);
         let is_engine = c.id == ENGINE_ID;

@@ -348,11 +348,17 @@ impl QuillHub {
     /// Ajustes › Quill › Consumo (mockup frame 3).
     pub(crate) fn settings_usage(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
-        let conns = self.prefs.all_connections();
+        let ink = self.cloud_usage(&t, cx);
+        let conns = self.prefs.all_connections().into_iter().filter(|c| c.kind != ProviderKind::Cloud).collect::<Vec<_>>();
         let rows: Vec<(Connection, Tally, Tally)> = conns.into_iter().map(|c| (usage::today(&c.id), usage::this_month(&c.id), c)).map(|(d, m, c)| (c, d, m)).collect();
         let scale = common_scale(rows.iter().map(|(_, _, m)| m.tokens()));
         let nothing = rows.iter().all(|(_, d, m)| d.is_empty() && m.is_empty());
 
+        // Quill Cloud counts its own: with nothing else asked, there is nothing more to say.
+        let ink = match ink {
+            Some(ink) if nothing => return ink,
+            ink => ink,
+        };
         let honest = div()
             .flex()
             .items_start()
@@ -384,6 +390,7 @@ impl QuillHub {
             .flex_col()
             .gap(t.space_4)
             .w_full()
+            .children(ink)
             .child(div().text_size(t.text_sm).text_color(t.text_muted).child(tr!("quillset-usageset-heading")))
             .child(honest);
         if nothing {

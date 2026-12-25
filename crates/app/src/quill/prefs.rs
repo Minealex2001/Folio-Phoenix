@@ -14,11 +14,14 @@ use std::path::{Path, PathBuf};
 
 use folio_i18n::tr;
 use folio_llm::{ProviderKind, Region};
+use folio_quill::cloud;
 use gpui::{App, Global};
 use serde_json::{Value, json};
 
 /// The built-in connection of Folio's engine (never saved: its models are the ones on disk).
 pub const ENGINE_ID: &str = "engine";
+/// Quill Cloud, which goes with the account: built in, and there while the server offers it.
+pub const CLOUD_ID: &str = "cloud";
 /// The test provider's connection (debug builds with `FOLIO_QUILL_FAKE` only).
 pub const FAKE_ID: &str = "fake";
 
@@ -75,6 +78,12 @@ impl Connection {
     /// Folio's engine, built in.
     pub fn engine() -> Self {
         Self { id: ENGINE_ID.into(), kind: ProviderKind::Embedded, name: String::new(), region: None, url: String::new(), models: Vec::new(), legacy_key: false }
+    }
+
+    /// Quill Cloud, with the choices there are now. `eu`: [`QuillPrefs::cloud_eu`].
+    pub fn cloud(eu: bool) -> Self {
+        let models = cloud::now().map(|i| cloud::choices(&i, eu).into_iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
+        Self { id: CLOUD_ID.into(), region: eu.then_some(Region::Eu), models, ..Self::new(ProviderKind::Cloud) }
     }
 
     /// The name shown when the user gave none: «Motor de Folio», «Gemini», «Mistral (UE)»…
@@ -141,6 +150,10 @@ impl Connection {
         }
         if self.kind == ProviderKind::Copilot {
             return Where::OutsideEu;
+        }
+        if self.kind == ProviderKind::Cloud {
+            let far = |i: &cloud::InkInfo| i.models.iter().filter(|m| self.models.contains(&m.id)).any(|m| i.providers.iter().any(|p| p.place == cloud::Place::Other && m.by.contains(&p.seal)));
+            return if self.region != Some(Region::Eu) && cloud::now().is_some_and(|i| far(&i)) { Where::OutsideEu } else { Where::Eu };
         }
         if let Some(u) = self.custom_url().filter(|u| !is_official(self.kind, u)) {
             return Where::Own(host_of(&u));
@@ -215,6 +228,8 @@ pub struct QuillPrefs {
     pub copilot_tools: bool,
     /// Ajustes › Quill › Web (`web_tools.rs`): off by default.
     pub web: super::web_tools::WebPrefs,
+    /// Quill Cloud: only providers of the European Union. On by default.
+    pub cloud_eu: bool,
 }
 
 /// «Quill en la esquina»: on by default; «Ocultar siempre» turns it off, «Ocultar en esta página» lists the page.
@@ -275,6 +290,7 @@ impl Default for QuillPrefs {
             external: Default::default(),
             copilot_tools: false,
             web: Default::default(),
+            cloud_eu: true,
         }
     }
 }
@@ -284,9 +300,9 @@ type View = (Option<ProviderKind>, String, BTreeMap<String, String>, BTreeMap<St
 
 fn parse_connection(v: &Value) -> Option<Connection> {
     let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
-    let id = s("id").filter(|i| !i.trim().is_empty() && i != ENGINE_ID)?;
+    let id = s("id").filter(|i| !i.trim().is_empty() && i != ENGINE_ID && i != CLOUD_ID)?;
     let kind = ProviderKind::from_id(&s("provider")?)?;
-    if kind == ProviderKind::Embedded || (kind == ProviderKind::Fake && !super::service::fake_mode()) {
+    if matches!(kind, ProviderKind::Embedded | ProviderKind::Cloud) || (kind == ProviderKind::Fake && !super::service::fake_mode()) {
         return None;
     }
     let mut models: Vec<String> = v.get("models").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
@@ -469,6 +485,7 @@ impl QuillPrefs {
             external: super::ext_mcp::ExtPrefs::from_json(v.get("externalMcp")),
             copilot_tools: b("copilotTools", false),
             web: super::web_tools::WebPrefs::from_json(v.get("web")),
+            cloud_eu: v.pointer("/cloud/eu").and_then(Value::as_bool).unwrap_or(d.cloud_eu),
         }
     }
 
@@ -495,6 +512,7 @@ impl QuillPrefs {
             "externalMcp": self.external.to_json(),
             "copilotTools": self.copilot_tools,
             "web": self.web.to_json(),
+            "cloud": { "eu": self.cloud_eu },
         })
     }
 
@@ -513,13 +531,18 @@ impl QuillPrefs {
         if id == ENGINE_ID {
             return Some(Connection::engine());
         }
+        if id == CLOUD_ID {
+            return Some(Connection::cloud(self.cloud_eu));
+        }
         self.connections.iter().find(|c| c.id == id).cloned()
     }
 
-    /// Every connection in the order the chip and Ajustes show them: Folio's engine first, then the saved ones.
+    /// Every connection in the order the chip and Ajustes show them: Quill Cloud where there is one (or it is what is in
+    /// use), Folio's engine, then the saved ones.
     pub fn all_connections(&self) -> Vec<Connection> {
         let engine = cfg!(not(target_arch = "wasm32")).then(Connection::engine);
-        engine.into_iter().chain(self.connections.iter().cloned()).collect()
+        let cloud = Some(Connection::cloud(self.cloud_eu)).filter(|c| !c.models.is_empty() || cloud::now().is_some() || self.active.as_ref().is_some_and(|a| a.connection == CLOUD_ID));
+        cloud.into_iter().chain(engine).chain(self.connections.iter().cloned()).collect()
     }
 
     /// The active connection, if it still exists.
@@ -544,7 +567,7 @@ impl QuillPrefs {
     /// Add a connection, or replace the one with its id. Returns its id.
     pub fn upsert_connection(&mut self, c: Connection) -> String {
         let id = c.id.clone();
-        if id == ENGINE_ID {
+        if id == ENGINE_ID || id == CLOUD_ID {
             return id;
         }
         match self.connections.iter_mut().find(|x| x.id == id) {
@@ -574,7 +597,7 @@ impl QuillPrefs {
     fn fix_active(&mut self) {
         let Some(a) = self.active.clone() else { return };
         match self.connection(&a.connection) {
-            Some(c) if c.id == ENGINE_ID || c.is_local_server() || c.kind == ProviderKind::Fake || c.models.contains(&a.model) => {}
+            Some(c) if c.id == ENGINE_ID || c.id == CLOUD_ID || c.is_local_server() || c.kind == ProviderKind::Fake || c.models.contains(&a.model) => {}
             Some(c) if !c.models.is_empty() => self.active = Some(Active { connection: c.id.clone(), model: c.models[0].clone() }),
             _ => {
                 self.active = self.connections.iter().find(|c| !c.models.is_empty()).map(|c| Active { connection: c.id.clone(), model: c.models[0].clone() });
@@ -646,6 +669,7 @@ impl QuillPrefs {
         let id = match self.active_connection().filter(|c| c.kind == kind) {
             Some(c) => c.id,
             None if kind == ProviderKind::Embedded => ENGINE_ID.to_string(),
+            None if kind == ProviderKind::Cloud => CLOUD_ID.to_string(),
             None => match self.connections.iter().find(|c| c.kind == kind) {
                 Some(c) => c.id.clone(),
                 None => {
@@ -750,6 +774,9 @@ impl QuillPrefs {
     }
 
     pub fn has_consent(&self, kind: ProviderKind) -> bool {
+        if kind == ProviderKind::Cloud {
+            return cloud::agreed(self.cloud_eu, &self.consent);
+        }
         self.consent.iter().any(|c| c == kind.id())
     }
 
@@ -921,7 +948,8 @@ impl QuillPrefs {
         let ok = if c.id == ENGINE_ID {
             engine.contains(&a.model)
         } else {
-            c.is_local_server() || c.kind == ProviderKind::Fake || c.models.contains(&a.model)
+            // (what Quill Cloud offers is not known while there is no connection)
+            c.is_local_server() || c.kind == ProviderKind::Fake || (c.id == CLOUD_ID && c.models.is_empty()) || c.models.contains(&a.model)
         };
         ok.then_some(c)
     }

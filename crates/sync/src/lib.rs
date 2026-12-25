@@ -10,6 +10,7 @@
 //! - [`find`]: a server of one's own, in the network of the house or at a typed address.
 //! - [`share`]: people in a notebook, by invitation; [`team`]: teams, which own notebooks.
 //! - [`pages`]: pages published in the web, and bringing one somebody published.
+//! - [`ink`]: Quill Cloud.
 //! - [`space`]: what takes the account's space, and its backups.
 //! - [`secrets`]: where the secrets live (the system keychain; a file only in tests).
 //! - [`device`]: this device's id, Ed25519 key (keychain) and batch counter.
@@ -36,6 +37,7 @@ pub mod dev;
 pub mod device;
 pub mod engine;
 pub mod find;
+pub mod ink;
 pub mod link;
 #[cfg_attr(target_arch = "wasm32", path = "mailbox_web.rs")]
 pub mod mailbox;
@@ -59,6 +61,7 @@ pub mod transport;
 pub use account::{Account, AccountError, CodeChecked, NewAccount, Place, SignIn, SignedIn, Unlock};
 pub use device::{Device, DeviceKeyStore, FileKeyStore, SecretKeyStore};
 pub use engine::{Engine, EngineConfig, NotebookAccess, NotebookStatus, NotebookSync, SyncEvent, SyncProblem, SyncState, SyncStatus};
+pub use ink::InkAnswer;
 pub use link::{LinkGuest, LinkHost};
 pub use manage::{AccountInfo, CloudNotebook, DeviceInfo, ServerInfo};
 pub use pages::{Found, Published, PublishedPages, ToPublish};

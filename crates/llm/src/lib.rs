@@ -31,18 +31,18 @@ pub use gemini::GeminiProvider;
 pub use ollama::OllamaNative;
 pub use openai::OpenAiCompat;
 
-/// Gemini Nano asked for away from the app of a phone, which brings its own way to it.
-struct NotHere;
+/// Those that somebody else brings: Gemini Nano, the app of a phone; Quill Cloud, `folio_quill::cloud`.
+struct NotHere(ProviderKind);
 
 impl NotHere {
-    fn error() -> LlmError {
-        LlmError::new(ErrorKind::Engine, ProviderKind::Nano.label()).with_detail("Gemini Nano is only on a phone")
+    fn error(&self) -> LlmError {
+        LlmError::new(ErrorKind::Engine, self.0.label()).with_detail("this provider is made elsewhere")
     }
 }
 
 impl ChatProvider for NotHere {
     fn kind(&self) -> ProviderKind {
-        ProviderKind::Nano
+        self.0
     }
     fn egress(&self) -> Egress {
         Egress::Local
@@ -51,10 +51,10 @@ impl ChatProvider for NotHere {
         ""
     }
     fn chat(&self, _: &ChatRequest, _: &CancelToken, _: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
-        Err(Self::error())
+        Err(self.error())
     }
     fn list_models(&self) -> Result<Vec<String>, LlmError> {
-        Err(Self::error())
+        Err(self.error())
     }
 }
 
@@ -75,7 +75,7 @@ pub fn provider_for(cfg: ProviderConfig) -> Box<dyn ChatProvider> {
         ProviderKind::Anthropic => Box::new(AnthropicProvider::new(cfg)),
         ProviderKind::Gemini => Box::new(GeminiProvider::new(cfg)),
         ProviderKind::Copilot => Box::new(acp::CopilotAcp::new(cfg)),
-        ProviderKind::Nano => return Box::new(NotHere),
+        ProviderKind::Nano | ProviderKind::Cloud => return Box::new(NotHere(cfg.kind)),
         ProviderKind::Fake => return Box::new(FakeProvider::from_config(&cfg)),
     };
     Box::new(logged::Logged::new(inner, kind, &base_url))

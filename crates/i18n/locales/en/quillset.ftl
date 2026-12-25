@@ -688,3 +688,42 @@ quillset-memset-import-desc = Bring what ChatGPT, Claude or Gemini remember abou
 quillset-memset-import-btn = Import…
 quillset-memset-learn-from = Learn from
 quillset-search-failed = Search failed
+
+quillset-cloud-yours = With your Folio account
+quillset-cloud-server = With your server’s models
+quillset-cloud-away = Not available now
+quillset-cloud-buy = Buy ink
+quillset-cloud-ask-other = Ask with { $name }
+quillset-cloud-eu = European Union providers only
+quillset-cloud-eu-desc = If none is free, Quill says so and does not ask outside.
+quillset-cloud-nobody-eu = Nobody in the European Union
+quillset-cloud-drops = { $n ->
+    [one] drop
+   *[other] drops
+}
+quillset-cloud-n-drops = { $n ->
+    [one] 1 drop
+   *[other] { $shown } drops
+}
+quillset-cloud-month = This month
+quillset-cloud-renews = Renews on { $date }
+quillset-cloud-of = { $left } of { $all }
+quillset-cloud-bought = Bought
+quillset-cloud-keeps = Never expires
+quillset-cloud-no-limit = No limit
+quillset-cloud-answers = { $n ->
+    [one] 1 answer this month
+   *[other] { $n } answers this month
+}
+quillset-cloud-before = Before using Quill Cloud
+quillset-cloud-sent = Your question, the passages of your notes it needs and the pictures you attach are sent.
+quillset-cloud-sent-meeting = The meeting’s transcript, its notes and the attendees’ names are sent.
+quillset-cloud-one-of = One of these answers:
+quillset-cloud-through = If another is added, Quill asks you again. It goes through Folio’s server, which does not keep it.
+quillset-cloud-through-own = If another is added, Quill asks you again. It goes through your server, which does not keep it.
+quillset-cloud-key-changed = The server’s key has changed. Accept only if you expected it.
+quillset-cloud-not-now = Not now
+quillset-cloud-allow = Allow
+quillset-cloud-use = Use Quill Cloud
+quillset-cloud-other-model = Another model
+quillset-cloud-gate = With your Folio account, nothing to set up.

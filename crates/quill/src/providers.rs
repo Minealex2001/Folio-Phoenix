@@ -163,6 +163,7 @@ pub fn error_word(k: ErrorKind) -> &'static str {
         ErrorKind::Cancelled => "cancelled",
         ErrorKind::Engine => "engine",
         ErrorKind::ToolsUnsupported => "tools",
+        ErrorKind::Ink => "ink",
     }
 }
 
@@ -179,6 +180,7 @@ pub fn error_from_word(w: &str) -> Option<ErrorKind> {
         ErrorKind::Cancelled,
         ErrorKind::Engine,
         ErrorKind::ToolsUnsupported,
+        ErrorKind::Ink,
     ]
     .into_iter()
     .find(|k| error_word(*k) == w)

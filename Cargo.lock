@@ -3184,6 +3184,7 @@ dependencies = [
  "folio-core",
  "folio-llm",
  "folio-log",
+ "folio-quill",
  "folio-secrets",
  "folio-store",
  "folio-sync",
@@ -3449,12 +3450,14 @@ name = "folio-quill"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "folio-cloud-proto",
  "folio-core",
  "folio-i18n",
  "folio-interop",
  "folio-llm",
  "folio-log",
  "folio-store",
+ "folio-sync",
  "serde",
  "serde_json",
  "sha2 0.11.3",

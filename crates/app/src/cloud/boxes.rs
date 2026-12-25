@@ -34,6 +34,11 @@ pub struct CloudGlobal(pub Entity<Cloud>);
 
 impl Global for CloudGlobal {}
 
+/// The window's cloud.
+pub fn get(cx: &App) -> Option<Entity<Cloud>> {
+    cx.try_global::<CloudGlobal>().map(|g| g.0.clone())
+}
+
 /// Folio is quitting and everything is written: leave the mailboxes of the notebooks that are unlocked.
 pub fn on_quit(cx: &mut App) {
     if let Some(c) = cx.try_global::<CloudGlobal>().map(|g| g.0.clone()) {

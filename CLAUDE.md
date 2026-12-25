@@ -347,8 +347,8 @@ Decidido por el dueño (2026-12-10):
 
 - Modelos: local, a ser posible con un motor embebido en Folio para que no haga falta instalar otra app
   (y también Ollama o LM Studio si ya los tiene), o con la clave del usuario (OpenAI, Claude, Gemini…); él elige y sabe
-  que la calidad no es la misma. **Quill Cloud** (2026-12-25, `docs/QUILL_CLOUD.md`, maqueta aprobada `crates/ui/mockup/quill-cloud/`): servidor hecho
-  (`crates/cloud-server/src/ink/`, `cloud-proto/src/ink.rs`, migración 18, página del panel); falta la conexión en Folio. Varios proveedores con balanceador, también
+  que la calidad no es la misma. **Quill Cloud** (2026-12-25, `docs/QUILL_CLOUD.md`, maqueta aprobada `crates/ui/mockup/quill-cloud/`): servidor
+  (`crates/cloud-server/src/ink/`, `cloud-proto/src/ink.rs`, migración 18, página del panel) y Folio (`crates/quill/src/cloud.rs`, `quill/cloud_ui.rs`; en Android, `quill.rs`), hechos; sin probar con un proveedor de verdad. Un envoltorio de `ChatProvider` tiene que reenviar `answered_by`. Varios proveedores con balanceador, también
   en servidores propios. **En Folio no salen nombres de modelos**, solo «Rápida» / «Capaz». Nada de lo que se pregunta se registra ni se guarda.
 - Memoria automática (hechos de chats, notas y reuniones), visible y editable, con un interruptor por
   fuente y chat temporal. Memoria e índice viven dentro de cada libreta, cifrados con ella; Quill no cruza

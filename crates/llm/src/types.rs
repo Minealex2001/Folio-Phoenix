@@ -29,6 +29,9 @@ pub enum ProviderKind {
     /// Gemini Nano, the model Android itself keeps on some phones (AICore, through ML Kit): only the phone's app can
     /// ask it, so its [`ChatProvider`] is in `crates/mobile`. A computer only finds its name in chats made there.
     Nano,
+    /// Quill Cloud: the models of the Folio server the account is in, with no key of one's own. Its [`ChatProvider`] is in
+    /// `folio_quill::cloud`.
+    Cloud,
     /// Deterministic provider for tests and CI (never offered in release builds' UI).
     Fake,
 }
@@ -48,6 +51,7 @@ impl ProviderKind {
             Self::DeepSeek => "deepseek",
             Self::Copilot => "copilot",
             Self::Nano => "gemini-nano",
+            Self::Cloud => "quill-cloud",
             Self::Fake => "fake",
         }
     }
@@ -64,6 +68,7 @@ impl ProviderKind {
             "deepseek" => Self::DeepSeek,
             "copilot" => Self::Copilot,
             "gemini-nano" => Self::Nano,
+            "quill-cloud" => Self::Cloud,
             "fake" => Self::Fake,
             _ => return None,
         })
@@ -82,6 +87,7 @@ impl ProviderKind {
             Self::DeepSeek => "DeepSeek",
             Self::Copilot => "GitHub Copilot",
             Self::Nano => "Gemini Nano",
+            Self::Cloud => "Quill Cloud",
             Self::Fake => folio_i18n::tr_static!("net-llm-provider-fake"),
         }
     }
@@ -127,7 +133,7 @@ impl ProviderKind {
     }
     /// Questions leave this computer (a cloud API or Copilot): asked before the first use.
     pub fn is_cloud(self) -> bool {
-        self.needs_key() || self == Self::Copilot
+        self.needs_key() || matches!(self, Self::Copilot | Self::Cloud)
     }
     pub fn needs_key(self) -> bool {
         matches!(self, Self::OpenAi | Self::Anthropic | Self::Gemini | Self::Mistral | Self::Meta | Self::DeepSeek)
@@ -157,7 +163,7 @@ impl ProviderKind {
             // https://api-docs.deepseek.com/ («base_url: https://api.deepseek.com», OpenAI format; `/chat/completions`,
             // `/models` hang directly from it).
             Self::DeepSeek => "https://api.deepseek.com",
-            Self::Copilot | Self::Nano => "",
+            Self::Copilot | Self::Nano | Self::Cloud => "",
             Self::Fake => "",
         }
     }
@@ -517,6 +523,8 @@ pub enum ErrorKind {
     Engine,
     /// The server or model can't take tools (Ollama «does not support tools», a 400 that names `tools`).
     ToolsUnsupported,
+    /// Quill Cloud: no ink left.
+    Ink,
 }
 
 /// Errors carry a short Spanish message for the UI; never the key, never the request body.
@@ -593,6 +601,11 @@ pub trait ChatProvider: Send + Sync {
     /// say; GitHub Copilot reports it during a session, see [`crate::acp::reported_context`]).
     fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
         Ok(None)
+    }
+
+    /// Quill Cloud: who has answered so far, for the person («Mistral AI (UE)»). `None`: the provider itself.
+    fn answered_by(&self) -> Option<String> {
+        None
     }
 
     fn chat_later<'a>(&'a self, req: &'a ChatRequest, cancel: &'a CancelToken, on_event: &'a mut dyn FnMut(ChatEvent)) -> Later<'a, ChatDone> {

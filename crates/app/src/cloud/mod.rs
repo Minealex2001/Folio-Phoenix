@@ -588,6 +588,7 @@ impl Cloud {
             self.notes.save(&self.data);
         }
         self.settings_in(&a);
+        folio_quill::cloud::set_account(Some(a.clone()));
         self.session = Session::In(a);
         self.status = engine.status().borrow().clone();
         self.watch(&engine, cx);
@@ -615,6 +616,7 @@ impl Cloud {
         self.stop_engine();
         self.away_out(lost);
         self.session = Session::Ended { email };
+        self.no_ink(cx);
         cx.emit(CloudEvent::Account);
         cx.notify();
     }
@@ -625,6 +627,7 @@ impl Cloud {
         self.discard_boxes(cx);
         self.settings_out(cx);
         let was = std::mem::replace(&mut self.session, Session::None);
+        self.no_ink(cx);
         self.info = None;
         if self.notes.exported_ms.take().is_some() {
             self.notes.save(&self.data);
@@ -647,6 +650,31 @@ impl Cloud {
                 let place = self.place();
                 self.run(async move { folio_sync::account::forget(&place) }, cx)
             }
+        }
+    }
+
+    /// What Quill Cloud offers this account, and its ink (`folio_quill::cloud`).
+    pub fn refresh_ink(&mut self, cx: &mut Context<Self>) {
+        if self.account().is_none() {
+            return;
+        }
+        let t = self.run(folio_quill::cloud::refresh(), cx);
+        cx.spawn(async move |_, cx| match t.await {
+            Ok(true) => cx.update(Self::tell_quill),
+            Ok(false) => {}
+            Err(e) => crate::diag::info("cloud: could not read what Quill Cloud offers", &[("error", crate::diag::err(&e))]),
+        })
+        .detach();
+    }
+
+    fn no_ink(&self, cx: &mut Context<Self>) {
+        folio_quill::cloud::set_account(None);
+        cx.defer(Self::tell_quill);
+    }
+
+    fn tell_quill(cx: &mut gpui::App) {
+        if let Some(q) = crate::quill::inline_view::hub(cx) {
+            q.update(cx, |q, cx| q.cloud_came(cx));
         }
     }
 
@@ -748,6 +776,7 @@ impl Cloud {
     /// Ask the server for the account's space and dates again.
     pub fn refresh_info(&mut self, cx: &mut Context<Self>) {
         let Some(a) = self.account() else { return };
+        self.refresh_ink(cx);
         let read = async move {
             let i = a.info().await?;
             // Another device may have moved the account to another address.

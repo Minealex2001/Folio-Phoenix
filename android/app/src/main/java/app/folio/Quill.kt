@@ -11,6 +11,7 @@ import app.folio.core.Problem
 import app.folio.core.QuillAnswer
 import app.folio.core.QuillChat
 import app.folio.core.QuillChatRow
+import app.folio.core.QuillCloud
 import app.folio.core.QuillEars
 import app.folio.core.QuillNow
 import app.folio.core.QuillTurn
@@ -43,7 +44,10 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
         private set
     /** What it answers with. `null`: nothing was chosen. */
     var now: QuillNow? by mutableStateOf(null)
-        private set
+        internal set
+    /** Quill Cloud, where the account has it. */
+    var cloud: QuillCloud? by mutableStateOf(null)
+        internal set
     /** This notebook's words may go where [now] is. */
     var allowed by mutableStateOf(false)
         private set
@@ -79,11 +83,17 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
 
     fun look() {
         val n = phone.notebook ?: return
-        scope.launch {
-            val r = withContext(phone.calls) { runCatching { Triple(app.folio.quillNow(), n.quillAllowed(), n.quillChats()) } }.getOrNull() ?: return@launch
-            now = r.first
+        suspend fun put() {
+            val r = withContext(phone.calls) { runCatching { Triple(app.folio.quillNow() to app.folio.quillCloud(), n.quillAllowed(), n.quillChats()) } }.getOrNull() ?: return
+            now = r.first.first
+            cloud = r.first.second
             allowed = r.second
             chats = r.third
+        }
+        scope.launch {
+            put()
+            // What is left of the ink, and who may answer: the server knows.
+            if (withContext(Dispatchers.IO) { runCatching { app.folio.quillCloudLook() }.getOrDefault(false) }) put()
         }
         scope.launch { gemini.look() }
     }
@@ -170,6 +180,8 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
 
     fun use(provider: String, region: String?, model: String, key: String?, then: (Problem?) -> Unit = {}) =
         phone.call(failed = then, f = { quillUse(provider, region, model, key) }, then = { look(); then(null) })
+
+    fun onlyEu(on: Boolean) = phone.call(f = { setQuillCloudEu(on) }, then = { look() })
 
     fun drop(provider: String) = phone.call(f = { quillDrop(provider) }, then = { look() })
 }

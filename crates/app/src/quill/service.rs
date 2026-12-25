@@ -229,6 +229,8 @@ enum AskMsg {
     /// it said, or the estimate fell short): the limit was learnt (`context::learn_too_long`) and the question is
     /// asked again, compacting with the smaller context. The error, for when it cannot be asked again here.
     Shrunk(LlmError),
+    /// Quill Cloud: who answered (sent before `Done`).
+    By(String),
     /// What the turn consumed (sent before `Done` or `Failed`).
     Usage(super::usage::Tally),
 }
@@ -1033,6 +1035,12 @@ impl QuillHub {
                 }
                 return true;
             }
+            AskMsg::By(who) => {
+                if let Some(r) = &mut self.running {
+                    r.via = Some(who);
+                }
+                return true;
+            }
             m => m,
         };
         let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) else {
@@ -1042,6 +1050,7 @@ impl QuillHub {
         let mut to_store: Option<StoredTurn> = None;
         // Some(failed) when the answer ended
         let mut finished: Option<bool> = None;
+        let mut failed_cloud = false;
         let over = match msg {
             AskMsg::Step(s) => {
                 if !matches!(t.state, TurnState::Streaming) {
@@ -1057,7 +1066,7 @@ impl QuillHub {
                 t.sent.usage.add(&u);
                 false
             }
-            AskMsg::Compacted { .. } => false,
+            AskMsg::Compacted { .. } | AskMsg::By(_) => false,
             AskMsg::Token(tok) => {
                 t.text.push_str(&tok);
                 t.state = TurnState::Streaming;
@@ -1114,6 +1123,7 @@ impl QuillHub {
                 };
                 crate::diag::debug("quill: turn finished with failure", &[("turn", turn.into()), ("kind", error_word(e.kind).into())]);
                 finished = Some(e.kind != ErrorKind::Cancelled);
+                failed_cloud = provider_now == Some(ProviderKind::Cloud);
                 // the question was stored when it was sent: the answer is kept as failed (or stopped)
                 to_store = Some(match &t.state {
                     TurnState::Failed { kind, message, provider } => backend::StoredTurn::failed(t, *kind, message, *provider),
@@ -1122,6 +1132,10 @@ impl QuillHub {
                 true
             }
         };
+        if failed_cloud {
+            // who there is, or the ink, is not what was thought
+            self.cloud_fresh(true, cx);
+        }
         // «Avisarme al pasar de N tokens al mes» (usage.rs): a warning once a month, never a block
         if finished.is_some() {
             for (id, limit) in self.prefs.usage_limits.clone() {
@@ -1603,7 +1617,9 @@ impl QuillHub {
         }
         let id = ask.kind.id().to_string();
         self.change_prefs(|p| {
-            if !p.consent.contains(&id) {
+            if ask.kind == ProviderKind::Cloud {
+                folio_quill::cloud::agree(p.cloud_eu, &mut p.consent);
+            } else if !p.consent.contains(&id) {
                 p.consent.push(id);
             }
         }, cx);
@@ -1629,7 +1645,7 @@ impl QuillHub {
 
     pub fn revoke_consent(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
         let id = kind.id().to_string();
-        self.change_prefs(|p| p.consent.retain(|c| *c != id), cx);
+        self.change_prefs(|p| p.consent.retain(|c| *c != id && !(kind == ProviderKind::Cloud && folio_quill::cloud::is_permission(c))), cx);
         crate::diag::info("quill: consent withdrawn", &[("provider", kind.id().into())]);
     }
 
@@ -1803,6 +1819,7 @@ pub fn endpoint_of(kind: ProviderKind, url: &str) -> (Option<Region>, Option<Str
 pub fn model_display(kind: ProviderKind, model: &str) -> String {
     match kind {
         ProviderKind::Embedded => folio_llm::catalog::by_id(model).map(|m| m.name_text()).unwrap_or_else(|| model.to_string()),
+        ProviderKind::Cloud => folio_quill::cloud::name_of(model),
         ProviderKind::Copilot if model == folio_llm::acp::DEFAULT_MODEL => tr!("quillset-service-copilot-default-model"),
         _ => model.to_string(),
     }
@@ -2089,6 +2106,9 @@ async fn ask_thread(
         drop(b.finish());
     }
     drop(ev_tx);
+    if let Some(who) = provider.answered_by() {
+        send(AskMsg::By(who));
+    }
     // Copilot with tools keeps senders in its callbacks: the pump only ends once the provider is gone too
     drop(provider);
     let _ = pumped.await;

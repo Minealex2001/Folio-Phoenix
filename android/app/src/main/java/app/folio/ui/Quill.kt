@@ -323,8 +323,18 @@ private fun Consent(phone: Phone, q: QuillState) {
     val now = q.now ?: return
     val shape = RoundedCornerShape(16.dp)
     Column(Modifier.padding(vertical = 8.dp).fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, colors.accent, shape).padding(16.dp)) {
-        Text(trOf("quillset-consent-title-ask", "name" to now.name), color = colors.strong, style = MaterialTheme.typography.titleSmall)
-        Text(trOf("mobile-quill-consent", "to" to now.place), Modifier.padding(top = 6.dp), colors.second, style = MaterialTheme.typography.labelMedium)
+        if (now.provider == CLOUD) {
+            Text(tr("quillset-cloud-before"), color = colors.strong, style = MaterialTheme.typography.titleSmall)
+            Text(tr("quillset-cloud-sent") + " " + tr("quillset-cloud-one-of"), Modifier.padding(top = 6.dp, bottom = 8.dp), colors.second, style = MaterialTheme.typography.labelMedium)
+            for (w in now.who) Column(Modifier.padding(vertical = 4.dp)) {
+                Text(w.name, color = colors.strong, style = MaterialTheme.typography.labelLarge)
+                Text(w.about, color = colors.muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(tr("mobile-quill-cloud-again"), Modifier.padding(top = 6.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text(trOf("quillset-consent-title-ask", "name" to now.name), color = colors.strong, style = MaterialTheme.typography.titleSmall)
+            Text(trOf("mobile-quill-consent", "to" to now.place), Modifier.padding(top = 6.dp), colors.second, style = MaterialTheme.typography.labelMedium)
+        }
         Btn(tr("quillset-consent-then-ask"), Modifier.padding(top = 14.dp).fillMaxWidth()) { q.allow() }
         TextBtn(tr("mobile-quill-other"), Modifier.align(Alignment.CenterHorizontally)) { q.waiting = null; q.hide(); phone.go(Place.Quill) }
     }
@@ -405,11 +415,32 @@ private fun Pick(phone: Phone, modifier: Modifier) {
     Column(modifier.fillMaxWidth(), Arrangement.Center) {
         Text(tr("mobile-quill-pick"), Modifier.padding(start = 4.dp, bottom = 12.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
         Card {
+            if (phone.quill.cloud?.choices?.isNotEmpty() == true) { CloudRow(phone); Divide() }
             if (phone.quill.gemini.state != Within.No) { NanoRow(phone); Divide() }
             Item(tr("mobile-quill-own-key"), tr("mobile-quill-own-key-sub"), { phone.quill.hide(); phone.go(Place.Quill) }, lead = { Lead("key-round") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
         }
     }
 }
+
+/** Quill Cloud and what is left of the ink. Nothing is sold in the phone, nor said where it is. */
+@Composable
+private fun CloudRow(phone: Phone) {
+    val q = phone.quill
+    val c = q.cloud ?: return
+    var choosing by remember { mutableStateOf(false) }
+    val now = q.now?.takeIf { it.provider == CLOUD }
+    val left = c.left ?: tr("mobile-quill-cloud-own")
+    Item("Quill Cloud", if (now != null) now.model + " · " + left else left, { if (c.choices.size > 1) choosing = true else c.choices.firstOrNull()?.let { q.use(CLOUD, null, it.id, null) } }, lead = { Lead("droplet") }) {
+        if (now != null) Glyph("check", tr("mobile-quill-in-use"), size = 18.dp, tint = colors.accent)
+    }
+    if (choosing) Sheet({ choosing = false }) {
+        Text("Quill Cloud", Modifier.padding(bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
+        for (m in c.choices) Item(m.name, m.about.ifEmpty { null }, { choosing = false; q.use(CLOUD, null, m.id, null) }) { if (now != null && m.id == c.selected) Glyph("check", null, size = 18.dp, tint = colors.accent) }
+        c.more?.let { Text(it, Modifier.padding(6.dp, 8.dp), colors.faint, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+private const val CLOUD = "quill-cloud"
 
 /** Gemini Nano, and what there is to do with it. */
 @Composable
@@ -452,6 +483,13 @@ fun QuillSettings(phone: Phone) {
     LaunchedEffect(Unit) { q.look() }
     Screen(tr("mobile-quill"), phone::goBack) {
         Card { Item(tr("mobile-assist"), tr("mobile-assist-sub"), { phone.go(Place.Assistant) }, lead = { Lead("smartphone") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) } }
+        q.cloud?.let { c ->
+            Heading(tr("mobile-quill-cloud-account"))
+            Card {
+                CloudRow(phone)
+                if (c.euMatters) { Divide(); Switch(tr("quillset-cloud-eu"), null, c.eu) { q.onlyEu(it) } }
+            }
+        }
         Heading(tr("mobile-quill-here"))
         Card { NanoRow(phone) }
         if (q.gemini.state != Within.No) Text(tr("mobile-quill-nano-note"), Modifier.padding(6.dp, 8.dp), colors.faint, style = MaterialTheme.typography.bodySmall)

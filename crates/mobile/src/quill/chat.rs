@@ -256,7 +256,8 @@ impl Turn {
             }
         }
         if answered && !self.model.is_empty() {
-            sent.push(tr!("mobile-quill-model", model = self.model.as_str()));
+            let model = if kind == Some(ProviderKind::Cloud) { folio_quill::cloud::name_of(&self.model) } else { self.model.clone() };
+            sent.push(tr!("mobile-quill-model", model = model.as_str()));
         }
         QuillTurn {
             question: self.question.clone(),
@@ -277,7 +278,7 @@ impl Turn {
             trouble: match &self.end {
                 End::Failed(Some(e)) => {
                     let (title, body) = said(e, kind.unwrap_or(ProviderKind::Embedded), self.region);
-                    Some(QuillTrouble { title, body, settings: matches!(e.kind, ErrorKind::Auth | ErrorKind::ModelNotFound) })
+                    Some(QuillTrouble { title, body, settings: matches!(e.kind, ErrorKind::Auth | ErrorKind::ModelNotFound | ErrorKind::Ink) })
                 }
                 End::Failed(None) => Some(QuillTrouble { title: tr!("quillui-chat-err-unfinished"), body: String::new(), settings: false }),
                 _ => None,

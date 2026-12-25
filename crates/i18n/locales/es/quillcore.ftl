@@ -25,3 +25,35 @@ quillcore-agent-no-tools = Este modelo no puede hacer cambios; solo responde.
 quillcore-agent-max-steps = Quill se ha detenido tras { $count } rondas de herramientas sin terminar. Si hace falta, pídeselo de nuevo con más detalle.
 quillcore-agent-provider-search = la búsqueda del proveedor
 quillcore-embeddings-unexpected = El modelo de embeddings devolvió una respuesta inesperada
+
+# -- Quill Cloud --
+quillcore-cloud-in-eu = { $name } (UE)
+quillcore-cloud-at-home = { $name } (en tu servidor)
+quillcore-cloud-no-ink = No queda tinta
+quillcore-cloud-no-today = Por hoy no te quedan respuestas
+quillcore-cloud-no-many = Espera a que terminen las otras respuestas
+quillcore-cloud-no-busy = Quill Cloud no puede contestar ahora
+quillcore-cloud-no-eu = Nadie de la Unión Europea puede contestar ahora
+quillcore-cloud-no-allow = Falta tu permiso para quien puede contestar
+quillcore-cloud-no-long = La pregunta no cabe
+quillcore-cloud-no-model = Esa opción ya no existe
+quillcore-cloud-no-refused = Quill Cloud no pudo con esta pregunta
+quillcore-cloud-no-cut = La respuesta se cortó
+quillcore-cloud-signed-out = Entra en Folio Cloud para usar Quill Cloud
+quillcore-cloud-offline = No se pudo llegar a Quill Cloud
+quillcore-cloud-none = Sin tinta
+quillcore-cloud-left = { $n ->
+    [one] Queda 1 gota de tinta
+   *[other] Quedan { $shown } gotas de tinta
+}
+quillcore-cloud-left-today = { $n ->
+    [one] Queda 1 respuesta hoy
+   *[other] Quedan { $n } respuestas hoy
+}
+quillcore-cloud-more = El { $date } tendrás { $n } más.
+quillcore-cloud-home = En tu servidor
+quillcore-cloud-eu = Unión Europea
+quillcore-cloud-out-eu = Fuera de la UE
+quillcore-cloud-keeps-nothing = no guarda nada
+quillcore-cloud-keeps-some = puede guardarlo un tiempo
+quillcore-cloud-not-sent = Tu pregunta no se ha enviado.

@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result, bail};
 use futures_util::{Sink, SinkExt as _, Stream, StreamExt as _};
 use tokio_tungstenite::tungstenite::{self, Message};
 
-use super::{Call, Frame, MAX_HTTP_BODY, PROBE, Unreachable};
+use super::{Call, Flow, Frame, Got, MAX_HTTP_BODY, PROBE, Unreachable};
 use crate::account::AccountError;
 
 /// `GET /status`: is there a server, and is it the one of the address? More than 64 KiB is not a status (and what it is
@@ -146,6 +146,88 @@ fn tls() -> Result<Arc<rustls::ClientConfig>> {
     Ok(C.get_or_init(|| Arc::new(c)).clone())
 }
 
+/// One call, on the thread it runs on.
+struct Exchange {
+    agent: ureq::Agent,
+    method: &'static str,
+    url: String,
+    body: Option<(&'static str, Vec<u8>)>,
+    token: Option<String>,
+    got: Option<Got>,
+    flow: Option<Flow>,
+    slow_answer: Duration,
+    lang: &'static str,
+    abandoned: Arc<AtomicBool>,
+}
+
+impl Exchange {
+    fn run(self) -> Result<(u16, Vec<u8>)> {
+        let Exchange { agent, method, url, body, token, got, flow, slow_answer, lang, abandoned } = self;
+        let path_only = url.rsplit_once("//").map_or(url.as_str(), |x| x.1).to_string();
+        let unreachable = |e: ureq::Error| Unreachable(format!("{method} {path_only}: {e}"));
+        let resp = match (method, body) {
+            ("GET", _) => {
+                let mut r = agent.get(&url).header("Accept-Language", lang);
+                if let Some(t) = &token {
+                    r = r.header("Authorization", t);
+                }
+                r.call()
+            }
+            ("DELETE", _) => {
+                let mut r = agent.delete(&url).header("Accept-Language", lang);
+                if let Some(t) = &token {
+                    r = r.header("Authorization", t);
+                }
+                r.call()
+            }
+            (m, b) => {
+                let mut r = if m == "PUT" { agent.put(&url) } else { agent.post(&url) }.header("Accept-Language", lang);
+                if let Some(t) = &token {
+                    r = r.header("Authorization", t);
+                }
+                let (ct, bytes) = b.unwrap_or(("application/octet-stream", Vec::new()));
+                let len = bytes.len();
+                if len > 1024 * 1024 {
+                    r = r.config().timeout_per_read(Some(slow_answer)).build();
+                }
+                let up = Upload { bytes: std::io::Cursor::new(bytes), abandoned: abandoned.clone() };
+                r.header("Content-Type", ct).header("Content-Length", len.to_string()).send(ureq::SendBody::from_owned_reader(up))
+            }
+        }
+        .map_err(unreachable)?;
+        let status = resp.status().as_u16();
+        let got = got.filter(|_| status == 200);
+        let flow = flow.filter(|_| status == 200);
+        let mut r = resp.into_body().into_with_config().limit(MAX_HTTP_BODY).reader();
+        let (mut bytes, mut buf) = (Vec::new(), vec![0u8; 64 * 1024]);
+        loop {
+            if abandoned.load(Ordering::Relaxed) {
+                bail!("the call was given up");
+            }
+            let n = match std::io::Read::read(&mut r, &mut buf) {
+                Ok(n) => n,
+                Err(e) => match ureq::Error::from(e) {
+                    e @ ureq::Error::BodyExceedsLimit(_) => return Err(e.into()),
+                    // Cut or stalled half way: the line, not the server.
+                    e => return Err(unreachable(e).into()),
+                },
+            };
+            if n == 0 {
+                return Ok((status, bytes));
+            }
+            match &flow {
+                    // Nobody wants the rest.
+                    Some(f) if f.send(buf[..n].to_vec()).is_err() => bail!("the call was given up"),
+                    Some(_) => {}
+                    None => bytes.extend_from_slice(&buf[..n]),
+                }
+            if let Some(got) = &got {
+                got(n as u64);
+            }
+        }
+    }
+}
+
 impl Net {
     pub(super) fn new(base: &str, stall: Duration) -> Net {
         let (base, print) = crate::pinned::split(base);
@@ -171,73 +253,37 @@ impl Net {
     }
 
     pub(super) async fn call(&self, c: Call<'_>) -> Result<(u16, Vec<u8>)> {
-        let Call { method, path, body, token, got } = c;
-        let url = format!("{}{}", self.base, path);
-        let agent = self.agent.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let slow_answer = self.stall * 2;
-        let lang = folio_i18n::lang().code();
         let abandoned = Arc::new(AtomicBool::new(false));
         let _guard = Abandon(abandoned.clone());
-        tokio::task::spawn_blocking(move || -> Result<(u16, Vec<u8>)> {
-            let path_only = url.rsplit_once("//").map_or(url.as_str(), |x| x.1).to_string();
-            let unreachable = |e: ureq::Error| Unreachable(format!("{method} {path_only}: {e}"));
-            let resp = match (method, body) {
-                ("GET", _) => {
-                    let mut r = agent.get(&url).header("Accept-Language", lang);
-                    if let Some(t) = &token {
-                        r = r.header("Authorization", t);
-                    }
-                    r.call()
-                }
-                ("DELETE", _) => {
-                    let mut r = agent.delete(&url).header("Accept-Language", lang);
-                    if let Some(t) = &token {
-                        r = r.header("Authorization", t);
-                    }
-                    r.call()
-                }
-                (m, b) => {
-                    let mut r = if m == "PUT" { agent.put(&url) } else { agent.post(&url) }.header("Accept-Language", lang);
-                    if let Some(t) = &token {
-                        r = r.header("Authorization", t);
-                    }
-                    let (ct, bytes) = b.unwrap_or(("application/octet-stream", Vec::new()));
-                    let len = bytes.len();
-                    if len > 1024 * 1024 {
-                        r = r.config().timeout_per_read(Some(slow_answer)).build();
-                    }
-                    let up = Upload { bytes: std::io::Cursor::new(bytes), abandoned: abandoned.clone() };
-                    r.header("Content-Type", ct).header("Content-Length", len.to_string()).send(ureq::SendBody::from_owned_reader(up))
-                }
+        let agent = self.agent.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let e = self.exchange(agent, c, abandoned, None);
+        tokio::task::spawn_blocking(move || e.run()).await.context("HTTP task")?
+    }
+
+    /// On a thread and with a connection of its own: closing it is what stops whoever is writing the answer.
+    pub(super) fn flow(&self, c: Call<'_>, to: Flow) -> (tokio::sync::oneshot::Receiver<Result<(u16, Vec<u8>)>>, Box<dyn Send>) {
+        struct Stop(ureq::Agent, #[allow(dead_code)] Abandon);
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                self.0.clone().shutdown();
             }
-            .map_err(unreachable)?;
-            let status = resp.status().as_u16();
-            let got = got.filter(|_| status == 200);
-            let mut r = resp.into_body().into_with_config().limit(MAX_HTTP_BODY).reader();
-            let (mut bytes, mut buf) = (Vec::new(), vec![0u8; 64 * 1024]);
-            loop {
-                if abandoned.load(Ordering::Relaxed) {
-                    bail!("the call was given up");
-                }
-                let n = match std::io::Read::read(&mut r, &mut buf) {
-                    Ok(n) => n,
-                    Err(e) => match ureq::Error::from(e) {
-                        e @ ureq::Error::BodyExceedsLimit(_) => return Err(e.into()),
-                        // Cut or stalled half way: the line, not the server.
-                        e => return Err(unreachable(e).into()),
-                    },
-                };
-                if n == 0 {
-                    return Ok((status, bytes));
-                }
-                bytes.extend_from_slice(&buf[..n]);
-                if let Some(got) = &got {
-                    got(n as u64);
-                }
-            }
-        })
-        .await
-        .context("HTTP task")?
+        }
+        let abandoned = Arc::new(AtomicBool::new(false));
+        let agent = Self::new_agent(&self.base, self.print.as_deref(), self.stall);
+        let e = self.exchange(agent.clone(), c, abandoned.clone(), Some(to));
+        let (tx, end) = tokio::sync::oneshot::channel();
+        let begun = std::thread::Builder::new().name("folio-ask".into()).spawn(move || {
+            let _ = tx.send(e.run());
+        });
+        if let Err(e) = begun {
+            folio_log::error("sync: no thread to ask on", &[("error", folio_log::text(e.to_string()))]);
+        }
+        (end, Box::new(Stop(agent, Abandon(abandoned))))
+    }
+
+    fn exchange(&self, agent: ureq::Agent, c: Call<'_>, abandoned: Arc<AtomicBool>, flow: Option<Flow>) -> Exchange {
+        let Call { method, path, body, token, got } = c;
+        Exchange { agent, method, url: format!("{}{}", self.base, path), body, token, got, flow, slow_answer: self.stall * 2, lang: folio_i18n::lang().code(), abandoned }
     }
 
     /// A new WebSocket: where its messages go, and what arrives.

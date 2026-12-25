@@ -326,6 +326,7 @@ impl QuillHub {
                 Some((p, false)) => Vision::NeedsPart { id: p.id.to_string(), mb: p.size_mb() },
                 None => Vision::No(tr!("quillui-ctx-no-vision", name = name.as_str())),
             },
+            ProviderKind::Cloud if !folio_quill::cloud::sees(&model) => Vision::No(tr!("quillui-ctx-no-vision", name = name.as_str())),
             k if !k.sees_images() => Vision::No(tr!("quillui-ctx-no-vision", name = name.as_str())),
             _ => Vision::Yes,
         }

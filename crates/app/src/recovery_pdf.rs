@@ -22,28 +22,10 @@ pub struct SheetInfo<'a> {
     pub account: bool,
 }
 
-const MONTH_IDS: [&str; 12] = [
-    "common-month-1", "common-month-2", "common-month-3", "common-month-4", "common-month-5", "common-month-6", "common-month-7",
-    "common-month-8", "common-month-9", "common-month-10", "common-month-11", "common-month-12",
-];
-
 /// `10 de diciembre de 2026` / `December 10, 2026` for a Unix time in milliseconds (UTC), in the current language.
 /// (The name is historical: it follows the interface language.)
 pub fn spanish_date(ms: i64) -> String {
-    let days = ms.div_euclid(86_400_000);
-    // Civil-from-days (Howard Hinnant).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    let month = folio_i18n::tr(MONTH_IDS[(m - 1) as usize]);
-    folio_i18n::tr!("common-date-day-month-year", day = d, month = month.as_str(), year = y)
+    folio_i18n::date(ms.div_euclid(86_400_000))
 }
 
 /// Suggested file name: `Clave de recuperación - <name>.pdf` (in the current language) without characters Windows rejects.

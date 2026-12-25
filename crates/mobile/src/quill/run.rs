@@ -6,10 +6,11 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use folio_i18n::tr;
-use folio_llm::{CancelToken, ErrorKind, LlmError, ToolCall};
+use folio_llm::{CancelToken, ErrorKind, LlmError, ProviderKind, ToolCall};
 use folio_quill::agent::{AgentEvent, ChangeRef, ToolHost, ToolOutcome};
 use folio_quill::ask::{self, AskOptions};
 use folio_quill::budget::{self, Plan};
+use folio_quill::cloud;
 use folio_quill::index::Indexer;
 use folio_quill::memory::{self, Remember};
 use folio_quill::permits::{Gate, Resolution, TaintFrom, after_decision, gate, memory_refusal};
@@ -100,17 +101,19 @@ fn index(chat: &QuillChat, cancel: &CancelToken) -> Result<(), LlmError> {
 fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answer, LlmError> {
     let nb = chat.notebook().map_err(shut)?;
     let folio = nb.folio().ok_or_else(|| LlmError::new(ErrorKind::Server, ""))?;
-    let set = setup(&folio)?;
+    let given = nb.read(super::given).map_err(broken("consent"))?;
+    let set = setup(&folio, &given)?;
     let kind = set.kind;
     chat.turn(at, |t| (t.provider, t.region, t.model) = (Some(kind), set.region, set.model.clone()));
-    if !nb.read(|s| super::allowed(s, kind)).map_err(broken("consent"))? {
+    if !nb.read(|s| super::allowed(&folio, s, kind)).map_err(broken("consent"))? {
         return Err(LlmError::new(ErrorKind::BadRequest, "").with_detail("this notebook's words may not go there"));
     }
     index(chat, cancel)?;
 
     let Some((question, open, images)) = chat.quietly(at, |t| (t.question.clone(), t.open.clone(), t.images.clone())) else { return Err(LlmError::cancelled()) };
     // It was changed after the photograph was taken.
-    if !images.is_empty() && !kind.sees_images() {
+    let sees = if kind == ProviderKind::Cloud { cloud::sees(&set.model) } else { kind.sees_images() };
+    if !images.is_empty() && !sees {
         return Err(LlmError::new(ErrorKind::BadRequest, tr!("quillui-ctx-no-vision", name = super::short_label(kind))));
     }
     let context = set.context;
@@ -181,7 +184,9 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
         }
     };
     if !tools {
-        return ask::answer_with_more(set.provider.as_ref(), &question, &past.history, &sources, today, &opts, &Vec::new, cancel, &mut on_token);
+        let r = ask::answer_with_more(set.provider.as_ref(), &question, &past.history, &sources, today, &opts, &Vec::new, cancel, &mut on_token);
+        by(chat, at, set.provider.as_ref());
+        return r;
     }
     // How this phone looks is not Quill's.
     let specs: Vec<_> = tools::specs_for_context(context).into_iter().filter(|t| tools::find(&t.name).and_then(|t| t.action) != Some(Action::Appearance)).collect();
@@ -199,7 +204,16 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
             AgentEvent::Round(_) | AgentEvent::Changed { .. } => {}
         });
     };
-    Ok(ask::answer_with_tools(set.provider.as_ref(), &question, &past.history, &sources, today, &opts, &specs, &mut host, cancel, &mut on_token, &mut on_event)?.answer)
+    let r = ask::answer_with_tools(set.provider.as_ref(), &question, &past.history, &sources, today, &opts, &specs, &mut host, cancel, &mut on_token, &mut on_event);
+    by(chat, at, set.provider.as_ref());
+    Ok(r?.answer)
+}
+
+/// Who answered, of Quill Cloud: where the desktop keeps it.
+fn by(chat: &QuillChat, at: usize, p: &dyn folio_llm::ChatProvider) {
+    if let Some(who) = p.answered_by() {
+        chat.quietly(at, |t| t.extra.insert("via".into(), who.into()));
+    }
 }
 
 /// Quill's tools on the open notebook.

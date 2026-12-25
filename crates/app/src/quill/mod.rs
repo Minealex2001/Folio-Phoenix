@@ -35,6 +35,7 @@ pub mod mascot;
 pub mod meeting;
 mod dictation;
 // Several connections and models: the chip's menu, using and removing connections.
+mod cloud_ui;
 mod connections;
 mod engine_glue;
 pub(crate) mod engine_impl;

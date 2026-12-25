@@ -17,6 +17,7 @@ use anyhow::{Result as Res, bail};
 use folio_i18n::{tr, tr_static};
 use folio_llm::{ErrorKind, LlmError, ProviderConfig, ProviderKind, Region};
 use folio_quill::providers::{self, chat_models, picker, region_suffix, short_label};
+use folio_quill::cloud;
 use folio_quill::tools::{Action, Rule};
 use folio_sync::settings::{Doc, Here, Mine, SECRET};
 use serde_json::{Value, json};
@@ -79,6 +80,36 @@ pub struct QuillNow {
     pub local: bool,
     /// A photograph may go with a question.
     pub sees: bool,
+    /// Quill Cloud: who may answer, one per line, to be said before the first question.
+    pub who: Vec<QuillWho>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct QuillWho {
+    pub name: String,
+    /// «Unión Europea · no guarda nada».
+    pub about: String,
+}
+
+/// Quill Cloud, with the account. Nothing is said of buying: in the phone nothing is sold.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct QuillCloud {
+    pub choices: Vec<QuillChoice>,
+    pub selected: String,
+    /// «Quedan 1.412 gotas de tinta».
+    pub left: Option<String>,
+    /// «El 1 de enero de 2027 tendrás 500 más.»
+    pub more: Option<String>,
+    pub eu: bool,
+    /// Somebody is out of the European Union: it can be chosen.
+    pub eu_matters: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct QuillChoice {
+    pub id: String,
+    pub name: String,
+    pub about: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -119,10 +150,15 @@ struct Prefs {
     conns: BTreeMap<String, Value>,
     /// Which one is used, of those of a provider.
     picks: HashMap<String, String>,
+    /// Quill Cloud: not only the European Union.
+    cloud_far: bool,
 }
 
+/// Quill Cloud's connection, in every device (the desktop's `CLOUD_ID`).
+const CLOUD_ID: &str = "cloud";
+
 fn known(id: &str) -> Option<ProviderKind> {
-    ProviderKind::from_id(id).filter(|k| k.needs_key() || *k == ProviderKind::Nano || (*k == ProviderKind::Fake && cfg!(debug_assertions)))
+    ProviderKind::from_id(id).filter(|k| k.needs_key() || matches!(k, ProviderKind::Nano | ProviderKind::Cloud) || (*k == ProviderKind::Fake && cfg!(debug_assertions)))
 }
 
 fn key_name(kind: ProviderKind) -> String {
@@ -144,6 +180,7 @@ impl Prefs {
                 .collect(),
             conns: v.get("connections").and_then(Value::as_object).map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default(),
             picks: words("picks"),
+            cloud_far: v.get("cloudFar").and_then(Value::as_bool).unwrap_or(false),
         }
     }
 
@@ -155,7 +192,7 @@ impl Prefs {
 
     fn write(&self, me: &Inner) -> Res<()> {
         let rules: HashMap<&str, &str> = self.rules.iter().filter_map(|(a, r)| Some((a.id(), match r { Rule::Always => "always", Rule::Never => "never", Rule::Ask => return None }))).collect();
-        let v = json!({ "provider": self.provider.map(ProviderKind::id), "models": self.models, "regions": self.regions, "rules": rules, "connections": self.conns, "picks": self.picks });
+        let v = json!({ "provider": self.provider.map(ProviderKind::id), "models": self.models, "regions": self.regions, "rules": rules, "connections": self.conns, "picks": self.picks, "cloudFar": self.cloud_far });
         let to = me.data.join("quill.json");
         let new = me.data.join("quill.json.new");
         std::fs::write(&new, serde_json::to_vec(&v)?)?;
@@ -210,6 +247,10 @@ fn place_of(kind: ProviderKind, region: Option<Region>) -> String {
 /// What a failure is called, and what can be done about it.
 fn said(e: &LlmError, kind: ProviderKind, region: Option<Region>) -> (String, String) {
     let name = short_label(kind);
+    if kind == ProviderKind::Cloud && !matches!(e.kind, ErrorKind::ContextTooLong | ErrorKind::Cancelled) {
+        let body = if e.kind == ErrorKind::Ink { cloud::now().and_then(|i| cloud::more_line(&i.ink?, day)).unwrap_or_else(|| tr!("quillcore-cloud-not-sent")) } else { String::new() };
+        return (e.message.trim().to_string(), body);
+    }
     match e.kind {
         ErrorKind::Auth if kind == ProviderKind::OpenAi && region == Some(Region::Eu) => (tr!("quillui-chat-err-rejected-key", name = name), tr!("mobile-quill-eu-refused")),
         ErrorKind::Auth => (tr!("quillui-chat-err-rejected-key", name = name), tr!("mobile-quill-key-refused")),
@@ -220,7 +261,7 @@ fn said(e: &LlmError, kind: ProviderKind, region: Option<Region>) -> (String, St
         ErrorKind::ContextTooLong => (tr!("quillui-chat-err-too-big"), e.message.trim().to_string()),
         ErrorKind::Engine => (tr!("mobile-quill-nano-failed"), tr!("mobile-quill-nano-failed-body")),
         ErrorKind::Cancelled => (tr!("quillui-chat-err-cancelled"), String::new()),
-        ErrorKind::Server | ErrorKind::BadRequest | ErrorKind::ToolsUnsupported => (tr!("quillui-chat-err-returned", name = name), tr!("quillui-chat-err-returned-body")),
+        ErrorKind::Server | ErrorKind::BadRequest | ErrorKind::ToolsUnsupported | ErrorKind::Ink => (tr!("quillui-chat-err-returned", name = name), tr!("quillui-chat-err-returned-body")),
     }
 }
 
@@ -233,7 +274,13 @@ struct Setup {
     provider: Box<dyn folio_llm::ChatProvider>,
 }
 
-fn setup(me: &Inner) -> std::result::Result<Setup, LlmError> {
+/// A day as it is said here.
+fn day(ms: i64) -> String {
+    folio_i18n::date((ms + crate::calendar::offset_at(ms)).div_euclid(86_400_000))
+}
+
+/// `given`: what the notebook has said yes to ([`given`]).
+fn setup(me: &Inner, given: &[String]) -> std::result::Result<Setup, LlmError> {
     let p = Prefs::read(me);
     let Some(kind) = p.provider else { return Err(LlmError::new(ErrorKind::ModelNotFound, tr!("quillset-service-no-provider"))) };
     let region = p.region(kind);
@@ -243,6 +290,12 @@ fn setup(me: &Inner) -> std::result::Result<Setup, LlmError> {
         let context = (n.limit() as usize).max(NANO_CONTEXT) * 9 / 10;
         let model = n.name();
         return Ok(Setup { kind, region, model: model.clone(), context, provider: Box::new(nano::Asked { nano: n, model }) });
+    }
+    if kind == ProviderKind::Cloud {
+        let model = cloud_model(&p);
+        let context = cloud::context_of(&model).map_or(CLOUD_CONTEXT, |c| CLOUD_CONTEXT.min(c as usize));
+        let provider = Box::new(cloud::Cloud::new(&model, !p.cloud_far, given));
+        return Ok(Setup { kind, region: None, model, context, provider });
     }
     let key = key_of(me, kind);
     if key.is_none() && kind.needs_key() {
@@ -286,8 +339,42 @@ impl Folio {
     pub fn quill_now(&self) -> Option<QuillNow> {
         let p = Prefs::read(&self.0);
         let k = p.provider?;
+        if k == ProviderKind::Cloud {
+            let i = cloud::now().unwrap_or_default();
+            let who: Vec<QuillWho> = cloud::companies(&i, !p.cloud_far).into_iter().map(|w| QuillWho { name: w.name.clone(), about: cloud::about(w) }).collect();
+            let model = cloud_model(&p);
+            return Some(QuillNow { provider: k.id().into(), name: k.label().into(), place: k.label().into(), model: cloud::name_of(&model), local: false, sees: cloud::sees(&model), who });
+        }
         let model = if k == ProviderKind::Nano { String::new() } else { p.model(k) };
-        Some(QuillNow { provider: k.id().into(), name: short_label(k).into(), place: place_of(k, p.region(k)), model, local: !k.is_cloud(), sees: k.sees_images() })
+        Some(QuillNow { provider: k.id().into(), name: short_label(k).into(), place: place_of(k, p.region(k)), model, local: !k.is_cloud(), sees: k.sees_images(), who: Vec::new() })
+    }
+
+    /// Quill Cloud, where the account's server has it.
+    pub fn quill_cloud(&self) -> Option<QuillCloud> {
+        let p = Prefs::read(&self.0);
+        let i = cloud::now()?;
+        Some(QuillCloud {
+            choices: cloud::choices(&i, !p.cloud_far).into_iter().map(|m| QuillChoice { id: m.id.clone(), name: cloud::model_name(m).into(), about: cloud::model_about(m).into() }).collect(),
+            selected: cloud_model(&p),
+            left: cloud::left_line(&i),
+            more: i.ink.as_ref().filter(|k| cloud::is_low(k)).and_then(|k| cloud::more_line(k, day)),
+            eu: !p.cloud_far,
+            eu_matters: i.providers.iter().any(|w| w.place == cloud::Place::Other),
+        })
+    }
+
+    /// Ask the server what there is and how much is left. Whether something changed.
+    pub fn quill_cloud_look(&self) -> bool {
+        self.0.rt.block_on(cloud::refresh()).unwrap_or_else(|e| {
+            folio_log::info("phone: quill: cloud: not known what there is", &[("error", folio_log::err(&e))]);
+            false
+        })
+    }
+
+    pub fn set_quill_cloud_eu(&self, on: bool) -> Result<()> {
+        keep(&self.0, |p| p.cloud_far = !on)?;
+        self.0.settings_sync();
+        Ok(())
     }
 
     /// The models of an account. `key`: the one just typed, or `None` for the one kept.
@@ -377,6 +464,15 @@ impl Folio {
     }
 }
 
+/// The choice of Quill Cloud in use: the first there is, before one is chosen.
+fn cloud_model(p: &Prefs) -> String {
+    let m = p.model(ProviderKind::Cloud);
+    if !m.is_empty() {
+        return m;
+    }
+    cloud::now().and_then(|i| cloud::choices(&i, !p.cloud_far).first().map(|m| m.id.clone())).unwrap_or_default()
+}
+
 /// The connection of `kind`, made if there is none.
 fn give_id(me: &Inner, kind: ProviderKind) -> Res<String> {
     let mut id = String::new();
@@ -422,12 +518,14 @@ pub(crate) fn shared(me: &Inner, out: &mut Here) {
     }
     let active = match p.provider {
         None => Mine::Plain,
+        Some(ProviderKind::Cloud) => Mine::Is(json!({ "connection": CLOUD_ID, "model": cloud_model(&p) }).to_string()),
         Some(k) => match p.conn(k) {
             Some(id) if k != ProviderKind::Nano => Mine::Is(json!({ "connection": id, "model": p.model(k) }).to_string()),
             _ => Mine::Held,
         },
     };
     out.insert("quill/active".into(), active);
+    out.insert("quill/cloud/eu".into(), if p.cloud_far { Mine::Is("false".into()) } else { Mine::Plain });
     for (a, r) in &p.rules {
         let word = match r { Rule::Always => "always", Rule::Never => "never", Rule::Ask => continue };
         out.insert(format!("quill/permissions/{}", a.id()), Mine::Is(json!(word).to_string()));
@@ -488,6 +586,7 @@ pub(crate) fn take(me: &Inner, came: &[(String, String)]) -> Res<()> {
                         p.provider = None;
                     }
                 }
+                (Some(("cloud", "eu")), v) => p.cloud_far = v.as_ref().and_then(Value::as_bool) == Some(false),
                 (Some(("permissions", a)), v) => {
                     let Some(a) = Action::from_id(a) else { continue };
                     match v.as_ref().and_then(Value::as_str) {
@@ -503,6 +602,10 @@ pub(crate) fn take(me: &Inner, came: &[(String, String)]) -> Res<()> {
         if let Some((_, v)) = came.iter().find(|(k, _)| *k == "active") {
             let of = v.as_ref().and_then(|v| Some((v["connection"].as_str()?, v["model"].as_str()?)));
             match of {
+                Some((CLOUD_ID, model)) => {
+                    p.provider = Some(ProviderKind::Cloud);
+                    p.models.insert(ProviderKind::Cloud.id().into(), model.into());
+                }
                 Some((id, model)) => {
                     if let Some(kind) = p.conns.get(id).and_then(|c| known(c["provider"].as_str()?)) {
                         p.provider = Some(kind);
@@ -531,8 +634,8 @@ pub(crate) fn sum_up(me: &Inner, nb: &Notebook, read: impl FnOnce(&folio_store::
         let (title, body) = said(&e, kind, region);
         Problem::Other { text: format!("{title}. {body}") }
     };
-    let set = setup(me).map_err(|e| told(e, Prefs::read(me).provider.unwrap_or(ProviderKind::Nano), None))?;
-    if !nb.read(|s| allowed(s, set.kind))? {
+    let set = setup(me, &nb.read(given)?).map_err(|e| told(e, Prefs::read(me).provider.unwrap_or(ProviderKind::Nano), None))?;
+    if !nb.read(|s| allowed(me, s, set.kind))? {
         return Err(Problem::Other { text: tr!("mobile-meet-not-allowed", name = set.kind.label()) });
     }
     let (m, page) = nb.read(read)?;
@@ -543,15 +646,23 @@ pub(crate) fn sum_up(me: &Inner, nb: &Notebook, read: impl FnOnce(&folio_store::
     let chars = set.context.saturating_sub(ANSWER).max(1024) * 3;
     let out = summarize(set.provider.as_ref(), &input, chars, cancel, progress).map_err(|e| told(e, set.kind, set.region))?;
     let local = !set.kind.is_cloud();
-    let label = if local { set.kind.label().to_string() } else { place_of(set.kind, set.region) };
+    let label = if local { set.kind.label().to_string() } else { set.provider.answered_by().unwrap_or_else(|| place_of(set.kind, set.region)) };
     Ok((out, folio_core::meeting::SummaryBy { provider: set.kind.id().into(), label, local, at_ms: now }))
 }
 
 const CONSENT: &str = "consent";
 
 /// Whether this notebook's words may go to `kind` (each notebook says it once per provider, for all the person's devices).
-fn allowed(s: &folio_store::Store, kind: ProviderKind) -> Res<bool> {
-    Ok(!kind.is_cloud() || crate::more::prefs(s)?.get(CONSENT).and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(kind.id()))))
+fn allowed(me: &Inner, s: &folio_store::Store, kind: ProviderKind) -> Res<bool> {
+    let given = given(s)?;
+    Ok(match kind {
+        ProviderKind::Cloud => cloud::agreed(!Prefs::read(me).cloud_far, &given),
+        _ => !kind.is_cloud() || given.iter().any(|x| x == kind.id()),
+    })
+}
+
+fn given(s: &folio_store::Store) -> Res<Vec<String>> {
+    Ok(crate::more::prefs(s)?.get(CONSENT).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| Some(x.as_str()?.to_string())).collect()).unwrap_or_default())
 }
 
 #[uniffi::export]
@@ -560,19 +671,24 @@ impl Notebook {
     pub fn quill_allowed(&self) -> Result<bool> {
         let Some(me) = self.folio() else { return Ok(false) };
         let Some(kind) = Prefs::read(&me).provider else { return Ok(false) };
-        self.read(|s| allowed(s, kind))
+        self.read(|s| allowed(&me, s, kind))
     }
 
     pub fn quill_allow(&self) -> Result<()> {
-        let Some(kind) = self.folio().and_then(|me| Prefs::read(&me).provider) else { return Ok(()) };
+        let Some(me) = self.folio() else { return Ok(()) };
+        let Some(kind) = Prefs::read(&me).provider else { return Ok(()) };
         self.write(|s| {
-            if allowed(s, kind)? {
+            if allowed(&me, s, kind)? {
                 return Ok(());
             }
             let mut p = crate::more::prefs(s)?;
-            let mut list = p.get(CONSENT).and_then(Value::as_array).cloned().unwrap_or_default();
-            list.push(json!(kind.id()));
-            p.insert(CONSENT.into(), Value::Array(list));
+            let mut list = given(s)?;
+            if kind == ProviderKind::Cloud {
+                cloud::agree(!Prefs::read(&me).cloud_far, &mut list);
+            } else {
+                list.push(kind.id().into());
+            }
+            p.insert(CONSENT.into(), json!(list));
             crate::more::set_prefs(s, &p)
         })
     }

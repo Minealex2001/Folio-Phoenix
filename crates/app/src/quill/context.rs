@@ -97,6 +97,9 @@ pub fn cloud_max(setup: &ProviderSetup) -> Option<u32> {
     if setup.kind == ProviderKind::Copilot {
         return folio_llm::acp::reported_context(&setup.model);
     }
+    if setup.kind == ProviderKind::Cloud {
+        return folio_quill::cloud::context_of(&setup.model);
+    }
     server_ctx(setup).and_then(|s| s.max)
 }
 
@@ -221,7 +224,7 @@ fn server_stale(setup: &ProviderSetup) -> bool {
 /// Whether Folio asks the provider about the model's context (Ollama, LM Studio, and the cloud providers whose model
 /// list says it: Anthropic, Gemini, Mistral).
 pub fn asks_server(kind: ProviderKind) -> bool {
-    matches!(kind, ProviderKind::Ollama | ProviderKind::LmStudio) || kind.is_cloud()
+    matches!(kind, ProviderKind::Ollama | ProviderKind::LmStudio) || (kind.is_cloud() && kind != ProviderKind::Cloud)
 }
 
 /// Ask Ollama (`/api/show`), LM Studio (its REST API) or a cloud provider's model list about the model. Blocking; a
@@ -751,13 +754,17 @@ impl QuillHub {
     /// The «Contexto» block of a connection's card (mockup frame 3): engine and Ollama get the four levels, LM Studio
     /// says what it loaded.
     pub(crate) fn render_context_card(&mut self, c: &super::prefs::Connection, model: &str, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // (its context is of whoever runs the server)
+        if c.kind == ProviderKind::Cloud {
+            return None;
+        }
         if has_cloud_levels(c.kind) {
             return self.render_cloud_context_card(c, model, t, cx);
         }
         if !(has_levels(c.kind) || c.kind == ProviderKind::LmStudio) || model.trim().is_empty() {
             return None;
         }
-        let setup = ProviderSetup { kind: c.kind, base_url: c.base_url(), model: model.to_string(), key: super::keys::KeyRef::of(c), context: chosen_level(&self.prefs, &c.id) };
+        let setup = ProviderSetup { kind: c.kind, base_url: c.base_url(), model: model.to_string(), key: super::keys::KeyRef::of(c), context: chosen_level(&self.prefs, &c.id), cloud: Default::default() };
         self.ctx_refresh(&setup, cx);
         let head = div()
             .flex()
@@ -908,7 +915,7 @@ impl QuillHub {
         } else {
             model
         };
-        let setup = ProviderSetup { kind: c.kind, base_url: c.base_url(), model: model.to_string(), key: super::keys::KeyRef::of(c), context: chosen_level(&self.prefs, &c.id) };
+        let setup = ProviderSetup { kind: c.kind, base_url: c.base_url(), model: model.to_string(), key: super::keys::KeyRef::of(c), context: chosen_level(&self.prefs, &c.id), cloud: Default::default() };
         self.ctx_refresh(&setup, cx);
         let max = cloud_max(&setup);
         let levels = cloud_levels(max.unwrap_or(CLOUD_UNKNOWN_MAX));
@@ -1260,7 +1267,7 @@ mod tests {
     }
 
     fn setup(kind: ProviderKind, model: &str, context: Option<u32>) -> ProviderSetup {
-        ProviderSetup { kind, base_url: String::new(), model: model.into(), key: super::super::keys::KeyRef { id: String::new(), kind, legacy: false }, context }
+        ProviderSetup { kind, base_url: String::new(), model: model.into(), key: super::super::keys::KeyRef { id: String::new(), kind, legacy: false }, context, cloud: Default::default() }
     }
 
     #[test]

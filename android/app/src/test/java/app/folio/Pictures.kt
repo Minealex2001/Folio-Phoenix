@@ -37,6 +37,10 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
 import app.folio.ui.BoardView
+import app.folio.core.QuillChoice
+import app.folio.core.QuillCloud
+import app.folio.core.QuillNow
+import app.folio.core.QuillWho
 import app.folio.core.EventDraft
 import app.folio.core.PageSeen
 import app.folio.core.PagesOut
@@ -490,11 +494,19 @@ class Pictures {
         screen.runOnUiThread { phone.quill.look(); phone.quill.ask("¿Qué hay antes de abril?") }
         until("it waits") { phone.quill.waiting != null && phone.quill.now?.provider == "mistral" }
         snap("quill-consent")
+        // Quill Cloud, as an account that has it gives it.
+        val cloud = QuillCloud(listOf(QuillChoice("fast", "Rápida", "Para el día a día"), QuillChoice("deep", "Capaz", "Para lo difícil. Gasta más")), "fast", "Quedan 1.412 gotas de tinta", "El 1 de enero de 2027 tendrás 500 más.", true, true)
+        val who = listOf(QuillWho("Mistral AI", "Unión Europea · no guarda nada"), QuillWho("OpenAI", "Unión Europea · no guarda nada"))
+        fun lit() = screen.runOnUiThread { phone.quill.cloud = cloud; phone.quill.now = QuillNow("quill-cloud", "Quill Cloud", "Quill Cloud", "Rápida", false, true, who) }
+        lit(); rest(900)
+        snap("quill-cloud-consent")
         press("mobile-quill-chats")
         snap("quill-chats")
         screen.runOnUiThread { phone.quill.hide(); phone.go(Place.Quill) }
         rest(1200)
         snap("quill-settings")
+        lit(); rest(900)
+        snap("quill-cloud-settings")
         screen.onNodeWithText("OpenAI").performClick()
         rest(900)
         snap("quill-key")

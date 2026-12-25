@@ -602,7 +602,7 @@ impl QuillHub {
             ProviderKind::Copilot => self.setup.copilot.host.clone(),
             _ => kind.default_base_url().into(),
         };
-        Some(ProviderSetup { kind, base_url, model: self.setup.model.clone(), key: self.setup.key_ref(kind), context: None })
+        Some(ProviderSetup { kind, base_url, model: self.setup.model.clone(), key: self.setup.key_ref(kind), context: None, cloud: Default::default() })
     }
 
     /// «Probar»: a tiny request (nothing of the notebook). A cloud provider asks for consent first.

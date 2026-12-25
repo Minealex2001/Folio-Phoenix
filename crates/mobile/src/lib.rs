@@ -425,6 +425,7 @@ impl Folio {
     pub fn sign_out(&self) -> Result<()> {
         let me = &self.0;
         let Some(s) = lock(&me.signed).take() else { return Ok(()) };
+        folio_quill::cloud::set_account(None);
         let open = lock(&me.open).clone();
         me.rt.block_on(async {
             if let Some(n) = &open {
@@ -566,6 +567,12 @@ impl Inner {
         };
         self.watch(&engine);
         let email = a.email.clone();
+        folio_quill::cloud::set_account(Some(a.clone()));
+        self.rt.spawn(async {
+            if let Err(e) = folio_quill::cloud::refresh().await {
+                folio_log::info("phone: quill: cloud: not known what there is", &[("error", folio_log::err(&e))]);
+            }
+        });
         *lock(&self.signed) = Some(Signed { account: a, engine });
         let open = lock(&self.open).clone();
         if let Some(n) = open {
@@ -590,6 +597,7 @@ impl Inner {
                     Ok(SyncEvent::Presence { notebook, account, device, here }) if open() == Some(notebook) => me.presence(account, device, here),
                     Ok(SyncEvent::SessionEnded) => {
                         let gone = lock(&me.signed).take();
+                        folio_quill::cloud::set_account(None);
                         let open = lock(&me.open).clone();
                         if let (Some(s), Some(n)) = (&gone, open) {
                             n.let_go(&s.engine).await;

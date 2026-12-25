@@ -45,7 +45,8 @@ pub(crate) struct MeetJob {
 
 enum Msg {
     Progress(usize, usize),
-    Done(SummaryOut, Egress),
+    /// (and who answered, of Quill Cloud)
+    Done(SummaryOut, Egress, Option<String>),
     Failed(LlmError),
 }
 
@@ -201,7 +202,7 @@ impl QuillHub {
             let t0 = web_time::Instant::now();
             let r = run(&nb.writer, &p2, &b2, &t2, &setup, &engine, &c2, &tx).await;
             match &r {
-                Ok((out, egress)) => crate::diag::info(
+                Ok((out, egress, _)) => crate::diag::info(
                     "quill: meeting: finished",
                     &[("part", task_id.into()), ("block", crate::diag::text(&b2)), ("provider", setup.kind.id().into()), ("model", crate::diag::text(&model_log)), ("left_device", egress.left_machine().into()), ("points", out.key_points.len().into()), ("decisions", out.decisions.len().into()), ("actions", out.actions.len().into()), ("speakers", out.speakers.len().into()), ("ms", crate::diag::since(t0))],
                 ),
@@ -222,7 +223,7 @@ impl QuillHub {
                 ),
             }
             let _ = tx.unbounded_send(match r {
-                Ok((out, egress)) => Msg::Done(out, egress),
+                Ok((out, egress, who)) => Msg::Done(out, egress, who),
                 Err(e) => Msg::Failed(e),
             });
         });
@@ -255,9 +256,9 @@ impl QuillHub {
                 cx.notify();
                 true
             }
-            Msg::Done(out, egress) => {
+            Msg::Done(out, egress, who) => {
                 self.meet_jobs.remove(&key);
-                let by = SummaryBy { provider: kind.id().to_string(), label: who_wrote(kind, &egress, url), local: !egress.left_machine(), at_ms: Clock::now().now_ms };
+                let by = SummaryBy { provider: kind.id().to_string(), label: who.unwrap_or_else(|| who_wrote(kind, &egress, url)), local: !egress.left_machine(), at_ms: Clock::now().now_ms };
                 cx.emit(QuillEvent::MeetingSummary { page_id: page_id.to_string(), block_id: block_id.to_string(), out, by, part });
                 self.look_happy(cx);
                 cx.notify();
@@ -292,7 +293,7 @@ async fn run(
     engine: &super::engine_glue::EngineHandle,
     cancel: &CancelToken,
     tx: &UnboundedSender<Msg>,
-) -> Result<(SummaryOut, Egress), LlmError> {
+) -> Result<(SummaryOut, Egress, Option<String>), LlmError> {
     let input = read_input(writer, page_id, block_id, page_title)?;
     crate::diag::debug("quill: meeting: read from the notebook", &[("block", crate::diag::text(block_id)), ("lines", input.lines.len().into()), ("attendees", input.attendees.len().into()), ("bookmarks", input.bookmarks.len().into()), ("notes_chars", input.prep_notes.chars().count().into())]);
     if input.lines.is_empty() {
@@ -312,7 +313,7 @@ async fn run(
         let _ = tx.unbounded_send(Msg::Progress(done, total));
     })
     .await?;
-    Ok((out, egress))
+    Ok((out, egress, provider.answered_by()))
 }
 
 /// The meeting as Quill reads it, from the block as stored after everything queued so far.

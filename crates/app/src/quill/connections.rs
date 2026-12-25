@@ -15,7 +15,7 @@ use folio_ui::prelude::*;
 use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Context, Entity, FontWeight, Pixels, Point, SharedString, div, point, px};
 
-use super::prefs::{Connection, ENGINE_ID, QuillPrefs, Where};
+use super::prefs::{CLOUD_ID, Connection, ENGINE_ID, QuillPrefs, Where};
 use super::service::{QuillEvent, QuillHub, Surface};
 use crate::field::TextField;
 
@@ -87,7 +87,7 @@ pub fn chip_groups(p: &QuillPrefs, engine_models: &[String], servers: &HashMap<S
                 _ => (c.models.clone(), None),
             }
         } else {
-            (c.models.clone(), None)
+            (c.models.clone(), folio_quill::cloud::now().filter(|_| c.id == CLOUD_ID).and_then(|i| folio_quill::cloud::left_line(&i)))
         };
         if let Some(a) = p.active.as_ref().filter(|a| a.connection == c.id && !a.model.is_empty())
             && !models.contains(&a.model)
@@ -120,6 +120,7 @@ pub fn chip_label(p: &QuillPrefs) -> String {
     match (k, super::backend::fake_as()) {
         (ProviderKind::Fake, Some(pk)) => tr!("quillset-conn-chip-test-as", model = short_model(&m), name = pk.label()),
         (ProviderKind::Fake, None) => tr!("quillset-conn-chip-test", model = short_model(&m)),
+        (ProviderKind::Cloud, _) => format!("{} · {}", k.label(), super::service::model_display(k, &m)),
         (ProviderKind::Embedded, _) => tr!("quillset-conn-chip-local", model = short_model(&super::service::model_display(k, &m))),
         _ => {
             let name = p.active_connection().map(|c| c.display_name()).unwrap_or_else(|| k.label().to_string());
@@ -218,7 +219,7 @@ impl QuillHub {
 
     /// «Cambiar…» of one connection: the set-up flow on that connection.
     pub(crate) fn open_edit_connection(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(c) = self.prefs.connection(id) else { return };
+        let Some(c) = self.prefs.connection(id).filter(|_| id != CLOUD_ID) else { return };
         self.setup = super::setup::Setup::start(None, &self.prefs, Some(&c));
         self.show_setup(cx);
     }
@@ -350,7 +351,7 @@ impl QuillHub {
                 }));
             list = list.child(head);
             if let Some(n) = &g.note {
-                list = list.child(div().px(t.space_2).pb(t.space_1).text_size(t.text_2xs).text_color(t.warning).child(n.clone()));
+                list = list.child(div().px(t.space_2).pb(t.space_1).text_size(t.text_2xs).text_color(if g.kind == ProviderKind::Cloud { t.text_faint } else { t.warning }).child(n.clone()));
             }
             for (mi, m) in g.models.iter().enumerate() {
                 let on = self.prefs.is_active(&g.connection, m);
@@ -415,6 +416,7 @@ impl QuillHub {
 pub fn kind_icon(kind: ProviderKind) -> IconName {
     match kind {
         ProviderKind::Embedded => IconName::Zap,
+        ProviderKind::Cloud => IconName::Droplet,
         ProviderKind::Ollama | ProviderKind::LmStudio => IconName::Monitor,
         ProviderKind::Fake => IconName::Puzzle,
         ProviderKind::Copilot => IconName::BrandCopilot,

@@ -361,6 +361,8 @@ pub struct Finished {
     /// Passages of other pages that went with it.
     pub passages: usize,
     pub truncated: bool,
+    /// Quill Cloud: who answered.
+    pub by: Option<String>,
 }
 
 /// Run `req` (blocking: on its own thread). `db`: the notebook, for the passages a free request may need.
@@ -445,6 +447,7 @@ pub async fn run(db: PathBuf, setup: ProviderSetup, engine: EngineHandle, req: R
         model: provider.model().to_string(),
         passages: sources.len(),
         truncated,
+        by: provider.answered_by(),
     };
     // the debug fake: a deterministic edit instead of its question-answering script
     if setup.kind == ProviderKind::Fake && fake_plays(&setup.model) {

@@ -1496,6 +1496,10 @@ impl Render for FolioApp {
                 // Escape cancels a drag in the page tree.
                 if ev.keystroke.key == "escape" && this.text_menu.update(cx, |m, cx| m.escape(cx)) {
                     cx.stop_propagation();
+                } else if ev.keystroke.key == "escape" && this.quill.hub.read(cx).consent_presence.is_open() {
+                    // Over everything else, and with no keyboard of its own.
+                    this.quill.hub.update(cx, |h, cx| h.consent_answer(false, cx));
+                    cx.stop_propagation();
                 } else if ev.keystroke.key == "escape" && this.tree_ui.dragging() {
                     this.tree_drag_end(false, cx);
                     window.focus(&this.sidebar_focus, cx);
