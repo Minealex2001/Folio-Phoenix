@@ -2,33 +2,23 @@
 
 **Para quién es:** la IA (o persona) que hace la página web de Folio en **https://minealexgames.com** (`/es/folio`, `/en/folio`; Next.js
 en Vercel). Es la **página principal de Folio**: descargas, actualizaciones, planes de Folio Cloud, pagos y la cuenta. No hace falta
-leer nada más del repositorio para empezar.
-**Fecha:** 2026-12-23. **Servidor:** `folio-cloud` 0.1.0.
+leer nada más del repositorio para empezar. **Tu encargo, por pasos y con lo que cumple cada uno, está en la sección 12.**
+**Fecha:** 2026-12-25 (fase C9, pagos). **Servidor:** `folio-cloud` 0.1.0.
 
 **En una frase:** la persona entra en minealexgames.com **con la misma cuenta que usa en la app Folio**, y allí ve su plan, lo paga y
 lo gestiona. No hay una cuenta aparte de Minealex Games.
 
 ## 0. Lee esto primero
 
-1. **El servidor ya tiene el inicio de sesión (sección 4) y `GET /web/v1/account` (sección 5), pero aún no está publicado en
-   internet:** se prueba en local (sección 10). No hay pagos ni planes. Lo marcado **[POR HACER]** es el contrato propuesto y hoy
-   devuelve 404.
+1. **Marcas.** **[HECHO]**: el servidor ya lo hace. **[C9]**: el contrato está cerrado y se está programando; hasta entonces da 404. Haz la web
+   contra el contrato con datos de mentira (sección 10) y cámbiala a la API real sin tocar las pantallas.
 2. **Las cuentas son de Folio, no de la web.** La web no guarda contraseñas, no crea su propia tabla de usuarios con clave y
    no manda códigos de acceso. Usa «Iniciar sesión con Folio», como se usa «Iniciar sesión con Google».
 3. **La web nunca ve notas, contraseñas ni claves.** Todo el contenido va cifrado de extremo a extremo y ni el servidor
    puede abrirlo.
-4. **La web no decide quién ha pagado.** Lo decide `folio-cloud`, cuando el proveedor de pago se lo confirma.
-5. **No inventes rutas, campos, precios ni planes.** Si falta algo aquí, pregúntalo.
-
-### Qué se puede hacer ya y qué no
-
-| Parte de la web | ¿Se puede hacer ya? |
-|---|---|
-| Presentación, ayuda y textos legales | Sí |
-| Descargas y novedades de cada versión | Sí, con datos reales (sección 7) |
-| Diseño de «Planes», «Mi cuenta» y «Licencias» con datos de mentira (secciones 5 y 6) | Sí, detrás de una capa que luego se cambie por la real |
-| Iniciar sesión de verdad y «Mi cuenta» | Sí, contra un `folio-cloud` en local (sección 10); en internet, cuando se publique |
-| Cobrar | No: falta la sección 6 y elegir proveedor de pago |
+4. **La web no decide quién ha pagado ni cuánto cuesta nada.** Lo decide `folio-cloud`. La web no usa la API de Stripe, no tiene ninguna
+   clave de Stripe y no recibe sus avisos.
+5. **No inventes rutas, campos, precios, planes ni funciones.** Si falta algo aquí, pregúntalo.
 
 ## 1. Las piezas
 
@@ -43,7 +33,7 @@ lo gestiona. No hay una cuenta aparte de Minealex Games.
 | Pieza | Qué es |
 |---|---|
 | **Folio** | La app de notas. Funciona entera sin cuenta |
-| **Folio Cloud** (`folio-cloud`) | Servidor propio en Rust con SQLite: cuentas, sincronización cifrada y, más adelante, planes. Estará en `https://api.folio.com.es` (también durante la beta cerrada); el de pruebas, en `https://cloud-dev.folio.com.es`. **Aún no están publicados** |
+| **Folio Cloud** (`folio-cloud`) | Servidor propio en Rust con SQLite: cuentas, sincronización cifrada, planes y pagos. El definitivo estará en `https://api.folio.com.es`, **aún sin publicar**; el de pruebas es `https://cloud-dev.folio.com.es`. Para la web en desarrollo, el de tu PC (sección 10) |
 | **Página web de Folio** | Lo que vas a hacer tú, en `https://minealexgames.com/{es,en}/folio` |
 | **Folio web** | La app Folio en el navegador. Es **otro proyecto**; no la hagas ni la mezcles con esta web |
 
@@ -57,7 +47,7 @@ servidor), nunca desde componentes de cliente: ahí van el secreto de cliente y 
 | `/{idioma}/folio` | Presentación | No |
 | `/{idioma}/folio/descargas` | Descargas y novedades (sección 7) | No |
 | `/{idioma}/folio/planes` | Planes y precios, del catálogo | No; para comprar, sí |
-| `/{idioma}/folio/cuenta` | Correo, plan, espacio, facturas y licencias | Sí |
+| `/{idioma}/folio/cuenta` | Correo, plan, espacio, facturas, estudiante y licencias | Sí |
 | `/{idioma}/folio/activar` | Aprobar un servidor de empresa | Sí |
 | `/api/folio/auth/callback` | Vuelta del inicio de sesión | – |
 
@@ -107,7 +97,7 @@ Respuesta real de `GET /status`:
   llevaría eso;
 - la gente se acostumbraría a escribir sus códigos de Folio en otro dominio, que es justo lo que hace el phishing.
 
-## 4. Iniciar sesión con Folio **[EXISTE HOY]**
+## 4. Iniciar sesión con Folio **[HECHO]**
 
 OpenID Connect: flujo *Authorization Code* con PKCE `S256`. Es un estándar, así que **usa una biblioteca conocida** de tu
 framework y no lo programes a mano.
@@ -118,7 +108,7 @@ framework y no lo programes a mano.
 | Descubrimiento | `GET /.well-known/openid-configuration` (de aquí salen las demás direcciones) |
 | Rutas | `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, `/oauth/jwks` |
 | Tipo de cliente | Confidencial: `client_id` + `client_secret`, este solo en el servidor de la web |
-| Permisos (*scopes*) | `openid email account:read`. `billing` y `licenses` llegarán con los pagos: hoy, si se piden, se ignoran |
+| Permisos (*scopes*) | `openid email account:read billing licenses`. Los dos últimos son **[C9]**: un servidor anterior los ignora, y la respuesta dice en `scope` los que ha dado |
 | Firma del `id_token` | `ES256` (la dice el descubrimiento). Si configuras las rutas a mano en Auth.js, pon `id_token_signed_response_alg: "ES256"` en `client` |
 | Autenticación en `/oauth/token` | `client_secret_basic` o `client_secret_post` |
 | Idioma de la página | `ui_locales=es` o `ui_locales=en`; si falta, el del navegador |
@@ -150,69 +140,88 @@ Contenido del `id_token`:
 - Esos tokens **solo valen para `/web/v1/*`**. No abren libretas, dispositivos ni claves.
 - Cerrar sesión: borra tu sesión y llama a `/oauth/revoke`. No cierra Folio en los equipos de la persona.
 
-## 5. API para la web: `/web/v1` **[HOY SOLO `GET /web/v1/account`]**
+## 5. API para la web: `/web/v1`
 
 - JSON en UTF-8, con `Authorization: Bearer <access_token>`, y **siempre desde tu servidor**. No habrá CORS.
 - Fechas en milisegundos UTC (acaban en `_ms`). Importes en céntimos, enteros, con su moneda. Nunca uses decimales flotantes.
 - Ignora los campos que no conozcas: se podrán añadir sin cambiar la versión.
 
-| Ruta | Qué hace | Permiso |
-|---|---|---|
-| `GET /web/v1/catalog` | Planes y precios a la venta | Ninguno |
-| `GET /web/v1/account` **[EXISTE HOY]** | Cuenta, plan y espacio | `account:read` |
-| `POST /web/v1/checkout` | Crea un pago y da la dirección a la que ir | `billing` |
-| `POST /web/v1/portal` | Dirección para cambiar tarjeta, ver facturas o cancelar | `billing` |
-| `GET /web/v1/licenses` | Licencias de servidor propio compradas | `licenses` |
-| `GET /web/v1/activations/{código}` | Datos de un servidor que pide activarse | `licenses` |
-| `POST /web/v1/activations/{código}/approve` | Aprueba esa activación con una licencia | `licenses` |
+| Ruta | Qué hace | Permiso | Estado |
+|---|---|---|---|
+| `GET /web/v1/catalog` | Planes, licencias y precios a la venta | Ninguno | **[C9]** |
+| `GET /web/v1/account` | Cuenta, plan y espacio | `account:read` | **[HECHO]**; lo marcado abajo, **[C9]** |
+| `POST /web/v1/quote` | Cuánto saldría, también con un código de descuento | `billing` | **[C9]** |
+| `POST /web/v1/checkout` | Crea un pago y da la dirección a la que ir | `billing` | **[C9]** |
+| `POST /web/v1/portal` | Dirección para cambiar de plan o de tarjeta, ver facturas o cancelar | `billing` | **[C9]** |
+| `POST /web/v1/student/start`, `/student/verify` | Comprobar el correo universitario | `billing` | **[C9]** |
+| `GET /web/v1/licenses` | Licencias de servidor propio compradas | `licenses` | **[C9]** |
+| `GET /web/v1/activations/{código}` | Datos de un servidor que pide activarse | `licenses` | Fase C10 |
+| `POST /web/v1/activations/{código}/approve` | Aprueba esa activación con una licencia | `licenses` | Fase C10 |
 
-### `GET /web/v1/account` **[EXISTE HOY]**
-
-Mientras no haya pagos, `plan.status` es siempre `none` y lo demás, `null`. `plan.id` es `free` o el plan que el dueño le haya dado a mano.
+### `GET /web/v1/account`
 
 ```json
 {
   "id": "<uuid>",
   "email": "persona@example.org",
   "state": "ready",
-  "plan": {"id": "personal", "status": "active", "renews_ms": 1800000000000, "ends_ms": null, "seats": null},
+  "plan": {
+    "id": "personal", "name": {"es": "Personal", "en": "Personal"}, "status": "active", "given": false,
+    "renews_ms": 1800000000000, "ends_ms": null, "seats": null,
+    "price": {"amount_cents": 0, "currency": "EUR", "interval": "year"}
+  },
   "space": {"used_bytes": 52428800, "quota_bytes": 10737418240},
+  "student": {"email": "persona@universidad.example", "until_ms": 1800000000000},
+  "billing": true,
   "deletes_ms": null
 }
 ```
 
-- `deletes_ms`: si no es `null`, la persona ha pedido borrar su cuenta y se borrará ese día. Se cancela desde Folio.
-- `plan.id`: `free`, o el de otro plan. Los crea el dueño en su panel, así que la lista no es cerrada.
+- **[C9]**: `name`, `given`, `price`, `student` y `billing`. Si no vienen, trátalos como `null` o `false`.
+- `deletes_ms`: si no es `null`, la persona ha pedido borrar su cuenta y se borrará ese día. Se cancela desde Folio. Mientras, no puede comprar.
+- `plan.id`: `free`, o el de otro plan. Los crea el dueño en su panel, así que **la lista no es cerrada**: enseña `name`, no el `id`.
+- `plan.price`: lo que paga **esta** persona en su próxima renovación, por editor si `seats` no es `null`. Puede no ser el del catálogo.
+- `plan.given`: el plan se lo dio el dueño y no se paga. No hay portal ni renovación. Si acaba, `ends_ms`.
+- `billing`: hay algo que ver en el portal (tiene o ha tenido un pago). Si es `false`, no enseñes «Facturas y pago».
 - `plan.status`:
 
 | Valor | Significa | Qué enseña la web |
 |---|---|---|
-| `none` | Plan gratis, sin suscripción | «Mejorar plan» |
+| `none` | Plan gratis, o uno dado a mano | «Mejorar plan» |
 | `active` | Al corriente de pago | «Se renueva el …» (`renews_ms`) |
-| `past_due` | Falló un cobro; el proveedor lo reintenta | Aviso y botón al portal |
-| `cancelled` | Cancelado, pero sigue valiendo hasta `ends_ms` | «Activo hasta el …» |
+| `past_due` | Falló un cobro; se reintenta y el plan sigue mientras tanto | Aviso y botón al portal |
+| `cancelled` | Cancelado, pero sigue valiendo hasta `ends_ms` | «Activo hasta el …» y botón para recuperarlo (portal) |
 
+- Al acabar un plan, la cuenta pasa a Gratis. **No se borra nada:** si ocupa más de lo que cabe, deja de subir cambios nuevos y se puede bajar todo.
 - Si `state` es `new`, enseña «Abre Folio y entra con este correo para terminar tu cuenta».
 
-### `GET /web/v1/catalog`
+### `GET /web/v1/catalog` **[C9]**
+
+Sin sesión. Guárdalo en caché 5 minutos. Mientras no se pueda comprar, `on` es `false`: enseña los planes sin botón de comprar.
 
 ```json
 {
+  "on": true,
   "currency": "EUR",
   "products": [
     {
-      "id": "personal", "kind": "subscription",
+      "id": "personal", "kind": "plan",
       "name": {"es": "Personal", "en": "Personal"},
-      "quota_bytes": 10737418240,
+      "about": {"es": "Sitio de sobra, copias y compartir.", "en": "Plenty of space, backups and sharing."},
+      "quota_bytes": 10737418240, "history_days": 180,
+      "backups": {"keep": 7, "lock_days": 14},
+      "publish": true, "team": false, "student": false, "per_seat": false,
       "prices": [
-        {"id": "<id de precio>", "interval": "year", "amount_cents": 0, "per_seat": false},
-        {"id": "<id de precio>", "interval": "month", "amount_cents": 0, "per_seat": false}
+        {"id": "<id de precio>", "interval": "year", "amount_cents": 0, "tax_included": true,
+         "offer": {"amount_cents": 0, "was_cents": 0, "percent": 20, "payments": 1, "until_ms": 1800000000000}},
+        {"id": "<id de precio>", "interval": "month", "amount_cents": 0, "tax_included": true, "offer": null}
       ]
     },
     {
       "id": "selfhost-teams-10", "kind": "license", "major": 1, "max_editors": 10,
       "name": {"es": "Teams autoalojado, hasta 10 editores", "en": "Self-hosted Teams, up to 10 editors"},
-      "prices": [{"id": "<id de precio>", "interval": null, "amount_cents": 0, "per_seat": false}]
+      "about": {"es": "En vuestro propio servidor.", "en": "On your own server."},
+      "prices": [{"id": "<id de precio>", "interval": null, "amount_cents": 0, "tax_included": true, "offer": null}]
     }
   ]
 }
@@ -220,14 +229,28 @@ Mientras no haya pagos, `plan.status` es siempre `none` y lo demás, `null`. `pl
 
 **Los precios salen siempre del catálogo.** No los escribas en el código de la web: los `0` de arriba son huecos.
 
-Cada producto llevará también, con nombres de campo por fijar al construirlo: la descripción en los dos idiomas, los días de
-historial, las funciones que incluye, si pide correo universitario, si el espacio es por editor y el precio para quien viene de una
-versión anterior. **La lista de productos no es cerrada:** el dueño puede crear planes en su panel, así que muestra los que lleguen,
-aunque su `id` no te suene.
+- El primero es siempre el plan Gratis (`free`), con `prices` vacío. Los demás llegan en el orden en que hay que enseñarlos.
+- `kind`: `plan` (suscripción) o `license` (pago único). Ignora los tipos que no conozcas. `max_editors: null` es «sin límite».
+- Con `per_seat`, el precio y `quota_bytes` son **por persona que edita**. Quien solo lee no cuenta.
+- `student`: solo lo compra quien ha comprobado su correo universitario.
+- Lo que incluye cada plan se pinta con sus campos (`quota_bytes`, `history_days`, `backups`, `publish`, `team`), con textos fijos de la web. **No
+  anuncies nada más.** Sin límite de equipos en todos los planes.
+- **`offer`** es la rebaja que se anuncia. La calcula el servidor: **no calcules tú ni el precio, ni el tachado, ni el porcentaje**, porque la ley fija
+  qué precio anterior se puede enseñar.
+  - `amount_cents`: lo que se paga. `was_cents`: el que se tacha. `percent`: lo que se anuncia. Estos dos pueden ser `null`: entonces enseña solo el
+    precio, sin tachar nada ni llamarlo rebaja.
+  - `payments`: cuántos pagos dura (`null`: todos). Si no son todos, di lo que cuesta después: «Luego, … al año».
+- Los descuentos con código no salen en el catálogo.
 
-**Descuentos** (los crea el dueño en su panel; campos por fijar). Cada precio podrá traer el rebajado, el anterior que se tacha, cuántos
-pagos dura y hasta cuándo. Los calcula `folio-cloud`: no los calcules tú, porque la ley fija qué precio anterior se puede enseñar. Los
-descuentos con código no salen en el catálogo; el código se escribe al comprar.
+### `POST /web/v1/quote` **[C9]**
+
+Para comprobar un código o enseñar el total antes de ir a pagar: `{"price_id": "…", "seats": 3, "code": "ABCD-EFGH"}` (`seats` y `code` son opcionales).
+
+```json
+{"amount_cents": 0, "normal_cents": 0, "payments": 1, "seats": 3, "currency": "EUR", "tax_included": true}
+```
+
+`amount_cents` es el total de hoy y `normal_cents`, el total sin descuento, el de después si `payments` no es `null`. Un código que no vale da `409 code_invalid`.
 
 ### Errores
 
@@ -239,50 +262,87 @@ descuentos con código no salen en el catálogo; el código se escribe al compra
 |---|---|---|
 | 400 | `bad_request` | Es un fallo de la web: regístralo |
 | 401 | `invalid_token` | Renueva el token; si no se puede, pide entrar otra vez |
-| 403 | `insufficient_scope`, `reauth_required` | Pide el permiso o que vuelva a entrar |
+| 403 | `insufficient_scope` | Vuelve a la sección 4 pidiendo el permiso que falta |
 | 404 | `not_found` | |
-| 409 | `already_subscribed`, `already_activated` | Lleva al portal o a sus licencias |
+| 409 | `already_subscribed` | Ya paga un plan: llévala al portal para cambiarlo |
+| 409 | `code_invalid` | «Ese código no vale.» Deja seguir sin él |
+| 409 | `student_required` | Llévala a comprobar su correo universitario |
+| 409 | `not_for_sale` | El precio ha cambiado: vuelve a pedir el catálogo |
+| 409 | `deleting` | La cuenta se está borrando: se cancela desde Folio |
+| 409 | `nothing_to_manage` | No hay pagos que gestionar |
+| 409 | `billing_off` | Todavía no se puede comprar |
+| 409 | `already_activated` | La licencia ya está en otro servidor (C10) |
 | 429 | `rate_limited` | Espera lo que diga `Retry-After` |
 | 5xx | `unavailable` | Reintenta con espera creciente y avisa a la persona |
 
 Decide por `code`. `message` está en inglés y es para el registro: el texto que ve la gente lo pone la web, en español e inglés.
 
-## 6. Comprar **[POR HACER en `folio-cloud`]**
+## 6. Comprar **[C9]**
 
-1. En «Planes», la persona elige. Si no ha entrado, primero la sección 4.
-2. Tu servidor llama a `POST /web/v1/checkout`, con una cabecera `Idempotency-Key` nueva por cada intento:
+Cobra Stripe, en su propia página. Puede salir como vendedor «Link», que es de Stripe y se ocupa del IVA; lo decide el dueño en el servidor y
+**a la web no le cambia nada**.
+
+1. En «Planes», la persona elige. Si no ha entrado, primero la sección 4, y al volver sigue donde estaba.
+2. Tu servidor llama a `POST /web/v1/checkout`, con una cabecera `Idempotency-Key` nueva (un UUID) por cada intento; al reintentar el mismo, la misma:
 
    ```json
-   {"price_id": "<id de precio>", "seats": 1, "return_url": "https://minealexgames.com/es/folio/cuenta?pago=ok", "cancel_url": "https://minealexgames.com/es/folio/planes"}
+   {"price_id": "<id de precio>", "seats": 1, "code": null, "lang": "es",
+    "return_url": "https://minealexgames.com/es/folio/cuenta?pago=ok", "cancel_url": "https://minealexgames.com/es/folio/planes"}
    ```
 
-   Respuesta: `{"url": "https://…", "expires_ms": 1800000000000}`.
-3. Rediriges a `url`. **La tarjeta se escribe en la página del proveedor**, nunca en la web.
-4. El proveedor avisa **a `folio-cloud`** (`POST /billing/webhook/{proveedor}`), que comprueba la firma y cambia el plan.
-   La web no recibe ese aviso ni tiene la clave del proveedor.
-5. Al volver, consulta `GET /web/v1/account` cada 2 segundos, hasta 1 minuto, mientras enseñas «Confirmando el pago…».
+   Respuesta: `{"url": "https://…", "expires_ms": 1800000000000}`. `return_url` y `cancel_url` tienen que ser del mismo origen que la dirección de
+   vuelta registrada en la sección 4; si no, `bad_request`.
+3. Rediriges a `url` (303). **La tarjeta se escribe en la página de Stripe**, nunca en la web.
+4. Stripe avisa **a `folio-cloud`**, que comprueba la firma y cambia el plan. La web no interviene.
+5. Al volver, consulta `GET /web/v1/account` (o `GET /web/v1/licenses`) cada 2 segundos, hasta 1 minuto, mientras enseñas «Confirmando el pago…». Si se
+   acaba el minuto: «Está tardando más de lo normal. Te llegará un correo». No digas que ha fallado.
 
-**Llegar a `return_url` no significa haber pagado.** Cualquiera puede escribir esa dirección. Solo vale lo que diga
-`/web/v1/account`.
+**Llegar a `return_url` no significa haber pagado.** Cualquiera puede escribir esa dirección. Solo vale lo que diga la API.
 
-Cambiar de plan, tarjeta, facturas y cancelar: con `POST /web/v1/portal` (`{"return_url": "…"}` → `{"url": "…"}`).
+**Antes de pagar,** junto al botón: el total con impuestos, cada cuánto se cobra y que se renueva solo hasta cancelarlo. Con un plan `team`,
+elegir cuántas personas editan (mínimo 1).
 
-La app abrirá la web desde «Mejorar plan». Prevé `/{idioma}/folio/planes`, y que aguante parámetros de más sin romperse.
+### Gestionar el plan
+
+`POST /web/v1/portal` con `{"return_url": "…", "lang": "es", "to": null}` → `{"url": "…"}`. `to` lleva directo a una parte: `"plan"` (cambiar de plan
+o de número de editores), `"card"` (tarjeta) o `"cancel"` (cancelar); `null`, la portada con las facturas. La dirección dura poco: pídela al pulsar,
+nunca antes. Cancelar tiene que verse tan fácil como comprar.
+
+### Estudiante
+
+Está en «Mi cuenta» y también al elegir un plan con `student`:
+
+1. `POST /web/v1/student/start` con `{"email": "…", "lang": "es"}` → `{}`. Folio manda un código a ese correo. `409 not_academic`: «Ese correo no es de
+   una universidad que conozcamos», con la dirección de ayuda.
+2. `POST /web/v1/student/verify` con `{"code": "12345678"}` → `{"until_ms": …}`. `409 wrong_code` si no vale; tras 5 intentos hay que pedir otro.
+
+Vale un año. Cuando falten 30 días, enseña «Vuelve a comprobar tu correo». El correo universitario no cambia el de la cuenta. Es la única vez que la web
+pide un código, y es de este correo, no de entrar.
 
 ### Licencias de servidor propio (empresas)
 
 - Es un **pago único por versión mayor** (1.x, 2.x), no una suscripción, por tamaño: hasta 10 editores, hasta 50 o ilimitado.
-- **Activación:** el servidor de la empresa enseña una dirección de la web y un código corto. El administrador abre
-  `/{idioma}/folio/activar`, entra con la cuenta que compró la licencia, escribe el código, ve qué servidor lo pide y lo aprueba.
-- La página tiene que enseñar los datos del servidor **antes** de aprobar y avisar de que solo se apruebe si la persona acaba
-  de instalarlo. No aceptes el código directamente desde la dirección sin esa confirmación.
-- **Una licencia vale para un solo servidor.** Si ya está activada en otro, aprobarla devuelve `already_activated`: di «Esta licencia
-  ya está activada» y que hay que moverla desde el panel del servidor antiguo. Pedir el cambio cuando el antiguo se ha roto se hará
-  desde «Licencias»; su ruta está por definir.
+- Se compra igual (`checkout` con su precio). Una cuenta puede tener varias, y no tiene que ver con su plan.
+- `GET /web/v1/licenses` **[C9]**:
+
+  ```json
+  {"licenses": [{"id": "<uuid>", "product": "selfhost-teams-10", "name": {"es": "…", "en": "…"}, "major": 1, "max_editors": 10,
+                 "status": "unused", "bought_ms": 0, "server": null}]}
+  ```
+
+  `status`: `unused` (sin activar), `active`, `moving` (soltada de su servidor, se puede activar en otro) o `refunded` (devuelta: ya no vale). `server`:
+  `{"name": "…", "since_ms": 0}` si está activa.
+- **Activación (fase C10; déjala preparada con datos de mentira, sin enlazarla):** el servidor de la empresa enseña una dirección de la web y un código corto.
+  El administrador abre `/{idioma}/folio/activar`, entra con la cuenta que compró la licencia, escribe el código, ve qué servidor lo pide y lo aprueba.
+  - `GET /web/v1/activations/{código}` → `{"server": {"name": "…", "version": "1.0.0"}, "asked_ms": 0, "expires_ms": 0, "licenses": ["<uuid>"]}`: las que le valen.
+  - `POST …/approve` con `{"license_id": "<uuid>"}` → `{}`.
+  - La página tiene que enseñar los datos del servidor **antes** de aprobar y avisar de que solo se apruebe si la persona acaba
+    de instalarlo. No aceptes el código directamente desde la dirección sin esa confirmación.
+- **Una licencia vale para un solo servidor.** Para moverla, se suelta desde el panel del servidor antiguo.
 - Si se devuelve el pago, ese servidor se bloquea.
 - Particulares y familias se lo alojan gratis, sin licencia, con 6 cuentas como máximo.
 
-## 7. Descargas y actualizaciones **[EXISTE HOY]**
+## 7. Descargas y actualizaciones **[HECHO]**
 
 - **La web enseña y enlaza; los ficheros están en GitHub Releases** del repositorio público `Minealex2001/Folio-Phoenix`.
 - **La app se actualiza sola** desde un índice firmado en GitHub. Solo acepta descargas de GitHub y comprueba la firma, así que
@@ -319,18 +379,11 @@ Decidido por el dueño:
 - La beta cerrada será por **invitación**, con 1 GB por cuenta y sin pagos.
 - Las cuentas antiguas de la web de Minealex Games y del Folio anterior ya no existen. No hay nada que migrar.
 
-Propuesto y **sin confirmar**; no lo publiques como definitivo:
-
-| Plan | Precio orientativo | Idea |
-|---|---|---|
-| Gratis | 0 € | Sincronización cifrada, 500 MB |
-| Personal | 6 €/mes anual, 8 €/mes mensual | Unos 10 GiB, copias en la nube, publicar y compartir |
-| Estudiante | 3 €/mes anual | Lo mismo que Personal, con correo universitario |
-| Teams | 8 € por editor/mes anual, 10 € mensual | Libretas de equipo, roles y espacio común |
-| Teams autoalojado | Desde 200 €, pago único | Ver la sección 6 |
-
-En ese borrador, los dispositivos son ilimitados y quien solo lee no paga. Las funciones de la columna «Idea» **no están todas
-hechas**: no las anuncies como disponibles sin preguntarlo.
+- **Planes, precios, espacio y textos salen del catálogo.** Los pone el dueño en su panel: en la web no hay ninguno escrito, ni de ejemplo en
+  producción.
+- Los dispositivos son ilimitados en todos los planes, y quien solo lee o es invitado no paga.
+- Nada de letra pequeña ni de trucos: el precio total con impuestos, cuándo se renueva y cómo cancelar, siempre a la vista. Sin cuentas atrás
+  falsas ni casillas marcadas de antemano.
 
 ## 9. Seguridad: obligatorio
 
@@ -347,9 +400,9 @@ hechas**: no las anuncies como disponibles sin preguntarlo.
 
 Pon todo lo de Folio detrás de **un solo módulo** con dos versiones, elegidas por una variable de entorno:
 
-- `FOLIO_MODE=mock`: devuelve los JSON de este documento. Que se puedan ver todos los estados: sin plan, activo, pago fallido,
-  cancelado, cuenta `new`, error y servidor caído.
-- `FOLIO_MODE=live`: la API real, cuando exista.
+- `FOLIO_MODE=mock`: devuelve los JSON de este documento, con precios inventados. Que se puedan ver todos los estados: sin plan, activo, dado a mano,
+  pago fallido, cancelado, cuenta `new`, borrándose, con oferta, con `on: false`, cada error de la tabla y servidor caído.
+- `FOLIO_MODE=live`: la API real.
 
 **Contra el servidor real, en tu PC.** Desde el repositorio de Folio (hace falta Rust):
 
@@ -358,24 +411,63 @@ pwsh -NoProfile -File ./x.ps1 run -p folio-cloud -- --dev --data-dir $env:TEMP\f
 pwsh -NoProfile -File ./x.ps1 run -p folio-cloud -- admin web add web http://localhost:3000/api/folio/auth/callback --data-dir $env:TEMP\folio-web
 ```
 
-El segundo comando, con el primero en marcha, escribe `FOLIO_CLIENT_ID` y `FOLIO_CLIENT_SECRET`. El emisor es
+Con `--dev`, los pagos los hace un Stripe de mentira que va dentro del servidor **[C9]**: `checkout` lleva a una página con «Pagar», «Cancelar» y «Que falle», y
+se puede recorrer todo sin cuenta de Stripe. El segundo comando, con el primero en marcha, escribe `FOLIO_CLIENT_ID` y `FOLIO_CLIENT_SECRET`. El emisor es
 `http://localhost:23650`, escrito así: con `127.0.0.1` no coincide. Los códigos no se envían por correo; se leen en
 `http://localhost:23650/dev/last-code?email=<correo>`.
 
 El modo `mock` no debe poder activarse en producción. Variables previstas: `FOLIO_ISSUER`, `FOLIO_CLIENT_ID`,
 `FOLIO_CLIENT_SECRET`, `FOLIO_REDIRECT_URI`.
 
-## 11. Pendiente de decidir
+## 11. Pendiente de decidir (dueño)
 
-| Qué | Quién |
+| Qué | Mientras tanto |
 |---|---|
-| Proveedor de pago: Stripe (el IVA lo lleva el dueño) o un vendedor legal como Paddle o Lemon Squeezy (lo llevan ellos) | Dueño, con su gestoría |
-| Planes y precios definitivos; precio de las licencias de 50 editores e ilimitada | Dueño |
-| Condiciones de uso, privacidad, reembolsos y desistimiento | Dueño |
-| Fase C9 (pagos): el resto de la sección 5 y la sección 6 | Proyecto Folio |
+| Quién figura como vendedor: Stripe (se ocupa del IVA) o el dueño | A la web no le afecta |
+| Planes y precios definitivos | Salen del catálogo |
+| Condiciones de uso, privacidad, reembolsos y desistimiento | Páginas con el hueco hecho y «Pendiente». **No escribas tú textos legales.** No se puede cobrar sin ellas |
 
-**Este contrato puede cambiar al construirlo.** Cuando esté hecho, este documento se actualizará, se quitará
-**[POR HACER]** y será la referencia.
+## 12. Tu encargo
+
+Haz los pasos en orden. Cada uno se puede entregar por separado. Lee antes el código que ya tiene la web y sigue su diseño, sus componentes y su manera de
+traducir: esto es una sección más de minealexgames.com, no una web nueva. Todo en español e inglés, y usable a 360 px de ancho y con teclado.
+
+**Paso 1 · El módulo de Folio.** Un solo módulo de servidor (por ejemplo, `lib/folio/`) con los tipos de la sección 5, los modos `mock` y `live`, los errores por
+`code` y una caché corta. Ninguna pantalla llama a la API por su cuenta.
+- [ ] Con `FOLIO_MODE=mock` en producción, la compilación o el arranque falla.
+- [ ] Un campo desconocido o un plan con un `id` nuevo no rompe nada.
+
+**Paso 2 · Descargas** (sección 7). Es lo único que hoy funciona de verdad en internet: puede salir ya.
+- [ ] Detecta el sistema y ofrece su instalador, con los demás a un clic. En un teléfono no ofrece ningún instalador.
+- [ ] Si GitHub no responde, enseña la última lista guardada o un enlace a las versiones, nunca una página rota.
+
+**Paso 3 · Entrar** (sección 4), con una biblioteca de OpenID Connect.
+- [ ] `state`, `nonce` y PKCE comprobados; tokens solo en el servidor; el *refresh token* nuevo se guarda en cada uso, también con dos peticiones a la vez.
+- [ ] Tras entrar se vuelve a donde se estaba, y solo a rutas propias.
+- [ ] Cancelar en la página de Folio deja un mensaje claro, no un error.
+
+**Paso 4 · Planes.** Las tarjetas del catálogo, con «Al mes / Al año», la oferta y lo que incluye cada uno; aparte, «En tu propio servidor», con las licencias
+y que para particulares es gratis.
+- [ ] No hay ningún precio, nombre de plan ni espacio escrito en el código.
+- [ ] Se ve bien con 1 plan y con 8, sin precio mensual, con `on: false` y con el catálogo caído.
+- [ ] Quien ya tiene plan ve cuál es el suyo, y su botón dice «Cambiar» y va al portal.
+
+**Paso 5 · Mi cuenta.** Correo, plan y su estado, espacio, estudiante, licencias, facturas y pago, y cerrar sesión. Sin botón de borrar cuenta: se dice que se
+hace en Folio, en Ajustes › Folio Cloud.
+- [ ] Cada estado de la tabla de `plan.status` tiene su aspecto, también `given` y `deletes_ms`.
+
+**Paso 6 · Comprar y gestionar** (sección 6): resumen antes de pagar, código de descuento, ida a Stripe, «Confirmando el pago…», portal y estudiante.
+- [ ] Pulsar dos veces no crea dos pagos (misma `Idempotency-Key`).
+- [ ] Escribir a mano la dirección de vuelta no enseña que se ha pagado.
+- [ ] Volver atrás desde Stripe deja la página lista para intentarlo otra vez.
+
+**Paso 7 · Activar un servidor**, sin enlazar, con datos de mentira.
+
+**Pruebas:** automáticas del módulo (errores, renovación del token) y un recorrido de principio a fin en `mock`: entrar, comprar, volver, ver el plan y
+cancelar. Después, el mismo recorrido contra `folio-cloud --dev` (sección 10).
+
+**Al entregar, di:** qué pasos están, qué se ha probado y cómo, qué has tenido que suponer y qué falta aquí. **No hagas:** textos legales, precios, un formulario
+de tarjeta, claves de Stripe, analítica en «Mi cuenta», ni nada para vender en la app del móvil.
 
 ## Referencias
 
