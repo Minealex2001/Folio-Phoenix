@@ -308,5 +308,5 @@ a.row .row-title,.row-d{overflow-wrap:anywhere}
 .tools .d-value,.tools .d-n{flex:0 0 96px;min-width:0} .tools .d-until,.tools .d-from{flex:0 0 160px;min-width:0} .field input:disabled{color:var(--text-muted)}
 .stack .c4,.legend .c4{background:var(--warning)} .stack .c5,.legend .c5{background:var(--info)}
 .stack.all i:last-child{flex:none} .stack.all .c1{background:var(--cat1)} .stack.all .c2{background:var(--cat2)} .stack.all .c3{background:var(--cat3)} .stack.all .c4{background:var(--warning)} .stack.all .c5{background:var(--info)}
-@media (max-width:760px){ .nav.many .navi{flex:1 1 0;min-width:0;padding:0} .nav.many .navi.on .t{display:none} .pv{align-items:flex-start;text-align:left} }
+@media (max-width:760px){ .tools:has(>.field>#schoolD)>.field{flex:1 0 100%} .nav.many .navi{flex:1 1 0;min-width:0;padding:0} .nav.many .navi.on .t{display:none} .pv{align-items:flex-start;text-align:left} }
 .top > .select{margin-top:7px} .fold .in > .kv{padding-top:6px}
