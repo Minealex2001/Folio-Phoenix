@@ -430,3 +430,39 @@ async fn what_the_server_does_not_take() {
     comes(team, &b, &c, TeamRole::Reader).await;
     assert_eq!(role_of(&only(&c).await, &c), Some(TeamRole::Reader));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn as_many_edit_as_are_paid() {
+    let srv = Server::start(&[]);
+    let a = Client::signup(&srv, "ana@example.test", "a").await;
+    let b = Client::signup(&srv, "bea@example.test", "b").await;
+    let c = Client::signup(&srv, "carlos@example.test", "c").await;
+    pays(&srv, &a);
+    let db = srv.db();
+    db.set_grant(a.account, None).unwrap();
+    let seats = |n: u32| {
+        let far = folio_log::now_ms() + 86_400_000;
+        db.conn().execute("DELETE FROM subscriptions", []).unwrap();
+        db.conn().execute("INSERT INTO subscriptions(id, account_id, plan, every, seats, status, cents, next_cents, started, renews, seen_at) VALUES ('sub_x', ?1, 'team', 'month', ?2, 'active', 800, 800, 1, ?3, ?3)", rusqlite::params![a.account.to_string(), n, far]).unwrap();
+    };
+    seats(2);
+    let team = a.acct.create_team("Casa", "").await.unwrap();
+    // The space is of what is paid, not of who came.
+    let t = only(&a).await;
+    assert_eq!((t.editors, t.seats, t.quota_bytes), (1, Some(2), SPACE * 2));
+    a.acct.invite_to_team(team, Some(&b.email), TeamRole::Editor).await.unwrap();
+    assert_eq!(why(a.acct.invite_to_team(team, None, TeamRole::Editor).await.unwrap_err()), AccountError::NoSeats, "one was already sent");
+    b.acct.accept_team(&b.acct.team_invitations().await.unwrap()[0]).await.unwrap();
+    assert!(a.acct.settle_teams().await.unwrap());
+    // Who only reads takes no seat, until it is to edit.
+    comes(team, &a, &c, TeamRole::Reader).await;
+    assert_eq!(why(a.acct.set_team_role(team, c.account, TeamRole::Editor).await.unwrap_err()), AccountError::NoSeats);
+    seats(3);
+    a.acct.set_team_role(team, c.account, TeamRole::Editor).await.unwrap();
+    // With fewer paid nobody is put out, and the rest of the team goes on.
+    seats(1);
+    a.acct.rename_team(team, "Taller", "").await.unwrap();
+    let t = only(&a).await;
+    assert_eq!((t.editors, t.seats, t.quota_bytes), (3, Some(1), SPACE));
+    a.acct.set_team_role(team, c.account, TeamRole::Reader).await.unwrap();
+}
