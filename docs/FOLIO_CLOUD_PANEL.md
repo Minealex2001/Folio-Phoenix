@@ -107,7 +107,7 @@ Todo en `crates/cloud-server/src/billing/` (rutas en `panel.rs`). Un servidor pr
 |---|---|
 | `GET`, `PUT /api/billing` | `{on, stripe, managed, page, address}`. `stripe`: `live`, `test`, `dev` (el de mentira de `--dev`) o nulo. `PUT` admite además `key`, que nunca vuelve |
 | `GET`, `POST /api/discounts`, `PUT`, `DELETE /{id}`, `POST /{id}/stop` | Descuentos, con lo que hacen a cada precio (`on`). Uno que ya tiene alguien solo cambia de nombre, de fin y de cuántos |
-| `GET /api/subscriptions`, `GET /api/licenses` | Quién paga y qué se ha vendido, con el servidor de cada licencia y la clave de firma (`key`) |
+| `GET /api/subscriptions`, `GET /api/licenses` | Quién paga (`at`: su página en Stripe), los planes dados a mano (`given`) y qué se ha vendido, con el servidor de cada licencia y la clave de firma (`key`) |
 | `POST /api/licenses/{id}/free`, `/keep` | Contesta a quien pide mover una licencia. `free`, con passkey |
 | `GET`, `PUT /api/schools`, `DELETE /{domain}` | Centros de estudio que no están en las listas |
 

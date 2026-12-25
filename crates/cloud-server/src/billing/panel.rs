@@ -284,6 +284,10 @@ pub async fn subscriptions(State(a): State<Arc<Admin>>) -> Res {
     let v = a
         .app
         .db(|db| {
+            // Its page in Stripe; the pretend one has none.
+            let b = db.billing()?;
+            let (stripe, live) = b.account.rsplit_once('/').unwrap_or_default();
+            let base = (!b.key.is_empty() && stripe.starts_with("acct_")).then(|| format!("https://dashboard.stripe.com/{stripe}/{}subscriptions/", if live == "live" { "" } else { "test/" }));
             let names: Vec<(String, Value)> = db.discounts()?.into_iter().map(|(i, d)| (i, json!(d.name))).collect();
             let mut out = Vec::new();
             // In a month, what is paid now.
@@ -292,6 +296,7 @@ pub async fn subscriptions(State(a): State<Arc<Admin>>) -> Res {
                 let mut v = serde_json::to_value(&s)?;
                 v["email"] = json!(db.email_of(s.account)?.filter(|e| !e.starts_with("deleted:")));
                 v["discount"] = names.iter().find(|(i, _)| Some(i) == s.discount.as_ref()).map_or(Value::Null, |n| n.1.clone());
+                v["at"] = json!(base.as_ref().map(|u| format!("{u}{}", s.id)));
                 v["student"] = json!(s.cut.as_deref() == Some("student"));
                 if matches!(s.status, Status::Active | Status::PastDue) {
                     let all = s.next_cents * i64::from(s.seats.unwrap_or(1));
@@ -299,7 +304,7 @@ pub async fn subscriptions(State(a): State<Arc<Admin>>) -> Res {
                 }
                 out.push(v);
             }
-            Ok(json!({ "subscriptions": out, "month_cents": month }))
+            Ok(json!({ "subscriptions": out, "given": db.grants()?, "month_cents": month }))
         })
         .await?;
     Ok(Json(v).into_response())

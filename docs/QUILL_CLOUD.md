@@ -1,12 +1,14 @@
 # Quill Cloud
 
-Quill sin clave propia: lo pone el servidor. Pedido por el dueño el 2026-12-25. Maqueta: `crates/ui/mockup/quill-cloud/`, pendiente de su visto bueno. Todo
-lo que no lleva **(dueño)** es propuesta.
+Quill sin clave propia: lo pone el servidor. Pedido por el dueño el 2026-12-25. Maqueta: `crates/ui/mockup/quill-cloud/`, aprobada ese mismo día, con las
+gotas y precios de partida y dentro del mismo servidor. **(dueño)**: lo pidió expresamente.
 
 ## Qué es
 
 - **Varios proveedores y modelos (dueño).** Cada proveedor tiene sus claves (una o más, por turnos), su región, lo que guarda y su tope al mes.
-- **Balanceador (dueño).** La gente ve modelos con un nombre («Rápida», «Capaz»…). Cada uno se apoya en uno o varios pares proveedor y modelo:
+- **En Folio no salen nombres de modelos (dueño).** Se elige «Rápida» o «Capaz»; el modelo de verdad solo se ve en el panel. Las empresas que pueden recibir
+  el texto sí se dicen, en el permiso: es a quién se le da.
+- **Balanceador (dueño).** Cada nombre que ve la gente es una fila del panel. Cada uno se apoya en uno o varios pares proveedor y modelo:
   - «Por orden»: el primero que esté libre. «Repartir»: por porcentajes.
   - Uno que falla, contesta «demasiadas peticiones» o llega a su tope se salta. Se vuelve a probar a los 30 s, y luego cada vez más tarde, hasta 10 min.
   - Se cambia de proveedor solo antes de la primera palabra. Una respuesta empezada no se mezcla con otra: se dice que se cortó y no se cobra.

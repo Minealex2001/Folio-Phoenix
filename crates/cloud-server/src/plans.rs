@@ -188,6 +188,13 @@ impl Db {
         Ok((FREE.into(), self.plan(FREE)?.unwrap_or_default()))
     }
 
+    /// The plans given by hand that still are.
+    pub fn grants(&self) -> Result<Vec<serde_json::Value>> {
+        let mut st = self.conn.prepare("SELECT g.account_id, g.plan, g.until, a.email FROM plan_grants g JOIN accounts a ON a.id = g.account_id WHERE a.deleted_at IS NULL AND (g.until IS NULL OR g.until > ?1) ORDER BY g.at DESC")?;
+        let v = st.query_map([now_ms()], |r| Ok(serde_json::json!({ "account": r.get::<_, String>(0)?, "plan": r.get::<_, String>(1)?, "until": r.get::<_, Option<i64>>(2)?, "email": r.get::<_, String>(3)? })))?;
+        Ok(v.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The plan given by hand, also one that ended.
     pub fn grant_of(&self, account: Uuid) -> Result<Option<(String, Option<i64>)>> {
         Ok(self.conn.query_row("SELECT plan, until FROM plan_grants WHERE account_id = ?1", [account.to_string()], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)

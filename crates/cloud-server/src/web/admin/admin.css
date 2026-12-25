@@ -311,3 +311,10 @@ a.row .row-title,.row-d{overflow-wrap:anywhere}
 @media (max-width:760px){ .tools:has(>.field>#schoolD)>.field{flex:1 0 100%} .nav.many .navi{flex:1 1 0;min-width:0;padding:0} .nav.many .navi.on .t{display:none} .pv{align-items:flex-start;text-align:left} }
 .top > .select{margin-top:7px} .fold .in > .kv{padding-top:6px}
 .bigcode{font-size:22px;letter-spacing:.12em}
+
+/* a plan as the website tells it, beside its form */
+.pgrid{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:24px;align-items:start} .pgrid > div{display:flex;flex-direction:column;gap:24px;min-width:0} .pgrid .side2{position:sticky;top:24px;gap:10px}
+.pcard{display:flex;flex-direction:column;gap:14px;padding:20px;border-radius:12px;border:1px solid var(--border);background:var(--surface);transition:opacity .2s} .pcard.off{opacity:.6}
+.pcard .n{font-family:var(--serif);font-size:20px;font-weight:600;color:var(--text-strong);overflow-wrap:anywhere} .pcard p{margin:0;color:var(--text-muted);font-size:13px;overflow-wrap:anywhere} .pcard .big{white-space:normal;font-size:22px}
+.pcard ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px;font-size:13px;color:var(--text-secondary)} .pcard li{display:flex;gap:8px} .pcard li .ic{color:var(--accent);margin-top:2px;flex:none} .pcard s{color:var(--text-muted);font-size:.8em}
+@media (max-width:1080px){ .pgrid{grid-template-columns:minmax(0,1fr)} .pgrid .side2{position:static;max-width:420px} }

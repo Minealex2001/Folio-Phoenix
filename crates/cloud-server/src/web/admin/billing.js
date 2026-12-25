@@ -28,7 +28,7 @@ const BILL = (() => {
   const SUBS = [null, 'active', 'past_due', 'cancelled', 'ended'];
   let form = null, // the discount being written: it stays until another one is
     stripeOpen = false, more = false, school = '';
-  S.subF = S.licF = 0;
+  S.subF = S.licF = S.pvL = 0;
 
   Object.assign(SAID, Object.fromEntries(['key_refused', 'no_stripe', 'no_address', 'living', 'no_key', 'code_taken', 'free_mail', 'held', 'offered',
     ...['page', 'key', 'name', 'value', 'to', 'code', 'until', 'max', 'domain'].map(f => 'bad_' + f)].map(k => [k, 'pay.' + k])));
@@ -97,6 +97,21 @@ const BILL = (() => {
   function offChip(p) {
     const d = discounts().filter(d => d.state === 'on' && d.on.some(x => x.plan === p.id)).sort((a, b) => !!a.code - !!b.code)[0];
     return d ? chip('−' + off(d) + (d.code ? ' ' + t('disc.with_code') : ''), 'acc') : '';
+  }
+
+  // ---------- a plan as the website will tell it: its look is the website's ----------
+  function onWeb(id, x, def) {
+    const was = S.lang, L = [['Español'], ['English']];
+    let card;
+    S.lang = S.pvL ? 'en' : 'es';
+    try {
+      const deal = discounts().filter(d => d.state === 'on' && !d.code).flatMap(d => d.on).filter(o => o.plan === id);
+      const price = [['once', x.once], ['year', x.year], ['month', x.month]].filter(([k, c]) => c != null && (k === 'once') === !!x.license).map(([k, c], i) => {
+        const after = Math.min(c, ...deal.filter(o => o.every === k && o.cents === c).map(o => o.after)), text = perText(after, k) + (x.team ? ' ' + t('plan.per_seat') : '');
+        return `<div class="${i ? 'note' : 'big'}">${after < c ? `<s>${esc(money(c))}</s> ` : ''}${esc(text)}</div>`; });
+      card = `<div class="pcard ${x.on_sale || id === 'free' ? '' : 'off'}" lang="${S.lang}"><b class="n">${esc(planName(x.name))}</b>${planName(x.about) !== t('plan.unnamed') ? `<p>${esc(planName(x.about))}</p>` : ''}<div>${price.join('') || `<div class="big">${T(id === 'free' ? 'plan.web_free' : 'plan.no_price')}</div>`}</div><ul>${planLine(x, def).map(l => `<li>${ic('check', 14)}<span>${esc(l)}</span></li>`).join('')}</ul></div>`;
+    } finally { S.lang = was; }
+    return `<div class="side2"><h2 class="sec-l">${T('plan.web')}</h2>${seg('pvL', L, S.pvL)}${card}<div class="note">${T(x.on_sale || id === 'free' ? 'plan.web_text' : 'plan.web_off')}</div></div>`;
   }
 
   V.discounts = () => top(t('nav.plans'), btn(t('disc.new'), 'discNew', {icon: 'plus'})) + tabs(1) + guard('discounts', 3, ({discounts: D}) => {
@@ -176,12 +191,13 @@ const BILL = (() => {
   const subBadge = s => (s.status === 'active' ? '' : chip(t('sub.' + s.status), s.status === 'past_due' ? 'warn' : '')) + (s.discount && s.status !== 'ended' ? chip(s.discount, 'acc') : '');
   const total = L => { const n = {}; for (const s of L) n[s.plan] = (n[s.plan] || 0) + 1; return Object.entries(n).sort((a, b) => b[1] - a[1]); };
 
-  V.subs = () => top(t('nav.subs'), '', testChip()) + guard('subs', 5, ({subscriptions: L, month_cents}) => {
-    if (!L.length) return empty('credit-card', t('sub.empty'), link(t('sub.see_plans'), '#/plans'));
+  V.subs = () => top(t('nav.subs'), '', testChip()) + guard('subs', 5, ({subscriptions: L, given: G, month_cents}) => {
+    const hand = G.length ? sec(t('sub.given'), grp(G.map(g => row(mailOf(g), nameOf(g.plan), val(g.until ? t('disc.until_at', {date: date(g.until)}) : t('disc.no_end')), {href: open(g), icon: 'gift'})))) : '';
+    if (!L.length) return empty('credit-card', t('sub.empty'), link(t('sub.see_plans'), '#/plans')) + hand;
     const f = SUBS[S.subF], list = f ? L.filter(s => s.status === f) : L, now = L.filter(s => s.status !== 'ended'), by = total(now), cat = i => 'c' + (i % 5 + 1);
     return grp([`<div class="row"><div class="row-h"><div class="row-t"><div class="row-title"><span>${T('sub.n', {n: now.length})}</span></div></div><span class="big">${esc(perText(month_cents, 'month'))}</span></div>${by.length ? `<div class="stack all" aria-hidden="true">${by.map(([, n], i) => `<i class="${cat(i)}" data-w="${(n / now.length * 100).toFixed(2)}"></i>`).join('')}</div><div class="legend">${by.map(([p, n], i) => `<div><span><i class="${cat(i)}"></i>${esc(nameOf(p))}</span><b>${num(n)}</b></div>`).join('')}</div>` : ''}</div>`])
       + seg('subF', SUBS.map(k => [t('sub.f_' + (k || 'all')), k ? L.filter(s => s.status === k).length : L.length]), S.subF)
-      + (list.length ? grp(list.map(s => row(mailOf(s), `${nameOf(s.plan)} · ${subWhen(s)}`, val(subPrice(s)), {href: open(s), badgeH: subBadge(s)}))) : empty('credit-card', t('state.none_here'))); });
+      + (list.length ? grp(list.map(s => row(mailOf(s), `${nameOf(s.plan)} · ${subWhen(s)}`, val(subPrice(s)), {href: open(s), badgeH: subBadge(s)}))) : empty('credit-card', t('state.none_here'))) + hand; });
 
   const LIC = {unused: '', active: 'acc', moving: 'warn', refunded: 'dang'};
   const licMore = l => [l.status === 'active' ? l.server : '', l.status === 'active' && !l.fixed ? t('lic.until', {date: date(l.watched_until)}) : '', l.refunded && l.active ? l.fixed ? t('lic.keeps') : l.seen < l.refunded ? t('lic.will_stop') : '' : ''].filter(Boolean);
@@ -194,7 +210,7 @@ const BILL = (() => {
 
   const subOf = a => data('subs')?.subscriptions.find(s => s.account === a.id && s.status !== 'ended');
   const accRows = (a, offer) => { const s = subOf(a);
-    return s ? [row(nameOf(s.plan), subWhen(s), val(subPrice(s)), {icon: 'credit-card', badgeH: subBadge(s)}), offer && row(t('sub.other'), '', btn(t('one.plan_give'), 'give'), {icon: 'gift'})] : []; };
+    return s ? [row(nameOf(s.plan), subWhen(s), val(subPrice(s)) + (s.at ? `<a class="btn" href="${esc(s.at)}" target="_blank" rel="noopener noreferrer">${ic('external-link')}<span>${T('sub.in_stripe')}</span></a>` : ''), {icon: 'credit-card', badgeH: subBadge(s)}), offer && row(t('sub.other'), '', btn(t('one.plan_give'), 'give'), {icon: 'gift'})] : []; };
   const accLicenses = a => { const L = data('licenses')?.licenses.filter(l => l.account === a.id) || []; return L.length ? sec(t('nav.licenses'), grp(L.map(l => licRow(l, nameOf(l.plan), '')))) : ''; };
   const sold = id => { const n = data('licenses')?.licenses.filter(l => l.plan === id).length; return n == null ? '' : n ? t('lic.sold', {n}) : t('lic.none_sold'); };
   const homeRow = () => { const d = data('subs'), n = data('licenses')?.licenses.filter(l => l.move_asked).length; return (n ? [row(t('lic.asked_n', {n}), '', '', {href: '#/licenses', icon: 'shield-check'})] : []).concat(d ? [row(t('nav.subs'), d.month_cents ? perText(d.month_cents, 'month') : '', val(num(d.subscriptions.filter(s => s.status !== 'ended').length)), {href: '#/subs', icon: 'credit-card'})] : []); };
@@ -258,7 +274,7 @@ const BILL = (() => {
   // A field already typed in does not follow its attribute.
   function after(v) { for (const i of $$('[data-d]', v)) { const x = i.dataset.d === 'school' ? school : form?.[i.dataset.d] ?? ''; if (i.value !== x && !(i.validity.badInput)) i.value = x; } }
 
-  return {TABS, tabs, till, offChip, sold, subOf, accRows, accLicenses, homeRow, waiting, typed, after,
+  return {TABS, tabs, till, offChip, onWeb, sold, subOf, accRows, accLicenses, homeRow, waiting, typed, after,
     needs: {plans: ['plans', 'licenses', 'overview', 'billing', 'schools', 'discounts'], plan: ['plans', 'licenses', 'overview', 'schools'], discounts: ['discounts', 'plans', 'overview', 'schools'], discount: ['discounts', 'plans', 'overview', 'schools'], students: ['schools', 'discounts', 'overview'], subs: ['subs', 'plans', 'billing', 'overview'], licenses: ['licenses', 'plans', 'billing', 'overview']},
     navOn: {plan: 'plans', discounts: 'plans', discount: 'plans', students: 'plans'}, titles: {discounts: 'disc.title', discount: 'disc.one', students: 'school.title'}};
 })();

@@ -386,7 +386,7 @@ const V = {
     const sw = (f, label, text = '') => row(t(label), text && t(text), `<button type="button" class="sw ${x[f] ? 'on' : ''}" role="switch" aria-checked="${!!x[f]}" aria-label="${T(label)}" data-act="planSet" data-arg="${f}"><i></i></button>`);
     const space = gb(x.space), over = p.over && !bad.space ? `<div class="note">${T('plan.over', {n: p.over})}</div>` : '';
     return back + `<header class="top"><div class="tt"><h1 tabindex="-1">${esc(planName(x))}</h1><div class="sub">${p.draft ? chip(t('plan.draft'), 'warn') : chip(t('plan.live'), 'acc')}<span>${esc(held(p, planNow(p)))}</span></div></div>${p.draft && p.published ? btn(t('plan.discard'), 'discard', {busy: S.busy.has('discard')}) : ''}${p.draft ? btn(t('plan.review'), 'publish', {v: 'pri', dis: Object.keys(bad).length > 0}) : ''}</header>`
-      + sec(t('plan.name'), box(fld('es', 'plan.es', {max: 40}) + fld('en', 'plan.en', {max: 40}), ['es', 'en']))
+      + '<div class="pgrid"><div>' + sec(t('plan.name'), box(fld('es', 'plan.es', {max: 40}) + fld('en', 'plan.en', {max: 40}), ['es', 'en']))
       + sec(t('plan.about'), box(fld('aboutEs', 'plan.es', {max: 200}) + fld('aboutEn', 'plan.en', {max: 200})))
       + (free ? '' : lic ? sec(t('plan.price'), box(fld('once', 'plan.once', {num: 1, suf: 'plan.eur', ph: 'plan.no_price'}), ['once']))
           + sec(t('plan.license'), p.published ? grp([row(t('plan.editors'), '', val(editors(e.was.license))), row(t('plan.major'), t('plan.major_text'), val(e.was.license.major + '.x'))])
@@ -398,7 +398,8 @@ const V = {
       + sec(t('plan.teams'), grp([sw('team', 'plan.has_team', 'plan.team_text')]))
       + sec(t('plan.pages'), grp([sw('publish', 'plan.has_publish')]))
       + sec(t('plan.backups'), `<div class="grp">${sw('backups', 'plan.has_backups', 'plan.backups_text')}<div class="fold ${x.backups ? 'open' : ''}"><div><div class="row"><div class="two">${fld('keep', 'plan.keep', {num: 1, suf: 'plan.copies'})}${fld('lock', 'plan.lock', {num: 1, suf: 'plan.days'})}</div>${bad.keep || bad.lock ? errLine(t(bad.keep || bad.lock)) : ''}</div></div></div></div>`))
-      + (p.id === 'free' ? '' : sec(t('one.section_plan'), grp([row(t('one.delete'), p.deletable ? t('plan.nobody') : held(p, planNow(p)) || t('plan.somebody'), btn(t('one.delete_do'), 'delPlan', {v: 'dan', dis: !p.deletable}))])));
+      + (p.id === 'free' ? '' : sec(t('one.section_plan'), grp([row(t('one.delete'), p.deletable ? t('plan.nobody') : held(p, planNow(p)) || t('plan.somebody'), btn(t('one.delete_do'), 'delPlan', {v: 'dan', dis: !p.deletable}))])))
+      + `</div>${BILL.onWeb(p.id, planOf(e), d.default_space)}</div>`;
   },
 
   pages() {
