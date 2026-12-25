@@ -46,6 +46,8 @@ pub struct QuillPainter {
     pub name: String,
     /// «46 gotas · quedan 1.412»
     pub cost: String,
+    /// What stopping one takes.
+    pub stopping: Option<String>,
     pub cloud: bool,
     /// The companies of Quill Cloud, to be said before the first one.
     pub who: Vec<QuillWho>,
@@ -153,11 +155,11 @@ impl Folio {
             Painter::Cloud { eu } => {
                 let i = cloud::now().unwrap_or_default();
                 let who = cloud::companies_of(&i, What::Picture, eu).into_iter().map(|w| QuillWho { name: w.name.clone(), about: cloud::about(w) }).collect();
-                QuillPainter { name: ProviderKind::Cloud.label().into(), cost: pictures::cost(), cloud: true, who }
+                QuillPainter { name: ProviderKind::Cloud.label().into(), cost: pictures::cost(), stopping: pictures::stopping(), cloud: true, who }
             }
             Painter::Own => {
                 let name = ProviderKind::OpenAi.label();
-                QuillPainter { name: name.into(), cost: tr!("quillui-draw-own-key", name = name), cloud: false, who: Vec::new() }
+                QuillPainter { name: name.into(), cost: tr!("quillui-draw-own-key", name = name), stopping: None, cloud: false, who: Vec::new() }
             }
         })
     }

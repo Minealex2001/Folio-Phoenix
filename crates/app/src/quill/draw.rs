@@ -93,6 +93,14 @@ impl Painter {
         }
     }
 
+    /// What stopping it takes, to be said next to «Parar».
+    pub fn stopping(&self) -> Option<String> {
+        match self {
+            Self::Cloud { .. } => pictures::stopping(),
+            Self::Own(_) => None,
+        }
+    }
+
     fn by(self) -> Result<By, folio_llm::LlmError> {
         match self {
             Self::Cloud { eu, given } => Ok(By::Cloud { eu, given }),
@@ -429,7 +437,7 @@ impl QuillHub {
                     .gap(t.space_2)
                     .text_size(t.text_sm)
                     .text_color(t.text_muted)
-                    .child(div().min_w_0().child(tr!("quillui-draw-drawing")))
+                    .child(div().min_w_0().child(tr!("quillui-draw-drawing")).children(self.painter().and_then(|p| p.stopping()).map(|s| div().text_size(t.text_xs).text_color(t.text_faint).child(s))))
                     .child(Button::new(("quill-draw-stop", n), tr_static!("quillui-draw-stop")).ghost().sm().on_click(cx.listener(move |this, _, _, cx| this.draw_stop(id, key, cx))));
                 fade_in(div().flex().flex_col().gap(t.space_2).child(blank(d.shape, SharedString::from(format!("quill-draw-blank-{key}")), t)).child(line), shown("doing", 0), t).into_any_element()
             }

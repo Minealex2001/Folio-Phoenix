@@ -507,7 +507,7 @@ class Pictures {
         snap("quill-cloud-consent")
         screen.runOnUiThread { phone.quill.waiting = null }
         // A picture: what it takes is said, and nothing goes before a yes.
-        val painter = QuillPainter("Quill Cloud", "46 gotas · quedan 1.412", true, who.takeLast(1))
+        val painter = QuillPainter("Quill Cloud", "46 gotas · quedan 1.412", "Si la paras, gasta igual sus 46 gotas.", true, who.takeLast(1))
         fun paint() { screen.runOnUiThread { phone.quill.painter = painter }; rest(900) }
         paint()
         press("quillui-draw-menu")

@@ -160,7 +160,7 @@ pub async fn ask(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> R
     tokio::task::spawn_blocking(move || {
         let app = seat.app.clone();
         let went = match &ask.task {
-            Some(t) => super::media::answer(&app, who, &id, &ask, t, &mut out, &stop),
+            Some(t) => super::media::answer(&app, who, &id, &ask, t, &mut out, &stop, &late),
             None => answer(&app, who, &id, &ask, &mut out, &stop),
         };
         let last = match went {

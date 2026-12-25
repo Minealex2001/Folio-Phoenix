@@ -107,6 +107,13 @@ pub fn cost() -> String {
     }
 }
 
+/// «Si la paras, gasta igual sus 46 gotas.» `None`: what is asked of Quill Cloud is not counted.
+pub fn stopping() -> Option<String> {
+    let i = cloud::now()?;
+    i.ink.as_ref()?;
+    cloud::takes(&i, What::Picture, 0).map(|n| tr!("quillcore-pictures-stopping", n = n, shown = number(n).as_str()))
+}
+
 /// «OpenAI · 46 gotas»
 pub fn made_by(by: &str, drops: Option<i64>) -> String {
     match drops {

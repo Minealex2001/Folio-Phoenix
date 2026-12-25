@@ -5,6 +5,7 @@
 //! As with the questions, **nothing of what is heard, said or drawn is kept or logged**.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use folio_cloud_proto::Uuid;
@@ -29,7 +30,7 @@ fn cost(r: &Route, ms: Option<i64>) -> i64 {
     ms.map_or(r.each, |ms| i64::try_from((i128::from(r.each) * i128::from(ms.max(0)) + 59_999) / 60_000).unwrap_or(i64::MAX))
 }
 
-pub(super) fn answer(app: &Arc<App>, who: Uuid, id: &[u8], a: &Ask, task: &Task, out: &mut Out, stop: &CancelToken) -> anyhow::Result<Done> {
+pub(super) fn answer(app: &Arc<App>, who: Uuid, id: &[u8], a: &Ask, task: &Task, out: &mut Out, stop: &CancelToken, late: &AtomicBool) -> anyhow::Result<Done> {
     let count = !app.is_own();
     let lock = || app.db.lock().unwrap_or_else(|e| e.into_inner());
     let (name, ms) = match task {
@@ -92,8 +93,14 @@ pub(super) fn answer(app: &Arc<App>, who: Uuid, id: &[u8], a: &Ask, task: &Task,
             let ms = ms.map(|ms| ms.max(seconds.map_or(0, |s| i64::from(s) * 1000 - 999)));
             (p, Took { cost: cost(r, ms), ..took(p, r, 0, 0, 0) }, piece)
         }
-        Err(n) => {
-            lock().ink_end(id, who, None, count)?;
+        Err((n, asked)) => {
+            // Who stops a picture pays for it: whoever was drawing it charges for it all the same. Not if it was
+            // the server that got tired of waiting.
+            let t = asked.filter(|_| ms.is_none() && !late.load(Ordering::SeqCst)).map(|(p, r)| Took { cost: cost(r, ms), ..took(p, r, 0, 0, 0) });
+            if t.is_some() {
+                folio_log::info("ink: a picture was stopped, and paid", &[]);
+            }
+            lock().ink_end(id, who, t.as_ref(), count)?;
             return no(n);
         }
     };
@@ -128,14 +135,14 @@ fn one(cfg: &ProviderConfig, task: &Task, stop: &CancelToken) -> Result<(Piece, 
     }
 }
 
-/// Ask one after another until one does it.
-fn each<'a, T>(app: &App, talk: &str, near: &'a [(Provider, Route)], stop: &CancelToken, f: impl Fn(&ProviderConfig) -> Result<T, LlmError>) -> Result<(&'a Provider, &'a Route, T), No> {
+/// Ask one after another until one does it. With the error, whom it was stopped while asking.
+fn each<'a, T>(app: &App, talk: &str, near: &'a [(Provider, Route)], stop: &CancelToken, f: impl Fn(&ProviderConfig) -> Result<T, LlmError>) -> Result<(&'a Provider, &'a Route, T), (No, Option<(&'a Provider, &'a Route)>)> {
     let (mut why, begun) = (No::Busy, Instant::now());
     for (p, r) in near {
         let Some(kind) = p.kind() else { continue };
         for (kid, secret) in secrets(app, p) {
             if stop.is_cancelled() {
-                return Err(No::Cut);
+                return Err((No::Cut, None));
             }
             let cfg = ProviderConfig { kind, base_url: p.url().into(), model: r.model.clone(), api_key: secret, timeout: SILENT };
             match f(&cfg) {
@@ -149,10 +156,10 @@ fn each<'a, T>(app: &App, talk: &str, near: &'a [(Provider, Route)], stop: &Canc
                         why = n.unwrap_or(why);
                         break;
                     }
-                    Next::Stop => return Err(No::Cut),
+                    Next::Stop => return Err((No::Cut, Some((p, r)))),
                 },
             }
         }
     }
-    Err(why)
+    Err((why, None))
 }

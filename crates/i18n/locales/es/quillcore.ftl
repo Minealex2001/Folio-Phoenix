@@ -61,6 +61,10 @@ quillcore-pictures-cost = { $n ->
     [one] 1 gota
    *[other] { $shown } gotas
  } · quedan { $left }
+quillcore-pictures-stopping = { $n ->
+    [one] Si la paras, gasta igual su gota.
+   *[other] Si la paras, gasta igual sus { $shown } gotas.
+ }
 quillcore-pictures-drops = { $n ->
     [one] 1 gota
    *[other] { $shown } gotas

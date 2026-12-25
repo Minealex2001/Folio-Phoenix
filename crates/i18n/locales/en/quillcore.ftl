@@ -61,6 +61,10 @@ quillcore-pictures-cost = { $n ->
     [one] 1 drop
    *[other] { $shown } drops
  } · { $left } left
+quillcore-pictures-stopping = { $n ->
+    [one] Stopping it still uses its drop.
+   *[other] Stopping it still uses its { $shown } drops.
+ }
 quillcore-pictures-drops = { $n ->
     [one] 1 drop
    *[other] { $shown } drops

@@ -47,6 +47,9 @@ impl Model {
                 let body = String::from_utf8_lossy(&body).into_owned();
                 let model = body.split("name=\"model\"\r\n\r\n").nth(1).and_then(|m| m.split("\r\n").next()).unwrap().to_string();
                 h2.lock().unwrap().push(Heard { key: bearer(&headers), body: Value::from(body.clone()) });
+                if model == "slow" {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
                 if model == "down" {
                     return (StatusCode::INTERNAL_SERVER_ERROR, body).into_response();
                 }
@@ -57,6 +60,9 @@ impl Model {
                 let model = body["model"].as_str().unwrap().to_string();
                 let echo = body.to_string();
                 h3.lock().unwrap().push(Heard { key: bearer(&headers), body });
+                if model == "slow" {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
                 if model == "prude" { (StatusCode::BAD_REQUEST, echo).into_response() } else { axum::Json(json!({ "data": [{ "b64_json": "iVBORw0KGgo=" }] })).into_response() }
             }))
             .layer(axum::extract::DefaultBodyLimit::disable());

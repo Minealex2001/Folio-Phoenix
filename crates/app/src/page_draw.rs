@@ -259,7 +259,7 @@ impl PageView {
                     .flex()
                     .items_center()
                     .gap(t.space_2)
-                    .child(small(tr!("quillui-draw-drawing")))
+                    .child(small(tr!("quillui-draw-drawing")).min_w_0().children(iv::hub(cx).and_then(|h| h.read(cx).painter()).and_then(|p| p.stopping()).map(|s| div().text_size(t.text_xs).text_color(t.text_faint).child(s))))
                     .child(Button::new("page-draw-stop", tr_static!("quillui-draw-stop")).ghost().sm().on_click(on(|p, _, cx| p.draw_stop(cx))));
                 fade_in(div().flex().flex_col().gap(t.space_2).child(draw::blank(DrawShape::Wide, "page-draw-blank".into(), &t)).child(line), key, &t).into_any_element()
             }

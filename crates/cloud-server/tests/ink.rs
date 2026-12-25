@@ -335,7 +335,26 @@ async fn recordings_and_pictures() {
         let was = left(&srv, &c);
         assert_eq!(ask(&srv, &c, &draw(DrawShape::Tall)).1.unwrap_err(), No::Refused);
         assert_eq!(left(&srv, &c), was);
-        set(&|s| (s.picture.routes[0].model, s.pictures_day) = ("good".into(), Some(1)));
+
+        // Stopped while it was being drawn, it is paid whole; a recording is not.
+        for (slow, t, takes) in [("picture", draw(DrawShape::Tall), 46_000), ("voice", task(hear(1000)), 0)] {
+            set(&|s| if slow == "picture" { s.picture.routes[0].model = "slow".into() } else { s.voice.routes[0].model = "slow".into() });
+            let was = left(&srv, &c).0;
+            m.heard();
+            let r = send(&srv, &c, &t.seal(&info(&srv, &c).key, c.account).unwrap());
+            let begun = std::time::Instant::now();
+            while m.heard().is_empty() {
+                assert!(begun.elapsed().as_secs() < 10, "it was never asked");
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            drop(r);
+            while srv.db().conn().query_row("SELECT COUNT(*) FROM ink_use WHERE hold > 0", [], |r| r.get::<_, i64>(0)).unwrap() > 0 {
+                assert!(begun.elapsed().as_secs() < 20, "it goes on by itself");
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert_eq!(was - left(&srv, &c).0, takes, "{slow}");
+        }
+        set(&|s| (s.voice.routes[0].model, s.picture.routes[0].model, s.pictures_day) = ("longer".into(), "good".into(), Some(1)));
         assert_eq!(ask(&srv, &c, &draw(DrawShape::Tall)).1.unwrap_err(), No::Today);
         ask(&srv, &c, &task(hear(1000))).1.unwrap();
 

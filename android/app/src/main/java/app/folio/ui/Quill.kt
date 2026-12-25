@@ -321,7 +321,10 @@ private fun Drawn(phone: Phone, q: QuillState, d: QuillDraw) {
             DrawLook.DRAWING -> Column {
                 Box(Modifier.fillMaxWidth().aspectRatio(d.ratio).clip(shape).background(colors.surface), Alignment.Center) { Beat() }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("quillui-draw-drawing"), Modifier.weight(1f), colors.muted, style = MaterialTheme.typography.labelMedium)
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("quillui-draw-drawing"), color = colors.muted, style = MaterialTheme.typography.labelMedium)
+                        q.painter?.stopping?.let { Text(it, color = colors.muted, style = MaterialTheme.typography.labelSmall) }
+                    }
                     TextBtn(tr("quillui-draw-stop")) { q.drawStop(d.key) }
                 }
             }

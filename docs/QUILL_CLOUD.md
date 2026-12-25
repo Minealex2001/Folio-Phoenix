@@ -76,7 +76,8 @@ demostrado su contraseña. La misma pregunta enviada dos veces no se contesta do
 
 - Al proveedor solo le llega un identificador de conversación, distinto para cada proveedor, para que use su caché.
 - Si quien pregunta para la respuesta, paga lo que se llegó a escribir. Si queda poca tinta, se pide una respuesta más corta.
-- Una imagen o una parte de una grabación que se para no gasta tinta, aunque el proveedor pueda cobrarla. Tampoco cuenta para el tope de imágenes al día. Pendiente de que lo decida el dueño.
+- Una imagen que se para mientras se dibuja se paga entera y cuenta para el tope del día (dueño, 2026-12-25): el proveedor ya la cobra. Folio lo dice junto a «Parar». Igual si se corta la conexión. No, si es el servidor quien se cansa de esperar.
+- Una parte de una grabación que se para no gasta tinta.
 - Pruebas: `crates/cloud-server/tests/ink.rs`; una busca lo preguntado y lo contestado en todos los ficheros del servidor.
 
 ### Voz e imágenes
