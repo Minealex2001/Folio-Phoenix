@@ -1404,6 +1404,10 @@ impl Render for FolioApp {
         crate::attach::set_synced(self.cloud.read(cx).syncs_open());
         let t = tokens(cx).clone();
         self.cloud_here(cx);
+        // Nothing has had the keys yet (Folio just opened on Inicio): the shortcuts work from the start.
+        if window.focused(cx).is_none() {
+            window.focus(&self.keys_focus, cx);
+        }
         let phone = t.phone.is_some();
         #[cfg(target_arch = "wasm32")]
         if self.sec.onboarding.is_none() {
