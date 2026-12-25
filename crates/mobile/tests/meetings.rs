@@ -60,8 +60,8 @@ fn a_meeting_is_recorded_heard_and_kept() {
     assert_eq!(f.ears().language, None);
     let nb = f.create_notebook("Casa".into()).unwrap();
 
-    let r = nb.clone().meeting_record("Vecinos".into(), None).unwrap();
-    assert!(nb.clone().meeting_record("Otra".into(), None).is_err(), "one at a time");
+    let r = nb.clone().meeting_record("Vecinos".into(), None, false).unwrap();
+    assert!(nb.clone().meeting_record("Otra".into(), None, false).is_err(), "one at a time");
     r.feed(sound(1500, true));
     r.feed(sound(1500, false));
     wait("the first line", || r.now().heard == 1);
@@ -117,7 +117,7 @@ fn a_meeting_is_recorded_heard_and_kept() {
     assert_eq!(nb.page(page.clone()).unwrap().title, "Junta");
 
     // Heard again from what is kept, and then without its audio.
-    let r = nb.clone().meeting_hear(page.clone(), block.clone()).unwrap();
+    let r = nb.clone().meeting_hear(page.clone(), block.clone(), false).unwrap();
     wait("heard again", || r.now().look == RecordLook::Done);
     let m = nb.meeting(page.clone(), block.clone()).unwrap();
     assert_eq!((m.turns[1].text.as_str(), m.audio), ("El informe, para el viernes.", AudioLook::Here));
@@ -129,7 +129,7 @@ fn a_meeting_is_recorded_heard_and_kept() {
     assert_eq!(lost.len(), 1);
     assert_eq!((lost[0].title.as_str(), lost[0].recorded_ms), ("Vecinos", 10_000));
     nb.trash_page(page).unwrap();
-    let r = nb.clone().meeting_recover(lost[0].id.clone()).unwrap();
+    let r = nb.clone().meeting_recover(lost[0].id.clone(), false).unwrap();
     wait("recovered", || r.now().look == RecordLook::Done);
     let list = nb.meetings().unwrap();
     assert_eq!((list.len(), list[0].duration_ms, list[0].look), (1, 10_000, MeetingLook::Heard));
@@ -143,7 +143,7 @@ fn with_no_model_the_audio_is_kept_and_heard_later() {
     let f = folio(d.path());
     let nb = f.create_notebook("Casa".into()).unwrap();
     let home = nb.create_page(None, "Obra".into()).unwrap();
-    let r = nb.clone().meeting_record("Visita".into(), Some(home.clone())).unwrap();
+    let r = nb.clone().meeting_record("Visita".into(), Some(home.clone()), false).unwrap();
     assert!(!r.now().hears);
     r.feed(sound(1500, true));
     r.feed(sound(1000, false));
@@ -154,7 +154,7 @@ fn with_no_model_the_audio_is_kept_and_heard_later() {
     let one = &nb.meetings().unwrap()[0];
     assert_eq!((one.page.as_str(), one.look), (home.as_str(), MeetingLook::Audio));
     std::fs::write(d.path().join("ears.txt"), "Aquí va la ventana.").unwrap();
-    let r = nb.clone().meeting_hear(one.page.clone(), one.block.clone()).unwrap();
+    let r = nb.clone().meeting_hear(one.page.clone(), one.block.clone(), false).unwrap();
     wait("it is heard", || r.now().look == RecordLook::Done);
     let m = nb.meeting(one.page.clone(), one.block.clone()).unwrap();
     assert_eq!((m.look, m.turns[0].text.as_str()), (MeetingLook::Heard, "Aquí va la ventana."));
@@ -175,7 +175,7 @@ fn whisper_hears_a_sample() {
         std::thread::sleep(Duration::from_millis(200));
     }
     let nb = f.create_notebook("Casa".into()).unwrap();
-    let r = nb.clone().meeting_record("Muestra".into(), None).unwrap();
+    let r = nb.clone().meeting_record("Muestra".into(), None, false).unwrap();
     assert!(r.now().hears);
     let all = std::fs::read(sample).unwrap();
     for c in all[44..].chunks(3200) {

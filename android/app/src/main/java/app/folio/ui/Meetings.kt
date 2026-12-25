@@ -40,6 +40,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -76,6 +78,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.folio.Asked
 import app.folio.Phone
 import app.folio.Starting
 import app.folio.Place
@@ -144,6 +147,65 @@ fun meetingName(): String = trOf("mobile-meet-default", "day" to dayShort(LocalD
 
 private val TONGUES = listOf(null, "es", "en")
 
+/** Where it is transcribed: here, or in Quill Cloud at the end. */
+@Composable
+private fun Hears(here: String, far: Boolean, line: String, onPick: (Boolean) -> Unit) {
+    @Composable fun one(icon: String, name: String, sub: String, on: Boolean, f: () -> Unit) {
+        val shape = RoundedCornerShape(16.dp)
+        val edge by androidx.compose.animation.animateColorAsState(if (on) colors.accent else colors.line, label = "edge")
+        val back by androidx.compose.animation.animateColorAsState(if (on) colors.accentSoft else colors.surface, label = "back")
+        Row(Modifier.fillMaxWidth().clip(shape).background(back).border(1.dp, edge, shape).selectable(on, role = Role.RadioButton, onClick = f).heightIn(min = 58.dp).padding(14.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Glyph(icon, null, size = 20.dp, tint = if (on) colors.accentText else colors.muted)
+            Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
+                Text(name, color = colors.strong, style = MaterialTheme.typography.bodyMedium)
+                Text(sub, color = colors.muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Box(Modifier.size(18.dp).clip(CircleShape).border(if (on) 5.dp else 1.5.dp, if (on) colors.accent else colors.lineStrong, CircleShape))
+        }
+    }
+    Column(Modifier.selectableGroup(), Arrangement.spacedBy(8.dp)) {
+        one("smartphone", tr("mobile-far-here"), here, !far) { onPick(false) }
+        one("cloud", "Quill Cloud", tr("meet-far-cloud-sub"), far) { onPick(true) }
+        AnimatedVisibility(far) { Text(line, Modifier.padding(horizontal = 4.dp), colors.muted, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+/** Before anything of this notebook goes to who draws or who listens. */
+@Composable
+fun CloudAsk(phone: Phone, a: Asked) {
+    val close = { phone.quill.asked = null }
+    Sheet(close) {
+        if (a.who.isEmpty()) {
+            Text(trOf("quillset-consent-title-ask", "name" to a.name), color = colors.strong, style = MaterialTheme.typography.titleLarge)
+            Text(a.sent, Modifier.padding(top = 6.dp), colors.second, style = MaterialTheme.typography.bodyMedium)
+        } else {
+            Text(tr("quillset-cloud-before"), color = colors.strong, style = MaterialTheme.typography.titleLarge)
+            Text(a.sent + " " + tr("quillset-cloud-one-of"), Modifier.padding(top = 6.dp, bottom = 8.dp), colors.second, style = MaterialTheme.typography.bodyMedium)
+            for (w in a.who) Column(Modifier.padding(vertical = 4.dp)) {
+                Text(w.name, color = colors.strong, style = MaterialTheme.typography.labelLarge)
+                Text(w.about, color = colors.muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(tr("mobile-quill-cloud-again"), Modifier.padding(top = 6.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+        }
+        Btn(tr("mobile-far-allow"), Modifier.padding(top = 16.dp).fillMaxWidth()) { close(); a.yes() }
+        TextBtn(tr("mobile-far-not-now"), Modifier.align(Alignment.CenterHorizontally), close)
+    }
+}
+
+/** An old one: where, and what it takes. */
+@Composable
+private fun HearSheet(phone: Phone, ready: Boolean, ms: Long, again: Boolean, onClose: () -> Unit, go: (Boolean) -> Unit) {
+    val app = phone.getApplication<app.folio.FolioPhone>()
+    var far by remember { mutableStateOf(!ready || phone.quill.hears?.on == true) }
+    val cost = remember(phone.quill.hears) { app.folio.meetCloudCost(ms) }
+    Sheet(onClose) {
+        Text(tr(if (again) "mobile-meet-again" else "meet-far-again-go"), Modifier.padding(bottom = 12.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
+        Hears(tr(if (ready) "mobile-far-stays" else "mobile-ear-get"), far, cost) { if (it || ready) far = it else { onClose(); phone.go(Place.Ears) } }
+        if (again) Text(tr("meet-far-again-names"), Modifier.padding(top = 10.dp, start = 4.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+        Btn(tr("meet-far-again-go"), Modifier.padding(top = 16.dp).fillMaxWidth(), "languages") { onClose(); if (far) phone.far { go(true) } else go(false) }
+    }
+}
+
 /** Before it is recorded: its name, where it goes and what is spoken. Nothing has to be filled in. */
 @Composable
 fun MeetingSheet(phone: Phone, s: Starting) {
@@ -155,7 +217,11 @@ fun MeetingSheet(phone: Phone, s: Starting) {
     val ears = ears(phone, again)
     val scope = rememberCoroutineScope()
     val close = { phone.meeting = null }
-    val record = recorder(phone) { close(); phone.record(name, on) }
+    val cloud = phone.quill.hears
+    var picked by remember { mutableStateOf<Boolean?>(null) }
+    val far = cloud != null && (picked ?: cloud.on)
+    LaunchedEffect(Unit) { phone.quill.look() }
+    val record = recorder(phone) { close(); if (far) phone.far { phone.record(name, on, true) } else phone.record(name, on) }
     if (picking) return PagePick(phone, tr("mobile-meet-in"), null, { picking = false }) { on = it.id }
     Sheet(close) {
         Text(tr("mobile-meet-new"), Modifier.padding(bottom = 12.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
@@ -166,10 +232,16 @@ fun MeetingSheet(phone: Phone, s: Starting) {
             if (page != null) IconBtn("x", tr("mobile-meet-own-page"), size = 40.dp) { on = null } else Glyph("chevron-right", null, size = 16.dp, tint = colors.faint)
         }
         val hears = ears?.models?.any { it.chosen && it.ready } == true
-        if (hears) {
+        if (cloud != null) {
+            Label(tr("mobile-far-where"))
+            Spacer(Modifier.height(6.dp))
+            Hears(tr(if (hears) "mobile-far-live" else "mobile-record-later"), far, cloud.hour) { picked = it; scope.launch(Dispatchers.IO) { app.folio.setMeetCloud(it) } }
+            Spacer(Modifier.height(10.dp))
+        }
+        if (hears || far) {
             Label(tr("mobile-ear-language"))
             Spacer(Modifier.height(6.dp))
-            Choose(listOf(tr("mobile-ear-any"), "Español", "English"), TONGUES.indexOf(ears.language).coerceAtLeast(0)) { i -> scope.launch { withContext(Dispatchers.IO) { app.folio.earLanguage(TONGUES[i]) }; again++ } }
+            Choose(listOf(tr("mobile-ear-any"), "Español", "English"), TONGUES.indexOf(ears?.language).coerceAtLeast(0)) { i -> scope.launch { withContext(Dispatchers.IO) { app.folio.earLanguage(TONGUES[i]) }; again++ } }
         } else if (ears?.able == true) Item(tr("mobile-record-later"), tr("mobile-ear-get"), { close(); phone.go(Place.Ears) }, lead = { Lead("download") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
         Btn(tr("mobile-meet-start"), Modifier.padding(top = 16.dp).fillMaxWidth(), "mic", onClick = record)
     }
@@ -278,15 +350,18 @@ private fun DropMeeting(title: String, onClose: () -> Unit, forGood: Boolean = f
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun LostCard(phone: Phone, l: Lost) {
+    val go = phone.meets.now?.look.let { it == null || it.over }
     var sure by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(16.dp)
     Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, colors.warning, shape).padding(16.dp)) {
-        Text(tr("mobile-meet-lost"), color = colors.strong, style = MaterialTheme.typography.titleSmall)
+        Text(tr(if (l.far) "meet-far-kept" else "mobile-meet-lost"), color = colors.strong, style = MaterialTheme.typography.titleSmall)
         Text("${l.title} · ${lasted(l.recordedMs)}", Modifier.padding(top = 4.dp), colors.second, style = MaterialTheme.typography.bodySmall)
-        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Btn(tr("mobile-meet-recover"), enabled = phone.meets.now?.look?.live != true) { phone.recover(l) }
-            Spacer(Modifier.width(6.dp))
+        val far = l.far && phone.quill.hears != null
+        FlowRow(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            if (far) Btn(tr("meet-far-go-on"), enabled = go) { phone.far { phone.recover(l, true) } }
+            Btn(tr(if (l.far) "mobile-far-finish" else "mobile-meet-recover"), primary = !far, enabled = go) { phone.recover(l) }
             TextBtn(tr(if (sure) "mobile-meet-forget-sure" else "mobile-meet-forget")) { if (sure) phone.forget(l) else sure = true }
         }
     }
@@ -330,13 +405,13 @@ fun RecordScreen(phone: Phone) {
         Text(n.title, Modifier.padding(horizontal = 16.dp).clip(RoundedCornerShape(10.dp)).clickable(n.look.live, tr("common-rename")) { naming = true }.padding(8.dp, 4.dp), colors.strong, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge.copy(fontFamily = serif))
         FlowRow(Modifier.padding(top = 10.dp, start = 20.dp, end = 20.dp), Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(6.dp)) {
             if (n.look.live) Chip(tr("mobile-record-mic"), "mic")
-            Chip(tr(if (n.hears) "mobile-record-hears" else "mobile-record-later"), on = n.hears)
+            if (n.far) Chip(tr("meet-far-leaves"), "cloud", on = true) else Chip(tr(if (n.hears) "mobile-record-hears" else "mobile-record-later"), on = n.hears)
         }
         Text(clock(n.elapsedMs), Modifier.padding(top = 18.dp), colors.strong, style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Light, fontFeatureSettings = "tnum", fontSize = 52.sp, lineHeight = 60.sp))
         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             val on = n.look == RecordLook.RECORDING
             if (n.look.live) Box(Modifier.size(9.dp).graphicsLayer { alpha = if (on && !meets.deaf) faded else 1f }.clip(CircleShape).background(if (!on) colors.faint else if (meets.deaf) colors.warning else Red))
-            Text(tr(when { n.look == RecordLook.PAUSED -> "mobile-record-paused"; on && meets.deaf -> "mobile-record-deaf"; on -> "mobile-recording"; n.hears -> "mobile-transcribing"; else -> "mobile-meet-keeping" }), Modifier.padding(start = 8.dp), if (on && meets.deaf) colors.warning else colors.second, style = MaterialTheme.typography.labelMedium)
+            Text(tr(when { n.look == RecordLook.PAUSED -> "mobile-record-paused"; on && meets.deaf -> "mobile-record-deaf"; on -> "mobile-recording"; n.hears || n.far -> "mobile-transcribing"; else -> "mobile-meet-keeping" }), Modifier.padding(start = 8.dp), if (on && meets.deaf) colors.warning else colors.second, style = MaterialTheme.typography.labelMedium)
         }
         if (n.look.live) Row(Modifier.padding(top = 14.dp).height(66.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
             for (l in meets.levels) {
@@ -344,8 +419,11 @@ fun RecordScreen(phone: Phone) {
                 Box(Modifier.size(5.dp, (5 + 58 * h).dp).clip(RoundedCornerShape(3.dp)).background(if (n.look == RecordLook.PAUSED) colors.lineStrong else colors.accent))
             }
         } else {
-            LinearProgressIndicator({ n.done }, Modifier.padding(26.dp, 22.dp, 26.dp, 10.dp).fillMaxWidth(), colors.accent, colors.chip)
+            val done by animateFloatAsState(n.done, label = "done")
+            LinearProgressIndicator({ done }, Modifier.padding(26.dp, 22.dp, 26.dp, 10.dp).fillMaxWidth(), colors.accent, colors.chip)
+            if (n.far) Text(if (n.parts == 0u) tr("meet-far-starting") else trOf("meet-far-part", "n" to n.part, "of" to n.parts), color = colors.second, style = MaterialTheme.typography.labelMedium)
             Text(tr("mobile-meet-leave"), Modifier.padding(horizontal = 26.dp), colors.faint, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+            if (n.far) TextBtn(tr("meet-far-stop")) { meets.stopHearing() }
         }
         n.trouble?.let { if (!n.look.over) Box(Modifier.padding(horizontal = 24.dp)) { Failed(it) } }
         val list = rememberLazyListState()
@@ -353,7 +431,7 @@ fun RecordScreen(phone: Phone) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, PaddingValues(24.dp, 16.dp)) {
             itemsIndexed(meets.lines) { _, t ->
                 Column(Modifier.animateItem().padding(bottom = 12.dp)) {
-                    t.startMs?.let { Text(clock(it), color = colors.faint, style = MaterialTheme.typography.labelSmall) }
+                    t.startMs?.let { Text(listOf(clock(it), t.speaker).filter { w -> w.isNotEmpty() }.joinToString(" · "), color = colors.faint, style = MaterialTheme.typography.labelSmall) }
                     Text(t.text, color = colors.text, style = MaterialTheme.typography.bodyLarge)
                 }
             }
@@ -403,7 +481,7 @@ fun Going(phone: Phone, modifier: Modifier) {
         val shape = RoundedCornerShape(22.dp)
         Row(Modifier.shadow(10.dp, shape).clip(shape).background(colors.raised).border(1.dp, colors.lineStrong, shape).clickable(role = Role.Button) { phone.go(Place.Recording) }.height(44.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(9.dp).clip(CircleShape).background(if (l.look == RecordLook.RECORDING) Red else colors.faint))
-            Text(tr(when (l.look) { RecordLook.RECORDING -> "mobile-recording"; RecordLook.PAUSED -> "mobile-record-paused"; else -> if (l.hears) "mobile-transcribing" else "mobile-meet-keeping" }), Modifier.padding(start = 9.dp), colors.strong, style = MaterialTheme.typography.labelLarge)
+            Text(tr(when (l.look) { RecordLook.RECORDING -> "mobile-recording"; RecordLook.PAUSED -> "mobile-record-paused"; else -> if (l.hears || l.far) "mobile-transcribing" else "mobile-meet-keeping" }), Modifier.padding(start = 9.dp), colors.strong, style = MaterialTheme.typography.labelLarge)
             Text(if (l.look.live) clock(l.elapsedMs) else "${(l.done * 100).toInt()} %", Modifier.padding(start = 9.dp), colors.second, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
         }
     }
@@ -452,6 +530,7 @@ fun MeetingScreen(phone: Phone, at: Place.Meeting) {
     var part by remember { mutableFloatStateOf(0f) }
     var failed by remember { mutableStateOf<String?>(null) }
     var dropping by remember { mutableStateOf(false) }
+    var hearing by remember { mutableStateOf(false) }
     var read by remember { mutableIntStateOf(0) }
     LaunchedEffect(at, read, phone.files, phone.meetings) {
         try {
@@ -499,7 +578,7 @@ fun MeetingScreen(phone: Phone, at: Place.Meeting) {
                 DropdownMenu(menu, { menu = false }, containerColor = colors.raised) {
                     @Composable fun one(name: String, icon: String, danger: Boolean = false, f: () -> Unit) = DropdownMenuItem({ Text(tr(name), color = if (danger) colors.danger else colors.text) }, { menu = false; f() }, leadingIcon = { Glyph(icon, null, size = 18.dp, tint = if (danger) colors.danger else colors.muted) })
                     one("common-rename", "pencil") { naming = true }
-                    if (s.turns.isNotEmpty() && player != null && ears?.models?.any { it.ready } == true) one("mobile-meet-again", "refresh-cw") { player?.pause(); phone.hear(at.page, at.block) }
+                    if (s.turns.isNotEmpty() && player != null && (phone.quill.hears != null || ears?.models?.any { it.ready } == true)) one("mobile-meet-again", "refresh-cw") { player?.pause(); if (phone.quill.hears != null) hearing = true else phone.hear(at.page, at.block) }
                     if (s.audio != AudioLook.NONE) one("mobile-meet-silence", "trash-2", true) { silencing = true }
                     one("mobile-meet-delete", "trash-2", true) { dropping = true }
                 }
@@ -518,7 +597,8 @@ fun MeetingScreen(phone: Phone, at: Place.Meeting) {
                 }
                 if (s.look == MeetingLook.ELSEWHERE) Text(tr("mobile-meet-elsewhere-sub"), Modifier.padding(top = 14.dp), colors.second, style = MaterialTheme.typography.bodyMedium)
                 val got = ears?.models?.any { it.ready }
-                if (s.turns.isEmpty() && player != null && s.writable && ears?.able == true) Btn(tr(if (got == true) "mobile-meet-hear" else "mobile-ear-get"), Modifier.padding(top = 16.dp).fillMaxWidth(), if (got == true) "languages" else "download") { player?.pause(); if (got == true) phone.hear(at.page, at.block) else phone.go(Place.Ears) }
+                if (s.turns.isEmpty() && player != null && s.writable && phone.quill.hears != null) Btn(tr("meet-far-again-go"), Modifier.padding(top = 16.dp).fillMaxWidth(), "languages") { player?.pause(); hearing = true }
+                else if (s.turns.isEmpty() && player != null && s.writable && ears?.able == true) Btn(tr(if (got == true) "mobile-meet-hear" else "mobile-ear-get"), Modifier.padding(top = 16.dp).fillMaxWidth(), if (got == true) "languages" else "download") { player?.pause(); if (got == true) phone.hear(at.page, at.block) else phone.go(Place.Ears) }
             }
             if (s.turns.isNotEmpty()) item {
                 val on = summing
@@ -536,6 +616,7 @@ fun MeetingScreen(phone: Phone, at: Place.Meeting) {
             itemsIndexed(s.turns) { i, t -> Said1(t, i == 0 || s.turns[i - 1].speaker != t.speaker, player, s.writable, { speaker = t.speaker }) { editing = i } }
         }
     }
+    if (hearing && s != null) HearSheet(phone, ears?.models?.any { it.ready } == true, s.durationMs, s.turns.isNotEmpty(), { hearing = false }) { phone.hear(at.page, at.block, it) }
     if (naming && s != null) Ask(tr("common-rename"), s.title, { naming = false }) { change { meetingRename(at.page, at.block, it) } }
     editing?.let { i -> s?.turns?.getOrNull(i)?.let { t -> Ask(tr("mobile-meet-edit"), t.text, { editing = null }, 4, true) { change { meetingCorrect(at.page, at.block, i.toUInt(), it) } } } }
     speaker?.let { w -> Ask(tr("mobile-meet-who"), w, { speaker = null }) { change { meetingSpeaker(at.page, at.block, w, it) } } }

@@ -29,6 +29,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
@@ -41,6 +42,10 @@ import app.folio.core.QuillChoice
 import app.folio.core.QuillCloud
 import app.folio.core.QuillNow
 import app.folio.core.QuillWho
+import app.folio.core.QuillPainter
+import app.folio.core.DrawLook
+import app.folio.core.MeetCloud
+import app.folio.core.Lost
 import app.folio.core.EventDraft
 import app.folio.core.PageSeen
 import app.folio.core.PagesOut
@@ -500,6 +505,30 @@ class Pictures {
         fun lit() = screen.runOnUiThread { phone.quill.cloud = cloud; phone.quill.now = QuillNow("quill-cloud", "Quill Cloud", "Quill Cloud", "Rápida", false, true, who) }
         lit(); rest(900)
         snap("quill-cloud-consent")
+        screen.runOnUiThread { phone.quill.waiting = null }
+        // A picture: what it takes is said, and nothing goes before a yes.
+        val painter = QuillPainter("Quill Cloud", "46 gotas · quedan 1.412", true, who.takeLast(1))
+        fun paint() { screen.runOnUiThread { phone.quill.painter = painter }; rest(900) }
+        paint()
+        press("quillui-draw-menu")
+        rest(900)
+        screen.onNodeWithContentDescription(tr("quillui-draw-what")).performTextInput("Un huerto en un tejado, con acuarela")
+        snap("quill-draw-what")
+        press("mobile-quill-send")
+        until("the picture is offered") { phone.quill.talk.turns.lastOrNull()?.draws?.singleOrNull()?.look == DrawLook.ASKING }
+        paint()
+        snap("quill-draw-ask")
+        screen.runOnUiThread { phone.quill.asked = Asked(painter.name, painter.who, tr("quillset-cloud-sent-picture")) {} }
+        rest(900)
+        snap("quill-draw-consent")
+        val turn = phone.quill.talk.turns.last()
+        fun look(l: DrawLook, why: String? = null) {
+            screen.runOnUiThread { phone.quill.asked = null; phone.quill.painter = painter; phone.quill.talk.turns.run { this[lastIndex] = turn.copy(draws = turn.draws.map { it.copy(look = l, by = "OpenAI (UE) · 46 gotas", why = why) }) } }
+            rest(1200)
+        }
+        look(DrawLook.DRAWING); snap("quill-draw-doing")
+        look(DrawLook.DONE); paint(); snap("quill-draw-done")
+        look(DrawLook.FAILED, "Quill Cloud está muy ocupado. Prueba dentro de un rato."); snap("quill-draw-failed")
         press("mobile-quill-chats")
         snap("quill-chats")
         screen.runOnUiThread { phone.quill.hide(); phone.go(Place.Quill) }
@@ -663,6 +692,16 @@ class Pictures {
         screen.onNodeWithContentDescription(tr("mobile-meet-name")).performTextReplacement("El huerto en agosto")
         rest()
         snap("meet-new")
+        // With Quill Cloud, it is chosen who hears it.
+        val far = MeetCloud(false, "Una hora gasta unas 210 gotas. Quedan 1.412.", listOf(QuillWho("Mistral AI", "Unión Europea · no guarda nada")))
+        screen.runOnUiThread { phone.quill.hears = far }
+        rest(900)
+        snap("meet-new-cloud")
+        screen.onNodeWithText("Quill Cloud").performClick()
+        rest(900)
+        snap("meet-new-cloud-on")
+        screen.onNodeWithText(tr("mobile-far-here")).performClick()
+        rest()
         screen.onNodeWithText(tr("mobile-meet-start")).performClick()
         until("it records") { phone.place == Place.Recording && phone.meets.going != null }
         val r = phone.meets.going!!
@@ -696,6 +735,21 @@ class Pictures {
         until("it is in the list") { phone.meetings.size == 1 }
         rest(1500)
         snap("meet-heard")
+        screen.runOnUiThread { phone.quill.hears = far }
+        rest()
+        press("mobile-more")
+        rest()
+        screen.onNodeWithText(tr("mobile-meet-again")).performClick()
+        rest(900)
+        snap("meet-again-cloud")
+        screen.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.Dismiss)).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.Dismiss)
+        rest(900)
+        screen.runOnUiThread { phone.quill.asked = Asked("Quill Cloud", far.who, tr("quillset-cloud-sent-audio")) {} }
+        rest(900)
+        snap("meet-cloud-consent")
+        screen.onNodeWithText(tr("mobile-far-not-now")).performClick()
+        rest(900)
+        assertEquals(null, phone.meets.now)
         val at = phone.place as Place.Meeting
         screen.onAllNodesWithText("Vale, entonces las tomateras van al fondo, donde da el sol.").onFirst().performTouchInput { longClick() }
         rest()
@@ -741,7 +795,10 @@ class Pictures {
         snap("meet-delete")
         screen.onNodeWithText(tr("mobile-delete")).performClick()
         until("it is deleted") { phone.meetings.isEmpty() }
-        screen.runOnUiThread { phone.go(Place.Ears) }
+        screen.runOnUiThread { phone.home(); phone.section = 3; phone.quill.hears = far; phone.lost = listOf(Lost("x", "Reunión con el arquitecto", System.currentTimeMillis() - 7200000, 5400000, true)) }
+        rest(1200)
+        snap("meet-lost-cloud")
+        screen.runOnUiThread { phone.lost = emptyList(); phone.go(Place.Ears) }
         rest(1200)
         snap("meet-ears")
         service.destroy()

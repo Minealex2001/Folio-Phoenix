@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,6 +74,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.folio.Lent
 import app.folio.Phone
 import app.folio.Place
 import app.folio.QuillState
@@ -82,6 +84,8 @@ import app.folio.core.QuillCard
 import app.folio.core.QuillChange
 import app.folio.core.QuillChatRow
 import app.folio.core.QuillCite
+import app.folio.core.DrawLook
+import app.folio.core.QuillDraw
 import app.folio.core.QuillMark
 import app.folio.core.QuillMay
 import app.folio.core.QuillModels
@@ -92,6 +96,8 @@ import app.folio.core.StepLook
 import app.folio.core.tr
 import app.folio.said
 import app.folio.smaller
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -152,6 +158,13 @@ private fun Turns(phone: Phone, q: QuillState, modifier: Modifier) {
             if (n > 0 && (seen == null || seen.index >= list.layoutInfo.totalItemsCount - 2)) list.scrollToItem(n)
         }
     }
+    // A picture takes its room little by little: the buttons under it are seen too.
+    LaunchedEffect(t.turns.lastOrNull()?.draws?.map { it.key to it.look }) {
+        if (t.turns.lastOrNull()?.draws.isNullOrEmpty()) return@LaunchedEffect
+        delay(400)
+        val seen = list.layoutInfo.visibleItemsInfo.lastOrNull()
+        if (seen != null && seen.index >= t.turns.size - 1) list.animateScrollToItem(t.turns.size, Int.MAX_VALUE / 4)
+    }
     // What has to be answered before it goes on is seen whole.
     LaunchedEffect(q.waiting, q.allowed) {
         if (q.waiting != null && !q.allowed && t.turns.isNotEmpty()) { delay(60); list.animateScrollToItem(t.turns.size, Int.MAX_VALUE / 4) }
@@ -207,6 +220,8 @@ private fun One(phone: Phone, q: QuillState, t: QuillTurn, last: Boolean) {
                 Text(w, Modifier.padding(start = 8.dp), colors.muted, style = MaterialTheme.typography.labelMedium)
             }
         }
+        for (d in t.draws) androidx.compose.runtime.key(d.key) { Drawn(phone, q, d) }
+        if (t.text.isEmpty() && t.draws.isEmpty() && t.working == null && t.trouble == null && !t.stopped) Text(tr("quillui-draw-none"), color = colors.faint, style = MaterialTheme.typography.bodySmall)
         t.card?.let { Permission(q::decide, it) }
         for (c in t.changes) Change(phone, q, c)
         t.trouble?.let { e ->
@@ -276,6 +291,68 @@ internal fun Answer(t: QuillTurn, onLink: (String) -> Unit) {
             } ?: Text(rich(cited(l.removePrefix("> ")), onLink), color = if (l.startsWith("> ")) colors.second else colors.text, style = body)
         }
         code?.let { block(it.toString().trimEnd()) }
+    }
+}
+
+// -- pictures
+
+/** One asked for, being drawn, or there. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Drawn(phone: Phone, q: QuillState, d: QuillDraw) {
+    val c = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val shape = RoundedCornerShape(16.dp)
+    val card = Modifier.fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, colors.line, shape).padding(14.dp)
+    var was by remember { mutableStateOf(d.look) }
+    // What there is left of the ink is another.
+    LaunchedEffect(d.look) { if (was == DrawLook.DRAWING && d.look != was) q.look(); was = d.look }
+    AnimatedContent(d.look, Modifier.padding(vertical = 8.dp), label = "picture") { look ->
+        when (look) {
+            DrawLook.ASKING -> Column(card) {
+                Text(tr("quillui-draw-ask"), color = colors.strong, style = MaterialTheme.typography.titleSmall)
+                d.what?.let { Text(it, Modifier.padding(top = 4.dp), colors.second, style = MaterialTheme.typography.bodyMedium) }
+                Text(q.painter?.cost ?: tr("quillui-draw-nobody"), Modifier.padding(top = 4.dp), colors.muted, style = MaterialTheme.typography.labelMedium)
+                Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
+                    Btn(tr("quillui-draw-create"), enabled = q.painter != null) { q.draw(d.key) }
+                    Btn(tr("quillui-draw-no"), primary = false) { q.drawNo(d.key) }
+                }
+            }
+            DrawLook.DRAWING -> Column {
+                Box(Modifier.fillMaxWidth().aspectRatio(d.ratio).clip(shape).background(colors.surface), Alignment.Center) { Beat() }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("quillui-draw-drawing"), Modifier.weight(1f), colors.muted, style = MaterialTheme.typography.labelMedium)
+                    TextBtn(tr("quillui-draw-stop")) { q.drawStop(d.key) }
+                }
+            }
+            DrawLook.FAILED -> Column(card) {
+                Row { Glyph("circle-alert", null, size = 16.dp, tint = colors.danger); Text(d.why.orEmpty(), Modifier.padding(start = 8.dp), colors.strong, style = MaterialTheme.typography.bodyMedium) }
+                TextBtn(tr("mobile-retry")) { q.draw(d.key) }
+            }
+            DrawLook.DONE -> Column {
+                val chat = q.talk.chat
+                val seen by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, chat, d.key) {
+                    value = withContext(Dispatchers.IO) { runCatching { chat?.picture(d.key)?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }.getOrNull() }
+                }
+                fun out(share: Boolean) { scope.launch {
+                    val f = withContext(Dispatchers.IO) { runCatching { chat?.picture(d.key)?.let { b -> Lent.out(c, chat.pictureName(d.key)).also { it.writeBytes(b) } } }.getOrNull() }
+                    if (f == null || !Lent.show(c, f, share)) phone.notice = tr("quillui-draw-save-failed")
+                } }
+                Box(Modifier.fillMaxWidth().aspectRatio(seen?.let { it.width.toFloat() / it.height } ?: d.ratio).clip(shape).background(colors.surface).clickable(role = Role.Button) { out(false) }) {
+                    seen?.let { Image(it, tr("quillui-draw-badge"), Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                    Text(tr("quillui-draw-badge"), Modifier.padding(10.dp).clip(RoundedCornerShape(6.dp)).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .62f)).padding(8.dp, 3.dp), androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelSmall)
+                }
+                FlowRow(Modifier.padding(top = 10.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+                    val page = phone.page
+                    val put = d.put
+                    if (put != null) Chip(trOf("quillui-draw-put-in", "title" to put), "check", on = true)
+                    else if (page != null && phone.writes) Btn(tr("quillui-draw-put")) { q.drawPut(d.key, page.id) }
+                    if (q.painter != null) Btn(tr("quillui-draw-more"), primary = false) { q.drawAgain(d.key) }
+                    Btn(tr("mobile-file-share"), icon = "share-2", primary = false) { out(true) }
+                }
+                Text(trOf("mobile-quill-left", "who" to d.by), Modifier.padding(top = 6.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 
@@ -349,7 +426,13 @@ private fun Composer(phone: Phone, q: QuillState) {
     LaunchedEffect(q.typing) { if (q.typing) { q.typing = false; focus.requestFocus(); keys?.show() } }
     val page = q.page
     Column(Modifier.padding(bottom = 10.dp)) {
-        if (page != null) Row(Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(14.dp)).background(colors.accentSoft).padding(start = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        AnimatedVisibility(q.drawing) { Row(Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(14.dp)).background(colors.accentSoft).padding(start = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Glyph("image", null, size = 14.dp, tint = colors.accentText)
+            Text(tr("quillui-draw-menu"), Modifier.padding(start = 6.dp), colors.accentText, style = MaterialTheme.typography.labelSmall)
+            Text(q.painter?.cost.orEmpty(), Modifier.padding(start = 8.dp), colors.muted, style = MaterialTheme.typography.labelSmall)
+            IconBtn("x", tr("common-close"), size = 32.dp) { q.drawing = false }
+        } }
+        if (page != null && !q.drawing) Row(Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(14.dp)).background(colors.accentSoft).padding(start = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Glyph("file-text", null, size = 14.dp, tint = colors.accentText)
             Text(page.title.orEmpty().ifBlank { tr("mobile-untitled") }, Modifier.widthIn(max = 220.dp).padding(start = 6.dp), colors.accentText, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
             IconBtn("x", tr("mobile-quill-page-off"), size = 32.dp) { q.withPage = false }
@@ -365,8 +448,9 @@ private fun Composer(phone: Phone, q: QuillState) {
             }
         }
         Row(verticalAlignment = Alignment.Bottom) {
-            if (q.now?.sees == true) IconBtn("camera", tr("mobile-take-photo"), size = 46.dp, onClick = take)
-            val say = tr("mobile-quill-hint")
+            if (q.painter != null && !q.drawing) IconBtn("image", tr("quillui-draw-menu"), size = 46.dp) { q.photo = null; q.drawing = true; focus.requestFocus() }
+            if (q.now?.sees == true && !q.drawing) IconBtn("camera", tr("mobile-take-photo"), size = 46.dp, onClick = take)
+            val say = tr(if (q.drawing) "quillui-draw-what" else "mobile-quill-hint")
             val style = MaterialTheme.typography.bodyLarge.copy(color = colors.strong)
             BasicTextField(q.draft, { q.draft = it }, Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = say }, textStyle = style, maxLines = 6, cursorBrush = SolidColor(colors.accent)) { inner ->
                 Box(Modifier.heightIn(min = 46.dp).clip(RoundedCornerShape(23.dp)).background(colors.content).border(1.dp, colors.lineStrong, RoundedCornerShape(23.dp)).padding(horizontal = 16.dp, vertical = 10.dp), Alignment.CenterStart) {
@@ -376,7 +460,7 @@ private fun Composer(phone: Phone, q: QuillState) {
             }
             Spacer(Modifier.size(8.dp))
             val can = t.busy || (q.draft.isNotBlank() && !q.blind)
-            Box(Modifier.size(46.dp).clip(CircleShape).background(if (can) colors.accent else colors.chip).clickable(can, role = Role.Button) { if (t.busy) q.stop() else q.ask(q.draft) }, Alignment.Center) {
+            Box(Modifier.size(46.dp).clip(CircleShape).background(if (can) colors.accent else colors.chip).clickable(can, role = Role.Button) { if (t.busy) q.stop() else if (q.drawing) q.picture(q.draft) else q.ask(q.draft) }, Alignment.Center) {
                 Glyph(if (t.busy) "square" else "arrow-up", tr(if (t.busy) "mobile-quill-stop" else "mobile-quill-send"), size = if (t.busy) 17.dp else 21.dp, tint = if (can) colors.onAccent else colors.faint)
             }
         }

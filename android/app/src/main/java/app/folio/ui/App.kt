@@ -94,6 +94,7 @@ fun App(phone: Phone) {
         }
         Going(phone, Modifier.align(Alignment.BottomCenter))
         if (phone.quill.open) QuillSheet(phone)
+        phone.quill.asked?.let { CloudAsk(phone, it) }
         SharedSheet(phone)
         Doors(phone)
         PeopleSheets(phone)

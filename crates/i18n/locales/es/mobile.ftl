@@ -726,3 +726,12 @@ mobile-synced = Ajustes sincronizados
 mobile-synced-phone = Los de este teléfono
 mobile-synced-off = Este teléfono guarda los suyos.
 mobile-synced-look-sub = Tema, color, letra, idioma, barra y gestos.
+
+# Dónde se transcribe una reunión
+mobile-far-where = Transcribir
+mobile-far-here = En este teléfono
+mobile-far-live = Mientras se habla
+mobile-far-stays = No sale de este teléfono
+mobile-far-finish = Terminar en este teléfono
+mobile-far-allow = Permitir
+mobile-far-not-now = Ahora no

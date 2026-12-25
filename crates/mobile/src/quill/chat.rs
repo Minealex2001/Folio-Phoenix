@@ -1,7 +1,7 @@
 //! A conversation with Quill: what the app shows of it, and how it is kept (the format of the desktop's
 //! `quill/backend.rs` and `quill/changes.rs`: whoever changes one changes the other).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -16,6 +16,7 @@ use folio_quill::{Citation, OpenPage, Source, SourceKind};
 use folio_store::{CHANGE_APPLIED, CHANGE_CONFLICT, CHANGE_UNDONE, QUILL_MSG_CANCELLED, QUILL_MSG_DONE, QUILL_MSG_FAILED, QUILL_MSG_STREAMING, QuillMessagePatch, QuillNewMessage, Store};
 use serde_json::{Map, Value, json};
 
+use super::pictures::{Drawn, QuillDraw, answer_for_model};
 use super::{place_of, provider_name, run, said};
 use crate::{Notebook, Problem, Result, lock};
 
@@ -135,6 +136,8 @@ pub struct QuillTurn {
     pub sent: Vec<String>,
     pub stopped: bool,
     pub trouble: Option<QuillTrouble>,
+    /// Pictures asked for or drawn in it.
+    pub draws: Vec<QuillDraw>,
 }
 
 /// Told, from another thread, each time a turn is not what it was.
@@ -187,6 +190,7 @@ pub(super) struct Turn {
     pub steps: Vec<Step>,
     pub waiting: Option<Waiting>,
     pub changes: Vec<QuillChange>,
+    pub draws: Vec<Drawn>,
     pub provider: Option<ProviderKind>,
     pub region: Option<Region>,
     pub model: String,
@@ -202,7 +206,7 @@ pub(super) struct Turn {
 }
 
 impl Turn {
-    fn new(question: String, open: Option<OpenPage>, images: Vec<ImagePart>) -> Turn {
+    pub fn new(question: String, open: Option<OpenPage>, images: Vec<ImagePart>) -> Turn {
         Turn {
             question,
             open,
@@ -212,6 +216,7 @@ impl Turn {
             steps: Vec::new(),
             waiting: None,
             changes: Vec::new(),
+            draws: Vec::new(),
             provider: None,
             region: None,
             model: String::new(),
@@ -275,6 +280,7 @@ impl Turn {
             left,
             sent,
             stopped: matches!(self.end, End::Stopped),
+            draws: self.draws.iter().map(Drawn::view).collect(),
             trouble: match &self.end {
                 End::Failed(Some(e)) => {
                     let (title, body) = said(e, kind.unwrap_or(ProviderKind::Embedded), self.region);
@@ -434,6 +440,8 @@ pub struct QuillChat {
     pub(super) temporary: bool,
     id: Mutex<Option<String>>,
     turns: Mutex<Vec<Turn>>,
+    /// Of the next picture.
+    next: AtomicU64,
     summary: Mutex<Option<Summary>>,
     /// The pages a computer attached to it.
     pub(super) pages: Vec<OpenPage>,
@@ -466,6 +474,21 @@ impl QuillChat {
         lock(&self.turns).get_mut(at).map(f)
     }
 
+    pub(super) fn key(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::SeqCst)
+    }
+
+    /// The turn a picture is of.
+    pub(super) fn turn_of(&self, key: u64) -> Option<usize> {
+        lock(&self.turns).iter().position(|t| t.draws.iter().any(|d| d.key == key))
+    }
+
+    pub(super) fn push(&self, t: Turn) -> usize {
+        let mut turns = lock(&self.turns);
+        turns.push(t);
+        turns.len() - 1
+    }
+
     pub(super) fn past(&self, at: usize) -> Past {
         let turns = lock(&self.turns);
         let said: Vec<&Turn> = turns.iter().take(at).filter(|t| t.in_history()).collect();
@@ -473,8 +496,8 @@ impl QuillChat {
         let rest = &said[summary.as_ref().map_or(0, |s| s.covers)..];
         let of = |t: &&Turn, answer: String| folio_quill::Turn { question: t.question.clone(), answer };
         Past {
-            history: rest.iter().map(|t| of(t, t.text.clone())).collect(),
-            titled: rest.iter().map(|t| of(t, folio_quill::budget::answer_with_titles(&t.text, &t.cites))).collect(),
+            history: rest.iter().map(|t| of(t, answer_for_model(t, t.text.clone()))).collect(),
+            titled: rest.iter().map(|t| of(t, answer_for_model(t, folio_quill::budget::answer_with_titles(&t.text, &t.cites)))).collect(),
             summary,
         }
     }
@@ -495,7 +518,7 @@ impl QuillChat {
     }
 
     /// The question and an answer to be filled, in the notebook as soon as it is asked.
-    fn begin(&self, at: usize) -> Result<()> {
+    pub(super) fn begin(&self, at: usize) -> Result<()> {
         if self.temporary {
             return Ok(());
         }
@@ -528,9 +551,13 @@ impl QuillChat {
 
     /// The answer as it ended.
     pub(super) fn finish(&self, at: usize) -> Res<()> {
-        let Some(Some((msg, patch, changes))) = self.quietly(at, |t| Some((t.msg?, t.patch(), t.changes.iter().map(|c| c.id).collect::<Vec<_>>()))) else { return Ok(()) };
+        let Some(Some((msg, mut patch, changes))) = self.quietly(at, |t| Some((t.msg?, t.patch(), t.changes.iter().map(|c| c.id).collect::<Vec<_>>()))) else { return Ok(()) };
         self.notebook()?
             .write(|s| {
+                // (a picture may have been drawn meanwhile)
+                if let (Some(old), Some(x)) = (s.quill_message(msg)?.and_then(|m| m.extra.get("images").cloned()), patch.extra.as_mut()) {
+                    x.insert("images".into(), old);
+                }
                 s.quill_update_message(msg, &patch)?;
                 if !changes.is_empty() {
                     s.quill_changes_set_message(&changes, msg)?;
@@ -558,7 +585,7 @@ impl QuillChat {
     }
 }
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
@@ -646,6 +673,12 @@ fn load(s: &Store, id: &str) -> Res<Vec<Turn>> {
         t.egress = m.egress.as_ref().and_then(folio_quill::ask::egress_from_json);
         t.sent = Sent { passages: count("sentPassages"), open_page: flag("sentOpenPage"), sources_tokens: count("sentSourcesTokens"), with_summary: flag("sentSummary"), compacted: count("compacted") };
         (t.unknown, t.truncated) = (flag("unknown"), flag("truncated"));
+        for k in folio_quill::pictures::kept(&m.extra) {
+            // One that has not come from another device yet is only not there.
+            if s.open_attachment_reader(&k.hash).is_ok() {
+                t.draws.push(Drawn::from_kept(out.iter().map(|t: &Turn| t.draws.len()).sum::<usize>() as u64 + t.draws.len() as u64, k));
+            }
+        }
         t.text = m.text;
         t.msg = Some(m.id);
         t.extra = m.extra;
@@ -690,6 +723,7 @@ impl Notebook {
             ears,
             temporary: temporary && chat.is_none(),
             id: Mutex::new(chat),
+            next: AtomicU64::new(turns.iter().map(|t: &Turn| t.draws.len() as u64).sum()),
             turns: Mutex::new(turns),
             summary: Mutex::new(summary),
             pages,

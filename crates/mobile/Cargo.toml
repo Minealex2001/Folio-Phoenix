@@ -39,5 +39,7 @@ folio-meeting = { path = "../meeting", features = ["whisper"] }
 whisper = ["folio-meeting/whisper"]
 
 [dev-dependencies]
+# The settings of the server, as its panel leaves them (`tests/cloud_quill.rs`).
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
 tempfile = "3"
 getrandom = "0.4"

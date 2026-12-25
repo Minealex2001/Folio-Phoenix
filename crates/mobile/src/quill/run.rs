@@ -189,7 +189,10 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
         return r;
     }
     // How this phone looks is not Quill's.
-    let specs: Vec<_> = tools::specs_for_context(context).into_iter().filter(|t| tools::find(&t.name).and_then(|t| t.action) != Some(Action::Appearance)).collect();
+    let mut specs: Vec<_> = tools::specs_for_context(context).into_iter().filter(|t| tools::find(&t.name).and_then(|t| t.action) != Some(Action::Appearance)).collect();
+    if chat.notebook().ok().and_then(|n| n.folio()).is_some_and(|f| super::pictures::offered(&f)) {
+        specs.push(folio_quill::pictures::spec());
+    }
     let mut host = Host { chat: chat.clone(), at, cancel: cancel.clone(), today };
     let mut on_event = |ev: AgentEvent| {
         chat.turn(at, |t| match ev {
@@ -228,6 +231,15 @@ const NO_READ: &str = "Could not read the notebook.";
 
 impl ToolHost for Host {
     fn call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
+        if folio_quill::pictures::is_picture(&call.name) {
+            return match folio_quill::pictures::asked(call) {
+                Ok((what, shape)) => {
+                    self.chat.propose(self.at, what, shape);
+                    ToolOutcome::ok(folio_quill::pictures::PROPOSED)
+                }
+                Err(e) => ToolOutcome::error(e),
+            };
+        }
         if tools::is_memory_write(&call.name) {
             return self.remember(call, taint);
         }

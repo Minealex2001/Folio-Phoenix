@@ -7,6 +7,7 @@
 
 mod chat;
 mod nano;
+mod pictures;
 mod run;
 
 use std::collections::{BTreeMap, HashMap};
@@ -26,6 +27,7 @@ use zeroize::Zeroizing;
 use crate::{Folio, Inner, Notebook, Problem, Result, lock};
 
 pub use chat::{QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillEars, QuillLine, QuillMark, QuillStep, QuillTrouble, QuillTurn, StepLook};
+pub use pictures::{DrawLook, QuillDraw, QuillPainter};
 pub use nano::{Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn};
 
 /// What a cloud model is given (the desktop's «Normal» for one that takes 128K).
@@ -652,6 +654,25 @@ pub(crate) fn sum_up(me: &Inner, nb: &Notebook, read: impl FnOnce(&folio_store::
 
 const CONSENT: &str = "consent";
 
+/// Only the European Union, of Quill Cloud.
+pub(crate) fn eu(me: &Inner) -> bool {
+    !Prefs::read(me).cloud_far
+}
+
+/// Whether this notebook said yes to sending `what` to Quill Cloud.
+pub(crate) fn may_send(me: &Inner, s: &folio_store::Store, what: cloud::What) -> Res<bool> {
+    let given = given(s)?;
+    Ok(cloud::now().is_none_or(|i| cloud::needed_of(&i, what, eu(me), &given).is_empty()))
+}
+
+pub(crate) fn let_send(me: &Inner, s: &mut folio_store::Store, what: cloud::What) -> Res<()> {
+    let mut list = given(s)?;
+    cloud::agree_to(what, eu(me), &mut list);
+    let mut p = crate::more::prefs(s)?;
+    p.insert(CONSENT.into(), json!(list));
+    crate::more::set_prefs(s, &p)
+}
+
 /// Whether this notebook's words may go to `kind` (each notebook says it once per provider, for all the person's devices).
 fn allowed(me: &Inner, s: &folio_store::Store, kind: ProviderKind) -> Res<bool> {
     let given = given(s)?;
@@ -661,7 +682,7 @@ fn allowed(me: &Inner, s: &folio_store::Store, kind: ProviderKind) -> Res<bool> 
     })
 }
 
-fn given(s: &folio_store::Store) -> Res<Vec<String>> {
+pub(crate) fn given(s: &folio_store::Store) -> Res<Vec<String>> {
     Ok(crate::more::prefs(s)?.get(CONSENT).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| Some(x.as_str()?.to_string())).collect()).unwrap_or_default())
 }
 

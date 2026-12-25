@@ -118,7 +118,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         private set
     /** Recordings that never ended. */
     var lost: List<Lost> by mutableStateOf(emptyList())
-        private set
+        internal set
     val meets = phone.meets
     /** What comes next, this week. */
     var soon: CalEvent? by mutableStateOf(null)
@@ -500,11 +500,11 @@ class Phone(app: Application) : AndroidViewModel(app) {
     // -- meetings
 
     /** With the microphone allowed already. */
-    fun record(title: String, on: String?) {
+    fun record(title: String, on: String?, far: Boolean = false) {
         val n = notebook ?: return
         if (meets.now?.look?.over == false) return go(Place.Recording)
         page?.flush()
-        call(f = { n.meetingRecord(title.ifBlank { app.folio.ui.meetingName() }, on) }, then = ::recording)
+        call(f = { n.meetingRecord(title.ifBlank { app.folio.ui.meetingName() }, on, far) }, then = ::recording)
     }
 
     /** Its name and where it goes, before anything is recorded. */
@@ -528,14 +528,22 @@ class Phone(app: Application) : AndroidViewModel(app) {
         call(f = { r.rename(title) }, then = { meets.refresh(); look() })
     }
 
-    fun hear(page: String, block: String) {
+    /** Once this notebook lets its recordings go to Quill Cloud. */
+    fun far(then: () -> Unit) {
         val n = notebook ?: return
-        call(f = { n.meetingHear(page, block) }, then = ::recording)
+        call(f = { n.meetCloudAllowed() }, then = { yes ->
+            if (yes) then() else quill.asked = Asked("Quill Cloud", quill.hears?.who.orEmpty(), tr("quillset-cloud-sent-audio")) { call(f = { n.meetCloudAllow() }, then = { then() }) }
+        })
     }
 
-    fun recover(l: Lost) {
+    fun hear(page: String, block: String, far: Boolean = false) {
         val n = notebook ?: return
-        call(f = { n.meetingRecover(l.id) }, then = ::recording)
+        call(f = { n.meetingHear(page, block, far) }, then = ::recording)
+    }
+
+    fun recover(l: Lost, far: Boolean = false) {
+        val n = notebook ?: return
+        call(f = { n.meetingRecover(l.id, far) }, then = ::recording)
     }
 
     fun forget(l: Lost) {
@@ -560,7 +568,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
             if (here) goBack()
             return
         }
-        if (r.look == RecordLook.FAILED) {
+        // What there is left of the ink is another.
+        if (r.far) quill.look()
+        if (r.look == RecordLook.FAILED || r.look == RecordLook.KEPT) {
             notice = r.trouble
             if (here) goBack()
             return

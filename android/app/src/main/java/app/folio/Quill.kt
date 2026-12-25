@@ -13,8 +13,12 @@ import app.folio.core.QuillChat
 import app.folio.core.QuillChatRow
 import app.folio.core.QuillCloud
 import app.folio.core.QuillEars
+import app.folio.core.MeetCloud
 import app.folio.core.QuillNow
+import app.folio.core.QuillPainter
 import app.folio.core.QuillTurn
+import app.folio.core.QuillWho
+import app.folio.core.tr
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -38,6 +42,9 @@ class Talk(val temporary: Boolean) : QuillEars {
     }
 }
 
+/** What has to be said yes to before [sent] goes to [name], and what goes on then. */
+class Asked(val name: String, val who: List<QuillWho>, val sent: String, val yes: () -> Unit)
+
 /** Quill, over any screen: always the same conversation until another is chosen. */
 class QuillState(private val phone: Phone, private val app: FolioPhone, private val scope: CoroutineScope) {
     var open by mutableStateOf(false)
@@ -48,6 +55,15 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
     /** Quill Cloud, where the account has it. */
     var cloud: QuillCloud? by mutableStateOf(null)
         internal set
+    /** Who would draw a picture. `null`: nobody. */
+    var painter: QuillPainter? by mutableStateOf(null)
+        internal set
+    /** Quill Cloud can transcribe meetings. */
+    var hears: MeetCloud? by mutableStateOf(null)
+        internal set
+    var asked: Asked? by mutableStateOf(null)
+    /** What is written is a picture to make. */
+    var drawing by mutableStateOf(false)
     /** This notebook's words may go where [now] is. */
     var allowed by mutableStateOf(false)
         private set
@@ -77,6 +93,8 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
         waiting = null
         draft = ""
         photo = null
+        drawing = false
+        asked = null
         open = false
         look()
     }
@@ -89,6 +107,10 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
             cloud = r.first.second
             allowed = r.second
             chats = r.third
+            val more = withContext(phone.calls) { runCatching { app.folio.quillPainter() to app.folio.meetCloud() }.getOrNull() } ?: return
+            painter = more.first
+            hears = more.second
+            if (more.first == null) drawing = false
         }
         scope.launch {
             put()
@@ -153,6 +175,39 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
         }, then = { went ->
             if (went) { draft = ""; photo = null; waiting = null } else if (!t.busy) { draft = said; waiting = said; look() }
         })
+    }
+
+    // -- pictures
+
+    /** Its card: nothing is sent yet. */
+    fun picture(text: String) {
+        val n = phone.notebook ?: return
+        val said = text.trim()
+        val t = talk
+        if (said.isEmpty() || t.busy) return
+        phone.call(f = { (t.chat ?: n.quillOpen(null, t.temporary, t).also { t.chat = it }).askPicture(said) }, then = { went -> if (went) { draft = ""; drawing = false } })
+    }
+
+    fun draw(key: ULong) {
+        val (n, c) = (phone.notebook ?: return) to (talk.chat ?: return)
+        phone.call(f = { c.draw(key) }, then = { went ->
+            val p = painter
+            if (!went && p != null) asked = Asked(p.name, p.who, tr("quillset-cloud-sent-picture")) { phone.call(f = { n.quillAllowDraw() }, then = { draw(key) }) }
+        })
+    }
+
+    fun drawAgain(key: ULong) {
+        val c = talk.chat ?: return
+        phone.call(f = { c.drawMore(key) }, then = { it?.let(::draw) })
+    }
+
+    fun drawStop(key: ULong) = act { it.drawStop(key) }
+    fun drawNo(key: ULong) = act { it.drawNo(key) }
+
+    fun drawPut(key: ULong, page: String) {
+        val c = talk.chat ?: return
+        phone.page?.flush()
+        phone.call(f = { c.drawPut(key, page) }, then = { phone.look(); phone.page?.reload() })
     }
 
     /** The notebook says yes, and what waited is asked. */

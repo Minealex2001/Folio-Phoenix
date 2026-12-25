@@ -1064,7 +1064,7 @@ impl PageView {
                     if broken {
                         Shape::Fixed(gap2 + 8. + 56.)
                     } else {
-                        let cap = if r.caption.is_empty() { 0. } else { lh + 4. };
+                        let cap = if crate::image::caption(&r, &b.extra).is_empty() { 0. } else { lh + 4. };
                         Shape::Image { chrome: gap2 + 8. + cap, natural, factor: self.image_factor(b) }
                     }
                 }
@@ -1996,11 +1996,12 @@ impl PageView {
                     }
                     _ => ImgState::Loading,
                 };
+                let caption = crate::image::caption(&r, &block.extra);
                 Some(crate::blocks::ImageUi {
                     source: r.source,
                     state,
                     factor: self.image_factor(block),
-                    caption: r.caption.into(),
+                    caption: caption.into(),
                 })
             } else {
                 None
