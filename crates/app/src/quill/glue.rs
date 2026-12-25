@@ -33,8 +33,6 @@ impl FolioApp {
             }
             QuillEvent::OpenEvent { event_id } => self.quill_open_event(event_id.clone(), cx),
             QuillEvent::GoFull => {
-                // memory agent: «Abrir Quill › Memoria» from Ajustes; Ajustes would stay over the screen.
-                self.sec.settings = None;
                 self.show_main(MainView::Quill, cx);
                 self.quill.hub.update(cx, |h, cx| h.want_focus(super::service::Surface::Full, cx));
             }

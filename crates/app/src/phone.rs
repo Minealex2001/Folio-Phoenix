@@ -134,16 +134,14 @@ impl FolioApp {
         } else if self.search.is_some() {
             self.close_search(window, cx);
         } else if self.phone_covered(window, cx) {
-            let over = self.phone_overlays(cx);
-            // A dialog leaves with Escape; Ajustes, page by page (its own dialogs are over it).
-            match self.sec.settings.clone().filter(|_| over == 1 && !self.quill.hub.update(cx, |h, cx| h.render_overlays(window, cx).is_some())) {
-                Some(s) => s.update(cx, |s, cx| s.step_back(cx)),
-                None => window.defer(cx, |window, cx| {
-                    window.dispatch_keystroke(gpui::Keystroke { key: "escape".into(), ..Default::default() }, cx);
-                }),
-            }
+            // A dialog leaves with Escape.
+            window.defer(cx, |window, cx| {
+                window.dispatch_keystroke(gpui::Keystroke { key: "escape".into(), ..Default::default() }, cx);
+            });
         } else if self.phone.tree.is_open() || self.phone.tabs.is_open() || self.phone.plus.is_open() || self.panel.is_open() {
             self.phone_put_away(cx);
+        } else if self.screens.main == MainView::Settings && self.sec.settings.clone().is_some_and(|s| s.update(cx, |s, cx| s.step_back(cx))) {
+            // (from a page of Ajustes to its list)
         } else if self.screens.main == MainView::Quill && self.quill.hub.read(cx).memory_shown() {
             self.quill.hub.update(cx, |h, cx| h.memory_close(cx));
         } else if self.nav.can_back() || (self.nav_here().is_none() && self.nav.current().is_some()) {
@@ -402,6 +400,7 @@ impl FolioApp {
             MainView::Trash => folio_i18n::tr_static!("shell-phone-trash").into(),
             MainView::Graph => folio_i18n::tr_static!("shell-search-graph-view").into(),
             MainView::Quill => "Quill".into(),
+            MainView::Settings => self.sec.settings.as_ref().map(|s| s.read(cx).phone_title()).unwrap_or_default().into(),
             MainView::Notebooks => folio_i18n::tr_static!("shell-notebooks-title").into(),
             _ => self.current_page_id().and_then(|id| self.rows.iter().find(|r| r.id == id)).map(|r| r.display_title()).unwrap_or_default(),
         };
@@ -591,13 +590,12 @@ impl FolioApp {
             .into_any_element()
     }
 
-    /// Outline, history and links: the side rail of a wide window, lying down.
+    /// Outline (with the links at its foot) and history: the side rail of a wide window, lying down.
     fn render_phone_panel_tabs(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let mut row = div().flex_none().w(t.side_panel).h(px(TOP)).flex().items_center().gap(t.space_1).px(t.space_2).border_b_1().border_color(t.border_subtle);
         let names = [
             ("pp-outline", IconName::List, folio_i18n::tr_static!("shell-chrome-outline")),
             ("pp-history", IconName::History, folio_i18n::tr_static!("shell-chrome-history")),
-            ("pp-links", IconName::Link, folio_i18n::tr_static!("shell-chrome-links")),
         ];
         let share = self.can_share(cx).then(|| ("pp-share", IconName::Users, folio_i18n::tr_static!("shell-chrome-share")));
         for (i, (id, icon, name)) in names.into_iter().chain(share).enumerate() {

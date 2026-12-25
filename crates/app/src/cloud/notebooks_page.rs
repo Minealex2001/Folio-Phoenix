@@ -55,9 +55,6 @@ impl FolioApp {
         if self.db.is_none() || self.is_locked() {
             return;
         }
-        // Ajustes would stay over it.
-        self.sec.settings = None;
-        self.sec.settings_sub = None;
         self.show_main(MainView::Notebooks, cx);
     }
 
@@ -116,7 +113,7 @@ impl FolioApp {
                 return;
             }
             self.bk.stop_job();
-            self.sec.settings = None;
+            self.close_settings_tab(cx);
             self.close_notebook(cx);
         }
         // The sync of the notebooks that are not open holds their file.

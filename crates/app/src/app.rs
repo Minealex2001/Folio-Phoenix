@@ -819,6 +819,7 @@ impl FolioApp {
             return;
         }
         let leaving = self.backup_target();
+        self.close_settings_tab(cx);
         self.close_notebook(cx);
         self.backup_on_leave(leaving, cx);
         let startup = Startup { source: Source::Notebook(id.to_string()), open_largest: false, data_dir: self.data_dir.clone() };

@@ -550,8 +550,7 @@ impl CloudNotebooks {
         let app = self.app.clone();
         cx.defer(move |cx| {
             app.update(cx, |a, cx| {
-                a.sec.settings = None;
-                a.sec.settings_sub = None;
+                a.close_settings_tab(cx);
                 a.leave_create_flow(cx);
                 a.switch_notebook(&info.id, cx);
             })

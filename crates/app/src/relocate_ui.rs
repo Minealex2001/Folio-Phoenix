@@ -466,9 +466,6 @@ impl FolioApp {
         if self.sec.relocate.is_some() {
             return;
         }
-        // Ajustes closes: the screens cover the window.
-        self.sec.settings = None;
-        self.sec.settings_sub = None;
         self.show_relocate(move |cx| RelocateView::offer(cand, cx), cx);
     }
 

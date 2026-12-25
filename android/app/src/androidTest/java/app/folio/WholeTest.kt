@@ -101,6 +101,9 @@ class WholeTest {
     }
 
     private fun open() {
+        // The screen that was there goes first: a touch meant for the new one could land on it.
+        phone.pressHome()
+        phone.wait(Until.gone(By.pkg(app.packageName)), 10_000)
         app.startActivity(app.packageManager.getLaunchIntentForPackage(app.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK))
         phone.wait(Until.hasObject(By.pkg(app.packageName)), 20_000)
     }
@@ -289,6 +292,7 @@ class WholeTest {
         open()
         tap(tr("mobile-meetings"))
         tap(tr("mobile-record"))
+        tap(tr("mobile-meet-start"))
         val going = System.currentTimeMillis() + 20_000
         while ((folio.meets.now?.elapsedMs ?: 0) < 2000) { if (System.currentTimeMillis() > going) failed("it does not record: ${folio.meets.now}"); Thread.sleep(100) }
         snap("12-recording")

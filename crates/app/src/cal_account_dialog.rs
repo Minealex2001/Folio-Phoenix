@@ -2034,13 +2034,14 @@ impl CalAccountDialog {
     fn footer_note(&self, t: &Tokens) -> AnyElement {
         div()
             .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(t.space_1_5)
             .text_size(t.text_xs)
             .text_color(t.text_faint)
-            .child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint))
-            .child(tr!("cal-acct-stored", place = place_phrase(self.place)))
+            .child(div().flex_none().child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint)))
+            .child(div().flex_1().min_w_0().child(tr!("cal-acct-stored", place = place_phrase(self.place))))
             .into_any_element()
     }
 }

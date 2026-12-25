@@ -550,6 +550,22 @@ impl FolioApp {
                     .on_close(cx.listener(|this, _, _, cx| this.close_notebooks_tab(cx))),
             );
         }
+        // «Ajustes», the same.
+        if self.sec.settings.is_some() {
+            strip = strip.tab(
+                Tab::new("tab-settings", folio_i18n::tr_static!("shell-settings-title"))
+                    .icon(IconName::Settings)
+                    .active(self.screens.main == MainView::Settings)
+                    .max_width(t.sidebar_width)
+                    .on_click(cx.listener(|this, _, _, cx| this.show_main(MainView::Settings, cx)))
+                    .on_aux_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        if ev.is_middle_click() {
+                            this.close_settings_tab(cx);
+                        }
+                    }))
+                    .on_close(cx.listener(|this, _, _, cx| this.close_settings_tab(cx))),
+            );
+        }
         let bars: Vec<AnyElement> = [self.cloud_share_bar(cx), self.meet_bar(cx)].into_iter().flatten().collect();
         if !bars.is_empty() {
             strip = strip.trailing(div().flex().items_center().gap(t.space_3).children(bars));
@@ -804,11 +820,10 @@ impl FolioApp {
 
     fn render_panel(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity();
-        let link_count = self.links.read(cx).badge();
         // The rail at the right edge: the page's sections (Quill is not one: it floats, or rests at its foot if the user wants, `quill/corner.rs`).
         let open = self.panel.is_open();
         let quill = self.panel_tab == crate::quill::TAB_QUILL;
-        let panel = self.render_panel_column(t, link_count, cx);
+        let panel = self.render_panel_column(t, cx);
         if !self.page_chrome() || t.phone.is_some() {
             return panel; // Quill beside another screen: just the column
         }
@@ -816,7 +831,6 @@ impl FolioApp {
         let rail = PanelRail::new([
             RailItem::new(IconName::List, folio_i18n::tr_static!("shell-chrome-outline")),
             RailItem::new(IconName::History, folio_i18n::tr_static!("shell-chrome-history")),
-            RailItem::new(IconName::Link, folio_i18n::tr_static!("shell-chrome-links")).dot(link_count > 0),
         ].into_iter().chain(share))
         .active((open && !quill).then_some(self.panel_tab))
         .on_select(move |ix, _, cx| me.update(cx, |this, cx| this.rail_select(ix, cx)));
@@ -848,18 +862,14 @@ impl FolioApp {
         if self.zen.is_some() || t.phone.is_some() { 0. } else { column + rail }
     }
 
-    fn render_panel_column(&self, t: &Tokens, link_count: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_panel_column(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let quill_tab = crate::quill::TAB_QUILL;
         let title = match self.panel_tab {
             crate::side_screens::TAB_HISTORY => folio_i18n::tr_static!("shell-chrome-history"),
-            crate::links_view::TAB_LINKS => folio_i18n::tr_static!("shell-chrome-links"),
             crate::cloud::share::TAB_SHARE => folio_i18n::tr_static!("shell-chrome-share"),
             _ => folio_i18n::tr_static!("shell-chrome-outline"),
         };
-        let mut header = PanelHeader::new(title).on_close(cx.listener(|this, _, _, cx| this.set_panel(false, cx)));
-        if self.panel_tab == crate::links_view::TAB_LINKS {
-            header = header.count(link_count);
-        }
+        let header = PanelHeader::new(title).on_close(cx.listener(|this, _, _, cx| this.set_panel(false, cx)));
         if self.panel_tab == quill_tab {
             // Quill brings its own bar (model, memory, conversations, full screen).
             let body = if self.panel.mounted() {
@@ -873,12 +883,10 @@ impl FolioApp {
         if self.panel.mounted() && self.panel_tab == crate::side_screens::TAB_HISTORY {
             let body = div().w_full().child(self.history.clone());
             panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-history", self.panel_tab_epoch), t));
-        } else if self.panel.mounted() && self.panel_tab == crate::links_view::TAB_LINKS {
-            let body = div().w_full().child(self.links.clone());
-            panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-links", self.panel_tab_epoch), t));
         } else if let (true, Some(body)) = (self.panel.mounted() && self.panel_tab == crate::cloud::share::TAB_SHARE, self.share_panel()) {
             panel = panel.child(folio_ui::motion::fade_in(div().w_full().child(body), folio_ui::motion::replay_id("panel-tab-share", self.panel_tab_epoch), t));
         } else if self.panel.mounted() {
+            panel = panel.footer(self.render_links_foot(t, cx));
             let page = self.page.read(cx);
             let outline = page.outline();
             if outline.is_empty() {
@@ -1453,6 +1461,8 @@ impl Render for FolioApp {
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
                 if this.screens.main == MainView::Notebooks {
                     this.close_notebooks_tab(cx);
+                } else if this.screens.main == MainView::Settings {
+                    this.close_settings_tab(cx);
                 } else if let Some(i) = this.tabs.active_index() {
                     this.close_tab(i, cx);
                 }
@@ -1545,13 +1555,9 @@ impl Render for FolioApp {
         // corner, the cards above: at the top they covered the calendar's «+» and view switcher.
         // Quill's corner (quill/corner.rs) is under them: they stack over its button or its chat.
         let quill_h = if phone { crate::phone::TOOLS + f32::from(Self::phone_insets(window).bottom) } else { self.quill.hub.read(cx).look.corner_height(f32::from(t.status_bar_height)) };
-        // With Ajustes open the toasts go over it (painted after the security overlays below): a toast from a
-        // switch in Ajustes was half hidden behind the dialog.
-        let settings_open = self.sec.settings.is_some();
-        let toasts_here = |this: &mut Self, positioned: bool, cx: &mut Context<Self>| if settings_open { None } else { this.render_toasts(positioned, cx) };
         root = root.child(self.quill.corner.clone());
         let cards = self.cal_meet_overlay(cx);
-        let toasts = toasts_here(self, false, cx);
+        let toasts = self.render_toasts(false, cx);
         let week = self.first_week_card(cx);
         if cards.is_some() || toasts.is_some() || week.is_some() {
             // left of the side column and its rail
@@ -1565,15 +1571,16 @@ impl Render for FolioApp {
         for overlay in meet_overlays {
             root = root.child(overlay);
         }
+        // The dialogs of «Integraciones» cover the whole window.
+        if self.screens.main == MainView::Settings
+            && let Some(i) = self.sec.integ.clone().filter(|_| self.sec.settings.is_some())
+        {
+            root = root.children(i.update(cx, |i, cx| i.overlays(cx)));
+        }
         for overlay in self.security_overlays(cx) {
             root = root.child(overlay);
         }
-        if settings_open {
-            if let Some(toasts) = self.render_toasts(true, cx) {
-                root = root.child(toasts);
-            }
-        }
-        // Quill's sheets (set-up, consent, delete): over Ajustes, which can open them.
+        // Quill's sheets (set-up, consent, delete).
         root = root.child(self.quill.overlays.clone());
         // Questions of the local MCP server (quill/mcp_glue.rs): a client, a page to read, a change.
         root = root.child(self.quill.mcp_dialogs.clone());

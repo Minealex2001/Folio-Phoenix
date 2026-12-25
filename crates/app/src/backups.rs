@@ -925,8 +925,7 @@ impl FolioApp {
         self.close_restore(cx);
         self.leave_create_flow(cx);
         self.cloud_ui.space = None;
-        // Ajustes would stay over the notebook that opens.
-        self.sec.settings = None;
+        self.close_settings_tab(cx);
         self.switch_notebook(&id, cx);
     }
 

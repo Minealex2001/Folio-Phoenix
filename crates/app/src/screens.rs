@@ -64,6 +64,8 @@ pub enum MainView {
     Quill,
     /// «Libretas» (`cloud/notebooks_page.rs`): a tab until it is closed.
     Notebooks,
+    /// Ajustes (`settings_view.rs`), the same. Its view is `sec.settings`.
+    Settings,
 }
 
 pub struct Screens {
@@ -92,6 +94,8 @@ pub struct Screens {
     epoch: usize,
     /// What was shown before Quill took the whole area: leaving full size goes back there.
     pub before_quill: MainView,
+    /// The same for Ajustes, when its tab is closed.
+    pub before_settings: MainView,
     /// Tabs just closed, while they shrink in the strip.
     pub closing: Vec<ClosingTab>,
     _subs: Vec<Subscription>,
@@ -140,7 +144,7 @@ impl Screens {
                 }
             }),
         ];
-        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, notebooks: None, calendar: None, calendar_sub: None, cal_sync, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, before_quill: MainView::Home, closing: Vec::new(), _subs: subs }
+        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, notebooks: None, calendar: None, calendar_sub: None, cal_sync, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, before_quill: MainView::Home, before_settings: MainView::Home, closing: Vec::new(), _subs: subs }
     }
 }
 
@@ -174,6 +178,16 @@ impl FolioApp {
         let view = if view == MainView::Page && self.db.is_some() && self.tabs.active().is_none() { MainView::Home } else { view };
         if self.screens.main == view {
             return;
+        }
+        if view == MainView::Settings {
+            if self.sec.settings.is_none() {
+                self.open_settings(cx); // (back to it once its tab was closed: made again, and here)
+                return;
+            }
+            self.screens.before_settings = match self.screens.main {
+                MainView::Preview | MainView::Graph | MainView::Trash => MainView::Page,
+                m => m,
+            };
         }
         if view == MainView::Quill {
             // (a preview or the graph are rebuilt when shown: the page is where they came from)
@@ -271,6 +285,12 @@ impl FolioApp {
             MainView::Meeting => (self.meet.page.clone().into_any_element(), "meeting"),
             MainView::Quill => (self.quill.full.clone().into_any_element(), "quill"),
             MainView::Notebooks => (self.screens.notebooks.clone()?.into_any_element(), "notebooks"),
+            MainView::Settings => {
+                let v = self.sec.settings.clone()?;
+                let beside = if self.panel.is_open() && self.side_panel_shown() { t.side_panel } else { gpui::px(0.) };
+                v.update(cx, |v, _| v.follow(&self.settings, self.panel.is_open(), area.width - beside));
+                (v.into_any_element(), "settings")
+            }
         };
         // (on a phone it has no corner to grow from)
         if self.screens.main == MainView::Quill && t.phone.is_none() {

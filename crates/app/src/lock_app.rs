@@ -15,6 +15,7 @@ use crate::first_run::{Resume, Start};
 use crate::onboarding::{Mode, Onboarding, OnboardingEvent};
 use crate::prefs::FirstRunMark;
 use crate::opener::{OpenedNotebook, Source, Startup};
+use crate::screens::MainView;
 use crate::sec_dialogs::{DialogEvent, DialogKind, SecDialog};
 use crate::settings_view::{NotebookSecurity, SettingsEvent, SettingsView};
 use crate::tabs::Tabs;
@@ -420,8 +421,8 @@ impl FolioApp {
 
     fn close_settings_and_dialogs(&mut self, cx: &mut Context<Self>) {
         self.cloud_dialogs_leave(cx);
-        self.sec.settings = None;
-        self.sec.settings_sub = None;
+        self.screens.before_settings = MainView::Page;
+        self.close_settings_tab(cx);
         self.sec.dialog = None;
         self.sec.dialog_sub = None;
     }
@@ -524,6 +525,19 @@ impl FolioApp {
         }
     }
 
+    /// The × of the tab of Ajustes, or its notebook closed: what was there before comes back.
+    pub(crate) fn close_settings_tab(&mut self, cx: &mut Context<Self>) {
+        if self.sec.settings.take().is_none() {
+            return;
+        }
+        self.sec.settings_sub = None;
+        if self.screens.main == MainView::Settings {
+            let gone = self.screens.before_settings == MainView::Notebooks && self.screens.notebooks.is_none();
+            self.show_main(if gone { MainView::Page } else { self.screens.before_settings }, cx);
+        }
+        cx.notify();
+    }
+
     /// Open Ajustes (sidebar foot, Ctrl+,).
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
         if self.is_locked() || self.sec.onboarding.is_some() {
@@ -541,6 +555,7 @@ impl FolioApp {
                 v.set_integrations(integ, cx);
                 v.reopen(cx)
             });
+            self.show_main(MainView::Settings, cx);
             return;
         }
         let (settings, nb) = (self.settings.clone(), self.notebook_security());
@@ -566,17 +581,11 @@ impl FolioApp {
             SettingsEvent::Update(a) => this.update_action(a.clone(), cx),
             SettingsEvent::CustomiseHome => this.customise_home(cx),
             SettingsEvent::ReplayWelcome => {
-                this.sec.settings = None;
-                this.sec.settings_sub = None;
                 this.show_flow(Mode::Replay, true, cx);
-            }
-            SettingsEvent::Closed => {
-                this.sec.settings = None;
-                this.sec.settings_sub = None;
-                cx.notify();
             }
         }));
         self.sec.settings = Some(view);
+        self.show_main(MainView::Settings, cx);
         self.refresh_quick(cx);
         self.push_backup_pane(cx);
         self.push_update_pane(cx);
@@ -758,9 +767,6 @@ impl FolioApp {
     /// notebook-trash dialogs sit above Ajustes and the create flow, but under the unlock screen.
     pub(crate) fn security_overlays(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
-        if let Some(v) = &self.sec.settings {
-            out.push(v.clone().into_any_element());
-        }
         if let Some(v) = &self.sec.dialog {
             out.push(v.clone().into_any_element());
         }

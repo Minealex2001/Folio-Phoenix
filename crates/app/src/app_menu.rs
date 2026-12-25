@@ -37,7 +37,6 @@ actions!(
         BackupNow,
         PanelOutline,
         PanelHistory,
-        PanelLinks,
         ThemeSystem,
         ThemeLight,
         ThemeDark,
@@ -205,7 +204,7 @@ impl State {
             current: app.notebook_id.clone(),
             notebook: unlocked && !app.in_memory,
             page,
-            tab: app.tabs.active_index().is_some() || app.screens.main == crate::screens::MainView::Notebooks,
+            tab: app.tabs.active_index().is_some() || matches!(app.screens.main, crate::screens::MainView::Notebooks | crate::screens::MainView::Settings),
             panel: (app.panel.is_open() && app.page_chrome()).then_some(app.panel_tab),
             theme: app.settings.appearance,
             zen: app.zen.is_some(),
@@ -235,7 +234,6 @@ pub fn menus(s: &State) -> Vec<Top> {
             vec![
                 panel(folio_i18n::tr_static!("shell-menu-outline"), 0, Box::new(PanelOutline)),
                 panel(folio_i18n::tr_static!("shell-menu-history"), crate::side_screens::TAB_HISTORY, Box::new(PanelHistory)),
-                panel(folio_i18n::tr_static!("shell-menu-links"), crate::links_view::TAB_LINKS, Box::new(PanelLinks)),
             ],
         ),
         Entry::Sep,
@@ -650,8 +648,6 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
         panel(app, 0, cx);
     } else if on!(PanelHistory) {
         panel(app, crate::side_screens::TAB_HISTORY, cx);
-    } else if on!(PanelLinks) {
-        panel(app, crate::links_view::TAB_LINKS, cx);
     } else if on!(ThemeSystem) {
         theme(app, AppearancePref::System, window, cx);
     } else if on!(ThemeLight) {
@@ -752,7 +748,7 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
 macro_rules! window_actions {
     ($m:ident) => {
         $m!(SwitchNotebook, NewNotebook, ImportPages, ImportNotebook, RestoreBackup, ExportPage, BackupNow, PanelOutline,
-            PanelHistory, PanelLinks, ThemeSystem, ThemeLight, ThemeDark, ToggleFullScreen, GoHome, GoTasks,
+            PanelHistory, ThemeSystem, ThemeLight, ThemeDark, ToggleFullScreen, GoHome, GoTasks,
             GoCalendar, GoMeetings, RecordMeeting, PauseMeeting, ResumeMeeting, ToggleMicMute, ShowMeetingPopup,
             OpenMeetingPage, StopMeeting, ReleaseNotes, ReportBug, RequestFeature, OpenLogs, About, InstallWeb, CheckUpdates, Minimize,
             Zoom, ToggleAppMenu)

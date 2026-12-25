@@ -85,7 +85,7 @@ pub(super) fn person(email: &str) -> String {
 }
 
 /// The right panel's «Compartir».
-pub const TAB_SHARE: usize = 3;
+pub const TAB_SHARE: usize = 2;
 
 /// How long a notice of an invitation stays.
 const NOTICE: Duration = Duration::from_secs(24 * 3600);
@@ -108,9 +108,6 @@ impl FolioApp {
                 self.cloud_ui.share.panel = Some(cx.new(|cx| SharePanel::new(app, cloud, nb, name, cx)));
             }
         }
-        // Ajustes would stay over it.
-        self.sec.settings = None;
-        self.sec.settings_sub = None;
         self.set_panel_tab(TAB_SHARE, cx);
         if !self.panel.is_open() {
             self.set_panel(true, cx);
