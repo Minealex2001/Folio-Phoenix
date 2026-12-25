@@ -438,6 +438,7 @@ impl FolioApp {
             // an edit was tried on a locked page: say so, and offer to unlock it
             PageEvent::Locked if this.page.read(cx).is_reader() => this.toast_info(folio_i18n::tr!("cloud-share-read-only"), cx),
             PageEvent::Caret => this.cloud_here(cx),
+            PageEvent::Published => this.publish_page_open(cx),
             PageEvent::Locked => {
                 let unlock: crate::toasts::ToastFn = Rc::new(|this: &mut FolioApp, cx: &mut Context<FolioApp>| {
                     this.page.update(cx, |p, cx| p.set_locked(false, cx));
@@ -664,6 +665,7 @@ impl FolioApp {
         self.update_tick(cx);
         self.crash_tick(cx);
         self.quill_tick(cx);
+        self.publish_tick(cx);
         self.voices_settings_tick(cx);
         if self.page.update(cx, |p, _| p.refresh_stats()) {
             cx.notify();
@@ -687,6 +689,7 @@ impl FolioApp {
             if st == SaveState::Saved {
                 self.screens_dirty(cx);
                 self.links.update(cx, |l, _| l.mark_dirty());
+                self.publish_changed();
             }
             self.save_state = st;
             cx.notify();

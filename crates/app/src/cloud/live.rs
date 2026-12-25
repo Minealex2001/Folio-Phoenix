@@ -88,6 +88,7 @@ impl FolioApp {
                 }
                 self.cloud_conflicts_follow(cx);
                 self.cloud_share_follow(cx);
+                self.publish_follow(cx);
                 cx.notify();
             }
             CloudEvent::LinkRequested(r) => self.cloud_link_requested(r.clone(), cx),
@@ -105,6 +106,7 @@ impl FolioApp {
         if self.db.is_none() {
             return;
         }
+        self.publish_changed();
         if p.files || p.all {
             // The views that could not find a file look again.
             crate::attach::arrived();

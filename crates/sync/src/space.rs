@@ -54,7 +54,7 @@ impl Drop for Halfway {
 }
 
 /// Again after a while if the connection failed, a few times.
-async fn insist<R, F: Future<Output = Result<R>>>(f: impl Fn() -> F) -> Result<R> {
+pub(crate) async fn insist<R, F: Future<Output = Result<R>>>(f: impl Fn() -> F) -> Result<R> {
     let mut n = 1;
     loop {
         match f().await {
@@ -67,7 +67,7 @@ async fn insist<R, F: Future<Output = Result<R>>>(f: impl Fn() -> F) -> Result<R
     }
 }
 
-async fn work<R: Send + 'static>(f: impl FnOnce() -> Result<R> + Send + 'static) -> Result<R> {
+pub(crate) async fn work<R: Send + 'static>(f: impl FnOnce() -> Result<R> + Send + 'static) -> Result<R> {
     rt::spawn_blocking(f).await.context("the task stopped")?
 }
 

@@ -108,6 +108,10 @@ fn account(e: &AccountError) -> Shown {
         AccountError::LinkTaken => tr!("cloud-acct-err-link-taken"),
         AccountError::LinkTampered => tr!("cloud-acct-err-link-tampered"),
         AccountError::AddressTaken => tr!("cloud-acct-err-taken"),
+        AccountError::PageTaken => tr!("cloud-pub-err-taken"),
+        AccountError::PageWithdrawn => tr!("cloud-pub-withdrawn"),
+        AccountError::PageGone => tr!("cloud-pub-err-gone"),
+        AccountError::PageNotCopied => tr!("cloud-pub-err-not-copied"),
         AccountError::SharesNotebooks => tr!("cloud-acct-err-shares"),
         AccountError::LastAdmin => tr!("cloud-team-err-last"),
         AccountError::NoTeamPlan => tr!("cloud-team-err-plan"),
@@ -131,7 +135,7 @@ mod tests {
         let all = [
             WrongCode, CodeGone, WrongPassword { left: None }, WrongPassword { left: Some(0) }, WrongPassword { left: Some(3) }, WrongRecoveryKey, Locked { retry_after_ms: 90_000 }, AccountExists, NoAccount, NeedsNotebookPassword,
             ConfirmPassword, CannotTakeNotebook, InvitationGone, BadInvitation, CannotInvite, AlreadyMember, PasskeyCancelled, PasskeyAlreadyThere, PasskeyRefused, PasskeyExpired, PasskeyFailed, TooManyPasskeys, PasskeysOff,
-            NoSpace { used: 2, quota: 1 }, NotFolioCloud, Unproven, AppTooOld, ServerTooOld, BrowserFailed, BadLinkCode, LinkExhausted, LinkExpired, LinkCancelled, LinkTaken, LinkTampered, AddressTaken, SharesNotebooks, LastAdmin, NoTeamPlan, HasTeam, TeamHasNotebooks,
+            NoSpace { used: 2, quota: 1 }, NotFolioCloud, Unproven, AppTooOld, ServerTooOld, BrowserFailed, BadLinkCode, LinkExhausted, LinkExpired, LinkCancelled, LinkTaken, LinkTampered, AddressTaken, PageTaken, PageWithdrawn, PageGone, PageNotCopied, SharesNotebooks, LastAdmin, NoTeamPlan, HasTeam, TeamHasNotebooks,
             Deleting { at_ms: 1_800_000_000_000 },
         ];
         let texts: std::collections::BTreeSet<String> = all.iter().map(|e| account(e).now().unwrap().to_string()).collect();

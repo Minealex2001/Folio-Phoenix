@@ -9,6 +9,7 @@
 //!   out, finished later if it was cut short.
 //! - [`find`]: a server of one's own, in the network of the house or at a typed address.
 //! - [`share`]: people in a notebook, by invitation; [`team`]: teams, which own notebooks.
+//! - [`pages`]: pages published in the web, and bringing one somebody published.
 //! - [`space`]: what takes the account's space, and its backups.
 //! - [`secrets`]: where the secrets live (the system keychain; a file only in tests).
 //! - [`device`]: this device's id, Ed25519 key (keychain) and batch counter.
@@ -39,6 +40,7 @@ pub mod link;
 #[cfg_attr(target_arch = "wasm32", path = "mailbox_web.rs")]
 pub mod mailbox;
 pub mod manage;
+pub mod pages;
 pub mod passkey;
 #[cfg(not(target_arch = "wasm32"))]
 mod pinned;
@@ -58,6 +60,7 @@ pub use device::{Device, DeviceKeyStore, FileKeyStore, SecretKeyStore};
 pub use engine::{Engine, EngineConfig, NotebookAccess, NotebookStatus, NotebookSync, SyncEvent, SyncProblem, SyncState, SyncStatus};
 pub use link::{LinkGuest, LinkHost};
 pub use manage::{AccountInfo, CloudNotebook, DeviceInfo, ServerInfo};
+pub use pages::{Found, Published, PublishedPages, ToPublish};
 pub use share::{Invitation, Pending, Settled, Sharing, SharedWith, read_link};
 pub use space::CloudBackup;
 pub use team::{Access, Team, TeamDid, TeamEvent, TeamInvitation, TeamNotebook, TeamPending, TeamPerson, TeamRole, read_team_link};

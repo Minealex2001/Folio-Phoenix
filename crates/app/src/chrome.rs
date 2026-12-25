@@ -867,6 +867,7 @@ impl FolioApp {
         let title = match self.panel_tab {
             crate::side_screens::TAB_HISTORY => folio_i18n::tr_static!("shell-chrome-history"),
             crate::cloud::share::TAB_SHARE => folio_i18n::tr_static!("shell-chrome-share"),
+            crate::cloud::publish::TAB_PUBLISH => folio_i18n::tr_static!("cloud-pub-go"),
             _ => folio_i18n::tr_static!("shell-chrome-outline"),
         };
         let header = PanelHeader::new(title).on_close(cx.listener(|this, _, _, cx| this.set_panel(false, cx)));
@@ -885,6 +886,8 @@ impl FolioApp {
             panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-history", self.panel_tab_epoch), t));
         } else if let (true, Some(body)) = (self.panel.mounted() && self.panel_tab == crate::cloud::share::TAB_SHARE, self.share_panel()) {
             panel = panel.child(folio_ui::motion::fade_in(div().w_full().child(body), folio_ui::motion::replay_id("panel-tab-share", self.panel_tab_epoch), t));
+        } else if let (true, Some(body)) = (self.panel.mounted() && self.panel_tab == crate::cloud::publish::TAB_PUBLISH, self.publish_panel()) {
+            panel = panel.child(folio_ui::motion::fade_in(div().w_full().child(body), folio_ui::motion::replay_id("panel-tab-publish", self.panel_tab_epoch), t));
         } else if self.panel.mounted() {
             panel = panel.footer(self.render_links_foot(t, cx));
             let page = self.page.read(cx);
@@ -1114,6 +1117,12 @@ impl FolioApp {
                     let p = self.page.read(cx);
                     (p.can_undo(), p.can_redo(), p.is_locked())
                 };
+                let publish = (self.can_share(cx) && !self.page.read(cx).is_reader()).then(|| {
+                    MenuItem::new(folio_i18n::tr_static!("cloud-pub-menu")).icon(IconName::Globe).on_click(cx.listener(|this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.publish_page_open(cx);
+                    }))
+                });
                 let section = |label: &'static str, icon: IconName, tab: usize, cx: &mut Context<Self>| {
                     MenuItem::new(label).icon(icon).checked(self.panel.is_open() && self.panel_tab == tab).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
@@ -1138,6 +1147,10 @@ impl FolioApp {
                         this.open_graph(cx);
                     })))
                     .entry(MenuSeparator)
+                    .map(|m| match publish {
+                        Some(p) => m.entry(p),
+                        None => m,
+                    })
                     .entry(MenuItem::new(if locked { folio_i18n::tr_static!("shell-chrome-unlock-page") } else { folio_i18n::tr_static!("shell-chrome-lock-page") }).icon(IconName::Lock).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
                         this.page.update(cx, |p, cx| p.set_locked(!locked, cx));

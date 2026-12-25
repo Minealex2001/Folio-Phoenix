@@ -32,6 +32,8 @@ pub mod notebooks_dialog;
 pub mod notebooks_page;
 mod others;
 pub mod password;
+pub(crate) mod publish;
+pub(crate) mod publish_ui;
 pub mod settings_ui;
 pub mod share;
 pub mod share_dialog;

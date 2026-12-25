@@ -46,6 +46,7 @@ mod own;
 pub mod mail;
 pub mod metrics;
 mod passkey;
+mod pages;
 pub mod plans;
 pub mod proxy;
 pub mod setup_key;
@@ -94,6 +95,8 @@ pub struct Config {
     /// The address people reach the server at (`https://api.example.org`): the origin of the passkey
     /// page. With `--dev`, `http://localhost:<port>` if not given. `None`: no passkeys.
     pub public_url: Option<String>,
+    /// A name only the published pages have (`pages.example.org`), when no settings say one ([`pages`]).
+    pub pages_domain: Option<String>,
     /// The passkeys' relying party id (default: the host of `public_url`). Passkeys are tied to it for
     /// good: changing it orphans them all.
     pub rp_id: Option<String>,
@@ -160,6 +163,7 @@ impl Config {
             codes_per_ip_hour: 30,
             smtp: None,
             public_url: None,
+            pages_domain: None,
             rp_id: None,
             android_certs: android::folios(),
             passkey_ttl: Duration::from_secs(300),
@@ -570,6 +574,7 @@ fn every_so_often(app: &App) {
     step("attachments", delete_unused(app));
     step("versions", versions::expire(app));
     step("unfinished backups", copies::forget_unfinished(app));
+    step("unfinished pages", pages::forget_unfinished(app));
     step("panel", app.db.lock().unwrap_or_else(|e| e.into_inner()).purge_admin());
     step("teams", app.db.lock().unwrap_or_else(|e| e.into_inner()).purge_team_log());
     step("accounts", admin::people::purge(app));
@@ -692,10 +697,12 @@ pub async fn serve(kept: &mut Config) -> Result<End> {
         tokio::spawn(home::cloudflare::watch(app.clone()));
     }
     let tunnel = home::cloudflare::tunnel(&app);
-    let mut router = http::router(app).layer(axum::middleware::from_fn(site::website));
+    let mut router = http::router(app.clone()).layer(axum::middleware::from_fn(site::website));
     if let Some(dir) = &kept.web_dir {
         router = router.layer(axum::middleware::from_fn_with_state(Arc::new(site::Site::read(dir)?), site::page));
     }
+    // Around everything: what comes to the pages' own name takes another route.
+    let router = axum::Router::new().fallback_service(router).layer(axum::middleware::from_fn_with_state(app, pages::own_name));
     let router = router.layer(axum::middleware::from_fn_with_state(trusted, proxy::caller));
     if let Some(h) = own {
         let certs = (h.settings().way != home::settings::Way::Proxy).then(|| h.certs.clone());

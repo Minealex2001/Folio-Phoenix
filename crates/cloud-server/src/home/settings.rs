@@ -117,6 +117,8 @@ pub struct Settings {
     pub name: String,
     pub way: Way,
     pub domain: String,
+    /// A name only for published pages. Empty: they are at the server's own address.
+    pub pages: String,
     /// Of everything people keep here, in bytes. `None`: until the first start sees the disk.
     pub space_max: Option<u64>,
     pub per_person: Option<u64>,
@@ -144,6 +146,7 @@ impl Default for Settings {
             name: "Folio".into(),
             way: Way::Home,
             domain: String::new(),
+            pages: String::new(),
             space_max: None,
             per_person: Some(50_000_000_000),
             file_max: Some(2_000_000_000),
@@ -187,6 +190,9 @@ impl Settings {
         }
         if (self.way != Way::Home || !self.domain.is_empty()) && !is_domain(&self.domain) {
             return Some("domain");
+        }
+        if !self.pages.is_empty() && (!is_domain(&self.pages) || self.pages == self.domain) {
+            return Some("pages");
         }
         if !least(self.space_max, 1000 * MB) {
             return Some("space_max");
@@ -255,6 +261,7 @@ impl Settings {
             backup_days: 14,
             // There is nothing to pay on a server of one's own.
             team: true,
+            publish: true,
         }
     }
 }

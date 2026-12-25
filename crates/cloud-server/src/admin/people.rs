@@ -327,8 +327,10 @@ pub(crate) fn purge(app: &App) -> anyhow::Result<()> {
             }
             app.hub.forward(*nb, 0, Fwd::Deleted { notebook: *nb });
         }
-        if let Err(e) = app.blobs.delete_all(&crate::copies::folder_of(id)) {
-            folio_log::error("cloud: deleting an account's backups failed", &[("error", folio_log::err(&e))]);
+        for of in [crate::copies::folder_of(id), crate::pages::folder_of(id)] {
+            if let Err(e) = app.blobs.delete_all(&of) {
+                folio_log::error("cloud: deleting an account's files failed", &[("error", folio_log::err(&e))]);
+            }
         }
         folio_log::info("cloud: account deleted", &[("account", folio_log::text(id.to_string())), ("notebooks", notebooks.len().into())]);
     }

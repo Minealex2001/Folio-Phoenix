@@ -229,7 +229,7 @@ impl FolioApp {
                 this.open_import(cx);
             })));
         }
-        if self.cloud.read(cx).account().is_some() {
+        if self.cloud.read(cx).account().is_some() || !self.in_memory {
             menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("cloud-share-paste")).icon(IconName::Link).on_click(cx.listener(|this, _, _, cx| {
                 this.close_menu(cx);
                 this.cloud_invitation_open(None, cx);

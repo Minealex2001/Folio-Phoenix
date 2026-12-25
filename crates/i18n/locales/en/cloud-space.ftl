@@ -18,3 +18,4 @@ cloud-space-see = See…
 cloud-space-copies-of = Backups of “{ $name }”
 cloud-space-kept = { $size } kept for syncing
 cloud-space-kept-sub = Backups never use the reserved space, so your notes never stop syncing.
+cloud-space-published = Published pages

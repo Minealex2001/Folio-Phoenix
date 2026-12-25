@@ -86,6 +86,8 @@ pub struct SharePanel {
     /// People may show their calendars here (`None`: not read yet).
     joint: Option<bool>,
     joint_task: Option<Task<()>>,
+    /// Its editors may publish pages (`None`: not read yet, or the server does not know of it).
+    publish: Option<bool>,
     f_mail: Entity<TextField>,
     role: Role,
     /// The row that asks: this person's, or the one at the foot (`Asked::Leave`).
@@ -123,6 +125,7 @@ impl SharePanel {
             team: None,
             joint: None,
             joint_task: None,
+            publish: None,
             f_mail,
             role: Role::Editor,
             asking: None,
@@ -150,7 +153,8 @@ impl SharePanel {
                         Some(id) => a.teams().await?.into_iter().find(|t| t.id == id).map(|t| (t.name, t.people.into_iter().map(|p| p.account).collect())),
                         None => None,
                     };
-                    Ok((s, team))
+                    let publish = if s.owned { a.pages().await.ok().map(|p| p.editors.contains(&nb)) } else { None };
+                    Ok((s, team, publish))
                 },
                 cx,
             )
@@ -159,7 +163,8 @@ impl SharePanel {
             let r = t.await;
             this.update(cx, |this, cx| {
                 match r {
-                    Ok((s, team)) => {
+                    Ok((s, team, publish)) => {
+                        this.publish = publish;
                         this.state = Load::Ready(s);
                         this.team = team;
                         this.set_joint(None, cx);
@@ -590,6 +595,17 @@ impl SharePanel {
             });
             d = d.child(SettingsGroup::new().row(self.row(tile(IconName::Calendar, t), tr!("cal-joint-title"), tr!("cal-joint-about"), switch.into_any_element(), t)));
         }
+        if let Some(on) = self.publish.filter(|_| owned && self.state.ready().is_some_and(|s| s.people.len() + s.pending.len() > 1)) {
+            let (this, nb) = (cx.weak_entity(), self.nb);
+            let switch = Switch::new("cshare-publish", on).disabled(self.busy).on_change(move |v, _, cx| {
+                this.update(cx, |this, cx| {
+                    this.publish = Some(v);
+                    this.act(move |a| async move { a.let_editors_publish(nb, v).await }, |_, (), _| {}, cx);
+                })
+                .ok();
+            });
+            d = d.child(SettingsGroup::new().row(self.row(tile(IconName::Globe, t), tr!("cloud-pub-editors"), tr!("cloud-pub-editors-sub"), switch.into_any_element(), t)));
+        }
         if self.state.ready().is_some_and(|s| s.team.is_some()) {
             d = d.child(div().flex().child(Button::new("cshare-team", tr!("cloud-team-see")).ghost().icon(IconName::Users).on_click(cx.listener(|this, _, _, cx| this.see_team(cx)))));
         }
@@ -620,6 +636,13 @@ enum At {
     Answer(Invitation),
     /// It said yes, and a device of the owner has to see it.
     Waiting(Invitation),
+    /// Not an invitation: a page somebody published (`publish.rs`).
+    Page(std::sync::Arc<folio_sync::Found>),
+}
+
+/// The link of a published page, and not of an invitation.
+fn page_link(link: &str) -> bool {
+    folio_sync::read_link(link).is_none() && folio_sync::read_team_link(link).is_none() && folio_cloud_proto::page::Link::parse(link).is_some()
 }
 
 pub struct InviteDialog {
@@ -713,11 +736,46 @@ impl InviteDialog {
         match &self.at {
             At::Link => {
                 let link = self.f_link.read(cx).value();
-                folio_sync::read_link(link).is_some() || folio_sync::read_team_link(link).is_some()
+                folio_sync::read_link(link).is_some() || folio_sync::read_team_link(link).is_some() || page_link(link)
             }
             At::Answer(i) => !i.own_password || requirements(self.f_pw.read(cx).value(), self.f_rep.read(cx).value()).ok(),
             At::Waiting(_) => true,
+            At::Page(f) => f.manifest.copy.is_some() && self.where_to(cx).is_ok(),
         }
+    }
+
+    /// The notebook a page is copied to, or why not.
+    fn where_to(&self, cx: &App) -> Result<String, String> {
+        let Some(app) = self.app.upgrade() else { return Err(tr!("cloud-pub-dup-no-notebook")) };
+        let a = app.read(cx);
+        if a.db.is_none() || a.is_locked() {
+            Err(tr!("cloud-pub-dup-no-notebook"))
+        } else if a.page.read(cx).is_reader() {
+            Err(tr!("cloud-pub-dup-read-only"))
+        } else {
+            Ok(a.notebook_name.to_string())
+        }
+    }
+
+    fn copy_page(&mut self, f: std::sync::Arc<folio_sync::Found>, cx: &mut Context<Self>) {
+        let t = self.cloud.update(cx, |c, cx| c.run(async move { f.copy(folio_interop::web::needs, std::sync::Arc::new(|_, _| {})).await }, cx));
+        let app = self.app.clone();
+        let t = cx.spawn(async move |_, cx| {
+            let (copy, files) = t.await?;
+            app.update(cx, |a, cx| a.cloud_adopt(copy, files, cx))?.await
+        });
+        self.wait_for(
+            t,
+            |this, (), cx| {
+                this.busy = false;
+                this.close(cx);
+                let app = this.app.clone();
+                cx.defer(move |cx| {
+                    app.update(cx, |a, cx| a.toast_info(tr!("cloud-pub-dup-done"), cx)).ok();
+                });
+            },
+            cx,
+        );
     }
 
     fn run<T: Send + 'static, F: Future<Output = anyhow::Result<T>> + Send + 'static>(
@@ -726,9 +784,13 @@ impl InviteDialog {
         then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        let t = self.cloud.update(cx, |c, cx| c.with_account(f, cx));
+        self.wait_for(t, then, cx);
+    }
+
+    fn wait_for<T: 'static>(&mut self, t: Task<anyhow::Result<T>>, then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
         self.busy = true;
         self.error = None;
-        let t = self.cloud.update(cx, |c, cx| c.with_account(f, cx));
         self.task = Some(cx.spawn(async move |this, cx| {
             let r = t.await;
             this.update(cx, |this, cx| {
@@ -736,7 +798,7 @@ impl InviteDialog {
                 match r {
                     Ok(v) => then(this, v, cx),
                     Err(e) => {
-                        crate::diag::warn("cloud: an invitation failed", &[("error", crate::diag::err(&e))]);
+                        crate::diag::warn("cloud: what a link brings failed", &[("error", crate::diag::err(&e))]);
                         this.error = Some(error_text(&e).into());
                     }
                 }
@@ -754,6 +816,12 @@ impl InviteDialog {
         match &self.at {
             At::Link => {
                 let link = self.f_link.read(cx).value().to_string();
+                if page_link(&link) {
+                    let server = self.cloud.read(cx).server().base().to_string();
+                    let t = self.cloud.update(cx, |c, cx| c.run(async move { folio_sync::Found::look(&link, Some(&server)).await }, cx));
+                    self.wait_for(t, |this, f, cx| this.set_at(At::Page(std::sync::Arc::new(f)), cx), cx);
+                    return;
+                }
                 let team = folio_sync::read_team_link(&link).map(|(base, ..)| base);
                 let same = folio_sync::read_link(&link).map(|(base, ..)| base).or(team.clone()) == self.cloud.read(cx).account().map(|a| a.base.clone());
                 if !same {
@@ -797,6 +865,10 @@ impl InviteDialog {
                 );
             }
             At::Waiting(_) => self.close(cx),
+            At::Page(f) => {
+                let f = f.clone();
+                self.copy_page(f, cx);
+            }
         }
     }
 
@@ -871,6 +943,22 @@ impl Render for InviteDialog {
                 .icon(IconName::Clock, false)
                 .subtitle(tr!("cloud-share-waiting-sub", name = i.name.as_str()))
                 .action(go(tr!("cloud-share-ok"), cx)),
+            At::Page(f) => {
+                let m = &f.manifest;
+                let first = &m.pages[0];
+                let mut facts = vec![tr!("cloud-pub-dup-pages", count = m.pages.len() as i64)];
+                facts.extend(m.author.as_ref().map(|a| tr!("cloud-pub-by", who = a.as_str())));
+                let title = format!("{}{}", first.emoji.as_ref().map(|e| format!("{e} ")).unwrap_or_default(), first.title);
+                let d = Dialog::new(title).icon(IconName::FileText, false).subtitle(facts.join(" · "));
+                let d = match self.where_to(cx) {
+                    _ if m.copy.is_none() => d.child(error_line(tr!("cloud-pub-err-not-copied").into(), &t)),
+                    Err(e) => d.child(error_line(e.into(), &t)),
+                    Ok(name) => d.child(div().text_size(t.text_sm).text_color(t.text_muted).child(tr!("cloud-pub-dup-sub", name = name.as_str()))),
+                };
+                d.children(error)
+                    .action(Button::new("cinv-no", tr!("common-cancel")).disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .action(go(tr!("cloud-pub-dup-go"), cx))
+            }
         };
         let d = d.on_backdrop_click(cx.listener(|this, _, _, cx| this.close(cx))).leaving(!self.presence.is_open()).epoch(self.presence.epoch() * 64 + self.step);
         modal(d, &self.focus, cx.listener(|this, _: &(), _, cx| this.close(cx)))

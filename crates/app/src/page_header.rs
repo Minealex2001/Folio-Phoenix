@@ -123,6 +123,8 @@ pub(crate) struct HeaderUi {
     pub reader: bool,
     /// The «Bloqueada» chip, kept mounted while it fades out.
     pub lock: Presence,
+    /// Published in the web: for anybody (`true`) or with its link.
+    pub published: Option<bool>,
     /// When «Página bloqueada» was last offered (one notice per burst of keys, not one per key).
     pub notice_at: Option<web_time::Instant>,
 }
@@ -160,6 +162,7 @@ impl HeaderUi {
             locked: false,
             reader: false,
             lock: Presence::new(false),
+            published: None,
             notice_at: None,
         }
     }
@@ -567,6 +570,13 @@ impl PageView {
         self.save_field("locked", on.then_some(Value::Bool(true)), cx);
         crate::diag::info(if on { "page: locked" } else { "page: unlocked" }, &[]);
         cx.notify();
+    }
+
+    pub(crate) fn set_published(&mut self, how: Option<bool>, cx: &mut Context<Self>) {
+        if self.hdr.published != how {
+            self.hdr.published = how;
+            cx.notify();
+        }
     }
 
     /// The notebook became read-only for this person, or stopped being it.
@@ -1158,8 +1168,40 @@ impl PageView {
             .relative()
             .w_full()
             .child(row)
-            .children(self.render_lock_chip(weak, tk))
+            .children(self.render_marks(weak, tk))
             .into_any_element()
+    }
+
+    /// Right of that row: «En la web» or «Con enlace», and «Bloqueada».
+    fn render_marks(&self, weak: &WeakEntity<Self>, tk: &Tokens) -> Option<AnyElement> {
+        let lock = self.render_lock_chip(weak, tk);
+        let web = self.hdr.published.map(|open| {
+            let w = weak.clone();
+            let (icon, text) = if open { (IconName::Globe, tr!("cloud-pub-mark-open")) } else { (IconName::Link, tr!("cloud-pub-mark-link")) };
+            let chip = stop_press(
+                folio_ui::tap("hdr-web")
+                    .h(tk.control_sm)
+                    .px(tk.space_2)
+                    .flex()
+                    .items_center()
+                    .gap(tk.space_1_5)
+                    .rounded(tk.radius_sm)
+                    .text_size(tk.text_sm)
+                    .text_color(tk.accent_text)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(tk.surface_hover))
+                    .child(Icon::new(icon).size(tk.icon_sm).color(tk.accent_text))
+                    .child(text),
+            )
+            .on_click(move |_, _, cx| {
+                w.update(cx, |_, cx| cx.emit(PageEvent::Published)).ok();
+            });
+            folio_ui::motion::fade_in(chip, if open { "hdr-web-open" } else { "hdr-web-link" }, tk).into_any_element()
+        });
+        if lock.is_none() && web.is_none() {
+            return None;
+        }
+        Some(div().absolute().top_0().right(tk.control_sm + tk.space_1).flex().items_center().gap(tk.space_1).children(web).children(lock).into_any_element())
     }
 
     /// «Bloqueada»: the lock in the header; clicking it unlocks the page.
@@ -1188,7 +1230,7 @@ impl PageView {
             w.update(cx, |p, cx| p.set_locked(false, cx)).ok();
         });
         let chip = folio_ui::motion::tween_bool(chip, "hdr-lock-fade", tk, self.hdr.lock.is_open(), tk.motion_base, 0., |d, v| d.opacity(v));
-        Some(div().absolute().top_0().right(tk.control_sm + tk.space_1).child(chip).into_any_element())
+        Some(div().child(chip).into_any_element())
     }
 
     /// «N propiedades ocultas» in the hover row when every property is hidden (the section is not

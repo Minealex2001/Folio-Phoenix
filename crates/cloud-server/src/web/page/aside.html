@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folio</title>
+<link rel="stylesheet" href="{{root}}/_/aside.css">
+<script src="{{root}}/_/aside.js" defer></script>
+</head>
+<body data-view="{{view}}" data-at="{{root}}/{{slug}}">
+<main>
+  <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/>
+    <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+  </svg>
+  <section data-is="gone"><h1>{{gone}}</h1><p>{{gone_how}}</p></section>
+  <section data-is="copy">
+    <h1>{{copy}}</h1>
+    <p>{{copy_how}}</p>
+    <div class="buttons">
+      <button id="copy" class="main" type="button" data-done="{{copied}}">{{copy_link}}</button>
+      <a id="web" class="button" href="https://app.folio.com.es/" rel="noreferrer">{{copy_web}}</a>
+      <a class="button" href="https://minealexgames.com/" rel="noreferrer">{{get}}</a>
+    </div>
+  </section>
+  <section data-is="report">
+    <h1>{{report}}</h1>
+    <label for="what">{{what}}</label>
+    <textarea id="what" rows="4" maxlength="1000"></textarea>
+    <label class="check"><input id="whole" type="checkbox"> <span>{{with_link}}</span></label>
+    <div class="buttons"><button id="send" class="main" type="button" disabled>{{send}}</button></div>
+    <p id="failed" role="alert" hidden data-many="{{too_many}}" data-other="{{failed}}"></p>
+  </section>
+  <section data-is="thanks">
+    <h1>{{thanks}}</h1><p>{{thanks_how}}</p>
+    <div class="buttons"><a id="back" class="button" href="{{root}}/{{slug}}">{{back}}</a></div>
+  </section>
+</main>
+</body>
+</html>

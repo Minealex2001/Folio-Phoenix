@@ -23,6 +23,8 @@ pub struct CloudUi {
     /// Owned by `notebooks_dialog.rs`.
     pub notebooks: super::notebooks_dialog::NotebooksUi,
     pub(super) share: super::share::ShareUi,
+    /// Owned by `publish.rs`.
+    pub(super) publish: super::publish::PublishUi,
     /// «Espacio» (`space_dialog.rs`).
     pub(crate) space: Option<(gpui::Entity<super::space_dialog::SpaceDialog>, gpui::Subscription)>,
     /// The backups in the cloud (`copies.rs`).

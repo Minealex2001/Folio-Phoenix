@@ -14,6 +14,7 @@ use crate::mail::Lang;
 use crate::oauth::db::SCHEMA_9;
 use crate::invites::SCHEMA_12;
 use crate::teams::SCHEMA_13;
+use crate::pages::SCHEMA_14;
 use crate::plans::{FREE, SCHEMA_10};
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::account::{CredId, IdentityPublic, SlotKind};
@@ -30,7 +31,8 @@ use sha2::{Digest, Sha256};
 /// each account in, and which devices it was told about. 8: attachments nobody uses. 9: the website
 /// (`oauth/db.rs`). 10: plans, backups and versions (`plans.rs`). 11: sessions on somebody else's computer.
 /// 12: C7 (`invites.rs`: invitations to notebooks, and members that left). 13: teams (`teams.rs`).
-const SCHEMA_VERSION: i64 = 13;
+/// 14: published pages (`pages.rs`).
+const SCHEMA_VERSION: i64 = 14;
 
 /// Added in 11. `brief`: a browser on somebody else's computer ([`Db::make_brief`]).
 const SCHEMA_11: &str = "ALTER TABLE devices ADD COLUMN brief INTEGER NOT NULL DEFAULT 0;";
@@ -267,7 +269,7 @@ impl Db {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         // What each older schema still needs: all that came after it.
-        const STEPS: [&str; 12] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11, SCHEMA_12, SCHEMA_13];
+        const STEPS: [&str; 13] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14];
         let steps: Option<&[&str]> = match v {
             0 => Some(&STEPS),
             2..SCHEMA_VERSION => Some(&STEPS[v as usize - 1..]),
@@ -983,7 +985,7 @@ impl Db {
     pub fn delete_notebook(&mut self, id: Uuid) -> Result<()> {
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let nb = id.to_string();
-        for t in ["batches", "device_counters", "snapshots", "blobs", "members", "member_slots", "notebook_key_envelopes", "roster_handovers", "notebook_names", "versions", "shares", "departures", "team_asks"] {
+        for t in ["batches", "device_counters", "snapshots", "blobs", "members", "member_slots", "notebook_key_envelopes", "roster_handovers", "notebook_names", "versions", "shares", "departures", "team_asks", "page_editors"] {
             tx.execute(&format!("DELETE FROM {t} WHERE notebook_id = ?1"), [&nb])?;
         }
         tx.execute("DELETE FROM opaque_records WHERE owner LIKE 'nb:' || ?1 || ':%'", [&nb])?;
@@ -1000,13 +1002,14 @@ impl Db {
         Ok(v)
     }
 
-    /// Bytes the notebooks owned by `account` and its backups take (what the quota counts).
+    /// Bytes the notebooks owned by `account`, its backups and the pages it published take (what the quota counts).
     pub fn used_bytes(&self, account: Uuid) -> Result<u64> {
         if let Some(t) = self.team_of(account)? {
             return self.team_used(t);
         }
+        let pages = self.published_bytes(account)?;
         let n: i64 = self.conn.query_row("SELECT (SELECT COALESCE(SUM(bytes), 0) FROM notebooks WHERE owner_id = ?1 AND deleted_at IS NULL) + (SELECT COALESCE(SUM(bytes), 0) FROM backups WHERE account_id = ?1)", [account.to_string()], |r| r.get(0))?;
-        Ok(n as u64)
+        Ok(n as u64 + pages)
     }
 
     pub fn notebook_bytes(&self, notebook: Uuid) -> Result<u64> {
@@ -1266,9 +1269,9 @@ impl Db {
 mod tests {
     use super::*;
 
-    /// A database of an earlier version (schema 2 to 12) opens, keeps what it had and gets what is new.
+    /// A database of an earlier version (schema 2 to 13) opens, keeps what it had and gets what is new.
     #[test]
-    fn schemas_2_to_12_are_migrated() {
+    fn schemas_2_to_13_are_migrated() {
         migrated(2, SCHEMA);
         migrated(3, &format!("{SCHEMA} {SCHEMA_3}"));
         migrated(4, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4}"));
@@ -1279,6 +1282,7 @@ mod tests {
         migrated(10, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10}"));
         migrated(11, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11}"));
         migrated(12, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12}"));
+        migrated(13, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12} {SCHEMA_13}"));
     }
 
     fn migrated(from: i64, schema: &str) {
@@ -1306,6 +1310,7 @@ mod tests {
             let n = db.notebooks_of(id).unwrap();
             assert_eq!((n.len(), n[0].id, n[0].changed_ms, n[0].name.clone()), (1, nb, 77, None));
             assert_eq!(db.quota_of(id, 9).unwrap(), 9);
+            assert!(db.plan_of(id).unwrap().1.publish);
             assert_eq!(db.conn.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get::<_, i64>(0)).unwrap(), sessions, "no session is proven by moving up");
             assert!(p.with_extension(format!("v{from}.db")).is_file(), "what there was is kept");
             assert_eq!(db.check_recovery(id, &[1; 32]).unwrap(), Ok(false), "no recovery key yet");

@@ -158,6 +158,7 @@ impl FolioApp {
         if self.cloud.read(cx).account().is_none() && !matches!(self.cloud.read(cx).session(), super::Session::Opening { .. }) {
             self.cloud_share_leave(cx);
             self.cloud_ui.share = ShareUi::default();
+            self.publish_leave(cx);
         }
     }
 

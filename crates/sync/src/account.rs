@@ -125,6 +125,14 @@ pub enum AccountError {
     WrongLinkCode,
     /// The address someone wants to move to has an account.
     AddressTaken,
+    /// Somebody else publishes a page at that address.
+    PageTaken,
+    /// The administrator took that page out: it cannot be changed.
+    PageWithdrawn,
+    /// There is no page at that link any more, or the link is not whole.
+    PageGone,
+    /// Who published it does not let it be copied.
+    PageNotCopied,
     /// The account owns notebooks others use: they need another owner before it is deleted.
     SharesNotebooks,
     /// Nobody else administrates the team: somebody has to before this account leaves it, stops or is deleted.
@@ -171,6 +179,10 @@ impl std::fmt::Display for AccountError {
             AccountError::CannotInvite => "that address cannot be invited",
             AccountError::AlreadyMember => "already in the notebook",
             AccountError::AddressTaken => "that address has an account already",
+            AccountError::PageTaken => "somebody publishes a page at that address",
+            AccountError::PageWithdrawn => "the page was taken out by the administrator",
+            AccountError::PageGone => "there is no page at that link",
+            AccountError::PageNotCopied => "the page may not be copied",
             AccountError::SharesNotebooks => "the account owns notebooks others use",
             AccountError::LastAdmin => "nobody else administrates the team",
             AccountError::NoTeamPlan => "the account's plan has no teams",

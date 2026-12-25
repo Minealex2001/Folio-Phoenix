@@ -190,6 +190,7 @@ impl FolioApp {
         self.cloud_ui.notebooks.ask = None;
         self.cloud_ui.notebooks.status.drop_now();
         self.cloud_share_leave(cx);
+        self.publish_leave(cx);
         if let Some((v, _)) = &self.cloud_ui.notebooks.list {
             v.update(cx, |v, cx| v.close(cx));
         }

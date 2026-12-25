@@ -5,7 +5,8 @@
 //! - **Anyone**: the files go as they are, out of the encryption. The server reads them, and so does everybody.
 //! - **Only with the link**: each file is AES-256-GCM (the browser's own cipher: the page that opens it is a
 //!   few lines of script) with a random key that goes in the link after the `#`, where browsers do not send it:
-//!   `nonce (12) || ciphertext || tag (16)`, AD `"folio-cloud/page/v1\0" slug "\0" n` with `n` in decimal. HTML and the
+//!   `nonce (12) || ciphertext || tag (16)`, AD `"folio-cloud/page/v1\0" slug "\0" n` with `n` in decimal; the nonce is
+//!   derived from the key, the AD and the file's SHA-256. HTML and the
 //!   manifest are filled with spaces up to a multiple of 4 KiB. The server sees how many files there are and their sizes.
 //!
 //! The HTML is not trusted by anyone: [`render`] takes only what Folio writes, a few tags with no styles or
@@ -14,6 +15,7 @@
 use aes_gcm::aead::{Aead as _, KeyInit as _, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -250,9 +252,13 @@ fn ad(slug: &str, n: u32) -> Vec<u8> {
 }
 
 pub fn seal(key: &[u8; 32], slug: &str, n: u32, data: &[u8]) -> Vec<u8> {
-    let nonce = crypto::random::<12>();
+    // The same file in the same place gives the same bytes, so that an update sends only what changed. Another content,
+    // another nonce: it comes from all of it, with the key.
+    let sum = Sha256::digest(data);
+    let nonce = crypto::hkdf32(key, b"folio-cloud/page/nonce/v1", &[&ad(slug, n), &sum]);
+    let nonce: [u8; 12] = nonce[..12].try_into().expect("twelve of its bytes");
     let c = Aes256Gcm::new(key.into());
-    let sealed = c.encrypt(&Nonce::from(*nonce), Payload { msg: data, aad: &ad(slug, n) }).expect("a file is far below the limit of the cipher");
+    let sealed = c.encrypt(&Nonce::from(nonce), Payload { msg: data, aad: &ad(slug, n) }).expect("a file is far below the limit of the cipher");
     [&nonce[..], &sealed].concat()
 }
 

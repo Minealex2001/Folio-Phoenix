@@ -11,6 +11,7 @@
 //! | account, OPAQUE, roster and key routes | `account.rs` (table in `folio_cloud_proto::api`) |
 //! | changing the address, the export, deleting the account | `own.rs` |
 //! | teams | `teams.rs` |
+//! | published pages: `/pages` for the app, `/p/` for everybody | `pages.rs` |
 //! | passkeys, the browser page, a new device's request | `passkey.rs`, `desktop.rs`, `link.rs` |
 //! | signing in to the website, and what it may read | `oauth/` |
 //! | `GET /dev/last-code?email=` | only with `--dev` (JSON) |
@@ -37,7 +38,7 @@ use serde::Deserialize;
 use crate::App;
 use crate::account as acct;
 use crate::mail::Lang;
-use crate::{copies, desktop, invites, link, oauth, own, passkey, space, teams, versions};
+use crate::{copies, desktop, invites, link, oauth, own, pages, passkey, space, teams, versions};
 use crate::db::Authed;
 
 pub struct HttpErr(pub StatusCode, pub ApiError);
@@ -168,6 +169,19 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/backups/{id}", delete(copies::delete))
         .route("/backups/{id}/done", post(copies::done))
         .route("/backups/{id}/piece/{n}", put(copies::put_piece).get(copies::get_piece))
+        .route("/pages", get(pages::list).post(pages::start))
+        .route("/notebooks/{id}/pages", put(pages::put_editors))
+        .route("/pages/{id}", delete(pages::delete))
+        .route("/pages/{id}/about", put(pages::put_about))
+        .route("/pages/{id}/file/{n}", put(pages::put_file))
+        .route("/pages/{id}/done", post(pages::done))
+        .route("/p/", get(pages::nothing))
+        .route("/p/_/{file}", get(pages::part))
+        .route("/p/{slug}", get(pages::view))
+        .route("/p/{slug}/{n}", get(pages::view_n))
+        .route("/p/{slug}/f/{n}", get(pages::file))
+        .route("/p/{slug}/copy", get(pages::copy))
+        .route("/p/{slug}/report", get(pages::report).post(pages::put_report))
         .route("/notebooks/{id}/prove", post(acct::prove_start))
         .route("/notebooks/{id}/prove/finish", post(acct::prove_finish))
         .route("/notebooks/{id}/roster", get(acct::get_roster).put(acct::put_roster))
@@ -316,6 +330,21 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("POST", "/backups/{id}/done", Proven),
         ("PUT", "/backups/{id}/piece/{n}", Proven),
         ("GET", "/backups/{id}/piece/{n}", Proven),
+        ("GET", "/pages", Proven),
+        ("POST", "/pages", Proven),
+        ("PUT", "/notebooks/{id}/pages", Proven),
+        ("DELETE", "/pages/{id}", Proven),
+        ("PUT", "/pages/{id}/about", Proven),
+        ("PUT", "/pages/{id}/file/{n}", Proven),
+        ("POST", "/pages/{id}/done", Proven),
+        ("GET", "/p/", Public),
+        ("GET", "/p/_/{file}", Public),
+        ("GET", "/p/{slug}", Public),
+        ("GET", "/p/{slug}/{n}", Public),
+        ("GET", "/p/{slug}/f/{n}", Public),
+        ("GET", "/p/{slug}/copy", Public),
+        ("GET", "/p/{slug}/report", Public),
+        ("POST", "/p/{slug}/report", Public),
         ("POST", "/notebooks/{id}/prove", Proven),
         ("POST", "/notebooks/{id}/prove/finish", Proven),
         ("GET", "/notebooks/{id}/roster", Proven),

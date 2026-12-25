@@ -40,6 +40,10 @@ pub(crate) fn error_text(e: &anyhow::Error) -> String {
             AccountError::NotFolioCloud => tr!("cloud-set-server-other"),
             AccountError::AppTooOld => tr!("cloud-set-err-app-old"),
             AccountError::ServerTooOld => tr!("cloud-set-err-server-old"),
+            AccountError::PageTaken => tr!("cloud-pub-err-taken"),
+            AccountError::PageWithdrawn => tr!("cloud-pub-withdrawn"),
+            AccountError::PageGone => tr!("cloud-pub-err-gone"),
+            AccountError::PageNotCopied => tr!("cloud-pub-err-not-copied"),
             AccountError::Deleting { at_ms } => tr!("cloud-acct-err-deleting", date = super::account_dialog::day(*at_ms).as_str()),
             _ => tr!("cloud-set-err-other"),
         };

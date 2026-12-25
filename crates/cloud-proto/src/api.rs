@@ -38,6 +38,13 @@
 //! | `GET /notebooks/{id}/history/{version}` | – | the sealed version |
 //! | `POST /notebooks/{id}/history/drop` | [`DropVersions`] | – |
 //! | `GET /backups` | – | [`Backups`] |
+//! | `GET /pages` | – | [`Pages`] |
+//! | `POST /pages` | [`PutPage`] | [`PageStart`] (403: the plan, or only a reader; 409: the address is taken) |
+//! | `PUT /pages/{id}/file/{n}` | a file of it ([`crate::page`]) | – |
+//! | `POST /pages/{id}/done` | – | – (400: not what Folio writes) |
+//! | `PUT /pages/{id}/about` | [`crate::page::About::seal`] | – |
+//! | `PUT /notebooks/{id}/pages` | a bool: may its editors publish? | – (only who leads it) |
+//! | `DELETE /pages/{id}` | – | – |
 //! | `POST /backups` | [`StartBackup`] | – |
 //! | `PUT /backups/{id}/piece/{n}` | the sealed piece | – |
 //! | `GET /backups/{id}/piece/{n}` | – | the sealed piece |
@@ -665,6 +672,9 @@ pub struct PlanInfo {
     /// It may pay for a team.
     #[serde(default)]
     pub team: bool,
+    /// Pages may be published (from minor 13 on).
+    #[serde(default)]
+    pub publish: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -681,6 +691,9 @@ pub struct SpaceReport {
     pub quota_bytes: u64,
     pub used_bytes: u64,
     pub notebooks: Vec<NotebookSpace>,
+    /// Published pages (from minor 13 on).
+    #[serde(default)]
+    pub published: u64,
 }
 
 /// What a notebook the account owns takes. One that is no longer in the cloud has only `backups`.
@@ -769,6 +782,71 @@ pub struct BackupRow {
     pub locked_until_ms: i64,
     /// The next one that comes will take its place.
     pub next_out: bool,
+}
+
+// ------------------------------------------------------------------ published pages
+
+/// `POST /pages`: a page is about to come, or another version of one that is there. The files follow, and nothing
+/// changes for who reads it until `POST /pages/{id}/done`. 409: the address is somebody else's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutPage {
+    pub id: Uuid,
+    pub notebook: Uuid,
+    pub slug: String,
+    /// Not sealed: anybody may read it.
+    pub open: bool,
+    /// Search engines may show it. Only an open one.
+    pub find: bool,
+    /// [`crate::page::About::seal`].
+    #[serde(with = "serde_bytes")]
+    pub about: Vec<u8>,
+    /// Each file, as it will come. Number 0 is the manifest.
+    pub files: Vec<PageFile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageFile {
+    pub bytes: u64,
+    /// SHA-256.
+    #[serde(with = "serde_bytes")]
+    pub sum: Vec<u8>,
+}
+
+/// The answer to `POST /pages`: the files the server does not have from the version before.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageStart {
+    pub missing: Vec<u32>,
+}
+
+/// `GET /pages`: what the account published, newest first, and what others did from the notebooks it leads.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pages {
+    /// Its plan lets it publish.
+    pub allowed: bool,
+    /// Where they are, with its slash. `None`: at the server's own address, under `/p/`.
+    pub base: Option<String>,
+    pub pages: Vec<PageRow>,
+    /// The account's notebooks whose editors may publish; from the others, only who leads them.
+    #[serde(default)]
+    pub editors: Vec<Uuid>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageRow {
+    pub id: Uuid,
+    pub notebook: Uuid,
+    pub slug: String,
+    pub open: bool,
+    pub find: bool,
+    pub at_ms: i64,
+    pub bytes: u64,
+    /// Empty in one of somebody else's.
+    #[serde(with = "serde_bytes")]
+    pub about: Vec<u8>,
+    /// The administrator took it out: nobody sees it, and it cannot be changed.
+    pub withdrawn: bool,
+    /// The address of who published it, if it was not this account.
+    pub by: Option<String>,
 }
 
 // ------------------------------------------------------------------ pages' versions

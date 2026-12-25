@@ -436,6 +436,9 @@ fn read_db(db: &Path) -> Result<(i64, Vec<(String, u64)>)> {
         // One still coming is not worth keeping: its device sends it again.
         from.push("SELECT 'copy/' || b.account_id || '/' || b.id || '/' || p.n, p.bytes FROM backup_pieces p JOIN backups b ON b.id = p.backup_id WHERE b.at IS NOT NULL ORDER BY 1");
     }
+    if schema >= 14 {
+        from.push("SELECT 'page/' || p.account_id || '/' || p.id || '/' || p.rev || '/' || j.key, json_extract(j.value, '$[0]') FROM pages p, json_each(p.files) j ORDER BY p.id, j.key");
+    }
     for sql in from {
         let mut st = conn.prepare(sql)?;
         for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))? {
@@ -445,7 +448,7 @@ fn read_db(db: &Path) -> Result<(i64, Vec<(String, u64)>)> {
     Ok((schema, files))
 }
 
-/// The first part (`snap`, `blob`, `hist` or `copy`), for a key that is safe as a path (the rule of `DiskBlobStore`).
+/// The first part (`snap`, `blob`, `hist`, `copy` or `page`), for a key that is safe as a path (the rule of `DiskBlobStore`).
 fn key_kind(key: &str) -> Result<&'static str> {
     let safe = key.split('/').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
     match key.split_once('/') {
@@ -453,6 +456,7 @@ fn key_kind(key: &str) -> Result<&'static str> {
         Some(("blob", _)) if safe => Ok("blob"),
         Some(("hist", _)) if safe => Ok("hist"),
         Some(("copy", _)) if safe => Ok("copy"),
+        Some(("page", _)) if safe => Ok("page"),
         _ => Err(anyhow!("invalid blob key")),
     }
 }

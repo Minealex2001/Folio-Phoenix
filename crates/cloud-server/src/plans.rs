@@ -62,6 +62,9 @@ pub struct Plan {
     /// Who has it may pay for a team: `space` for each person who edits in it.
     #[serde(default)]
     pub team: bool,
+    /// Its people may publish pages.
+    #[serde(default)]
+    pub publish: bool,
 }
 
 impl Plan {
@@ -91,7 +94,7 @@ impl Plan {
     }
 
     pub fn info(&self, id: &str) -> PlanInfo {
-        PlanInfo { id: id.into(), name_es: self.name.es.clone(), name_en: self.name.en.clone(), history_days: self.history_days, backups: self.policy(), team: self.team }
+        PlanInfo { id: id.into(), name_es: self.name.es.clone(), name_en: self.name.en.clone(), history_days: self.history_days, backups: self.policy(), team: self.team, publish: self.publish }
     }
 }
 

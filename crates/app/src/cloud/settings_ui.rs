@@ -34,18 +34,20 @@ const NEARLY_FULL: f32 = 0.8;
 pub enum CloudPage {
     Account,
     Team,
+    Published,
     Devices,
     Security,
     Server,
 }
 
 impl CloudPage {
-    pub const ALL: [CloudPage; 5] = [CloudPage::Account, CloudPage::Team, CloudPage::Devices, CloudPage::Security, CloudPage::Server];
+    pub const ALL: [CloudPage; 6] = [CloudPage::Account, CloudPage::Team, CloudPage::Published, CloudPage::Devices, CloudPage::Security, CloudPage::Server];
 
     pub fn label(self) -> &'static str {
         match self {
             CloudPage::Account => folio_i18n::tr_static!("cloud-set-page-account"),
             CloudPage::Team => folio_i18n::tr_static!("cloud-team-page"),
+            CloudPage::Published => folio_i18n::tr_static!("cloud-pub-page"),
             CloudPage::Devices => folio_i18n::tr_static!("cloud-set-page-devices"),
             CloudPage::Security => folio_i18n::tr_static!("cloud-set-page-security"),
             CloudPage::Server => folio_i18n::tr_static!("cloud-set-page-server"),
@@ -91,6 +93,7 @@ pub struct CloudSettings {
     gone: Option<Gone>,
     /// «Equipo», from the first time it is seen.
     team: Option<Entity<super::team_ui::TeamPage>>,
+    published: Option<Entity<super::publish_ui::PublishedPage>>,
     /// «Folio en el navegador»: what was found, or why it could not be looked at. `None`: not asked.
     #[cfg(not(target_arch = "wasm32"))]
     web: Option<Result<super::web_page::Verdict, String>>,
@@ -166,6 +169,7 @@ impl CloudSettings {
             notebooks: Load::Waiting,
             gone: None,
             team: None,
+            published: None,
             #[cfg(not(target_arch = "wasm32"))]
             web: None,
             web_task: None,
@@ -193,6 +197,9 @@ impl CloudSettings {
         self.cloud.update(cx, |c, cx| c.refresh_info(cx));
         if let Some(t) = self.team.as_ref().filter(|_| self.page == CloudPage::Team) {
             t.update(cx, |t, cx| t.load(cx));
+        }
+        if self.page == CloudPage::Published {
+            self.app(cx, |a, cx| a.cloud_pages_load(cx));
         }
         self.load(cx);
     }
@@ -635,6 +642,11 @@ impl CloudSettings {
         self.team.get_or_insert_with(|| cx.new(|cx| super::team_ui::TeamPage::new(app, cloud, cx))).clone().into_any_element()
     }
 
+    fn published_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let app = self.app.clone();
+        self.published.get_or_insert_with(|| cx.new(|_| super::publish_ui::PublishedPage::new(app))).clone().into_any_element()
+    }
+
     /// A row of a thing that can be removed, with its confirmation.
     #[allow(clippy::too_many_arguments)]
     fn thing_row(&self, id: String, icon: IconName, title: String, sub: String, here: bool, what: Option<Gone>, confirm: String, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -893,6 +905,7 @@ impl Render for CloudSettings {
                 let body = match self.page {
                     CloudPage::Account => self.account_page(email, &t, cx),
                     CloudPage::Team => self.team_page(cx),
+                    CloudPage::Published => self.published_page(cx),
                     CloudPage::Devices => self.devices_page(&t, cx),
                     CloudPage::Security => self.security_page(&t, cx),
                     CloudPage::Server => self.server_fixed(&t, cx),

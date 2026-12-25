@@ -45,7 +45,7 @@ impl Db {
                 None => v.push(NotebookSpace { id: nb, backups: bytes, ..Default::default() }),
             }
         }
-        Ok(SpaceReport { quota_bytes: self.quota_of(account, default_quota)?, used_bytes: self.used_bytes(account)?, notebooks: v })
+        Ok(SpaceReport { quota_bytes: self.quota_of(account, default_quota)?, used_bytes: self.used_bytes(account)?, notebooks: v, published: self.published_bytes(account)? })
     }
 
     /// Forget a notebook's attachments, those no page uses or the recordings. Their files are the caller's to delete.

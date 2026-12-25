@@ -488,6 +488,7 @@ impl Db {
         tx.execute("DELETE FROM opaque_records WHERE owner = 'acct:' || ?1 OR owner LIKE 'nb:%:' || ?1", [&id])?;
         tx.execute("DELETE FROM backup_pieces WHERE backup_id IN (SELECT id FROM backups WHERE account_id = ?1)", [&id])?;
         tx.execute("DELETE FROM backups WHERE account_id = ?1", [&id])?;
+        crate::pages::purge(&tx, &id)?;
         tx.execute("DELETE FROM shares WHERE accepted_by = ?1", [&id])?;
         tx.execute("DELETE FROM team_invites WHERE accepted_by = ?1", [&id])?;
         for t in ["email_codes", "invites", "shares", "team_invites"] {

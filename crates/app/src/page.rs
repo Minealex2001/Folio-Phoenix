@@ -134,6 +134,8 @@ pub enum PageEvent {
     Notice { message: String, error: bool, open: Option<String> },
     /// The cursor moved, came or went (who shares the notebook sees where it is).
     Caret,
+    /// The mark of a published page was clicked.
+    Published,
     /// Something that would change a locked page was tried: the window offers to unlock it.
     Locked,
 }

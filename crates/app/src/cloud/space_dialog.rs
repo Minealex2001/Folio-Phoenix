@@ -414,7 +414,10 @@ impl SpaceDialog {
                 if s.quota_bytes > 0 {
                     d = d.child(parts::note(tr!("cloud-space-kept-sub"), cx));
                 }
-                if !s.notebooks.is_empty() {
+                if s.published > 0 {
+                    g = g.row(SettingsRow::new(tr!("cloud-space-published")).description(space_label(s.published)));
+                }
+                if !s.notebooks.is_empty() || s.published > 0 {
                     d = d.child(scrolled(g));
                 }
                 d.action(close)

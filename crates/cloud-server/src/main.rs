@@ -47,6 +47,8 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
   --codes-per-ip <n>         codes sent per client address per hour (default 30)
   --public-url <url>         the address people reach the server at, e.g. https://api.example.org: needed for
                              passkeys (default with --dev: http://localhost:<port>)
+  --pages-domain <name>      a name only for the pages people publish, e.g. pages.example.org, that reaches this
+                             same server; without it they are at the address above, under /p/
   --rp-id <domain>           the passkeys' relying party id (default: the host of --public-url; it may be a
                              parent domain). Never change it: every passkey is tied to it
   --passkeys-per-ip <n>      passkey ceremonies started per client address per hour (default 120)
@@ -132,6 +134,11 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
             "--codes-per-email" => cfg.codes_per_email_hour = num(val(a)?, a)? as u32,
             "--codes-per-ip" => cfg.codes_per_ip_hour = num(val(a)?, a)? as u32,
             "--public-url" => cfg.public_url = Some(val(a)?),
+            "--pages-domain" => {
+                let d = val(a)?.trim().to_ascii_lowercase();
+                anyhow::ensure!(folio_cloud::home::settings::is_domain(&d), "--pages-domain: only the name, e.g. pages.example.org");
+                cfg.pages_domain = Some(d);
+            }
             "--rp-id" => cfg.rp_id = Some(val(a)?),
             "--android-cert" => cfg.android_certs.push(folio_cloud::android::parse(&val(a)?).context("--android-cert")?),
             "--passkeys-per-ip" => cfg.passkeys_per_ip_hour = num(val(a)?, a)? as u32,

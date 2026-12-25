@@ -18,3 +18,4 @@ cloud-space-see = Ver…
 cloud-space-copies-of = Copias de «{ $name }»
 cloud-space-kept = { $size } reservados para sincronizar
 cloud-space-kept-sub = Las copias no usan el espacio reservado: así tus notas nunca dejan de sincronizarse.
+cloud-space-published = Páginas publicadas
