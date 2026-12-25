@@ -1,7 +1,7 @@
 cloud-team-err-last = Somebody else has to run the team first.
 cloud-team-err-plan = Your plan has no teams.
 cloud-team-err-has = Your plan already pays for a team.
-cloud-team-err-seats = There are no editors left in the team's plan.
+cloud-team-err-seats = There are no places left to edit.
 cloud-team-err-notebooks = The team still has notebooks.
 cloud-team-page = Team
 cloud-team-none = One place for everyone’s notebooks

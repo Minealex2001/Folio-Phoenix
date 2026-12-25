@@ -107,7 +107,8 @@ Todo en `crates/cloud-server/src/billing/` (rutas en `panel.rs`). Un servidor pr
 |---|---|
 | `GET`, `PUT /api/billing` | `{on, stripe, managed, page, address}`. `stripe`: `live`, `test`, `dev` (el de mentira de `--dev`) o nulo. `PUT` admite además `key`, que nunca vuelve |
 | `GET`, `POST /api/discounts`, `PUT`, `DELETE /{id}`, `POST /{id}/stop` | Descuentos, con lo que hacen a cada precio (`on`). Uno que ya tiene alguien solo cambia de nombre, de fin y de cuántos |
-| `GET /api/subscriptions`, `GET /api/licenses` | Quién paga y qué se ha vendido |
+| `GET /api/subscriptions`, `GET /api/licenses` | Quién paga y qué se ha vendido, con el servidor de cada licencia y la clave de firma (`key`) |
+| `POST /api/licenses/{id}/free`, `/keep` | Contesta a quien pide mover una licencia. `free`, con passkey |
 | `GET`, `PUT /api/schools`, `DELETE /{domain}` | Centros de estudio que no están en las listas |
 
 - **Al poner la clave,** Folio la prueba, crea en Stripe el aviso (*webhook*) y guarda su secreto: no hay nada más que copiar. Los productos, precios, cupones y
@@ -123,7 +124,7 @@ Todo en `crates/cloud-server/src/billing/` (rutas en `panel.rs`). Un servidor pr
 
 Registro: `kind` es `acc`, `inv`, `srv` o `plan`. `action` y `args` (la página escribe la frase en su idioma): `invite {email}`,
 `invite_resend {email}`, `invite_remove {email}`, `registration {open}`, `limit {email, bytes}` (nulo: el de su plan),
-`plan_publish {names}`, `plan_delete {name}`, `plan_give {email, plan, until}`, `billing {on, managed, key}`, `discount_new`, `discount_edit`, `discount_stop`, `discount_delete {name}`, `school_yes`, `school_no {domain}`, `plan_take {email, plan}`, `suspend {email}`, `resume {email}`, `delete {email}`, `undelete {email}`, `deleted {email}` (pasados los 30
+`plan_publish {names}`, `plan_delete {name}`, `plan_give {email, plan, until}`, `billing {on, managed, key}`, `discount_new`, `discount_edit`, `discount_stop`, `discount_delete {name}`, `school_yes`, `school_no {domain}`, `plan_take {email, plan}`, `license_free`, `license_keep {license}`, en un servidor propio `license_ask`, `license_release`, `license_family`, `suspend {email}`, `resume {email}`, `delete {email}`, `undelete {email}`, `deleted {email}` (pasados los 30
 días), `delete_own {email}`, `keep_own {email}` y `email_own {email, from}` (los hace la propia persona, que sale en `who`), `sign_out {email, device}` (`device` nulo: todos), `backup {ok}`, `backup_check {ok}`, `keep {n}`, `mail_test {ok}`,
 `passkey_add {label}`, `passkey_remove {label}`, `admin_new {email}`, `web_add {name}`, `web_remove {name}` (`who`: `terminal`), `sign_in {}`. `who` es un correo,
 `terminal` o `server`.

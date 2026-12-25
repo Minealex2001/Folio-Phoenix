@@ -33,6 +33,7 @@ use webauthn_rs::prelude::Url;
 use crate::App;
 use crate::billing::panel as billing;
 use crate::home::{cloudflare, routes as own};
+use crate::license;
 use crate::passkey::Passkeys;
 use db::AdminWho;
 
@@ -242,6 +243,14 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("DELETE", "/api/own/cloudflare/left", SignedIn),
         ("POST", "/api/own/mail-test", SignedIn),
         ("POST", "/api/own/version", SignedIn),
+        ("GET", "/api/own/license", SignedIn),
+        ("POST", "/api/own/license/ask", SignedIn),
+        ("DELETE", "/api/own/license/ask", SignedIn),
+        ("POST", "/api/own/license/check", SignedIn),
+        ("POST", "/api/own/license/release", Confirmed),
+        ("POST", "/api/own/license/family", SignedIn),
+        ("POST", "/api/licenses/{id}/free", Confirmed),
+        ("POST", "/api/licenses/{id}/keep", SignedIn),
         // It asks for the password itself once the wizard is over.
         ("GET", "/api/own/key", SignedIn),
         ("GET", "/api/own/diagnostics", SignedIn),
@@ -327,6 +336,13 @@ pub(crate) fn router(a: Arc<Admin>) -> Router {
         .route("/api/own/cloudflare/left", delete(cloudflare::seen))
         .route("/api/own/mail-test", post(own::mail_test))
         .route("/api/own/version", post(own::version))
+        .route("/api/own/license", get(license::own::get))
+        .route("/api/own/license/ask", post(license::own::ask).delete(license::own::cancel))
+        .route("/api/own/license/check", post(license::own::check))
+        .route("/api/own/license/release", post(license::own::release))
+        .route("/api/own/license/family", post(license::own::family))
+        .route("/api/licenses/{id}/free", post(crate::billing::panel::free_license))
+        .route("/api/licenses/{id}/keep", post(crate::billing::panel::keep_license))
         .route("/api/own/key", get(own::key))
         .route("/api/own/diagnostics", get(own::diagnostics))
         .route("/api/own/codes", get(own::codes))
@@ -447,7 +463,7 @@ async fn state(State(a): State<Arc<Admin>>, headers: HeaderMap) -> Res {
     if let Some(h) = &a.app.home {
         let s = h.settings();
         let password = a.app.db(|db| db.has_password()).await?;
-        return Ok(Json(json!({ "edition": if a.app.is_own() { "own" } else { "folio" }, "signed_in": who.is_some(), "email": null, "host": if a.app.is_own() { s.name.clone() } else { public_host(&a.app) }, "has_admin": password, "password": password, "ready": password && s.ready })).into_response());
+        return Ok(Json(json!({ "edition": if a.app.is_own() { "own" } else { "folio" }, "signed_in": who.is_some(), "email": null, "host": if a.app.is_own() { s.name.clone() } else { public_host(&a.app) }, "has_admin": password, "password": password, "ready": password && s.ready, "service": crate::install::password_command() })).into_response());
     }
     let has = a.app.db(|db| db.has_admin()).await?;
     Ok(Json(json!({ "edition": "folio", "signed_in": who.is_some(), "email": who.map(|w| w.email), "host": public_host(&a.app), "has_admin": has })).into_response())

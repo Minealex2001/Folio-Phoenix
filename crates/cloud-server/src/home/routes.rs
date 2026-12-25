@@ -378,7 +378,7 @@ fn state(app: &App, host: &str) -> anyhow::Result<Value> {
     let (url, connect) = address(app, &s, &host);
     for (k, v) in [
         ("address", json!({ "url": url, "connect": connect, "fingerprint": (s.way == Way::Home).then(|| h.certs.fingerprint()), "cert_until": (s.way == Way::Domain).then(|| h.certs.until(&s.domain)).flatten(), "cloudflare": h.cloudflare().seen(h.cloudflare_problem()) })),
-        ("seats", json!(app.is_own().then_some(SEATS))),
+        ("seats", json!((app.is_own() && !db.company).then_some(SEATS))),
         ("key_saved", json!(db.setting(KEY_SAVED)?.is_some())),
         ("people", json!(db.seats_taken()?)),
         ("restarting", json!(h.restarting.load(Ordering::SeqCst))),

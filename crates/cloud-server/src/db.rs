@@ -16,6 +16,7 @@ use crate::invites::SCHEMA_12;
 use crate::teams::SCHEMA_13;
 use crate::pages::SCHEMA_14;
 use crate::billing::store::SCHEMA_16;
+use crate::license::SCHEMA_17;
 use crate::settings::SCHEMA_15;
 use crate::plans::{FREE, SCHEMA_10};
 use folio_cloud_proto::Uuid;
@@ -34,7 +35,7 @@ use sha2::{Digest, Sha256};
 /// (`oauth/db.rs`). 10: plans, backups and versions (`plans.rs`). 11: sessions on somebody else's computer.
 /// 12: C7 (`invites.rs`: invitations to notebooks, and members that left). 13: teams (`teams.rs`).
 /// 14: published pages (`pages.rs`).
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 
 /// Added in 11. `brief`: a browser on somebody else's computer ([`Db::make_brief`]).
 const SCHEMA_11: &str = "ALTER TABLE devices ADD COLUMN brief INTEGER NOT NULL DEFAULT 0;";
@@ -244,6 +245,9 @@ pub struct Db {
     pub(crate) conn: Connection,
     /// What the owner of a server of their own set; on Folio's, what it always is.
     pub(crate) policy: crate::home::settings::Policy,
+    /// A company's own server, and how many may edit in it ([`crate::license`]).
+    pub(crate) company: bool,
+    pub(crate) most_editors: Option<u32>,
 }
 
 /// One more try at a secret with `failed` wrong ones in a row: refused while locked; otherwise it counts as
@@ -271,7 +275,7 @@ impl Db {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         // What each older schema still needs: all that came after it.
-        const STEPS: [&str; 15] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16];
+        const STEPS: [&str; 16] = [SCHEMA, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10, SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16, SCHEMA_17];
         let steps: Option<&[&str]> = match v {
             0 => Some(&STEPS),
             2..SCHEMA_VERSION => Some(&STEPS[v as usize - 1..]),
@@ -291,7 +295,7 @@ impl Db {
         } else if v > SCHEMA_VERSION {
             bail!("the database is of a newer server (schema {v}, this build knows {SCHEMA_VERSION})");
         }
-        Ok(Db { conn, policy: Default::default() })
+        Ok(Db { conn, policy: Default::default(), company: false, most_editors: None })
     }
 
     /// The connection itself (tests that play a dishonest server edit rows with it).
@@ -775,6 +779,7 @@ impl Db {
     /// Create a notebook from its first signed roster (already checked by the caller), with the
     /// owner's envelopes and member-key slots. Returns false if the id is taken.
     pub fn create_notebook(&mut self, id: Uuid, roster: &folio_cloud_proto::roster::Roster, signed: &[u8], envelopes: &[(Uuid, u32, Vec<u8>)], slots: &[Slot]) -> Result<bool> {
+        let most = self.most_editors;
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let taken: bool = tx.query_row("SELECT 1 FROM notebooks WHERE id = ?1", [id.to_string()], |_| Ok(())).optional()?.is_some();
         if taken {
@@ -784,7 +789,7 @@ impl Db {
             "INSERT INTO notebooks(id, owner_id, own_password, epoch, created_at, roster, roster_version) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![id.to_string(), roster.owner.to_string(), roster.own_password, roster.epoch(), now_ms(), signed, roster.version as i64],
         )?;
-        Self::sync_members(&tx, id, roster)?;
+        crate::license::within(&tx, most, || Self::sync_members(&tx, id, roster))?;
         Self::put_envelopes(&tx, id, envelopes)?;
         for s in slots {
             tx.execute(
@@ -837,6 +842,7 @@ impl Db {
     /// `from_seq` must still be the next seq (no batch arrived meanwhile): otherwise nothing changes
     /// and `Ok(false)` says to try again.
     pub fn put_roster(&mut self, id: Uuid, roster: &folio_cloud_proto::roster::Roster, signed: &[u8], handover: bool, envelopes: &[(Uuid, u32, Vec<u8>)]) -> Result<bool> {
+        let most = self.most_editors;
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let (version, epoch, head): (i64, i64, i64) =
             tx.query_row("SELECT roster_version, epoch, head_seq FROM notebooks WHERE id = ?1", [id.to_string()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
@@ -857,7 +863,7 @@ impl Db {
         if handover {
             tx.execute("INSERT OR REPLACE INTO roster_handovers(notebook_id, version, roster) VALUES (?1, ?2, ?3)", params![id.to_string(), roster.version as i64, signed])?;
         }
-        Self::sync_members(&tx, id, roster)?;
+        crate::license::within(&tx, most, || Self::sync_members(&tx, id, roster))?;
         Self::put_envelopes(&tx, id, envelopes)?;
         // Whom the roster still lists and is out all the same.
         tx.execute("DELETE FROM notebook_key_envelopes WHERE notebook_id = ?1 AND account_id IN (SELECT account_id FROM departures WHERE notebook_id = ?1)", [id.to_string()])?;
@@ -868,6 +874,7 @@ impl Db {
     /// [`Db::put_roster`] when the notebook gets a password of its own or loses it: the envelopes and the slots
     /// are these and no others. `password`: whose record goes with the password.
     pub fn rekey(&mut self, id: Uuid, roster: &folio_cloud_proto::roster::Roster, signed: &[u8], envelopes: &[(Uuid, u32, Vec<u8>)], slots: &[Slot], password: &str) -> Result<bool> {
+        let most = self.most_editors;
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let nb = id.to_string();
         let from = roster.epochs.last().map_or(0, |e| e.from_seq) as i64;
@@ -878,7 +885,7 @@ impl Db {
         if n == 0 {
             return Ok(false);
         }
-        Self::sync_members(&tx, id, roster)?;
+        crate::license::within(&tx, most, || Self::sync_members(&tx, id, roster))?;
         tx.execute("DELETE FROM notebook_key_envelopes WHERE notebook_id = ?1", [&nb])?;
         Self::put_envelopes(&tx, id, envelopes)?;
         tx.execute("DELETE FROM member_slots WHERE notebook_id = ?1", [&nb])?;
@@ -1271,9 +1278,9 @@ impl Db {
 mod tests {
     use super::*;
 
-    /// A database of an earlier version (schema 2 to 14) opens, keeps what it had and gets what is new.
+    /// A database of an earlier version (schema 2 to 16) opens, keeps what it had and gets what is new.
     #[test]
-    fn schemas_2_to_15_are_migrated() {
+    fn schemas_2_to_16_are_migrated() {
         migrated(2, SCHEMA);
         migrated(3, &format!("{SCHEMA} {SCHEMA_3}"));
         migrated(4, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4}"));
@@ -1287,6 +1294,7 @@ mod tests {
         migrated(13, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12} {SCHEMA_13}"));
         migrated(14, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12} {SCHEMA_13} {SCHEMA_14}"));
         migrated(15, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12} {SCHEMA_13} {SCHEMA_14} {SCHEMA_15}"));
+        migrated(16, &format!("{SCHEMA} {SCHEMA_3} {SCHEMA_4} {SCHEMA_5} {SCHEMA_6} {SCHEMA_7} {SCHEMA_8} {SCHEMA_9} {SCHEMA_10} {SCHEMA_11} {SCHEMA_12} {SCHEMA_13} {SCHEMA_14} {SCHEMA_15} {SCHEMA_16}"));
     }
 
     fn migrated(from: i64, schema: &str) {

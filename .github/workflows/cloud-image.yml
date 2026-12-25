@@ -51,6 +51,16 @@ jobs:
           echo "FOLIO_VERSION=$ws-nightly.$at+$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
       - run: docker build --provenance=false --build-arg "FOLIO_VERSION=$FOLIO_VERSION" -f deploy/docker/Dockerfile -t folio-cloud .
       - run: tools/ci/cloud-own.sh folio-cloud
+      # Without Docker (docs/FOLIO_CLOUD_PROPIO.md): the same files, to install as a service.
+      - name: To install in Linux
+        run: |
+          tools/ci/cloud-files.sh folio-cloud folio-cloud-files
+          tools/ci/cloud-service.sh folio-cloud-files
+          tar -C folio-cloud-files --owner=0 --group=0 --numeric-owner -czf "folio-cloud-linux-${{ matrix.arch }}.tar.gz" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: folio-cloud-linux-${{ matrix.arch }}
+          path: folio-cloud-linux-${{ matrix.arch }}.tar.gz
       - name: Push this architecture
         if: github.event_name == 'release' || github.ref == 'refs/heads/master'
         env:
@@ -59,6 +69,40 @@ jobs:
           printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker tag folio-cloud "$IMAGE:$GITHUB_SHA-${{ matrix.arch }}"
           docker push "$IMAGE:$GITHUB_SHA-${{ matrix.arch }}"
+
+  # The same for a Windows that is always on. Folio in the browser is the one of the image.
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Version
+        if: inputs.channel == '' && github.event_name != 'release'
+        shell: bash
+        run: |
+          ws=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          at=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M HEAD)
+          echo "FOLIO_VERSION=$ws-nightly.$at+$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+      - run: cargo build --locked --release -p folio-cloud
+      - uses: actions/download-artifact@v7
+        with:
+          name: folio-cloud-linux-amd64
+          path: linux
+      - name: Put together
+        shell: bash
+        run: |
+          mkdir out && tar -C out -xzf linux/folio-cloud-linux-amd64.tar.gz ./web ./LICENSE
+          cp target/release/folio-cloud.exe out/
+      - shell: pwsh
+        run: tools/ci/cloud-service.ps1 out
+      - shell: pwsh
+        run: Compress-Archive out/* folio-cloud-windows-x64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: folio-cloud-windows-x64
+          path: folio-cloud-windows-x64.zip
 
   publish:
     needs: build

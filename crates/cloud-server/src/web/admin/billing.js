@@ -183,18 +183,21 @@ const BILL = (() => {
       + seg('subF', SUBS.map(k => [t('sub.f_' + (k || 'all')), k ? L.filter(s => s.status === k).length : L.length]), S.subF)
       + (list.length ? grp(list.map(s => row(mailOf(s), `${nameOf(s.plan)} · ${subWhen(s)}`, val(subPrice(s)), {href: open(s), badgeH: subBadge(s)}))) : empty('credit-card', t('state.none_here'))); });
 
-  const licRow = (l, title, href) => row(title, [editors(l), l.major + '.x', t(l.refunded ? 'lic.refunded_at' : 'lic.bought_at', {date: date(l.refunded || l.bought)})].join(' · '), val(money(l.cents)), {href, icon: 'shield-check', badgeH: l.refunded ? chip(t('lic.refunded'), 'dang') : ''});
-  V.licenses = () => top(t('nav.licenses'), '', testChip()) + guard('licenses', 4, ({licenses: L}) => {
-    if (!L.length) return empty('shield-check', t('lic.empty'), link(t('sub.see_plans'), '#/plans'));
+  const LIC = {unused: '', active: 'acc', moving: 'warn', refunded: 'dang'};
+  const licMore = l => [l.status === 'active' ? l.server : '', l.status === 'active' && !l.fixed ? t('lic.until', {date: date(l.watched_until)}) : '', l.refunded && l.active ? l.fixed ? t('lic.keeps') : l.seen < l.refunded ? t('lic.will_stop') : '' : ''].filter(Boolean);
+  const licRow = (l, title, href) => row(title, [editors(l), l.major + '.x', t(l.refunded ? 'lic.refunded_at' : 'lic.bought_at', {date: date(l.refunded || l.bought)}), ...licMore(l)].join(' · '), val(money(l.cents)), {href, icon: 'shield-check', badgeH: chip(t(l.status === 'active' && l.fixed ? 'lic.fixed' : 'lic.' + l.status), LIC[l.status])});
+  V.licenses = () => top(t('nav.licenses'), '', testChip()) + guard('licenses', 4, ({licenses: L, key}) => {
+    const sign = sec(t('lic.key'), grp([row(key, t('lic.key_text'), btn(t('own.copy'), 'oCopy', {arg: key}), {cls: 'key'})])), asked = L.filter(l => l.move_asked);
+    if (!L.length) return empty('shield-check', t('lic.empty'), link(t('sub.see_plans'), '#/plans')) + sign;
     const back = L.filter(l => l.refunded), good = L.filter(l => !l.refunded), list = [L, good, back][S.licF];
-    return seg('licF', [[t('inv.all'), L.length], [t('lic.good'), good.length], [t('lic.f_refunded'), back.length]], S.licF) + (list.length ? grp(list.map(l => licRow(l, mailOf(l), open(l)))) : empty('shield-check', t('state.none_here'))); });
+    return (asked.length ? sec(t('lic.asked'), grp(asked.map(l => row(mailOf(l), [l.server, ago(l.move_asked)].filter(Boolean).join(' · '), btn(t('lic.keep'), 'licKeep', {arg: l.id, busy: S.busy.has('lic' + l.id)}) + btn(t('lic.free'), 'licFree', {v: 'pri', arg: l.id}), {icon: 'shield-check', id: 'ask-' + l.id})))) : '') + seg('licF', [[t('inv.all'), L.length], [t('lic.good'), good.length], [t('lic.f_refunded'), back.length]], S.licF) + (list.length ? grp(list.map(l => licRow(l, mailOf(l), open(l)))) : empty('shield-check', t('state.none_here'))) + sign; });
 
   const subOf = a => data('subs')?.subscriptions.find(s => s.account === a.id && s.status !== 'ended');
   const accRows = (a, offer) => { const s = subOf(a);
     return s ? [row(nameOf(s.plan), subWhen(s), val(subPrice(s)), {icon: 'credit-card', badgeH: subBadge(s)}), offer && row(t('sub.other'), '', btn(t('one.plan_give'), 'give'), {icon: 'gift'})] : []; };
   const accLicenses = a => { const L = data('licenses')?.licenses.filter(l => l.account === a.id) || []; return L.length ? sec(t('nav.licenses'), grp(L.map(l => licRow(l, nameOf(l.plan), '')))) : ''; };
   const sold = id => { const n = data('licenses')?.licenses.filter(l => l.plan === id).length; return n == null ? '' : n ? t('lic.sold', {n}) : t('lic.none_sold'); };
-  const homeRow = () => { const d = data('subs'); return d ? [row(t('nav.subs'), d.month_cents ? perText(d.month_cents, 'month') : '', val(num(d.subscriptions.filter(s => s.status !== 'ended').length)), {href: '#/subs', icon: 'credit-card'})] : []; };
+  const homeRow = () => { const d = data('subs'), n = data('licenses')?.licenses.filter(l => l.move_asked).length; return (n ? [row(t('lic.asked_n', {n}), '', '', {href: '#/licenses', icon: 'shield-check'})] : []).concat(d ? [row(t('nav.subs'), d.month_cents ? perText(d.month_cents, 'month') : '', val(num(d.subscriptions.filter(s => s.status !== 'ended').length)), {href: '#/subs', icon: 'credit-card'})] : []); };
 
   // ---------- schools nobody knew ----------
   V.students = () => top(t('nav.plans')) + tabs(2) + guard('schools', 2, ({schools: L}) => {
@@ -239,6 +242,10 @@ const BILL = (() => {
     discStop(id) { ask({icon: 'ban', title: t('disc.ask_stop', {name: byId(id).name}), text: t('disc.stop_text'), ok: t('disc.do_stop'), run: async s => { await call('POST', `/discounts/${encodeURIComponent(id)}/stop`, {}, s); await load('discounts'); toast(t('disc.stop_done')); }}); },
     discDel(id) { ask({icon: 'trash-2', dang: 1, title: t('plan.delete', {name: byId(id).name}), text: t('plan.delete_text'), ok: t('one.delete'),
       run: async s => { await call('DELETE', '/discounts/' + encodeURIComponent(id), {}, s, 'offered'); if (form?.id === id) form = null; await fold(id); await load('discounts'); toast(t('disc.deleted')); }}); },
+
+    licKeep: id => run('lic' + id, async () => { await api('POST', `/licenses/${encodeURIComponent(id)}/keep`, {}); await load('licenses'); }),
+    licFree(id) { const l = data('licenses').licenses.find(x => x.id === id);
+      ask({icon: 'shield-check', key: 1, title: t('lic.free_ask', {email: mailOf(l)}), text: t(l.fixed ? 'lic.free_fixed' : 'lic.free_text'), ok: t('lic.free'), run: async s => { await call('POST', `/licenses/${encodeURIComponent(id)}/free`, {}, s); await load('licenses'); toast(t('lic.freed')); }}); },
 
     schoolYes: domain => run('school' + (domain ?? ''), () => say(domain, true)),
     schoolNo: domain => ask({icon: 'graduation-cap', title: t('school.ask_no', {domain: domain ?? school.trim()}), text: t('school.ask_no_text'), ok: t('school.no'), run: s => say(domain, false, s)}),

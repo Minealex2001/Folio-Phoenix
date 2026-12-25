@@ -2,6 +2,8 @@
 //! website's own server. The page itself runs in a real browser in `page_browser.rs`.
 
 mod common;
+#[path = "common/home.rs"]
+mod own;
 mod soft;
 
 use common::*;
@@ -713,6 +715,118 @@ async fn a_students_plan_is_for_who_studies() {
         srv.db().conn().execute("UPDATE students SET until = ?1 WHERE account_id = ?2", rusqlite::params![renews + 1, ana.account.to_string()]).unwrap();
         look();
         assert_eq!(ana.plan()["status"], "active");
+    })
+    .await;
+}
+
+/// A company's own server asks for its licence, and stops without it (docs/FOLIO_CLOUD_LICENCIAS.md).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_companys_server_and_its_licence() {
+    use own::Home;
+    let srv = Server::start(&["--admin-listen", "127.0.0.1:0"]);
+    let rt = tokio::runtime::Handle::current();
+    blocking(move || {
+        let c = shop(&srv);
+        let bea = Buyer::new(&srv, "bea@example.test");
+        let one = text(&price(&c, "self10", Value::Null), "id").to_string();
+        bea.buy(&one, json!({}));
+        let licenses = |b: &Buyer| b.site.get("/web/v1/licenses", &b.token).1["licenses"].clone();
+        let id = text(&licenses(&bea)[0], "id").to_string();
+        srv.db().conn().execute("UPDATE licenses SET max_editors = 1", []).unwrap();
+
+        let key = folio_cloud::license::public_key_in(srv.dir.path()).unwrap();
+        let more = ["--dev", "--license-server", &srv.base, "--license-key", &key].map(String::from);
+        let new = |name: &str| {
+            let dirs = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let mut h = Home::start_with("home", dirs.0.path(), dirs.1.path(), &more);
+            let pw = own::new_password();
+            h.ok("POST", "/api/own/password", json!({ "password": pw }));
+            h.ok("PUT", "/api/own", json!({ "name": name }));
+            h.ok("POST", "/api/own/finish", json!({}));
+            (h, pw, dirs)
+        };
+        let (mut h, pw, _dirs) = new("Estudio");
+        assert_eq!(h.ok("GET", "/api/own/license", Value::Null)["state"], "family");
+
+        // The code of its panel, typed on the website by who bought it, and by nobody else.
+        let code = text(&h.ok("POST", "/api/own/license/ask", json!({}))["asking"], "code").to_string();
+        let at = format!("activations/{}", code.to_lowercase());
+        let v = bea.site.get(&format!("/web/v1/{at}"), &bea.token).1;
+        assert_eq!((text(&v["server"], "name"), &v["licenses"]), ("Estudio", &json!([id])), "{v}");
+        let ana = Buyer::new(&srv, "ana@example.test");
+        assert_eq!(ana.site.get(&format!("/web/v1/{at}"), &ana.token).1["licenses"], json!([]));
+        assert_eq!(ana.no(&format!("{at}/approve"), json!({ "license_id": id })), "gone");
+        assert_eq!(h.ok("GET", "/api/own/license", Value::Null)["state"], "family");
+        bea.ok(&format!("{at}/approve"), json!({ "license_id": id }));
+        let l = h.ok("GET", "/api/own/license", Value::Null);
+        assert_eq!((text(&l, "state"), l["license"]["max_editors"].as_i64(), &l["asking"], l["license"]["fixed"].as_bool()), ("good", Some(1), &Value::Null, Some(false)), "{l}");
+        assert_eq!(licenses(&bea)[0]["server"]["name"], "Estudio");
+        assert_eq!(bea.no(&format!("{at}/approve"), json!({ "license_id": id })), "gone", "used once");
+
+        // As many people as it wants, and one that edits.
+        let mails: Vec<String> = (0..8).map(|i| format!("p{i}@example.test")).collect();
+        h.ok("POST", "/api/invites", json!({ "emails": mails, "lang": "es" }));
+        let base = format!("https://{}", text(&h.ok("GET", "/api/own", Value::Null)["address"], "connect"));
+        let mut people = Vec::new();
+        for m in &mails[..2] {
+            rt.block_on(folio_sync::account::request_code(&base, m)).unwrap();
+            let codes = h.ok("GET", "/api/own/codes", Value::Null)["codes"].clone();
+            let c = text(codes.as_array().unwrap().iter().find(|c| c["email"] == **m).unwrap(), "code").to_string();
+            let (d, p) = place();
+            let (a, _) = rt.block_on(folio_sync::account::create_account(&base, m, &c, own::new_password().as_bytes(), false, &p, "PC")).unwrap();
+            let s = std::sync::Arc::new(std::sync::Mutex::new(folio_store::Store::create(d.path().join("n.folio"), Default::default()).unwrap()));
+            people.push((d, a, s));
+        }
+        let publish = |i: usize| rt.block_on(people[i].1.publish(people[i].2.clone(), None, false)).map(drop);
+        publish(0).unwrap();
+        let e = publish(1).unwrap_err();
+        assert_eq!(e.downcast_ref::<folio_sync::AccountError>(), Some(&folio_sync::AccountError::NoSeats), "{e:#}");
+        assert!(rt.block_on(people[1].1.notebooks()).unwrap().is_empty(), "nothing was left half made");
+        assert_eq!(h.ok("GET", "/api/own/license", Value::Null)["editors"], 1);
+
+        // One licence, one server.
+        let (mut h2, _pw2, _dirs2) = new("Nuevo");
+        let code2 = text(&h2.ok("POST", "/api/own/license/ask", json!({}))["asking"], "code").to_string();
+        let approve2 = format!("activations/{code2}/approve");
+        assert_eq!(bea.no(&approve2, json!({ "license_id": id })), "already_activated");
+
+        // Let go, the first stops at once and keeps what it has.
+        h.no("POST", "/api/own/license/release", json!({}), "confirm");
+        h.ok("POST", "/api/own/confirm", json!({ "password": pw }));
+        let l = h.ok("POST", "/api/own/license/release", json!({}));
+        assert_eq!((text(&l, "state"), text(&l, "why")), ("stopped", "released"));
+        assert_eq!(licenses(&bea)[0]["status"], "moving");
+        let e = rt.block_on(people[0].1.notebooks()).unwrap_err();
+        assert_eq!(folio_sync::http_status(&e), Some(503), "{e:#}");
+        h.no("POST", "/api/own/license/family", json!({}), "too_many");
+        bea.ok(&approve2, json!({ "license_id": id }));
+        assert_eq!(h2.ok("GET", "/api/own/license", Value::Null)["state"], "good");
+
+        // Its server broke: whoever bought it asks, and Folio's administrator says yes.
+        bea.ok(&format!("licenses/{id}/move"), json!({}));
+        assert_eq!(licenses(&bea)[0]["move_asked"], true);
+        assert!(srv.db().conn().query_row("SELECT move_asked IS NOT NULL FROM licenses", [], |r| r.get::<_, bool>(0)).unwrap());
+        srv.db().conn().execute("UPDATE licenses SET install = NULL, token = NULL", []).unwrap();
+        assert_eq!(text(&h2.ok("POST", "/api/own/license/check", json!({})), "why"), "moved");
+
+        // The first again, until the payment is given back.
+        let code = text(&h.ok("POST", "/api/own/license/ask", json!({}))["asking"], "code").to_string();
+        bea.ok(&format!("activations/{code}/approve"), json!({ "license_id": id }));
+        assert_eq!(h.ok("GET", "/api/own/license", Value::Null)["state"], "good");
+        assert_eq!(rt.block_on(people[0].1.notebooks()).unwrap().len(), 1, "it goes on where it was");
+        let payment: String = srv.db().conn().query_row("SELECT payment FROM licenses", [], |r| r.get(0)).unwrap();
+        bea.press(&format!("{}/dev/stripe/{payment}", bea.site.origin), "refund");
+        let l = h.ok("POST", "/api/own/license/check", json!({}));
+        assert_eq!((text(&l, "state"), text(&l, "why")), ("stopped", "refunded"));
+
+        // Once nobody can take the payment back it is for good, and it is not asked about.
+        srv.db().conn().execute("UPDATE licenses SET refunded_at = NULL, bought_at = bought_at - ?1", [121 * 86_400_000_i64]).unwrap();
+        let l = h.ok("POST", "/api/own/license/check", json!({}));
+        assert_eq!((text(&l, "state"), l["license"]["fixed"].as_bool()), ("good", Some(true)), "{l}");
+        srv.db().conn().execute("UPDATE licenses SET refunded_at = 1", []).unwrap();
+        assert_eq!(h.ok("POST", "/api/own/license/check", json!({}))["state"], "good");
+        // It keeps nothing of who bought it.
+        assert!(!h.ok("GET", "/api/own/license", Value::Null).to_string().contains("bea@"));
     })
     .await;
 }

@@ -90,7 +90,7 @@ jobs:
              && git fetch --quiet --depth=1 origin "$BEFORE" 2>/dev/null; then
             git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/changed.txt"
             grep -qE '^(assets/icon/|tools/macos/|tools/folio-icons/|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || icon=false
-            grep -qE '^(crates/(cloud-server|cloud-proto|log)/|deploy/|\.dockerignore$|Cargo\.lock$|tools/ci/cloud-(image|own)\.sh$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || cloud=false
+            grep -qE '^(crates/(cloud-server|cloud-proto|log)/|deploy/|\.dockerignore$|Cargo\.lock$|tools/ci/cloud-(image|own|files|service)\.sh$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || cloud=false
           fi
           printf 'icon=%s\ncloud=%s\n' "$icon" "$cloud" | tee -a "$GITHUB_OUTPUT"
 
@@ -118,6 +118,11 @@ jobs:
         run: cargo test $($env:CARGO_ARGS -split ' ') --no-run
       - name: Tests (whole workspace, or the packages chosen)
         run: cargo test $($env:CARGO_ARGS -split ' ') --no-fail-fast -- --test-threads=4
+      # Folio Cloud without Docker: a real service of Windows (docs/FOLIO_CLOUD_PROPIO.md).
+      - name: Folio Cloud as a service
+        if: needs.scope.outputs.all == 'true'
+        shell: pwsh
+        run: tools/ci/cloud-service.ps1 target/debug
       # Calendario del sistema: whether Windows opens its appointment store to an unpackaged exe. Prints
       # only how the request went (granted / HRESULT / timed out) and counts, never names or titles. The
       # probe has its own timeouts; the step's limit and continue-on-error keep it from ever failing the job.
@@ -365,6 +370,9 @@ jobs:
       - run: tools/ci/cloud-own.sh folio-cloud
       - run: docker build --target public -f deploy/docker/Dockerfile -t folio-cloud:publico .
       - run: tools/ci/cloud-own.sh folio-cloud:publico public
+      # The same program without Docker: a systemd service of this machine.
+      - run: tools/ci/cloud-files.sh folio-cloud "$RUNNER_TEMP/folio-cloud"
+      - run: tools/ci/cloud-service.sh "$RUNNER_TEMP/folio-cloud"
 
   # What the web version stands on (crates/web-check), in Chromium.
   web:

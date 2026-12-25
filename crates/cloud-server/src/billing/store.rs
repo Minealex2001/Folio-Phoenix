@@ -128,6 +128,18 @@ pub struct License {
     pub cents: i64,
     pub bought: i64,
     pub refunded: Option<i64>,
+    /// The server it is in, by its own number, and what it is called.
+    #[serde(skip)]
+    pub install: Option<String>,
+    pub server: Option<String>,
+    pub active: Option<i64>,
+    pub seen: Option<i64>,
+    /// It is not asked about any more.
+    pub fixed: Option<i64>,
+    /// Let go, until it is put in another.
+    pub released: Option<i64>,
+    /// Whoever bought it says that its server is broken, and wants it for another.
+    pub move_asked: Option<i64>,
 }
 
 /// A payment begun: Stripe's id, its address, and until when.
@@ -405,9 +417,9 @@ impl Db {
     }
 
     pub fn licenses(&self, account: Option<Uuid>) -> Result<Vec<License>> {
-        let mut st = self.conn.prepare("SELECT id, account_id, plan, major, max_editors, cents, bought_at, refunded_at FROM licenses WHERE ?1 IS NULL OR account_id = ?1 ORDER BY bought_at DESC, id")?;
+        let mut st = self.conn.prepare("SELECT id, account_id, plan, major, max_editors, cents, bought_at, refunded_at, install, server, active_at, seen_at, fixed_at, released_at, move_asked FROM licenses WHERE ?1 IS NULL OR account_id = ?1 ORDER BY bought_at DESC, id")?;
         let rows = st.query_map([account.map(|a| a.to_string())], |r| {
-            Ok(License { id: uuid_of(r.get(0)?)?, account: uuid_of(r.get(1)?)?, plan: r.get(2)?, major: r.get(3)?, max_editors: r.get(4)?, cents: r.get(5)?, bought: r.get(6)?, refunded: r.get(7)? })
+            Ok(License { id: uuid_of(r.get(0)?)?, account: uuid_of(r.get(1)?)?, plan: r.get(2)?, major: r.get(3)?, max_editors: r.get(4)?, cents: r.get(5)?, bought: r.get(6)?, refunded: r.get(7)?, install: r.get(8)?, server: r.get(9)?, active: r.get(10)?, seen: r.get(11)?, fixed: r.get(12)?, released: r.get(13)?, move_asked: r.get(14)? })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }

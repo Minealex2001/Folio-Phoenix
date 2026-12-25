@@ -60,7 +60,8 @@ memory-stats = "1"
 rustix = { version = "1", features = ["fs", "process", "thread"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+# and being a service of Windows (`install/windows.rs`).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Services", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # The website of `web.rs` checks the `id_token` as any other would.

@@ -94,6 +94,8 @@ impl From<anyhow::Error> for Problem {
                 PageWithdrawn => other(tr!("cloud-pub-withdrawn")),
                 PageGone => other(tr!("cloud-pub-err-gone")),
                 PageNotCopied => other(tr!("cloud-pub-err-not-copied")),
+                NoSeats => other(tr!("cloud-team-err-seats")),
+                NoLicense => other(tr!("cloud-acct-err-license")),
                 _ => other(tr!("cloud-acct-err-other")),
             };
         }

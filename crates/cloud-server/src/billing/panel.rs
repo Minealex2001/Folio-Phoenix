@@ -306,19 +306,44 @@ pub async fn subscriptions(State(a): State<Arc<Admin>>) -> Res {
 }
 
 pub async fn licenses(State(a): State<Arc<Admin>>) -> Res {
+    let key = crate::license::folio::public_key(&a.app);
     let v = a
         .app
-        .db(|db| {
+        .db(move |db| {
             let mut out = Vec::new();
             for l in db.licenses(None)? {
                 let mut v = serde_json::to_value(&l)?;
+                v["status"] = json!(l.status());
+                v["watched_until"] = json!(l.bought + crate::license::WATCHED_MS);
                 v["email"] = json!(db.email_of(l.account)?.filter(|e| !e.starts_with("deleted:")));
                 out.push(v);
             }
-            Ok(json!({ "licenses": out }))
+            Ok(json!({ "licenses": out, "key": key }))
         })
         .await?;
     Ok(Json(v).into_response())
+}
+
+/// Its server is broken: it can be put in another. The old one stops when it asks, unless its licence was fixed already.
+pub async fn free_license(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho>, Path(id): Path<folio_cloud_proto::Uuid>) -> Res {
+    settle_move(a, who, id, true).await
+}
+
+pub async fn keep_license(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho>, Path(id): Path<folio_cloud_proto::Uuid>) -> Res {
+    settle_move(a, who, id, false).await
+}
+
+async fn settle_move(a: Arc<Admin>, who: AdminWho, id: folio_cloud_proto::Uuid, free: bool) -> Res {
+    a.app
+        .db(move |db| {
+            if !(if free { db.free_license(id)? } else { db.keep_license(id)? }) {
+                return Ok(Err(AdminErr::gone()));
+            }
+            db.log_admin(&who.email, "plan", if free { "license_free" } else { "license_keep" }, json!({ "license": id }))?;
+            Ok(Ok(()))
+        })
+        .await??;
+    Ok(done().into_response())
 }
 
 // ------------------------------------------------------------------ schools

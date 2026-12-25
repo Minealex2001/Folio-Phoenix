@@ -104,8 +104,12 @@ fn finish_restore(data: &Path) -> Result<()> {
 /// The options, as the settings leave them. Run at every start.
 pub(crate) fn configure(cfg: &mut Config) -> Result<Settings> {
     std::fs::create_dir_all(&cfg.data_dir).with_context(|| format!("creating {}", cfg.data_dir.display()))?;
+    let restored = cfg.data_dir.join(WAITING).join(WHOLE).exists();
     finish_restore(&cfg.data_dir)?;
     let mut db = Db::open(&cfg.data_dir.join(DB_FILE))?;
+    if restored {
+        crate::license::own::another_server(&db)?;
+    }
     // Started as the other edition, one's own would write over Folio's plans.
     let edition = if cfg.folio { "folio" } else { "own" };
     match db.setting(EDITION)? {

@@ -1412,8 +1412,10 @@ plan o en la oferta, pero en ninguna fase. **(propuesta)**: no lo pidió el due�
 - Venta de licencias de empresa.
 
 **C10, servidor propio para otros**
-- Docker, Linux y Windows como servicio, con su guía. Paneles de empresa y de particular o familia (6 cuentas).
-- Activación, bandas de editores, ampliar de banda y pasar de versión mayor.
+- Docker, Linux y Windows como servicio, con su guía. Paneles de empresa y de particular o familia (6 cuentas). **Escrito (2026-12-25):**
+  `folio-cloud install` (`docs/FOLIO_CLOUD_PROPIO.md`, «Sin Docker»).
+- Activación, bandas de editores, ampliar de banda y pasar de versión mayor. **Hecho (2026-12-25):** `docs/FOLIO_CLOUD_LICENCIAS.md`, con «¿Para quién es?» en el
+  asistente y la página Licencia. Falta la clave pública del servidor de Folio (la da el dueño), y decidir si ampliar cuesta solo la diferencia.
 - La app sigue entendiéndose con las versiones del servidor que aún tienen soporte.
 
 **Después, sin fecha:** plan Familiar; tinta y Quill Cloud; sincronizar por la red local sin nube; Empresa (SSO y auditoría);

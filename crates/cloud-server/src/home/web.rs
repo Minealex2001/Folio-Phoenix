@@ -7,7 +7,7 @@ use anyhow::{Context as _, Result};
 
 const RELEASES: &str = "https://api.github.com/repos/Minealex2001/Folio-Phoenix/releases/latest";
 
-pub(super) fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).user_agent("folio-cloud").build().into()
 }
 

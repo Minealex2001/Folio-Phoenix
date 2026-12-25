@@ -10,8 +10,7 @@ lo gestiona. No hay una cuenta aparte de Minealex Games.
 
 ## 0. Lee esto primero
 
-1. **Marcas.** **[HECHO]**: el servidor ya lo hace. **[C10]**: el contrato está cerrado y falta programarlo; hasta entonces da 404. Haz la web
-   contra el contrato con datos de mentira (sección 10) y cámbiala a la API real sin tocar las pantallas.
+1. **Marcas.** **[HECHO]**: el servidor ya lo hace. Desde el 2026-12-25 está hecho todo, también la activación de licencias.
 2. **Las cuentas son de Folio, no de la web.** La web no guarda contraseñas, no crea su propia tabla de usuarios con clave y
    no manda códigos de acceso. Usa «Iniciar sesión con Folio», como se usa «Iniciar sesión con Google».
 3. **La web nunca ve notas, contraseñas ni claves.** Todo el contenido va cifrado de extremo a extremo y ni el servidor
@@ -155,8 +154,9 @@ Contenido del `id_token`:
 | `POST /web/v1/portal` | Dirección para cambiar de plan o de tarjeta, ver facturas o cancelar | `billing` | **[HECHO]** |
 | `POST /web/v1/student/start`, `/student/verify` | Comprobar el correo de estudiante | `billing` | **[HECHO]** |
 | `GET /web/v1/licenses` | Licencias de servidor propio compradas | `licenses` | **[HECHO]** |
-| `GET /web/v1/activations/{código}` | Datos de un servidor que pide activarse | `licenses` | **[C10]** |
-| `POST /web/v1/activations/{código}/approve` | Aprueba esa activación con una licencia | `licenses` | **[C10]** |
+| `GET /web/v1/activations/{código}` | Datos de un servidor que pide activarse | `licenses` | **[HECHO]** |
+| `POST /web/v1/activations/{código}/approve` | Aprueba esa activación con una licencia | `licenses` | **[HECHO]** |
+| `POST /web/v1/licenses/{id}/move` | Pide mover una licencia cuyo servidor ya no funciona | `licenses` | **[HECHO]** |
 
 ### `GET /web/v1/account`
 
@@ -336,18 +336,21 @@ comprueba antes de `ends_ms`, sigue solo. Este correo no cambia el de la cuenta.
 
   ```json
   {"licenses": [{"id": "<uuid>", "product": "selfhost-teams-10", "name": {"es": "…", "en": "…"}, "major": 1, "max_editors": 10,
-                 "status": "unused", "bought_ms": 0, "server": null}]}
+                 "status": "unused", "bought_ms": 0, "server": null, "move_asked": false}]}
   ```
 
   `status`: `unused` (sin activar), `active`, `moving` (soltada de su servidor, se puede activar en otro) o `refunded` (devuelta: ya no vale). `server`:
   `{"name": "…", "since_ms": 0}` si está activa.
-- **Activación (fase C10; déjala preparada con datos de mentira, sin enlazarla):** el servidor de la empresa enseña una dirección de la web y un código corto.
+- **Activación [HECHO]:** el servidor de la empresa enseña una dirección de la web y un código corto.
   El administrador abre `/{idioma}/folio/activar`, entra con la cuenta que compró la licencia, escribe el código, ve qué servidor lo pide y lo aprueba.
   - `GET /web/v1/activations/{código}` → `{"server": {"name": "…", "version": "1.0.0"}, "asked_ms": 0, "expires_ms": 0, "licenses": ["<uuid>"]}`: las que le valen.
-  - `POST …/approve` con `{"license_id": "<uuid>"}` → `{}`.
+  - `POST …/approve` con `{"license_id": "<uuid>"}` → `{}`. Errores: `404 gone` (el código no existe, caducó a los 15 minutos o ya se usó),
+    `409 already_activated` (la licencia está en otro servidor) y `409 bad_license` (devuelta, o de una versión anterior).
+  - El código se admite con guion o sin él, en mayúsculas o minúsculas. Si `licenses` viene vacía: «Ninguna de tus licencias vale aquí», con enlace a comprar.
   - La página tiene que enseñar los datos del servidor **antes** de aprobar y avisar de que solo se apruebe si la persona acaba
     de instalarlo. No aceptes el código directamente desde la dirección sin esa confirmación.
-- **Una licencia vale para un solo servidor.** Para moverla, se suelta desde el panel del servidor antiguo.
+- **Una licencia vale para un solo servidor.** Para moverla, se suelta desde el panel del servidor antiguo (Ajustes › Licencia › Mover). Si ese servidor ya no
+  funciona, ofrece «Pedir el cambio»: `POST /web/v1/licenses/{id}/move` → `{}`; `move_asked` pasa a `true` hasta que Folio lo aprueba y `status` a `moving`.
 - Si se devuelve el pago, ese servidor se bloquea.
 - Particulares y familias se lo alojan gratis, sin licencia, con 6 cuentas como máximo.
 

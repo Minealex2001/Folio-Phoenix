@@ -281,7 +281,13 @@ impl WsTransport {
                 return Err(AccountError::version(major).into());
             }
         }
-        Err(HttpError { status, message: error_text(status, bytes) }.into())
+        let e = anyhow::Error::from(HttpError { status, message: error_text(status, bytes) });
+        // (the status is still there for who looks for it)
+        Err(match status {
+            402 => e.context(AccountError::NoSeats),
+            503 if serde_json::from_slice::<ApiError>(bytes).is_ok_and(|e| e.message == NO_LICENSE) => e.context(AccountError::NoLicense),
+            _ => e,
+        })
     }
 }
 
@@ -292,6 +298,9 @@ fn read<R: serde::de::DeserializeOwned>(b: &[u8]) -> Result<R> {
         e => e.into(),
     })
 }
+
+/// What a company's server says without its licence (`STOPPED` in the server).
+const NO_LICENSE: &str = "this server has no licence";
 
 /// A non-200 answer without a typed refusal.
 #[derive(Clone, Debug, PartialEq, Eq)]

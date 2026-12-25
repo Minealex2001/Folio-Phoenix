@@ -39,7 +39,7 @@ use crate::billing::{self, web};
 use crate::App;
 use crate::account as acct;
 use crate::mail::Lang;
-use crate::{copies, desktop, invites, link, oauth, own, pages, passkey, settings, space, teams, versions};
+use crate::{copies, desktop, invites, license, link, oauth, own, pages, passkey, settings, space, teams, versions};
 use crate::db::Authed;
 
 pub struct HttpErr(pub StatusCode, pub ApiError);
@@ -68,6 +68,9 @@ impl From<Reject> for HttpErr {
 
 impl From<anyhow::Error> for HttpErr {
     fn from(e: anyhow::Error) -> HttpErr {
+        if e.is::<crate::license::NoSeats>() {
+            return plain(StatusCode::PAYMENT_REQUIRED, &e.to_string());
+        }
         folio_log::error("cloud: request failed", &[("error", folio_log::err(&e))]);
         HttpErr(StatusCode::INTERNAL_SERVER_ERROR, ApiError { reject: Some(Reject::Internal), message: "server error".into(), proto_major: None })
     }
@@ -224,6 +227,13 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/notebooks/{id}/team/ask", post(teams::ask))
         .route("/notebooks/{id}/batches", get(batches))
         .route("/notebooks/{id}/snapshots/{doc_key}", put(put_snapshot).get(get_snapshot))
+        .route("/license/v1/ask", post(license::folio::ask))
+        .route("/license/v1/poll", post(license::folio::poll))
+        .route("/license/v1/check", post(license::folio::check))
+        .route("/license/v1/release", post(license::folio::release))
+        .route("/web/v1/activations/{code}", get(license::folio::activation))
+        .route("/web/v1/activations/{code}/approve", post(license::folio::approve))
+        .route("/web/v1/licenses/{id}/move", post(license::folio::ask_move))
         .route("/blobs/{notebook}/{blob}", put(put_blob).get(get_blob));
     if app.cfg.dev {
         r = r.route("/dev/last-code", get(acct::dev_last_code));
@@ -233,6 +243,9 @@ pub fn router(app: Arc<App>) -> Router {
     }
     r.layer(middleware::from_fn_with_state(app.clone(), guard)).layer(DefaultBodyLimit::max(limit)).with_state(app)
 }
+
+/// What a server without its licence answers.
+pub const STOPPED: &str = "this server has no licence";
 
 /// What a route asks of the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,6 +272,14 @@ pub const ROUTES: &[(&str, &str, Access)] = {
     &[
         ("GET", "/status", Public),
         ("GET", "/ws", Public),
+        // Another server, with a secret of its own.
+        ("POST", "/license/v1/ask", Public),
+        ("POST", "/license/v1/poll", Public),
+        ("POST", "/license/v1/check", Public),
+        ("POST", "/license/v1/release", Public),
+        ("GET", "/web/v1/activations/{code}", Website),
+        ("POST", "/web/v1/activations/{code}/approve", Website),
+        ("POST", "/web/v1/licenses/{id}/move", Website),
         ("POST", "/auth/email/start", Public),
         ("POST", "/auth/email/verify", Public),
         ("POST", "/auth/logout", Any),
@@ -426,6 +447,13 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
     // Without a matched path there is no such route: the 404 says it.
     let route = req.extensions().get::<MatchedPath>().map(|p| format!("{} {}", req.method(), p.as_str()));
     let mut caller = None;
+    // Without its licence a company's server gives and takes nothing. What it has stays, and its panel says why.
+    if app.stopped.load(std::sync::atomic::Ordering::SeqCst)
+        && let Some(path) = req.extensions().get::<MatchedPath>()
+        && (access(req.method().as_str(), path.as_str()) != Some(Access::Public) || path.as_str() == "/ws" || path.as_str().starts_with("/auth/"))
+    {
+        return plain(StatusCode::SERVICE_UNAVAILABLE, STOPPED).into_response();
+    }
     if let Some(path) = req.extensions().get::<MatchedPath>() {
         let checked = match access(req.method().as_str(), path.as_str()) {
             // (Website: the token is not a session; the handler asks for its scope.)

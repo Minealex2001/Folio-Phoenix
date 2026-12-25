@@ -124,6 +124,7 @@ cloud-acct-addpk-title = Add a passkey
 ## Errors
 cloud-acct-err-offline = Can't reach the server.
 cloud-acct-err-server = The server failed. Try again.
+cloud-acct-err-license = This server is stopped: it has no licence. Tell whoever runs it.
 cloud-acct-err-refused = The server didn't accept it.
 cloud-acct-err-session = The session expired. Sign in again.
 cloud-acct-err-other = It couldn't be completed.

@@ -41,6 +41,8 @@ mod http;
 pub use http::{Access, ROUTES};
 mod hub;
 mod invites;
+pub mod install;
+pub mod license;
 mod link;
 mod oauth;
 mod own;
@@ -80,6 +82,9 @@ pub fn version() -> &'static str {
 /// What the server is started with (see `folio-cloud --help`).
 #[derive(Clone, Debug)]
 pub struct Config {
+    /// Where a company's server asks for its licence, and whose signature is good. Others only with `--dev`.
+    pub license_server: String,
+    pub license_keys: Vec<[u8; 32]>,
     pub listen: SocketAddr,
     pub data_dir: PathBuf,
     /// Development mode: codes are kept for `GET /dev/last-code` instead of mailed. Never on a
@@ -194,6 +199,8 @@ impl Config {
             web_dir: None,
             cloudflared: None,
             cloudflare: Default::default(),
+            license_server: "https://api.folio.com.es".into(),
+            license_keys: license::known_keys(),
         }
     }
 
@@ -245,6 +252,8 @@ pub struct App {
     pub(crate) paying: Mutex<()>,
     /// What the panel of Folio's own server changes (a server of one's own has them in `home`).
     rules: RwLock<home::settings::Settings>,
+    /// A company's server without a good licence ([`license`]).
+    pub(crate) stopped: std::sync::atomic::AtomicBool,
 }
 
 /// The mail of the panel comes before the one of the options. With neither the server works, and its panel says it.
@@ -295,6 +304,7 @@ impl App {
             .transpose()?;
         let fake = cfg.dev.then(|| Arc::new(billing::fake::Fake::new(cfg.data_dir.join("dev-stripe.json"), passkeys.as_ref().map(|p| p.origin.clone()).unwrap_or_default())));
         Ok(Arc::new(App {
+            stopped: Default::default(),
             fake,
             paying: Mutex::new(()),
             home,
@@ -595,7 +605,10 @@ fn every_so_often(app: &App) {
     step("notices", admin::health::alert(app));
 }
 
-/// Ctrl+C, or what Docker and systemd send to stop a service.
+/// Windows asks a service to stop with a call ([`install`]).
+pub static STOP: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Ctrl+C, or what Docker, systemd and Windows send to stop a service.
 async fn asked_to_stop() {
     #[cfg(unix)]
     {
@@ -608,7 +621,10 @@ async fn asked_to_stop() {
             return;
         }
     }
-    let _ = tokio::signal::ctrl_c().await;
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        () = STOP.notified() => {}
+    }
 }
 
 /// An address as the server keeps it, or `None` if it is not one.
@@ -706,6 +722,11 @@ pub async fn serve(kept: &mut Config) -> Result<End> {
         tokio::spawn(billing::watch(app.clone()));
     }
     let own = app.home.clone();
+    if app.is_own() {
+        let a = app.clone();
+        app.db(move |db| license::own::settle(&a, db)).await?;
+        tokio::spawn(license::own::watch(app.clone()));
+    }
     if own.is_some() {
         tokio::spawn(home::renew(app.clone()));
         tokio::spawn(home::cloudflare::watch(app.clone()));

@@ -12,6 +12,10 @@ folio-cloud: the Folio Cloud server (phase C3d, development).
 Usage: folio-cloud --data-dir <folder> [options]            the server
        folio-cloud home [options]                           a server of one's own: nothing to fill in, the rest is done
                              in the browser (panel on port 23651). By default --data-dir /data --backup-dir /copias
+       folio-cloud install [--data-dir <folder>] [--backup-dir <folder>]
+                             without Docker: a service of this Linux (systemd) or Windows, that starts with it. Again, with
+                             a newer program, to update it. As the administrator
+       folio-cloud uninstall                                it is no longer a service; what it keeps stays
        folio-cloud public [options]                         the same, for Folio's own server: with plans and for anyone
        folio-cloud home password [--data-dir <folder>]      a new password for its panel, if it was lost
        folio-cloud admin create <email> --data-dir <folder>
@@ -79,6 +83,8 @@ Usage: folio-cloud --data-dir <folder> [options]            the server
   --acme-directory <url>     (home) where the certificate is asked for, instead of Let's Encrypt
   --web-dir <folder>         Folio in the browser, to serve it at this address (default: none; in the image, /web)
   --cloudflared <file>       (home) Cloudflare's program for its tunnels (default: beside this one, or in the PATH)
+  --license-server <url>     (home, only with --dev) who gives the licence of a company, instead of Folio
+  --license-key <key>        (home, only with --dev) whose signature is good
   -h, --help                 this text
 
 A value may also go as --option=value.
@@ -104,6 +110,7 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
         _ => args,
     };
     let mut admin_given = false;
+    let mut license = (None, None);
     let mut smtp = folio_cloud::mail::SmtpConfig { port: 587, ..Default::default() };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -165,9 +172,16 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
             "--cloudflare-dns" => cfg.cloudflare.dns = val(a)?,
             "--cloudflare-ip" => cfg.cloudflare.ip = val(a)?,
             "--cloudflare-every-secs" => cfg.cloudflare.every = Duration::from_secs(num(val(a)?, a)?.max(1)),
+            "--license-server" => license.0 = Some(val(a)?),
+            "--license-key" => license.1 = Some(folio_cloud::license::parse_key(&val(a)?).context("--license-key: not a key")?),
             "--backup-hour" => cfg.backup_hour = num(val(a)?, a).ok().filter(|h| *h < 24).context("--backup-hour: from 0 to 23")? as u32,
             other => bail!("unknown option {other} (see --help)"),
         }
+    }
+    if license.0.is_some() || license.1.is_some() {
+        anyhow::ensure!(cfg.dev, "--license-server and --license-key are only for tests, with --dev");
+        cfg.license_server = license.0.unwrap_or(cfg.license_server);
+        cfg.license_keys = license.1.into_iter().collect();
     }
     if cfg.dev && !admin_given {
         cfg.admin_listen = None;
@@ -187,7 +201,7 @@ fn parse(args: &[String]) -> Result<Option<Config>> {
 
 /// The commands that are not the server: `None` if `args` are the server's.
 fn command(args: &[String]) -> Option<Result<()>> {
-    let area = args.first().filter(|a| matches!(a.as_str(), "admin" | "backup") || (*a == "home" && args.get(1).is_some_and(|w| w == "password")))?;
+    let area = args.first().filter(|a| matches!(a.as_str(), "admin" | "backup" | "install" | "uninstall") || (*a == "home" && args.get(1).is_some_and(|w| w == "password")))?;
     let (mut words, mut data_dir, mut backup_dir) = (Vec::new(), None, None);
     let mut it = args[1..].iter();
     while let Some(a) = it.next() {
@@ -209,10 +223,15 @@ fn command(args: &[String]) -> Option<Result<()>> {
             None => return Some(Err(anyhow::anyhow!("{a} needs a value"))),
         }
     }
+    match (area.as_str(), words.is_empty()) {
+        ("install", true) => return Some(folio_cloud::install::install(data_dir, backup_dir)),
+        ("uninstall", true) => return Some(folio_cloud::install::uninstall()),
+        _ => {}
+    }
     let data = data_dir.context("--data-dir is required (see --help)");
     let copies = backup_dir.context("--backup-dir is required (see --help)");
     Some(match (area.as_str(), words.as_slice()) {
-        ("home", ["password"]) => folio_cloud::home::new_password(&data.unwrap_or_else(|_| "/data".into())),
+        ("home", ["password"]) => folio_cloud::home::new_password(&data.unwrap_or_else(|_| folio_cloud::install::data().unwrap_or_else(|| "/data".into()))),
         ("admin", ["create", email]) => data.and_then(|d| folio_cloud::admin::cli::create(&d, email)),
         ("admin", ["accounts"]) => data.and_then(|d| folio_cloud::admin::cli::accounts(&d)),
         ("admin", ["stats"]) => data.and_then(|d| folio_cloud::admin::cli::stats(&d)),
@@ -235,6 +254,46 @@ fn split(args: impl Iterator<Item = String>) -> Vec<String> {
 
 fn main() {
     let args = split(std::env::args().skip(1));
+    #[cfg(windows)]
+    {
+        if args.is_empty() && folio_cloud::install::windows::double_clicked() {
+            return finish(folio_cloud::install::windows::install_asking(), true);
+        }
+        if args.first().is_some_and(|a| a == "service") {
+            return finish(folio_cloud::install::windows::serve(run, args[1..].to_vec()), false);
+        }
+        if args.len() == 2 && args[0] == "install" && args[1] == "--window" {
+            return finish(folio_cloud::install::windows::install_asking(), true);
+        }
+    }
+    let code = run(args);
+    if code != 0 {
+        std::process::exit(code);
+    }
+}
+
+/// In a window of its own, that would close with what it says.
+#[cfg(windows)]
+fn finish(r: Result<()>, stay: bool) {
+    let bad = r.is_err();
+    if let Err(e) = r {
+        eprintln!("folio-cloud: {e:#}");
+    }
+    if stay && bad {
+        println!("\nPress Enter to close.");
+        let _ = std::io::stdin().read_line(&mut String::new());
+    }
+    if bad {
+        std::process::exit(1);
+    }
+}
+
+/// What it was asked to do. Its exit code.
+fn run(args: Vec<String>) -> i32 {
+    let bad = |e: anyhow::Error, code: i32| {
+        eprintln!("folio-cloud: {e:#}");
+        code
+    };
     if args.first().is_some_and(|a| a == "health") {
         let ask = |at: &str| at.parse().context("not an address").and_then(folio_cloud::health);
         let r = match args.get(1) {
@@ -242,37 +301,24 @@ fn main() {
             // 8787 was the port before 2026-12-23: a compose.yml of then still names it.
             None => ask("127.0.0.1:23650").or_else(|e| ask("127.0.0.1:8787").map_err(|_| e)),
         };
-        if let Err(e) = r {
-            eprintln!("folio-cloud: {e:#}");
-            std::process::exit(1);
-        }
-        return;
+        return r.map_or_else(|e| bad(e, 1), |()| 0);
     }
     if let Some(r) = command(&args) {
-        if let Err(e) = r {
-            eprintln!("folio-cloud: {e:#}");
-            std::process::exit(1);
-        }
-        return;
+        return r.map_or_else(|e| bad(e, 1), |()| 0);
     }
-    let cfg = match parse(&args) {
+    let mut cfg = match parse(&args) {
         Ok(Some(c)) => c,
         Ok(None) => {
             print!("{HELP}");
-            return;
+            return 0;
         }
-        Err(e) => {
-            eprintln!("folio-cloud: {e:#}");
-            std::process::exit(2);
-        }
+        Err(e) => return bad(e, 2),
     };
-    let mut cfg = cfg;
     // In a container, the only process: the folders Docker made are root's.
-    if cfg.home || std::process::id() == 1 {
-        if let Err(e) = folio_cloud::home::start::give_up_root(&cfg.data_dir, cfg.backup_dir.as_deref()) {
-            eprintln!("folio-cloud: {e:#}");
-            std::process::exit(1);
-        }
+    if (cfg.home || std::process::id() == 1)
+        && let Err(e) = folio_cloud::home::start::give_up_root(&cfg.data_dir, cfg.backup_dir.as_deref())
+    {
+        return bad(e, 1);
     }
     if let Err(e) = folio_log::init(&cfg.data_dir.join("logs")) {
         eprintln!("folio-cloud: cannot open the log: {e}");
@@ -281,12 +327,11 @@ fn main() {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
         let end = rt.block_on(folio_cloud::serve(&mut cfg));
         match end {
-            Ok(folio_cloud::End::Asked) => return,
+            Ok(folio_cloud::End::Asked) => return 0,
             Ok(folio_cloud::End::Again) => rt.shutdown_timeout(Duration::from_secs(10)),
             Err(e) => {
                 folio_log::error("cloud: server stopped with an error", &[("error", folio_log::err(&e))]);
-                eprintln!("folio-cloud: {e:#}");
-                std::process::exit(1);
+                return bad(e, 1);
             }
         }
     }

@@ -411,9 +411,9 @@ pub async fn licenses(State(app): State<Arc<App>>, headers: HeaderMap) -> Api {
             let mut out = Vec::new();
             for l in db.licenses(Some(who))? {
                 let name = db.plan(&l.plan)?.unwrap_or_default().name;
-                // Where each one is, with its activation (C10).
-                let status = if l.refunded.is_some() { "refunded" } else { "unused" };
-                out.push(json!({ "id": l.id, "product": l.plan, "name": name, "major": l.major, "max_editors": l.max_editors, "status": status, "bought_ms": l.bought, "server": null }));
+                let status = l.status();
+                let server = l.active.filter(|_| status == "active").map(|at| json!({ "name": l.server, "since_ms": at }));
+                out.push(json!({ "id": l.id, "product": l.plan, "name": name, "major": l.major, "max_editors": l.max_editors, "status": status, "bought_ms": l.bought, "server": server, "move_asked": l.move_asked.is_some() }));
             }
             Ok(out)
         })

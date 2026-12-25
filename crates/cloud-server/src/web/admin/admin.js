@@ -140,7 +140,7 @@ const SAID = {offline: 'err.offline', wait: 'err.wait', gone: 'err.gone', confli
   cancelled: 'err.confirm', refused: 'login.refused', unsupported: 'err.unsupported', wrong_code: 'first.wrong', code_gone: 'first.gone', no_admin: 'first.no_admin', exists: 'make.exists', shared: 'err.shared', signed_out: 'err.signed_out'};
 const said = e => t(pw() && e.code === 'refused' ? 'own.wrong_password' : SAID[e.code] || 'err.internal');
 
-const PATHS = {own: '/own', settings: '/settings', codes: '/own/codes', restorable: '/own/restorable', overview: '/overview', invites: '/invites', accounts: '/accounts', plans: '/plans', billing: '/billing', discounts: '/discounts', subs: '/subscriptions', licenses: '/licenses', schools: '/schools', pages: '/pages', server: '/server'};
+const PATHS = {own: '/own', settings: '/settings', codes: '/own/codes', restorable: '/own/restorable', license: '/own/license', overview: '/overview', invites: '/invites', accounts: '/accounts', plans: '/plans', billing: '/billing', discounts: '/discounts', subs: '/subscriptions', licenses: '/licenses', schools: '/schools', pages: '/pages', server: '/server'};
 const pathOf = k => PATHS[k] || (k.startsWith('account/') ? '/accounts/' + encodeURIComponent(k.slice(8)) : '/log?kind=' + k.slice(4));
 const data = k => S.d[k]?.v;
 // Keeps what is on screen while it asks again; only the last answer counts.
@@ -158,7 +158,7 @@ async function load(k) {
   render(first && needs()[0] === k ? 'fresh' : '');
 }
 const drop = (...ks) => ks.forEach(k => { if (S.d[k]) S.d[k].seq++; });
-const needs = () => own() || S.route === 'setup' ? OWN.needs() : ({home: [...(pw() ? ['overview', 'own', 'codes'] : ['overview']), 'subs', 'schools'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts', 'subs', 'licenses'], ...BILL.needs, pages: ['pages', 'overview', setKey()], server: S.arg ? [setKey(), 'server', 'overview'] : ['server', 'overview', setKey()], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
+const needs = () => own() || S.route === 'setup' ? OWN.needs() : ({home: [...(pw() ? ['overview', 'own', 'codes'] : ['overview']), 'subs', 'schools', 'licenses'], invites: ['invites', 'overview', 'accounts'], accounts: ['accounts', 'overview'], account: ['account/' + S.arg, 'overview', 'accounts', 'subs', 'licenses'], ...BILL.needs, pages: ['pages', 'overview', setKey()], server: S.arg ? [setKey(), 'server', 'overview'] : ['server', 'overview', setKey()], log: ['log/' + LOGS[S.logF]]}[S.route] || []);
 const reload = () => Promise.all(needs().map(load));
 const inNet = () => S.me?.signed_in;
 

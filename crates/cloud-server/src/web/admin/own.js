@@ -11,15 +11,17 @@ Object.assign(ICONS, {
 });
 
 const OWN = (() => {
-  const STEPS = ['pass', 'address', 'space', 'backup', 'mail', 'done'];
-  const PAGES = [[['space', 'hard-drive'], ['keep', 'history'], ['backup', 'layers']], [['people', 'users'], ['net', 'globe'], ['mail', 'mail'], ['alerts', 'bell']], [['safe', 'shield-check'], ['ver', 'refresh-cw'], ['gen', 'sliders']]];
+  const STEPS = ['pass', 'who', 'address', 'space', 'backup', 'mail', 'done'];
+  const PAGES = [[['lic', 'shield-check']], [['space', 'hard-drive'], ['keep', 'history'], ['backup', 'layers']], [['people', 'users'], ['net', 'globe'], ['mail', 'mail'], ['alerts', 'bell']], [['safe', 'key-round'], ['ver', 'refresh-cw'], ['gen', 'sliders']]];
   const FOLIO = [[['space', 'hard-drive'], ['backup', 'layers']], [['people', 'users'], ['mail', 'mail'], ['alerts', 'bell']], [['safe', 'shield-check'], ['ver', 'refresh-cw'], ['gen', 'sliders']]];
   const RECOMMENDED = {per_person: 50 * GB, history_days: 30, backup: {on: true, every: 'day', hour: 4, keep: 14}, mail: {on: false}};
   // What is being typed or looked at, and is gone with the screen.
-  let o = {}, stepShown = 0, saves = Promise.resolve(), name = '', url = '';
-  const fresh = () => { o = {pw: '', lost: false, code: '', addr: null, check: null, mail: null, test: null, detail: '', restore: false, key: false, conn: null, to: null, slide: null}; };
+  let o = {}, stepShown = 0, saves = Promise.resolve(), name = '', url = '', quick = false;
+  const fresh = () => { o = {pw: '', lost: false, code: '', addr: null, check: null, mail: null, test: null, detail: '', restore: false, key: false, conn: null, to: null, slide: null, who: null, asked: false}; };
   fresh();
 
+  // Without Docker, what is done outside the panel is another thing.
+  const tn = k => t(S.me.service ? k + '.service' : k);
   const K = setKey, A = () => '/' + K();
   const here = () => own() || ['server', 'setup', 'login'].includes(S.route);
   const folioPages = () => pw() ? FOLIO.map((g, i) => i === 1 ? [['net', 'globe'], ...g] : g) : FOLIO;
@@ -29,14 +31,14 @@ const OWN = (() => {
   const house = () => (location.hostname.includes(':') ? `[${location.hostname.replace(/[[\]]/g, '')}]` : location.hostname);
   const inWizard = () => !S.me.ready;
 
-  Object.assign(SAID, {full: 'own.full_err', need_key: 'own.need_key', wrong_key: 'own.wrong_key', home_only: 'own.home_only', copying: 'own.copying', no_network: 'own.no_network'}, Object.fromEntries(['token', 'zone', 'need_zone', 'need_dns', 'need_tunnel', 'offline', 'shared', 'deep', 'no_program', 'said', 'gone', 'other', 'down'].map(k => ['cf_' + k, 'own.cf_' + k])));
+  Object.assign(SAID, {full: 'own.full_err', need_key: 'own.need_key', wrong_key: 'own.wrong_key', home_only: 'own.home_only', copying: 'own.copying', no_network: 'own.no_network', not_ready: 'own.lic.not_ready', too_many: 'own.lic.too_many', no_seats: 'own.lic.no_seats'}, Object.fromEntries(['token', 'zone', 'need_zone', 'need_dns', 'need_tunnel', 'offline', 'shared', 'deep', 'no_program', 'said', 'gone', 'other', 'down'].map(k => ['cf_' + k, 'own.cf_' + k])));
 
   // ---------- routes ----------
   const nav = [['home', 'house'], ['settings', 'sliders']];
   const navOn = () => S.route === 'settings' || S.route === 'log' ? 'settings' : 'home';
   function needs() {
-    return ({home: ['overview', 'own', 'accounts', 'invites', 'codes'], account: ['account/' + S.arg, 'overview', 'accounts', 'own'], log: ['log/' + LOGS[S.logF], 'own'], pages: ['pages', 'overview', 'own'],
-      settings: S.arg === 'backup' ? ['overview', 'own'] : ['own'], setup: S.arg === 'pass' ? ['restorable'] : ['own']})[S.route] || [];
+    return ({home: ['overview', 'own', 'accounts', 'invites', 'codes', 'license'], account: ['account/' + S.arg, 'overview', 'accounts', 'own'], log: ['log/' + LOGS[S.logF], 'own'], pages: ['pages', 'overview', 'own'],
+      settings: S.arg === 'backup' || S.arg === 'lic' ? ['overview', 'own', 'license'] : ['own', 'license'], setup: S.arg === 'pass' ? ['restorable'] : S.arg === 'who' ? ['own', 'license'] : ['own']})[S.route] || [];
   }
   function routeOwn(err = '') {
     closeMenu(); $$('.backdrop').forEach(b => b._close?.(null));
@@ -45,7 +47,7 @@ const OWN = (() => {
     let to = ['home', 'settings', 'setup', 'account', 'log', 'pages', 'login'].includes(r) ? r : 'home', arg = a;
     if (!S.me.password) { to = 'setup'; arg = 'pass'; }
     else if (!S.me.signed_in) { if (to !== 'login') S.after = location.hash; to = 'login'; arg = ''; }
-    else if (!S.me.ready) { to = 'setup'; arg = STEPS.indexOf(a) > 0 && r === 'setup' ? a : 'address'; }
+    else if (!S.me.ready) { to = 'setup'; arg = STEPS.indexOf(a) > 0 && r === 'setup' ? a : 'who'; }
     else if (to === 'login' || (to === 'setup' && a !== 'address' && a !== 'mail')) { to = 'home'; arg = ''; }
     if (to === 'settings' && arg && !PAGES.flat().some(p => p[0] === arg)) arg = '';
     if (to === 'account') { try { arg = decodeURIComponent(a); } catch { arg = ''; } }
@@ -337,10 +339,17 @@ const OWN = (() => {
           <p class="note">${T('own.pass.note')}</p>${gerr()}<div class="ft">${list.length ? lbtn(t('own.restore'), 'oRestore') + '<span class="gap"></span>' : '<span class="gap"></span>'}${own() ? lbtn(t('own.customize'), 'oPass', '', {dis: o.pw.length < 10}) + lbtn(t('own.recommended'), 'oPass', 'pri', {arg: 'rec', dis: o.pw.length < 10, busy: S.busy.has('gate')}) : lbtn(t('own.next'), 'oPass', 'pri', {dis: o.pw.length < 10, busy: S.busy.has('gate')})}</div>`
         + (list.length ? fold(o.restore, `<div class="grp">${list.map(c => `<button type="button" class="row" data-act="oUse" data-arg="${esc(c.id)}"><div class="row-h"><div class="row-t"><div class="row-title"><span>${esc(stamp(c.at))}</span></div><div class="row-d">${esc(size(c.bytes))} · ${T(c.checked ? 'own.checked' : 'own.unchecked')}</div></div>${ic('chevron-right', 16)}</div></button>`).join('')}</div><p class="note pad">${T('own.restore_note')}</p>`, 'f-restore') : '');
     },
+    who() {
+      const l = data('license'), pick = o.who ?? (l && l.state !== 'family' ? 'company' : l?.asking ? 'company' : null), good = l?.state === 'good';
+      const opt = (k, icon, desc) => `<button type="button" class="opt ${pick === k ? 'on' : ''}" data-act="oWho" data-arg="${k}" id="who-${k}" role="radio" aria-checked="${pick === k}" tabindex="${pick === k || (!pick && k === 'family') ? 0 : -1}">${ic(icon, 20)}<span><b>${T('own.who.' + k)}</b><small>${esc(desc)}</small></span><i class="rd"></i></button>`;
+      return hd(t('own.title.who'), t('own.who.text'), ic('leaf', 34))
+        + `<div class="grp" role="radiogroup" aria-label="${T('own.title.who')}">${opt('family', 'house', t('own.who.family_text', {n: l?.family_seats ?? 6}))}<div>${opt('company', 'users', t('own.who.company_text'))}${fold(pick === 'company', `<div class="sub2">${l ? activation(l) : ''}</div>`, 'f-who')}</div></div>`
+        + `<div class="ft"><span></span>${nextBtn(!pick || !l, pick === 'company' && !good ? 'own.later' : 'own.next')}</div>`;
+    },
     address() {
       return hd(t('own.addr.title'), t('own.addr.text'))
         + `<div class="grp" role="radiogroup" aria-label="${T('own.addr.title')}">${way('home', 'house', 'own.way.home', 'own.way.home_text')}${way('domain', 'globe', 'own.way.domain', 'own.way.domain_text', 'own.domain')}${way('proxy', 'route', 'own.way.proxy', 'own.way.proxy_text', 'own.public')}</div>`
-        + `<div class="ft">${inWizard() ? '<span></span>' : backBtn()}${nextBtn(!addrOk())}</div>`;
+        + `<div class="ft">${backBtn()}${nextBtn(!addrOk())}</div>`;
     },
     space: () => hd(t('own.space.title'), t('own.space.text', {size: size(d().disk.free)})) + `<div class="grp">${slider()}${own() ? rowPer() + rowHistory() : ''}</div>` + foot(),
     backup: () => hd(t('own.copies.title'), t('own.copies.text')) + copiesWarn()
@@ -369,7 +378,7 @@ const OWN = (() => {
   const restartView = () => `<div class="gate-in center" role="status">${ic('loader-circle', 24, 'spin')}<p>${T('own.restarting')}</p>${o.stuck ? `<p class="note">${T('own.stuck')}</p>` : ''}</div>`;
 
   // The code is in the server's log, which only its owner sees: no terminal.
-  const lost = () => gate(t('own.lost.title'), t('own.lost.text'), `<label class="field code ${S.gateErr ? 'bad' : ''}"><span class="sr">${T('own.lost.code')}</span><input id="o-code" data-o="code" maxlength="9" placeholder="····-····" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" data-af></label><label class="fl"><span class="lbl">${T('own.pw.new')}</span><span class="field"><input id="o-pw" data-o="pw" type="password" autocomplete="new-password" minlength="10"></span></label><p class="note">${T('own.pw.min')}</p>${gerr()}${btn(t('own.change'), 'oLostGo', {v: 'pri lg', dis: o.code.length < 8 || o.pw.length < 10, busy: S.busy.has('gate')})}<button type="button" class="link" data-act="oLost">${T('first.again')}</button><button type="button" class="link" data-act="oFound">${T('own.back')}</button>`);
+  const lost = () => S.me.service ? gate(t('own.lost.title'), tn('own.lost.text'), `<div class="codebox"><span>${esc(S.me.service)}</span></div>${btn(t('own.back'), 'oFound', {v: "lg"})}`) : gate(t('own.lost.title'), t('own.lost.text'), `<label class="field code ${S.gateErr ? 'bad' : ''}"><span class="sr">${T('own.lost.code')}</span><input id="o-code" data-o="code" maxlength="9" placeholder="····-····" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" data-af></label><label class="fl"><span class="lbl">${T('own.pw.new')}</span><span class="field"><input id="o-pw" data-o="pw" type="password" autocomplete="new-password" minlength="10"></span></label><p class="note">${T('own.pw.min')}</p>${gerr()}${btn(t('own.change'), 'oLostGo', {v: 'pri lg', dis: o.code.length < 8 || o.pw.length < 10, busy: S.busy.has('gate')})}<button type="button" class="link" data-act="oLost">${T('first.again')}</button><button type="button" class="link" data-act="oFound">${T('own.back')}</button>`);
   const login = () => o.lost ? lost() : gate('Folio Cloud', t('login.sub'), `<label class="fl"><span class="lbl">${T('own.password')}</span><span class="field ${S.gateErr ? 'bad' : ''}"><input id="o-pw" data-o="pw" type="password" autocomplete="current-password" data-af></span></label>${gerr()}${btn(t(S.busy.has('gate') ? 'login.busy' : 'own.login'), 'oLogin', {v: 'pri lg', dis: !o.pw, busy: S.busy.has('gate')})}<button type="button" class="link" data-act="oLost">${T('own.lost')}</button>`);
 
   // ---------- summary ----------
@@ -391,18 +400,19 @@ const OWN = (() => {
   function home() {
     const x = d(), ov = data('overview'), A = data('accounts'), I = data('invites');
     if (!x || !ov) return top_(t('nav.home')) + (S.d.own?.st === 'error' || S.d.overview?.st === 'error' ? failed() : skeleton(4) + skeleton(2));
-    const n = ov.problems.length + (link_().problem ? 1 : 0), has = k => ov.problems.includes(k), c = x.settings, pending = (I?.invites || []).filter(i => i.state !== 'accepted');
-    const left = Math.max(0, x.seats - x.people);
+    const n = ov.problems.length + (link_().problem ? 1 : 0) + (data('license')?.state === 'stopped' || data('license')?.days_left != null ? 1 : 0), has = k => ov.problems.includes(k), c = x.settings, pending = (I?.invites || []).filter(i => i.state !== 'accepted');
+    // A company may be as many as it wants.
+    const left = x.seats == null ? 1 : Math.max(0, x.seats - x.people);
     const people = !A ? (S.d.accounts?.st === 'error' ? failed() : skeleton(3)) : grp([
       ...A.accounts.map(a => { const of = c.per_person != null || a.own_limit;
         return srow(a.email, t('n.devices', {n: a.devices}), val(of ? t('size.of', {a: size(a.used), b: size(a.limit)}) : size(a.used)), {href: '#/account/' + encodeURIComponent(a.id), id: a.id, badgeH: badge(a)}); }),
-      srow(left ? t('own.seats', {n: left}) : t('own.full'), '', btn(t('invite.do'), 'invite', {dis: !left, icon: 'user-plus'}), {id: 'seats'})]);
+      srow(x.seats == null ? t('invite.do') : left ? t('own.seats', {n: left}) : t('own.full'), '', btn(t('invite.do'), 'invite', {dis: !left, icon: 'user-plus'}), {id: 'seats'})]);
     const invites = pending.length ? sec(t('own.pending'), grp(pending.map(i => {
       const [label, tone] = !c.mail.on && i.state !== 'expired' ? ['own.waiting', ''] : INV[i.state];
       return srow(i.email, ago(i.at), (c.mail.on ? btn(t('inv.resend'), 'resend', {v: 'sm', arg: i.id, icon: 'send', hidem: 1, al: t('inv.resend_to', {email: i.email}), busy: S.busy.has('resend' + i.id)}) : '')
         + `<button type="button" class="ib" data-act="uninvite" data-arg="${esc(i.id)}" aria-label="${T('inv.remove_of', {email: i.email})}" title="${T('inv.remove')}">${ic('x')}</button>`, {id: i.id, badgeH: chip(t(label), tone), cls: S.fresh.has(i.email) ? 'born' : ''}); }))) : '';
     const last = !c.backup.on ? t('own.off') : x.backup.last ? stamp(x.backup.last) : t('home.backup_none');
-    return `<header class="top"><div class="tt"><div class="status ${n ? 'warn' : ''}">${ic(n ? 'triangle-alert' : 'circle-check', 30)}<h1 tabindex="-1">${n ? T('home.problems', {n}) : T('home.ok')}</h1></div></div></header>`
+    return `<header class="top"><div class="tt"><div class="status ${n ? 'warn' : ''}">${ic(n ? 'triangle-alert' : 'circle-check', 30)}<h1 tabindex="-1">${n ? T('home.problems', {n}) : T('home.ok')}</h1></div></div></header>` + licWarn()
       + (has('disk') ? callout('warn', 'hard-drive', t('home.disk_title'), t('home.disk_text'), link(t('home.disk_see'), '#/settings/space'), 'b-disk') : '')
       + (has('backup') ? backupCallout(ov.backup) : '')
       + (has('mail') ? callout('warn', 'mail', t('home.mail_title'), t('inv.mail_text'), link(t('inv.mail_see'), '#/settings/mail'), 'b-mail') : '')
@@ -421,8 +431,50 @@ const OWN = (() => {
     else if (!r.bad.length) toast(t('invite.none'));
   }
 
+  // ---------- the licence of a company ----------
+  const hold = (k, v) => { const e = S.d[k] ??= {seq: 0}; e.seq++; e.v = v; e.st = 'ok'; render(); };
+  const site = (l, path) => l.asking?.site ? `${l.asking.site}/${S.lang}/folio/${path}` : '';
+  // Asking for it: what to type on the website, and waiting for it.
+  function activation(l) {
+    if (l.state === 'good') return line('', 'circle-check', t('own.lic.done'));
+    if (!l.ready) return line('go', 'circle-alert', t('own.lic.not_ready'));
+    const go_ = btn(t(o.asked ? 'own.lic.again' : 'own.lic.activate'), 'oActivate', {v: 'pri', id: 'o-act', busy: S.busy.has('activate')});
+    if (!l.asking) return `<p class="note">${T('own.lic.with')}</p>${o.asked && !S.busy.has('activate') ? line('bad', 'circle-alert', t('own.lic.expired')) : ''}<div class="acts">${go_}</div>`;
+    const url = site(l, 'activar');
+    return `<p class="note">${url ? T('own.lic.go_to', {url: url.replace(/^https?:\/\//, '')}) : T('own.lic.type')}</p><div class="codebox"><span class="bigcode" id="o-lic">${esc(l.asking.code)}</span>${btn(t('own.copy'), 'oCopy', {arg: l.asking.code})}</div>
+      <div role="status">${line('go', 'loader-circle', t('own.lic.waiting'))}</div>${url ? `<a class="link" href="${esc(url)}" target="_blank" rel="noreferrer">${T('own.lic.open')}</a>` : ''}<p class="note">${T('own.lic.taken')}</p>`;
+  }
+  const licWarn = () => { const l = data('license'), see = link(t('own.lic.see'), '#/settings/lic');
+    return l?.state === 'stopped' ? callout('dang', 'circle-alert', t('own.lic.stopped'), t('own.lic.why.' + l.why) + ' ' + t('own.lic.kept'), S.route === 'home' ? see : '', 'b-lic')
+      : l?.days_left != null ? callout('warn', 'triangle-alert', t('own.lic.quiet', {n: l.days_left}), t('own.lic.quiet_text'), S.route === 'home' ? see : '', 'b-lic') : ''; };
+  function licence(l) {
+    const x = l.license, max = x?.max_editors, asking = askRow(l, 'own.lic.activate_it');
+    if (l.state === 'family') return block('', [srow(t('own.who.family'), t('own.who.family_text', {n: l.family_seats}), chip(t('lic.active'), 'acc'), {icon: 'house'})]) + sec(t('own.who.company'), asking);
+    if (l.state === 'stopped') return licWarn() + sec(t('own.set.lic'), asking) + block('', [...(l.why === 'alone' ? [srow(t('own.lic.look'), '', btn(t('own.check_go'), 'oLicCheck', {busy: S.busy.has('licCheck')}))] : []),
+      srow(t('own.copy_now'), lastCopy(), link(t('own.set.backup'), '#/settings/backup')), ...(l.why === 'alone' ? [] : [srow(t('own.lic.back'), t('own.who.family_text', {n: l.family_seats}), btn(t('own.back'), 'oLicFamily', {busy: S.busy.has('licFamily')}))])]);
+    const left = max ? Math.max(0, max - l.editors) : null, why = a => a.suspended ? t('own.lic.suspended') : a.leaving ? t('own.lic.leaving') : a.writes ? t('own.lic.writes', {n: a.writes}) : t('own.lic.only_reads');
+    return licWarn() + (left === 0 ? callout('warn', 'users', t('own.lic.full'), t('own.lic.full_text'), '', 'b-full') : '')
+      + sec(t('own.lic.editors'), grp([srow(max ? t('own.lic.of', {n: l.editors, max}) : t('own.lic.n', {n: l.editors}), t('own.lic.reads'), val(max ? t('own.lic.left', {n: left}) : t('own.no_limit')), {icon: 'users', id: 'lic-n', belowH: max ? bar(l.editors / max, left ? '' : 'warn') : ''}),
+        ...l.who.map(a => srow(a.email, why(a), '', {id: 'w-' + a.id, href: '#/account/' + encodeURIComponent(a.id)}))]))
+      + sec(t('own.set.lic'), grp([srow(max ? t('plan.up_to', {n: max}) : t('plan.any_editors'), t('own.lic.once'), '', {icon: 'shield-check'}), srow(t('own.lic.version'), '', val(`Folio Cloud ${x.major}.x`), {icon: 'server'}),
+        srow(t('own.lic.check'), x.fixed ? t('own.lic.fixed') : t('own.lic.watched', {date: date(x.watched_until_ms)}), x.fixed ? chip(t('lic.fixed'), 'acc') : btn(t('own.lic.look'), 'oLicCheck', {busy: S.busy.has('licCheck')}), {icon: 'refresh-cw'}),
+        srow(t('own.lic.move'), t('own.lic.move_text'), btn(t('own.lic.move_do'), 'oLicMove'), {icon: 'hard-drive'})]))
+      + (max ? sec(t('own.lic.grow'), askRow({...l, state: 'family'}, 'own.lic.bigger')) : '');
+  }
+  // A bigger one is put in the same way, and the one there was is free for another server.
+  const askRow = (l, title) => l.asking || !l.ready || (o.asked && !S.busy.has('activate')) ? `<div class="grp"><div class="row"><div class="sub2 flat">${activation(l)}</div></div></div>` : grp([srow(t(title), t('own.lic.with'), btn(t('own.lic.activate'), 'oActivate', {busy: S.busy.has('activate')}))]);
+  // While a code waits to be typed.
+  let waiting = 0;
+  function waitLicence() {
+    clearTimeout(waiting);
+    if (!data('license')?.asking || !(S.arg === 'who' || S.arg === 'lic')) return;
+    const was = JSON.stringify([data('license').state, data('license').license]);
+    waiting = setTimeout(async () => { await load('license'); const l = data('license'); if (l?.state === 'good' && JSON.stringify([l.state, l.license]) !== was) { toast(t('own.lic.done')); load('own'); } else waitLicence(); }, 3000);
+  }
+
   // ---------- settings ----------
   const SUMMARY = {
+    lic: () => { const l = data('license'); return !l ? '' : t(l.state === 'good' ? 'lic.active' : l.state === 'stopped' ? 'own.lic.stopped' : 'own.who.family'); },
     space: c => !own() ? limit(c.space_max) : t('own.sum.space', {max: size(c.space_max), per: c.per_person == null ? t('own.no_limit') : t('own.sum.per', {size: size(c.per_person)})}),
     keep: c => c.history_days ? t('own.sum.history', {days: days(c.history_days)}) : t('own.sum.history_all'),
     backup: c => c.backup.on ? `${CHOICES['backup.every'][2](c.backup.every)}, ${c.backup.hour}:00` : t('own.off'),
@@ -441,6 +493,7 @@ const OWN = (() => {
   const block = (title, rows) => title ? sec(title, grp(rows)) : grp(rows);
   const PAGE = {
     space: () => block('', own() ? [slider()] : [rowCap(), ...(cfg().space_max == null ? [] : [slider()])]) + block(t('own.limits'), [...(own() ? [rowPer()] : [srow(t('own.per_person'), t('own.per_plan'), link(t('nav.plans'), '#/plans'))]), srow(t('own.file_max'), '', sel('file_max')), srow(t('own.warn_at'), '', sel('warn_at'))]) + `<p class="note">${T('own.space_note')}</p>`,
+    lic: () => data('license') ? licence(data('license')) : S.d.license?.st === 'error' ? failed() : skeleton(3),
     keep: () => block('', [rowHistory(), srow(t('own.books'), t('own.books_text'), sw('books', t('own.books'), cfg().books)), srow(t('own.server_log'), '', sel('log_days'))]),
     backup() {
       const x = d(), busy = running() || S.busy.has('backup');
@@ -458,7 +511,7 @@ const OWN = (() => {
       if (c.way === 'domain') rows.push(srow(t('own.cert'), left == null ? t('own.cert_auto') : t('own.cert_left', {n: left}), ''));
       rows.push(srow(t('own.connect_whole'), x.connect, btn(t('own.copy'), 'oCopy', {arg: x.connect, al: t('own.copy_connect')})));
       const rest = x.cloudflare?.left || [];
-      return cfWarn() + (rest.length ? callout('warn', 'triangle-alert', t('own.cf.left', {names: rest.join(', ')}), t('own.cf.left_text'), btn(t('own.cf.left_go'), 'oCfLeft', {busy: S.busy.has('cfLeft')}), 'b-left') : '') + block('', rows) + `<p class="note">${T('own.ports')}</p>`;
+      return cfWarn() + (rest.length ? callout('warn', 'triangle-alert', t('own.cf.left', {names: rest.join(', ')}), t('own.cf.left_text'), btn(t('own.cf.left_go'), 'oCfLeft', {busy: S.busy.has('cfLeft')}), 'b-left') : '') + block('', rows) + `<p class="note">${esc(tn('own.ports'))}</p>`;
     },
     mail() {
       const m = cfg().mail;
@@ -481,7 +534,7 @@ const OWN = (() => {
     },
     ver() {
       const v = d().version, desc = v.latest && v.latest !== v.current ? t('own.ver_new', {version: v.latest}) : v.checked ? t('own.ver_ok') : '';
-      return block('', [srow(`Folio Cloud ${v.current}`, desc, btn(t('own.look'), 'oVersion', {busy: S.busy.has('version'), al: t('own.versions')})), srow(t('own.versions'), t('own.versions_text'), sw('versions', t('own.versions'), cfg().versions))]) + `<p class="note">${T('own.update_note')}</p>`;
+      return block('', [srow(`Folio Cloud ${v.current}`, desc, btn(t('own.look'), 'oVersion', {busy: S.busy.has('version'), al: t('own.versions')})), srow(t('own.versions'), t('own.versions_text'), sw('versions', t('own.versions'), cfg().versions))]) + `<p class="note">${esc(tn('own.update_note'))}</p>`;
     },
     gen: () => block('', !own() ? [srow(t('own.panel_log'), '', sel('log_days'))] : [srow(t('own.name'), t('own.name_text'), `<span class="field name"><input id="o-name" data-o="name" data-v="${esc(cfg().name)}" maxlength="40" aria-label="${T('own.name')}" autocomplete="off"></span>`), srow(t('own.mail_lang'), '', sel('lang')), rowTz()])
       + block('', [srow(t('own.diag'), t('own.diag_text'), btn(t('own.download'), 'oDiag', {busy: S.busy.has('diag'), al: t('own.diag_get')})), ...(own() ? [row(t('nav.log'), '', '', {href: '#/log'})] : [])]),
@@ -503,7 +556,7 @@ const OWN = (() => {
     $$('input[data-v]', v).forEach(i => { if (i !== document.activeElement && i.value !== i.dataset.v) i.value = i.dataset.v; });
     const pw = $('#o-pw', v); if (pw && pw.value !== o.pw) pw.value = o.pw;
     const secret = $('#o-m-password', v); if (secret && o.mail && secret.value !== o.mail.password) secret.value = o.mail.password;
-    paintRange();
+    paintRange(); waitLicence();
     if (how === 'enter' && S.route === 'setup') {
       const on = $$('.steps i.on', v), last = on.at(-1);
       if (last && on.length > stepShown) { last.classList.remove('on'); void last.offsetWidth; last.classList.add('on'); }
@@ -556,11 +609,11 @@ const OWN = (() => {
       await state();
       // The browser says the language and the time zone.
       try { const x = await api('GET', '/own'); (S.d.own ??= {seq: 0}).v = x; await put(changed(x.settings, {lang: S.lang, tz: -new Date().getTimezoneOffset()})); } catch { /* they can be set in Settings */ }
-      if (how === 'rec' && d()) { await recommend(); await api('POST', '/own/finish'); await state(); }
-      S.busy.delete('gate'); history.replaceState(null, '', S.me.ready ? '#/home' : '#/setup/address'); route();
+      quick = how === 'rec';
+      S.busy.delete('gate'); history.replaceState(null, '', S.me.ready ? '#/home' : '#/setup/who'); route();
     }, 'err.confirm'),
     oLogin: () => pass(async () => { await send('POST', '/own/login', {password: o.pw}); o.pw = ''; await state(); S.busy.delete('gate'); history.replaceState(null, '', S.after && !S.after.includes('login') ? S.after : '#/home'); S.after = ''; route(); }, 'err.confirm'),
-    oLost: () => pass(async () => {
+    oLost: () => S.me.service ? (o.lost = true, S.gateErr = '', render('enter')) : pass(async () => {
       await send('POST', '/own/forgot'); const again = o.lost; S.busy.delete('gate'); o.lost = true; o.pw = o.code = ''; render(again ? '' : 'enter'); $('#o-code').focus(); if (again) toast(t('first.asked'));
     }, 'err.confirm'),
     oFound() { o.lost = false; o.pw = o.code = ''; S.gateErr = ''; render('enter'); $('#o-pw').focus(); },
@@ -591,6 +644,12 @@ const OWN = (() => {
       if (mine === o) { o.conn = r; render(); }
     },
     oNext: () => run('next', async () => {
+      if (S.arg === 'who') {
+        // One asked for and left for later goes on being asked for in its page.
+        if (o.who === 'family' && data('license')?.asking) { await api('DELETE', '/own/license/ask'); await load('license'); }
+        if (quick && d()) { await recommend(); await api('POST', '/own/finish'); await state(); return go('home'); }
+        return after_();
+      }
       if (S.arg === 'address') { const a = addrDraft(); if (cf() && how() !== 'self') return leave({});
         // Folio led the name here until now; from now on, by hand.
         if (a.way === 'domain' && mine_() && link_().by === 'direct') { await api('DELETE', '/own/cloudflare'); saved(); return after_(); }
@@ -606,6 +665,12 @@ const OWN = (() => {
       await recommend();
       S.route = 'setup'; stepTo('done'); toast(t('own.recommended_done'));
     }),
+    oWho(k) { o.who = k; render(); $('#who-' + k)?.focus(); },
+    oActivate: () => run('activate', async () => { o.asked = true; hold('license', await api('POST', '/own/license/ask')); }),
+    oLicCheck: () => run('licCheck', async () => { hold('license', await api('POST', '/own/license/check')); if (data('license').state === 'good') toast(t('own.lic.looked')); }),
+    oLicFamily: () => run('licFamily', async () => { hold('license', await api('POST', '/own/license/family')); await load('own'); saved(); }),
+    oLicWho() { o.whoOpen = !o.whoOpen; render(); },
+    oLicMove: () => ask({icon: 'triangle-alert', dang: 1, title: t('own.lic.move_ask'), text: t('own.lic.move_ask_text', {copy: lastCopy()}), ok: t('own.lic.move_go'), run: async s => { hold('license', await api('POST', '/own/license/release', {}, s)); }}),
     oMailOn() { const m = mailDraft(); m.on = !m.on; o.test = null; render(); },
     oTest: async () => {
       const mine = o; o.test = 'run'; o.detail = ''; render();

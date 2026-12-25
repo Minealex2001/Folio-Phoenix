@@ -809,7 +809,7 @@ async fn prices_discounts_and_schools() {
         assert_eq!(refused(&mut p, "PUT", "/api/schools", json!({ "domain": "no", "ok": true })), "bad");
         p.ok("PUT", "/api/schools", json!({ "domain": "@IESdelPueblo.test", "ok": true }));
         assert!(srv.db().student(ana).unwrap().unwrap().until.is_some());
-        assert_eq!((p.get("/api/subscriptions"), p.get("/api/licenses")), (json!({ "subscriptions": [], "month_cents": 0 }), json!({ "licenses": [] })));
+        assert_eq!((p.get("/api/subscriptions"), p.get("/api/licenses")), (json!({ "subscriptions": [], "month_cents": 0 }), json!({ "licenses": [], "key": folio_cloud::license::public_key_in(srv.dir.path()).unwrap() })));
         // A licence is not given as a plan is.
         let l = p.ok("POST", "/api/plans", json!({ "name": text, "about": { "es": "", "en": "" }, "space": null, "backups": false, "backup_keep": 7, "backup_days": 0, "history_days": 30, "license": { "major": 1, "max_editors": 10 }, "on_sale": true, "once": 9900 }))["id"].as_str().unwrap().to_string();
         p.confirm();

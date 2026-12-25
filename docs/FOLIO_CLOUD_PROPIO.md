@@ -11,6 +11,21 @@ con otra palabra, `public` (al final de este documento).
 
 Si arranca como `root` (lo normal en Docker), hace suyas las carpetas de datos y copias y suelta los privilegios antes de abrir ningún puerto.
 
+## Sin Docker
+
+El mismo programa como servicio del sistema (dueño, 2026-12-22; `crates/cloud-server/src/install/`). Cada versión Beta y Estable lleva `folio-cloud-linux-amd64.tar.gz`,
+`-arm64` y `folio-cloud-windows-x64.zip`, con Folio en el navegador dentro.
+
+- **Windows:** descomprimir y abrir `folio-cloud.exe` con doble clic. Windows pide permiso, se instala y se abre el panel. Servicio `FolioCloud`, con una
+  cuenta propia que solo escribe en sus carpetas; datos en `%ProgramData%\Folio Cloud`, que nadie más puede leer. Abre el cortafuegos solo en redes privadas.
+- **Linux con systemd:** `sudo ./folio-cloud install`. Datos en `/var/lib/folio-cloud`, copias en `/var/backups/folio-cloud`. Deja de ser `root` al arrancar y ve el
+  sistema en solo lectura.
+- `--data-dir` y `--backup-dir` eligen otras carpetas y se recuerdan. Volver a instalar es actualizar. `folio-cloud uninstall` no borra los datos.
+- Contraseña olvidada: `folio-cloud home password`, como administrador. El panel lo dice.
+- El túnel de Cloudflare necesita `cloudflared` al lado o en el PATH: va incluido en Linux; en Windows hay que instalarlo aparte.
+
+Se prueba instalándolo de verdad en la CI: `tools/ci/cloud-service.sh` y `tools/ci/cloud-service.ps1`.
+
 ## Panel
 
 Las mismas reglas que `docs/FOLIO_CLOUD_PANEL.md` (JSON, `Origin`, `HttpOnly`, tabla `ROUTES`), con estas diferencias:
@@ -47,6 +62,11 @@ En `"folio"` las rutas `/api/own/…` contestan 404.
 | `POST /api/own/version` | sesión | Mira ahora si hay versión nueva; contesta como el `GET`. `502 offline` |
 | `GET /api/own/key` | sesión, con confirmación (menos en el asistente) | La llave del servidor, como fichero `folio-server.key` |
 | `GET /api/own/diagnostics` | sesión | Fichero de texto sin nombres, correos ni direcciones |
+| `GET /api/own/license` | sesión | Para quién es: `state` (`family`, `good`, `stopped`), `why`, `license`, `editors`, `who`, `days_left`, `asking`. Con un código pendiente, pregunta a Folio |
+| `POST`, `DELETE /api/own/license/ask` | sesión | Pide un código para activar, o lo deja. `409 not_ready`, `502 offline` |
+| `POST /api/own/license/check` | sesión | Pregunta ahora a Folio |
+| `POST /api/own/license/release` | sesión, con confirmación | Suelta la licencia: el servidor se para |
+| `POST /api/own/license/family` | sesión | Vuelve a uso familiar. `409 too_many` si no caben |
 | `GET /api/own/codes` | sesión | Sin correo: `{codes: [{email, code, until}]}`, los que hay que dar a mano |
 
 `GET /api/own`:
@@ -73,6 +93,7 @@ En `"folio"` las rutas `/api/own/…` contestan 404.
 }
 ```
 
+- `seats`: nulo en una empresa (`docs/FOLIO_CLOUD_LICENCIAS.md`).
 - `key_saved`: la llave se ha descargado alguna vez; mientras no, el panel lo recuerda.
 - `way`: `home` (certificado propio y huella), `domain` (certificado de Let's Encrypt), `proxy` (HTTP; el certificado lo pone el proxy) o
   `tunnel` (el túnel que prepara Folio; no se puede poner con el `PUT`).
@@ -121,7 +142,7 @@ un túnel lo tiene, y Folio detecta solo que el dominio está en Cloudflare y lo
 - Elegir si se guarda el audio de reuniones para todos (lo decide cada libreta) ni compartir entre cuentas (C7).
 
 - Que el servidor lea una libreta: igual que siempre, no tiene con qué.
-- Más de 6 personas: es el límite de la edición gratuita, y lo cumple el servidor.
+- Más de 6 personas sin licencia: es el límite de la edición gratuita, y lo cumple el servidor.
 
 ## Cómo lo encuentra Folio
 

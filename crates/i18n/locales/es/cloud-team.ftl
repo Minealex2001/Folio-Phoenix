@@ -1,7 +1,7 @@
 cloud-team-err-last = Antes, otra persona tiene que administrar el equipo.
 cloud-team-err-plan = Tu plan no incluye equipos.
 cloud-team-err-has = Tu plan ya paga un equipo.
-cloud-team-err-seats = Ya no quedan editores en el plan del equipo.
+cloud-team-err-seats = No quedan plazas para editar.
 cloud-team-err-notebooks = El equipo todavía tiene libretas.
 cloud-team-page = Equipo
 cloud-team-none = Un sitio para las libretas de todos

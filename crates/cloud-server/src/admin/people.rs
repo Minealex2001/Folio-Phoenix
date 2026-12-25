@@ -43,7 +43,8 @@ pub async fn invite(State(a): State<Arc<Admin>>, Extension(who): Extension<Admin
     let out = a
         .app
         .db(move |db| {
-            if seats.is_some_and(|n| db.seats_taken().map_or(true, |t| t + req.emails.len() > n)) {
+            // (a company has as many people as it wants: its licence counts who edits)
+            if !db.company && seats.is_some_and(|n| db.seats_taken().map_or(true, |t| t + req.emails.len() > n)) {
                 return Ok(None);
             }
             let (mut added, mut already, mut bad) = (0, Vec::new(), Vec::new());
@@ -248,7 +249,14 @@ pub async fn suspend(State(a): State<Arc<Admin>>, Extension(who): Extension<Admi
 
 pub async fn resume(State(a): State<Arc<Admin>>, Extension(who): Extension<AdminWho>, Path(id): Path<Uuid>) -> Res {
     change(&a, who, id, true, "resume", move |db, _| {
-        db.set_suspended(id, false)?;
+        let most = db.most_editors;
+        match crate::license::within(&db.conn, most, || db.set_suspended(id, false)) {
+            Err(e) if e.is::<crate::license::NoSeats>() => {
+                db.set_suspended(id, true)?;
+                return Ok(Err(AdminErr::new(axum::http::StatusCode::CONFLICT, "no_seats", "nobody else can edit with this licence")));
+            }
+            r => r?,
+        };
         Ok(Ok(((), json!({}))))
     })
     .await?;

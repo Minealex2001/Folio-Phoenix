@@ -274,6 +274,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Stripe de mentira en `--dev` (`/dev/stripe/…`). Un aviso de Stripe solo hace que se le pregunte: nunca se cree lo que trae. En Folio, `plan_row` en
   `cloud/settings_ui.rs` lleva a la web; en el móvil no se vende ni se enlaza. **Estudiantes: de cualquier tipo** (universidades de todo el mundo, institutos y FP de
   España); un centro desconocido lo aprueba el dueño en el panel. Sin probar con una cuenta de Stripe de verdad.
+  **C10, licencias de empresa** (2026-12-25, `crates/cloud-server/src/license/`, migración 17, `docs/FOLIO_CLOUD_LICENCIAS.md`): quien escribe `members` pasa por
+  `license::within` (tope de editores, 402). Sin licencia buena, todo lo que no sea público contesta 503. `license-keys.txt`, vacío hasta que el dueño dé la clave de su panel.
+  Sin Docker: `folio-cloud install` (`src/install/`, servicio de systemd y de Windows; doble clic en Windows); solo la CI lo instala de verdad (`tools/ci/cloud-service.*`).
   **Asistente del teléfono** (dueño, 2026-12-24, maqueta `crates/ui/mockup/asistente/`): `Assistant.kt`, `Hands.kt`, `ui/Assistant.kt`; lo que se dice lo entiende
   `crates/mobile/src/orders.rs` sin modelo (linterna, llamar, alarma…). No puede servir solo para la libreta: también maneja el teléfono. Sin probar en un teléfono.
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de

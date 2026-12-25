@@ -750,3 +750,34 @@ jobs:
     with:
       channel: ${{ inputs.channel }}
       version: ${{ needs.meta.outputs.shown }}
+
+  # The server without Docker, for Linux and Windows (docs/FOLIO_CLOUD_PROPIO.md), next to the installers of Folio.
+  publish-cloud:
+    needs: [meta, cloud-image]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.cloud-image.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # One publish job at a time, the others wait in line (queue: max, since May 2026:
+    # https://github.blog/changelog/2026-05-07-github-actions-concurrency-groups-now-allow-larger-queues).
+    concurrency:
+      group: publish-${{ github.run_id }}
+      queue: max
+    steps:
+      # Full history and tags: the notes list the commits since the previous release of the channel.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: folio-cloud-*
+          merge-multiple: true
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+          BASE: ${{ needs.meta.outputs.base }}
+          NIGHTLY_VERSION: ${{ needs.meta.outputs.version }}
+          FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
+        run: bash tools/ci/publish.sh

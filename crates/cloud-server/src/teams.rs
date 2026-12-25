@@ -423,6 +423,7 @@ impl Db {
         }
         let all = books(&self.conn, id)?;
 
+        let most = self.most_editors;
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let t = id.to_string();
         tx.execute(
@@ -474,7 +475,7 @@ impl Db {
         }
         let mut done = Changed::default();
         for nb in all {
-            let cuts = enforce(&tx, id, &doc, nb, &roster_of(&tx, nb)?, &removed)?;
+            let cuts = crate::license::within(&tx, most, || enforce(&tx, id, &doc, nb, &roster_of(&tx, nb)?, &removed))?;
             done.cut.extend(cuts.iter().map(|a| (nb, *a)));
             done.books.push(nb);
         }
