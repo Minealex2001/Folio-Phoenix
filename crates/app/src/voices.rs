@@ -109,11 +109,14 @@ pub fn load(store: &Store, meeting: &str, notebook: &str) -> anyhow::Result<Page
 }
 
 /// Rename the lines of every recognised speaker to its name. Returns how many speakers were renamed.
-pub fn apply_known(block: &mut folio_core::Block, a: &[Assignment]) -> usize {
+pub fn apply_known(block: &mut folio_core::Block, a: &[Assignment], names: &[(String, String)]) -> usize {
     let mut n = 0;
     for x in a {
         if let Verdict::Known { name, .. } = &x.verdict
-            && crate::meeting::rename_speaker(block, &x.speaker, name)
+            && let who = names.iter().find(|n| n.0 == x.speaker).map_or(&x.speaker, |n| &n.1)
+            // (a name somebody wrote stays)
+            && folio_meeting::proto::is_generic_speaker(who)
+            && crate::meeting::rename_speaker(block, who, name)
         {
             n += 1;
         }

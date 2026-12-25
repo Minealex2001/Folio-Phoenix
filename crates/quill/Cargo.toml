@@ -27,5 +27,9 @@ anyhow.workspace = true
 # Chunk hashes (already in the workspace lockfile through folio-store).
 sha2 = "0.11"
 
+# What a meeting recorded, for Quill Cloud to hear it (`hearing.rs`).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+folio-meeting = { path = "../meeting" }
+
 [dev-dependencies]
 tempfile = "3"

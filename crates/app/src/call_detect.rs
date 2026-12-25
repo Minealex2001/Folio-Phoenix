@@ -441,7 +441,7 @@ impl FolioApp {
                 language: Some(crate::meeting_prefs::get(cx).language).filter(|l| l != "auto"),
                 mic: true,
                 system: true,
-                live_transcript: true, expected_speakers: None,
+                live_transcript: true, expected_speakers: None, far: false,
             };
             match self.meet_begin(cfg, Target::NewPage, None, false, cx) {
                 Ok(()) => {

@@ -41,7 +41,7 @@ impl QuillHub {
         // Where it will really go: the address the set-up flow is testing, or the saved one.
         let url = match ask.then {
             AfterConsent::Test => self.setup_target().map(|s| s.base_url).unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
-            AfterConsent::Ask(..) | AfterConsent::Inline | AfterConsent::Summarize { .. } => ask.url.clone().unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
+            AfterConsent::Ask(..) | AfterConsent::Inline | AfterConsent::Summarize { .. } | AfterConsent::Recording(_) => ask.url.clone().unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
         };
         let host = super::prefs::host_of(&url);
         let (region, via) = super::service::endpoint_of(ask.kind, &url);
@@ -108,7 +108,8 @@ impl QuillHub {
             AfterConsent::Test => tr!("quillset-consent-then-test"),
             AfterConsent::Inline => tr!("quillset-consent-then-inline"),
             AfterConsent::Summarize { names: true, .. } => tr!("quillset-consent-then-names"),
-            AfterConsent::Summarize { .. } => tr!("quillset-consent-then-summary"),
+            // (only Quill Cloud is asked for it, with its own sheet)
+            AfterConsent::Summarize { .. } | AfterConsent::Recording(_) => tr!("quillset-consent-then-summary"),
         };
         // With the user's own address it goes to that host, not to the provider: say so first.
         let to = match (via.is_some(), host.is_empty()) {

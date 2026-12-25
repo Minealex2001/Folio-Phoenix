@@ -114,7 +114,7 @@ impl QuillHub {
         choice.speakers = false;
         engine.set_choice(choice);
         let language = Some(crate::meeting_prefs::get(cx).language).filter(|l| !l.is_empty() && l != "auto");
-        let cfg = StartConfig { title: folio_i18n::tr!("quillui-misc-dict-title"), language, mic: true, system: false, live_transcript: false, expected_speakers: None };
+        let cfg = StartConfig { title: folio_i18n::tr!("quillui-misc-dict-title"), language, mic: true, system: false, live_transcript: false, expected_speakers: None, far: false };
         match engine.start(&cfg) {
             Ok(()) => crate::diag::info("dictation: listening", &[("language", cfg.language.clone().map(crate::diag::text).into()), ("max_s", MAX_SECS.into())]),
             Err(EngineError::ModelMissing { name, size_mb }) => {

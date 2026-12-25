@@ -551,7 +551,7 @@ impl FolioApp {
         }
         // «Al resumir»: what the user chose; nothing to ask.
         let after = crate::meeting_prefs::get(cx).retention == crate::meeting_prefs::Retention::AfterSummary;
-        let recording_it = self.meet.live.as_ref().is_some_and(|l| l.page_id == page_id && (l.is_active() || l.phase == crate::meeting_live::Phase::Processing));
+        let recording_it = self.meet.live.as_ref().is_some_and(|l| l.page_id == page_id && (l.is_active() || l.is_processing()));
         let here = |url: String| self.db.as_ref().is_some_and(|db| crate::opener::open_reader(db).is_ok_and(|s| crate::meetings_glue::audio_here(&s, &url)));
         if after && !recording_it && Meeting::from_block(&b).and_then(|m| m.audio).is_some_and(here) && self.meet_remove_audio(page_id, b, cx).is_some() {
             self.toast_info("Se borró el audio: ya está el resumen.", cx);

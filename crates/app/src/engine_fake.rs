@@ -414,7 +414,7 @@ impl MeetingEngine for FakeEngine {
 
     fn recoverable(&mut self) -> Vec<Recoverable> {
         if self.recover_demo {
-            vec![Recoverable { session_id: "fake-1".into(), title: "Retrospectiva del sprint 13".into(), kept_ms: 22 * 60_000 + 14_000, page_id: None, block_id: None, started_ms: None }]
+            vec![Recoverable { session_id: "fake-1".into(), title: "Retrospectiva del sprint 13".into(), kept_ms: 22 * 60_000 + 14_000, page_id: None, block_id: None, started_ms: None, far: false }]
         } else {
             Vec::new()
         }
@@ -449,7 +449,7 @@ mod tests {
     use super::*;
 
     fn cfg() -> StartConfig {
-        StartConfig { title: "t".into(), language: None, mic: true, system: true, live_transcript: true, expected_speakers: None }
+        StartConfig { title: "t".into(), language: None, mic: true, system: true, live_transcript: true, expected_speakers: None, far: false }
     }
 
     #[test]

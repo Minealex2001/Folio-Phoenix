@@ -113,6 +113,8 @@ pub struct MeetingPrefs {
     pub cal_auto_calendars: Vec<String>,
     /// «Subir el audio de las reuniones» to the person's other devices, of this notebook: off by default.
     pub upload_audio: bool,
+    /// Quill Cloud transcribes what is recorded (chosen in the sheet). Only of this computer.
+    pub far: bool,
     /// «Detectar llamadas» (`call_detect.rs`): on by default; Folio only looks at which program uses the
     /// microphone, and asks before recording.
     pub call_detect: bool,
@@ -152,6 +154,7 @@ impl Default for MeetingPrefs {
             cal_auto: false,
             cal_auto_calendars: Vec::new(),
             upload_audio: false,
+            far: false,
             call_detect: true,
             call_muted: Vec::new(),
         }
@@ -186,6 +189,7 @@ impl MeetingPrefs {
             "calAuto": self.cal_auto,
             "calAutoCalendars": self.cal_auto_calendars,
             "uploadAudio": self.upload_audio,
+            "transcribeFar": self.far,
             "callDetect": self.call_detect,
             "callMuted": self.call_muted,
         })
@@ -226,6 +230,7 @@ impl MeetingPrefs {
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default(),
             upload_audio: b("uploadAudio", d.upload_audio),
+            far: b("transcribeFar", d.far),
             call_detect: b("callDetect", d.call_detect),
             call_muted: v.get("callMuted").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
         }
@@ -329,6 +334,7 @@ mod tests {
             cal_auto: true,
             cal_auto_calendars: vec!["cal_a".into(), "src_b".into()],
             upload_audio: true,
+            far: true,
             call_detect: false,
             call_muted: vec!["teams".into()],
             voices_recognise: false,

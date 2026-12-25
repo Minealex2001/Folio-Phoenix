@@ -876,6 +876,63 @@ pub fn store_recording(block: &mut Block, segs: &[Segment], started_at_ms: i64, 
     }
 }
 
+/// The same recording transcribed again: whoever speaks in `new` when a name of `old` did gets that name back. The labels of
+/// `new` are only its own («Hablante 2» may be another now), so each goes with whom it speaks the longest at once.
+/// Returns what each label became.
+pub fn keep_names(old: &[Segment], new: &mut [Segment]) -> Vec<(String, String)> {
+    let spans = |segs: &[Segment]| -> Vec<(String, i64, i64)> {
+        segs.iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let from = s.start_ms?;
+                let to = s.end_ms.or_else(|| segs.get(i + 1)?.start_ms).unwrap_or(from + 2_000);
+                (!s.speaker.is_empty() && to > from).then(|| (s.speaker.clone(), from, to))
+            })
+            .collect()
+    };
+    let (old, now) = (spans(old), spans(new));
+    let mut both: Vec<(i64, String, String)> = Vec::new();
+    for (n, a, b) in &now {
+        for (o, c, d) in &old {
+            let ms = b.min(d) - a.max(c);
+            if ms > 0 {
+                match both.iter_mut().find(|x| x.1 == *n && x.2 == *o) {
+                    Some(x) => x.0 += ms,
+                    None => both.push((ms, n.clone(), o.clone())),
+                }
+            }
+        }
+    }
+    both.sort_by_key(|x| -x.0);
+    let mut names: Vec<(String, String)> = Vec::new();
+    for (_, n, o) in both {
+        if !names.iter().any(|x| x.0 == n || x.1 == o) {
+            names.push((n, o));
+        }
+    }
+    // Somebody new must not be called as one of those who have their name back.
+    let mut free = 1;
+    let mut fresh: Vec<(String, String)> = Vec::new();
+    for s in new.iter_mut().filter(|s| !s.speaker.is_empty()) {
+        if let Some(x) = names.iter().chain(&fresh).find(|x| x.0 == s.speaker) {
+            s.speaker = x.1.clone();
+        } else if names.iter().any(|x| x.1 == s.speaker) {
+            let word = s.speaker.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_string();
+            let name = loop {
+                let n = format!("{word} {free}");
+                free += 1;
+                if !names.iter().any(|x| x.1 == n) && !now.iter().any(|x| x.0 == n) {
+                    break n;
+                }
+            };
+            fresh.push((s.speaker.clone(), name.clone()));
+            s.speaker = name;
+        }
+    }
+    names.extend(fresh);
+    names
+}
+
 /// Correct turn `i`: its words (`text`, trimmed; empty removes the turn) and / or who said it (`speaker`,
 /// 2..=30 characters, no `:`, as speaker names are). False when nothing changed or the values are not valid.
 pub fn edit_segment(block: &mut Block, i: usize, text: Option<&str>, speaker: Option<&str>) -> bool {
@@ -1079,6 +1136,21 @@ mod tests {
 
     fn bytes(b: &Block) -> String {
         crate::blocks_to_jsonl(std::slice::from_ref(b))
+    }
+
+    #[test]
+    fn names_come_back_when_it_is_transcribed_again() {
+        let seg = |a: i64, b: Option<i64>, who: &str| Segment { start_ms: Some(a), end_ms: b, speaker: who.into(), text: "x".into() };
+        let old = [seg(0, Some(5_000), "Marta"), seg(5_000, None, "Tú"), seg(9_000, Some(20_000), "Hablante 1")];
+        let mut new = [seg(100, Some(4_000), "Hablante 1"), seg(5_100, Some(8_000), "Hablante 2"), seg(9_500, Some(19_000), "Hablante 3"), seg(30_000, Some(31_000), "Hablante 4"), seg(4_100, Some(4_900), "Hablante 1")];
+        keep_names(&old, &mut new);
+        assert_eq!(new.each_ref().map(|s| s.speaker.as_str()), ["Marta", "Tú", "Hablante 1", "Hablante 4", "Marta"]);
+        // Nobody before: as they come. And a new one is not taken for whom has that name.
+        let mut new = [seg(0, Some(5_000), "Hablante 2"), seg(40_000, Some(50_000), "Hablante 1")];
+        keep_names(&[], &mut new);
+        assert_eq!(new[0].speaker, "Hablante 2");
+        keep_names(&[seg(0, Some(5_000), "Hablante 1")], &mut new);
+        assert_eq!(new.map(|s| s.speaker), ["Hablante 1", "Hablante 3"]);
     }
 
     #[test]

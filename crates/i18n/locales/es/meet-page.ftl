@@ -96,6 +96,7 @@ meet-page-voices-split = Las voces de la llamada se separan por hablante al dete
 meet-page-no-hits = Sin coincidencias
 meet-page-empty-audio-only = Esta reunión se grabó solo como audio: no tiene transcripción.
 meet-page-empty-interrupted = La grabación se interrumpió: no hay transcripción guardada.
+meet-page-empty-after = Se transcribe al terminar.
 meet-page-empty-waiting = Esperando a que alguien hable…
 meet-page-empty = Esta reunión no tiene transcripción.
 meet-page-follow = Seguir la reproducción

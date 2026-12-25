@@ -96,6 +96,7 @@ meet-page-voices-split = The voices on the call are split by speaker when the re
 meet-page-no-hits = No matches
 meet-page-empty-audio-only = This meeting was recorded as audio only, so it has no transcript.
 meet-page-empty-interrupted = The recording was interrupted, so there is no saved transcript.
+meet-page-empty-after = It is transcribed when it ends.
 meet-page-empty-waiting = Waiting for someone to speak…
 meet-page-empty = This meeting has no transcript.
 meet-page-follow = Follow playback

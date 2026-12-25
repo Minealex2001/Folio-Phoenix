@@ -273,6 +273,9 @@ struct Session {
 /// Dictation sessions: `<temp>/folio-dictado`, emptied after each one (see `quill::dictation`).
 const DICTATION_DIR: &str = "folio-dictado";
 
+/// In the journal of a recording that Quill Cloud is to hear.
+pub const META_FAR: &str = "far";
+
 pub struct WorkerEngine {
     exe: PathBuf,
     sessions: PathBuf,
@@ -416,6 +419,11 @@ impl WorkerEngine {
             self.out.push(EngineEvent::Failed(EngineError::Other(folio_i18n::tr!("meet-engine-crashed-repeatedly", time = crate::meeting::clock(s.elapsed_ms)))));
             return;
         }
+        if s.start.far && s.mode == Mode::Stopping {
+            // all that was recorded is in its folder
+            return self.recorded(None);
+        }
+        let s = self.session.as_mut().unwrap();
         let cmd = match s.mode {
             Mode::Recording => {
                 let mut a = s.start.clone();
@@ -439,8 +447,16 @@ impl WorkerEngine {
         }
     }
 
+    fn recorded(&mut self, duration_ms: Option<i64>) {
+        let Some(s) = self.session.take() else { return };
+        let duration_ms = duration_ms.unwrap_or(s.elapsed_ms);
+        diag::info("meetings: recorded, to be heard elsewhere", &[("session", diag::text(&s.id)), ("duration_ms", duration_ms.into())]);
+        self.out.push(EngineEvent::Recorded { session: s.id, duration_ms });
+    }
+
     fn handle(&mut self, e: Event) {
         match e {
+            Event::Recorded { duration_ms } => self.recorded(Some(duration_ms)),
             Event::Hello { version, protocol, gpu_backend, pid } => {
                 let f = [("version", diag::text(&version)), ("protocol", protocol.into()), ("expected_protocol", folio_meeting::proto::PROTOCOL.into()), ("gpu", gpu_backend.map(diag::text).into()), ("pid", pid.into())];
                 if protocol != folio_meeting::proto::PROTOCOL {
@@ -781,7 +797,8 @@ impl WorkerEngine {
         if self.session.is_some() {
             return Err(EngineError::Other(folio_i18n::tr!("meet-engine-already-recording")));
         }
-        let (m, model) = self.model_args()?;
+        // (whoever only records needs no model)
+        let (name, model) = if cfg.far { (String::new(), PathBuf::new()) } else { self.model_args().map(|(m, p)| (m.name.to_string(), p))? };
         let gpu = self.uses_gpu();
         // the worker closes the monitor itself before it opens the devices for the session
         self.monitor = None;
@@ -800,15 +817,22 @@ impl WorkerEngine {
                 None => Source::Devices { mic: dev(cfg.mic, &self.choice.mic), system: dev(cfg.system, &self.choice.system) },
             },
             model,
-            model_name: m.name.into(),
+            model_name: name.clone(),
             gpu,
             language: cfg.language.clone(),
-            live: cfg.live_transcript,
-            meta: match cfg.expected_speakers {
-                Some(n) => json!({ "title": cfg.title, folio_meeting::proto::META_EXPECTED_SPEAKERS: n }),
-                None => json!({ "title": cfg.title }),
+            live: cfg.live_transcript && !cfg.far,
+            meta: {
+                let mut meta = json!({ "title": cfg.title });
+                if let Some(n) = cfg.expected_speakers {
+                    meta[folio_meeting::proto::META_EXPECTED_SPEAKERS] = n.into();
+                }
+                if cfg.far {
+                    meta[META_FAR] = true.into();
+                }
+                meta
             },
-            speakers: speaker_args(&self.choice),
+            speakers: speaker_args(&self.choice).filter(|_| !cfg.far),
+            far: cfg.far,
         };
         if let Source::Devices { mic, system } = &start.source {
             diag::info(
@@ -816,7 +840,8 @@ impl WorkerEngine {
                 &[
                     ("mic", mic.clone().map(|d| if d.is_empty() { diag::text("(default)") } else { diag::text(d) }).into()),
                     ("system_audio", system.clone().map(|d| if d.is_empty() { diag::text("(default)") } else { diag::text(d) }).into()),
-                    ("model", diag::text(m.name)),
+                    ("model", diag::text(&name)),
+                    ("far", cfg.far.into()),
                     ("gpu", gpu.into()),
                     ("language", start.language.clone().map(diag::text).into()),
                     ("split_speakers", start.speakers.is_some().into()),
@@ -853,7 +878,7 @@ impl WorkerEngine {
             }
         }
         self.finished = None;
-        self.session = Some(Session { id, dir, start, mode: Mode::Recording, paused: false, muted: [false; 2], elapsed_ms: 0, crashes: Vec::new(), model_name: m.name.into() });
+        self.session = Some(Session { id, dir, start, mode: Mode::Recording, paused: false, muted: [false; 2], elapsed_ms: 0, crashes: Vec::new(), model_name: name });
         Ok(())
     }
 
@@ -891,6 +916,7 @@ impl WorkerEngine {
                     session_id: id,
                     title: if title.is_empty() { folio_i18n::tr!("meet-engine-untitled") } else { title },
                     kept_ms: st.finished.as_ref().map(|f| f.0).or(st.stopped).unwrap_or_else(|| st.recorded_ms()),
+                    far: st.meta.get(META_FAR).is_some_and(|v| v == true) && st.finished.is_none() && folio_meeting::far::left_ms(&st) > 0,
                     page_id: s("pageId"),
                     block_id: s("blockId"),
                     started_ms: st.meta.get("startedMs").and_then(Value::as_i64).or((st.created_ms > 0).then_some(st.created_ms)),
@@ -910,19 +936,24 @@ impl WorkerEngine {
             EngineError::Other(folio_i18n::tr!("meet-engine-read-recording", error = e.to_string()))
         })?;
         let kept = st.recorded_ms();
-        let m = meeting_models::any_ready(self.model()).ok_or_else(|| {
-            let m = self.model();
-            EngineError::ModelMissing { name: m.name.into(), size_mb: m.size_mb() }
-        })?;
-        let model = meeting_models::path(m).ok_or(EngineError::NotInstalled)?;
+        let (name, model) = if st.far_until > 0 && folio_meeting::far::left_ms(&st) == 0 {
+            // Quill Cloud heard it all: the audio and the lines are left to be put together
+            (folio_llm::ProviderKind::Cloud.label().to_string(), PathBuf::new())
+        } else {
+            let m = meeting_models::any_ready(self.model()).ok_or_else(|| {
+                let m = self.model();
+                EngineError::ModelMissing { name: m.name.into(), size_mb: m.size_mb() }
+            })?;
+            (m.name.to_string(), meeting_models::path(m).ok_or(EngineError::NotInstalled)?)
+        };
         let gpu = self.uses_gpu();
         let speakers = speaker_args(&self.choice);
-        diag::info("meetings: recovering in the engine", &[("session", diag::text(session_id)), ("kept_ms", kept.into()), ("model", diag::text(m.name)), ("gpu", gpu.into()), ("split_speakers", speakers.is_some().into())]);
-        let args = RecoverArgs { dir: dir.clone(), model: model.clone(), model_name: m.name.into(), gpu, language: st.language.clone(), speakers: speakers.clone() };
+        diag::info("meetings: recovering in the engine", &[("session", diag::text(session_id)), ("kept_ms", kept.into()), ("model", diag::text(&name)), ("gpu", gpu.into()), ("split_speakers", speakers.is_some().into())]);
+        let args = RecoverArgs { dir: dir.clone(), model: model.clone(), model_name: name.clone(), gpu, language: st.language.clone(), speakers: speakers.clone() };
         self.ensure()?.send(&Cmd::Recover(args));
-        let start = StartArgs { dir: dir.clone(), resume: false, source: Source::Devices { mic: None, system: None }, model, model_name: m.name.into(), gpu, language: st.language, live: false, meta: st.meta, speakers };
+        let start = StartArgs { dir: dir.clone(), resume: false, source: Source::Devices { mic: None, system: None }, model, model_name: name.clone(), gpu, language: st.language, live: false, meta: st.meta, speakers, far: false };
         self.finished = None;
-        self.session = Some(Session { id: session_id.into(), dir, start, mode: Mode::Recovering, paused: false, muted: [false; 2], elapsed_ms: kept, crashes: Vec::new(), model_name: m.name.into() });
+        self.session = Some(Session { id: session_id.into(), dir, start, mode: Mode::Recovering, paused: false, muted: [false; 2], elapsed_ms: kept, crashes: Vec::new(), model_name: name });
         Ok(())
     }
 
@@ -1008,7 +1039,7 @@ mod tests {
         unsafe { std::env::set_var("FOLIO_MEETING_FILES", format!("{}|{}|3", audio.join("mic.wav").display(), audio.join("sys.wav").display())) };
         let st = e.status();
         assert!(st.installed && st.model.as_ref().is_some_and(|m| m.ready), "{st:?}");
-        let cfg = StartConfig { title: "Prueba".into(), language: Some("es".into()), mic: true, system: true, live_transcript: true, expected_speakers: None };
+        let cfg = StartConfig { title: "Prueba".into(), language: Some("es".into()), mic: true, system: true, live_transcript: true, expected_speakers: None, far: false };
         e.start(&cfg).unwrap();
         unsafe { std::env::remove_var("FOLIO_MEETING_FILES") };
         e.set_meta(json!({"pageId": "p1", "blockId": "b1"}));

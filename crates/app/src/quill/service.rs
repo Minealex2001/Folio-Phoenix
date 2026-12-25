@@ -34,6 +34,8 @@ pub enum QuillEvent {
     OpenBlock { page_id: String, block_id: Option<String> },
     /// Open a cited calendar event.
     OpenEvent { event_id: String },
+    /// The recording of a meeting may be sent.
+    RecordingAgreed(crate::meet_far::FarThen),
     /// Show the conversation full screen (the «Quill» entry).
     GoFull,
     /// Beside what was on screen, as a column.
@@ -201,6 +203,18 @@ pub enum AfterConsent {
     Inline,
     /// Write the summary of a meeting (`meeting.rs`).
     Summarize { page_id: String, block_id: String, title: String, names: bool },
+    /// Send the recording of a meeting (`meet_far.rs`).
+    Recording(crate::meet_far::FarThen),
+}
+
+impl AfterConsent {
+    /// What is sent, as Quill Cloud asks for it.
+    pub fn what(&self) -> folio_quill::cloud::What {
+        match self {
+            Self::Recording(_) => folio_quill::cloud::What::Voice,
+            _ => folio_quill::cloud::What::Text,
+        }
+    }
 }
 
 /// The index of the open notebook, as Ajustes shows it.
@@ -1618,7 +1632,7 @@ impl QuillHub {
         let id = ask.kind.id().to_string();
         self.change_prefs(|p| {
             if ask.kind == ProviderKind::Cloud {
-                folio_quill::cloud::agree(p.cloud_eu, &mut p.consent);
+                folio_quill::cloud::agree_to(ask.then.what(), p.cloud_eu, &mut p.consent);
             } else if !p.consent.contains(&id) {
                 p.consent.push(id);
             }
@@ -1634,6 +1648,7 @@ impl QuillHub {
             }
             AfterConsent::Test => self.setup_test(cx),
             AfterConsent::Inline => {}
+            AfterConsent::Recording(then) => cx.emit(QuillEvent::RecordingAgreed(then)),
             AfterConsent::Summarize { page_id, block_id, title, names: false } => {
                 self.summarize_meeting(page_id, block_id, title, cx);
             }

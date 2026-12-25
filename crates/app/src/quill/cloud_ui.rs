@@ -253,12 +253,14 @@ impl QuillHub {
         let ask = self.consent.clone()?;
         let t = tokens(cx).clone();
         let info = cloud::now().unwrap_or_default();
+        let what = ask.then.what();
         let sent = match ask.then {
+            AfterConsent::Recording(_) => tr!("quillset-cloud-sent-audio"),
             AfterConsent::Summarize { .. } => tr!("quillset-cloud-sent-meeting"),
             _ => tr!("quillset-cloud-sent"),
         };
         let mut who = div().flex().flex_col().rounded(t.radius_md).bg(t.surface_sunken).border_1().border_color(t.border_subtle);
-        for (i, p) in cloud::companies(&info, self.prefs.cloud_eu).into_iter().enumerate() {
+        for (i, p) in cloud::companies_of(&info, what, self.prefs.cloud_eu).into_iter().enumerate() {
             who = who.child(
                 div()
                     .flex()
@@ -282,7 +284,7 @@ impl QuillHub {
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.consent_answer(false, cx)))
             .when(cloud::key_changed(&info, &self.prefs.consent), |d| d.child(Callout::new().tone(folio_ui::surfaces::CalloutTone::Warning).icon(IconName::TriangleAlert).text(tr!("quillset-cloud-key-changed"))))
             .child(div().line_height(relative(t.line_normal)).text_color(t.text).child(sent))
-            .child(div().text_color(t.text_strong).font_weight(FontWeight::MEDIUM).child(tr!("quillset-cloud-one-of")))
+            .child(div().text_color(t.text_strong).font_weight(FontWeight::MEDIUM).child(if what == cloud::What::Text { tr!("quillset-cloud-one-of") } else { tr!("quillset-cloud-one-does") }))
             .child(who)
             .child(small(if own { tr!("quillset-cloud-through-own") } else { tr!("quillset-cloud-through") }))
             .action(Button::new("quill-consent-no", tr!("quillset-cloud-not-now")).ghost().on_click(cx.listener(|this, _, _, cx| this.consent_answer(false, cx))))

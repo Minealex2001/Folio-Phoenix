@@ -32,6 +32,7 @@ impl FolioApp {
                 self.quill_open_page_at(page_id, None, cx);
             }
             QuillEvent::OpenEvent { event_id } => self.quill_open_event(event_id.clone(), cx),
+            QuillEvent::RecordingAgreed(then) => self.meet_far_agreed(then.clone(), cx),
             QuillEvent::GoFull => {
                 self.show_main(MainView::Quill, cx);
                 self.quill.hub.update(cx, |h, cx| h.want_focus(super::service::Surface::Full, cx));
