@@ -112,7 +112,8 @@ impl Render for DesktopDialog {
         };
         let d = Dialog::new(title)
             .icon(IconName::Download, false)
-            .width(px(420.))
+            .width(px(380.))
+            .beside()
             .child(text)
             .action(DialogButton::new(tr!("shell-app-desktop-later")).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
             .action(DialogButton::new(tr!("shell-app-desktop-download")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| {

@@ -24,7 +24,20 @@ pub(crate) type Handler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'stati
 
 /// Wrap a closure as a [`Handler`].
 pub(crate) fn handler(f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Handler {
-    Rc::new(f)
+    Rc::new(move |e, window, cx| {
+        cx.set_global(LastClick(window.mouse_position()));
+        f(e, window, cx)
+    })
+}
+
+/// Where a control was last pressed.
+struct LastClick(gpui::Point<gpui::Pixels>);
+impl gpui::Global for LastClick {}
+
+/// The pointer has not left the control it pressed: its tooltip would come out over the menu it opened.
+pub(crate) fn just_pressed(window: &Window, cx: &App) -> bool {
+    let at = window.mouse_position();
+    cx.try_global::<LastClick>().is_some_and(|c| (c.0.x - at.x).abs() < px(12.) && (c.0.y - at.y).abs() < px(12.))
 }
 
 /// Keyboard focus ring (with `focus_visible`), drawn inside the edge: an outer shadow is painted under the

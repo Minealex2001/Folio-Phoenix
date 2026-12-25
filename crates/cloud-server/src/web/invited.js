@@ -8,8 +8,7 @@ let back;
 
 // (an invitation to a team)
 if (location.hash.startsWith("#t.")) {
-  const title = document.getElementById("title");
-  title.textContent = title.dataset.team;
+  for (const e of document.querySelectorAll("[data-team]")) e.textContent = e.dataset.team;
 }
 
 if (!/^#(t\.)?[^.]+\.[^.]+$/.test(location.hash)) document.body.dataset.view = "expired";

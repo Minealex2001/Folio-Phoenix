@@ -413,7 +413,8 @@ impl QuillHub {
         let epoch = st.presence.epoch();
         let mut d = Dialog::new(tr!("quillset-memimp-title"))
             .icon(IconName::Download, false)
-            .width(px(620.))
+            .width(px(520.))
+            .side(t.space_2, t.space_2)
             .subtitle(tr!("quillset-memimp-subtitle", nb = nb.as_str()))
             .leaving(!st.presence.is_open())
             .epoch(epoch);

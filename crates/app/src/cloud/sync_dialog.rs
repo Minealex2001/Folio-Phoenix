@@ -260,6 +260,8 @@ impl Render for Ask {
         let d = Dialog::new(self.title.clone())
             .icon(self.icon, true)
             .subtitle(self.sub.clone())
+            .beside()
+            .layer(true)
             .leaving(!self.presence.is_open())
             .epoch(self.presence.epoch())
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.cancel(cx)))

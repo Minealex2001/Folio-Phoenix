@@ -350,6 +350,7 @@ impl FolioApp {
             self.toast_info(tr!("data-backup-already-restoring"), cx);
             return;
         }
+        self.only_flow(crate::ask::Flow::Restore, cx);
         self.bk.restore = Some(RestoreFlow { path: PathBuf::new(), step: RestoreStep::CloudConfirm(b), prog: Default::default(), cancel: Default::default(), task: None, brought: None });
         let hold = tokens(cx).motion_base;
         self.bk.restore_presence.set(true, hold, cx);

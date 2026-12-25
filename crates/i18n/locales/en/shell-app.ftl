@@ -7,7 +7,6 @@ shell-app-errors-notice = { $count ->
 shell-app-view-report = View report
 shell-app-opening = Opening the notebook…
 shell-app-no-pages = No pages yet. Press { $shortcut }
-shell-app-no-blocks = No page has blocks
 shell-app-page-load-failed = Couldn't load this page: { $error }
 shell-app-tree-failed = Couldn't read the page list: { $error }
 shell-app-page-create-failed = Couldn't create the page: { $error }

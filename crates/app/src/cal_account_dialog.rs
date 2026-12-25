@@ -405,7 +405,7 @@ pub enum AccountDialogEvent {
     SignedIn { account_id: String, message: String },
     /// «Sincronizar ahora» in «Configurar».
     SyncNow(String),
-    /// «Desconectar» was confirmed: the host forgets the account after a while with «Deshacer».
+    /// «Desconectar»: the host forgets the account after a while with «Deshacer».
     Disconnect(StoredAccount),
 }
 
@@ -467,7 +467,6 @@ pub struct CalAccountDialog {
     names: Vec<(String, Entity<TextField>)>,
     cfg_palette: Option<String>,
     syncing: bool,
-    confirm: Presence,
     renames: HashMap<String, Task<()>>,
     // Microsoft
     ms_stop: Option<Arc<AtomicBool>>,
@@ -552,7 +551,6 @@ impl CalAccountDialog {
             names: Vec::new(),
             cfg_palette: None,
             syncing: false,
-            confirm: Presence::new(false),
             renames: HashMap::new(),
             ms_stop: None,
             ms_url: None,
@@ -671,7 +669,6 @@ impl CalAccountDialog {
         self.flush_renames(cx);
         let hold = tokens(cx).motion_base;
         self.presence.set(false, hold, cx);
-        self.confirm.set(false, hold, cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(hold + Duration::from_millis(40)).await;
             this.update(cx, |_, cx| cx.emit(AccountDialogEvent::Closed)).ok();
@@ -680,10 +677,7 @@ impl CalAccountDialog {
     }
 
     fn escape(&mut self, cx: &mut Context<Self>) {
-        if self.confirm.is_open() {
-            let hold = tokens(cx).motion_base;
-            self.confirm.set(false, hold, cx);
-        } else if self.choosing || self.palette.is_some() || self.cfg_palette.is_some() {
+        if self.choosing || self.palette.is_some() || self.cfg_palette.is_some() {
             self.choosing = false;
             self.palette = None;
             self.cfg_palette = None;
@@ -1208,7 +1202,7 @@ impl CalAccountDialog {
         cx.notify();
     }
 
-    fn confirm_disconnect(&mut self, cx: &mut Context<Self>) {
+    fn disconnect(&mut self, cx: &mut Context<Self>) {
         let Some(row) = &self.account else { return };
         cx.emit(AccountDialogEvent::Disconnect(row.stored.clone()));
         self.close(cx);
@@ -1978,10 +1972,7 @@ impl CalAccountDialog {
                     .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(folio_i18n::tr_static!("cal-acct-disconnect")))
                     .child(div().text_size(t.text_xs).text_color(t.text_muted).child(if self.is_far() { tr!("cal-acct-far-disconnect") } else { tr!("cal-acct-disconnect-desc", r#where = where_) })),
             )
-            .child(Button::new("acct-disconnect", folio_i18n::tr_static!("cal-acct-disconnect")).danger().sm().icon(IconName::Unlink).on_click(cx.listener(|this, _, _, cx| {
-                let hold = tokens(cx).motion_base;
-                this.confirm.set(true, hold, cx);
-            })));
+            .child(Button::new("acct-disconnect", folio_i18n::tr_static!("cal-acct-disconnect")).danger().sm().icon(IconName::Unlink).on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))));
 
         div()
             .flex()
@@ -2002,33 +1993,6 @@ impl CalAccountDialog {
             .child(danger)
             .children(self.save_error.clone().map(|e| div().text_size(t.text_xs).text_color(t.danger_text).child(e)))
             .into_any_element()
-    }
-
-    fn render_confirm(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.confirm.mounted() {
-            return None;
-        }
-        let row = self.account.as_ref()?;
-        let n = provider_name(row.provider());
-        let where_ = provider_where(row.provider());
-        let d = Dialog::new(folio_i18n::tr!("cal-accounts-disconnect-title", name = n.to_string()))
-            .subtitle(row.display().to_string())
-            .icon(IconName::Unlink, true)
-            .layer(true)
-            .leaving(!self.confirm.is_open())
-            .epoch(self.confirm.epoch())
-            .width(px(420.))
-            .on_backdrop_click(cx.listener(|this, _, _, cx| {
-                let hold = tokens(cx).motion_base;
-                this.confirm.set(false, hold, cx);
-            }))
-            .child(div().text_size(t.text_sm).child(tr!("cal-acct-disc-text", r#where = where_)))
-            .action(Button::new("acct-disc-no", folio_i18n::tr_static!("cal-acct-cancel")).outline().on_click(cx.listener(|this, _, _, cx| {
-                let hold = tokens(cx).motion_base;
-                this.confirm.set(false, hold, cx);
-            })))
-            .action(Button::new("acct-disc-yes", folio_i18n::tr_static!("cal-acct-disc-yes")).danger().on_click(cx.listener(|this, _, _, cx| this.confirm_disconnect(cx))));
-        Some(d.into_any_element())
     }
 
     fn footer_note(&self, t: &Tokens) -> AnyElement {
@@ -2129,7 +2093,6 @@ impl Render for CalAccountDialog {
         };
         let icon = provider_icon(&self.provider);
         let dlg = dlg.icon(icon, false);
-        let confirm = self.render_confirm(&t, cx);
         div()
             .id("acct-dialog")
             .track_focus(&self.focus)
@@ -2172,7 +2135,6 @@ impl Render for CalAccountDialog {
             .left_0()
             .size_full()
             .child(dlg)
-            .children(confirm)
             .into_any_element()
     }
 }

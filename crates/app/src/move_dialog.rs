@@ -225,8 +225,9 @@ impl Render for MoveDialog {
             DialogButton::new(folio_i18n::tr!("data-notebooks-move-here")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.pick_selected(cx)));
         Dialog::new(folio_i18n::tr!("data-notebooks-move-title", title = self.page_title.as_str()))
             .subtitle(folio_i18n::tr!("data-notebooks-move-sub"))
-            .width(px(480.))
+            .width(px(400.))
             .layer(true)
+            .beside()
             .leaving(!self.presence.is_open())
             .epoch(self.presence.epoch())
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.close(cx)))

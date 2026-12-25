@@ -1334,7 +1334,8 @@ impl Render for ConnectDialog {
                 .layer(true)
                 .leaving(self.leaving)
                 .epoch(self.epoch)
-                .width(t.dialog_width + px(60.))
+                .width(t.dialog_width + px(20.))
+                .side(t.space_2, t.space_2)
                 .on_backdrop_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close)))
                 .child(body)
                 .action(div().flex_1())
@@ -1356,7 +1357,8 @@ impl Render for ConnectDialog {
             .layer(true)
             .leaving(self.leaving)
             .epoch(self.epoch)
-            .width(t.dialog_width + px(160.))
+            .width(t.dialog_width + px(60.))
+            .side(t.space_2, t.space_2)
             .on_backdrop_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close)))
             .child(body);
         if !self.in_settings {

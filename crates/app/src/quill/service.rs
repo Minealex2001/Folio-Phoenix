@@ -50,6 +50,8 @@ pub enum QuillEvent {
     PageSaved { message: String, page_id: String },
     /// The browser search engine was picked from a «Buscar en la web…» button: store it in the app settings.
     BrowserSearchChosen(folio_web::engines::BrowserEngine),
+    /// The set-up opened, in the right column.
+    SetupShown,
     /// A short message for the toasts.
     Toast { message: String, error: bool },
     /// Quill changed (or undid) something: reload the page if it is open, the tree if `tree_changed`.
@@ -284,8 +286,8 @@ pub struct QuillHub {
     // -- sheets --
     pub(crate) consent: Option<ConsentAsk>,
     pub(crate) consent_presence: Presence,
-    pub(crate) delete_target: Option<(String, String)>,
-    pub(crate) delete_presence: Presence,
+    /// The conversation whose row is asking «¿Borrar la conversación?».
+    pub(crate) delete_target: Option<String>,
     pub(crate) setup: super::setup::Setup,
     pub(crate) setup_presence: Presence,
     // -- background --
@@ -437,7 +439,6 @@ impl QuillHub {
             consent: None,
             consent_presence: Presence::new(false),
             delete_target: None,
-            delete_presence: Presence::new(false),
             setup: Default::default(),
             setup_presence: Presence::new(false),
             indexer: None,
@@ -1506,21 +1507,17 @@ impl QuillHub {
     }
 
     pub fn ask_delete(&mut self, id: String, cx: &mut Context<Self>) {
-        let title = self.convs.iter().find(|c| c.id == id).map(|c| c.title.clone()).unwrap_or_default();
-        self.delete_target = Some((id, title));
-        let hold = tokens(cx).motion_base;
-        self.delete_presence.set(true, hold, cx);
+        self.delete_target = Some(id);
+        cx.notify();
     }
 
     pub fn cancel_delete(&mut self, cx: &mut Context<Self>) {
-        let hold = tokens(cx).motion_base;
-        self.delete_presence.set(false, hold, cx);
+        self.delete_target = None;
+        cx.notify();
     }
 
     pub fn confirm_delete(&mut self, cx: &mut Context<Self>) {
-        let hold = tokens(cx).motion_base;
-        self.delete_presence.set(false, hold, cx);
-        let (Some((id, _)), Some(nb)) = (self.delete_target.clone(), self.nb.clone()) else { return };
+        let (Some(id), Some(nb)) = (self.delete_target.take(), self.nb.clone()) else { return };
         let is = |c: &Chat| c.conv_id.as_deref() == Some(id.as_str());
         if is(&self.chat) {
             if self.running_here() {
@@ -1641,9 +1638,8 @@ impl QuillHub {
         if self.consent_presence.is_open() {
             self.consent_presence.set(false, hold, cx);
         }
-        if self.delete_presence.is_open() {
-            self.delete_presence.set(false, hold, cx);
-        }
+        self.delete_target = None;
+        self.conns.delete = None;
         if self.setup_presence.is_open() {
             self.setup_presence.set(false, hold, cx);
         }
@@ -1731,6 +1727,7 @@ impl QuillHub {
         self.setup_presence.set(true, hold, cx);
         self.setup_name_reset(cx);
         self.setup_enter(cx);
+        cx.emit(QuillEvent::SetupShown);
         cx.notify();
     }
 

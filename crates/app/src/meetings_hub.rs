@@ -29,7 +29,7 @@ pub enum HubEvent {
     OpenLive,
     /// A row's «⋯» menu: open the meeting with its name being edited.
     Rename { page_id: String },
-    /// A row's «⋯» menu: delete its audio (`audio_only`) or the meeting (asks first).
+    /// A row's «⋯» menu: delete its audio (`audio_only`, already asked) or the meeting.
     Delete { page_id: String, audio_only: bool },
 }
 
@@ -170,6 +170,8 @@ pub struct MeetingsHub {
     menu_at: gpui::Point<gpui::Pixels>,
     /// The row whose «⋯» menu is open (`menu_kind == "row"`): its page and whether it has audio.
     menu_row: Option<(String, bool)>,
+    /// «Borrar el audio» of that menu is asking.
+    ask_audio: bool,
     menu: Presence,
     /// Which menu a press outside just closed and when: that press's release is the pill's click and
     /// must not open it again.
@@ -211,6 +213,7 @@ impl MeetingsHub {
             menu_kind: "",
             menu_at: gpui::Point::default(),
             menu_row: None,
+            ask_audio: false,
             menu: Presence::new(false),
             menu_dismissed: None,
             focus: cx.focus_handle(),
@@ -273,6 +276,24 @@ impl MeetingsHub {
         let n = self.entries.len();
         self.entries.retain(|e| !page_ids.contains(&e.page_id));
         if self.entries.len() != n {
+            self.rebuild();
+            cx.notify();
+        }
+    }
+
+    /// One meeting was deleted from a page that stays: out of the list, and given back for «Undo».
+    pub fn take(&mut self, block_id: &str, cx: &mut Context<Self>) -> Option<Entry> {
+        let i = self.entries.iter().position(|e| e.meeting.block_id == block_id)?;
+        let e = self.entries.remove(i);
+        self.rebuild();
+        cx.notify();
+        Some(e)
+    }
+
+    /// «Undo»: back in the list at once, without waiting for the notebook to be written.
+    pub fn put_back(&mut self, e: Entry, cx: &mut Context<Self>) {
+        if self.entries.iter().all(|x| x.meeting.block_id != e.meeting.block_id) {
+            self.entries.push(e);
             self.rebuild();
             cx.notify();
         }
@@ -391,6 +412,7 @@ impl MeetingsHub {
         let mut col = div()
             .id("menu-row")
             .min_w(px(220.))
+            .max_w(px(280.))
             .flex()
             .flex_col()
             .p(t.space_1)
@@ -422,7 +444,46 @@ impl MeetingsHub {
         };
         col = col.child(item("row-rename", folio_i18n::tr_static!("meet-hub-rename"), IconName::Pencil, false, HubEvent::Rename { page_id: page_id.clone() }, cx));
         if has_audio {
-            col = col.child(item("row-del-audio", folio_i18n::tr_static!("meet-hub-delete-audio"), IconName::VolumeX, false, HubEvent::Delete { page_id: page_id.clone(), audio_only: true }, cx));
+            col = col.child(if self.ask_audio {
+                crate::ask::ask_row(
+                    "row-ask-audio",
+                    folio_i18n::tr!("meet-glue-del-audio-ask"),
+                    folio_i18n::tr!("meet-glue-del-audio-msg"),
+                    Button::new("row-audio-no", folio_i18n::tr!("common-cancel")).sm().on_click(cx.listener(|this, _, _, cx| {
+                        this.ask_audio = false;
+                        cx.notify();
+                    })),
+                    Button::new("row-audio-yes", folio_i18n::tr!("common-delete")).sm().danger().on_click(cx.listener({
+                        let page_id = page_id.clone();
+                        move |this, _, _, cx| {
+                            this.close_menu(cx);
+                            cx.emit(HubEvent::Delete { page_id: page_id.clone(), audio_only: true });
+                        }
+                    })),
+                    true,
+                    &t,
+                )
+            } else {
+                let hover = t.surface_hover;
+                folio_ui::tap("row-del-audio")
+                    .flex()
+                    .items_center()
+                    .gap(t.space_2)
+                    .px(t.space_2)
+                    .py(t.space_1_5)
+                    .rounded(t.radius_sm)
+                    .text_size(t.text_sm)
+                    .text_color(t.text)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(Icon::new(IconName::VolumeX).size(t.icon_sm).color(t.text_muted))
+                    .child(folio_i18n::tr_static!("meet-hub-delete-audio"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.ask_audio = true;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            });
         }
         col = col.child(div().h(px(1.)).my(t.space_1).bg(t.border_subtle));
         col = col.child(item("row-del", folio_i18n::tr_static!("meet-hub-delete"), IconName::Trash2, true, HubEvent::Delete { page_id, audio_only: false }, cx));
@@ -729,6 +790,7 @@ impl MeetingsHub {
                             return;
                         }
                         this.menu_kind = "row";
+                        this.ask_audio = false;
                         this.menu_row = Some((menu_page.clone(), has_audio));
                         this.menu_at = ev.position() + gpui::point(px(-200.), px(14.));
                         let hold = tokens(cx).motion_base;

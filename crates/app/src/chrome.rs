@@ -1191,6 +1191,7 @@ impl FolioApp {
                 .layer(true)
                 .leaving(!self.trash_dialog.is_open())
                 .epoch(self.trash_dialog.epoch())
+                .beside()
                 .on_backdrop_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)))
                 .child(
                     div()
@@ -1284,6 +1285,7 @@ impl FolioApp {
             .layer(true)
             .leaving(!self.trash_dialog.is_open())
             .epoch(self.trash_dialog.epoch())
+            .beside()
             .on_backdrop_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)))
             .child(div().id("section-fates").max_h(px(260.)).overflow_y_scroll().flex().flex_col().gap(t.space_1).children(list))
             .action(DialogButton::new(folio_i18n::tr_static!("common-cancel")).on_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx))))
@@ -1487,9 +1489,11 @@ impl Render for FolioApp {
                     cx.stop_propagation();
                 }
             }))
-            // Escape nobody else used closes Quill's small chat (its own composer handles it when focused).
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" && this.quill.hub.read(cx).corner_is_open() {
+            // Escape nobody else used closes the flow in the right column, else Quill's small chat (its own composer handles it when focused).
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" && this.escape_flow(window, cx) {
+                    cx.stop_propagation();
+                } else if ev.keystroke.key == "escape" && this.quill.hub.read(cx).corner_is_open() {
                     this.quill.hub.update(cx, |h, cx| h.close_corner(cx));
                     cx.stop_propagation();
                 }
@@ -1565,7 +1569,7 @@ impl Render for FolioApp {
             root = root.child(folio_ui::motion::tween(stack, "corner-stack", &t, quill_h + 12., t.motion_base, 0., |d, y| d.bottom(px(y))));
         }
         let meet_overlays = self.meet_overlays(cx);
-        if self.meet.sheet.is_some() {
+        if phone && self.meet.sheet.is_some() {
             folio_ui::overlays::mark_modal(window, cx);
         }
         for overlay in meet_overlays {
@@ -1585,6 +1589,7 @@ impl Render for FolioApp {
         // Questions of the local MCP server (quill/mcp_glue.rs): a client, a page to read, a change.
         root = root.child(self.quill.mcp_dialogs.clone());
         root = root.child(self.text_menu.clone());
+        root = root.child(div().absolute().track_focus(&self.keys_focus));
         #[cfg(debug_assertions)]
         let root = root.children(crate::onb_scene::preview::overlay(window, cx));
         // Painted last: marks the end of the frame's CPU work.

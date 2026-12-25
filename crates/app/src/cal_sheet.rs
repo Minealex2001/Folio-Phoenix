@@ -678,7 +678,11 @@ impl EventSheet {
         }
     }
 
-    fn dirty(&self, cx: &gpui::App) -> bool {
+    pub(super) fn has_keyboard(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
+    pub(super) fn dirty(&self, cx: &gpui::App) -> bool {
         self.snapshot(cx) != self.initial
     }
 
@@ -982,7 +986,7 @@ impl EventSheet {
         });
     }
 
-    fn try_close(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn try_close(&mut self, cx: &mut Context<Self>) {
         if self.leaving {
             return;
         }
@@ -1561,6 +1565,7 @@ impl EventSheet {
         if self.confirm_discard {
             let row = div()
                 .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .gap(t.space_2)
@@ -1886,7 +1891,8 @@ impl Render for EventSheet {
             .layer(true)
             .leaving(self.leaving)
             .epoch(self.epoch)
-            .width(px(640.))
+            .width(px(520.))
+            .side(t.space_2, t.space_2)
             .on_backdrop_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 // The press that closed a popover is not also a «Cancelar».
                 if this.pop_closed.is_some_and(|(_, at)| at.elapsed() < REOPEN_GUARD) {

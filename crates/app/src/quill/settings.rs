@@ -343,7 +343,8 @@ impl QuillHub {
             .border_1()
             .border_color(if on { t.accent_soft } else { t.border })
             .bg(if on { t.surface_sunken } else { t.bg_content })
-            .child(head);
+            .child(head)
+            .children(self.conn_question(c, t, cx));
         // Where it sends, said where it is seen: the notice of a provider with no EU option, the region's note.
         if c.custom_url().is_none() || c.kind == ProviderKind::Copilot {
             if let Some(n) = super::service::no_eu_notice(c.kind) {

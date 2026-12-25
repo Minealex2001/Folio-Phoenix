@@ -440,6 +440,7 @@ impl FolioApp {
             .width(px(520.))
             .leaving(!self.bk.restore_presence.is_open())
             .epoch(self.bk.restore_presence.epoch() * 8 + step_ix);
+        let dialog = crate::ask::aside(dialog, self.sec.onboarding.is_none(), &t);
         Some(full(dialog))
     }
 

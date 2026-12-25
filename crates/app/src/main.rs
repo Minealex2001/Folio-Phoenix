@@ -6,6 +6,7 @@
 
 mod app;
 mod app_menu;
+mod ask;
 mod app_menu_ui;
 mod crash;
 mod crash_ui;

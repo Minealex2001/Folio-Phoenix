@@ -19,4 +19,3 @@ cal-accounts-no-source-account = This calendar does not belong to any account
 cal-accounts-account-gone = The account no longer exists
 cal-accounts-sign-in-again = You need to sign in again
 cal-accounts-no-stored-access = there is no stored sign-in
-cal-accounts-disconnect-title = Disconnect { $name }?

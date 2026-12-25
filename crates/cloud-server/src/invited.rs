@@ -9,7 +9,8 @@ use crate::desktop::{Lang, accept_lang, asset};
 const ES: &[(&str, &str)] = &[
     ("title", "Te han invitado a una libreta"),
     ("team", "Te han invitado a un equipo"),
-    ("how", "Copia el enlace y, en Folio, abre el menú de libretas › En Folio Cloud › Tengo un enlace."),
+    ("how", "Copia el enlace y pégalo en Folio: Libretas › Importar › Tengo un enlace."),
+    ("team_how", "Copia el enlace y pégalo en Folio: Ajustes › Folio Cloud › Equipo."),
     ("copy", "Copiar enlace"),
     ("copied", "Copiado"),
     ("get", "Descargar Folio"),
@@ -19,7 +20,8 @@ const ES: &[(&str, &str)] = &[
 const EN: &[(&str, &str)] = &[
     ("title", "You are invited to a notebook"),
     ("team", "You are invited to a team"),
-    ("how", "Copy the link and, in Folio, open the notebooks menu › In Folio Cloud › I have a link."),
+    ("how", "Copy the link and paste it in Folio: Notebooks › Import › I have a link."),
+    ("team_how", "Copy the link and paste it in Folio: Settings › Folio Cloud › Team."),
     ("copy", "Copy link"),
     ("copied", "Copied"),
     ("get", "Download Folio"),

@@ -177,6 +177,8 @@ pub struct MeetingPage {
     rows: Vec<Row>,
     selected: Option<usize>,
     pop: Pop,
+    /// «Borrar el audio» of the «⋯» menu is asking.
+    ask_audio: bool,
     /// The meeting's title is being edited in the header.
     editing_title: bool,
     /// Start editing the title once the meeting is shown (the hub's «Cambiar el nombre»).
@@ -359,6 +361,7 @@ impl MeetingPage {
             rows: Vec::new(),
             selected: None,
             pop: Pop::None,
+            ask_audio: false,
             editing_title: false,
             want_title_edit: false,
             title_field,
@@ -1876,7 +1879,7 @@ impl MeetingPage {
             .cursor_text()
             .tooltip(Tooltip::text(folio_i18n::tr_static!("meet-page-rename-meeting")))
             .on_click(cx.listener(|this, _, window, cx| this.start_title_edit(window, cx)))
-            .child(div().font_family(t.serif.clone()).text_size(t.text_title).line_height(t.text_title * t.line_tight).text_color(t.text_strong).child(SharedString::from(self.title())))
+            .child(div().min_w_0().font_family(t.serif.clone()).text_size(t.text_title).line_height(t.text_title * t.line_tight).text_color(t.text_strong).child(SharedString::from(self.title())))
             .child(div().flex_none().opacity(folio_ui::touch::faint()).group_hover("meeting-title", |s| s.opacity(1.)).child(Icon::new(IconName::Pencil).size(t.icon_sm).color(faint)))
             .into_any_element()
     }
@@ -1887,11 +1890,12 @@ impl MeetingPage {
         div()
             .relative()
             .child(IconButton::new("meeting-more", IconName::Ellipsis).sm().tooltip(folio_i18n::tr_static!("meet-page-more")).on_click(cx.listener(|this, _, _, cx| {
+                this.ask_audio = false;
                 this.pop = if this.pop == Pop::More { Pop::None } else { Pop::More };
                 cx.notify();
             })))
             .children((self.pop == Pop::More).then(|| {
-                let mut p = self.popover(t, "pop-more", 230.).child(self.menu_item_w(t, "more-rename".into(), folio_i18n::tr_static!("meet-page-rename-meeting"), Some(IconName::Pencil), |this, window, cx| this.start_title_edit(window, cx), cx));
+                let mut p = self.popover(t, "pop-more", 250.).child(self.menu_item_w(t, "more-rename".into(), folio_i18n::tr_static!("meet-page-rename-meeting"), Some(IconName::Pencil), |this, window, cx| this.start_title_edit(window, cx), cx));
                 if has_audio && self.player.is_some() {
                     p = p.child(self.menu_item(t, "more-trim".into(), folio_i18n::tr_static!("meet-page-trim-menu"), Some(IconName::Scissors), |this, cx| {
                         this.pop = Pop::None;
@@ -1907,11 +1911,29 @@ impl MeetingPage {
                     }, cx));
                 }
                 if has_audio {
-                    p = p.child(self.menu_item(t, "more-del-audio".into(), folio_i18n::tr_static!("meet-page-del-audio"), Some(IconName::VolumeX), |this, cx| {
-                        this.pop = Pop::None;
-                        cx.emit(MeetingEvent::Delete { audio_only: true });
-                        cx.notify();
-                    }, cx));
+                    p = p.child(if self.ask_audio {
+                        crate::ask::ask_row(
+                            "more-ask-audio",
+                            folio_i18n::tr!("meet-glue-del-audio-ask"),
+                            folio_i18n::tr!("meet-glue-del-audio-msg"),
+                            Button::new("more-audio-no", folio_i18n::tr!("common-cancel")).sm().on_click(cx.listener(|this, _, _, cx| {
+                                this.ask_audio = false;
+                                cx.notify();
+                            })),
+                            Button::new("more-audio-yes", folio_i18n::tr!("common-delete")).sm().danger().on_click(cx.listener(|this, _, _, cx| {
+                                this.pop = Pop::None;
+                                cx.emit(MeetingEvent::Delete { audio_only: true });
+                                cx.notify();
+                            })),
+                            true,
+                            t,
+                        )
+                    } else {
+                        self.menu_item(t, "more-del-audio".into(), folio_i18n::tr_static!("meet-page-del-audio"), Some(IconName::VolumeX), |this, cx| {
+                            this.ask_audio = true;
+                            cx.notify();
+                        }, cx)
+                    });
                 }
                 p = p.child(div().h(px(1.)).my(t.space_1).bg(t.border_subtle)).child(self.menu_item(t, "more-del".into(), folio_i18n::tr_static!("meet-page-del-meeting"), Some(IconName::Trash2), |this, cx| {
                     this.pop = Pop::None;

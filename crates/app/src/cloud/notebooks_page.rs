@@ -58,6 +58,14 @@ impl FolioApp {
         self.show_main(MainView::Notebooks, cx);
     }
 
+    /// Bring `nb` to this computer, seen in the tab.
+    pub(crate) fn add_cloud_notebook(&mut self, nb: CloudNotebook, cx: &mut Context<Self>) {
+        self.show_main(MainView::Notebooks, cx);
+        if let Some(v) = self.screens.notebooks.clone() {
+            v.update(cx, |v, cx| v.list.update(cx, |l, cx| l.add(nb, cx)));
+        }
+    }
+
     /// The tab is about to be shown: made the first time, read again after that.
     pub(crate) fn open_notebooks_view(&mut self, cx: &mut Context<Self>) {
         self.bk.trash = self.data_dir_for_menu().map(|d| notebooks::list_trash(&d)).unwrap_or_default();

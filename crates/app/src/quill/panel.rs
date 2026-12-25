@@ -129,6 +129,19 @@ impl QuillHub {
                 );
                 continue;
             }
+            if self.delete_target.as_deref() == Some(c.id.as_str()) {
+                let name = if c.title.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { c.title.clone() };
+                rows = rows.child(crate::ask::ask_row(
+                    format!("quill-conv-ask-{}", c.id),
+                    folio_i18n::tr!("quillset-consent-delete-title"),
+                    folio_i18n::tr!("quillset-consent-delete-body", title = name.as_str()),
+                    Button::new("quill-conv-no", folio_i18n::tr!("common-cancel")).sm().on_click(cx.listener(|this, _, _, cx| this.cancel_delete(cx))),
+                    Button::new("quill-conv-yes", folio_i18n::tr!("common-delete")).sm().danger().on_click(cx.listener(|this, _, _, cx| this.confirm_delete(cx))),
+                    true,
+                    &t,
+                ));
+                continue;
+            }
             let (id1, id2, id3) = (c.id.clone(), c.id.clone(), c.id.clone());
             let answering = self.answering_conv() == Some(c.id.as_str());
             let when = if answering { folio_i18n::tr!("quillui-misc-conv-answering") } else { crate::clock::relative(&clock, c.updated_at) };

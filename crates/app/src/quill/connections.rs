@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use folio_i18n::tr;
 use folio_llm::ProviderKind;
 use folio_ui::motion::{Presence, fade_in, replay_id};
-use folio_ui::overlays::{ConfirmDialog, Popover, floating_presence};
+use folio_ui::overlays::{Popover, floating_presence};
 use folio_ui::prelude::*;
 use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Context, Entity, FontWeight, Pixels, Point, SharedString, div, point, px};
@@ -30,7 +30,6 @@ pub struct ConnUi {
     pub active_epoch: usize,
     /// «Eliminar»: the connection asked about, and its confirmation.
     pub delete: Option<Connection>,
-    pub delete_presence: Presence,
     /// The connection just removed, drawn leaving its place in Ajustes (and where it was).
     pub leaving: Option<(Connection, usize, Presence)>,
     /// The set-up flow's «Nombre» field.
@@ -51,7 +50,6 @@ impl ConnUi {
             servers: HashMap::new(),
             active_epoch: 0,
             delete: None,
-            delete_presence: Presence::new(false),
             leaving: None,
             name_field: cx.new(|cx| TextField::plain("quill-conn-name", &tr!("quillset-conn-name"), cx).max_chars(60)),
             task_menu: Presence::new(false),
@@ -230,19 +228,17 @@ impl QuillHub {
     pub(crate) fn ask_delete_connection(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(c) = self.prefs.connections.iter().find(|c| c.id == id).cloned() else { return };
         self.conns.delete = Some(c);
-        let hold = tokens(cx).motion_base;
-        self.conns.delete_presence.set(true, hold, cx);
+        cx.notify();
     }
 
     pub(crate) fn cancel_delete_connection(&mut self, cx: &mut Context<Self>) {
-        let hold = tokens(cx).motion_base;
-        self.conns.delete_presence.set(false, hold, cx);
+        self.conns.delete = None;
+        cx.notify();
     }
 
     /// Removes the connection and its key (keyring), and plays its row leaving.
     pub(crate) fn confirm_delete_connection(&mut self, cx: &mut Context<Self>) {
         let hold = tokens(cx).motion_base;
-        self.conns.delete_presence.set(false, hold, cx);
         let Some(c) = self.conns.delete.take() else { return };
         let index = self.prefs.connections.iter().position(|x| x.id == c.id).unwrap_or(0);
         let was_active = self.prefs.active.as_ref().is_some_and(|a| a.connection == c.id);
@@ -275,24 +271,19 @@ impl QuillHub {
         cx.notify();
     }
 
-    /// The confirmation of «Eliminar» (drawn with the other sheets, over Ajustes).
-    pub(crate) fn render_conn_delete(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.conns.delete_presence.mounted() {
-            return None;
-        }
-        let c = self.conns.delete.clone().or_else(|| self.conns.leaving.as_ref().map(|l| l.0.clone()))?;
+    /// «¿Eliminar…?», in the connection's own card.
+    pub(crate) fn conn_question(&self, c: &Connection, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.conns.delete.as_ref().filter(|d| d.id == c.id)?;
         let key = if c.kind.needs_key() { tr!("quillset-conn-delete-key", store = crate::wording::key_store()) } else { String::new() };
-        Some(
-            ConfirmDialog::new(tr!("quillset-conn-delete-title", name = c.display_name()), tr!("quillset-conn-delete-body", key = key.as_str()))
-                .confirm_label(tr!("common-remove"))
-                .danger(true)
-                .layer(true)
-                .leaving(!self.conns.delete_presence.is_open())
-                .epoch(self.conns.delete_presence.epoch())
-                .on_confirm(cx.listener(|this, _, _, cx| this.confirm_delete_connection(cx)))
-                .on_cancel(cx.listener(|this, _, _, cx| this.cancel_delete_connection(cx)))
-                .into_any_element(),
-        )
+        Some(crate::ask::ask_row(
+            format!("quill-conn-ask-{}", c.id),
+            tr!("quillset-conn-delete-title", name = c.display_name()),
+            tr!("quillset-conn-delete-body", key = key.as_str()),
+            Button::new("quill-conn-no", tr!("common-cancel")).sm().on_click(cx.listener(|this, _, _, cx| this.cancel_delete_connection(cx))),
+            Button::new("quill-conn-yes", tr!("common-remove")).sm().danger().on_click(cx.listener(|this, _, _, cx| this.confirm_delete_connection(cx))),
+            false,
+            t,
+        ))
     }
 
     // -- the chip and its menu ------------------------------------------------------------------

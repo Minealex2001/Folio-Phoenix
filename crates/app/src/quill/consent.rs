@@ -1,7 +1,7 @@
 //! The sheets over the window: the consent asked before the first request to each cloud provider (what is
 //! sent, and to whom), the conversation delete confirmation, and the set-up flow (`setup.rs`).
 
-use folio_ui::overlays::{ConfirmDialog, Dialog};
+use folio_ui::overlays::Dialog;
 use folio_ui::prelude::*;
 use folio_i18n::tr;
 use gpui::prelude::*;
@@ -18,25 +18,6 @@ impl QuillHub {
         }
         if let Some(el) = self.render_consent(cx) {
             return Some(el);
-        }
-        // connections: «Eliminar» a connection (Ajustes)
-        if let Some(el) = self.render_conn_delete(cx) {
-            return Some(el);
-        }
-        if self.delete_presence.mounted() {
-            let title = self.delete_target.as_ref().map(|d| d.1.clone()).unwrap_or_default();
-            let title = if title.trim().is_empty() { tr!("common-untitled") } else { title };
-            return Some(
-                ConfirmDialog::new(tr!("quillset-consent-delete-title"), tr!("quillset-consent-delete-body", title = title.as_str()))
-                    .confirm_label(tr!("common-delete"))
-                    .danger(true)
-                    .layer(true)
-                    .leaving(!self.delete_presence.is_open())
-                    .epoch(self.delete_presence.epoch())
-                    .on_confirm(cx.listener(|this, _, _, cx| this.confirm_delete(cx)))
-                    .on_cancel(cx.listener(|this, _, _, cx| this.cancel_delete(cx)))
-                    .into_any_element(),
-            );
         }
         None
     }

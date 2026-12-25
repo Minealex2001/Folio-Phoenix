@@ -136,6 +136,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Menú y panel derecho con nombres, opcionales; de serie solo en la web. Un título que se corta lleva el entero en un `Tooltip`.
 - **Menos ventanas emergentes** (dueño, 2026-12-24: «como que bloquea el uso de la aplicación»): lo nuevo va en una pestaña, en el panel derecho o en su propia
   fila; maqueta aprobada: `crates/ui/mockup/sin-ventanas/`. Hecho: «Libretas» es una pestaña (`cloud/notebooks_page.rs`; el menú solo elige), Ajustes también (`MainView::Settings`; 2026-12-25; en una ventana estrecha, primero la lista y luego la página) y «Compartir» va en el panel derecho (`TAB_SHARE`). Lo que se deshace, con aviso y «Deshacer»; lo que no, en su fila. Sin páginas abiertas se ve Inicio, nunca una página vacía (`show_main`).
+  En su fila, `ask::ask_row`; junto al puntero, `Dialog::beside`; un flujo entero, en la columna derecha con `ask::aside` y su `ask::Flow` (una a la vez, Esc la cierra). `Dialog` centrado solo para
+  contraseñas, cuenta, permisos, borrados de la nube, invitaciones y avisos de fallo.
 - **Estado abajo, una sola palabra** (dueño, 2026-12-24): «Sincronizado» si la libreta está en la nube, «Guardado» si solo está en el equipo; nunca las dos.
 - La barra de formato sale al seleccionar texto; la fija es opcional (Ajustes › Editor).
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión

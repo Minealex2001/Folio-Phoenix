@@ -309,6 +309,7 @@ impl Render for ExportDialog {
         }
         let t = tokens(cx).clone();
         let d = self.draw(&t, cx).layer(true).leaving(!self.presence.is_open()).epoch(self.presence.epoch()).step(self.turn, true);
+        let d = crate::ask::aside(d, true, &t);
         let me = cx.weak_entity();
         modal(d, &self.focus, move |_, _, cx| {
             me.update(cx, |this, cx| {

@@ -1223,10 +1223,22 @@ pub struct Dialog {
     layer: bool,
     leaving: bool,
     epoch: usize,
+    place: Place,
     step: Option<(usize, bool)>,
     on_backdrop: Option<ClickHandler>,
     actions: Vec<AnyElement>,
     children: Vec<AnyElement>,
+}
+
+/// Where a [`Dialog`] goes. On a phone it is always the sheet on the bottom edge.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    /// In the middle, over the dimmed window: only for what has to be answered before going on.
+    Center,
+    /// A card next to where the pointer was when it opened, as a menu.
+    Beside,
+    /// A column on the right edge of its parent, this far from its top and bottom; the rest can still be used.
+    Side(Pixels, Pixels),
 }
 
 /// What a stepped [`Dialog`] remembers between frames: the height its body asks for, the step it opened at.
@@ -1246,6 +1258,7 @@ impl Dialog {
             layer: false,
             leaving: false,
             epoch: 0,
+            place: Place::Center,
             step: None,
             on_backdrop: None,
             actions: Vec::new(),
@@ -1271,6 +1284,19 @@ impl Dialog {
     /// A tinted icon tile before the title (`danger`: red instead of the accent).
     pub fn icon(mut self, icon: IconName, danger: bool) -> Self {
         self.icon = Some((icon, danger));
+        self
+    }
+    /// As a card next to the pointer, like a menu: nothing is dimmed and a press outside calls
+    /// `on_backdrop_click`. For a choice made on something just clicked. It needs `epoch`.
+    pub fn beside(mut self) -> Self {
+        self.place = Place::Beside;
+        self
+    }
+    /// As a column on the right edge of the (positioned) parent: nothing is dimmed and the rest of the app can
+    /// be used. A press outside does nothing: it closes with its buttons (and Escape, if its owner handles it). `top` and `bottom`: what it
+    /// leaves free of the parent (the tab strip and the status bar, for the whole window).
+    pub fn side(mut self, top: Pixels, bottom: Pixels) -> Self {
+        self.place = Place::Side(top, bottom);
         self
     }
     /// Draw above everything else (deferred); the parent must be a full-size root.
@@ -1329,8 +1355,12 @@ pub fn modal_shown(window: &Window, cx: &App) -> bool {
 
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        mark_modal(window, cx);
         let t = tokens(cx).clone();
+        let place = if t.phone.is_some() { Place::Center } else { self.place };
+        if place == Place::Center {
+            mark_modal(window, cx);
+        }
+        let outside = self.on_backdrop.clone();
         // `occlude` keeps hover and clicks from reaching whatever sits under the backdrop; the
         // card occludes too, so a click on it never reaches the backdrop handler.
         let mut backdrop = div()
@@ -1402,7 +1432,8 @@ impl RenderOnce for Dialog {
                         )
                         .child(heading)
                         .into_any_element(),
-                    None => heading.into_any_element(),
+                    // In a row: in the column its `flex_1` would take height from the body.
+                    None => div().flex().flex_none().child(heading).into_any_element(),
                 }
             }))
             .child(
@@ -1456,6 +1487,38 @@ impl RenderOnce for Dialog {
             }
             None => contents.into_any_element(),
         };
+        if place != Place::Center {
+            let card = raised(&t).id("dialog-card").occlude().flex().flex_col().when(stepped, |d| d.overflow_hidden()).text_color(t.text).child(contents);
+            let view = window.viewport_size();
+            let Place::Side(top, bottom) = place else {
+                // Where the pointer was: it stays there while the pointer moves.
+                let at = *window.use_keyed_state(replay_id("dialog-at", self.epoch), cx, |window, _| window.mouse_position()).read(cx);
+                let card = card.p(t.space_4).rounded(t.radius_lg).w(self.width.unwrap_or(px(360.)).min(view.width * 0.94)).max_h(view.height * 0.8);
+                let card = if self.leaving {
+                    leave(card, replay_id("dialog-card-out", self.epoch), &t, Edge::Bottom, px(6.)).into_any_element()
+                } else {
+                    let card = card.when_some(outside, |d, h| d.on_mouse_down_out(move |_, w, cx| h(&ClickEvent::default(), w, cx)));
+                    pop_in(card, replay_id("dialog-card-in", self.epoch), &t).into_any_element()
+                };
+                return deferred(gpui::anchored().position(at).snap_to_window_with_margin(px(8.)).child(card)).with_priority(2).into_any_element();
+            };
+            let card = card.size_full().p(t.space_5).rounded(t.radius_lg);
+            let card = if self.leaving {
+                leave(card, replay_id("dialog-card-out", self.epoch), &t, Edge::Right, px(24.)).into_any_element()
+            } else {
+                slide_in(card, replay_id("dialog-card-in", self.epoch), &t, Edge::Right, px(24.), t.motion_slow).into_any_element()
+            };
+            // The frame does not occlude: only the column takes the mouse.
+            let el = div()
+                .absolute()
+                .top(top)
+                .right(t.space_2)
+                .bottom(bottom)
+                .w(self.width.unwrap_or(t.dialog_width))
+                .max_w(relative(0.94))
+                .child(card);
+            return if self.layer { deferred(el).with_priority(1).into_any_element() } else { el.into_any_element() };
+        }
         let card = raised(&t)
             .id("dialog-card")
             .occlude()

@@ -248,6 +248,8 @@ async fn a_team_from_beginning_to_end() {
     a.acct.confirm_password(a.password.as_bytes()).await.unwrap();
     a.acct.give_from_team(team, nb, b.account).await.unwrap();
     assert!(b.acct.notebooks().await.unwrap().iter().any(|n| n.id == nb && n.owned && n.team.is_none()));
+    let log = a.acct.team_activity(team).await.unwrap();
+    assert_eq!(log.iter().find(|e| e.what == TeamDid::Given).unwrap().whom.as_deref(), Some("bea@example.test"));
     a.acct.delete_notebook(nb2).await.unwrap();
     assert!(a.acct.team_activity(team).await.unwrap().iter().any(|e| e.what == TeamDid::Deleted && e.notebook_name.as_deref() == Some("Second")));
     a.acct.dissolve_team(team).await.unwrap();

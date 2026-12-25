@@ -32,6 +32,7 @@ impl FolioApp {
         if self.cloud.read(cx).account().is_none() || self.cloud_ui.space.is_some() {
             return;
         }
+        self.only_flow(crate::ask::Flow::Space, cx);
         self.load_cloud_copies(cx);
         let (app, cloud) = (cx.entity(), self.cloud.clone());
         let v = cx.new(|cx| SpaceDialog::new(app, cloud, cx));
@@ -41,6 +42,16 @@ impl FolioApp {
         });
         self.cloud_ui.space = Some((v, sub));
         cx.notify();
+    }
+
+    pub(crate) fn cloud_space_open(&self) -> bool {
+        self.cloud_ui.space.is_some()
+    }
+
+    pub(crate) fn cloud_space_close(&mut self, cx: &mut Context<Self>) {
+        if let Some((v, _)) = &self.cloud_ui.space {
+            v.update(cx, |v, cx| v.close(cx));
+        }
     }
 
     pub(super) fn cloud_space_overlay(&self) -> Option<AnyElement> {
@@ -502,11 +513,11 @@ impl Render for SpaceDialog {
         let t = tokens(cx).clone();
         let d = self
             .draw(&t, window, cx)
-            .width(px(560.))
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.close(cx)))
             .leaving(!self.presence.is_open())
             .epoch(self.presence.epoch())
             .step(self.turn, self.forward);
+        let d = crate::ask::aside(d.width(px(500.)), true, &t);
         modal(d, &self.focus, cx.listener(|this, _: &(), _, cx| this.back(cx)))
     }
 }

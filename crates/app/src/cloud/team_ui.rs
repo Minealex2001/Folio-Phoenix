@@ -27,6 +27,7 @@ use super::share_dialog::{code, looks_like_mail, person_color};
 use super::sync_dialog::{error_line, space_label};
 use crate::app::FolioApp;
 use crate::field::{FieldEvent, TextField};
+use crate::notebooks::NotebookInfo;
 use crate::onboarding::icon_for;
 use crate::strength::{requirements, strength};
 
@@ -68,6 +69,8 @@ struct Seen {
     events: Vec<(Uuid, Vec<TeamEvent>)>,
     /// Notebooks of this account that could go to a team.
     mine: Vec<CloudNotebook>,
+    /// Those it is in, whoever owns them.
+    all: Vec<CloudNotebook>,
 }
 
 async fn read(a: Arc<Account>) -> anyhow::Result<Seen> {
@@ -77,8 +80,9 @@ async fn read(a: Arc<Account>) -> anyhow::Result<Seen> {
     for t in teams.iter().filter(|t| t.role == TeamRole::Admin) {
         events.push((t.id, a.team_activity(t.id).await?));
     }
-    let mine = if teams.iter().any(|t| t.role != TeamRole::Reader) { a.notebooks().await?.into_iter().filter(|n| n.owned).collect() } else { Vec::new() };
-    Ok(Seen { teams, invited, events, mine })
+    let all = if teams.is_empty() { Vec::new() } else { a.notebooks().await? };
+    let mine = all.iter().filter(|n| n.owned && teams.iter().any(|t| t.role != TeamRole::Reader)).cloned().collect();
+    Ok(Seen { teams, invited, events, mine, all })
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -130,6 +134,10 @@ pub struct TeamPage {
     /// The notebook whose people are unfolded.
     people_of: Option<Uuid>,
     all_events: bool,
+    /// The notebooks of the account that are on this computer.
+    here: Vec<(Uuid, NotebookInfo)>,
+    /// The field to write in, as soon as it is on screen.
+    focus: Option<Entity<TextField>>,
     menu: Option<(Of, Point<Pixels>)>,
     menu_presence: Presence,
     busy: bool,
@@ -181,6 +189,8 @@ impl TeamPage {
             asking: None,
             people_of: None,
             all_events: false,
+            here: Vec::new(),
+            focus: None,
             menu: None,
             menu_presence: Presence::new(false),
             busy: false,
@@ -196,10 +206,11 @@ impl TeamPage {
     }
 
     pub(super) fn load(&mut self, cx: &mut Context<Self>) {
-        let t = self.cloud.update(cx, |c, cx| c.with_account(read, cx));
+        let (t, here) = self.cloud.update(cx, |c, cx| (c.with_account(read, cx), c.local_copies(cx)));
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let r = t.await;
+            let (r, here) = (t.await, here.await);
             this.update(cx, |this, cx| {
+                this.here = here.into_iter().collect();
                 match r {
                     Ok(s) => {
                         this.at = this.at.min(s.teams.len().saturating_sub(1));
@@ -271,6 +282,11 @@ impl TeamPage {
 
     fn ask(&mut self, what: Asked, cx: &mut Context<Self>) {
         self.close_menu(cx);
+        self.focus = match &what {
+            Asked::Name => Some(self.f_name.clone()),
+            Asked::Password(_) => Some(self.f_pw.clone()),
+            _ => None,
+        };
         self.asking = Some(what);
         self.error = None;
     }
@@ -702,6 +718,7 @@ impl TeamPage {
         self.making = true;
         self.error = None;
         self.f_name.update(cx, |f, cx| f.clear(cx));
+        self.focus = Some(self.f_name.clone());
         cx.notify();
     }
 
@@ -873,7 +890,32 @@ impl TeamPage {
         } else {
             div().into_any_element()
         };
+        let control = div().flex().items_center().gap(t.space_1).children(self.open_button(n, cx)).child(control).into_any_element();
         Self::row(tile(if n.own_password { IconName::Lock } else { IconName::BookOpen }, t), name, under, control, t)
+    }
+
+    /// «Abrir» the one that is on this computer, or «Traer», which goes on in «Libretas».
+    fn open_button(&self, n: &TeamNotebook, cx: &mut Context<Self>) -> Option<Button> {
+        let key = SharedString::from(format!("cteam-open-{}", n.id));
+        if let Some((_, info)) = self.here.iter().find(|(id, _)| *id == n.id) {
+            let id = info.id.clone();
+            if self.app.upgrade().is_some_and(|a| a.read(cx).notebook_id.as_ref() == Some(&id)) {
+                return None;
+            }
+            return Some(Button::new(key, tr!("common-open")).ghost().sm().on_click(cx.listener(move |this, _, _, cx| {
+                let (app, id) = (this.app.clone(), id.clone());
+                cx.defer(move |cx| {
+                    app.update(cx, |a, cx| a.switch_notebook(&id, cx)).ok();
+                });
+            })));
+        }
+        let nb = self.state.ready()?.all.iter().find(|x| x.id == n.id)?.clone();
+        Some(Button::new(key, tr!("shell-notebooks-bring")).ghost().sm().on_click(cx.listener(move |this, _, _, cx| {
+            let (app, nb) = (this.app.clone(), nb.clone());
+            cx.defer(move |cx| {
+                app.update(cx, |a, cx| a.add_cloud_notebook(nb, cx)).ok();
+            });
+        })))
     }
 
     fn password_row(&self, name: &str, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -905,6 +947,9 @@ impl TeamPage {
         for (i, e) in all.iter().enumerate().take(if self.all_events { usize::MAX } else { EVENTS }) {
             let who = email_name(e.who.as_deref());
             let color = team.people.iter().position(|p| p.email.is_some() && p.email == e.who).map_or(t.text_faint, |i| person_color(i, t));
+            let when = div().flex_none().text_size(t.text_sm).text_color(t.text_muted).child(super::account_dialog::day(e.at_ms));
+            // On a phone the day goes under what happened: side by side it takes half of the row.
+            let (under, beside) = if t.phone.is_some() { (Some(when), None) } else { (None, Some(when)) };
             let row = div()
                 .flex()
                 .items_center()
@@ -912,8 +957,8 @@ impl TeamPage {
                 .px(t.space_4)
                 .py(t.space_2)
                 .child(Avatar::new(who).size(ControlSize::Sm).color(color))
-                .child(div().flex_1().min_w_0().child(event_text(e)))
-                .child(div().flex_none().text_size(t.text_sm).text_color(t.text_muted).child(super::account_dialog::day(e.at_ms)));
+                .child(div().flex_1().min_w_0().child(event_text(e)).children(under))
+                .children(beside);
             g = g.row(fade_in(row, SharedString::from(format!("cteam-ev-{i}")), t));
         }
         if all.len() > EVENTS && !self.all_events {
@@ -982,7 +1027,11 @@ fn event_text(e: &TeamEvent) -> String {
 }
 
 impl Render for TeamPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(f) = self.focus.take() {
+            // After the menu that asked has let go of the keys.
+            window.defer(cx, move |window, cx| f.update(cx, |f, cx| f.focus(window, cx)));
+        }
         let t = tokens(cx).clone();
         let col = div().w_full().flex().flex_col().gap(t.space_6);
         let body = match &self.state {

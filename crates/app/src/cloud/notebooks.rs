@@ -124,7 +124,7 @@ impl FolioApp {
     /// Run `f` with no connection of the window to the open notebook, then open it again, as it was.
     fn exclusive<T: Send + 'static>(&mut self, cx: &mut Context<Self>, f: impl Future<Output = Result<T>> + Send + 'static) -> Task<Result<T>> {
         self.sec.busy = true;
-        self.sec.saved = Some(crate::lock_app::SavedSession::of(&self.tabs));
+        self.remember_session(cx);
         self.release_connections(cx);
         let t = self.cloud.update(cx, |c, cx| c.run(f, cx));
         // Detached from the caller: the notebook comes back whatever happens to the dialog that asked.

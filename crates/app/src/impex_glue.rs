@@ -20,6 +20,7 @@ impl FolioApp {
             v.update(cx, |v, cx| v.reopen(cx));
             return;
         }
+        self.only_flow(crate::ask::Flow::Impex, cx);
         let db = self.db.clone().unwrap_or_default();
         if db.as_os_str().is_empty() && !matches!(job, Job::ImportNew { .. }) {
             return;
@@ -27,6 +28,8 @@ impl FolioApp {
         // Imports may make a new notebook («Folio anterior»): it goes to this data folder.
         let data = (!matches!(job, Job::Export { .. })).then(|| self.data_dir_for_menu()).flatten();
         let view = cx.new(|cx| ImpexView::new(job, db, self.writer.clone(), self.notebook_name.to_string(), cx).with_data(data));
+        let over_app = self.sec.onboarding.is_none();
+        view.update(cx, |v, _| v.over_app = over_app);
         let sub = cx.subscribe(&view, |this, _, ev: &ImpexEvent, cx| match ev {
             ImpexEvent::Imported(open) => {
                 let then = open.clone().map(|id| OpenAfter { id, dest: Dest::Current, block: None, edit_title: false });
@@ -83,6 +86,10 @@ impl FolioApp {
         }
     }
 
+    pub(crate) fn impex_open(&self, cx: &gpui::App) -> bool {
+        self.impex.view.as_ref().is_some_and(|(v, _)| v.read(cx).is_open())
+    }
+
     /// An import or export is running (an update waits for it).
     pub(crate) fn impex_running(&self, cx: &gpui::App) -> bool {
         self.impex.view.as_ref().is_some_and(|(v, _)| v.read(cx).is_running())
@@ -96,6 +103,15 @@ impl FolioApp {
     pub(crate) fn reopen_impex(&mut self, cx: &mut Context<Self>) {
         if let Some((v, _)) = &self.impex.view {
             v.update(cx, |v, cx| v.reopen(cx));
+        }
+    }
+
+    /// Another notebook opens: what was being filled in was about this one.
+    pub(crate) fn impex_leave(&mut self, cx: &mut Context<Self>) {
+        if let Some((v, _)) = &self.impex.view
+            && v.read(cx).is_open()
+        {
+            v.update(cx, |v, cx| v.close(cx));
         }
     }
 

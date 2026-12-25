@@ -178,3 +178,4 @@ data-impex-section-failed = Couldn't move the section
 data-impex-section-default = Section
 data-impex-zip-detail = A single file, handy to store or send.
 data-impex-old-readonly = Folio only reads these notebooks: they stay where they are, unchanged. What you choose is copied to a new notebook.
+data-impex-wait = Wait until the import or export finishes.

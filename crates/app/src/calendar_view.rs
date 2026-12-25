@@ -636,7 +636,7 @@ impl CalendarScreen {
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = ev.keystroke.key.as_str();
-        if k == "escape" && (self.edit_escape(cx) || self.own_escape(window, cx)) {
+        if k == "escape" && (self.edit_escape(window, cx) || self.own_escape(window, cx)) {
             return;
         }
         if k == "escape" {
@@ -741,6 +741,11 @@ impl CalendarScreen {
     }
 
     fn open_detail(&mut self, item: CalItem, at: Point<Pixels>, cx: &mut Context<Self>) {
+        // One thing at a time: the sheet of another event goes (with changes in it, it asks first).
+        if !self.sheet_free(cx) {
+            return;
+        }
+        self.leave_sheet(cx);
         self.detail = Some(item);
         self.detail_pos = at;
         let hold = tokens(cx).motion_base;
@@ -1715,7 +1720,7 @@ impl CalendarScreen {
             .border_color(t.border_subtle)
             .px(t.space_2)
             .py(t.space_2)
-            .child(div().id("cal-side-scroll").flex_1().min_h_0().overflow_y_scroll().child(col))
+            .child(div().id("cal-side-scroll").track_scroll(&self.own.scroll).flex_1().min_h_0().overflow_y_scroll().child(col))
             .child(
                 div().pt(t.space_2).child(
                     Button::new("cal-connect", tr!("cal-view-connect"))
@@ -2694,7 +2699,6 @@ impl Render for CalendarScreen {
         let sheet = self.render_sheet();
         let scope = self.render_scope(&t, cx);
         let cal_menu = self.render_cal_menu(&t, cx);
-        let cal_delete = self.render_cal_delete(&t, cx);
         div()
             .id("calendar-screen")
             .relative()
@@ -2710,7 +2714,6 @@ impl Render for CalendarScreen {
             .children(composer)
             .children(connect)
             .children(cal_menu)
-            .children(cal_delete)
             .children(sheet)
             .children(scope)
     }

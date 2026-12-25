@@ -428,7 +428,14 @@ impl Folio {
     pub fn notebooks(&self) -> Vec<NotebookRow> {
         let me = &self.0;
         let here = me.here();
-        let cloud = me.account().and_then(|a| me.rt.block_on(a.notebooks()).ok()).unwrap_or_default();
+        let mut cloud = me.account().and_then(|a| me.rt.block_on(a.notebooks()).ok()).unwrap_or_default();
+        // One a team gave to this person comes without a name of theirs: the one it has here, for their other devices too.
+        for c in cloud.iter_mut().filter(|c| c.owned && c.name.is_none()) {
+            let Some((a, (_, n))) = me.account().zip(here.iter().find(|(l, _)| *l == Some(c.id))) else { continue };
+            if me.rt.block_on(a.name_notebook(c.id, &n.name)).is_ok() {
+                c.name = Some(n.name.clone());
+            }
+        }
         let mut out: Vec<NotebookRow> = here
             .iter()
             .map(|(link, n)| NotebookRow {

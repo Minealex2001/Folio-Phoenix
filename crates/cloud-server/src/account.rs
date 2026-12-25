@@ -951,7 +951,7 @@ pub async fn put_roster(State(app): State<Arc<App>>, headers: HeaderMap, Path(id
             // What a team's activity says of it.
             if let Some(t) = to.or(from) {
                 if from != to {
-                    db.note_book(if to.is_some() { r.owner } else { owner }, acc, if to.is_some() { team_log::MOVED } else { team_log::GIVEN }, None, id, None)?;
+                    db.note_book(if to.is_some() { r.owner } else { owner }, acc, if to.is_some() { team_log::MOVED } else { team_log::GIVEN }, to.is_none().then_some(r.owner), id, None)?;
                 } else {
                     for (list, what) in [(&came, team_log::SHARED), (&went, team_log::UNSHARED)] {
                         for a in list.iter().filter(|a| db.email_of(**a).is_ok_and(|e| e.is_some())) {

@@ -140,6 +140,8 @@ pub struct ImpexView {
     job: Job,
     phase: Phase,
     presence: Presence,
+    /// The app is behind (not the first use).
+    pub over_app: bool,
     db: PathBuf,
     writer: Option<WriterHandle>,
     notebook: String,
@@ -247,6 +249,7 @@ impl ImpexView {
             job,
             phase: Phase::Choose,
             presence,
+            over_app: false,
             db,
             writer,
             notebook,
@@ -289,7 +292,7 @@ impl ImpexView {
         self.phase == Phase::Running || self.old_run.is_some()
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         if self.phase == Phase::Running || self.old_run.is_some() {
             return;
         }
@@ -1448,6 +1451,7 @@ impl Render for ImpexView {
         if self.phase != Phase::Running && self.old_run.is_none() {
             d = d.on_backdrop_click(cx.listener(|this, _, _, cx| this.close(cx)));
         }
+        let d = crate::ask::aside(d, self.over_app, &t);
         div().absolute().top_0().left_0().size_full().child(d).into_any_element()
     }
 }

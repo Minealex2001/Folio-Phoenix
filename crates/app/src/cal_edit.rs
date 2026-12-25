@@ -85,7 +85,7 @@ pub fn occurrence_data(master: &ItemData, start: Wall, end: Wall) -> ItemData {
 impl CalendarScreen {
     /// Open the sheet for an own event shown on screen (an occurrence of a series edits that occurrence).
     pub(super) fn open_sheet_for(&mut self, item: &CalItem, window: &mut Window, cx: &mut Context<Self>) {
-        if self.locked || !item.editable {
+        if self.locked || !item.editable || !self.sheet_free(cx) {
             return;
         }
         if item.origin == Origin::External {
@@ -138,7 +138,7 @@ impl CalendarScreen {
 
     /// Open the sheet for a new event (from the composer's «Más opciones» or the keyboard).
     pub(super) fn open_new_sheet(&mut self, data: ItemData, calendar_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.locked {
+        if self.locked || !self.sheet_free(cx) {
             return;
         }
         let cals = self.target_calendars();
@@ -150,6 +150,20 @@ impl CalendarScreen {
         self.close_composer(cx);
         self.edit.meet_ev = None;
         self.show_sheet(None, cal, data, None, window, cx);
+    }
+
+    /// The calendar can be used with the sheet open: with changes in it, another one waits and it asks.
+    pub(super) fn sheet_free(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.edit.sheet.clone().filter(|_| self.edit.presence.is_open()) {
+            Some(s) => s.update(cx, |s, cx| {
+                let free = !s.dirty(cx);
+                if !free {
+                    s.try_close(cx);
+                }
+                free
+            }),
+            None => true,
+        }
     }
 
     fn show_sheet(&mut self, id: Option<String>, calendar_id: String, data: ItemData, occurrence: Option<Wall>, window: &mut Window, cx: &mut Context<Self>) {
@@ -287,14 +301,39 @@ impl CalendarScreen {
         self.close_scope(cx);
     }
 
+    /// The keys, when what had them is gone.
+    pub(crate) fn take_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+    }
+
+    /// Escape from the app, when nothing here has the keyboard.
+    pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.edit_escape(window, cx) || self.own_escape(window, cx)
+    }
+
     /// Escape: the scope question, then the sheet's own handling. Returns whether it was used.
-    pub(super) fn edit_escape(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn edit_escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         if self.edit.scope_presence.is_open() {
             self.cancel_scope(cx);
             return true;
         }
-        // The sheet handles its own keys (it has the keyboard).
-        self.edit.presence.is_open()
+        if !self.edit.presence.is_open() {
+            return false;
+        }
+        // With the keyboard, the sheet handles its own keys; else (the calendar was clicked) it closes from here.
+        if let Some(s) = self.edit.sheet.clone().filter(|s| !s.read(cx).has_keyboard(window, cx)) {
+            s.update(cx, |s, cx| s.try_close(cx));
+        }
+        true
+    }
+
+    /// The sheet closes without taking the keyboard back.
+    pub(super) fn leave_sheet(&mut self, cx: &mut Context<Self>) {
+        if self.edit.presence.is_open() {
+            let hold = tokens(cx).motion_base;
+            self.edit.presence.set(false, hold, cx);
+            self.sync_sheet(cx);
+        }
     }
 
     fn apply_scope(&mut self, scope: Scope, window: &mut Window, cx: &mut Context<Self>) {
@@ -457,8 +496,9 @@ impl CalendarScreen {
         let dlg = Dialog::new(SharedString::from(title))
             .subtitle(if rule_changed { tr!("cal-edit-rule-changed") } else { tr!("cal-edit-repeats") })
             .icon(IconName::RefreshCw, delete)
-            .width(px(420.))
+            .width(px(340.))
             .layer(true)
+            .beside()
             .leaving(!self.edit.scope_presence.is_open())
             .epoch(self.edit.scope_presence.epoch())
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.cancel_scope(cx)))

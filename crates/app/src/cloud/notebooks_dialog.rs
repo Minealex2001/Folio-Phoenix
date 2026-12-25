@@ -425,7 +425,7 @@ impl CloudNotebooks {
         cx.notify();
     }
 
-    fn add(&mut self, nb: CloudNotebook, cx: &mut Context<Self>) {
+    pub(super) fn add(&mut self, nb: CloudNotebook, cx: &mut Context<Self>) {
         if self.downs.contains_key(&nb.id) {
             return;
         }

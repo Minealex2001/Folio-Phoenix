@@ -170,6 +170,13 @@ enum SubPage {
 /// Less than this and the list and the page do not fit together.
 const TWO_COLUMNS: f32 = 700.;
 
+/// A page of Ajustes. The ones of Quill and Reuniones are remembered by themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Place {
+    cat: Cat,
+    cloud: Option<crate::cloud::settings_ui::CloudPage>,
+}
+
 /// The tab.
 pub struct SettingsView {
     pub(crate) settings: Settings,
@@ -309,6 +316,20 @@ impl SettingsView {
         // Its sub-pages are in this sidebar, and a row of it in «Libreta y seguridad».
         let sub = cx.observe(&v, |_, _, cx| cx.notify());
         self.cloud = Some((v, sub));
+    }
+
+    /// Where it is, to come back to it in another Ajustes.
+    pub(crate) fn place(&self, cx: &gpui::App) -> Place {
+        Place { cat: self.cat, cloud: self.cloud.as_ref().and_then(|(v, _)| v.read(cx).page(cx)) }
+    }
+
+    pub(crate) fn go_to(&mut self, p: Place, cx: &mut Context<Self>) {
+        // Whatever asked to open the notebook again (a dialog) keeps the keys.
+        self.focus_request = false;
+        self.select(p.cat, cx);
+        if let Some(page) = p.cloud.filter(|_| p.cat == Cat::Cloud) {
+            self.select_sub(SubPage::Cloud(page), cx);
+        }
     }
 
     /// Show «Folio Cloud» (from the status bar).

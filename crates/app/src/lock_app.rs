@@ -25,12 +25,14 @@ use crate::tabs::Tabs;
 pub struct SavedSession {
     pub tabs: Vec<String>,
     pub active: Option<usize>,
+    /// Where Ajustes was, when the notebook is only opened again (`remember_session`), not after locking it.
+    settings: Option<crate::settings_view::Place>,
 }
 
 impl SavedSession {
     /// Remember the tabs (page ids only: titles are read again after unlocking).
     pub fn of(tabs: &Tabs) -> Self {
-        Self { tabs: tabs.iter().map(|t| t.page_id.clone()).collect(), active: tabs.active_index() }
+        Self { tabs: tabs.iter().map(|t| t.page_id.clone()).collect(), active: tabs.active_index(), settings: None }
     }
 }
 
@@ -357,7 +359,27 @@ impl FolioApp {
 
     /// After unlocking: bring the pages that were open back.
     fn restore_session(&mut self, cx: &mut Context<Self>) {
-        let Some(saved) = self.sec.saved.take() else { return };
+        let Some(mut saved) = self.sec.saved.take() else { return };
+        let settings = saved.settings.take();
+        self.restore_tabs(saved, cx);
+        if let Some(place) = settings {
+            self.open_settings(cx);
+            if let Some(v) = self.sec.settings.clone() {
+                v.update(cx, |v, cx| v.go_to(place, cx));
+            }
+        }
+    }
+
+    /// The notebook is about to be closed and opened again by something asked in the window: what is open now.
+    pub(crate) fn remember_session(&mut self, cx: &mut Context<Self>) {
+        let mut s = SavedSession::of(&self.tabs);
+        if self.screens.main == MainView::Settings {
+            s.settings = self.sec.settings.as_ref().map(|v| v.read(cx).place(cx));
+        }
+        self.sec.saved = Some(s);
+    }
+
+    fn restore_tabs(&mut self, saved: SavedSession, cx: &mut Context<Self>) {
         let ids: Vec<String> = saved.tabs.iter().filter(|id| self.rows.iter().any(|r| &r.id == *id)).cloned().collect();
         if ids.is_empty() {
             return;
@@ -415,6 +437,15 @@ impl FolioApp {
                 }
             })
             .detach();
+        // What had the keys left the screen (a menu, a dialog): without this no shortcut nor Escape arrives.
+        cx.on_focus_lost(window, |this, window, cx| {
+            let cal = this.screens.calendar.clone().filter(|_| this.screens.main == MainView::Calendar);
+            match cal {
+                Some(c) => c.update(cx, |c, cx| c.take_keys(window, cx)),
+                None => window.focus(&this.keys_focus, cx),
+            }
+        })
+        .detach();
     }
 
     // -- the other security screens ---------------------------------------------------------------
@@ -623,7 +654,7 @@ impl FolioApp {
             }
             DialogEvent::Reopen => {
                 // The notebook changed on disk (encrypted or decrypted): open it again, same pages.
-                this.sec.saved = Some(SavedSession::of(&this.tabs));
+                this.remember_session(cx);
                 this.sec.busy = false;
                 this.reopen_converted(cx);
             }

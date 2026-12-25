@@ -200,8 +200,6 @@ pub struct DriveView {
     pub(crate) viewer: Option<crate::drive_viewer::Viewer>,
     pub(crate) viewer_focus: FocusHandle,
     /// Asking before a delete: the ids, and the dialog's animation.
-    pub(crate) confirm: Option<Vec<String>>,
-    pub(crate) confirm_presence: folio_ui::motion::Presence,
     pub(crate) dialog_focus: FocusHandle,
     /// «Desde la libreta».
     pub(crate) import: Option<crate::drive_dialogs::ImportDialog>,
@@ -287,8 +285,6 @@ impl DriveView {
             sort: Default::default(),
             viewer: None,
             viewer_focus: cx.focus_handle(),
-            confirm: None,
-            confirm_presence: folio_ui::motion::Presence::new(false),
             dialog_focus: cx.focus_handle(),
             import: None,
             props: None,
@@ -1067,7 +1063,7 @@ impl DriveView {
             }
             "delete" | "backspace" if !self.selected.is_empty() => {
                 let ids = self.selected.clone();
-                self.request_delete(ids, window, cx);
+                self.request_delete(ids, cx);
                 cx.stop_propagation();
             }
             "v" if (m.control || m.platform) && !m.alt => {
@@ -1373,7 +1369,7 @@ impl DriveView {
                     let ids = self.selected.clone();
                     move |this, _, window, cx| this.save_many(ids.clone(), window, cx)
                 })))
-                .child(self.pill(t, "dv-sel-del", IconName::Trash2, folio_i18n::tr_static!("common-delete"), false).on_click(cx.listener(move |this, _, window, cx| this.request_delete(ids2.clone(), window, cx))))
+                .child(self.pill(t, "dv-sel-del", IconName::Trash2, folio_i18n::tr_static!("common-delete"), false).on_click(cx.listener(move |this, _, _, cx| this.request_delete(ids2.clone(), cx))))
                 .child(self.icon_btn(t, "dv-sel-clear", IconName::X, false).on_click(cx.listener(|this, _, _, cx| {
                     this.selected.clear();
                     cx.notify();
@@ -1516,7 +1512,7 @@ impl DriveView {
                 .group("dv-tile")
                 .relative()
                 .w(px(TILE_W))
-                .h(px(TILE_H))
+                .min_h(px(TILE_H))
                 .p(t.space_2)
                 .flex()
                 .flex_col()
@@ -1534,7 +1530,6 @@ impl DriveView {
                     div()
                         .w_full()
                         .flex_none()
-                        .h(px(16.))
                         .truncate()
                         .text_center()
                         .text_size(t.text_xs)
@@ -1597,7 +1592,7 @@ impl DriveView {
 
     fn render_list(&self, t: &Tokens, rows: &[Row], searching: bool, cx: &Context<Self>) -> AnyElement {
         let head = div()
-            .h(px(26.))
+            .min_h(px(26.))
             .px(t.space_3)
             .flex()
             .items_center()
@@ -1622,7 +1617,7 @@ impl DriveView {
                 .id(("dv-row", i))
                 .relative()
                 .child(self.probe(&row.id))
-                .h(px(38.))
+                .min_h(px(38.))
                 .px(t.space_3)
                 .flex()
                 .items_center()
@@ -1684,7 +1679,8 @@ impl DriveView {
         };
         div()
             .w_full()
-            .h(px(150.))
+            .min_h(px(150.))
+            .py(t.space_4)
             .flex()
             .flex_col()
             .items_center()
@@ -1824,7 +1820,7 @@ impl DriveView {
                 })));
                 rows.push(sep());
                 let m = ids.clone();
-                rows.push(item("dv-m-del".into(), Some(IconName::Trash2), if n > 1 { tr!("views-drive-del-n", count = n) } else { folio_i18n::tr_static!("views-drive-delete-ellipsis").into() }, false, true, 0., Box::new(move |v, window, cx| v.request_delete(m.clone(), window, cx))));
+                rows.push(item("dv-m-del".into(), Some(IconName::Trash2), if n > 1 { tr!("views-drive-del-n", count = n) } else { folio_i18n::tr_static!("views-drive-delete-ellipsis").into() }, false, true, 0., Box::new(move |v, _, cx| v.request_delete(m.clone(), cx))));
             }
             Menu::Folder(id) => {
                 let n = self.selected.len().max(1);
@@ -1854,7 +1850,7 @@ impl DriveView {
                 })));
                 rows.push(sep());
                 let m = ids.clone();
-                rows.push(item("dv-m-del".into(), Some(IconName::Trash2), if n > 1 { tr!("views-drive-del-n", count = n) } else { folio_i18n::tr_static!("views-drive-delete-folder").into() }, false, true, 0., Box::new(move |v, window, cx| v.request_delete(m.clone(), window, cx))));
+                rows.push(item("dv-m-del".into(), Some(IconName::Trash2), if n > 1 { tr!("views-drive-del-n", count = n) } else { folio_i18n::tr_static!("views-drive-delete-folder").into() }, false, true, 0., Box::new(move |v, _, cx| v.request_delete(m.clone(), cx))));
                 if n == 1 {
                     rows.push(div().px(t.space_2).py(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("views-drive-folder-del-note")).into_any_element());
                 }
@@ -2108,7 +2104,7 @@ impl Render for DriveView {
         self.item_bounds.borrow_mut().clear();
         let (files, folders) = self.data.as_ref().map(|d| d.counts(if searching { None } else { self.cwd.as_deref() })).unwrap_or((0, 0));
         let (files, folders) = if searching { (rows.iter().filter(|r| !r.folder).count(), rows.iter().filter(|r| r.folder).count()) } else { (files, folders) };
-        let overlays: Vec<AnyElement> = [self.render_viewer(&t, window, cx), self.render_confirm(window, cx), self.render_import(&t, window, cx)].into_iter().flatten().collect();
+        let overlays: Vec<AnyElement> = [self.render_viewer(&t, window, cx), self.render_import(&t, window, cx)].into_iter().flatten().collect();
         let view_cx: &Context<Self> = cx;
 
         let probe = {

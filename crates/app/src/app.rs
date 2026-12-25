@@ -258,6 +258,8 @@ pub struct FolioApp {
     pub(crate) sidebar_scroll: UniformListScrollHandle,
     pub(crate) sidebar_message: Option<(SharedString, bool)>,
     pub(crate) sidebar_focus: FocusHandle,
+    /// Has the keys when what had them is gone (a menu, a dialog): the shortcuts and Escape still arrive.
+    pub(crate) keys_focus: FocusHandle,
     /// Drag and drop, inline rename and «Mover a…» in the page tree (`tree_ui.rs`).
     pub(crate) tree_ui: crate::tree_ui::TreeUi,
     pub(crate) tabs: Tabs,
@@ -301,7 +303,6 @@ pub struct FolioApp {
     pub(crate) perf: Rc<RefCell<Perf>>,
     /// Stress mode: nothing is stored.
     pub(crate) in_memory: bool,
-    open_largest: bool,
     bench_round: u32,
     bench_blocks: usize,
     _startup_task: Option<Task<()>>,
@@ -530,6 +531,7 @@ impl FolioApp {
             sidebar_scroll: UniformListScrollHandle::new(),
             sidebar_message: None,
             sidebar_focus: cx.focus_handle(),
+            keys_focus: cx.focus_handle(),
             tree_ui: Default::default(),
             tabs: Tabs::new(),
             trash_target: None,
@@ -561,7 +563,6 @@ impl FolioApp {
             save_state: SaveState::Saved,
             perf,
             in_memory: false,
-            open_largest: startup.open_largest,
             bench_round: 0,
             bench_blocks: 0,
             _startup_task: None,
@@ -794,17 +795,11 @@ impl FolioApp {
                     self.panel = Presence::new(open);
                 }
                 self.page.update(cx, |p, cx| p.set_empty("", cx));
-                if self.open_largest {
-                    match n.largest_page.and_then(|id| self.rows.iter().position(|r| r.id == id)) {
-                        Some(ix) => {
-                            let id = self.rows[ix].id.clone();
-                            self.go_to(&id, Dest::Current, None, false, cx);
-                        }
-                        None => self.page.update(cx, |p, cx| p.set_empty(folio_i18n::tr!("shell-app-no-blocks"), cx)),
-                    }
-                } else {
+                // (only when starting with `--open-largest`)
+                match n.largest_page.and_then(|id| self.rows.iter().find(|r| r.id == id)).map(|r| r.id.clone()) {
+                    Some(id) => self.go_to(&id, Dest::Current, None, false, cx),
                     // A notebook opens at its Home, whether Folio starts, it is unlocked or another one was open.
-                    self.show_main(crate::screens::MainView::Home, cx);
+                    None => self.show_main(crate::screens::MainView::Home, cx),
                 }
             }
         }
@@ -818,6 +813,12 @@ impl FolioApp {
         if self.in_memory || self.notebook_id.as_deref() == Some(id) {
             return;
         }
+        // The rest of the app can be used while something is imported or exported: it needs this notebook.
+        if self.impex_running(cx) {
+            self.toast_info(folio_i18n::tr!("data-impex-wait"), cx);
+            return;
+        }
+        self.impex_leave(cx);
         let leaving = self.backup_target();
         self.close_settings_tab(cx);
         self.close_notebook(cx);

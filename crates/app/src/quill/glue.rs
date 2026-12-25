@@ -80,6 +80,7 @@ impl FolioApp {
                     });
                 }
             }
+            QuillEvent::SetupShown => self.only_flow(crate::ask::Flow::Setup, cx),
             QuillEvent::Toast { message, error } => {
                 if *error {
                     self.toast_error(message.clone(), cx);

@@ -168,13 +168,25 @@ impl FolioApp {
             self.cloud_ui.share.again = true;
             return;
         }
+        let data = self.cloud.read(cx).data_dir().to_path_buf();
         let t = self.cloud.update(cx, |c, cx| {
             c.with_account(
                 |a| async move {
                     if let Err(e) = a.settle_teams().await {
                         crate::diag::warn("cloud: could not finish what waits in the teams", &[("error", crate::diag::err(&e))]);
                     }
-                    let list = a.notebooks().await?;
+                    let mut list = a.notebooks().await?;
+                    // One a team gave to this person comes without a name of theirs: the one it has here.
+                    if list.iter().any(|n| n.owned && n.name.is_none()) {
+                        let here = super::notebooks::copies_in(&data);
+                        for nb in list.iter_mut().filter(|n| n.owned && n.name.is_none()) {
+                            let Some((_, copy)) = here.iter().find(|(id, _)| *id == nb.id) else { continue };
+                            match a.name_notebook(nb.id, &copy.name).await {
+                                Ok(()) => nb.name = Some(copy.name.clone()),
+                                Err(e) => crate::diag::warn("cloud: a notebook stays without its name", &[("error", crate::diag::err(&e))]),
+                            }
+                        }
+                    }
                     let mut came = Vec::new();
                     for nb in list.iter().filter(|n| n.owned) {
                         match a.settle_sharing(nb.id, None).await {

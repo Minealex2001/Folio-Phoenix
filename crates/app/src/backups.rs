@@ -851,6 +851,7 @@ impl FolioApp {
             })
             .ok();
         });
+        self.only_flow(crate::ask::Flow::Restore, cx);
         self.bk.restore = Some(RestoreFlow { path, step: RestoreStep::Checking, prog, cancel, task: Some(task), brought });
         let hold = tokens(cx).motion_base;
         self.bk.restore_presence.set(true, hold, cx);

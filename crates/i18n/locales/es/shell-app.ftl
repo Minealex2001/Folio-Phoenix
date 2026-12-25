@@ -7,7 +7,6 @@ shell-app-errors-notice = { $count ->
 shell-app-view-report = Ver informe
 shell-app-opening = Abriendo la libreta…
 shell-app-no-pages = Aún no hay páginas. Pulsa { $shortcut }
-shell-app-no-blocks = Ninguna página tiene bloques
 shell-app-page-load-failed = No se pudo cargar esta página: { $error }
 shell-app-tree-failed = No se pudo leer la lista de páginas: { $error }
 shell-app-page-create-failed = No se pudo crear la página: { $error }

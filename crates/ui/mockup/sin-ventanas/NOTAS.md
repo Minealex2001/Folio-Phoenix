@@ -20,5 +20,16 @@ Abajo, una sola palabra: «Sincronizado» si la libreta está en la nube y «Gua
 - Hecho (2026-12-25): una página, una carpeta vacía o una sección vacía va a la papelera sin preguntar, con «Deshacer». Solo se pregunta cuando hay que
   elegir qué pasa con lo de dentro.
 - Hecho (2026-12-25): Ajustes en una pestaña; «Enlaces» plegado al pie de «Esquema», sin icono propio.
+- Hecho (2026-12-25): «Añadir desde la libreta» de Drive, junto al puntero.
 - Durante el primer uso no hay pestañas: allí «En Folio Cloud» y la papelera de libretas siguen siendo ventanas.
-- Falta: el resto de ventanas.
+- Hecho (2026-12-25), el resto:
+  - Preguntan en su propia fila (`ask::ask_row`): papelera, conversaciones y conexiones de Quill, audio de una reunión,
+    calendario propio.
+  - Se hacen, con «Deshacer»: borrar una reunión, archivos de Drive, desconectar una cuenta de calendario.
+  - Junto al puntero (`Dialog::beside`): eliminar una carpeta o una sección, «Mover a…», alcance de una repetición,
+    «Descargar Folio», preguntas cortas de Folio Cloud.
+  - En la columna derecha, con la app usable detrás (`ask::aside`, `Dialog::side`): evento, nueva reunión, conectar
+    calendarios, importar y exportar, restaurar una copia, conexión de Quill, importar memoria, espacio y «Tus datos».
+    Solo hay una a la vez (`ask::Flow`) y Esc la cierra.
+- Siguen en una ventana: contraseñas y cuenta, permisos de Quill, borrados de la nube, invitación a una libreta y
+  avisos de fallo.

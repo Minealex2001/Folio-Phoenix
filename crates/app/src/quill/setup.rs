@@ -174,6 +174,11 @@ impl Setup {
         }
     }
 
+    /// Downloading, signing in or trying a connection.
+    pub(crate) fn working(&self) -> bool {
+        self.work.is_some() || self.testing
+    }
+
     pub fn cancel_work(&mut self) {
         self.work = None;
         self.poll = None;
@@ -793,12 +798,13 @@ impl QuillHub {
         let mut d = Dialog::new(title)
             .subtitle(subtitle)
             .icon(if self.setup.path == Some(Path::Copilot) && self.setup.stage == Stage::Detail { IconName::BrandCopilot } else { IconName::Sparkles }, false)
-            .width(px(600.))
+            .width(px(520.))
             .layer(true)
             .leaving(leaving)
             .epoch(self.setup_presence.epoch())
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.close_setup(cx)))
             .child(body);
+        d = crate::ask::aside(d, true, &t);
         match self.setup.stage {
             Stage::Choose => {
                 d = d
