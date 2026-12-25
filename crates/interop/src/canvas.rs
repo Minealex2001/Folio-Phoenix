@@ -64,12 +64,18 @@ pub fn markdown(text: &str) -> String {
 }
 
 /// The HTML of a canvas block: the SVG inline, scaled to the column.
-pub fn html(text: &str, image: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> String {
-    match svg(text, &SvgStyle::default(), image) {
+pub(crate) fn html(text: &str, links: &mut crate::export::PageLinks) -> String {
+    match svg(text, &SvgStyle::default(), &mut |a| links.image_bytes(a)) {
+        Some(s) if links.on_web() => {
+            let about = crate::html::esc(&summary(text));
+            // One with too many pictures goes without them.
+            let s = if s.len() <= crate::web::MAX_FILE { s } else { svg(text, &SvgStyle::default(), &mut |_| None).unwrap_or_default() };
+            format!("<figure class=\"canvas\"><img alt=\"{about}\" src=\"{}\"></figure>", links.picture(None, "image/svg+xml", s.into_bytes()))
+        }
         Some(s) => {
             let body = s.split_once("?>").map(|(_, b)| b.trim_start()).unwrap_or(&s);
-            let body = body.replacen("<svg ", "<svg style=\"max-width:100%;height:auto;border:1px solid #e3e6e1;border-radius:8px\" role=\"img\" ", 1);
-            format!("<figure class=\"canvas\" style=\"margin:.6em 0\">{body}<figcaption>{}</figcaption></figure>", crate::html::esc(&summary(text)))
+            let body = body.replacen("<svg ", "<svg role=\"img\" ", 1);
+            format!("<figure class=\"canvas\">{body}<figcaption>{}</figcaption></figure>", crate::html::esc(&summary(text)))
         }
         None => format!("<p class=\"note\">{}</p>", crate::html::esc(&summary(text))),
     }

@@ -7,6 +7,7 @@
 //! * Markdown import ([`import`]): files, folders (an Obsidian vault, a Folio export) and ZIPs,
 //!   including Notion's "Markdown & CSV" export. Everything lands in one transaction.
 //! * HTML and PDF export of the same page trees.
+//! * A page to publish on the web, and making one somebody published one's own ([`web`]).
 //!
 //! No GPUI and nothing platform specific: paths through `std::path`, file names safe on Windows,
 //! macOS and Linux. Imported content is untrusted: see `zipx` and `import` for the limits.
@@ -33,6 +34,7 @@ pub mod task_block;
 pub mod names;
 mod pdf;
 mod table;
+pub mod web;
 mod zipx;
 
 use std::sync::Mutex;

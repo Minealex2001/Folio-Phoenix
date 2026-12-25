@@ -27,6 +27,21 @@ pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// Rename a notebook's folder. Windows refuses while any program has a file of it open, and an antivirus or the
+/// search index often do for a moment: it is tried again for a while.
+fn move_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = if cfg!(windows) { 20 } else { 0 };
+    loop {
+        match fs::rename(from, to) {
+            Err(e) if tries > 0 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                tries -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            r => return r,
+        }
+    }
+}
+
 fn meta_path(dir: &Path) -> PathBuf {
     dir.join("notebook.json")
 }
@@ -150,7 +165,7 @@ pub fn move_to_trash(data: &Path, id: &str, now_ms: u64) -> std::io::Result<()> 
             fs::remove_dir_all(&to)?;
         }
         fs::write(from.join("trashed.json"), json!({"trashedMs": now_ms}).to_string())?;
-        fs::rename(&from, &to).inspect_err(|_| {
+        move_dir(&from, &to).inspect_err(|_| {
             let _ = fs::remove_file(from.join("trashed.json"));
         })
     })();
@@ -192,7 +207,7 @@ pub fn restore_from_trash(data: &Path, id: &str) -> std::io::Result<()> {
     if crate::fs::exists(&to) {
         return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "a notebook with that id exists"));
     }
-    let r = fs::create_dir_all(notebooks_dir(data)).and_then(|_| fs::rename(&from, &to));
+    let r = fs::create_dir_all(notebooks_dir(data)).and_then(|_| move_dir(&from, &to));
     if let Err(e) = &r {
         folio_log::error("notebook: could not take out of the trash", &[("id", folio_log::text(id)), ("error", folio_log::err(e))]);
         return r;

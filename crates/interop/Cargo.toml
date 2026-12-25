@@ -15,7 +15,11 @@ folio-i18n.workspace = true
 folio-log.workspace = true
 folio-core.workspace = true
 folio-store = { path = "../store" }
+# What a published page is made of (`web.rs`).
+folio-cloud-proto = { path = "../cloud-proto" }
+serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.11"
 anyhow.workspace = true
 uuid = { version = "1", features = ["v4"] }
 # CommonMark + GFM parser (tables, task lists, strikethrough, alerts, wikilinks). MIT.

@@ -234,10 +234,10 @@ fn html_and_pdf_exports() {
     let h = dir.path().join("p.html");
     export_to(&a, ExportFormat::Html, ExportScope::Page("raiz".into()), &h, false);
     let html = std::fs::read_to_string(&h).unwrap();
-    assert!(html.contains("<mark style=\"background: #FFF3A3\">resaltado</mark>") && html.contains("<mark style=\"background: #BBFABB\">verde</mark>"), "{html}");
+    assert!(html.contains("<mark class=\"hl-yellow\">resaltado</mark>") && html.contains("<mark class=\"hl-green\">verde</mark>"), "{html}");
     assert!(html.contains("<h1") && html.contains("data:image/png;base64,") && !html.contains("<script"), "{html}");
     // Equations and diagrams are drawn (SVG), with their source as the alternative text.
-    assert!(html.contains("class=\"equation\"") && html.contains("class=\"mermaid\"") && html.contains("data:image/svg+xml;base64,"), "{html}");
+    assert!(html.contains("class=\"equation drawn\"") && html.contains("class=\"mermaid drawn\"") && html.contains("data:image/svg+xml;base64,"), "{html}");
     let p = dir.path().join("p.pdf");
     export_to(&a, ExportFormat::Pdf, ExportScope::Page("raiz".into()), &p, false);
     let pdf = std::fs::read(&p).unwrap();

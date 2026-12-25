@@ -279,7 +279,13 @@ pub fn render(lang: Lang, src: &str, em_px: f32, pal: &Palette, scale: Option<f3
         Ok((r, bmp))
     };
     #[cfg(not(target_arch = "wasm32"))]
-    return guard::run(DEADLINE, draw)?;
+    {
+        // Reading the system's fonts for the first time is not the source's fault: it does not count in its time.
+        if scale.is_some() {
+            raster::fonts();
+        }
+        return guard::run(DEADLINE, draw)?;
+    }
     #[cfg(target_arch = "wasm32")]
     return guard::run_here(what, draw)?;
 }

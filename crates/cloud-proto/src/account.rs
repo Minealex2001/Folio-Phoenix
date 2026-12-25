@@ -65,6 +65,11 @@ impl AccountKey {
         crypto::hkdf32(&self.0[..], AK_SALT, &[b"notebook-backup", account.as_bytes(), backup.as_bytes()])
     }
 
+    /// Seals what the account keeps of a page it published (`page.rs`).
+    pub(crate) fn page_key(&self, account: Uuid, page: Uuid) -> Zeroizing<[u8; 32]> {
+        crypto::hkdf32(&self.0[..], AK_SALT, &[b"published-page", account.as_bytes(), page.as_bytes()])
+    }
+
     fn identity_key(&self, account: Uuid) -> Zeroizing<[u8; 32]> {
         crypto::hkdf32(&self.0[..], AK_SALT, &[b"identity", account.as_bytes()])
     }

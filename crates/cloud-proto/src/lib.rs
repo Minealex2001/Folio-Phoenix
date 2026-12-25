@@ -24,6 +24,7 @@
 //! - [`team`]: a team: its signed document, its identity and key, its invitations.
 //! - [`backup`]: a notebook's backup, sealed in pieces with the account key.
 //! - [`versions`]: a page's versions (its history), sealed with the notebook keys.
+//! - [`page`]: a page published in the web: its files, the HTML that is taken, the private link.
 //! - [`api`]: HTTP bodies of the account and key routes.
 //!
 //! Formats and labels: docs/FOLIO_CLOUD_CRIPTO.md.
@@ -42,6 +43,7 @@ pub mod keys;
 pub mod link;
 pub mod names;
 pub mod opaque;
+pub mod page;
 pub mod pin;
 pub mod prf;
 pub mod recovery;
