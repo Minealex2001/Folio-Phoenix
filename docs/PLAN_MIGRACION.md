@@ -1946,6 +1946,8 @@ estaba ya antes», no solo por MCP.
 - **Fallo encontrado al sincronizar** (2026-12-26, lo vio una prueba al azar de la CI; ya estaba en `master`): si un equipo borraba una
   página para siempre y otro la conservaba, al volver podían faltarle cambios antiguos del primero, que numeraba los nuevos igual; la
   página dejaba de fusionarse. Ahora sigue con otra identidad de escritura (`crdt/io.rs`, `write_as`).
+- **Un aviso que se podía perder al conectar** (2026-12-26, también de la CI): si Folio conectaba antes de que la ventana escuchara, no
+  se enteraba de las invitaciones pendientes. El motor guarda lo que pasa desde que arranca (`Engine::first_events`).
 - Para probarlo: `FOLIO_TEST_HEALTH=1` (debug) comprueba el archivo al segundo de abrir. Recorrido en Linux bajo Xvfb; Windows y macOS,
   solo en CI.
 

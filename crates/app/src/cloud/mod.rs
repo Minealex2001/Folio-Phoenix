@@ -915,7 +915,7 @@ impl Cloud {
     /// Follow the engine's status and events until it stops.
     fn watch(&mut self, engine: &Engine, cx: &mut Context<Self>) {
         let mut status = engine.status();
-        let events = engine.events();
+        let events = engine.first_events();
         let pump = cx.spawn(async move |this, cx| live::pump(this, events, cx).await);
         self._watch = Some(cx.spawn(async move |this, cx| {
             let _pump = pump;

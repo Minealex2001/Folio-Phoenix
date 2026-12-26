@@ -217,7 +217,7 @@ async fn invited_before_having_an_account() {
     a.acct.invite(nb, "Casa", Some("new@example.test"), Role::Reader).await.unwrap();
     let mut events = {
         let e = a.acct.start_engine(a.cfg.clone());
-        let r = e.events();
+        let r = e.first_events();
         std::mem::forget(e);
         r
     };

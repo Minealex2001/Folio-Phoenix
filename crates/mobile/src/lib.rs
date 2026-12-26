@@ -582,7 +582,7 @@ impl Inner {
     }
 
     fn watch(self: &Arc<Self>, engine: &Engine) {
-        let (mut events, mut status) = (engine.events(), engine.status());
+        let (mut events, mut status) = (engine.first_events(), engine.status());
         let me = Arc::downgrade(self);
         self.rt.spawn(async move {
             loop {

@@ -515,6 +515,8 @@ pub struct Engine {
     tickets: AtomicU64,
     status: watch::Receiver<SyncStatus>,
     events: broadcast::Sender<SyncEvent>,
+    /// Listening since before it began, until [`Engine::first_events`] takes it.
+    first: Mutex<Option<broadcast::Receiver<SyncEvent>>>,
     /// For the work on a notebook that needs no connection ([`crate::mailbox`]).
     pub(crate) device: Arc<Device>,
     pub(crate) cfg: Arc<EngineConfig>,
@@ -524,7 +526,7 @@ impl Engine {
     pub fn start<T: Transport>(transport: T, device: Arc<Device>, cfg: EngineConfig) -> Engine {
         let (cmd, rx) = mpsc::unbounded_channel();
         let (status_tx, status) = watch::channel(SyncStatus { state: SyncState::Connecting, conflicts: 0, notebooks: BTreeMap::new() });
-        let (events, _) = broadcast::channel(EVENTS_BUFFER);
+        let (events, first) = broadcast::channel(EVENTS_BUFFER);
         let (urgent, waiting) = watch::channel(0);
         let urgent = Arc::new(urgent);
         let (device2, cfg2) = (device.clone(), Arc::new(cfg.clone()));
@@ -553,7 +555,7 @@ impl Engine {
             posts: HashMap::new(),
         };
         rt::spawn(core.run(rx));
-        Engine { cmd, urgent, tickets: AtomicU64::new(0), status, events, device: device2, cfg: cfg2 }
+        Engine { cmd, urgent, tickets: AtomicU64::new(0), status, events, first: Mutex::new(Some(first)), device: device2, cfg: cfg2 }
     }
 
     fn send(&self, c: Cmd) -> Result<()> {
@@ -602,6 +604,13 @@ impl Engine {
 
     pub fn status(&self) -> watch::Receiver<SyncStatus> {
         self.status.clone()
+    }
+
+    /// Events since the engine began, for whoever started it: it may be connected, and have said so, before anyone
+    /// listens. Only once; then, [`Engine::events`].
+    pub fn first_events(&self) -> broadcast::Receiver<SyncEvent> {
+        let first = self.first.lock().unwrap_or_else(|e| e.into_inner()).take();
+        first.unwrap_or_else(|| self.events())
     }
 
     /// Events from now on. The receiver ends (`RecvError::Closed`) when the engine stops; it does
