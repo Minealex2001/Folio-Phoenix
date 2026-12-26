@@ -271,7 +271,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 2 | Barra de acciones debajo de bloques grandes (base de datos, columnas) | Hecho | De otra forma: las acciones están en el asa y en el menú del bloque, y los bloques grandes llevan las suyas en su cabecera | |
 | 2 | Botones `+` de fila y columna en las tablas, y menú de pegar y eliminar | Hecho | Pegar en una celda reparte lo copiado de una hoja de cálculo o de una tabla Markdown | |
 | 2 | Asa para redimensionar imagen | Hecho | | |
-| 2 | Asa para redimensionar vídeo, embed, archivo y Spotify | Falta | Solo la imagen tiene asa; vídeo, PDF y embeds tienen altura fija | Beta |
+| 2 | Asa para redimensionar vídeo, embed, archivo y Spotify | Hecho | Asa en imagen, vídeo, PDF y embeds |  |
 
 ### §3 Tipos de bloque
 
@@ -307,7 +307,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 3 | `template_button` Botón de plantilla | Hecho | | |
 | 3 | `column_list` Columnas | Hecho | | |
 | 3 | `canvas` Lienzo | Hecho | | |
-| 3 | `embed` Web o YouTube incrustado | A medias | Tarjeta con vista previa que abre el navegador; sin reproductor incrustado | Beta |
+| 3 | `embed` Web o YouTube incrustado | A medias | Tarjeta con vista previa y tamaño a elegir que abre el navegador; sin reproductor incrustado (GPUI no tiene vista web) |  |
 | 3 | `task` Tarea enriquecida (no está en el menú `/`) | Hecho | Mismo JSON que la anterior | |
 | 3 | Kanban: columnas, tarjetas ligadas a tareas | Hecho | | |
 | 3 | Kanban: cambiar entre tablero y editor clásico | Hecho | «Ocupar toda la página» en el menú del bloque y «Volver a la página» | |
@@ -326,8 +326,8 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 3 | Tarjetas bloqueadas en rojo y tachadas, sin arrastre | Hecho | | |
 | 3 | Aviso si hay varios tableros en la página | No se migra | En la nueva todos funcionan: cada tablero tiene sus columnas y enseña las tareas de la página | |
 | 3 | Tarea: etiquetas y persona asignada | Hecho | Se guardan y se buscan | |
-| 3 | Tarea: estimación, puntos de historia, propiedades propias, «bloqueada por» | A medias | Estimación y puntos se editan; propiedades propias solo se conservan; falta «bloqueada por» | Beta |
-| 3 | Tarea: metadatos de IA (generada, confianza, fecha sugerida) | Por decidir | Quill ya marca los bloques que escribe; ¿hace falta también en cada tarea? | |
+| 3 | Tarea: estimación, puntos de historia, propiedades propias, «bloqueada por» | Hecho | Estimación y puntos se editan; «bloqueada por» y propiedades propias no tenían interfaz en la anterior: se conservan al importar |  |
+| 3 | Tarea: metadatos de IA (generada, confianza, fecha sugerida) | No se migra | La anterior los guardaba sin enseñarlos; se conservan al importar |  |
 | 3 | Tarea en el editor: casilla, barra rápida y vista ampliada | Hecho | | |
 | 3 | Mover un bloque de tarea a otra página | Hecho | Desde el menú del bloque y desde la hoja de la tarea, con «Deshacer» | |
 | 3 | Selector de tipo de bloque («Convertir en») | Hecho | Texto, código, tabla, ecuación, Mermaid, aviso y desplegable (PR #42) | |
@@ -471,7 +471,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 17 | Imagen desde una URL | Hecho | Con «Cargar imagen» | |
 | 17 | Un párrafo con una URL de imagen pasa a ser imagen | Hecho | Al pulsar Enter | |
 | 17 | Vídeo desde el disco | Hecho | | |
-| 17 | Vídeo desde una URL | A medias | Con dirección web queda como tarjeta; solo se reproducen archivos locales | Beta |
+| 17 | Vídeo desde una URL | Hecho | Una dirección que acaba en un vídeo o un audio se reproduce en la página; en la web, solo de los sitios que lo permiten |  |
 | 17 | Audio desde el disco | Hecho | Audio desde el disco suena dentro de la página | |
 | 17 | Archivo adjunto con nombre, tamaño y abrir | Hecho | | |
 | 17 | Medios cifrados de las salas de colaboración | Hecho | Los adjuntos de libretas compartidas suben y bajan cifrados | |
@@ -480,7 +480,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 19 | Pegar URL: como enlace | Hecho | | |
 | 19 | Pegar URL: como embed | Hecho | «Insertar con vista previa» | |
 | 19 | Pegar URL: como marcador, con el título de la web | Hecho | | |
-| 19 | Pegar URL: como mención con el título; marca de YouTube | Falta | Hay marcador con título; no hay enlace con título ni marca de YouTube al pegar |
+| 19 | Pegar URL: como mención con el título; marca de YouTube | Hecho | «Enlace con su título» y marcador, también de YouTube |
 | 19 | Pegar Markdown de varias líneas como bloques | Hecho | También en columnas; el Ctrl+V real lo prueba el dueño | |
 
 ### §20 y §50 Reuniones
@@ -797,7 +797,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 34 | Importar una copia desde Folio Cloud | Hecho | Primera opción de «¿Qué quieres traer?» | |
 | 34 | Importar desde Notion | Hecho | | |
 | 34 | Lista «Primera semana» en Inicio | Hecho | | |
-| 34 | Tarjeta de invitado de Folio Cloud | Falta | Sin tarjeta en Inicio; Ajustes sin sesión presenta Folio Cloud | |
+| 34 | Tarjeta de invitado de Folio Cloud | Hecho | El módulo «Folio Cloud» sin sesión |  |
 | 35 | Comprobar versiones en GitHub | Hecho | | |
 | 35 | Aviso al arrancar y en «Acerca de» | A medias | Aviso en barra de estado y «Acerca de»; sin diálogo al arrancar | AA |
 | 35 | Notas de la versión antes de actualizar | Hecho | | |
@@ -849,10 +849,10 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 42 | Ajuste «Abrir en Inicio» tras desbloquear | No se migra | Siempre se abre en Inicio (dueño, 2026-12-24) | |
 | 42 | Saludo según la hora | Hecho | | |
 | 42 | Fecha y hora destacadas | Hecho | Fecha y saludo; la hora, con el módulo «Reloj» | |
-| 42 | Reloj: 12 o 24 horas, segundos, zona horaria | Falta | Reloj fijo HH:MM; sin 12/24, segundos ni zona horaria |
-| 42 | Una o dos columnas, automático o forzado | A medias | Dos o una columna según el ancho; no se puede forzar |
+| 42 | Reloj: 12 o 24 horas, segundos, zona horaria | Hecho | «Personalizar Inicio»: 12 horas, segundos y zona horaria |
+| 42 | Una o dos columnas, automático o forzado | Hecho | Automático, una o dos, en «Personalizar Inicio» |
 | 42 | Reordenar, mostrar y ocultar módulos | Hecho | «Personalizar Inicio»: arrastrar, subir, ocultar y añadir módulos |
-| 42 | Módulo Folio Cloud | Falta | No hay módulo Folio Cloud; «Libreta» solo dice que está en la nube | 1.0 |
+| 42 | Módulo Folio Cloud | Hecho | Cuenta, estado, espacio y conflictos; sin cuenta, «Entrar» |  |
 | 42 | Módulo estado de la libreta | Hecho | Módulo «Libreta»: cifrado, nube, tamaño, última copia |
 | 42 | Módulo de bienvenida | Hecho | «Primera semana» | |
 | 42 | Módulo novedades de la versión | Hecho | Módulo de novedades de la versión |
@@ -861,8 +861,8 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 42 | Módulo estadísticas | Hecho | Módulo «Libreta» cuenta páginas y tareas abiertas | |
 | 42 | Módulo recientes | Hecho | | |
 | 42 | Módulo tareas (14 días, franja semanal) | Hecho | «Hoy» y «Próximos días», junto a los eventos | |
-| 42 | Preguntar a la IA por esas tareas | Falta | Sin botón en Inicio para preguntar a Quill por las tareas | Beta |
-| 42 | Módulo accesos rápidos | A medias | Captura rápida: nota, tarea y evento; faltan grafo, plantillas, bloquear, importar | Beta |
+| 42 | Preguntar a la IA por esas tareas | Hecho | Módulo «Quill» de Inicio |  |
+| 42 | Módulo accesos rápidos | Hecho | Módulo «Accesos» |  |
 | 42 | Módulo consejo del día | Hecho | Módulo «Consejo del día» |
 | 42 | Módulo crear página | Hecho | Botón de nota en «Captura rápida» | |
 | 43 | Tareas de la libreta, sin tablero | Hecho | | |
@@ -883,27 +883,27 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 48 | Rejilla que se reordena arrastrando | Hecho | Los módulos de Inicio se reordenan arrastrando |
 | 48 | Editar, borrar y redimensionar cada widget | No se migra | Editar y redimensionar widgets era del editor visual; ocultar sí está |
 | 48 | Columnas según el ancho | Hecho | Las columnas de Inicio siguen al ancho disponible |
-| 48 | Widget `activity` | Falta | Sin módulo de actividad | Por decidir |
+| 48 | Widget `activity` | Hecho | Módulo «Actividad»: páginas y tareas; nada de Quill |  |
 | 48 | Widget `agenda` | Hecho | «Hoy» y «Próximos días», parte fija | |
-| 48 | Widget `ai` | Falta | Sin módulo de IA en Inicio | Beta |
-| 48 | Widget `bookmarks` | Falta | Sin módulo de marcadores |
-| 48 | Widget `books` | Falta | Sin decidir; en la anterior era una maqueta | |
+| 48 | Widget `ai` | Hecho | Módulo «Quill» |  |
+| 48 | Widget `bookmarks` | Hecho | Módulo «Marcadores» |
+| 48 | Widget `books` | No se migra | En la anterior era una maqueta sin datos |  |
 | 48 | Widget `calendar` | Hecho | Minicalendario, parte fija | |
 | 48 | Widget `clock` | Hecho | Módulo «Reloj» |
 | 48 | Widget `create_page` | Hecho | Botón de nota en «Captura rápida» | |
 | 48 | Widget `daily_notes` | No se migra | «Notas diarias» se quitó por decisión del dueño | |
-| 48 | Widget `database_view` | Falta | Sin módulo de vista de base de datos |
+| 48 | Widget `database_view` | Hecho | Módulo «Bases de datos»: lleva a cada una |
 | 48 | Widget `favorite_page` | Hecho | Módulo «Favoritos» |
-| 48 | Widget `folio_cloud` | Falta | Sin módulo Folio Cloud |
+| 48 | Widget `folio_cloud` | Hecho | Módulo «Folio Cloud» |
 | 48 | Widget `github` | Falta | Sin módulo de GitHub |
-| 48 | Widget `habits` | Falta | Sin módulo de hábitos |
+| 48 | Widget `habits` | Hecho | Módulo «Se repite»: las tareas que se repiten |
 | 48 | Widget `mini_stats` | A medias | «Libreta» da páginas, tareas y tamaño; sin bloques ni tiempo activo | Por decidir |
-| 48 | Widget `music` | Falta | Sin módulo en Inicio; el reproductor está al pie de la barra lateral | 1.0 |
+| 48 | Widget `music` | Hecho | Módulo «Música» |  |
 | 48 | Widget `onboarding` | Hecho | «Primera semana» | |
-| 48 | Widget `quick_actions` | A medias | Captura rápida: nota, tarea y evento; faltan los demás accesos | Beta |
+| 48 | Widget `quick_actions` | Hecho | Módulo «Accesos» y captura rápida |  |
 | 48 | Widget `recents` | Hecho | Parte fija | |
 | 48 | Widget `root_pages` | Hecho | Módulo de páginas principales | |
-| 48 | Widget `rss` | Falta | Sin decidir; en la anterior era una maqueta | |
+| 48 | Widget `rss` | No se migra | En la anterior era una maqueta sin datos |  |
 | 48 | Widget `search` | Hecho | Módulo «Buscar» | |
 | 48 | Widget `tasks` | Hecho | Parte fija | |
 | 48 | Widget `tip` | Hecho | Módulo de consejo |

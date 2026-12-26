@@ -66,6 +66,8 @@ pub struct MovieView {
     copy: Option<PathBuf>,
     picture: Option<(Arc<RenderImage>, f32, f32)>,
     speed: usize,
+    /// Of the web: nothing is asked of it until it is played.
+    far: Option<String>,
     /// Told to play before it was open.
     wanted: bool,
     /// Where the bar is being dragged to, from 0 to 1.
@@ -90,6 +92,7 @@ impl MovieView {
             copy: None,
             picture: None,
             speed: 0,
+            far: None,
             wanted: false,
             drag: None,
             moved: Instant::now(),
@@ -111,6 +114,14 @@ impl MovieView {
             Ok(File::Bytes(b)) => Source::Bytes(b),
             Err(why) => return self.fail(why, cx),
         };
+        self.open(source, cx);
+    }
+
+    pub fn set_far(&mut self, url: String) {
+        self.far = Some(url);
+    }
+
+    fn open(&mut self, source: Source, cx: &mut Context<Self>) {
         match Movie::open(source) {
             Ok(mut m) => {
                 let n = now(cx);
@@ -161,6 +172,12 @@ impl MovieView {
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         let play = !self.playing();
+        if let Some(url) = self.far.take() {
+            self.open(Source::Url(url), cx);
+            self.wanted = matches!(self.stage, Stage::Open(_));
+            self.moved = Instant::now();
+            return cx.notify();
+        }
         self.wanted = false;
         match &mut self.stage {
             Stage::Open(m) if !play => m.pause(),

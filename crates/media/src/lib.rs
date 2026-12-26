@@ -19,6 +19,8 @@ pub enum Source {
     File(PathBuf),
     /// For a browser, that has no files.
     Bytes(Vec<u8>),
+    /// A file of the web. In a browser, only of a site that lets others read it.
+    Url(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

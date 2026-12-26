@@ -83,6 +83,7 @@ impl FolioApp {
             CloudEvent::Account => {
                 self.cloud_sync_wanted(cx);
                 self.cloud_share_account(cx);
+                self.home_follow(cx);
                 cx.notify();
             }
             CloudEvent::Status => {
@@ -92,6 +93,7 @@ impl FolioApp {
                 self.cloud_conflicts_follow(cx);
                 self.cloud_share_follow(cx);
                 self.publish_follow(cx);
+                self.home_follow(cx);
                 cx.notify();
             }
             CloudEvent::LinkRequested(r) => self.cloud_link_requested(r.clone(), cx),

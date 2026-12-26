@@ -178,6 +178,19 @@ impl StatusUi {
 }
 
 impl FolioApp {
+    /// What Home says of Folio Cloud.
+    pub(crate) fn cloud_shelf(&self, cx: &App) -> crate::home::more::CloudShelf {
+        let c = self.cloud.read(cx);
+        let state = open_state(c);
+        let size = super::sync_dialog::space_label;
+        crate::home::more::CloudShelf {
+            email: c.email(),
+            conflicts: self.cloud_conflicts(cx).into_iter().map(|c| (c.id, c.title.to_string())).collect(),
+            space: c.info.as_ref().map(|i| if i.quota_bytes > 0 { tr!("cloud-set-space-of", used = size(i.used_bytes).as_str(), total = size(i.quota_bytes).as_str()) } else { size(i.used_bytes) }),
+            state: state.map(|s| (s.icon(), s.short())),
+        }
+    }
+
     /// The open notebook is in Folio Cloud too: the status bar says how that goes instead of «Guardado».
     pub(crate) fn open_is_synced(&self, cx: &App) -> bool {
         open_state(self.cloud.read(cx)).is_some()

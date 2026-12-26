@@ -30,11 +30,20 @@ pub enum HomePart {
     Notebook,
     News,
     Tip,
+    Shortcuts,
+    Quill,
+    Music,
+    Cloud,
+    Repeats,
+    Bookmarks,
+    Databases,
+    Activity,
 }
 
 impl HomePart {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 20] = [
         Self::Today, Self::Next, Self::Calendar, Self::Capture, Self::Writing, Self::Favorites, Self::Roots, Self::Search, Self::Clock, Self::Notebook, Self::News, Self::Tip,
+        Self::Shortcuts, Self::Quill, Self::Music, Self::Cloud, Self::Repeats, Self::Bookmarks, Self::Databases, Self::Activity,
     ];
 
     pub fn key(self) -> &'static str {
@@ -51,6 +60,14 @@ impl HomePart {
             Self::Notebook => "notebook",
             Self::News => "news",
             Self::Tip => "tip",
+            Self::Shortcuts => "shortcuts",
+            Self::Quill => "quill",
+            Self::Music => "music",
+            Self::Cloud => "cloud",
+            Self::Repeats => "repeats",
+            Self::Bookmarks => "bookmarks",
+            Self::Databases => "databases",
+            Self::Activity => "activity",
         }
     }
 
@@ -68,12 +85,20 @@ impl HomePart {
             Self::Notebook => folio_i18n::tr_static!("shell-home-part-notebook"),
             Self::News => folio_i18n::tr_static!("shell-home-part-news"),
             Self::Tip => folio_i18n::tr_static!("shell-home-part-tip"),
+            Self::Shortcuts => folio_i18n::tr_static!("shell-home-part-shortcuts"),
+            Self::Quill => "Quill",
+            Self::Music => folio_i18n::tr_static!("shell-home-part-music"),
+            Self::Cloud => "Folio Cloud",
+            Self::Repeats => folio_i18n::tr_static!("shell-home-part-repeats"),
+            Self::Bookmarks => folio_i18n::tr_static!("shell-home-part-bookmarks"),
+            Self::Databases => folio_i18n::tr_static!("shell-home-part-databases"),
+            Self::Activity => folio_i18n::tr_static!("shell-home-part-activity"),
         }
     }
 
     /// In the narrow column, at the right.
     pub fn at_side(self) -> bool {
-        matches!(self, Self::Calendar | Self::Capture | Self::Favorites | Self::Search | Self::Clock | Self::Notebook | Self::Tip)
+        !matches!(self, Self::Today | Self::Next | Self::Writing | Self::Roots | Self::News)
     }
 
     /// Last in its column, it takes the whole width under both.
@@ -169,6 +194,9 @@ pub struct Shelf {
     pub encrypted: bool,
     pub synced: bool,
     pub last_backup: Option<i64>,
+    pub cloud: super::more::CloudShelf,
+    /// Quill is on.
+    pub quill: bool,
 }
 
 /// A part on its way to another place.
@@ -311,6 +339,7 @@ impl HomeView {
             .gap(t.space_5)
             .child(head)
             .child(columns)
+            .child(self.look_options(parts.0.contains(&HomePart::Clock), t, cx))
             .child(div().flex().flex_col().gap(t.space_2).child(div().text_size(t.text_meta).text_color(t.text_muted).child(folio_i18n::tr!("shell-home-arrange-add"))).child(add))
             .into_any_element()
     }
@@ -318,7 +347,7 @@ impl HomeView {
     // -- the parts that do not come shown ----------------------------------------------------------
 
     /// `None`: it has nothing to say.
-    pub(super) fn part_extra(&mut self, p: HomePart, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn part_extra(&mut self, p: HomePart, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let col = || div().flex().flex_col().gap(t.space_1);
         Some(match p {
             HomePart::Favorites => {
@@ -357,11 +386,12 @@ impl HomeView {
                 el.into_any_element()
             }
             HomePart::Clock => {
-                let now = Clock::now();
+                let (now, look) = (Clock::now(), super::more::HomeLook::current(cx));
                 let ms = now.now_ms + now.offset_ms;
                 if self.tick.is_none() {
-                    // One look a minute, and only while it is drawn: what is not on screen does not ask again.
-                    let wait = web_time::Duration::from_millis(60_050 - ms.rem_euclid(60_000) as u64);
+                    // One look a minute (or a second), and only while it is drawn: what is not on screen does not ask again.
+                    let every = if look.seconds { 1_000 } else { 60_000 };
+                    let wait = web_time::Duration::from_millis((every + 50 - ms.rem_euclid(every)) as u64);
                     self.tick = Some(cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(wait).await;
                         this.update(cx, |this, cx| {
@@ -371,12 +401,21 @@ impl HomeView {
                         .ok();
                     }));
                 }
-                let min = (ms.rem_euclid(86_400_000) / 60_000) as u32;
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().font_family(t.title_family()).text_size(t.text_title * 1.5).line_height(gpui::relative(1.2)).text_color(t.text_strong).child(crate::cal_model::hm(min)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_end()
+                            .gap(t.space_1_5)
+                            .font_family(t.title_family())
+                            .line_height(gpui::relative(1.2))
+                            .child(div().text_size(t.text_title * 1.5).text_color(t.text_strong).child(look.time(ms).0))
+                            .child(div().pb(t.space_1_5).text_size(t.text_md).text_color(t.text_muted).child(look.time(ms).1)),
+                    )
                     .child(div().text_size(t.text_sm).text_color(t.text_muted).child(long_date(now.today())))
+                    .when(look.zone, |d| d.child(div().text_size(t.text_xs).text_color(t.text_faint).child(super::more::zone(now.offset_ms))))
                     .into_any_element()
             }
             HomePart::Notebook => {
@@ -420,7 +459,7 @@ impl HomeView {
                 let args = [("search", key("search")), ("quill", key("quill")), ("zen", key("zen"))];
                 col().child(self.heading(p.label(), t)).child(div().text_size(t.text_sm).text_color(t.text).child(tip(n, &args))).into_any_element()
             }
-            _ => return None,
+            other => return self.part_more(other, t, window, cx),
         })
     }
 

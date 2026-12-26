@@ -33,9 +33,9 @@ use crate::quill::keys::{self, KeyRef};
 use crate::quill::prefs::{CLOUD_ID, Connection, ENGINE_ID, QuillPrefs};
 
 /// Of `settings.json`.
-const APP: [&str; 23] = [
+const APP: [&str; 24] = [
     "appearance", "accent", "titleFont", "reduceMotion", "remoteImages", "linksOpen", "weekStart", "textBar", "enterNewBlock", "pageEmbeds", "phoneBar", "phonePull", "sidebarNav", "railNames",
-    "browserSearch", "browserSearchServer", "language", "shortcuts", "driveDeleteOriginalsOnUpload", "homeHeader/scene", "homeHeader/tint", "homeHeader/motion", "homeParts",
+    "browserSearch", "browserSearchServer", "language", "shortcuts", "driveDeleteOriginalsOnUpload", "homeHeader/scene", "homeHeader/tint", "homeHeader/motion", "homeParts", "homeLook",
 ];
 /// Of `meetings.json`.
 const MEET: [&str; 17] = [
@@ -835,7 +835,7 @@ pub fn name_of(k: &str, v: &str, w: &str) -> String {
         "quill/cloud/eu" => tr!("quillset-cloud-eu"),
         "quill/instructions" => tr!("quillset-set-own"),
         "quill/active" => tr!("cloud-prefs-model"),
-        "app/homeParts" => tr!("shell-home-arrange"),
+        "app/homeParts" | "app/homeLook" => tr!("shell-home-arrange"),
         _ if k.starts_with("app/homeHeader/") => tr!("shell-settings-home-header"),
         _ if k.starts_with("meet/") => tr!("cloud-prefs-meetings"),
         _ if k.starts_with("quill/web/") => tr!("cloud-prefs-web"),

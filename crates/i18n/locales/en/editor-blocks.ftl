@@ -98,6 +98,7 @@ editor-blocks-menu-bigger = Bigger
 editor-blocks-menu-link-copied = Link to block copied.
 editor-blocks-menu-create-page = Create page “{ $name }”
 editor-blocks-menu-paste-link = Link
+editor-blocks-menu-paste-titled = Link with its title
 editor-blocks-menu-paste-image = Image
 editor-blocks-menu-paste-bookmark = Bookmark
 editor-blocks-menu-paste-embed = Insert with preview

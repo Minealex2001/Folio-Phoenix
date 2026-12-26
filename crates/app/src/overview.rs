@@ -44,6 +44,8 @@ pub struct HomeRequest {
     pub month: u32,
     /// Local day (days since 1970-01-01) the user picked in the calendar.
     pub selected_day: Option<i64>,
+    /// The lists of blocks its parts show.
+    pub lists: crate::home::more::Wanted,
 }
 
 #[derive(Clone, Debug)]
@@ -65,6 +67,7 @@ pub struct HomeData {
     /// «Próximos eventos»: today and tomorrow (or the next days with something).
     pub agenda: Vec<crate::cal_home::AgendaRow>,
     pub activity: Vec<Activity>,
+    pub lists: crate::home::more::Lists,
     pub today_tasks: Vec<TaskItem>,
     /// True when `today_tasks` are overdue or due in the next 14 days; false when none has
     /// such a date and these are the open tasks of the latest edited pages.
@@ -122,6 +125,7 @@ pub fn load_with(s: &Store, req: &Request) -> Result<Overview> {
             d.event_days = c.event_days;
         }
         d.activity = s.recent_activity(ACTIVITY_LINES)?;
+        d.lists = crate::home::more::load(s, h.lists, &today)?;
         d.today_tasks = due_window(s.tasks(TaskFilter::Open, &today, None)?, &today, TODAY_TASKS);
         d.today_is_dated = !d.today_tasks.is_empty();
         if d.today_tasks.is_empty() {
@@ -203,7 +207,7 @@ mod tests {
         assert!(only_count.home.is_none() && only_count.tasks.is_none());
 
         let (y, m, _) = folio_store::queries::civil_from_days(clock.today());
-        let req = Request { clock, home: Some(HomeRequest { year: y as i32, month: m, selected_day: Some(clock.today()) }), tasks: true };
+        let req = Request { clock, home: Some(HomeRequest { year: y as i32, month: m, selected_day: Some(clock.today()), lists: Default::default() }), tasks: true };
         let all = load(&db, &req).unwrap();
         assert_eq!(all.tasks.as_ref().unwrap().len(), 1);
         let home = all.home.unwrap();
@@ -235,7 +239,7 @@ mod tests {
         s.cal_put_event(&OwnEvent { id: "e2".into(), calendar_id: "cal".into(), data: far }).unwrap();
         drop(s);
         let (y, m, _) = folio_store::queries::civil_from_days(today);
-        let req = Request { clock, home: Some(HomeRequest { year: y as i32, month: m, selected_day: None }), tasks: false };
+        let req = Request { clock, home: Some(HomeRequest { year: y as i32, month: m, selected_day: None, lists: Default::default() }), tasks: false };
         let home = load(&db, &req).unwrap().home.unwrap();
         assert_eq!(home.agenda.len(), 1);
         assert_eq!(home.agenda[0].title, "Cena");

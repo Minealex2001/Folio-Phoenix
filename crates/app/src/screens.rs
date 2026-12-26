@@ -385,7 +385,7 @@ impl FolioApp {
         let main = self.screens.main;
         let req = Request {
             clock: Clock::now(),
-            home: (main == MainView::Home).then(|| self.screens.home.read(cx).request()),
+            home: (main == MainView::Home).then(|| self.screens.home.read(cx).request(cx)),
             tasks: main == MainView::Tasks,
         };
         let gen_at_start = self.screens.local_gen;
@@ -658,7 +658,12 @@ impl FolioApp {
             HomeEvent::AddTask(task) => self.quick_add_task(task.clone(), cx),
             HomeEvent::Refresh => self.refresh_screens(Duration::ZERO, cx),
             HomeEvent::Header(h) => self.save_home_header(h.clone(), cx),
-            HomeEvent::Parts(p) => self.save_home_parts(p.clone(), cx),
+            HomeEvent::Parts(p) => {
+                self.save_home_parts(p.clone(), cx);
+                self.refresh_screens(Duration::ZERO, cx);
+            }
+            HomeEvent::Look(l) => self.save_home_look(*l, cx),
+            HomeEvent::Go(what) => self.home_go(what.clone(), cx),
             HomeEvent::HeaderFailed(message) => self.toast_error(*message, cx),
             HomeEvent::ShowTasks => self.show_main(MainView::Tasks, cx),
             HomeEvent::ShowMeetings => self.show_meetings(cx),

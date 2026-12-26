@@ -25,6 +25,8 @@ pub enum Plan {
 pub enum Choice {
     /// `[host](url)`.
     Link,
+    /// The same, with the name its web gives itself.
+    Titled,
     /// The block becomes a picture block with the URL.
     Image,
     /// The block becomes a bookmark card (address and host; no page is downloaded).
@@ -132,7 +134,7 @@ pub fn choices(url: &str) -> Vec<Choice> {
     if page_link(url).is_some() {
         return vec![Choice::Link, Choice::PageEmbed, Choice::Mention];
     }
-    let mut v = vec![Choice::Link];
+    let mut v = vec![Choice::Link, Choice::Titled];
     if looks_like_image(url) {
         v.push(Choice::Image);
     }
@@ -146,7 +148,7 @@ pub fn choices(url: &str) -> Vec<Choice> {
 /// The text a choice inserts (`Image` converts the block instead and has none).
 pub fn text_for(choice: Choice, url: &str) -> Option<String> {
     match choice {
-        Choice::Link => Some(link_markdown(host_of(url).unwrap_or(url), url)),
+        Choice::Link | Choice::Titled => Some(link_markdown(host_of(url).unwrap_or(url), url)),
         Choice::Text => Some(url.to_string()),
         Choice::Image | Choice::Bookmark | Choice::Embed | Choice::Page | Choice::PageEmbed | Choice::Mention => None,
     }
@@ -265,8 +267,8 @@ mod tests {
 
     #[test]
     fn menu_offers_only_what_can_be_shown() {
-        assert_eq!(choices("https://e.com/page"), [Choice::Link, Choice::Bookmark, Choice::Embed, Choice::Page, Choice::Text]);
-        assert_eq!(choices("https://e.com/a.png"), [Choice::Link, Choice::Image, Choice::Bookmark, Choice::Embed, Choice::Page, Choice::Text]);
+        assert_eq!(choices("https://e.com/page"), [Choice::Link, Choice::Titled, Choice::Bookmark, Choice::Embed, Choice::Page, Choice::Text]);
+        assert_eq!(choices("https://e.com/a.png"), [Choice::Link, Choice::Titled, Choice::Image, Choice::Bookmark, Choice::Embed, Choice::Page, Choice::Text]);
         assert_eq!(text_for(Choice::Link, "https://www.e.com/page"), Some("[www.e.com](https://www.e.com/page)".into()));
         assert_eq!(text_for(Choice::Text, "https://e.com"), Some("https://e.com".into()));
         assert_eq!(text_for(Choice::Image, "https://e.com/a.png"), None);

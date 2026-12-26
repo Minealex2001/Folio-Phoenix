@@ -518,6 +518,11 @@ pub const PREVIEW_H: f32 = THUMB_H + STRIP_H + 2.;
 pub const TEXT_H: f32 = 76.;
 pub const COMPACT_H: f32 = 56.;
 
+/// What the web of `url` calls itself.
+pub fn title(url: &str) -> Option<String> {
+    ask(url).ok()?.0.title.filter(|t| !t.trim().is_empty())
+}
+
 /// What the card of `url` is, from what is known now (the list model uses this too).
 pub fn height(url: &str) -> f32 {
     if !attach::is_http_url(url) {

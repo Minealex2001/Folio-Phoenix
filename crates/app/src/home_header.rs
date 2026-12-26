@@ -746,6 +746,15 @@ impl FolioApp {
     /// Keep the parts of Home and their order.
     pub(crate) fn save_home_parts(&mut self, parts: crate::home::parts::HomeParts, cx: &mut Context<Self>) {
         self.settings.home_parts = parts;
+        self.save_home_prefs(cx);
+    }
+
+    pub(crate) fn save_home_look(&mut self, look: crate::home::more::HomeLook, cx: &mut Context<Self>) {
+        self.settings.home_look = look;
+        self.save_home_prefs(cx);
+    }
+
+    fn save_home_prefs(&mut self, cx: &mut Context<Self>) {
         cx.set_global(PrefsGlobal(self.settings.clone()));
         let Some(dir) = self.settings_dir.clone() else { return };
         if let Err(e) = self.settings.save(&dir) {
@@ -774,7 +783,35 @@ impl FolioApp {
             name: self.notebook_name.clone(),
             encrypted: self.current_is_encrypted(),
             synced: self.open_is_synced(cx),
+            cloud: self.cloud_shelf(cx),
+            quill: self.quill_available(cx),
             last_backup: self.bk.prefs.as_ref().and_then(|(_, p)| p.last.as_ref()).map(|l| l.ms),
+        }
+    }
+
+    pub(crate) fn home_go(&mut self, what: crate::home::more::HomeGo, cx: &mut Context<Self>) {
+        use crate::home::more::HomeGo as G;
+        match what {
+            G::Graph => self.open_graph(cx),
+            G::Templates => self.show_templates(None, cx),
+            G::Folder => self.new_folder(None, cx),
+            G::Import => self.open_import(cx),
+            G::Sync => self.cloud.clone().update(cx, |c, cx| c.sync_now(cx)),
+            G::Lock => self.lock_now(cx),
+            G::Settings => self.open_settings(cx),
+            G::Cloud => self.open_cloud_settings(cx),
+            G::Conflict(id) => self.cloud_open_conflict(id, cx),
+            G::Quill(q) => self.quill_ask(q.unwrap_or_default(), cx),
+            G::Music => self.show_music(cx),
+            G::MusicSettings => self.show_music_settings(cx),
+        }
+    }
+
+    /// Folio Cloud changed: Home says it, if it is seen.
+    pub(crate) fn home_follow(&mut self, cx: &mut Context<Self>) {
+        if self.screens.main == crate::screens::MainView::Home {
+            let shelf = self.home_shelf(cx);
+            self.screens.home.update(cx, |h, cx| h.set_shelf(shelf, cx));
         }
     }
 

@@ -96,9 +96,13 @@ pub struct Player {
 
 impl Player {
     pub fn open(source: Source) -> Result<Self, Problem> {
-        let Source::File(path) = source else { return Err(Problem::Unknown) };
+        let (file, place) = match source {
+            Source::File(path) => (true, path.into_os_string().into_encoded_bytes()),
+            Source::Url(url) => (false, url.into_bytes()),
+            Source::Bytes(_) => return Err(Problem::Unknown),
+        };
         let g = gst().ok_or(Problem::NoPlayer)?;
-        let path = CString::new(path.into_os_string().into_encoded_bytes()).map_err(|_| Problem::Unknown)?;
+        let place = CString::new(place).map_err(|_| Problem::Unknown)?;
         // SAFETY: the calls are GStreamer's, with the types its documentation gives; every object made here is kept in
         // `Player` and let go in its `drop`.
         unsafe {
@@ -120,8 +124,9 @@ impl Player {
             let sink = (g.gst_bin_get_by_name)(video, c"out".as_ptr());
             // Faster or slower with the same voice.
             let voice = (g.gst_element_factory_make)(c"scaletempo".as_ptr(), null_mut());
-            let uri = (g.gst_filename_to_uri)(path.as_ptr(), null_mut());
-            (g.set)(bin, c"uri".as_ptr(), uri as *const c_char, c"video-sink".as_ptr(), video, null_mut::<c_void>());
+            let uri = if file { (g.gst_filename_to_uri)(place.as_ptr(), null_mut()) } else { null_mut() };
+            let asked = if file { uri as *const c_char } else { place.as_ptr() };
+            (g.set)(bin, c"uri".as_ptr(), asked, c"video-sink".as_ptr(), video, null_mut::<c_void>());
             (g.g_free)(uri.cast());
             if !voice.is_null() {
                 (g.set)(bin, c"audio-filter".as_ptr(), voice, null_mut::<c_void>());
@@ -201,6 +206,9 @@ impl Player {
     }
 
     pub fn set_speed(&mut self, speed: f32) {
+        if self.speed == f64::from(speed) {
+            return;
+        }
         self.speed = speed.into();
         // The speed goes with a seek: to where it already is.
         self.seek_ms(self.position_ms());

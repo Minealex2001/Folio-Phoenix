@@ -90,9 +90,10 @@ pub fn is_pdf(b: &DocBlock) -> bool {
     matches!(&b.kind, Kind::Other(n) if &**n == "file") && !address(b).is_empty() && !attach::is_http_url(address(b)) && (named(address(b)) || named(&b.source))
 }
 
-/// A stored video or recording.
+/// A stored video or recording, or one of the web that is a file.
 fn is_movie(b: &DocBlock) -> bool {
-    matches!(&b.kind, Kind::Other(n) if matches!(&**n, "video" | "audio")) && !address(b).is_empty() && !attach::is_http_url(address(b))
+    matches!(&b.kind, Kind::Other(n) if matches!(&**n, "video" | "audio")) && !address(b).is_empty()
+        && (!attach::is_http_url(address(b)) || crate::file_block::kind_for_name(&crate::file_block::name_of(address(b))) != "file")
 }
 
 /// It can be seen in the page or as a card.
@@ -173,7 +174,11 @@ impl PageView {
                 (Seen::Pdf(view), sub)
             } else {
                 let view = cx.new(|cx| MovieView::new(name.clone(), matches!(&kind, Kind::Other(n) if &**n == "video"), cx));
-                self.copy_file(&url, name, view.downgrade(), cx);
+                if attach::is_http_url(&url) {
+                    view.update(cx, |v, _| v.set_far(url.clone()));
+                } else {
+                    self.copy_file(&url, name, view.downgrade(), cx);
+                }
                 let sub = cx.subscribe_in(&view, window, move |p, _, ev: &SeenEvent, window, cx| p.on_seen_event(uid, ev, window, cx));
                 (Seen::Movie(view), sub)
             };
@@ -404,6 +409,12 @@ mod tests {
         let mut v = file("attachments/v.mp4", "");
         v.kind = Kind::Other("video".into());
         assert!(in_page(&v));
+        // One of the web, only when the address is the file itself.
+        for (url, seen) in [("https://x.example/v.mp4?a=1", true), ("https://x.example/watch", false)] {
+            let mut far = file(url, "");
+            far.kind = Kind::Other("video".into());
+            assert_eq!(can(&far), seen);
+        }
         v.extra.insert(KEY.into(), Value::Bool(false));
         assert!(!in_page(&v) && can(&v));
     }

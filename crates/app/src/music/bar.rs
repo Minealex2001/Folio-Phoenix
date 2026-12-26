@@ -78,6 +78,43 @@ fn zen_pick(m: &Entity<Music>, z: Option<folio_music::Shelf>, cx: &Context<Folio
     })
 }
 
+/// Draw `v` again when what sounds changes.
+pub fn watch<V: 'static>(cx: &mut Context<V>) -> Option<gpui::Subscription> {
+    let m = music(cx)?;
+    Some(cx.observe(&m, |_, _, cx| cx.notify()))
+}
+
+/// Whether there is an account. `None`: here there is no music.
+pub fn connected(cx: &App) -> Option<bool> {
+    Some(music(cx)?.read(cx).connected())
+}
+
+/// What sounds, for Home.
+pub fn home_card(t: &Tokens, scale: f32, cx: &mut App) -> Option<AnyElement> {
+    let m = music(cx)?;
+    let n = m.read(cx).now()?;
+    let to = |f: fn(&mut Music, &mut Context<Music>)| {
+        let m = m.clone();
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| m.update(cx, |m, cx| f(m, cx))
+    };
+    let cover = covers::cover(&m, &n.pic, t.control_lg * 1.4, t.radius_md, t, scale, cx);
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .child(div().truncate().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(n.title.clone()))
+        .child(div().truncate().text_size(t.text_xs).text_color(t.text_muted).child(n.by.clone()));
+    let keys = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(t.space_2)
+        .child(IconButton::new("home-music-prev", IconName::SkipBack).sm().disabled(!n.previous).tooltip(tr!("music-previous")).on_click(to(|m, cx| m.skip(false, cx))))
+        .child(play_button("home-music-play", n.on, t.control_md, t, to(|m, cx| m.toggle(cx))))
+        .child(IconButton::new("home-music-next", IconName::SkipForward).sm().disabled(!n.next).tooltip(tr!("music-next")).on_click(to(|m, cx| m.skip(true, cx))));
+    let card = div().w_full().p(t.space_3).flex().flex_col().gap(t.space_2).rounded(t.radius_lg).border_1().border_color(t.border).bg(t.surface);
+    Some(card.child(div().flex().items_center().gap(t.space_3).child(cover).child(words)).child(progress("home-music-at", &m, &n, t, cx)).child(keys).into_any_element())
+}
+
 impl FolioApp {
     /// While something sounds or is paused.
     pub(crate) fn render_player(&self, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {

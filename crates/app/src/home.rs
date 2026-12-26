@@ -3,6 +3,8 @@
 //! back to, a month calendar and quick capture. It only shows data; the app (`screens.rs`) loads it
 //! and performs what the view asks for through `HomeEvent`.
 
+#[path = "home/more.rs"]
+pub mod more;
 #[path = "home/parts.rs"]
 pub mod parts;
 
@@ -56,6 +58,10 @@ pub enum HomeEvent {
     Parts(HomeParts),
     /// Something went wrong with its picture.
     HeaderFailed(&'static str),
+    /// Something of the app was asked for.
+    Go(more::HomeGo),
+    /// Columns and clock.
+    Look(more::HomeLook),
 }
 
 pub struct HomeView {
@@ -88,6 +94,8 @@ pub struct HomeView {
     /// «Personalizar Inicio» is open.
     arranging: bool,
     shelf: Shelf,
+    /// It draws again with what sounds.
+    _music: Option<Subscription>,
     /// The next look of the clock.
     tick: Option<gpui::Task<()>>,
     /// Bumped whenever the screen is shown, so the entrance plays again.
@@ -228,14 +236,18 @@ impl HomeView {
             narrow: false,
             arranging: false,
             shelf: Shelf::default(),
+            _music: None,
             tick: None,
             epoch: 0,
         }
     }
 
     /// What the calendar currently shows (the app passes it to the loader).
-    pub fn request(&self) -> HomeRequest {
-        HomeRequest { year: self.year, month: self.month, selected_day: self.selected_day }
+    pub fn request(&self, cx: &gpui::App) -> HomeRequest {
+        let parts = HomeParts::current(cx).0;
+        let on = |p| parts.contains(&p);
+        let lists = more::Wanted { repeats: on(HomePart::Repeats), bookmarks: on(HomePart::Bookmarks), databases: on(HomePart::Databases) };
+        HomeRequest { year: self.year, month: self.month, selected_day: self.selected_day, lists }
     }
 
     /// The week start before the first draw (no notification needed).
@@ -843,25 +855,25 @@ impl HomeView {
         Some(capture.into_any_element())
     }
 
-    fn part(&mut self, p: HomePart, plan: Option<&Plan>, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn part(&mut self, p: HomePart, plan: Option<&Plan>, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         match p {
             HomePart::Today => Some(self.today_block(plan, t, cx)),
             HomePart::Next => self.next_block(plan?, t, cx),
             HomePart::Writing => Some(self.notes_block(t, cx)),
             HomePart::Calendar => Some(self.calendar_block(t, cx)),
             HomePart::Capture => self.capture_block(t, cx),
-            other => self.part_extra(other, t, cx),
+            other => self.part_extra(other, t, window, cx),
         }
     }
 
     /// The parts of the narrow column: beside the day, or under it when there is no room.
-    fn side(&mut self, list: Vec<HomePart>, t: &Tokens, cx: &mut Context<Self>) -> gpui::Div {
+    fn side(&mut self, list: Vec<HomePart>, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let width = t.sidebar_width + t.space_5;
         let under = self.narrow && t.phone.is_none();
         let mut cal = None;
         let mut rest = div().min_w_0().flex().flex_col().gap(if t.phone.is_some() { t.space_6 } else { t.space_5 });
         for p in list {
-            let Some(el) = self.part(p, None, t, cx) else { continue };
+            let Some(el) = self.part(p, None, t, window, cx) else { continue };
             // Under the day, the calendar and what goes with it share the line.
             if under && p == HomePart::Calendar {
                 cal = Some(div().w(width).flex_none().child(el));
@@ -880,7 +892,7 @@ impl HomeView {
 }
 
 impl Render for HomeView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let epoch = self.epoch;
         let today = self.clock.today();
@@ -913,23 +925,28 @@ impl Render for HomeView {
                 )
                 .into_any_element()
         } else {
-            div().flex().flex_col().gap(t.space_5).children(main.into_iter().filter_map(|p| self.part(p, plan.as_ref(), &t, cx)).collect::<Vec<_>>()).into_any_element()
+            div().flex().flex_col().gap(t.space_5).children(main.into_iter().filter_map(|p| self.part(p, plan.as_ref(), &t, window, cx)).collect::<Vec<_>>()).into_any_element()
         };
         let day = enter(div().min_w_0().when(!self.narrow, |d| d.flex_1()).child(day), "day", 1);
-        let side = (!side.is_empty()).then(|| enter(div().flex_none().child(self.side(side, &t, cx)), "side", 2));
+        let side = (!side.is_empty()).then(|| enter(div().flex_none().child(self.side(side, &t, window, cx)), "side", 2));
         let body = if self.narrow {
             div().flex().flex_col().gap(t.space_8).child(day).children(side)
         } else {
             div().flex().items_start().gap(t.space_10).child(day).children(side)
         };
-        let notes: Vec<AnyElement> = if empty_notebook { Vec::new() } else { under.into_iter().filter_map(|p| self.part(p, plan.as_ref(), &t, cx)).map(|el| enter(div().child(el), "notes", 3).into_any_element()).collect() };
+        let notes: Vec<AnyElement> = if empty_notebook { Vec::new() } else { under.into_iter().filter_map(|p| self.part(p, plan.as_ref(), &t, window, cx)).map(|el| enter(div().child(el), "notes", 3).into_any_element()).collect() };
 
         let arranger = self.arranging.then(|| self.arranger(&t, cx));
         // The columns follow the room there is (sidebar, panels and window all change it).
+        let (columns, phone) = (more::HomeLook::current(cx).columns, t.phone.is_some());
         let (narrow, limit, view) = (self.narrow, t.content_max_width - t.space_6, cx.entity());
         let measure = canvas(
             move |b, _, cx| {
-                let now = b.size.width < limit;
+                let now = match columns {
+                    more::Columns::Auto => b.size.width < limit,
+                    more::Columns::One => true,
+                    more::Columns::Two => phone,
+                };
                 if now != narrow {
                     cx.defer(move |cx| {
                         view.update(cx, |v, cx| {

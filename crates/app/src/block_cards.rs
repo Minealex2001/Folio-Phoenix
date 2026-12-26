@@ -109,6 +109,7 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
         "meeting_note" => crate::meeting_card::render(block, rc, theme),
         "file" | "audio" | "video" => match ui.and_then(|u| u.media.clone()) {
             Some((_, true)) => div().w_full().h(px(crate::media_host::height(block))).my(px(4.)).rounded(theme.radius).border_1().border_dashed().border_color(theme.border).into_any_element(),
+            Some((v, false)) if name != "audio" => crate::blocks::sized(v.into_any_element(), block.uid, rc, theme, None),
             Some((v, false)) => div().w_full().child(v).into_any_element(),
             None => file_card(name, block, rc, theme, ui),
         },
@@ -545,7 +546,7 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
                     )
                     .into_any_element()
             };
-            div().w_full().max_w(px(ep::THUMB_W)).my(px(4.)).child(skeleton).into_any_element()
+            crate::blocks::sized(div().w_full().my(px(4.)).child(skeleton).into_any_element(), uid, rc, theme, Some(ep::THUMB_W))
         }
         Some(State::Ready(r)) => {
             let p = &r.preview;
@@ -599,9 +600,8 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
                             .child(Icon::new(IconName::Play).size(px(22.)).color(gpui::hsla(0., 0., 1., 0.95))),
                     )
             });
-            folio_ui::tap(("embed", ix))
+            let card = folio_ui::tap(("embed", ix))
                 .w_full()
-                .max_w(px(ep::THUMB_W))
                 .my(px(4.))
                 .flex()
                 .flex_col()
@@ -635,7 +635,8 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
                         .children(play_music(&url, ix, theme))
                         .child(ext_icon()),
                 )
-                .into_any_element()
+                .into_any_element();
+            crate::blocks::sized(card, uid, rc, theme, Some(ep::THUMB_W))
         }
     }
 }

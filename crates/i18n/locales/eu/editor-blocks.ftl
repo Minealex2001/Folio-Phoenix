@@ -98,6 +98,7 @@ editor-blocks-menu-bigger = Handiagoa
 editor-blocks-menu-link-copied = Blokearen esteka kopiatuta.
 editor-blocks-menu-create-page = «{ $name }» orria sortu
 editor-blocks-menu-paste-link = Esteka
+editor-blocks-menu-paste-titled = Esteka izenburuarekin
 editor-blocks-menu-paste-image = Irudia
 editor-blocks-menu-paste-bookmark = Laster-marka
 editor-blocks-menu-paste-embed = Aurrebistarekin txertatu

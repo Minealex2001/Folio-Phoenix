@@ -10,6 +10,8 @@ mod cards;
 mod covers;
 mod page;
 
+pub use bar::{connected, home_card, watch};
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

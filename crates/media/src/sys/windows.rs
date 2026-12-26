@@ -82,7 +82,11 @@ pub struct Player {
 
 impl Player {
     pub fn open(source: Source) -> Result<Self, Problem> {
-        let Source::File(path) = source else { return Err(Problem::Unknown) };
+        let place = match source {
+            Source::File(path) => path.to_string_lossy().into_owned(),
+            Source::Url(url) => url,
+            Source::Bytes(_) => return Err(Problem::Unknown),
+        };
         // (already done, in another way, on the interface's thread: that is fine too)
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -104,7 +108,7 @@ impl Player {
             }
         };
         let (engine, wic) = built().map_err(|_| Problem::NoPlayer)?;
-        let url = BSTR::from(path.to_string_lossy().as_ref());
+        let url = BSTR::from(place.as_str());
         unsafe { engine.SetSource(&url) }.map_err(|_| Problem::Unknown)?;
         Ok(Self { engine, heard, wic, bitmap: None, speed: 1., url, then: None, length: Default::default() })
     }

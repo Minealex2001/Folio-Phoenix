@@ -98,6 +98,7 @@ editor-blocks-menu-bigger = Més gran
 editor-blocks-menu-link-copied = S'ha copiat l'enllaç al bloc.
 editor-blocks-menu-create-page = Crea la pàgina «{ $name }»
 editor-blocks-menu-paste-link = Enllaç
+editor-blocks-menu-paste-titled = Enllaç amb el títol
 editor-blocks-menu-paste-image = Imatge
 editor-blocks-menu-paste-bookmark = Adreça d'interès
 editor-blocks-menu-paste-embed = Insereix amb previsualització

@@ -189,6 +189,10 @@ pub struct RowCtx<'a> {
     pub peers: Vec<crate::peers::Peer>,
     /// The words of it with a comment.
     pub remarks: Vec<crate::remarks::Remark>,
+    /// Share of the content width of a picture, a video, a PDF or an embed (live while its handle is dragged).
+    pub factor: f32,
+    /// It has a width of its own: chosen, or being dragged.
+    pub sized: bool,
 }
 
 /// What an image block needs to draw itself.
@@ -731,6 +735,40 @@ fn remote_card(url: &str, uid: u64, rc: &RowCtx<'_>, theme: &Theme) -> AnyElemen
                     page.update(cx, |p, cx| p.allow_remote(u, cx)).ok();
                 }),
         )
+        .into_any_element()
+}
+
+/// A block that can be made narrower from its right edge. `cap`: the widest it is until somebody says.
+pub fn sized(body: AnyElement, uid: u64, rc: &RowCtx<'_>, theme: &Theme, cap: Option<f32>) -> AnyElement {
+    let page = rc.page.clone();
+    let group = SharedString::from(format!("sized{uid}"));
+    let handle = div()
+        .id(("block-resize", uid as usize))
+        .absolute()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .w(px(12.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor(gpui::CursorStyle::ResizeLeftRight)
+        .map(folio_ui::touch::hidden)
+        .group_hover(group.clone(), |s| s.visible())
+        .on_mouse_down(MouseButton::Left, move |ev, _, cx| {
+            cx.stop_propagation();
+            let x = ev.position.x;
+            page.update(cx, |p, cx| p.begin_image_resize(uid, x, cx)).ok();
+        })
+        .child(div().w(px(5.)).h(px(44.)).max_h(relative(0.6)).rounded_full().bg(theme.text_muted).border_1().border_color(theme.bg))
+        .child(folio_ui::touch::direct());
+    div()
+        .group(group)
+        .relative()
+        .w(relative(rc.factor))
+        .when_some(cap.filter(|_| !rc.sized), |d, w| d.max_w(px(w)))
+        .child(body)
+        .child(handle)
         .into_any_element()
 }
 

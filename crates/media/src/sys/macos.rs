@@ -33,11 +33,14 @@ fn ms(t: CMTime) -> i64 {
 
 impl Player {
     pub fn open(source: Source) -> Result<Self, Problem> {
-        let Source::File(path) = source else { return Err(Problem::Unknown) };
         let main = MainThreadMarker::new().ok_or(Problem::NoPlayer)?;
         // SAFETY: on the main thread, with objects made here.
         unsafe {
-            let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+            let url = match source {
+                Source::File(path) => NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())),
+                Source::Url(url) => NSURL::URLWithString(&NSString::from_str(&url)).ok_or(Problem::Unknown)?,
+                Source::Bytes(_) => return Err(Problem::Unknown),
+            };
             let item = AVPlayerItem::initWithURL(AVPlayerItem::alloc(main), &url);
             // The Core Video key is a CFString, that is an NSString too.
             let key: &NSString = &*(kCVPixelBufferPixelFormatTypeKey as *const _ as *const NSString);

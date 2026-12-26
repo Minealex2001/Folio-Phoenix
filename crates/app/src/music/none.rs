@@ -39,12 +39,26 @@ pub fn playable(_: &str) -> bool {
 
 pub fn play_url(_: &str, _: &mut App) {}
 
+pub fn watch<V: 'static>(_: &mut Context<V>) -> Option<gpui::Subscription> {
+    None
+}
+
+pub fn connected(_: &App) -> Option<bool> {
+    None
+}
+
+pub fn home_card(_: &folio_ui::Tokens, _: f32, _: &mut App) -> Option<AnyElement> {
+    None
+}
+
 pub fn zen(_: bool, _: &mut App) {}
 
 pub fn start(_: std::path::PathBuf, _: WeakEntity<FolioApp>, _: &mut App) {}
 
 impl FolioApp {
     pub(crate) fn show_music(&mut self, _: &mut Context<Self>) {}
+
+    pub(crate) fn show_music_settings(&mut self, _: &mut Context<Self>) {}
 
     pub(crate) fn open_music_view(&mut self, _: &mut Context<Self>) {}
 

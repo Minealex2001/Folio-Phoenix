@@ -2040,6 +2040,10 @@ impl PageView {
         }
     }
 
+    fn image_sized(&self, b: &crate::model::DocBlock) -> bool {
+        b.extra.contains_key("imageWidth") || self.ext.resize.as_ref().is_some_and(|r| r.uid == b.uid)
+    }
+
     pub(crate) fn render_row(&self, row: usize, weak: &WeakEntity<Self>, theme: &Theme, tk: &folio_ui::Tokens, cx: &App) -> AnyElement {
         let inner: AnyElement = if row < HEADER_ROWS {
             self.conflict_header(self.render_header(theme, weak, cx), tk, cx)
@@ -2116,6 +2120,8 @@ impl PageView {
                     still: tk.reduce_motion,
                     peers,
                     remarks,
+                    factor: self.image_factor(block),
+                    sized: self.image_sized(block),
                 },
             );
             let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);

@@ -641,9 +641,14 @@ impl PageView {
     pub(crate) fn url_to_embed(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.editing_ix() else { return };
         self.close_slash(cx);
+        // The address of a video or a sound is played here.
+        let kind = match crate::file_block::kind_for_name(&crate::file_block::name_of(&url)) {
+            "file" => "embed",
+            k => k,
+        };
         self.structural(window, cx, move |doc, now| {
             let u = url.clone();
-            let j = replace_with(doc, ix, "embed", String::new(), &move |extra: &mut Map<String, Value>| {
+            let j = replace_with(doc, ix, kind, String::new(), &move |extra: &mut Map<String, Value>| {
                 extra.insert("url".into(), Value::from(u.clone()));
             }, now)?;
             Some(trailing_paragraph(doc, j, now))

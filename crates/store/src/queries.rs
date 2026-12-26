@@ -183,6 +183,17 @@ impl TaskFilter {
     }
 }
 
+/// A block and the page it is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    pub page_id: String,
+    pub page_title: String,
+    pub block_id: String,
+    pub text: String,
+    /// Its other fields, as JSON.
+    pub extra: String,
+}
+
 /// What happened, for the activity feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivityKind {
@@ -485,6 +496,18 @@ impl Store {
             out.push(Activity { kind: mk, page_id: page, page_title: title, ts_ms: ts, text });
         }
         Ok(out)
+    }
+
+    /// The latest `limit` blocks of a kind, outside the trash.
+    pub fn blocks_of_kind(&self, kind: &str, limit: usize) -> Result<Vec<Placed>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT b.page_id, p.title, b.id, b.text, coalesce(b.extra, '{}') FROM blocks b JOIN pages p ON p.id = b.page_id
+              WHERE b.kind = ?1 AND p.trashed_at IS NULL ORDER BY b.seq DESC LIMIT ?2",
+        )?;
+        let rows = st
+            .query_map(params![kind, limit as i64], |r| Ok(Placed { page_id: r.get(0)?, page_title: r.get(1)?, block_id: r.get(2)?, text: r.get(3)?, extra: r.get(4)? }))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
     }
 
     /// The boards that hold a `link` to another service, outside the trash: `(page, block, text)`.

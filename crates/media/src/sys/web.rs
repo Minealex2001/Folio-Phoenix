@@ -16,14 +16,21 @@ pub struct Player {
 
 impl Player {
     pub fn open(source: Source) -> Result<Self, Problem> {
-        let Source::Bytes(bytes) = source else { return Err(Problem::Unknown) };
         let make = || {
             let page = web_sys::window()?.document()?;
-            let blob = Blob::new_with_u8_array_sequence(&Array::of1(&Uint8Array::from(&bytes[..]))).ok()?;
-            let url = Url::create_object_url_with_blob(&blob).ok()?;
+            let far = matches!(source, Source::Url(_));
+            let url = match &source {
+                Source::Bytes(bytes) => Url::create_object_url_with_blob(&Blob::new_with_u8_array_sequence(&Array::of1(&Uint8Array::from(&bytes[..]))).ok()?).ok()?,
+                Source::Url(url) => url.clone(),
+                Source::File(_) => return None,
+            };
             let video: HtmlVideoElement = page.create_element("video").ok()?.dyn_into().ok()?;
             video.set_preload("auto");
             video.set_attribute("playsinline", "").ok()?;
+            // Without this its pictures cannot be taken out of the player.
+            if far {
+                video.set_attribute("crossorigin", "anonymous").ok()?;
+            }
             video.set_src(&url);
             let canvas: HtmlCanvasElement = page.create_element("canvas").ok()?.dyn_into().ok()?;
             let brush = canvas.get_context("2d").ok().flatten().and_then(|c| c.dyn_into().ok()).map(|c| (canvas, c));

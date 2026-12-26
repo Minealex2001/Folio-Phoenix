@@ -296,6 +296,10 @@ pub fn drop_depth(x: f32, col_left: f32, indent: f32, max_depth: u32) -> u32 {
     (d.max(0.) as u32).min(max_depth)
 }
 
+fn is_embed(b: &crate::model::DocBlock) -> bool {
+    matches!(&b.kind, Kind::Other(n) if matches!(&**n, "embed" | "spotify"))
+}
+
 impl PageView {
     /// The keyboard of the screen came up: the line being written goes over it. (In the next frame, when the page
     /// already has the height that is left.)
@@ -1056,7 +1060,9 @@ impl PageView {
     /// Set an image block's width share (menu, resize drop). One undo step.
     pub(crate) fn set_image_width(&mut self, uid: u64, factor: f32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.doc.index_of(uid) else { return };
-        let stored = image::width_to_store(factor).map(Value::from);
+        // An embed is narrower than the page until somebody says: «as wide as the page» has to be said too.
+        let embed = is_embed(&self.doc.blocks[ix]);
+        let stored = image::width_to_store(factor).or(embed.then_some(1.)).map(Value::from);
         let now = self.now_ms();
         if self.doc.set_extra(ix, "imageWidth", stored, now) {
             self.rows_dirty = true;
@@ -1072,12 +1078,14 @@ impl PageView {
         let m = self.page_metrics(cx);
         let vp = self.list_state.viewport_bounds();
         let (_, col_w) = column_geometry(&m, f32::from(vp.left()), f32::from(vp.size.width));
-        let start = image::width_factor(&b.extra);
+        let col_w = (col_w - m.indent_per_depth * b.depth as f32).max(40.);
+        let free = is_embed(b) && !b.extra.contains_key("imageWidth");
+        let start = if free { (crate::embed_preview::THUMB_W / col_w).min(1.) } else { image::width_factor(&b.extra) };
         self.ext.resize = Some(Resize {
             uid,
             start_x: f32::from(x),
             start,
-            col_w: (col_w - m.indent_per_depth * b.depth as f32).max(40.),
+            col_w,
             current: start,
         });
         cx.notify();
@@ -1364,6 +1372,7 @@ impl PageView {
                 .into_iter()
                 .map(|c| match c {
                     paste::Choice::Link => PopItem { label: tr!("editor-blocks-menu-paste-link"), icon: IconName::Link, act: PopAct::Url(c) },
+                    paste::Choice::Titled => PopItem { label: tr!("editor-blocks-menu-paste-titled"), icon: IconName::Link, act: PopAct::Url(c) },
                     paste::Choice::Image => PopItem { label: tr!("editor-blocks-menu-paste-image"), icon: IconName::Image, act: PopAct::Url(c) },
                     paste::Choice::Bookmark => PopItem { label: tr!("editor-blocks-menu-paste-bookmark"), icon: IconName::Link, act: PopAct::Url(c) },
                     paste::Choice::Embed => PopItem { label: tr!("editor-blocks-menu-paste-embed"), icon: IconName::Play, act: PopAct::Url(c) },
@@ -1425,7 +1434,12 @@ impl PageView {
                     return;
                 }
                 match paste::text_for(choice, &url) {
-                    Some(md) => self.replace_trigger_text(md, window, cx),
+                    Some(md) => {
+                        self.replace_trigger_text(md.clone(), window, cx);
+                        if choice == paste::Choice::Titled {
+                            self.title_of_link(md, url, window, cx);
+                        }
+                    }
                     None if choice == paste::Choice::Bookmark => self.url_to_bookmark(url, window, cx),
                     None if choice == paste::Choice::Embed => self.url_to_embed(url, window, cx),
                     None if choice == paste::Choice::Page => self.url_to_page(url, window, cx),
@@ -1451,6 +1465,45 @@ impl PageView {
             doc.edit_text(ix, &new, sel, pos..pos, false, now);
             Some(Edited { caret: Caret { uid, sel: pos..pos } })
         });
+    }
+
+    /// A link just pasted says the name of its web once it is known, unless the user has touched it.
+    fn title_of_link(&mut self, md: String, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(uid) = self.editing else { return };
+        cx.spawn_in(window, async move |this, cx| {
+            let asked = url.clone();
+            let Some(title) = cx.background_spawn(async move { crate::embed_preview::title(&asked) }).await else { return };
+            this.update_in(cx, |p, window, cx| {
+                let Some(ix) = p.doc.index_of(uid) else { return };
+                let text = p.doc.blocks[ix].source.clone();
+                let Some(at) = text.find(&md) else { return };
+                let named = paste::link_markdown(&title, &url);
+                let new = format!("{}{named}{}", &text[..at], &text[at + md.len()..]);
+                let writing = p.editing == Some(uid);
+                let sel = p.editor_state(cx).filter(|_| writing).map_or(0..0, |s| s.1);
+                let moved = |i: usize| if i >= at + md.len() { i - md.len() + named.len() } else { i.min(at) };
+                let (old_sel, new_sel) = (sel.clone(), moved(sel.start)..moved(sel.end));
+                let edit = move |doc: &mut Doc, now: u64| {
+                    let ix = doc.index_of(uid)?;
+                    doc.edit_text(ix, &new, old_sel, new_sel.clone(), false, now);
+                    Some(Edited { caret: Caret { uid, sel: new_sel } })
+                };
+                if writing {
+                    p.structural(window, cx, edit);
+                } else {
+                    let old = p.visible_uids();
+                    let now = p.now_ms();
+                    if edit(&mut p.doc, now).is_some() {
+                        p.sync_rows(&old);
+                        p.remeasure_uid(uid);
+                        p.content_changed(cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// «Guardar como página»: the block shows a progress line while a background thread downloads the article and
