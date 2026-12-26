@@ -46,11 +46,29 @@ pub struct Frame {
 pub struct Movie {
     sys: sys::Player,
     playing: bool,
+    clock: Clock,
+}
+
+/// Windows' player sometimes goes past the end without saying so, and its clock does not stop: seen in CI.
+#[derive(Default)]
+struct Clock {
+    /// It was before the end since the last time it was sent somewhere, so what it says is of now.
+    inside: bool,
+}
+
+/// How far beyond the end is not a rounding.
+const PAST: i64 = 250;
+
+impl Clock {
+    fn past(&mut self, at: i64, length: i64) -> bool {
+        self.inside |= at < length;
+        self.inside && length > 0 && at > length + PAST
+    }
 }
 
 impl Movie {
     pub fn open(source: Source) -> Result<Self, Problem> {
-        Ok(Self { sys: sys::Player::open(source)?, playing: false })
+        Ok(Self { sys: sys::Player::open(source)?, playing: false, clock: Clock::default() })
     }
 
     pub fn state(&mut self) -> State {
@@ -77,7 +95,14 @@ impl Movie {
     }
 
     fn ended(&mut self) -> bool {
-        self.sys.ended()
+        if self.sys.ended() {
+            return true;
+        }
+        let past = self.clock.past(self.sys.position_ms(), self.sys.duration_ms());
+        if past && self.playing {
+            self.sys.pause();
+        }
+        past
     }
 
     pub fn duration_ms(&self) -> i64 {
@@ -85,11 +110,13 @@ impl Movie {
     }
 
     pub fn position_ms(&self) -> i64 {
-        self.sys.position_ms().max(0)
+        let (at, length) = (self.sys.position_ms().max(0), self.duration_ms());
+        if length > 0 { at.min(length) } else { at }
     }
 
     pub fn seek_ms(&mut self, ms: i64) {
         let ms = ms.clamp(0, self.duration_ms());
+        self.clock = Clock::default();
         self.sys.seek_ms(ms);
     }
 
@@ -118,6 +145,14 @@ fn fitted(w: u32, h: u32) -> (u32, u32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_clock_that_does_not_stop_has_ended() {
+        let mut c = super::Clock::default();
+        assert!(!c.past(41_000, 2000), "just sent to the start: that is where it was before");
+        assert!(!c.past(100, 2000) && !c.past(2100, 2000) && c.past(2300, 2000) && c.past(41_000, 2000));
+        assert!(!super::Clock::default().past(5000, 0), "a length that is not known");
+    }
+
     #[test]
     fn large_pictures_keep_their_shape() {
         assert_eq!(super::fitted(640, 360), (640, 360));
