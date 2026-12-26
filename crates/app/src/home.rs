@@ -7,6 +7,8 @@
 pub mod more;
 #[path = "home/parts.rs"]
 pub mod parts;
+#[path = "home/weather.rs"]
+pub mod weather;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -33,6 +35,7 @@ use crate::tasks::rich;
 use parts::{HomePart, HomeParts, Shelf};
 
 pub enum HomeEvent {
+    Weather(weather::WeatherPrefs),
     /// Open a page (`new_tab`: in a tab of its own), optionally at a block.
     OpenPage { page_id: String, new_tab: bool, block: Option<String> },
     NewNote,
@@ -96,6 +99,7 @@ pub struct HomeView {
     shelf: Shelf,
     /// It draws again with what sounds.
     _music: Option<Subscription>,
+    weather: Option<(Entity<weather::WeatherPart>, Subscription)>,
     /// The next look of the clock.
     tick: Option<gpui::Task<()>>,
     /// Bumped whenever the screen is shown, so the entrance plays again.
@@ -237,6 +241,7 @@ impl HomeView {
             arranging: false,
             shelf: Shelf::default(),
             _music: None,
+            weather: None,
             tick: None,
             epoch: 0,
         }

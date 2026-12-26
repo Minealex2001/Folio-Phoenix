@@ -173,6 +173,7 @@ shell-home-database-rows = { $count ->
        *[other] { $count } errenkada
     }
 shell-home-part-links = Konexioak
+shell-home-part-weather = Eguraldia
 shell-home-links-connect = Konektatu Jira, GitHub…
 shell-home-notebook-folders = { $count ->
     [one] { $count } karpeta

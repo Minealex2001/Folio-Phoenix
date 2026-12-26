@@ -1909,7 +1909,7 @@ estaba ya antes», no solo por MCP.
 | 6 | Copias: WebDAV, carpeta de red, incrementales | Hecho (2026-12-25) |
 | 7 | Quill y reuniones: modo Plan, flujos, instrucciones propias, asistente en directo, métricas por hablante | Hecho (2026-12-26) |
 | 8 | Integraciones: Google Calendar, Jira, GitHub, GitLab, Trello, YouTrack, Slack, Teams, Discord | Hecho (2026-12-26), sin probar con cuentas de verdad (Google Calendar espera al registro del dueño) |
-| Música | Spotify y Spotify Soloist, con buscador, letra y cola; control de medios | Hecho (2026-12-26), sin probar con una cuenta de verdad; falta decidir la letra |
+| Música | Spotify y Spotify Soloist, con buscador, letra y cola; control de medios | Hecho (2026-12-26), sin probar con una cuenta de verdad |
 | 9 | Comentarios y chat al compartir, y repaso pantalla por pantalla | Hecho (2026-12-26); el repaso, en Linux |
 
 **Decidido por el dueño el 2026-12-26:** aprobadas las tres maquetas (`terminar/`, `quill-plan/` y `conectar/`). La música no se queda
@@ -1929,8 +1929,8 @@ Maqueta `crates/ui/mockup/musica/`, aprobada. Reglas de Spotify y fuentes, en `d
 - **En una página**: «Poner en la página» crea un bloque `spotify`, y esos bloques tienen «Reproducir» con la cuenta conectada.
 - **Modo zen**: pone la lista elegida al entrar y para al salir. **Otras aplicaciones**: ver y controlar lo que suene en el equipo.
 - **Quill no ve ni toca nada de esto**: Spotify prohíbe usar sus datos con una IA y mandarle por voz.
-- **La letra viene apagada**: desde el 7 de enero de 2027 las normas de Spotify no dejan enseñar sus canciones junto a contenido de otro
-  servicio, y nombra las letras. Sin decidir: así, solo con lo que no sea Spotify, o sin letra.
+- **La letra, de LRCLIB, viene encendida** (dueño, 2026-12-26) y se puede apagar. Ojo: desde el 7 de enero de 2027 las normas de Spotify no dejan enseñar sus canciones junto a contenido de otro
+  servicio, y nombra las letras.
 - **Dónde está:** `crates/music` (sin interfaz) y `crates/app/src/music/`; en la web, `music/none.rs`: no hay música. En Android, sin hacer.
 - **Probado** en Linux, en la app, contra un Spotify y un Soloist de mentira (claro, oscuro, «Grande» y 960×600). Sin probar: una cuenta y un
   Soloist de verdad; Windows y macOS, con lo que diga la CI.
@@ -2140,5 +2140,15 @@ decisión. Lo añadido:
 - **Fallo encontrado por la CI:** quien se conectaba justo cuando cambiaba la lista de personas de una libreta podía quedarse con la anterior
   (`cloud-server/src/hub.rs`).
 
-Por decidir: YouTube Music, el tiempo en Inicio, Iconify y la Microsoft Store. Sigue sin haber en Android: música, Plan, flujos, integraciones y reproducir
+Decidido después (dueño, 2026-12-26): **el tiempo en Inicio** (hecho, abajo), **la letra encendida**, YouTube Music más adelante, el paquete de Microsoft Store
+(`docs/MICROSOFT_STORE.md`) y **Android igual que el escritorio** (`docs/PLAN_ANDROID.md`). Por decidir: Iconify. Sigue sin haber en Android: música, Plan, flujos, integraciones y reproducir
 vídeo o PDF dentro de la página. Después del lanzamiento: plan Familiar, permisos por página y verificación de dominios.
+
+### El tiempo en Inicio (hecho, 2026-12-26)
+
+Módulo «El tiempo» (`crates/app/src/home/weather.rs`): se escribe una ciudad y salen el tiempo de ahora, el de hoy y el de los cuatro días siguientes, en
+°C o °F. `crates/weather` lleva una lista propia de 64.814 ciudades (GeoNames, 1,2 MB, `tools/weather/cities.py`): lo que se escribe no sale del equipo. El
+tiempo lo da **MET Norway**, sin cuenta ni clave; solo recibe las coordenadas de la ciudad elegida, solo se le pregunta con Inicio a la vista y cuando lo que
+hay ya caducó (lo dice su respuesta), y se guarda en `weather.json`. Ciudad y grados van en `settings.json` (`homeWeather`) y a los demás equipos.
+Normas de MET Norway: nombrarlo (al pie del módulo) y menos de 20 peticiones por segundo entre todos los Folio; si algún día se acerca, un servidor en medio.
+Prueba con un servidor propio: `FOLIO_TEST_WEATHER=http://127.0.0.1:<puerto>` (debug).

@@ -348,6 +348,7 @@ pub struct Settings {
     /// The parts of Home shown, in order.
     pub home_parts: crate::home::parts::HomeParts,
     pub home_look: crate::home::more::HomeLook,
+    pub home_weather: crate::home::weather::WeatherPrefs,
     /// «Abrir búsquedas en el navegador con» (Ajustes › General): `folio_web::engines::BrowserEngine::id`; `None`:
     /// not chosen yet.
     pub browser_search: Option<String>,
@@ -458,6 +459,7 @@ impl Default for Settings {
             home: Default::default(),
             home_parts: Default::default(),
             home_look: Default::default(),
+            home_weather: Default::default(),
             browser_search: None,
             browser_search_server: None,
             shortcuts: Default::default(),
@@ -509,6 +511,7 @@ impl Settings {
             "homeHeader": self.home.to_json(),
             "homeParts": self.home_parts.to_json(),
             "homeLook": self.home_look.to_json(),
+            "homeWeather": self.home_weather.to_json(),
             "browserSearch": self.browser_search,
             "browserSearchServer": self.browser_search_server,
             "shortcuts": self.shortcuts,
@@ -587,6 +590,7 @@ impl Settings {
         }
         s.home = v.get("homeHeader").map(crate::home_header::HomeHeaderPrefs::from_json).unwrap_or_default();
         s.home_look = v.get("homeLook").map(crate::home::more::HomeLook::from_json).unwrap_or_default();
+        s.home_weather = v.get("homeWeather").map(crate::home::weather::WeatherPrefs::from_json).unwrap_or_default();
         s.home_parts = v.get("homeParts").map(crate::home::parts::HomeParts::from_json).unwrap_or_default();
         s.browser_search_server = v.get("browserSearchServer").and_then(Value::as_str).map(str::trim).filter(|u| !u.is_empty()).map(str::to_string);
         s.browser_search = v.get("browserSearch").and_then(Value::as_str).filter(|e| folio_web::engines::BrowserEngine::from_id(e).is_some()).map(str::to_string);

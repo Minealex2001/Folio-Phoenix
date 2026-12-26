@@ -39,12 +39,13 @@ pub enum HomePart {
     Databases,
     Activity,
     Links,
+    Weather,
 }
 
 impl HomePart {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Today, Self::Next, Self::Calendar, Self::Capture, Self::Writing, Self::Favorites, Self::Roots, Self::Search, Self::Clock, Self::Notebook, Self::News, Self::Tip,
-        Self::Shortcuts, Self::Quill, Self::Music, Self::Cloud, Self::Repeats, Self::Bookmarks, Self::Databases, Self::Activity, Self::Links,
+        Self::Shortcuts, Self::Quill, Self::Music, Self::Cloud, Self::Repeats, Self::Bookmarks, Self::Databases, Self::Activity, Self::Links, Self::Weather,
     ];
 
     pub fn key(self) -> &'static str {
@@ -70,6 +71,7 @@ impl HomePart {
             Self::Databases => "databases",
             Self::Activity => "activity",
             Self::Links => "links",
+            Self::Weather => "weather",
         }
     }
 
@@ -96,6 +98,7 @@ impl HomePart {
             Self::Databases => folio_i18n::tr_static!("shell-home-part-databases"),
             Self::Activity => folio_i18n::tr_static!("shell-home-part-activity"),
             Self::Links => folio_i18n::tr_static!("shell-home-part-links"),
+            Self::Weather => folio_i18n::tr_static!("shell-home-part-weather"),
         }
     }
 
@@ -420,6 +423,14 @@ impl HomeView {
                     .child(div().text_size(t.text_sm).text_color(t.text_muted).child(long_date(now.today())))
                     .when(look.zone, |d| d.child(div().text_size(t.text_xs).text_color(t.text_faint).child(super::more::zone(now.offset_ms))))
                     .into_any_element()
+            }
+            HomePart::Weather => {
+                let part = self.weather.get_or_insert_with(|| {
+                    let v = cx.new(|cx| super::weather::WeatherPart::new(crate::crash::data_dir(), cx));
+                    let sub = cx.subscribe(&v, |_, _, ev: &super::weather::WeatherSet, cx| cx.emit(HomeEvent::Weather(ev.0.clone())));
+                    (v, sub)
+                });
+                part.0.clone().into_any_element()
             }
             HomePart::Notebook => {
                 let d = self.data.as_ref()?;

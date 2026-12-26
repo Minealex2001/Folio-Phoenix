@@ -2,7 +2,7 @@
 
 Decidido por el dueño el 2026-12-26: conexión de verdad con Spotify y con Spotify Soloist, con pantalla para elegir música, letra,
 etc., como en el Folio antiguo; como mínimo, Spotify. Maqueta `crates/ui/mockup/musica/`, aprobada el mismo día y hecha:
-cómo está montada, en `docs/PLAN_MIGRACION.md`, «Música (hecho)». La letra viene apagada hasta que el dueño decida.
+cómo está montada, en `docs/PLAN_MIGRACION.md`, «Música (hecho)». La letra viene encendida (dueño, 2026-12-26); cada uno la puede apagar.
 
 ## Spotify (Web API)
 
@@ -49,7 +49,7 @@ cómo está montada, en `docs/PLAN_MIGRACION.md`, «Música (hecho)». La letra 
 - El Folio antiguo las pedía a LRCLIB (`GET https://lrclib.net/api/get`: título, artista, álbum y duración; con tiempos o sin ellos).
 - Las normas de Spotify vigentes **desde el 7 de enero de 2027** prohíben un producto que junte Spotify con contenido de otro
   servicio, «including but not limited to song lyrics». Leído tal cual, afecta a las letras de LRCLIB junto a una canción de
-  Spotify. **Lo decide el dueño.** Además, mandar el título a LRCLIB puede contar como dar contenido de Spotify a un tercero.
+  Spotify, venga de donde venga la letra. **Decidido por el dueño (2026-12-26): se enseña**, y cada uno la puede apagar. Además, mandar el título a LRCLIB puede contar como dar contenido de Spotify a un tercero.
 - También prohíben que un asistente de IA o la voz manejen Spotify: **Quill y el asistente del teléfono no lo tocan**, y nada de Spotify
   entra en su contexto. La portada enlaza a Spotify y lleva su marca. Al desconectar se borra todo en 5 días.
 

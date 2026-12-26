@@ -27,6 +27,7 @@ store-update-err-io = Erro de disco: { $error }
 
 store-update-why-unknown-exe = non se sabe onde está o programa
 store-update-why-not-installer = non se instalou co instalador de Folio
+store-update-why-store = actualízaa Microsoft Store
 store-update-why-not-bundle = non se está executando desde Folio.app
 store-update-why-not-appimage = non se está executando desde o AppImage de Folio
 

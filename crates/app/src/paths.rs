@@ -1,7 +1,8 @@
 //! Where the app keeps its own data.
 //!
 //! The folder name comes from the build identity (`folio_update::identity()`): debug builds use
-//! `FolioDev`, Nightly `FolioNightly`, the rest `Folio2`. Nothing is ever read or written under
+//! `FolioDev`, Nightly `FolioNightly`, the rest `Folio2`; the one of the
+//! Microsoft Store, `FolioStore`. Nothing is ever read or written under
 //! `%APPDATA%\Folio`: that belongs to the old Flutter app and is only
 //! touched (read-only) by the v1 importer.
 
@@ -9,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// The data folder name of this build (from the identity).
 pub fn data_dir_name() -> &'static str {
-    folio_update::identity().data_dir_name
+    if folio_update::store::packaged() { folio_update::store::DATA_DIR_NAME } else { folio_update::identity().data_dir_name }
 }
 
 /// `%LOCALAPPDATA%\<data_dir_name()>` on Windows, `~/Library/Application Support/<data_dir_name()>` on

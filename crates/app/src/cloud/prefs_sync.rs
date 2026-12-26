@@ -33,9 +33,9 @@ use crate::quill::keys::{self, KeyRef};
 use crate::quill::prefs::{CLOUD_ID, Connection, ENGINE_ID, QuillPrefs};
 
 /// Of `settings.json`.
-const APP: [&str; 24] = [
+const APP: [&str; 25] = [
     "appearance", "accent", "titleFont", "reduceMotion", "remoteImages", "linksOpen", "weekStart", "textBar", "enterNewBlock", "pageEmbeds", "phoneBar", "phonePull", "sidebarNav", "railNames",
-    "browserSearch", "browserSearchServer", "language", "shortcuts", "driveDeleteOriginalsOnUpload", "homeHeader/scene", "homeHeader/tint", "homeHeader/motion", "homeParts", "homeLook",
+    "browserSearch", "browserSearchServer", "language", "shortcuts", "driveDeleteOriginalsOnUpload", "homeHeader/scene", "homeHeader/tint", "homeHeader/motion", "homeParts", "homeLook", "homeWeather",
 ];
 /// Of `meetings.json`.
 const MEET: [&str; 17] = [
@@ -836,6 +836,7 @@ pub fn name_of(k: &str, v: &str, w: &str) -> String {
         "quill/cloud/eu" => tr!("quillset-cloud-eu"),
         "quill/instructions" => tr!("quillset-set-own"),
         "quill/active" => tr!("cloud-prefs-model"),
+        "app/homeWeather" => tr!("shell-home-part-weather"),
         "app/homeParts" | "app/homeLook" => tr!("shell-home-arrange"),
         _ if k.starts_with("app/homeHeader/") => tr!("shell-settings-home-header"),
         _ if k.starts_with("meet/") => tr!("cloud-prefs-meetings"),
@@ -874,6 +875,7 @@ pub fn value_of(k: &str, v: &str) -> Option<String> {
         "app/homeHeader/scene" => words(app().home.scene.label()),
         "app/homeHeader/tint" => words(app().home.tint.label()),
         "app/homeParts" => Some(app().home_parts.0.iter().map(|p| p.label()).collect::<Vec<_>>().join(" · ")),
+        "app/homeWeather" => app().home_weather.place.map(|p| p.name),
         "app/language" => Some(app().language.as_deref().and_then(folio_i18n::Lang::from_code).map_or_else(|| tr!("shell-settings-theme-system"), |l| l.native_name().to_string())),
         "app/browserSearch" => app().browser_engine().map(|b| b.name().to_string()),
         "meet/retention" => with_meet(&MeetingPrefs::default(), &one).map(|m| m.retention.label().to_string()),

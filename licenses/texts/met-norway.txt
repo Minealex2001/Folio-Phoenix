@@ -1,0 +1,6 @@
+The weather that Folio shows in Home comes from MET Norway (https://www.met.no), the Norwegian
+Meteorological Institute, licensed under the Norwegian Licence for Open Government Data (NLOD) 2.0
+(https://data.norge.no/nlod/en/2.0) and the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0, https://creativecommons.org/licenses/by/4.0/).
+
+Folio rounds the values and sums them up by day.

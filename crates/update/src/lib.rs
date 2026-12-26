@@ -14,6 +14,7 @@ pub mod index;
 pub mod page;
 pub mod policy;
 pub mod state;
+pub mod store;
 pub mod updater;
 pub mod version;
 

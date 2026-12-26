@@ -175,6 +175,10 @@ pub fn decide(cur: &Current, ours: &str, our_cmd: &str, exists: impl Fn(&Path) -
 
 /// Register at startup when needed. Never fails loudly: an association is a convenience.
 pub fn ensure_registered() {
+    // (the package of the Microsoft Store declares them in its manifest)
+    if folio_update::store::packaged() {
+        return;
+    }
     let Some(exe) = program_path() else { return };
     let (ext, pid) = (extension(), prog_id());
     // (on Linux the launcher declares both, and on macOS the bundle)

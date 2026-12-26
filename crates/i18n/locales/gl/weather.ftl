@@ -1,0 +1,15 @@
+weather-city = Cidade
+weather-none = Non atopo esa cidade.
+weather-change = Cambiar
+weather-failed = Non se puido saber o tempo.
+weather-high-low = Máx. { $high } · mín. { $low }
+weather-credit = Datos de { $who }
+weather-sky-clear = Despexado
+weather-sky-partly = Nubes e claros
+weather-sky-cloudy = Anubrado
+weather-sky-fog = Néboa
+weather-sky-showers = Chuvascos
+weather-sky-rain = Chuvia
+weather-sky-sleet = Auganeve
+weather-sky-snow = Neve
+weather-sky-storm = Treboada

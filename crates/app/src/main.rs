@@ -453,7 +453,7 @@ fn main() {
         eprintln!("[folio] process {pid} did not end in 30 s; going on");
     }
     let settings_dir = startup.data_dir.clone().or_else(|| paths::data_dir().ok());
-    let background = std::env::args().any(|a| a == "--background");
+    let background = autostart::started_by_the_system();
     // One Folio per data folder: a second start shows the running one and exits. Its other arguments
     // are not forwarded (see `instance.rs`). In-memory runs (--stress, --bench-open) are not instances.
     let instance_key = settings_dir.as_deref().filter(|_| !matches!(startup.source, Source::Stress(_))).map(instance::key_for);

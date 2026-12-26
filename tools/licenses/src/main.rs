@@ -673,11 +673,12 @@ impl Inventory {
     }
 }
 
-const KINDS: [(&str, &str); 6] = [
+const KINDS: [(&str, &str); 7] = [
     ("crate", "RUST CRATES"),
     ("c", "C/C++ LIBRARIES COMPILED INTO FOLIO'S BINARIES"),
     ("binary", "PREBUILT LIBRARIES SHIPPED NEXT TO FOLIO-MEETING-WORKER (AND WHAT THEY CONTAIN)"),
     ("font", "FONTS"),
+    ("data", "DATA"),
     ("icons", "ICONS"),
     ("model", "MODELS DOWNLOADED AT RUN TIME (NOT IN THE INSTALLER)"),
 ];
@@ -696,6 +697,7 @@ fn kind_label(k: &str) -> &'static str {
         "c" => "biblioteca C/C++ compilada dentro",
         "binary" => "biblioteca precompilada junto al worker",
         "font" => "tipografía",
+        "data" => "datos",
         "icons" => "iconos",
         "model" => "modelo descargado",
         _ => "crate",

@@ -754,7 +754,7 @@ impl FolioApp {
         self.save_home_prefs(cx);
     }
 
-    fn save_home_prefs(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn save_home_prefs(&mut self, cx: &mut Context<Self>) {
         cx.set_global(PrefsGlobal(self.settings.clone()));
         let Some(dir) = self.settings_dir.clone() else { return };
         if let Err(e) = self.settings.save(&dir) {

@@ -663,6 +663,11 @@ impl FolioApp {
                 self.save_home_parts(p.clone(), cx);
                 self.refresh_screens(Duration::ZERO, cx);
             }
+            HomeEvent::Weather(w) => {
+                self.settings.home_weather = w.clone();
+                self.save_home_prefs(cx);
+                self.screens.home.update(cx, |_, cx| cx.notify());
+            }
             HomeEvent::Look(l) => self.save_home_look(*l, cx),
             HomeEvent::Go(what) => self.home_go(what.clone(), cx),
             HomeEvent::HeaderFailed(message) => self.toast_error(*message, cx),

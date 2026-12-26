@@ -173,6 +173,7 @@ shell-home-database-rows = { $count ->
        *[other] { $count } filas
     }
 shell-home-part-links = Conexiones
+shell-home-part-weather = El tiempo
 shell-home-links-connect = Conectar Jira, GitHub…
 shell-home-notebook-folders = { $count ->
     [one] { $count } carpeta

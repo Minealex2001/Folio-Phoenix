@@ -72,7 +72,7 @@ struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         // (a Mac asks for permission for each application, so there it has to be wanted)
-        Self { client: None, name: String::new(), lyrics: false, zen: None, zen_stop: true, others: !cfg!(target_os = "macos"), soloist: None, version: String::new(), keyed: false }
+        Self { client: None, name: String::new(), lyrics: true, zen: None, zen_stop: true, others: !cfg!(target_os = "macos"), soloist: None, version: String::new(), keyed: false }
     }
 }
 
@@ -1254,7 +1254,7 @@ mod tests {
         let liked = Prefs { zen: Some(Shelf { kind: Kind::Liked, name: "Me gusta".into(), ..Default::default() }), ..Default::default() };
         assert_eq!(Prefs::from_json(&liked.to_json()), liked);
         assert_eq!(Prefs::from_json(&json!({"client": "x", "zen": "https://evil.com"})), Prefs::default());
-        assert!(!Prefs::default().lyrics, "off until each person wants them");
+        assert!(Prefs::default().lyrics);
     }
 
     #[test]

@@ -731,8 +731,8 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 29 | Discord: avisos | Hecho |  | |
 | 29 | Slack: avisos y comandos `/folio` | Hecho | Avisos a Slack hechos; comandos `/folio` fuera de momento (dueño) | |
 | 29 | Microsoft Teams: avisos con tarjetas | Hecho | Con Workflows | |
-| 29 | Spotify: reproductor, buscador y listas | Hecho | Con Spotify Soloist, cola y letra (apagada); sin probar con una cuenta de verdad | 1.0 |
-| 29 | YouTube Music | Por decidir | El dueño pidió «mínimo Spotify» (2026-12-26); YouTube Music no tiene API oficial. ¿Se quiere? | |
+| 29 | Spotify: reproductor, buscador y listas | Hecho | Con Spotify Soloist, cola y letra; sin probar con una cuenta de verdad | 1.0 |
+| 29 | YouTube Music | Después | Más adelante (dueño, 2026-12-26); no tiene API oficial | |
 | 29 | Controles multimedia del sistema | Hecho | Pestaña Música: ver y controlar lo que suene en otras aplicaciones |
 | 29 | Puente HTTP local | Hecho | Mismo contrato; sin el catálogo de emojis por app | |
 | 29 | Comandos entrantes desde servicios conectados | No se migra | De momento (dueño, 2026-12-26) | |
@@ -908,7 +908,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 48 | Widget `tasks` | Hecho | Parte fija | |
 | 48 | Widget `tip` | Hecho | Módulo de consejo |
 | 48 | Widget `vault_status` | Hecho | Módulo «Libreta» |
-| 48 | Widget `weather` | Por decidir | Necesita un servicio del tiempo; falta elegir cuál y aceptar sus condiciones |
+| 48 | Widget `weather` | Hecho | «El tiempo», con MET Norway y una lista propia de ciudades |
 | 48 | Widget `whats_new` | Hecho | Módulo de novedades |
 
 ### §44 Papelera de páginas

@@ -43,6 +43,10 @@ fn expected(data_dir: Option<&Path>) -> Option<String> {
 
 /// What the registry says now.
 pub fn is_enabled(data_dir: Option<&Path>) -> bool {
+    #[cfg(windows)]
+    if folio_update::store::packaged() {
+        return packaged::is_enabled();
+    }
     match (read(&value_name()), expected(data_dir)) {
         (Some(v), Some(e)) => is_ours(&v, &e),
         _ => false,
@@ -53,6 +57,10 @@ pub fn is_enabled(data_dir: Option<&Path>) -> bool {
 pub fn set_enabled(on: bool, data_dir: Option<&Path>) -> bool {
     let name = value_name();
     crate::diag::info("autostart: change requested", &[("action", if on { "enable" } else { "disable" }.into())]);
+    #[cfg(windows)]
+    if folio_update::store::packaged() {
+        return packaged::set_enabled(on);
+    }
     if on {
         if let Some(cmd) = expected(data_dir)
             && let Err(e) = write(&name, &cmd)
@@ -103,6 +111,63 @@ fn delete(name: &str) -> Result<(), String> {
     // SAFETY: null-terminated strings.
     let r = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), val.as_ptr()) };
     if r == 0 { Ok(()) } else { Err(format!("error {r}")) }
+}
+
+/// Whether the system opened Folio with the session, and so without its window. In a package there is no `--background`
+/// to say it: Windows tells which way it was started.
+pub fn started_by_the_system() -> bool {
+    #[cfg(windows)]
+    if folio_update::store::packaged() {
+        return packaged::started_by_the_system();
+    }
+    std::env::args().any(|a| a == "--background")
+}
+
+/// In a package (Microsoft Store) the Run value is of nobody else: the manifest declares a startup task
+/// (https://learn.microsoft.com/uwp/api/windows.applicationmodel.startuptask) and Windows keeps whether it is on. If the
+/// person turned it off in the Task Manager, only they can turn it on again.
+#[cfg(windows)]
+mod packaged {
+    use windows::ApplicationModel::{Activation::ActivationKind, AppInstance, StartupTask, StartupTaskState};
+    use windows::core::HSTRING;
+
+    /// As in `deploy/msix/AppxManifest.xml`.
+    const TASK: &str = "FolioStart";
+
+    fn on(s: StartupTaskState) -> bool {
+        s == StartupTaskState::Enabled || s == StartupTaskState::EnabledByPolicy
+    }
+
+    /// Its answers are waited for on a thread of its own: the one of the interface cannot stop.
+    fn ask(f: impl FnOnce(StartupTask) -> windows::core::Result<bool> + Send + 'static) -> bool {
+        let r = std::thread::spawn(move || StartupTask::GetAsync(&HSTRING::from(TASK)).and_then(|t| t.join()).and_then(f)).join();
+        match r {
+            Ok(Ok(on)) => on,
+            Ok(Err(e)) => {
+                crate::diag::error("autostart: the startup task did not answer", &[("error", crate::diag::err(&e))]);
+                false
+            }
+            Err(_) => false,
+        }
+    }
+
+    pub fn is_enabled() -> bool {
+        ask(|t| Ok(on(t.State()?)))
+    }
+
+    pub fn set_enabled(want: bool) -> bool {
+        ask(move |t| {
+            if want {
+                return Ok(on(t.RequestEnableAsync()?.join()?));
+            }
+            t.Disable()?;
+            Ok(on(t.State()?))
+        })
+    }
+
+    pub fn started_by_the_system() -> bool {
+        AppInstance::GetActivatedEventArgs().and_then(|a| a.Kind()).is_ok_and(|k| k == ActivationKind::StartupTask)
+    }
 }
 
 // macOS: a LaunchAgent, `~/Library/LaunchAgents/<label>.plist` (works for the bare binary and for the
