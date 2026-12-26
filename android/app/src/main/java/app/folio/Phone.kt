@@ -120,6 +120,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     var lost: List<Lost> by mutableStateOf(emptyList())
         internal set
     val meets = phone.meets
+    val renew = phone.renew
     /** What comes next, this week. */
     var soon: CalEvent? by mutableStateOf(null)
         private set
@@ -607,6 +608,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     /** The app is in front again. */
     fun back() {
         noticesLooked++
+        renew.look()
         val after = shutsAfter
         shutsAfter = null
         if (after != null && meets.going == null && SystemClock.elapsedRealtime() - leftAt >= after.toLong() * 60_000) return shut()

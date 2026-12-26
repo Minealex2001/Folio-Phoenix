@@ -61,6 +61,7 @@ import app.folio.core.Notebook
 import app.folio.core.RecordLook
 import app.folio.core.Face
 import app.folio.core.Invited
+import app.folio.core.NewVersion
 import app.folio.core.NotebookRow
 import app.folio.core.Part
 import app.folio.core.Person
@@ -331,6 +332,39 @@ class Pictures {
     }
 
     /** Publishing a page, as if the server had said it. */
+    @Test
+    fun renew() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        ui { phone.opened(nb) }
+        val new = NewVersion("0.1.0-nightly.202612260400", "## Cambios desde la Nightly anterior\n- Android: avisa de que hay una versión nueva (e47b742)\n- Quill: crear imágenes en el chat (b60c83a)", 41_300_000uL)
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t); phone.renew.offer = null; phone.home() }
+            screen.onAllNodesWithText(tr("mobile-update-new")).assertCountEquals(0)
+            ui { phone.renew.offer = new }
+            snap("renew-home")
+            screen.onNodeWithText(tr("mobile-update-new")).performClick(); rest(1200)
+            screen.onAllNodesWithText("(e47b742)", substring = true).assertCountEquals(0)
+            snap("renew")
+            ui { phone.renew.fetching = true; phone.renew.part = .4f }
+            snap("renew-part")
+            ui { phone.renew.fetching = false; phone.renew.failed = tr("mobile-update-other-key") }
+            snap("renew-key")
+            ui { phone.renew.failed = null; phone.renew.open = false; phone.go(Place.Settings) }
+            screen.onNodeWithText(tr("mobile-update-new")).performScrollTo()
+            snap("renew-settings")
+            // This one is made by hand: it says that it does not look.
+            ui { phone.renew.offer = null }
+            screen.onNodeWithText(tr("mobile-update-look")).performScrollTo().performClick(); rest(1500)
+            snap("renew-looked")
+            ui { phone.goBack() }
+        }
+    }
+
     @Test
     fun publish() {
         val app = screen.activity.application as FolioPhone

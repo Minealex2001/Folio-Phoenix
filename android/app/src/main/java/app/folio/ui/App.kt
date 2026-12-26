@@ -98,6 +98,7 @@ fun App(phone: Phone) {
         SharedSheet(phone)
         Doors(phone)
         PeopleSheets(phone)
+        RenewSheet(phone.renew)
         PagesSheets(phone)
         Here(phone)
         AskNotices(phone)

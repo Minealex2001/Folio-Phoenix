@@ -161,6 +161,7 @@ private fun Home(phone: Phone) {
     val all = open + done
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
         Hero()
+        NewFolio(phone.renew)
         Invitations(phone, false)
         Heading(tr("mobile-today"), if (all.isEmpty()) null else trOf("mobile-today-count", "done" to all.count { it.done }, "all" to all.size))
         Card {
