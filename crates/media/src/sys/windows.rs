@@ -10,7 +10,7 @@ use windows::Win32::Foundation::{RECT, S_OK};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Imaging::{CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICBitmap, IWICImagingFactory, WICBitmapCacheOnLoad};
 use windows::Win32::Media::MediaFoundation::{
-    CLSID_MFMediaEngineClassFactory, IMFAttributes, IMFMediaEngine, IMFMediaEngineClassFactory, IMFMediaEngineNotify, IMFMediaEngineNotify_Impl, MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_EVENT_ERROR, MF_MEDIA_ENGINE_EVENT_LOADEDDATA,
+    CLSID_MFMediaEngineClassFactory, IMFAttributes, IMFMediaEngine, IMFMediaEngineClassFactory, IMFMediaEngineNotify, IMFMediaEngineNotify_Impl, MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_EVENT_ERROR, MF_MEDIA_ENGINE_EVENT_LOADEDDATA, MF_MEDIA_ENGINE_EVENT_TIMEUPDATE,
     MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_VERSION,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
@@ -38,6 +38,8 @@ fn attributes() -> Option<Attributes> {
 struct Heard {
     loaded: AtomicBool,
     failed: AtomicBool,
+    /// The last events, by number (`MF_MEDIA_ENGINE_EVENT`), for [`Player::detail`].
+    events: std::sync::Mutex<std::collections::VecDeque<u32>>,
 }
 
 /// What the engine says, from threads of its own.
@@ -46,6 +48,15 @@ struct Ear(Arc<Heard>);
 
 impl IMFMediaEngineNotify_Impl for Ear_Impl {
     fn EventNotify(&self, event: u32, _: usize, _: u32) -> windows::core::Result<()> {
+        if let Ok(mut e) = self.0.events.lock() {
+            // (the clock's, several each second, say nothing)
+            if event != MF_MEDIA_ENGINE_EVENT_TIMEUPDATE.0 as u32 {
+                e.push_back(event);
+            }
+            while e.len() > 40 {
+                e.pop_front();
+            }
+        }
         if event == MF_MEDIA_ENGINE_EVENT_ERROR.0 as u32 {
             self.0.failed.store(true, Ordering::Relaxed);
         } else if event == MF_MEDIA_ENGINE_EVENT_LOADEDDATA.0 as u32 {
@@ -115,6 +126,13 @@ impl Player {
 
     pub fn ended(&self) -> bool {
         unsafe { self.engine.IsEnded() }.as_bool()
+    }
+
+    /// How the engine is, for the log and the tests. Nothing of what plays.
+    pub fn detail(&self) -> String {
+        let e = &self.engine;
+        let events = self.heard.events.lock().map(|e| e.iter().copied().collect::<Vec<_>>()).unwrap_or_default();
+        unsafe { format!("at {:.3} paused {} seeking {} ended {} ready {} rate {} events {events:?}", e.GetCurrentTime(), e.IsPaused().as_bool(), e.IsSeeking().as_bool(), e.IsEnded().as_bool(), e.GetReadyState(), e.GetPlaybackRate()) }
     }
 
     pub fn duration_ms(&self) -> i64 {

@@ -84,6 +84,14 @@ impl Movie {
         self.sys.play();
     }
 
+    /// How the system's player is, for the tests (only Windows' says it).
+    pub fn detail(&self) -> String {
+        #[cfg(windows)]
+        return self.sys.detail();
+        #[cfg(not(windows))]
+        String::new()
+    }
+
     pub fn pause(&mut self) {
         self.playing = false;
         self.sys.pause();

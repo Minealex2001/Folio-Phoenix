@@ -8,7 +8,7 @@ use folio_media::{Movie, Problem, Source, State};
 fn until(what: &str, movie: &mut Movie, mut done: impl FnMut(&mut Movie) -> bool) {
     let start = Instant::now();
     while !done(movie) {
-        assert!(start.elapsed() < Duration::from_secs(20), "waiting for: {what}; {:?}, {} ms", movie.state(), movie.position_ms());
+        assert!(start.elapsed() < Duration::from_secs(20), "waiting for: {what}; {:?}, {} ms; {}", movie.state(), movie.position_ms(), movie.detail());
         breathe();
     }
 }
@@ -72,7 +72,9 @@ fn main() {
         m.state();
         !m.is_playing()
     });
+    println!("at the end: {}", m.detail());
     m.play();
+    println!("sent back: {}", m.detail());
     until("again", &mut m, |m| {
         m.state();
         (1..1500).contains(&m.position_ms())
