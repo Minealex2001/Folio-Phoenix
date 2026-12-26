@@ -266,7 +266,7 @@ fn build(conn: &Connection, st: &CrdtState, id: &str) -> Result<Option<Loaded>> 
         return Ok(None);
     }
     let doc = io::new_doc();
-    doc.set_peer_id(st.peer)?;
+    io::write_as(conn, id, &doc, st.peer)?;
     let vv_before = doc.oplog_vv();
     for (kind, rid) in recs {
         if let Some(f) = row(conn, kind, &rid)? {

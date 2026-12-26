@@ -109,7 +109,8 @@
 //!   the page's meta and the version of its document. The conflict is listed on the device that
 //!   changed the page (the deleter no longer has it) until a person keeps or deletes it there.
 //!   Documents dropped with their pages are remembered (`crdt_dropped`) so this device's own old
-//!   changes in them, coming back from others, are not taken for a copied file.
+//!   changes in them, coming back from others, are not taken for a copied file, and so it never numbers
+//!   new changes like old ones the document comes back without (`io::write_as`).
 //! - A page moved into a trashed page goes to the trash with it (the trash stamp is inherited).
 //! - An empty side never wipes a full one: before importing into a document that does not exist
 //!   yet, it is built from the local rows; an import only removes what its operations delete.
@@ -238,7 +239,7 @@ fn load_or_build_page(conn: &Connection, st: &mut CrdtState, page: &str, dirty: 
     }
     let rows = page::rows_before(conn, page, dirty)?;
     let doc = page::genesis(page, &rows)?;
-    doc.set_peer_id(st.peer)?;
+    io::write_as(conn, &id, &doc, st.peer)?;
     let vv_before = doc.oplog_vv();
     Ok(Loaded { id, doc, generation: 0, new: true, vv_before })
 }
@@ -249,7 +250,7 @@ fn load_or_build_nb(conn: &Connection, st: &mut CrdtState, dirty: &[io::DirtyPag
     }
     let rows = nb::rows_before(conn, dirty)?;
     let doc = nb::genesis(&rows)?;
-    doc.set_peer_id(st.peer)?;
+    io::write_as(conn, nb::DOC, &doc, st.peer)?;
     let vv_before = doc.oplog_vv();
     Ok(Loaded { id: nb::DOC.to_string(), doc, generation: 0, new: true, vv_before })
 }
@@ -584,7 +585,7 @@ pub(crate) fn ensure(conn: &Connection, st: &mut CrdtState, id: &str) -> Result<
         page::genesis(pid, &io::block_rows(conn, pid)?)?
     };
     st.record_peer(conn)?;
-    doc.set_peer_id(st.peer)?;
+    io::write_as(conn, id, &doc, st.peer)?;
     let vv_before = doc.oplog_vv();
     let mut l = Loaded { id: id.to_string(), doc, generation: 0, new: true, vv_before };
     io::save_local(conn, &mut l)?;

@@ -850,8 +850,9 @@ impl Store {
                 }
             };
             let mut ok = true;
+            let own = io::own_peers(&tx, id, st.peer)?;
             for p in &who {
-                if *p == st.peer {
+                if own.contains(p) {
                     // Our own peer id in someone else's changes, beyond what we ever had: a copied
                     // notebook file writing as us. (A document we dropped, a page deleted for ever
                     // here, may come back with our old changes: that is fine.)
@@ -876,7 +877,7 @@ impl Store {
             }
             for p in &who {
                 if let Some((m, d)) = claimed.get(p) {
-                    if *p != st.peer {
+                    if !own.contains(p) {
                         io::record_peer(&tx, *p, m, d)?;
                     }
                 }
@@ -904,7 +905,6 @@ impl Store {
                         // A page this device does not have yet: keep the document; its rows come
                         // when the notebook document brings the page.
                         let doc = io::new_doc();
-                        doc.set_peer_id(st.peer)?;
                         Loaded { id: id.clone(), doc, generation: 0, new: true, vv_before: VersionVector::default() }
                     }
                 },
@@ -930,6 +930,8 @@ impl Store {
                 }
             };
             rep.pending |= status.pending.is_some();
+            // With what came, it may be written with another peer id.
+            io::write_as(&tx, id, &l.doc, st.peer)?;
             io::save_remote(&tx, &mut l, snapshot)?;
             rep.docs += 1;
             if id == nb::DOC {
@@ -1047,13 +1049,14 @@ impl Store {
             return Ok(Vec::new());
         }
         let names = io::load_plain(&self.conn, nb::DOC)?.map(|d| d.get_map(nb::DEVICES));
-        let name = |p: u64| match names.as_ref()?.get(&format!("{p:016x}"))? {
+        // By device: it may write some documents with another peer id (`io::write_as`).
+        let name = |device: &str| match names.as_ref()?.get(&format!("{:016x}", io::device_peer(device)))? {
             loro::ValueOrContainer::Value(loro::LoroValue::String(s)) => Some(s.to_string()),
             _ => None,
         };
         let who: HashMap<u64, ConflictSide> =
-            io::all_peers(&self.conn)?.into_iter().map(|(p, member, device)| (p, ConflictSide { member, device, name: name(p) })).collect();
-        let me = io::device_peer(&self.actor.device);
+            io::all_peers(&self.conn)?.into_iter().map(|(p, member, device)| (p, ConflictSide { name: name(&device), member, device })).collect();
+        let me = self.actor.device.as_str();
         let mut out = Vec::with_capacity(rows.len());
         for (id, kind, page_id, key, detected_at, peer, data) in rows {
             let mut c = CrdtConflict {
@@ -1088,7 +1091,7 @@ impl Store {
                         c.values.push(ConflictValue {
                             value: s.json(&d.reg),
                             by: peers.iter().filter_map(|p| who.get(p).cloned()).collect(),
-                            here: peers.contains(&me),
+                            here: peers.iter().any(|p| who.get(p).is_some_and(|w| w.device == me)),
                             shown: d.shown == Some(i),
                         });
                     }

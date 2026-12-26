@@ -1943,6 +1943,9 @@ estaba ya antes», no solo por MCP.
 - **Libreta grande**: `docs/RENDIMIENTO.md`.
 - **Fallo encontrado en Android** (lo vio la CI a las 22:14): un evento creado de noche se guardaba, pero quedaba tapado por la barra
   de abajo.
+- **Fallo encontrado al sincronizar** (2026-12-26, lo vio una prueba al azar de la CI; ya estaba en `master`): si un equipo borraba una
+  página para siempre y otro la conservaba, al volver podían faltarle cambios antiguos del primero, que numeraba los nuevos igual; la
+  página dejaba de fusionarse. Ahora sigue con otra identidad de escritura (`crdt/io.rs`, `write_as`).
 - Para probarlo: `FOLIO_TEST_HEALTH=1` (debug) comprueba el archivo al segundo de abrir. Recorrido en Linux bajo Xvfb; Windows y macOS,
   solo en CI.
 

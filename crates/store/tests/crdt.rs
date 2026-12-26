@@ -1009,95 +1009,120 @@ fn apply(s: &mut Store, op: &Op, n: &mut usize) {
     }
 }
 
+/// The devices do `steps`, exchange everything, settle what is asked and end with the same.
+fn converge(steps: &[Step]) -> Result<(), proptest::test_runner::TestCaseError> {
+    let dir = TempDir::new().unwrap();
+    let mut s: Vec<Store> = (0..3).map(|i| new_store(&dir, &format!("s{i}"))).collect();
+    let p = s[0].create_page(None, "start").unwrap().id;
+    s[0].insert_block(&p, None, None, &para("seed", "seed **text**")).unwrap();
+    let bytes = s[0].crdt_export_all().unwrap();
+    s[1].crdt_import(&bytes).unwrap();
+    s[2].crdt_import(&bytes).unwrap();
+    let mut n = 0;
+    for st in steps {
+        match st {
+            Step::Do(i, o) => apply(&mut s[*i as usize], o, &mut n),
+            Step::Sync(a, b) if a != b => {
+                let bytes = s[*a as usize].crdt_export_all().unwrap();
+                let rep = s[*b as usize].crdt_import(&bytes).unwrap();
+                prop_assert!(rep.rejected.is_empty());
+            }
+            Step::Sync(..) => {}
+        }
+        for x in &s {
+            let bad = x.check_crdt_consistency().unwrap();
+            prop_assert!(bad.is_empty(), "after {:?}: {:?}", st, bad);
+        }
+    }
+    // Everyone gets everything. A page deleted for ever on one device and changed on another
+    // waits on the device that changed it (the other one no longer has it) until a person
+    // decides: here they keep it, and everyone gets everything again.
+    let exchange = |s: &mut Vec<Store>| {
+        for _ in 0..2 {
+            for a in 0..3 {
+                for b in 0..3 {
+                    if a != b {
+                        let bytes = s[a].crdt_export_all().unwrap();
+                        let rep = s[b].crdt_import(&bytes).unwrap();
+                        assert!(rep.rejected.is_empty(), "rejected {:?}", rep.rejected);
+                    }
+                }
+            }
+        }
+    };
+    exchange(&mut s);
+    for _ in 0..3 {
+        let mut any = false;
+        for x in s.iter_mut() {
+            for c in x.crdt_conflicts().unwrap() {
+                if c.kind == ConflictKind::Page {
+                    x.resolve_conflict(c.id, Resolution::Keep).unwrap();
+                    any = true;
+                }
+            }
+        }
+        if !any {
+            break;
+        }
+        exchange(&mut s);
+    }
+    let v0 = view(&s[0]);
+    for x in &s[1..] {
+        prop_assert_eq!(&view(x), &v0);
+    }
+    let d0 = s[0].crdt_digest().unwrap();
+    for x in &s {
+        prop_assert_eq!(&x.crdt_digest().unwrap(), &d0);
+        let bad = x.check_crdt_consistency().unwrap();
+        prop_assert!(bad.is_empty(), "{:?}", bad);
+        prop_assert_eq!(listed(x), listed(&s[0]));
+    }
+    // Two people settle everything at once, each their way: nothing left to ask but what one of the two
+    // changed under the other's deletion, and that is settled then.
+    settle(&mut s[0], 0);
+    settle(&mut s[1], 1);
+    exchange(&mut s);
+    for x in &s {
+        prop_assert!(!x.crdt_conflicts().unwrap().iter().any(|c| c.kind == ConflictKind::Value), "{:?}", listed(x));
+    }
+    for _ in 0..4 {
+        settle(&mut s[2], 0);
+        exchange(&mut s);
+    }
+    for x in &s {
+        prop_assert!(x.crdt_conflicts().unwrap().is_empty(), "{:?}", listed(x));
+        prop_assert_eq!(&view(x), &view(&s[0]));
+        prop_assert_eq!(&x.crdt_digest().unwrap(), &s[0].crdt_digest().unwrap());
+        let bad = x.check_crdt_consistency().unwrap();
+        prop_assert!(bad.is_empty(), "{:?}", bad);
+    }
+    Ok(())
+}
+
+/// Found by `three_devices_converge`: a page deleted for ever on one device and written on another, which keeps it.
+#[test]
+fn a_page_deleted_for_ever_and_kept_by_another_goes_on() {
+    use Step::{Do, Sync};
+    let insert = || Op::Insert { page: 0, at: 0, text: 0 };
+    converge(&[
+        Do(2, Op::Fields { page: 0, block: 0, kind: 0 }),
+        Sync(2, 1),
+        Do(2, Op::Trash { page: 0 }),
+        Do(2, Op::Purge { page: 0 }),
+        Do(0, insert()),
+        Sync(2, 0),
+        Do(0, Op::Prop { page: 0, prop: 0, v: 0 }),
+        Sync(0, 2),
+        Do(2, insert()),
+    ])
+    .unwrap();
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: std::env::var("FOLIO_CRDT_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(64), max_shrink_iters: 400, .. ProptestConfig::default() })]
     #[test]
     fn three_devices_converge(steps in proptest::collection::vec(step(), 1..60)) {
-        let dir = TempDir::new().unwrap();
-        let mut s: Vec<Store> = (0..3).map(|i| new_store(&dir, &format!("s{i}"))).collect();
-        let p = s[0].create_page(None, "start").unwrap().id;
-        s[0].insert_block(&p, None, None, &para("seed", "seed **text**")).unwrap();
-        let bytes = s[0].crdt_export_all().unwrap();
-        s[1].crdt_import(&bytes).unwrap();
-        s[2].crdt_import(&bytes).unwrap();
-        let mut n = 0;
-        for st in &steps {
-            match st {
-                Step::Do(i, o) => apply(&mut s[*i as usize], o, &mut n),
-                Step::Sync(a, b) if a != b => {
-                    let bytes = s[*a as usize].crdt_export_all().unwrap();
-                    let rep = s[*b as usize].crdt_import(&bytes).unwrap();
-                    prop_assert!(rep.rejected.is_empty());
-                }
-                Step::Sync(..) => {}
-            }
-            for x in &s {
-                let bad = x.check_crdt_consistency().unwrap();
-                prop_assert!(bad.is_empty(), "after {:?}: {:?}", st, bad);
-            }
-        }
-        // Everyone gets everything. A page deleted for ever on one device and changed on another
-        // waits on the device that changed it (the other one no longer has it) until a person
-        // decides: here they keep it, and everyone gets everything again.
-        let exchange = |s: &mut Vec<Store>| {
-            for _ in 0..2 {
-                for a in 0..3 {
-                    for b in 0..3 {
-                        if a != b {
-                            let bytes = s[a].crdt_export_all().unwrap();
-                            let rep = s[b].crdt_import(&bytes).unwrap();
-                            assert!(rep.rejected.is_empty(), "rejected {:?}", rep.rejected);
-                        }
-                    }
-                }
-            }
-        };
-        exchange(&mut s);
-        for _ in 0..3 {
-            let mut any = false;
-            for x in s.iter_mut() {
-                for c in x.crdt_conflicts().unwrap() {
-                    if c.kind == ConflictKind::Page {
-                        x.resolve_conflict(c.id, Resolution::Keep).unwrap();
-                        any = true;
-                    }
-                }
-            }
-            if !any {
-                break;
-            }
-            exchange(&mut s);
-        }
-        let v0 = view(&s[0]);
-        for x in &s[1..] {
-            prop_assert_eq!(&view(x), &v0);
-        }
-        let d0 = s[0].crdt_digest().unwrap();
-        for x in &s {
-            prop_assert_eq!(&x.crdt_digest().unwrap(), &d0);
-            let bad = x.check_crdt_consistency().unwrap();
-            prop_assert!(bad.is_empty(), "{:?}", bad);
-            prop_assert_eq!(listed(x), listed(&s[0]));
-        }
-        // Two people settle everything at once, each their way: nothing left to ask but what one of the two
-        // changed under the other's deletion, and that is settled then.
-        settle(&mut s[0], 0);
-        settle(&mut s[1], 1);
-        exchange(&mut s);
-        for x in &s {
-            prop_assert!(!x.crdt_conflicts().unwrap().iter().any(|c| c.kind == ConflictKind::Value), "{:?}", listed(x));
-        }
-        for _ in 0..4 {
-            settle(&mut s[2], 0);
-            exchange(&mut s);
-        }
-        for x in &s {
-            prop_assert!(x.crdt_conflicts().unwrap().is_empty(), "{:?}", listed(x));
-            prop_assert_eq!(&view(x), &view(&s[0]));
-            prop_assert_eq!(&x.crdt_digest().unwrap(), &s[0].crdt_digest().unwrap());
-            let bad = x.check_crdt_consistency().unwrap();
-            prop_assert!(bad.is_empty(), "{:?}", bad);
-        }
+        converge(&steps)?;
     }
 }
 
