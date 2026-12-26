@@ -178,6 +178,9 @@ cd android
 ./gradlew :app:testDebugUnitTest -Pfolio.host=$PWD/../target/debug -Pfolio.pictures=/tmp/pantallas
 ```
 
+La CI las pasa en Linux (`android-screens`) y deja las capturas como artefacto. En Windows, `Pictures.notebooks` se salta su último paso: allí no se
+mueve la carpeta de una libreta abierta.
+
 ## Calendario
 
 - `crates/mobile/src/calendar.rs` y `ui/Calendar.kt` / `ui/EventSheets.kt`. Semana (o mes, tocando el nombre) y día por horas, con las tareas

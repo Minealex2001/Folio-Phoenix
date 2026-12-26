@@ -23,6 +23,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.LocalDate
 
 /** The widgets there are. */
@@ -145,7 +147,7 @@ class Widgets(private val app: FolioPhone) {
         dir.mkdirs()
         val tmp = File(dir, "${n.id()}.tmp")
         tmp.writeText(of(n, need).toString())
-        tmp.renameTo(file(n.id()))
+        tmp.over(file(n.id()))
         return true
     }
 
@@ -258,6 +260,9 @@ class Widgets(private val app: FolioPhone) {
         }
     }
 }
+
+/** Takes the place of [to] in one go. `File.renameTo` does not where these screens are tested on Windows. */
+fun File.over(to: File) = runCatching { Files.move(toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE) }.isSuccess
 
 fun JSONArray?.each(): List<JSONObject> = if (this == null) emptyList() else List(length()) { getJSONObject(it) }
 fun JSONObject?.each(): List<JSONObject> = this?.keys()?.asSequence()?.map { getJSONObject(it) }?.toList().orEmpty()
