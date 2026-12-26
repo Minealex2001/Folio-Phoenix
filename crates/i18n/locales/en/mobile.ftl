@@ -785,3 +785,6 @@ mobile-lock-drop-sub = It will no longer be encrypted
 mobile-lock-drop-ask = The notebook and its new backups will be kept unencrypted. The recovery key will stop working.
 mobile-copies-same = The current one does not change
 mobile-kind-webpage = Save a web page as a page
+mobile-drive-cards = Cards
+mobile-tasks-search = Search tasks
+mobile-drive-rename = Rename

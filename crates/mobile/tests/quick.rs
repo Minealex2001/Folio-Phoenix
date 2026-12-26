@@ -619,3 +619,56 @@ fn out_and_in_again() {
     let new = folio.import_notebook(files, "Otra".into(), scratch.path().to_string_lossy().into(), Carrying::new()).unwrap();
     assert!(folio.open(new.notebook, None).is_ok());
 }
+
+#[test]
+fn files_in_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Papeles".into()).unwrap();
+    let put = |name: &str| {
+        let f = dir.path().join(name);
+        std::fs::write(&f, format!("what {name} says")).unwrap();
+        f.to_str().unwrap().to_string()
+    };
+    nb.add_file(page.clone(), None, put("suelto.txt"), "f".into()).unwrap();
+    nb.add(page.clone(), Some("f".into()), "drive".into(), String::new(), None, "d".into()).unwrap();
+    let look = |at: Option<&str>, find: &str| nb.drive(page.clone(), "d".into(), at.map(Into::into), find.into()).unwrap();
+    let act = |a: DriveAct| nb.drive_act(page.clone(), "d".into(), a).unwrap();
+    assert_eq!(look(None, "").total, 0);
+
+    act(DriveAct::Folder { parent: None, name: "Facturas".into() });
+    let bills = look(None, "").folders[0].id.clone();
+    act(DriveAct::Folder { parent: Some(bills.clone()), name: "2026".into() });
+    act(DriveAct::Paint { id: bills.clone(), color: Some("#4CAF50".into()) });
+    nb.drive_add(page.clone(), "d".into(), Some(bills.clone()), put("luz.pdf")).unwrap();
+    let root = look(None, "");
+    assert_eq!((root.folders[0].color.as_deref(), root.folders[0].files, root.folders[0].folders, root.total), (Some("#4CAF50"), 1, 1, 1));
+    let inside = look(Some(&bills), "");
+    let light = inside.files[0].clone();
+    assert_eq!((light.name.as_str(), light.kind.as_str(), light.bytes, inside.path.len()), ("luz.pdf", "file", Some(17), 1));
+    let out = dir.path().join("out");
+    nb.file_out(light.hash.clone().unwrap(), out.to_str().unwrap().into()).unwrap();
+    assert_eq!(std::fs::read(&out).unwrap(), b"what luz.pdf says");
+
+    // What is found says where it is; a folder does not go inside of itself.
+    assert_eq!(look(None, "LUZ").files[0].inside, "Facturas");
+    assert!(nb.drive_places(page.clone(), "d".into(), bills.clone()).unwrap().is_empty());
+    let year = nb.drive_places(page.clone(), "d".into(), light.id.clone()).unwrap()[1].id.clone();
+    act(DriveAct::Move { id: light.id.clone(), to: Some(year.clone()) });
+    act(DriveAct::Rename { id: light.id.clone(), name: "luz de enero.pdf".into() });
+    assert_eq!(look(Some(&year), "").files[0].name, "luz de enero.pdf");
+
+    // Those of the pages, once.
+    let found = nb.drive_found(page.clone(), "d".into()).unwrap();
+    assert_eq!(found.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["suelto.txt"]);
+    act(DriveAct::Bring { blocks: found, to: None });
+    assert!(nb.drive_found(page.clone(), "d".into()).unwrap().is_empty());
+
+    // A folder that goes leaves its files, and everything comes back.
+    act(DriveAct::Drop { id: bills });
+    let root = look(None, "");
+    assert_eq!((root.folders.len(), root.files.len()), (0, 2));
+    nb.undo(page.clone()).unwrap();
+    assert_eq!(look(None, "").folders.len(), 1);
+}

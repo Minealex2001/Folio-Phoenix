@@ -14,6 +14,12 @@
 use folio_i18n::tr;
 use serde_json::{Map, Number, Value};
 
+/// The name in an address: what comes after its last slash.
+pub fn name_of(addr: &str) -> String {
+    let a = addr.split(['?', '#']).next().unwrap_or("");
+    a.rsplit(['/', '\\']).next().unwrap_or("").to_string()
+}
+
 /// How the folder content is laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewType {
@@ -82,7 +88,10 @@ pub fn file_type_for(name: &str) -> FileType {
 
 /// Can GPUI draw a thumbnail of a file with this name?
 pub fn has_thumbnail(name: &str) -> bool {
-    crate::image::is_image_name(name)
+    {
+        let n = name.to_ascii_lowercase();
+        [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"].iter().any(|e| n.ends_with(e))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -112,7 +121,7 @@ pub struct Entry {
 impl Entry {
     pub fn new(name: &str, url: &str, folder: Option<String>, size: Option<u64>, added_ms: i64) -> Self {
         Self {
-            id: crate::ids::uuid_v4(),
+            id: uuid::Uuid::new_v4().to_string(),
             name: name.to_string(),
             url: url.to_string(),
             file_type: file_type_for(name),
@@ -189,7 +198,7 @@ impl Entry {
         let mut m = v.as_object()?.clone();
         let id = take_str(&mut m, "id").map(|s| s.trim().to_string()).filter(|s| !s.is_empty())?;
         let url = take_str(&mut m, "url").map(|s| s.trim().to_string()).filter(|s| !s.is_empty())?;
-        let name = take_str(&mut m, "name").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| crate::file_block::name_of(&url));
+        let name = take_str(&mut m, "name").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| name_of(&url));
         let file_type = FileType::from_name(take_str(&mut m, "fileType").as_deref());
         let folder = take_str(&mut m, "folderId");
         let size = take_int(&mut m, "sizeBytes").map(|n| n.max(0) as u64);
@@ -377,7 +386,7 @@ impl DriveData {
     /// A new folder; returns its id. An empty name becomes folio_i18n::tr!("views-drive-new-folder").
     pub fn add_folder(&mut self, parent: Option<&str>, name: &str) -> String {
         let name = name.trim();
-        let id = crate::ids::uuid_v4();
+        let id = uuid::Uuid::new_v4().to_string();
         self.folders.push(Folder {
             id: id.clone(),
             name: if name.is_empty() { folio_i18n::tr!("views-drive-new-folder").into() } else { name.to_string() },
@@ -551,6 +560,59 @@ impl DriveData {
         walk(&self.tree(), 0, &mut out);
         out.join("\n")
     }
+}
+
+/// A file of the notebook that can be added to the drive (old app: «Importar de la libreta»).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    pub page_id: String,
+    pub page_title: String,
+    pub block_id: String,
+    /// file | image | video | audio
+    pub kind: String,
+    pub url: String,
+    pub name: String,
+}
+
+/// Where a file, image, audio or video block keeps its address, as the old app reads it: images
+/// in `text` (or `url` for a Notion import with a caption), the others in `url`.
+pub fn block_address(b: &folio_core::Block) -> Option<String> {
+    let url = b.extra.get("url").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+    let addr = match b.kind.as_str() {
+        "image" => {
+            let t = b.text.trim();
+            // With an address of its own, a text that is not one is a caption.
+            let is = ["http://", "https://", "attachments/"].iter().any(|s| t.starts_with(s));
+            if url.is_empty() || is { t.to_string() } else { url.to_string() }
+        }
+        "file" | "video" | "audio" => url.to_string(),
+        _ => return None,
+    };
+    (!addr.is_empty()).then_some(addr)
+}
+
+/// Every file block of the notebook (pages in tree order) that the drive does not hold yet.
+pub fn candidates(pages: &[(String, String, Vec<folio_core::Block>)], drive: &DriveData) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    for (pid, title, blocks) in pages {
+        for b in blocks {
+            let Some(url) = block_address(b) else { continue };
+            if drive.entries.iter().any(|e| e.source_page.as_deref() == Some(pid) && e.source_block.as_deref() == Some(&b.id)) {
+                continue;
+            }
+            let shown = b.text.trim();
+            let name = if b.kind != "image" && !shown.is_empty() && !shown.contains('/') { shown.to_string() } else { name_of(&url) };
+            out.push(Candidate {
+                page_id: pid.clone(),
+                page_title: if title.trim().is_empty() { folio_i18n::tr!("common-untitled").into() } else { title.clone() },
+                block_id: b.id.clone(),
+                kind: b.kind.clone(),
+                url,
+                name: if name.is_empty() { "archivo".into() } else { name },
+            });
+        }
+    }
+    out
 }
 
 #[cfg(test)]

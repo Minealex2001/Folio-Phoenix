@@ -190,24 +190,33 @@ private fun Act(icon: String, text: String, back: Color, front: Color, onClick: 
 @Composable
 fun Tasks(phone: Phone) {
     var look by rememberSaveable { mutableIntStateOf(0) }
+    var text by rememberSaveable { mutableStateOf("") }
+    var byPage by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Choose(listOf(tr("mobile-today"), tr("mobile-later"), tr("mobile-tasks-all"), tr("mobile-tasks-board")), look, Modifier.padding(16.dp, 12.dp, 16.dp, 2.dp)) { look = it }
-        if (look == 3) Board(phone) else TaskList(phone, look)
+        if (phone.open.isNotEmpty() || phone.done.isNotEmpty()) Row(Modifier.padding(16.dp, 8.dp, 16.dp, 0.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Seek(text, tr("mobile-tasks-search"), Modifier.weight(1f)) { text = it }
+            if (look != 3) IconBtn(if (byPage) "file-text" else "calendar", tr(if (byPage) "views-tasks-by-page" else "views-tasks-by-date"), on = byPage) { byPage = !byPage }
+        }
+        val words = text.trim().lowercase()
+        val fits = { t: Task -> words.isEmpty() || t.text.lowercase().contains(words) || t.pageTitle.lowercase().contains(words) || t.tags.any { it.lowercase().contains(words) } || t.assignee?.lowercase()?.contains(words) == true }
+        if (look == 3) Board(phone, fits) else TaskList(phone, look, byPage, words.isNotEmpty(), fits)
     }
 }
 
 @Composable
-private fun TaskList(phone: Phone, look: Int) {
+private fun TaskList(phone: Phone, look: Int, byPage: Boolean, seeking: Boolean, fits: (Task) -> Boolean) {
+    val (open, done) = phone.open.filter(fits) to phone.done.filter(fits)
     val today = LocalDate.now().toString()
-    val (late, now) = phone.open.filter { it.due != null && it.due!!.take(10) <= today }.partition { it.due!!.take(10) < today }
-    val next = phone.open.filter { it.due != null && it.due!!.take(10) > today }
+    val (late, now) = open.filter { it.due != null && it.due!!.take(10) <= today }.partition { it.due!!.take(10) < today }
+    val next = open.filter { it.due != null && it.due!!.take(10) > today }
     val groups: List<Pair<String, List<Task>>> = when (look) {
-        0 -> listOf(tr("mobile-late") to late, tr("mobile-today") to now + phone.done.filter { d -> d.due?.take(10) == today && now.none { it.block == d.block } })
+        0 -> listOf(tr("mobile-late") to late, tr("mobile-today") to now + done.filter { d -> d.due?.take(10) == today && now.none { it.block == d.block } })
         1 -> next.groupBy { it.due!!.take(10) }.toSortedMap().map { (d, l) -> dayText(d) to l }
-        else -> listOf(tr("mobile-late") to late, tr("mobile-today") to now, tr("mobile-later") to next, tr("mobile-task-no-date") to phone.open.filter { it.due == null }, tr("mobile-done-tasks") to phone.done.filter { d -> phone.open.none { it.block == d.block } })
-    }
+        else -> listOf(tr("mobile-late") to late, tr("mobile-today") to now, tr("mobile-later") to next, tr("mobile-task-no-date") to open.filter { it.due == null }, tr("mobile-done-tasks") to done.filter { d -> open.none { it.block == d.block } })
+    }.let { all -> if (!byPage) all else all.flatMap { it.second }.distinctBy { it.block }.groupBy { it.page to it.pageTitle }.map { (p, l) -> p.second.ifBlank { tr("mobile-untitled") } to l } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 24.dp)) {
-        if (groups.all { it.second.isEmpty() }) item { Box(Modifier.fillMaxWidth().padding(top = 70.dp), Alignment.Center) { Text(tr(if (look == 0) "mobile-today-none" else "mobile-tasks-none"), color = colors.faint) } }
+        if (groups.all { it.second.isEmpty() }) item { Box(Modifier.fillMaxWidth().padding(top = 70.dp), Alignment.Center) { Text(tr(if (seeking) "views-tasks-no-match" else if (look == 0) "mobile-today-none" else "mobile-tasks-none"), color = colors.faint) } }
         for ((name, list) in groups) {
             if (list.isEmpty()) continue
             item("- $name") { Text(name, Modifier.padding(top = 18.dp, bottom = 8.dp, start = 2.dp), colors.muted, style = MaterialTheme.typography.labelMedium) }
@@ -226,7 +235,7 @@ private val COLUMNS = listOf("todo" to "mobile-status-todo", "in_progress" to "m
 
 /** The tasks by how they are. A card held down goes where it is dropped; near the side, the board moves on its own. */
 @Composable
-private fun Board(phone: Phone) {
+private fun Board(phone: Phone, fits: (Task) -> Boolean) {
     val scroll = rememberScrollState()
     val view = LocalView.current
     var held by remember { mutableStateOf<Task?>(null) }
@@ -250,7 +259,7 @@ private fun Board(phone: Phone) {
     Box(Modifier.fillMaxSize().onGloballyPositioned { whole = it }) {
         Row(Modifier.fillMaxSize().horizontalScroll(scroll).padding(16.dp, 12.dp), Arrangement.spacedBy(10.dp)) {
             for ((status, name) in COLUMNS) {
-                val list = (if (status == "done") phone.done.filter { d -> phone.open.none { it.block == d.block } } else phone.open + phone.done).filter { it.status == status }.distinctBy { it.block }.let { if (status == "done") it.take(40) else it }
+                val list = (if (status == "done") phone.done.filter { d -> phone.open.none { it.block == d.block } } else phone.open + phone.done).filter { it.status == status && fits(it) }.distinctBy { it.block }.let { if (status == "done") it.take(40) else it }
                 val back by animateColorAsState(if (over == status) colors.accentSoft else colors.sunken, label = "over")
                 Column(Modifier.width(250.dp).onGloballyPositioned { columns[status] = it.boundsInParent() }.clip(RoundedCornerShape(16.dp)).background(back).padding(horizontal = 7.dp).padding(bottom = 7.dp)) {
                     Row(Modifier.fillMaxWidth().padding(8.dp, 11.dp)) {

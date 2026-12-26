@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -146,6 +147,22 @@ fun Field(
                 if (secret) IconBtn(if (shown) "eye-off" else "eye", tr("mobile-show"), size = 42.dp) { shown = !shown }
             }
         }
+    }
+}
+
+/** What is looked for in what is on the screen. */
+@Composable
+fun Seek(text: String, hint: String, modifier: Modifier = Modifier, focus: Boolean = false, onChange: (String) -> Unit) {
+    val r = remember { FocusRequester() }
+    if (focus) LaunchedEffect(Unit) { r.requestFocus() }
+    val style = MaterialTheme.typography.bodyMedium.copy(color = colors.strong)
+    Row(modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).background(colors.sunken).padding(start = 12.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph("search", null, size = 17.dp, tint = colors.faint)
+        BasicTextField(
+            text, onChange, Modifier.weight(1f).padding(horizontal = 10.dp).focusRequester(r).semantics { contentDescription = hint }, textStyle = style, singleLine = true, cursorBrush = SolidColor(colors.accent),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        ) { inner -> Box { if (text.isEmpty()) Text(hint, color = colors.faint, maxLines = 1, style = style.copy(color = colors.faint)); inner() } }
+        if (text.isNotEmpty()) IconBtn("x", tr("mobile-clear"), size = 40.dp) { onChange("") }
     }
 }
 

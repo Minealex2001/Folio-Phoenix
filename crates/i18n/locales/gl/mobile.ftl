@@ -785,3 +785,6 @@ mobile-lock-drop-sub = Deixará de estar cifrado
 mobile-lock-drop-ask = O caderno e as súas copias novas gardaranse sen cifrar. A clave de recuperación deixará de servir.
 mobile-copies-same = O de agora non cambia
 mobile-kind-webpage = Gardar unha web como páxina
+mobile-drive-cards = Tarxetas
+mobile-tasks-search = Buscar nas tarefas
+mobile-drive-rename = Cambiar o nome

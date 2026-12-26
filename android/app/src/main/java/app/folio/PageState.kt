@@ -603,7 +603,7 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
 
     companion object {
         val HIGHLIGHT = Regex("==(?:\\{([a-z]+)\\})?(.+)==")
-        val THINGS = setOf("divider", "toc", "breadcrumb", "canvas", "column_list", "template_button", "table", "kanban", "database", "equation", "mermaid")
+        val THINGS = setOf("divider", "toc", "breadcrumb", "canvas", "column_list", "template_button", "table", "kanban", "database", "drive", "equation", "mermaid")
         val LISTS = setOf("bullet", "numbered", "todo")
         val SHORTCUTS = listOf("### " to "h3", "## " to "h2", "# " to "h1", "- " to "bullet", "* " to "bullet", "1. " to "numbered", "[] " to "todo", "[ ] " to "todo", "> " to "quote")
     }

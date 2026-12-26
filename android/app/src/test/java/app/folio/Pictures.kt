@@ -34,6 +34,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
 import app.folio.core.CopyAt
+import app.folio.core.DriveAct
 import app.folio.core.CanvasAct
 import app.folio.core.Clash
 import app.folio.core.ClashChoice
@@ -697,6 +698,59 @@ class Pictures {
         screen.onAllNodesWithText(tr("data-impex-export-title")).onLast().performClick()
         rest(3000)
         snap("exportar-2-hecho")
+    }
+
+    /** Files in their folders, and the tasks looked for and by page. */
+    @Test
+    fun drive() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1500) }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with {
+            fill(nb)
+            val p = nb.createPage(null, "Papeles")
+            nb.add(p, null, "drive", "", null, "d")
+            for (n in listOf("Facturas", "Seguros")) nb.driveAct(p, "d", DriveAct.Folder(null, n))
+            val bills = nb.drive(p, "d", null, "").folders[0].id
+            nb.driveAct(p, "d", DriveAct.Paint(bills, "#81C784"))
+            for ((to, n) in listOf(null to "presupuesto cocina.pdf", null to "notas de voz.m4a", bills to "luz enero.pdf", bills to "luz febrero.pdf")) {
+                val f = java.io.File(app.cacheDir, n).apply { writeBytes(ByteArray(48_000)) }
+                nb.driveAdd(p, "d", to, f.path)
+            }
+            p
+        }
+        ui { phone.opened(nb) }
+        ui { phone.go(Place.Page(page)) }
+        snap("archivos-1-pagina")
+        ui { phone.go(Place.Drive(page, "d", true)) }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t) }
+            snap("archivos-2")
+        }
+        theme = ""
+        screen.onNodeWithText("Facturas").performClick()
+        rest(1500)
+        snap("archivos-3-carpeta")
+        screen.onNodeWithText("luz enero.pdf").performTouchInput { longClick() }
+        rest(1200)
+        snap("archivos-4-opciones")
+        screen.onNodeWithText(tr("mobile-delete")).performClick()
+        rest(2000)
+        assertEquals(1, with { nb.drive(page, "d", null, "") }.folders[0].files.toInt())
+        screen.onNodeWithContentDescription(tr("mobile-undo")).performClick()
+        rest(2000)
+        assertEquals(2, with { nb.drive(page, "d", null, "") }.folders[0].files.toInt())
+        ui { phone.go(Place.Home); phone.section = 1 }
+        screen.onNodeWithContentDescription(tr("views-tasks-by-date")).performClick()
+        rest(1200)
+        snap("tareas-por-pagina")
+        screen.onNodeWithContentDescription(tr("mobile-tasks-search")).performTextInput("zzz")
+        rest(1200)
+        screen.onNodeWithText(tr("views-tasks-no-match")).assertIsDisplayed()
     }
 
     @Test

@@ -23,6 +23,7 @@ pub mod props;
 pub mod canvas;
 pub mod export;
 mod drive;
+pub mod drive_data;
 pub mod builtin;
 mod formula;
 mod frontmatter;

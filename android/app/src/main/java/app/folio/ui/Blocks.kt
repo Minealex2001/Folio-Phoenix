@@ -160,6 +160,7 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
             "table" -> if (still) Told(r) else GridCard(phone, page, l)
             "kanban" -> if (still) Told(r) else KanbanBlock(phone, page, l)
             "database" -> if (still) Told(r) else DataCard(phone, page, l)
+            "drive" -> if (still) Told(r) else DriveCard(phone, page, l)
             "equation", "mermaid" -> Drawn(phone, page, l, still)
             "column_list" -> if (still) Told(r) else Columns(phone, page, l)
             "template_button" -> if (still) Told(r) else TemplateButton(phone, page, l)
@@ -383,10 +384,10 @@ fun rich(text: String, onLink: ((String) -> Unit)? = null): AnnotatedString {
 
 /** A picture of the notebook, once it is here. */
 @Composable
-internal fun pictureOf(phone: Phone, hash: String?): ImageBitmap? {
+internal fun pictureOf(phone: Phone, hash: String?, most: Int = 1400): ImageBitmap? {
     val nb = phone.notebook
     val bitmap by produceState<ImageBitmap?>(null, hash, phone.files) {
-        if (value == null && hash != null && nb != null) value = withContext(phone.calls) { runCatching { nb.picture(hash) }.getOrNull()?.let(::decode) }
+        if (value == null && hash != null && nb != null) value = withContext(phone.calls) { runCatching { nb.picture(hash) }.getOrNull()?.let { decode(it, most) } }
     }
     return bitmap
 }
@@ -422,10 +423,10 @@ private fun Picture(phone: Phone, hash: String?, label: String, wide: Float) {
 }
 
 /** Not larger than a screen needs: a photograph whole would fill the memory. */
-fun decode(bytes: ByteArray): ImageBitmap? {
+fun decode(bytes: ByteArray, most: Int = 1400): ImageBitmap? {
     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
     var by = 1
-    while (maxOf(o.outWidth, o.outHeight) / (by * 2) >= 1400) by *= 2
+    while (maxOf(o.outWidth, o.outHeight) / (by * 2) >= most) by *= 2
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = by })?.asImageBitmap()
 }

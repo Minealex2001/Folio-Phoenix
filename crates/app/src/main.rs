@@ -131,7 +131,7 @@ mod database;
 use folio_interop::kanban;
 mod kanban_board;
 mod kanban_view;
-mod drive_data;
+use folio_interop::drive_data;
 mod drive_view;
 mod drive_glue;
 mod page_agenda;

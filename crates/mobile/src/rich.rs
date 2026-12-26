@@ -39,14 +39,21 @@ pub struct FileLook {
     pub here: bool,
 }
 
-fn put_file(s: &mut Store, page: &str, after: Option<&str>, path: &Path, id: &str) -> Res<()> {
+/// The name, the address in the notebook and the size of the file at `path`, which is now in it.
+pub fn keep_file(s: &mut Store, path: &Path) -> Res<(String, String, u64)> {
     let name = path.file_name().and_then(|n| n.to_str()).context("no name")?;
     let a = s.add_attachment_file(path)?;
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).filter(|e| !e.is_empty() && e.len() <= 8 && e.chars().all(|c| c.is_ascii_alphanumeric()));
     let at = ext.map_or_else(|| format!("attachments/{}", a.hash), |e| format!("attachments/{}.{e}", a.hash));
-    match kind_of(name) {
+    let size = s.attachment_info(&a.hash)?.map_or(0, |i| i.size);
+    Ok((name.into(), at, size))
+}
+
+fn put_file(s: &mut Store, page: &str, after: Option<&str>, path: &Path, id: &str) -> Res<()> {
+    let (name, at, _) = keep_file(s, path)?;
+    match kind_of(&name) {
         "image" => page::put(s, page, after, "image", &at, id),
-        kind => page::put_with(s, page, after, kind, name, id, Map::from_iter([("url".to_string(), Value::from(at))])),
+        kind => page::put_with(s, page, after, kind, &name, id, Map::from_iter([("url".to_string(), Value::from(at))])),
     }
 }
 
@@ -376,7 +383,7 @@ pub fn way_of(b: &Block) -> Option<String> {
     if b.kind == "image" {
         return Some(b.text.trim()).filter(|u| u.starts_with("https://") || u.starts_with("http://")).map(str::to_string);
     }
-    if !matches!(b.kind.as_str(), "bookmark" | "embed" | "drive" | "spotify" | "systemMedia" | "file" | "audio" | "video") {
+    if !matches!(b.kind.as_str(), "bookmark" | "embed" | "spotify" | "systemMedia" | "file" | "audio" | "video") {
         return None;
     }
     b.extra.get("url").and_then(Value::as_str).filter(|u| u.starts_with("https://") || u.starts_with("http://")).map(str::to_string)

@@ -92,6 +92,7 @@ private fun Everything(phone: Phone) {
                 Place.Recording -> RecordScreen(phone)
                 is Place.Meeting -> MeetingScreen(phone, p)
                 Place.Ears -> EarsScreen(phone)
+                is Place.Drive -> DriveScreen(phone, p)
                 is Place.Data -> DataScreen(phone, p)
                 is Place.Graph -> GraphScreen(phone)
                 is Place.Kanban -> KanbanScreen(phone, p)

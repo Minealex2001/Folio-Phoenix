@@ -65,6 +65,7 @@ sealed interface Place {
     data class Meeting(val page: String, val block: String) : Place
     data object Ears : Place
     data class Kanban(val page: String, val block: String, val writable: Boolean) : Place
+    data class Drive(val page: String, val block: String, val writable: Boolean) : Place
     data class Data(val page: String, val block: String, val writable: Boolean) : Place
 
     /** With the bar at the bottom, the tree at the side and the palette above. */

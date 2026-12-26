@@ -20,7 +20,7 @@ Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla 
 - [x] Árbol: mover y ordenar, secciones, carpetas, recordar lo desplegado. (Renombrar una libreta no se puede tampoco en el ordenador.)
 - [x] Propiedades de la página y descripción. Color, fondo y tamaño de un bloque; resaltado en cinco colores.
 - [x] Insertar: marcador, vídeo o web incrustada, página incrustada, subpágina, sincronizado, índice, ruta, fecha, ecuación en línea.
-- [ ] Bloque de Drive.
+- [x] Bloque de Drive.
 - [x] Menú `/` y `@` al escribir. Código con lenguaje y colores. Tamaño de la imagen e imagen desde una dirección.
 - [x] Pegar y copiar Markdown. Convertir en tabla. Icono de un aviso, iconos propios y todos los emojis.
 - [x] Marcadores con título, icono e imagen.
@@ -28,7 +28,7 @@ Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla 
 - [x] Exportar (Markdown, HTML, texto, PDF) e importar.
 - [x] Copias automáticas, a mano y restaurar; WebDAV; copias en la nube; rescate de una libreta dañada.
 - [x] Contraseña: poner, cambiar y quitar; clave de recuperación; minutos del bloqueo.
-- [ ] Buscar y agrupar en Tareas.
+- [x] Buscar y agrupar en Tareas.
 
 ## C. El núcleo existe, falta la pantalla
 

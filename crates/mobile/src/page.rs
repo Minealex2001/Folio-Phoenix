@@ -152,7 +152,8 @@ fn label(b: &Block) -> String {
     let words = match b.kind.as_str() {
         "database" | "canvas" => folio_store::readable::readable_text(&b.kind, &b.text).and_then(|t| t.lines().next().map(str::to_string)),
         "systemMedia" => Some(folio_core::heard::read(&b.text)).map(|(t, by)| [t, by].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")).filter(|t| !t.is_empty()),
-        "bookmark" | "embed" | "drive" | "spotify" | "file" | "audio" | "video" => Some(b.text.clone()).filter(|t| !t.trim().is_empty() && !t.starts_with("attachments/")).or_else(|| ["title", "name", "url"].iter().find_map(|k| str_of(&b.extra, k))),
+        "drive" => folio_interop::drive_data::DriveData::parse(&b.text).map(|d| d.summary()),
+        "bookmark" | "embed" | "spotify" | "file" | "audio" | "video" => Some(b.text.clone()).filter(|t| !t.trim().is_empty() && !t.starts_with("attachments/")).or_else(|| ["title", "name", "url"].iter().find_map(|k| str_of(&b.extra, k))),
         _ => json(&b.text).and_then(|m| str_of(&m, "title")),
     };
     match words.filter(|w| !w.trim().is_empty()) {
@@ -452,6 +453,7 @@ pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &st
         // Its columns are the usual ones.
         "kanban" => {}
         "database" => b.text = folio_core::database::Database::empty().encode(),
+        "drive" => b.text = folio_interop::drive_data::DriveData::default().encode(),
         "equation" | "mermaid" => {}
         "column_list" => b.text = folio_interop::composite::Columns::empty(&mut || folio_interop::composite::new_inner_id("m")).encode(),
         "template_button" => b.text = folio_interop::composite::Template::default_new().encode(),
@@ -480,6 +482,10 @@ pub struct Task {
     /// Minutes since midnight, if it is due at a time.
     pub minute: Option<u32>,
     pub priority: Option<String>,
+    #[uniffi(default)]
+    pub tags: Vec<String>,
+    #[uniffi(default)]
+    pub assignee: Option<String>,
 }
 
 impl Task {
@@ -495,6 +501,8 @@ impl Task {
             done: t.done,
             due: t.due,
             priority: t.priority.map(|p| format!("{p:?}").to_lowercase()),
+            tags: t.tags,
+            assignee: t.assignee,
         }
     }
 }

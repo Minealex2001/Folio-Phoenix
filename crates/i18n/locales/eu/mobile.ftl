@@ -785,3 +785,6 @@ mobile-lock-drop-sub = Ez da zifratuta egongo
 mobile-lock-drop-ask = Koadernoa eta haren kopia berriak zifratu gabe gordeko dira. Berreskuratze-gakoak ez du balioko.
 mobile-copies-same = Oraingoa ez da aldatzen
 mobile-kind-webpage = Gorde webgune bat orri gisa
+mobile-drive-cards = Txartelak
+mobile-tasks-search = Bilatu zereginetan
+mobile-drive-rename = Aldatu izena

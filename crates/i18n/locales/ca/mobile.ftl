@@ -785,3 +785,6 @@ mobile-lock-drop-sub = Deixarà d’estar xifrada
 mobile-lock-drop-ask = La llibreta i les còpies noves es desaran sense xifrar. La clau de recuperació deixarà de servir.
 mobile-copies-same = La d’ara no canvia
 mobile-kind-webpage = Desa un web com a pàgina
+mobile-drive-cards = Targetes
+mobile-tasks-search = Cerca a les tasques
+mobile-drive-rename = Canvia el nom
