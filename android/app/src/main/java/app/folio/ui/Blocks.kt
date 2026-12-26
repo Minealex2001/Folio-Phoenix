@@ -348,7 +348,8 @@ internal fun rawOffset(raw: String, shown: String, n: Int): Int {
 
 internal fun open(phone: Phone, link: String) {
     if (link.startsWith("folio:")) return phone.follow(link)
-    // Only what a browser or the mail opens: a link in a note cannot start any other app.
+    // Only what a browser, the mail or the dialler opens: a link in a note cannot start any other app, nor call.
+    if (link.startsWith("tel:")) runCatching { phone.getApplication<android.app.Application>().startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse(link)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
     if (link.startsWith("https://") || link.startsWith("http://") || link.startsWith("mailto:")) runCatching {
         phone.getApplication<android.app.Application>().startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }

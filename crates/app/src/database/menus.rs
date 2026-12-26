@@ -633,7 +633,7 @@ impl DatabaseView {
             let id = id.clone();
             this.change(cx, |db| {
                 let vid = db.active_view().id.clone();
-                db.filter_mut(&vid).unwrap().conditions.push(Condition::new(&id, default_op(ty), None));
+                db.filter_mut(&vid).unwrap().conditions.push(Condition::new(&id, FilterOp::first_of(ty), None));
                 true
             });
             this.open_pop(Pop::Filter, ev.position, window, cx);
@@ -1004,7 +1004,7 @@ impl DatabaseView {
                 let vid = db.active_view().id.clone();
                 let first = db.properties[0].clone();
                 let Some(g) = db.filter_mut(&vid).and_then(|g| g.at_mut(&pa)) else { return false };
-                g.conditions.push(Condition::new(&first.id, default_op(first.ty), None));
+                g.conditions.push(Condition::new(&first.id, FilterOp::first_of(first.ty), None));
                 true
             });
         })));
@@ -1019,7 +1019,7 @@ impl DatabaseView {
                     let first = db.properties[0].clone();
                     let Some(g) = db.filter_mut(&vid).and_then(|g| g.at_mut(&pa)) else { return false };
                     let mut sub = Group::new(if g.logical == Logic::And { Logic::Or } else { Logic::And });
-                    sub.conditions.push(Condition::new(&first.id, default_op(first.ty), None));
+                    sub.conditions.push(Condition::new(&first.id, FilterOp::first_of(first.ty), None));
                     g.groups.push(sub);
                     true
                 });
@@ -1430,7 +1430,7 @@ impl DatabaseView {
                         this.change(cx, |db| {
                             let vid = db.active_view().id.clone();
                             let Some(c) = db.filter_mut(&vid).and_then(|g| g.at_mut(&path)).and_then(|g| g.conditions.get_mut(i)) else { return false };
-                            *c = Condition::new(&pid, default_op(ty), None);
+                            *c = Condition::new(&pid, FilterOp::first_of(ty), None);
                             true
                         });
                     }), cx));
@@ -1440,7 +1440,7 @@ impl DatabaseView {
                 rows.push(ui::label(t, &tr!("editor-db-ui-condition")));
                 let c = self.active().filter.as_ref().and_then(|g| g.at(path)).and_then(|g| g.conditions.get(*i)).cloned();
                 let ty = c.as_ref().and_then(|c| db.property(&c.property_id)).map(|p| p.ty).unwrap_or(PropType::Text);
-                for &op in FilterOp::ALL.iter().filter(|op| op_fits(**op, ty)) {
+                for &op in FilterOp::ALL.iter().filter(|op| op.fits(ty)) {
                     let (path, i) = (path.clone(), *i);
                     rows.push(self.item(t, format!("db-sfo-{}", op.stored()), None, op.label(), c.as_ref().is_some_and(|c| c.op == op), false, Box::new(move |this, _, _, cx| {
                         this.sub = None;
@@ -1449,13 +1449,7 @@ impl DatabaseView {
                         this.change(cx, |db| {
                             let vid = db.active_view().id.clone();
                             let Some(c) = db.filter_mut(&vid).and_then(|g| g.at_mut(&path)).and_then(|g| g.conditions.get_mut(i)) else { return false };
-                            // A list for "es uno de", one value for the rest.
-                            if op == FilterOp::InList && !matches!(c.value, Some(Value::Array(_))) {
-                                c.value = c.value.take().filter(|v| !value::is_empty_value(v)).map(|v| Value::Array(vec![Value::String(value::display(&v))])).or(Some(Value::Array(Vec::new())));
-                            } else if op != FilterOp::InList && matches!(c.value, Some(Value::Array(_))) {
-                                c.value = c.value.take().and_then(|v| value::list_of(&v).into_iter().next()).map(Value::String);
-                            }
-                            c.op = op;
+                            c.set_op(op);
                             true
                         });
                     }), cx));
@@ -1551,25 +1545,6 @@ impl DatabaseView {
             }
         }
         rows
-    }
-}
-
-/// The operator a new filter on a property of type `ty` starts with.
-pub fn default_op(ty: PropType) -> FilterOp {
-    match ty {
-        PropType::Select | PropType::Checkbox => FilterOp::Equals,
-        PropType::Number | PropType::Date => FilterOp::IsNotEmpty,
-        _ => FilterOp::Contains,
-    }
-}
-
-/// Operators offered for a type.
-fn op_fits(op: FilterOp, ty: PropType) -> bool {
-    match op {
-        FilterOp::InList => matches!(ty, PropType::Select | PropType::MultiSelect),
-        FilterOp::GreaterThan | FilterOp::LessThan => matches!(ty, PropType::Number | PropType::Date | PropType::Formula | PropType::Rollup | PropType::Text),
-        FilterOp::Contains | FilterOp::NotContains => ty != PropType::Checkbox,
-        _ => true,
     }
 }
 

@@ -9,10 +9,7 @@ use serde_json::Value;
 use super::ui;
 
 /// Text of a file entry: its last path segment.
-pub fn file_name(s: &str) -> String {
-    let s = s.trim_end_matches('/');
-    s.rsplit(['/', '\\']).next().unwrap_or(s).to_string()
-}
+pub use folio_interop::cell_files::name_of as file_name;
 
 /// Chips for the values of a list cell (selection, files, relation).
 fn chips(t: &Tokens, items: Vec<(String, gpui::Hsla)>, wrap: bool) -> AnyElement {

@@ -32,7 +32,7 @@ Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla 
 
 ## C. El núcleo existe, falta la pantalla
 
-- [ ] Bases de datos: vistas, filtros, orden, propiedades, calendario, galería, cronología, relaciones, ficheros y fórmulas.
+- [x] Bases de datos: vistas, filtros, orden, propiedades, calendario, galería, cronología, relaciones, ficheros y fórmulas.
 - [ ] Quill: memoria, Plan, flujos, web, adjuntos y `@`, dentro del editor, modelo por tarea, consumo, varias conexiones, herramientas externas.
 - [ ] Historial: ver, comparar, nombrar y borrar. Enlaces: salientes, sin enlazar y rotos. Grafo: buscar y filtrar.
 - [ ] Folio Cloud: espacio, tus datos, dispositivos, cambiar la contraseña, clave de recuperación, ayudar a otro equipo, buzón con la libreta

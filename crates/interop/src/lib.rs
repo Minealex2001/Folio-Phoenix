@@ -24,6 +24,7 @@ pub mod canvas;
 pub mod export;
 mod drive;
 pub mod drive_data;
+pub mod cell_files;
 pub mod builtin;
 mod formula;
 mod frontmatter;

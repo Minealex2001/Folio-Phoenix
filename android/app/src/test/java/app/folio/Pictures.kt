@@ -39,6 +39,7 @@ import app.folio.core.CanvasAct
 import app.folio.core.Clash
 import app.folio.core.ClashChoice
 import app.folio.core.DataAct
+import app.folio.core.DataPart
 import app.folio.core.DrawLook
 import app.folio.core.EventDraft
 import app.folio.core.Face
@@ -1433,7 +1434,7 @@ class Pictures {
             add("mermaid", "flow")
             nb.writeText(page, "flow", "", "graph LR; Pozo-->Bomba; Bomba-->Tomates; Bomba-->Calabacines")
             add("database", "data")
-            for ((t, st) in listOf("Comprar goteros" to "Hecho", "Montar la bomba" to "En curso", "Probar la presión" to "Pendiente")) nb.dataAct(page, "data", DataAct.AddRow(t, "p_status", st))
+            for ((t, st) in listOf("Comprar goteros" to "Hecho", "Montar la bomba" to "En curso", "Probar la presión" to "Pendiente")) nb.dataAct(page, "data", DataAct.AddRow(t, "p_status", st, null))
         }
         screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(page)) }
         rest(4000)
@@ -1460,6 +1461,88 @@ class Pictures {
         screen.runOnUiThread { phone.goBack(); phone.page!!.asked = "sum" }
         rest(2500)
         snap("things-source")
+    }
+
+    /** A database seen in every way, filtered, put in order, and with a file and a formula. */
+    @Test
+    fun database() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun until(what: String, f: () -> Boolean) { repeat(100) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with { nb.createPage(null, "Riego") }
+        val today = java.time.LocalDate.now()
+        fun act(a: DataAct) = with { nb.dataAct(page, "data", a) }
+        fun close() = screen.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.Dismiss)).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.Dismiss)
+        fun data() = with { nb.data(page, "data", null, "") }
+        with { nb.add(page, nb.page(page).rows.last().id, "database", "", null, "data") }
+        act(DataAct.AddProp("Acaba", "date"))
+        act(DataAct.AddProp("Fotos", "files"))
+        act(DataAct.AddProp("En grande", "formula"))
+        val ids = data().props.associate { it.name to it.id }
+        val date = data().props.first { it.kind == "date" }.id
+        act(DataAct.Formula(ids["En grande"]!!, "upper(Nombre)"))
+        listOf(Triple("Comprar goteros", 0L, 2L), Triple("Montar la bomba", 1L, 6L), Triple("Probar la presión", 6L, 6L), Triple("Regar", -1L, -1L)).forEachIndexed { i, (t, a, b) ->
+            act(DataAct.AddRow(t, "p_status", listOf("Hecho", "En curso", "Pendiente", "Pendiente")[i], null))
+            val row = data().rows.last().id
+            if (t != "Regar") { act(DataAct.Text(row, date, "${today.plusDays(a)}")); act(DataAct.Text(row, ids["Acaba"]!!, "${today.plusDays(b)}")) }
+        }
+        val shot = java.io.File(app.cacheDir, "Bomba.png").apply { android.graphics.Bitmap.createBitmap(300, 200, android.graphics.Bitmap.Config.ARGB_8888).also { it.eraseColor(0xFF6E8F5A.toInt()); outputStream().use { o -> it.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o) } } }
+        with { nb.dataFile(page, "data", nb.data(page, "data", null, "").rows[1].id, ids["Fotos"]!!, shot.path) }
+        assertEquals("Bomba.png", data().rows[1].cells.first { it.files.isNotEmpty() }.files[0].name)
+        for (k in listOf("gallery", "timeline")) act(DataAct.AddView(k))
+        act(DataAct.Look(data().view, DataPart.END, ids["Acaba"]))
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(page)); phone.go(Place.Data(page, "data", true)) }
+        rest(3000)
+        snap("data-timeline")
+        screen.onNodeWithText(tr("editor-db-ui-view")).performClick()
+        rest(1500)
+        snap("data-view")
+        screen.onAllNodesWithText(tr("editor-db-zoom-day")).onLast().performScrollTo().performClick()
+        until("the scale is that of the days") { data().look.zoom == "day" }
+        close()
+        rest(1500)
+        snap("data-days")
+        screen.onNodeWithText("Calendario").performClick()
+        rest(1500)
+        snap("data-calendar")
+        screen.onNodeWithText("Galería").performScrollTo().performClick()
+        rest(2000)
+        snap("data-gallery")
+        screen.onNodeWithText("Montar la bomba").performClick()
+        rest(1500)
+        snap("data-row")
+        close()
+        rest(1000)
+        // Those to be done, and nothing else.
+        screen.onNodeWithText(tr("editor-db-ui-filter")).performClick()
+        rest(1000)
+        screen.onNodeWithText(tr("editor-db-ui-add-filter")).performClick()
+        rest(1000)
+        screen.onAllNodesWithText("Nombre").onLast().performClick()
+        rest(1000)
+        screen.onAllNodesWithText("Estado").onLast().performClick()
+        rest(1000)
+        screen.onAllNodesWithText("Pendiente").onLast().performClick()
+        val gallery = data().views.first { it.kind == "gallery" }.id
+        until("the filter is there") { with { nb.data(page, "data", gallery, "") }.rows.size == 2 }
+        rest(1000)
+        snap("data-filter")
+        close()
+        rest(1000)
+        screen.onNodeWithText(tr("editor-db-ui-properties"), substring = true).performClick()
+        rest(1000)
+        snap("data-props")
+        screen.onAllNodesWithText("En grande").onLast().performClick()
+        rest(1500)
+        snap("data-formula")
+        close()
+        rest(1000)
+        screen.onNodeWithText("Tabla").performScrollTo().performClick()
+        rest(1500)
+        snap("data-table")
     }
 
     /** Columns and the template button: written in their sheet, and pressed. */

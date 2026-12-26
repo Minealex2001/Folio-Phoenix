@@ -117,7 +117,7 @@ fn files_tables_and_databases_are_written() {
     assert_eq!(nb.grid(page.clone(), "t".into()).unwrap().cols, 3);
 
     nb.add(page.clone(), None, "database".into(), String::new(), None, "d".into()).unwrap();
-    nb.data_act(page.clone(), "d".into(), DataAct::AddRow { title: "Regar".into(), prop: None, value: String::new() }).unwrap();
+    nb.data_act(page.clone(), "d".into(), DataAct::AddRow { title: "Regar".into(), prop: None, value: String::new(), view: None }).unwrap();
     let d = nb.data(page.clone(), "d".into(), None, String::new()).unwrap();
     assert_eq!((d.rows[0].title.as_str(), d.views.len()), ("Regar", 4));
 

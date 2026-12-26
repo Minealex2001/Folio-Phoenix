@@ -11,6 +11,7 @@ mod clash;
 mod copies;
 mod lockup;
 mod draw;
+mod data;
 mod drive;
 mod error;
 mod graph;
@@ -78,7 +79,8 @@ pub use meeting::{AudioLook, EarModel, Ears, Lost, MeetCloud, MeetingAction, Mee
 pub use notebook::Notebook;
 pub use quill::{DrawLook, Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillDraw, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillPainter, QuillProvider, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook};
 pub use kanban::{Kanban, KanbanAct, KanbanCard, KanbanLane, TaskAct, TaskMore, TaskStep};
-pub use rich::{Data, DataAct, DataCell, DataGroup, DataProp, DataRow, DataView, Drawing, FileLook, Grid, GridAct, Inks, draw_source};
+pub use data::{Data, DataAct, DataCell, DataChoice, DataFile, DataGroup, DataLook, DataPart, DataProp, DataPull, DataRow, DataSort, DataTest, DataTests, DataView, data_functions, data_kinds, data_looks, data_ops, data_sums};
+pub use rich::{Drawing, FileLook, Grid, GridAct, Inks, draw_source};
 pub use page::{BlockRow, Merged, Piece, Reminder, Spot, Task, TaskLook};
 
 uniffi::setup_scaffolding!("folio");
