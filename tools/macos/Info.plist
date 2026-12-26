@@ -36,6 +36,8 @@
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>Folio usa el micrófono en las reuniones que tú empiezas y cuando dictas a Quill, y lo transcribe en este equipo.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Folio mira qué suena en Música y en Spotify para enseñarlo, y les pide pausa o la siguiente cuando lo pulsas.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>Folio graba el audio del sistema (lo que dicen los demás en la llamada) durante las reuniones que tú empiezas y lo transcribe en este equipo.</string>
     <key>NSLocalNetworkUsageDescription</key>

@@ -47,6 +47,8 @@ pub struct Client {
 pub struct Songs {
     pub tracks: Vec<Track>,
     pub next: Option<usize>,
+    /// How many there are in all.
+    pub total: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -240,7 +242,7 @@ impl Client {
                 _ => track(i).map(|t| Track { album: of.name.clone(), cover: of.cover.clone(), ..t }),
             })
             .collect();
-        Ok(Songs { tracks, next: (n > 0 && !v["next"].is_null()).then_some(from + n) })
+        Ok(Songs { tracks, next: (n > 0 && !v["next"].is_null()).then_some(from + n), total: v["total"].as_u64().map(|n| n as u32) })
     }
 
     pub fn albums_of(&self, artist: &str) -> Result<Vec<Shelf>> {

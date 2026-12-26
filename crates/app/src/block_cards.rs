@@ -495,6 +495,7 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
             .child(icon_tile(icon, theme))
             .child(col)
             .children(action)
+            .children(play_music(&url, ix, theme))
             .when(openable, |d| d.child(ext_icon()))
             .into_any_element()
     };
@@ -631,11 +632,32 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
                                 .child(div().truncate().text_size(theme.body_size).text_color(theme.text_strong).child(SharedString::from(title)))
                                 .child(div().truncate().text_color(theme.text_faint).child(SharedString::from(sub))),
                         )
+                        .children(play_music(&url, ix, theme))
                         .child(ext_icon()),
                 )
                 .into_any_element()
         }
     }
+}
+
+/// What Spotify has can be played from here, with an account connected.
+fn play_music(url: &str, ix: usize, theme: &Theme) -> Option<AnyElement> {
+    let u = crate::music::playable(url).then(|| url.to_string())?;
+    let el = folio_ui::tap(("embed-play", ix))
+        .size(px(34.))
+        .flex_none()
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme.accent)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            crate::music::play_url(&u, cx);
+        })
+        .child(Icon::new(IconName::Play).size(px(15.)).color(gpui::white()));
+    Some(el.into_any_element())
 }
 
 // ------------------------------------------------------------------ child page, breadcrumb, toc

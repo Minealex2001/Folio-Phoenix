@@ -59,7 +59,7 @@ fn sub(id: &ElementId, name: &'static str) -> ElementId {
 impl FolioApp {
     // -- sidebar ---------------------------------------------------------------------------
 
-    fn render_sidebar(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(&self, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mut nav = SidebarNav::new("nav", crate::prefs::nav_layout(cx)).active(nav().iter().position(|(.., v)| *v == self.screens.main));
         for (label, icon, target) in self::nav() {
             let open_tasks = self.screens.open_tasks.filter(|n| target == MainView::Tasks && *n > 0);
@@ -127,6 +127,7 @@ impl FolioApp {
                 )
             }))
             .virtual_body(tree)
+            .footer(div().children(self.render_player(t, window, cx)))
             .footer(footer);
         div()
             // While a row is renamed in place, its field gets the keys (Delete edits, Enter keeps the name).
@@ -563,6 +564,21 @@ impl FolioApp {
                         }
                     }))
                     .on_close(cx.listener(|this, _, _, cx| this.close_templates_tab(cx))),
+            );
+        }
+        if self.screens.music.is_some() {
+            strip = strip.tab(
+                Tab::new("tab-music", folio_i18n::tr_static!("music-title"))
+                    .icon(IconName::Music)
+                    .active(self.screens.main == MainView::Music)
+                    .max_width(t.sidebar_width)
+                    .on_click(cx.listener(|this, _, _, cx| this.show_music(cx)))
+                    .on_aux_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        if ev.is_middle_click() {
+                            this.close_music_tab(cx);
+                        }
+                    }))
+                    .on_close(cx.listener(|this, _, _, cx| this.close_music_tab(cx))),
             );
         }
         // «Ajustes», the same.
@@ -1025,6 +1041,7 @@ impl FolioApp {
             MenuKind::NotebookRow { local, cloud } => self.notebook_row_menu(local, cloud, cx),
             MenuKind::NotebookImport => self.notebook_import_menu(cx),
             MenuKind::Template(id) => self.template_menu(id, cx),
+            MenuKind::Music(m) => self.music_menu(&m, cx),
             MenuKind::Tree(page_id) => {
                 let folder = self.rows.iter().find(|r| r.id == page_id).is_some_and(|r| r.folder);
                 let id = move || page_id.clone();
@@ -1501,7 +1518,7 @@ impl Render for FolioApp {
         };
 
         self.tree_frame(window, cx);
-        let sidebar = self.render_sidebar(&t, cx);
+        let sidebar = self.render_sidebar(&t, window, cx);
         let sidebar = if phone { Some(sidebar) } else { fold(sidebar, Some(t.sidebar), None) };
         let mut main = div()
             .flex_1()
@@ -1568,6 +1585,8 @@ impl Render for FolioApp {
                     this.close_notebooks_tab(cx);
                 } else if this.screens.main == MainView::Templates {
                     this.close_templates_tab(cx);
+                } else if this.screens.main == MainView::Music {
+                    this.close_music_tab(cx);
                 } else if this.screens.main == MainView::Settings {
                     this.close_settings_tab(cx);
                 } else if let Some(i) = this.tabs.active_index() {

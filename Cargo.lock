@@ -3156,6 +3156,7 @@ dependencies = [
  "folio-mcp",
  "folio-media",
  "folio-meeting",
+ "folio-music",
  "folio-pdf",
  "folio-quill",
  "folio-secrets",

@@ -1,7 +1,8 @@
 # Música: Spotify, Spotify Soloist y letras (2026-12-26)
 
 Decidido por el dueño el 2026-12-26: conexión de verdad con Spotify y con Spotify Soloist, con pantalla para elegir música, letra,
-etc., como en el Folio antiguo; como mínimo, Spotify. Maqueta propuesta (2026-12-26): `crates/ui/mockup/musica/`.
+etc., como en el Folio antiguo; como mínimo, Spotify. Maqueta `crates/ui/mockup/musica/`, aprobada el mismo día y hecha:
+cómo está montada, en `docs/PLAN_MIGRACION.md`, «Música (hecho)». La letra viene apagada hasta que el dueño decida.
 
 ## Spotify (Web API)
 

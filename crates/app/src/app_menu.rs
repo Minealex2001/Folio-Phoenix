@@ -220,7 +220,7 @@ impl State {
             current: app.notebook_id.clone(),
             notebook: unlocked && !app.in_memory,
             page,
-            tab: app.tabs.active_index().is_some() || matches!(app.screens.main, crate::screens::MainView::Notebooks | crate::screens::MainView::Templates | crate::screens::MainView::Settings),
+            tab: app.tabs.active_index().is_some() || matches!(app.screens.main, crate::screens::MainView::Notebooks | crate::screens::MainView::Templates | crate::screens::MainView::Music | crate::screens::MainView::Settings),
             talk: app.talk_here(),
             panel: (app.panel.is_open() && app.page_chrome()).then_some(app.panel_tab),
             theme: app.settings.appearance,

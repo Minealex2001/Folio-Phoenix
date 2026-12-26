@@ -403,6 +403,7 @@ impl FolioApp {
             MainView::Settings => self.sec.settings.as_ref().map(|s| s.read(cx).phone_title()).unwrap_or_default().into(),
             MainView::Notebooks => folio_i18n::tr_static!("shell-notebooks-title").into(),
             MainView::Templates => folio_i18n::tr_static!("tpl-title").into(),
+            MainView::Music => folio_i18n::tr_static!("music-title").into(),
             _ => self.current_page_id().and_then(|id| self.rows.iter().find(|r| r.id == id)).map(|r| r.display_title()).unwrap_or_default(),
         };
         let page = self.page_chrome();

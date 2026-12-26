@@ -169,6 +169,8 @@ pub enum MenuKind {
     NotebookImport,
     /// The «…» of a template (its id).
     Template(String),
+    /// Of the music (`music/`).
+    Music(crate::music::MusicMenu),
     /// Context menu of a tree row (page id).
     Tree(String),
     /// The «+» of the «Notas» header: a page or a folder at the root, or a section.
@@ -498,6 +500,7 @@ impl FolioApp {
         let meet = crate::meetings_glue::Meet::new(page.clone(), cx);
         let upd = crate::updates::UpdateGlue::new(settings_dir.as_deref());
         let data = startup.data_dir.clone().or_else(|| crate::paths::data_dir().ok()).unwrap_or_default();
+        crate::music::start(data.clone(), cx.weak_entity(), cx);
         let cloud = cx.new(|cx| crate::cloud::Cloud::new(data, cx));
         cx.subscribe(&cloud, |this, _, ev, cx| this.on_cloud_event(ev, cx)).detach();
         #[cfg(debug_assertions)]
@@ -1422,6 +1425,10 @@ impl FolioApp {
                 this.close_search(window, cx);
                 this.show_templates(None, cx);
             }
+            SearchEvent::Command(crate::search::Command::Music) => {
+                this.close_search(window, cx);
+                this.show_music(cx);
+            }
             SearchEvent::Command(crate::search::Command::Graph) => {
                 this.close_search(window, cx);
                 this.open_graph(cx);
@@ -1673,6 +1680,7 @@ impl FolioApp {
             crate::diag::info("zen: on", &[("fullscreen", made_fullscreen.into())]);
             self.zen = Some(Zen { made_fullscreen });
             self.page.update(cx, |p, cx| p.set_zen(true, cx));
+            crate::music::zen(true, cx);
             self.zen_mouse_moved(cx);
             self.zen_keep_keys(window, cx);
             self.quill_tick(cx);
@@ -1700,6 +1708,7 @@ impl FolioApp {
         self.zen_hover = false;
         self.zen_fade = None;
         self.page.update(cx, |p, cx| p.set_zen(false, cx));
+        crate::music::zen(false, cx);
         self.zen_keep_keys(window, cx);
         self.quill_tick(cx);
         cx.notify();

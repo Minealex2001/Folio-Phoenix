@@ -42,11 +42,6 @@ struct Pending {
     epoch: usize,
 }
 
-/// Services that do not exist yet («Más adelante»).
-const LATER: [(&str, IconName); 1] = [
-    ("Spotify", IconName::Music),
-];
-
 pub struct IntegrationsView {
     ctx: Option<AccountCtx>,
     rows: Vec<AccountRow>,
@@ -67,11 +62,11 @@ pub struct IntegrationsView {
     fresh: Option<String>,
     notice: Option<(String, IconName, bool)>,
     notice_epoch: usize,
-    later: bool,
-    later_epoch: usize,
     first_paint: usize,
     /// «Tareas» and «Avisos» (`links/cards.rs`).
     links: Option<(Entity<crate::links::cards::LinkCards>, Subscription)>,
+    /// «Música» (`music/cards.rs`): of the device, not of the notebook.
+    music: Option<(Entity<crate::music::MusicCard>, Subscription)>,
 }
 
 impl EventEmitter<IntegrationsEvent> for IntegrationsView {}
@@ -98,12 +93,12 @@ impl IntegrationsView {
             fresh: None,
             notice: None,
             notice_epoch: 0,
-            later: false,
-            later_epoch: 0,
             first_paint: 0,
             links: None,
+            music: None,
         };
         me.make_links(cx);
+        me.make_music(cx);
         me.reload(cx);
         me
     }
@@ -148,6 +143,13 @@ impl IntegrationsView {
     fn make_links(&mut self, cx: &mut Context<Self>) {
         self.links = self.ctx.as_ref().map(|c| crate::links::Ctx { db: c.db.clone(), writer: c.writer.clone(), encrypted: c.encrypted }).map(|c| {
             let v = cx.new(|cx| crate::links::cards::LinkCards::new(c, cx));
+            let sub = cx.observe(&v, |_, _, cx| cx.notify());
+            (v, sub)
+        });
+    }
+
+    fn make_music(&mut self, cx: &mut Context<Self>) {
+        self.music = crate::music::MusicCard::make(cx).map(|v| {
             let sub = cx.observe(&v, |_, _, cx| cx.notify());
             (v, sub)
         });
@@ -781,54 +783,6 @@ impl IntegrationsView {
         Some(slide_in(el, replay_id("integ-notice", self.notice_epoch), t, Edge::Bottom, px(8.), t.motion_base).into_any_element())
     }
 
-    fn later_el(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let open = self.later;
-        let muted = t.text_muted;
-        let size = t.icon_sm;
-        // The chevron turns as the list opens (a quarter of a turn each way).
-        let chevron = tween_bool(div().flex_none(), "integ-later-chev", t, open, t.motion_base, 0., move |d, v| {
-            d.child(Icon::new(IconName::ChevronDown).size(size).color(muted).rotate(0.5 * v))
-        });
-        let head = div()
-            .id("integ-later")
-            .flex()
-            .items_center()
-            .gap(t.space_2)
-            .py(t.space_2)
-            .cursor_pointer()
-            .child(div().text_size(t.text_sm).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr_static!("cal-integ-later")))
-            .child(div().flex_1().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr!("cal-integ-later-count", n = LATER.len())))
-            .child(chevron)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.later = !this.later;
-                this.later_epoch += 1;
-                cx.notify();
-            }));
-        let mut col = div().flex().flex_col().child(head);
-        if open {
-            let mut grid = div().flex().flex_wrap().gap(t.space_2);
-            for (i, (n, icon)) in LATER.iter().enumerate() {
-                let item = div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space_2)
-                    .px(t.space_2_5)
-                    .py(t.space_1_5)
-                    .rounded(t.radius_md)
-                    .border_1()
-                    .border_color(t.border_subtle)
-                    .bg(t.surface_sunken)
-                    .opacity(0.7)
-                    .text_size(t.text_sm)
-                    .text_color(t.text_muted)
-                    .child(Icon::new(*icon).size(t.icon_sm).color(t.text_faint))
-                    .child(*n);
-                grid = grid.child(stagger(item, replay_id(format!("integ-later-{i}"), self.later_epoch), t, i, Duration::from_millis(30), t.motion_base));
-            }
-            col = col.child(grid).child(div().pt(t.space_2).text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("cal-integ-later-note")));
-        }
-        col.into_any_element()
-    }
 }
 
 impl Render for IntegrationsView {
@@ -838,6 +792,9 @@ impl Render for IntegrationsView {
             return EmptyState::new(IconName::Link, folio_i18n::tr_static!("cal-integ-no-notebook"))
                 .description(folio_i18n::tr_static!("cal-integ-no-notebook-desc"))
                 .into_any_element();
+        }
+        if let Some((m, _)) = self.music.as_ref().filter(|(m, _)| m.read(cx).in_page(cx)) {
+            return m.clone().into_any_element();
         }
         // The page of a channel is only it.
         if let Some((l, _)) = self.links.as_ref().filter(|(l, _)| l.read(cx).in_page()) {
@@ -889,7 +846,7 @@ impl Render for IntegrationsView {
             );
         }
         col = col.child(div().flex().flex_col().gap(t.space_3).child(group_head).child(grid));
-        col = col.children(self.links.as_ref().map(|(l, _)| l.clone())).child(div().h(px(1.)).bg(t.border_subtle)).child(self.later_el(&t, cx));
+        col = col.children(self.links.as_ref().map(|(l, _)| l.clone())).children(self.music.as_ref().map(|(m, _)| m.clone()));
         folio_ui::forms::SettingsSection::new(folio_i18n::tr_static!("cal-integ-title")).child(col).into_any_element()
     }
 }

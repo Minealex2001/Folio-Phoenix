@@ -732,7 +732,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 29 | Discord: avisos | Hecho |  | |
 | 29 | Slack: avisos y comandos `/folio` | A medias | Avisos; los comandos, fuera de momento (dueño, 2026-12-26) | |
 | 29 | Microsoft Teams: avisos con tarjetas | Hecho | Con Workflows | |
-| 29 | Spotify: reproductor, buscador y listas | Falta | | 1.0 |
+| 29 | Spotify: reproductor, buscador y listas | Hecho | Con Spotify Soloist, cola y letra (apagada); sin probar con una cuenta de verdad | 1.0 |
 | 29 | YouTube Music | Falta | Dentro: integraciones como en la anterior (dueño, 2026-12-25) | |
 | 29 | Controles multimedia del sistema | Falta | | 1.0 |
 | 29 | Puente HTTP local | Hecho | Mismo contrato; sin el catálogo de emojis por app | |
@@ -1019,7 +1019,7 @@ No tienen sección propia, pero aparecen dentro de otras.
 | 10, 42 | Galería de plantillas | Hecho | Solo escritorio y web |  |
 | 44 | Crear una página desde una plantilla | Hecho | |  |
 | 52 | Plantillas de la comunidad | Falta | | Después |
-| 3 | Bloque Spotify | A medias | Tarjeta con vista previa que abre fuera | 1.0 |
+| 3 | Bloque Spotify | Hecho | Tarjeta con vista previa y «Reproducir» con la cuenta conectada | 1.0 |
 | 29 | Bloque multimedia del sistema | Falta | Sale como tarjeta genérica | 1.0 |
 | 1 | Bandeja del sistema | Hecho | Icono provisional | |
 | 34 | Abrir Folio al iniciar el sistema | Hecho | Apagado por defecto; el arranque real lo prueba el dueño | |

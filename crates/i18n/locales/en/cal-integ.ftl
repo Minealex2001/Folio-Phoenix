@@ -29,13 +29,6 @@ cal-integ-accounts = { $n ->
 cal-integ-add-another = Add another account
 cal-integ-not-connected = Not connected
 cal-integ-undo = Undo
-cal-integ-later = Coming later
-cal-integ-later-count =
-    { $n ->
-        [one] 1 service · it does not exist yet
-       *[other] { $n } services · they do not exist yet
-    }
-cal-integ-later-note = They will show up here when they exist. None is connected or stores anything.
 cal-integ-no-notebook = No notebook is open
 cal-integ-no-notebook-desc = Accounts belong to each notebook: open one to connect its own.
 cal-integ-lead = Connect accounts so their data shows up in Folio.

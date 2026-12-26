@@ -66,6 +66,8 @@ pub enum MainView {
     Notebooks,
     /// The templates (`templates/`), the same.
     Templates,
+    /// Music (`music/`), the same.
+    Music,
     /// Ajustes (`settings_view.rs`), the same. Its view is `sec.settings`.
     Settings,
 }
@@ -83,6 +85,7 @@ pub struct Screens {
     pub notebooks: Option<Entity<crate::cloud::notebooks_page::NotebooksPage>>,
     /// The templates, while their tab is open.
     pub templates: Option<Entity<crate::templates::TemplatesPage>>,
+    pub music: Option<Entity<crate::music::MusicPage>>,
     /// The calendar, alive only while it is shown.
     pub calendar: Option<Entity<CalendarScreen>>,
     calendar_sub: Option<Subscription>,
@@ -148,7 +151,7 @@ impl Screens {
                 }
             }),
         ];
-        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, notebooks: None, templates: None, calendar: None, calendar_sub: None, cal_sync, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, before_quill: MainView::Home, before_settings: MainView::Home, closing: Vec::new(), _subs: subs }
+        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, notebooks: None, templates: None, music: None, calendar: None, calendar_sub: None, cal_sync, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, before_quill: MainView::Home, before_settings: MainView::Home, closing: Vec::new(), _subs: subs }
     }
 }
 
@@ -235,6 +238,10 @@ impl FolioApp {
         if view == MainView::Templates {
             self.open_templates_view(cx);
         }
+        self.music_seen(view == MainView::Music, cx);
+        if view == MainView::Music {
+            self.open_music_view(cx);
+        }
         if view == MainView::Meetings {
             self.meet_load(cx);
         }
@@ -293,6 +300,7 @@ impl FolioApp {
             MainView::Quill => (self.quill.full.clone().into_any_element(), "quill"),
             MainView::Notebooks => (self.screens.notebooks.clone()?.into_any_element(), "notebooks"),
             MainView::Templates => (self.screens.templates.clone()?.into_any_element(), "templates"),
+            MainView::Music => (self.screens.music.clone()?.into_any_element(), "music"),
             MainView::Settings => {
                 let v = self.sec.settings.clone()?;
                 let beside = if self.panel.is_open() && self.side_panel_shown() { t.side_panel } else { gpui::px(0.) };

@@ -1909,13 +1909,31 @@ estaba ya antes», no solo por MCP.
 | 6 | Copias: WebDAV, carpeta de red, incrementales | Hecho (2026-12-25) |
 | 7 | Quill y reuniones: modo Plan, flujos, instrucciones propias, asistente en directo, métricas por hablante | Hecho (2026-12-26) |
 | 8 | Integraciones: Google Calendar, Jira, GitHub, GitLab, Trello, YouTrack, Slack, Teams, Discord | Hecho (2026-12-26), sin probar con cuentas de verdad |
-| Música | Spotify y Spotify Soloist, con buscador, letra y cola; control de medios | Maqueta aprobada (`musica/`, 2026-12-26); falta decidir la letra |
+| Música | Spotify y Spotify Soloist, con buscador, letra y cola; control de medios | Hecho (2026-12-26), sin probar con una cuenta de verdad; falta decidir la letra |
 | 9 | Comentarios y chat al compartir, y repaso pantalla por pantalla | Comentarios y chat, hechos (2026-12-26); falta el repaso |
 
 **Decidido por el dueño el 2026-12-26:** aprobadas las tres maquetas (`terminar/`, `quill-plan/` y `conectar/`). La música no se queda
 en los controles del sistema: conexión con **Spotify y Spotify Soloist**, con pantalla para elegir música, letra, etc., «como estaba
 en Folio, mínimo Spotify» (`docs/INVESTIGACION_MUSICA.md`; lleva su maqueta antes). Las órdenes `/folio` desde Slack y Teams, fuera
 de momento. «Hacerlo» en un plan de Quill da permiso para todos sus pasos; borrar para siempre sigue preguntando.
+
+### Música (hecho, 2026-12-26)
+
+Maqueta `crates/ui/mockup/musica/`, aprobada. Reglas de Spotify y fuentes, en `docs/INVESTIGACION_MUSICA.md`.
+
+- **Conectar**, en Ajustes › Integraciones › Spotify, en tres pasos: cada persona crea su aplicación en Spotify y pega su Client ID. El
+  permiso, en el llavero. «Desconectar» borra todo lo de la cuenta. Todo es de cada equipo, no viaja con «Ajustes».
+- **Pestaña «Música»** (Ctrl+K, o la portada del reproductor): Inicio, Buscar y Biblioteca; listas, álbumes y artistas por dentro; y el
+  reproductor grande, con letra que sigue la canción o la cola. El pequeño va al pie de la barra lateral, solo mientras hay algo.
+- **Sonar en este ordenador**: Spotify Soloist, que el usuario descarga y elige. Va con Folio y se cierra con él.
+- **En una página**: «Poner en la página» crea un bloque `spotify`, y esos bloques tienen «Reproducir» con la cuenta conectada.
+- **Modo zen**: pone la lista elegida al entrar y para al salir. **Otras aplicaciones**: ver y controlar lo que suene en el equipo.
+- **Quill no ve ni toca nada de esto**: Spotify prohíbe usar sus datos con una IA y mandarle por voz.
+- **La letra viene apagada**: desde el 7 de enero de 2027 las normas de Spotify no dejan enseñar sus canciones junto a contenido de otro
+  servicio, y nombra las letras. Sin decidir: así, solo con lo que no sea Spotify, o sin letra.
+- **Dónde está:** `crates/music` (sin interfaz) y `crates/app/src/music/`; en la web, `music/none.rs`: no hay música. En Android, sin hacer.
+- **Probado** en Linux, en la app, contra un Spotify y un Soloist de mentira (claro, oscuro, «Grande» y 960×600). Sin probar: una cuenta y un
+  Soloist de verdad; Windows y macOS, con lo que diga la CI.
 
 ### Bloque 1: editor y tareas (hecho)
 
@@ -2079,5 +2097,5 @@ de momento. «Hacerlo» en un plan de Quill da permiso para todos sus pasos; bor
   lleva ahora los grosores de Inter como fuentes aparte (`tools/fonts/weights.py`), solo en esos sistemas.
 
 Maqueta `crates/ui/mockup/conectar/`, aprobada (2026-12-26). En sus notas está lo que ha cambiado fuera (Spotify, Jira y Teams, con las fuentes).
-Decidido por el dueño: Spotify y Spotify Soloist con pantalla propia (maqueta `crates/ui/mockup/musica/`, aprobada el 2026-12-26; la letra, sin decidir; `docs/INVESTIGACION_MUSICA.md`); las órdenes desde Slack
+Decidido por el dueño: Spotify y Spotify Soloist con pantalla propia (maqueta `crates/ui/mockup/musica/`, aprobada y hecha el 2026-12-26; `docs/INVESTIGACION_MUSICA.md`); las órdenes desde Slack
 o Teams, fuera de momento.

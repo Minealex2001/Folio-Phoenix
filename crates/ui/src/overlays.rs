@@ -1092,8 +1092,8 @@ impl RenderOnce for Menu {
             .children(mark)
             .children(rows)
             .id(key("menu"))
-            // Its taller rows may not fit in a phone: then it scrolls.
-            .when(t.phone.is_some(), |d| {
+            // Its taller rows may not fit in a phone, nor a long list in any window: then it scrolls.
+            .when(t.phone.is_some() || px(places.last().map_or(0., |p| p.0 + p.1)) > window.viewport_size().height - t.space_8, |d| {
                 let covered = crate::touch::covered(window);
                 d.max_h(window.viewport_size().height - covered.top - covered.bottom - t.space_4).overflow_y_scroll()
             });

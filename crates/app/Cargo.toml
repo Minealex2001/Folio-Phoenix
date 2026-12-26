@@ -182,6 +182,7 @@ folio-icons = { path = "../../tools/folio-icons" }
 
 # In a browser there is no TLS of one's own nor these system pieces: what needs them says that it cannot.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+folio-music = { path = "../music" }
 gpui_platform = "0.3.0"
 # Shortcuts for any application on Windows, macOS and X11 (global_keys.rs). MIT OR Apache-2.0.
 global-hotkey = "0.11"

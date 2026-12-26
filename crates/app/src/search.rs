@@ -29,14 +29,17 @@ pub enum Command {
     Graph,
     /// The gallery of templates.
     Templates,
+    /// Not in a browser.
+    Music,
 }
 
 /// Commands offered for what has been typed (all of them while it is empty).
 fn commands_for(query: &str) -> Vec<(Command, &'static str, IconName)> {
     let q = crate::graph_model::fold(query.trim());
-    let all = [(Command::Graph, "shell-search-graph-view", folio_i18n::tr_static!("shell-search-graph-view"), IconName::GitBranch), (Command::Templates, "tpl-title", folio_i18n::tr_static!("tpl-title"), IconName::LayoutGrid)];
+    let all = [(Command::Graph, "shell-search-graph-view", folio_i18n::tr_static!("shell-search-graph-view"), IconName::GitBranch), (Command::Templates, "tpl-title", folio_i18n::tr_static!("tpl-title"), IconName::LayoutGrid), (Command::Music, "music-title", folio_i18n::tr_static!("music-title"), IconName::Music)];
     // Matches the name in both languages («grafo» finds it in English too).
     all.into_iter()
+        .filter(|c| c.0 != Command::Music || !cfg!(target_arch = "wasm32"))
         .filter(|(_, id, label, _)| {
             q.is_empty()
                 || crate::graph_model::fold(label).contains(&q)

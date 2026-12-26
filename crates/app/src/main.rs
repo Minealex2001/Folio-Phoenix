@@ -68,6 +68,11 @@ mod overview;
 mod screens;
 mod tasks;
 mod templates;
+#[cfg(not(target_arch = "wasm32"))]
+mod music;
+#[cfg(target_arch = "wasm32")]
+#[path = "music/none.rs"]
+mod music;
 mod meeting;
 mod meet_far;
 mod engine;

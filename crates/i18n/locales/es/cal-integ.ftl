@@ -29,13 +29,6 @@ cal-integ-accounts = { $n ->
 cal-integ-add-another = Añadir otra cuenta
 cal-integ-not-connected = Sin conectar
 cal-integ-undo = Deshacer
-cal-integ-later = Más adelante
-cal-integ-later-count =
-    { $n ->
-        [one] 1 servicio · todavía no existe
-       *[other] { $n } servicios · todavía no existen
-    }
-cal-integ-later-note = Se verán aquí cuando existan. Ninguno está conectado ni guarda nada.
 cal-integ-no-notebook = No hay una libreta abierta
 cal-integ-no-notebook-desc = Las cuentas son de cada libreta: abre una para conectar las suyas.
 cal-integ-lead = Conecta cuentas para que sus datos aparezcan en Folio.

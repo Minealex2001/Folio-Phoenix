@@ -470,7 +470,8 @@ GitLab, Trello y YouTrack en los dos sentidos (`crates/connect`, `crates/app/src
 (`folio_mcp::bridge`, `links/apps.rs`). La conexión va en la libreta (`link.<id>`, `chan.<id>`); la clave, solo en el llavero de cada equipo. Un servicio nuevo es otro `Tracker`.
 Sin probar con cuentas de verdad. Bloque 9 (2026-12-26): comentarios y chat (`store/src/talk.rs`, `cloud/talk.rs`, `remarks.rs`; un documento por persona, `Kind::Talk` para quien solo lee);
 falta el repaso pantalla por pantalla. Un grosor de letra nuevo necesita su fuente en Linux y en la web (`tools/fonts/weights.py`). **Música** (dueño, 2026-12-26): Spotify y Spotify Soloist con
-pantalla propia, letra, etc.; maqueta aprobada (`crates/ui/mockup/musica/`), sin hacer; la letra, sin decidir (`docs/INVESTIGACION_MUSICA.md`). Las órdenes `/folio` de Slack y Teams, fuera de momento.
+pantalla propia, letra, etc.; maqueta aprobada (`crates/ui/mockup/musica/`) y hecha (2026-12-26): `crates/music`, `crates/app/src/music/`. Todo es de cada equipo (`<datos>/music.json`, permiso en el llavero) y **nada de Spotify
+puede llegar a Quill** (sus normas lo prohíben). La letra, apagada y sin decidir (`docs/INVESTIGACION_MUSICA.md`). Sin probar con una cuenta de verdad; pruebas con `FOLIO_TEST_SPOTIFY=http://127.0.0.1:<puerto>` y `FOLIO_TEST_PICK_SOLOIST=<fichero>` (debug). Las órdenes `/folio` de Slack y Teams, fuera de momento.
 
 ## Primer uso y acceso anticipado (decidido por el dueño el 2026-12-10)
 

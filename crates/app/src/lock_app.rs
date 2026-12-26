@@ -573,6 +573,7 @@ impl FolioApp {
             let gone = match self.screens.before_settings {
                 MainView::Notebooks => self.screens.notebooks.is_none(),
                 MainView::Templates => self.screens.templates.is_none(),
+                MainView::Music => self.screens.music.is_none(),
                 _ => false,
             };
             self.show_main(if gone { MainView::Page } else { self.screens.before_settings }, cx);
