@@ -3436,6 +3436,7 @@ dependencies = [
  "folio-secrets",
  "folio-store",
  "folio-sync",
+ "folio-update",
  "getrandom 0.4.4",
  "libc",
  "rusqlite",
