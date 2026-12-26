@@ -459,7 +459,7 @@ exportar texto (`txt.rs`) y los enlaces `folio://` desde fuera (`deep_link.rs`: 
 Bloque 6 hecho (2026-12-25): copias en un servidor WebDAV o una carpeta de red (`store/src/backup_far.rs`, `crates/app/src/far/`), solo lo nuevo. La contraseña, en
 el llavero; `http` solo en la red de casa. Un destino nuevo es otro `Place`. A ureq hay que darle siempre `Content-Length`: muchos servidores no admiten un cuerpo a trozos.
 Bloque 7 a medias (2026-12-26): «Quién habló» (`meeting_page_talk.rs`) e instrucciones propias de Quill (`QuillPrefs::instructions`). Modo Plan, flujos y ayuda en la
-reunión, solo maqueta: `crates/ui/mockup/quill-plan/`, **sin validar**.
+reunión, solo maqueta: `crates/ui/mockup/quill-plan/`, **sin validar**. Bloques 8 y 9 (integraciones, comentarios y chat), igual: `crates/ui/mockup/conectar/`.
 
 ## Primer uso y acceso anticipado (decidido por el dueño el 2026-12-10)
 

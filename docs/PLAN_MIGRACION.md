@@ -1987,3 +1987,8 @@ estaba ya antes», no solo por MCP.
   caracteres, solo para el chat, en todos los equipos y también en Android (allí se siguen, no se escriben). No cambian las reglas de seguridad ni
   los permisos.
 - **Plan, flujos y ayuda en la reunión:** maqueta `crates/ui/mockup/quill-plan/`, sin validar. Sin hacer.
+
+### Bloques 8 y 9: integraciones, comentarios y chat (sin hacer)
+
+Maqueta `crates/ui/mockup/conectar/`, sin validar. En sus notas está lo que ha cambiado fuera (Spotify, Jira y Teams, con las fuentes) y dos decisiones
+del dueño: Spotify más allá de los controles del sistema, y las órdenes desde Slack o Teams.
