@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -70,6 +71,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
@@ -83,12 +85,12 @@ import androidx.compose.ui.zIndex
 import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
-import app.folio.Talks
 import app.folio.Place
+import app.folio.Talks
 import app.folio.core.tr
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 /** Blocks wider than the screen. */
 private val WIDE = setOf("column_list", "table", "kanban", "database", "equation", "mermaid")
@@ -183,7 +185,7 @@ fun PageScreen(phone: Phone, page: PageState) {
                 }
                 item("tail") { Box(Modifier.fillMaxWidth().height(220.dp).semantics { contentDescription = tr("mobile-block-add"); onClick { page.tail(); true } }.pointerInput(page) { detectTapGestures { if (page.chosen.isEmpty()) page.tail() } }) }
             }
-            AnimatedVisibility(choosing, enter = expandVertically(), exit = shrinkVertically()) { Chosen(page, { over = Over.MoveAll }) { over = Over.KindAll } }
+            AnimatedVisibility(choosing, enter = expandVertically(), exit = shrinkVertically()) { Chosen(phone, page, { over = Over.MoveAll }) { over = Over.KindAll } }
             AnimatedVisibility(page.current != null, enter = expandVertically(), exit = shrinkVertically()) {
                 page.current?.let { l -> Tools(phone, page, l, { over = Over.Insert }, { over = Over.Kind }, { block, words -> rest(); phone.talks.write(Talks.Writing.New(block, words)); page.panel = true }, { over = Over.Link }, { put.put("mention") }, put) }
             }
@@ -226,11 +228,15 @@ private fun Trail(phone: Phone, page: PageState, modifier: Modifier) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Top(phone: Phone, page: PageState, title: String) {
-    val icon = page.icon?.takeIf { i -> i.none { it in 'a'..'z' } }
+    val icon = page.icon
+    // Over the edge of the cover, when there is one.
+    val over = page.cover != null
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) Sheet({ choosing = false }) { IconChoice(phone, icon) { choosing = false; page.set { setIcon(page.id, it) } } }
     Column {
         page.cover?.let { CoverBand(phone, it, 118.dp) }
         Column(Modifier.padding(horizontal = 20.dp)) {
-            if (icon != null) Text(icon, Modifier.offset(y = if (page.cover != null) (-26).dp else 0.dp).height(if (page.cover != null) 30.dp else 56.dp), fontSize = 44.sp, lineHeight = 54.sp, softWrap = false, overflow = TextOverflow.Visible)
+            if (icon != null) Box(Modifier.offset(y = if (over) (-26).dp else 0.dp).height(if (over) 30.dp else 56.dp).wrapContentHeight(Alignment.Top, true).then(if (page.writable) Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) { choosing = true } else Modifier)) { iconLook(icon, 52.dp) { Text(it, fontSize = 44.sp, lineHeight = 54.sp, softWrap = false, overflow = TextOverflow.Visible) } }
             Head(page, title)
             val edited = page.edited?.let { trOf("mobile-edited", "when" to ago(it)) }
             if (page.description != null || page.describing) Described(page)

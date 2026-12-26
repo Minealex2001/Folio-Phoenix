@@ -71,6 +71,23 @@ pub struct Table {
 }
 
 impl Table {
+    /// The source of a block that becomes a table, or stops being one: a table is JSON, and as text, the one of Markdown.
+    pub fn converted(src: &str, from_table: bool, to_table: bool) -> String {
+        match (from_table, to_table) {
+            (true, false) => {
+                let mut t = Table::parse(src);
+                t.style = Style::Pipe { lead: true, trail: true, spaced: true, crlf: false, final_newline: false };
+                t.encode()
+            }
+            (false, true) => {
+                let mut t = Table::parse(src.trim());
+                t.style = Style::json();
+                t.encode()
+            }
+            _ => src.to_string(),
+        }
+    }
+
     /// A new table in the current (JSON) encoding.
     pub fn empty(cols: usize, rows: usize) -> Table {
         let cols = cols.max(1);

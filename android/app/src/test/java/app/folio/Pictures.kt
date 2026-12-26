@@ -582,6 +582,51 @@ class Pictures {
     }
 
     @Test
+    fun code() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with { fill(nb); nb.createPage(null, "Bomba de riego") }
+        ui { phone.opened(nb); phone.goTo(nb.id(), page) }
+        fun p() = phone.page!!
+        ui { p().tail() }
+        // Pasted: it takes the place of the empty paragraph.
+        val md = "> Se abre de noche\n\n```python\n# El caudal, en litros\ndef riega(minutos=10):\n    caudal = 4.5\n    if minutos > 60:\n        return None\n    return \"Listo: \" + str(caudal * minutos)\n```\n\n| Zona | Día |\n| --- | --- |\n| Tomates | Lunes |"
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.isFocused()).performTextReplacement(md)
+        rest(1500)
+        assertEquals(listOf("quote", "code", "table"), p().lines.map { it.row.kind })
+        with { nb.setKind(page, p().lines[0].id, "callout"); nb.setBlockIcon(page, p().lines[0].id, "🌙"); nb.setIcon(page, "💧") }
+        ui { p().focus = null; phone.goTo(nb.id(), page) }
+        ui { p().within { setLanguage(page, p().lines[1].id, "python") } }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t) }
+            snap("codigo-1-pagina")
+        }
+        theme = ""
+        screen.onNodeWithText("Python").performClick()
+        snap("codigo-2-lenguajes")
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasContentDescription(tr("editor-blocks-menu-language"))).performTextReplacement("rust")
+        rest(800)
+        screen.onNodeWithText("Rust").performClick()
+        rest(1200)
+        assertEquals("rust", p().lines[1].row.language)
+        // Its icon, among all of them.
+        screen.onNodeWithText("💧").performClick()
+        snap("codigo-3-iconos")
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasContentDescription(tr("mobile-page-icon"))).performTextReplacement("cohete")
+        rest(1200)
+        snap("codigo-4-busca")
+        screen.onNodeWithText("🚀").performClick()
+        rest(1200)
+        assertEquals("🚀", p().icon)
+        assertEquals(listOf("🚀"), phone.likes.icons)
+    }
+
+    @Test
     fun stencils() {
         val app = screen.activity.application as FolioPhone
         val phone = ViewModelProvider(screen.activity)[Phone::class.java]

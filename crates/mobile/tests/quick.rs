@@ -490,3 +490,54 @@ fn what_is_put_in_a_page() {
     nb.add(page.clone(), None, "breadcrumb".into(), String::new(), None, id()).unwrap();
     assert_eq!(rows().iter().map(|r| r.kind.as_str()).collect::<Vec<_>>(), ["bookmark", "pageEmbed", "child_page", "toc", "breadcrumb"]);
 }
+
+#[test]
+fn code_pictures_and_markdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Huerto".into()).unwrap();
+    let rows = || nb.page(page.clone()).unwrap().rows;
+    let id = || folio_cloud_proto::Uuid::new_v4().to_string();
+
+    // Markdown takes the place of the empty paragraph, and goes out as it came in.
+    let md = "## Riego\n\n- Tomates\n    - Cada día\n- [ ] Comprar\n\n```rust\nfn agua() {}\n```\n\n| Qué | Cuándo |\n| --- | --- |\n| Agua | Lunes |";
+    let last = nb.paste_markdown(page.clone(), Some(rows()[0].id.clone()), md.into()).unwrap();
+    let all = rows();
+    assert_eq!(all.iter().map(|r| r.kind.as_str()).collect::<Vec<_>>(), ["h2", "bullet", "bullet", "todo", "code", "table"]);
+    assert_eq!((last.as_ref(), all[2].depth, all[4].language.as_deref()), (Some(&all[5].id), 1, Some("rust")));
+    let out = nb.as_markdown(page.clone(), vec![]).unwrap();
+    for part in ["## Riego", "- Tomates", "fn agua() {}", "| Agua | Lunes |"] {
+        assert!(out.contains(part), "{part} in {out}");
+    }
+    assert_eq!(nb.as_markdown(page.clone(), vec![all[0].id.clone()]).unwrap(), "## Riego");
+
+    nb.set_language(page.clone(), all[4].id.clone(), "python".into()).unwrap();
+    assert_eq!(rows()[4].language.as_deref(), Some("python"));
+    assert!(nb.set_language(page.clone(), all[0].id.clone(), "python".into()).is_err());
+
+    // A table is text, and a table again.
+    nb.set_kind(page.clone(), all[5].id.clone(), "paragraph".into()).unwrap();
+    assert!(rows()[5].text.starts_with("| Qué"), "{}", rows()[5].text);
+    nb.set_kind(page.clone(), all[5].id.clone(), "table".into()).unwrap();
+    assert!(rows()[5].kind == "table" && nb.as_markdown(page.clone(), vec![all[5].id.clone()]).unwrap().contains("| Agua | Lunes |"));
+
+    let png = b"\x89PNG\r\n\x1a\nuno".to_vec();
+    let pic = id();
+    nb.add_picture(page.clone(), last, png.clone(), "foto.png".into(), pic.clone()).unwrap();
+    assert_eq!(rows()[6].wide, 1.);
+    nb.set_picture_width(page.clone(), pic.clone(), 0.5).unwrap();
+    assert_eq!(rows()[6].wide, 0.5);
+    nb.set_picture_width(page.clone(), pic, 1.).unwrap();
+    assert_eq!(rows()[6].wide, 1.);
+
+    // A picture is an icon too, of the page and of a callout.
+    let icon = nb.keep_icon(png).unwrap();
+    assert!(nb.keep_icon(b"nada".to_vec()).is_err());
+    nb.set_icon(page.clone(), Some(icon.clone())).unwrap();
+    assert_eq!(nb.page(page.clone()).unwrap().icon.as_ref(), Some(&icon));
+    nb.set_kind(page.clone(), all[0].id.clone(), "callout".into()).unwrap();
+    nb.set_block_icon(page.clone(), all[0].id.clone(), Some("🌱".into())).unwrap();
+    assert_eq!(rows()[0].icon.as_deref(), Some("🌱"));
+    assert_eq!(nb.picture_icons().unwrap(), [icon]);
+}

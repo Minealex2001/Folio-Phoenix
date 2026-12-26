@@ -161,7 +161,7 @@ mod task_view;
 mod task_move;
 mod task_repeat;
 mod task_when;
-mod code;
+use folio_interop::code;
 mod mention;
 mod paste;
 mod web_save;

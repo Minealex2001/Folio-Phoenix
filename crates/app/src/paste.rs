@@ -143,24 +143,7 @@ pub fn text_for(choice: Choice, url: &str) -> Option<String> {
     }
 }
 
-/// Multi-line text with Markdown block syntax (headings, lists, to-dos, quotes, fences, tables):
-/// Ctrl+V makes blocks of it (`FEATURES.md` section 19), like the old app's `_pasteMarkdownAsBlocks`.
-/// Plain prose over several lines stays text in the block.
-pub fn looks_like_markdown(clip: &str) -> bool {
-    let lines: Vec<&str> = clip.lines().map(str::trim_start).filter(|l| !l.is_empty()).collect();
-    if lines.len() < 2 {
-        return false;
-    }
-    lines.iter().any(|l| {
-        let ordered = l.find(['.', ')']).is_some_and(|i| i > 0 && l[..i].bytes().all(|b| b.is_ascii_digit()) && l[i + 1..].starts_with(' '));
-        ordered
-            || l.starts_with("```")
-            || l.starts_with("> ")
-            || (l.starts_with('|') && l.ends_with('|'))
-            || ["- ", "* ", "+ "].iter().any(|m| l.starts_with(m))
-            || (1..=6).contains(&(l.len() - l.trim_start_matches('#').len())) && l.trim_start_matches('#').starts_with(' ')
-    })
-}
+pub use folio_interop::looks_like_markdown;
 
 #[cfg(test)]
 mod tests {

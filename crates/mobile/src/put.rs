@@ -1,6 +1,8 @@
 //! What is put in a page besides text: webs, other pages, the index, the way to a page.
 
 use anyhow::{Context as _, Result as Res, ensure};
+use folio_core::emoji;
+use folio_interop::code;
 use folio_interop::page_embed::{self, EmbedSpec, Part};
 use folio_store::attachments::attachment_hash_from_path;
 use folio_store::{BlockPatch, Store};
@@ -10,6 +12,7 @@ use serde_json::{Map, Value};
 use crate::Result;
 use crate::notebook::Notebook;
 use crate::page::{self, BlockRow};
+use crate::props::Named;
 use crate::rich::block_of;
 
 /// The most blocks of another page that are shown inside one.
@@ -43,7 +46,7 @@ pub fn web_address(typed: String) -> Option<String> {
 }
 
 /// The kind of picture these bytes are, if Android draws it.
-fn ending(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn ending(bytes: &[u8]) -> Option<&'static str> {
     Some(match bytes {
         [0x89, b'P', b'N', b'G', ..] => "png",
         [0xFF, 0xD8, 0xFF, ..] => "jpg",
@@ -77,6 +80,75 @@ pub fn drop_empty(s: &mut Store, page: &str, after: Option<&str>) -> Res<()> {
         s.delete_block(page, a)?;
     }
     Ok(())
+}
+
+/// The least of the width a picture takes, as on the desktop.
+pub const NARROW: f32 = 0.2;
+
+/// A run of code with its colour: `keyword`, `string`, `number`, `comment`, `literal`, `type` or `removed`. Where it is,
+/// counted as Kotlin counts letters.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct CodeRun {
+    pub start: u32,
+    pub end: u32,
+    pub look: String,
+}
+
+/// The languages a block of code can say it is in.
+#[uniffi::export]
+pub fn code_languages() -> Vec<Named> {
+    code::LANGUAGES.iter().map(|(id, _)| Named { id: id.to_string(), name: code::language_label(id).to_string() }).collect()
+}
+
+/// Its name, also of one that is not in the list.
+#[uniffi::export]
+pub fn code_language(id: String) -> String {
+    code::language_label(&id).to_string()
+}
+
+#[uniffi::export]
+pub fn code_runs(language: String, text: String) -> Vec<CodeRun> {
+    let (mut byte, mut unit) = (0, 0u32);
+    let mut at = |to: usize| {
+        unit += text[byte..to].encode_utf16().count() as u32;
+        byte = to;
+        unit
+    };
+    let look = |t: code::Tok| match t {
+        code::Tok::Keyword => "keyword",
+        code::Tok::String => "string",
+        code::Tok::Number => "number",
+        code::Tok::Comment => "comment",
+        code::Tok::Literal => "literal",
+        code::Tok::Type => "type",
+        code::Tok::Removed => "removed",
+    };
+    code::highlight(&language, &text).into_iter().map(|t| CodeRun { start: at(t.range.start), end: at(t.range.end), look: look(t.tok).into() }).collect()
+}
+
+/// Whether what is pasted is several blocks written as Markdown.
+#[uniffi::export]
+pub fn is_markdown(text: String) -> bool {
+    folio_interop::looks_like_markdown(&text)
+}
+
+/// A group of the emojis, with the one that names it.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct EmojiTab {
+    pub name: String,
+    pub glyph: String,
+    pub all: Vec<String>,
+}
+
+#[uniffi::export]
+pub fn emoji_tabs() -> Vec<EmojiTab> {
+    // The first is that of the recent ones, which the phone keeps: here, those that are used most.
+    emoji::CATEGORIES.iter().enumerate().map(|(i, c)| EmojiTab { name: c.label().into(), glyph: c.glyph.into(), all: if i == 0 { emoji::QUICK.iter().map(|e| e.to_string()).collect() } else { emoji::group_emojis(i).into_iter().map(Into::into).collect() } }).collect()
+}
+
+#[uniffi::export]
+pub fn emoji_find(ask: String) -> Vec<String> {
+    emoji::search(&ask, 200).into_iter().map(Into::into).collect()
 }
 
 #[uniffi::export]
@@ -176,12 +248,84 @@ impl Notebook {
         })
     }
 
+    /// Markdown pasted after `after`, as blocks. The last one.
+    pub fn paste_markdown(&self, page: String, after: Option<String>, text: String) -> Result<Option<String>> {
+        self.change(&page, None, |s| {
+            let all = s.load_blocks(&page)?;
+            let mut last = after.clone().or_else(|| all.last().map(|b| b.id.clone()));
+            let under = all.iter().find(|b| Some(&b.id) == after.as_ref()).map_or(0, |b| b.depth);
+            let mut put = None;
+            for mut b in folio_interop::markdown_to_blocks(&text) {
+                b.id = folio_cloud_proto::Uuid::new_v4().to_string();
+                b.depth += under;
+                s.insert_block_between(&page, last.as_deref(), None, &b)?;
+                last = Some(b.id.clone());
+                put = Some(b.id);
+            }
+            if put.is_some() {
+                drop_empty(s, &page, after.as_deref())?;
+            }
+            Ok(put)
+        })
+    }
+
+    /// These blocks, or the whole page, as Markdown for another app.
+    pub fn as_markdown(&self, page: String, blocks: Vec<String>) -> Result<String> {
+        self.read(|s| {
+            let mut all = s.load_blocks(&page)?;
+            all.retain(|b| blocks.is_empty() || blocks.contains(&b.id));
+            Ok(folio_interop::blocks_to_markdown(&all))
+        })
+    }
+
+    pub fn set_language(&self, page: String, block: String, language: String) -> Result<()> {
+        self.put_extra(&page, &block, "code", "codeLanguage", Some(language.into()))
+    }
+
+    pub fn set_picture_width(&self, page: String, block: String, wide: f32) -> Result<()> {
+        // Two decimals: 0.8, not 0.800000011920929.
+        let w = (f64::from(wide.clamp(NARROW, 1.)) * 100.).round() / 100.;
+        self.put_extra(&page, &block, "image", "imageWidth", (w < 1.).then(|| w.into()))
+    }
+
+    /// The icon of a callout.
+    pub fn set_block_icon(&self, page: String, block: String, icon: Option<String>) -> Result<()> {
+        self.put_extra(&page, &block, "callout", "icon", icon.map(Into::into))
+    }
+
+    /// A picture to be an icon: how it is called. It is small, or it is not one.
+    pub fn keep_icon(&self, bytes: Vec<u8>) -> Result<String> {
+        let end = ending(&bytes).with_context(|| folio_i18n::tr("mobile-picture-none"))?;
+        self.write(|s| crate::more::store_picture(s, &bytes, &format!("icon.{end}")))
+    }
+
+    /// The pictures this notebook has as icons already.
+    pub fn picture_icons(&self) -> Result<Vec<String>> {
+        self.read(|s| s.picture_icons())
+    }
+
     pub fn expand_embed(&self, page: String, block: String, on: bool) -> Result<()> {
         self.write(|s| {
             let b = block_of(s, &page, &block)?;
             let mut spec = EmbedSpec::parse(&b.text);
             spec.set_expanded(on);
             s.update_block_fields(&page, &block, &BlockPatch { text: Some(spec.encode()), ..Default::default() })?;
+            Ok(())
+        })
+    }
+}
+
+impl Notebook {
+    fn put_extra(&self, page: &str, block: &str, kind: &str, key: &str, value: Option<Value>) -> Result<()> {
+        self.change(page, None, |s| {
+            let b = block_of(s, page, block)?;
+            ensure!(b.kind == kind, "it is another kind of block");
+            let mut extra = b.extra;
+            match value {
+                Some(v) => extra.insert(key.into(), v),
+                None => extra.remove(key),
+            };
+            s.update_block_fields(page, block, &BlockPatch { extra: Some(extra), ..Default::default() })?;
             Ok(())
         })
     }
@@ -199,5 +343,9 @@ mod tests {
         assert_eq!(today_words("2026-12-26".into()), "26 de diciembre de 2026");
         assert_eq!(web_address("folio.com.es/a".into()).as_deref(), Some("https://folio.com.es/a"));
         assert_eq!(web_address("dos palabras.es".into()), None);
+        // «🌱» is two of the letters Kotlin counts.
+        let runs = code_runs("rust".into(), "// 🌱\nfn a() {}".into());
+        assert_eq!(runs.iter().map(|r| (r.start, r.end, r.look.as_str())).collect::<Vec<_>>()[..2], [(0, 5, "comment"), (6, 8, "keyword")]);
+        assert!(emoji_find("cohete".into()).contains(&"🚀".to_string()) && emoji_tabs().iter().all(|t| !t.all.is_empty()));
     }
 }

@@ -119,11 +119,14 @@ private val WORDS = listOf(
     Triple("inline", "sigma", "shell-ext-cmd-inline-equation-label"),
 )
 
+/** What a text turns into besides another kind of text, and back. */
+private val TURNS = MORE.filter { it.first in setOf("table", "equation", "mermaid") }
+
 @Composable
 fun Kinds(now: String?, onClose: () -> Unit, onPick: (String) -> Unit) = Sheet(onClose) {
     Text(tr("mobile-turn-into"), Modifier.padding(bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
     LazyColumn {
-        items(KINDS) { (kind, icon, name) -> Item(tr(name), onClick = { onClose(); onPick(kind) }, lead = { Lead(icon) }) { if (kind == now) Glyph("check", null, size = 18.dp, tint = colors.accent) } }
+        items(KINDS + TURNS) { (kind, icon, name) -> Item(tr(name), onClick = { onClose(); onPick(kind) }, lead = { Lead(icon) }) { if (kind == now) Glyph("check", null, size = 18.dp, tint = colors.accent) } }
     }
 }
 
@@ -369,16 +372,22 @@ fun BlockMenu(phone: Phone, page: PageState, l: Line, onClose: () -> Unit) {
     var away by remember { mutableStateOf(false) }
     var twin by remember { mutableStateOf(false) }
     var look by remember { mutableStateOf(false) }
+    var face by remember { mutableStateOf(false) }
     val c = LocalContext.current
     val words = l.row.writable && l.row.task == null
     if (twin) return PagePick(phone, tr("editor-synced-make"), page.id, onClose) { to -> page.flush(); page.within { syncBlock(page.id, l.id, to.id, java.util.UUID.randomUUID().toString()) } }
+    if (face) return Sheet(onClose) { IconChoice(phone, l.row.icon) { onClose(); page.within { setBlockIcon(page.id, l.id, it) } } }
     if (look) return LookOf(page, l, onClose)
     if (into) return Kinds(l.row.kind, onClose) { page.kind(l, it) }
     if (away) return PagePick(phone, tr("mobile-move-to"), page.id, onClose) { page.moveTo(setOf(l.id), it.id) }
     DropdownMenu(true, onClose, offset = DpOffset(20.dp, 4.dp), shape = RoundedCornerShape(16.dp), containerColor = colors.raised, border = androidx.compose.foundation.BorderStroke(1.dp, colors.lineStrong)) {
         Column(Modifier.width(236.dp)) {
-            if (words) Ask(tr("mobile-turn-into"), "refresh-cw") { into = true }
+            if (words || TURNS.any { it.first == l.row.kind }) Ask(tr("mobile-turn-into"), "refresh-cw") { into = true }
             if (words && page.writable && l.row.kind != "code") Ask(tr("editor-blocks-menu-appearance"), "palette") { look = true }
+            if (l.row.kind == "callout" && page.writable) Ask(tr("mobile-page-icon"), "smile") { face = true }
+            if (l.row.kind == "image" && l.row.picture != null && page.writable) Row(Modifier.padding(12.dp, 6.dp), Arrangement.spacedBy(6.dp)) {
+                for (w in listOf(.25f, .5f, .75f, 1f)) Chip("${(w * 100).toInt()} %", on = kotlin.math.abs(l.row.wide - w) < .01f) { onClose(); page.within { setPictureWidth(page.id, l.id, w) } }
+            }
             Ask(tr("mobile-move-to"), "move") { away = true }
             Ask(tr("mobile-duplicate"), "copy") { onClose(); page.duplicate(setOf(l.id)) }
             if (l.row.twins == 0u && page.writable && (words || l.row.kind in TWINS)) Ask(tr("editor-synced-make"), "refresh-cw") { twin = true }
@@ -415,8 +424,10 @@ private fun Ask(text: String, icon: String, danger: Boolean = false, onClick: ()
 
 /** What can be done to those chosen. */
 @Composable
-fun Chosen(page: PageState, onMove: () -> Unit, onKind: () -> Unit) {
+fun Chosen(phone: Phone, page: PageState, onMove: () -> Unit, onKind: () -> Unit) {
     val shape = RoundedCornerShape(26.dp)
+    val c = LocalContext.current
+    val copied = tr("mobile-copied")
     Row(Modifier.navigationBarsPadding().padding(12.dp, 8.dp).fillMaxWidth().shadow(10.dp, shape).clip(shape).background(colors.raised).border(1.dp, colors.lineStrong, shape).padding(horizontal = 6.dp), Arrangement.SpaceEvenly) {
         @Composable fun act(icon: String, name: String, danger: Boolean = false, f: () -> Unit) {
             val c = if (danger) colors.danger else colors.second
@@ -428,6 +439,7 @@ fun Chosen(page: PageState, onMove: () -> Unit, onKind: () -> Unit) {
         act("move", "mobile-move", f = onMove)
         act("refresh-cw", "mobile-turn", f = onKind)
         act("copy", "mobile-duplicate") { page.duplicate(page.chosen); page.chosen = emptySet() }
+        act("clipboard-paste", "mobile-copy") { page.markdown(page.chosen) { c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", it)); phone.notice = copied }; page.chosen = emptySet() }
         act("trash-2", "mobile-delete", true) { page.deleteAll(page.chosen) }
     }
 }

@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,7 +61,10 @@ fun step(forward: Boolean, still: Boolean): ContentTransform {
 }
 
 @Composable
-fun App(phone: Phone) {
+fun App(phone: Phone) = CompositionLocalProvider(LocalPhone provides phone) { Everything(phone) }
+
+@Composable
+private fun Everything(phone: Phone) {
     BackHandler(phone.canGoBack) { phone.goBack() }
     val still = still()
     Box(Modifier.fillMaxSize().background(colors.content)) {

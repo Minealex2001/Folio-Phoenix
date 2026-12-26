@@ -111,7 +111,7 @@ enum Phase {
 
 /// A file that enters an open notebook as a page (anything else is a notebook of its own).
 fn loose_page(p: &std::path::Path) -> bool {
-    folio_store::fs::is_file(&p) && p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["md", "markdown", "txt", "html", "htm", "csv", "canvas"].contains(&e.to_ascii_lowercase().as_str()))
+    folio_store::fs::is_file(&p) && p.file_name().and_then(|n| n.to_str()).is_some_and(folio_interop::loose_page)
 }
 
 /// A running old-notebook migration, shared with its worker thread.

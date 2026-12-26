@@ -41,6 +41,10 @@ pub struct BlockRow {
     pub tint: Option<String>,
     pub ground: Option<String>,
     pub scale: f32,
+    /// The language of a block of code.
+    pub language: Option<String>,
+    /// How much of the width a picture takes, of 1.
+    pub wide: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -203,6 +207,8 @@ pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
                 tint: look.text.as_deref().and_then(folio_interop::look::canon).map(Into::into),
                 ground: look.bg.as_deref().and_then(folio_interop::look::canon).map(Into::into),
                 scale: look.scale,
+                language: (b.kind == "code").then(|| folio_interop::code::effective_language(b.extra.get("codeLanguage").and_then(Value::as_str)).to_string()),
+                wide: b.extra.get("imageWidth").and_then(Value::as_f64).map_or(1., |w| w as f32).clamp(crate::put::NARROW, 1.),
                 label: if known || b.kind == "divider" { String::new() } else { label(b) },
             }
         })
@@ -334,11 +340,16 @@ pub fn refer(s: &mut Store, page: &str, b: &Block) -> Result<()> {
     Ok(())
 }
 
+/// What turns into something else and back besides the text: what is written in it stays.
+const TURNS: &[&str] = &["table", "equation", "mermaid"];
+
 pub fn set_kind(s: &mut Store, page: &str, block: &str, kind: &str) -> Result<()> {
-    ensure!(TEXTS.contains(&kind), "not a kind of text");
+    let turns = |k: &str| TEXTS.contains(&k) || TURNS.contains(&k);
+    ensure!(turns(kind), "it does not turn into that");
     let b = find(s, page, block)?;
-    ensure!(TEXTS.contains(&b.kind.as_str()), "not a block of text");
-    s.update_block_fields(page, block, &BlockPatch { kind: Some(kind.into()), checked: Some((kind == "todo").then_some(b.checked == Some(true))), ..Default::default() })?;
+    ensure!(turns(&b.kind), "it does not turn into anything");
+    let text = folio_core::table::Table::converted(&b.text, b.kind == "table", kind == "table");
+    s.update_block_fields(page, block, &BlockPatch { kind: Some(kind.into()), text: (text != b.text).then_some(text), checked: Some((kind == "todo").then_some(b.checked == Some(true))), ..Default::default() })?;
     Ok(())
 }
 

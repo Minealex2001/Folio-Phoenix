@@ -16,6 +16,7 @@ import app.folio.core.PageView
 import app.folio.core.PropRow
 import app.folio.core.Problem
 import app.folio.core.UndoLook
+import app.folio.core.isMarkdown
 import app.folio.core.merge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -268,8 +269,16 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         val old = l.text
         val all = b.asCharSequence().toString()
         if (l.row.kind != "code") {
-            val enter = all.indexOf('\n')
-            if (enter >= 0) {
+            // Only what comes in now: a text may have lines of its own.
+            val head = old.commonPrefixWith(all).length
+            val tail = old.substring(head).commonSuffixWith(all.substring(head)).length
+            val came = all.substring(head, all.length - tail)
+            if (came.trimEnd().contains('\n') && isMarkdown(came)) {
+                b.replace(0, b.length, old)
+                return after { paste(l, came) }
+            }
+            if (came.indexOf('\n').let { it >= 0 && it == came.length - 1 }) {
+                val enter = head + came.length - 1
                 val (before, rest) = all.substring(0, enter) to all.substring(enter + 1)
                 b.replace(0, b.length, rest)
                 b.selection = TextRange(0)
@@ -353,6 +362,21 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         write(l)
         again = true
         act { nb.setKind(id, l.id, kind) }
+    }
+
+    /** Several blocks written as Markdown, after [l]. */
+    private fun paste(l: Line, text: String) {
+        write(l)
+        again = true
+        var last: String? = null
+        act({ focus = last ?: focus }) { last = nb.pasteMarkdown(id, l.id, text) }
+    }
+
+    /** What [ids] say as Markdown, or the whole page. */
+    fun markdown(ids: Set<String>, then: (String) -> Unit) {
+        flush()
+        var said = ""
+        act({ then(said) }) { said = nb.asMarkdown(id, ids.toList()) }
     }
 
     fun tick(l: Line) {

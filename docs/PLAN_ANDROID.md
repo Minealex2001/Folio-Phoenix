@@ -17,12 +17,14 @@ Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla 
 
 ## B. El día a día
 
-- [ ] Árbol: mover y ordenar, secciones, carpetas, recordar lo desplegado. Falta: renombrar la libreta.
+- [x] Árbol: mover y ordenar, secciones, carpetas, recordar lo desplegado. (Renombrar una libreta no se puede tampoco en el ordenador.)
 - [x] Propiedades de la página y descripción. Color, fondo y tamaño de un bloque; resaltado en cinco colores.
-- [ ] Insertar: marcador, vídeo o web incrustada, página incrustada, Drive, subpágina, sincronizado, índice, ruta, fecha, ecuación en línea.
-- [ ] Menú `/` y `@` al escribir. Código con lenguaje y colores. Tamaño de la imagen e imagen desde una dirección.
-- [ ] Pegar y copiar Markdown. Convertir en tabla. Icono de un aviso, iconos propios y todos los emojis.
-- [ ] Marcadores con título, icono e imagen, y guardar una web como página.
+- [x] Insertar: marcador, vídeo o web incrustada, página incrustada, subpágina, sincronizado, índice, ruta, fecha, ecuación en línea.
+- [ ] Bloque de Drive.
+- [x] Menú `/` y `@` al escribir. Código con lenguaje y colores. Tamaño de la imagen e imagen desde una dirección.
+- [x] Pegar y copiar Markdown. Convertir en tabla. Icono de un aviso, iconos propios y todos los emojis.
+- [x] Marcadores con título, icono e imagen.
+- [ ] Guardar una web como página.
 - [ ] Exportar (Markdown, HTML, texto, PDF) e importar.
 - [ ] Copias automáticas, a mano y restaurar; WebDAV; copias en la nube; rescate de una libreta dañada.
 - [ ] Contraseña: poner, cambiar y quitar; clave de recuperación; minutos del bloqueo.

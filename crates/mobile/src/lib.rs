@@ -6,6 +6,7 @@
 //! theirs already.
 
 mod calendar;
+mod carry;
 mod clash;
 mod draw;
 mod error;
@@ -36,7 +37,8 @@ mod widgets;
 
 pub use passkey::{PasskeyDialog, PasskeyIn, PasskeyRow, PasskeySaid};
 pub use props::{Named, PropAct, PropRow, prop_kinds, prop_seen};
-pub use put::{Embedded, WebPicture, today_words, web_address, web_picture};
+pub use carry::{Carried, Carrying, Imported, loose_pages};
+pub use put::{CodeRun, Embedded, EmojiTab, WebPicture, code_language, code_languages, code_runs, emoji_find, emoji_tabs, is_markdown, today_words, web_address, web_picture};
 pub use publish::{PageOut, PageSeen, PageWant, PagesOut, address_of, is_address, is_page_link};
 pub use settings::{Setting, SettingClash, SettingSaid, SettingsNow, Whose};
 pub use shelf::Shelved;

@@ -245,34 +245,18 @@ fun PageMenu(phone: Phone, page: PageState, onClose: () -> Unit) {
                     onClose()
                     c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", phone.notebook?.outside(page.id, null)))
                 }, lead = { Lead("link") })
+                val copied = tr("mobile-copied")
+                Item(tr("meet-page-export-copy"), onClick = { onClose(); page.markdown(emptySet()) { c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", it)); phone.notice = copied } }, lead = { Lead("clipboard-paste") })
                 if (page.mayLock) Item(tr(if (page.locked) "editor-header-unlock-page" else "editor-header-lock-page"), onClick = { onClose(); page.focus = null; page.flush(); page.set { lockPage(page.id, !page.locked) } }, lead = { Lead(if (page.locked) "lock-open" else "lock") })
                 if (phone.email != null && !phone.out) Item(tr("cloud-pub-menu"), onClick = { onClose(); phone.pages.show(page.id, page.title.orEmpty()) }, lead = { Lead("globe") })
                 if (page.writable) Item(tr("mobile-delete-page"), onClick = { onClose(); phone.trashPage(page.id) }, danger = true, lead = { Lead("trash-2") })
             }
-            Part.Icon -> Icons(page) { page.set { setIcon(page.id, it) }; onClose() }
+            Part.Icon -> IconChoice(phone, page.icon) { page.set { setIcon(page.id, it) }; onClose() }
             Part.Cover -> Covers(page, photo) { page.set { setCover(page.id, it) }; onClose() }
             Part.Template -> KeepStencil(phone, page, onClose)
         }
     }
 }
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Icons(page: PageState, onPick: (String?) -> Unit) {
-    var own by remember { mutableStateOf("") }
-    Field(own, tr("mobile-page-icon"), hint = tr("mobile-page-icon-hint")) { v ->
-        // The first emoji written is the one.
-        val it = android.icu.text.BreakIterator.getCharacterInstance().apply { setText(v) }
-        val end = it.next()
-        if (end != android.icu.text.BreakIterator.DONE && Character.isSupplementaryCodePoint(v.codePointAt(0))) onPick(v.substring(0, end)) else own = v
-    }
-    FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(max = 340.dp).verticalScroll(rememberScrollState()), Arrangement.SpaceBetween) {
-        for (e in EMOJI) Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).background(if (page.icon == e) colors.accentSoft else colors.raised).clickable { onPick(e) }, Alignment.Center) { Text(e, fontSize = 25.sp) }
-    }
-    if (page.icon != null) TextBtn(tr("mobile-remove")) { onPick(null) }
-}
-
-private val EMOJI = "📝 📚 📖 📒 📌 📎 🗂️ 📅 ✅ 🎯 💡 🔖 🧭 🗺️ ✈️ 🚆 🏖️ 🏔️ 🏠 🪴 🌱 🌿 🍅 🌻 🌙 ☀️ ⭐ 🔥 🌊 🌈 ❤️ 🎉 🎁 🎂 🍲 🍕 ☕ 🍷 🛒 🧾 💶 💼 🧑‍💻 💻 📱 🔧 🧰 🔬 🧪 🎓 🎨 🎸 🎧 🎙️ 🎬 📷 🎮 ⚽ 🏃 🚲 🧘 🩺 💊 🐶 🐱 🦊 👶 👨‍👩‍👧 🤝 💬 📣 🔒 🚀 ⚙️ 🧠 ❓".split(' ')
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

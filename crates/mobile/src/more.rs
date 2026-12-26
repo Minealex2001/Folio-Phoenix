@@ -109,9 +109,9 @@ pub struct Told {
     pub into: String,
 }
 
-/// As text: a picture used as an icon is not shown on the phone.
+/// What can be drawn: an emoji, a letter or a picture of the notebook.
 pub(crate) fn icon(i: Option<String>) -> Option<String> {
-    i.filter(|i| folio_core::icon::text(Some(i)).is_some())
+    i.filter(|i| folio_core::icon::text(Some(i)).is_some() || folio_store::attachments::attachment_hash_from_path(i).is_some())
 }
 
 pub(crate) fn cover(extra: &Map<String, Value>) -> Option<Cover> {

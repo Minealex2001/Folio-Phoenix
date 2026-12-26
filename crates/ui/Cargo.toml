@@ -10,8 +10,7 @@ web-time.workspace = true
 folio-i18n.workspace = true
 gpui = "0.3.0"
 anyhow.workspace = true
-# Emoji data (names, groups) for the emoji picker. MIT OR Apache-2.0, plus Unicode-3.0 for the data.
-emojis = "0.9.1"
+folio-core.workspace = true
 # Quill (`mascot`): each frame is an SVG drawn by resvg into the image/smallvec gpui's RenderImage is made of.
 # The same versions and features as crates/app (all already in the tree). Apache-2.0 OR MIT / MIT OR Apache-2.0.
 resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }

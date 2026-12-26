@@ -1,5 +1,7 @@
 package app.folio.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.BitmapFactory
 import android.view.inputmethod.InputConnectionWrapper
 import androidx.compose.animation.AnimatedVisibility
@@ -42,6 +44,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,6 +78,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
@@ -106,6 +110,9 @@ import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
+import app.folio.core.codeLanguage
+import app.folio.core.codeLanguages
+import app.folio.core.codeRuns
 import app.folio.core.pieces
 import app.folio.core.tr
 import kotlinx.coroutines.withContext
@@ -122,7 +129,7 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
             "toc" -> if (still) Told(r) else Index(phone, page)
             "breadcrumb" -> if (still) Told(r) else Crumbs(phone, page)
             "pageEmbed" -> if (still) Way(phone, r) else PageInside(phone, page, l)
-            "image" -> if (r.picture == null && r.way != null) Way(phone, r) else Picture(phone, r.picture, r.label)
+            "image" -> if (r.picture == null && r.way != null) Way(phone, r) else Picture(phone, r.picture, r.label, r.wide)
             "bullet" -> { Mark { Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(colors.second)) }; Words(phone, page, l) }
             "numbered" -> { Mark { Text("${r.number}.", color = colors.second, style = MaterialTheme.typography.bodyMedium) }; Words(phone, page, l) }
             "toggle" -> {
@@ -141,10 +148,13 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
             }
             "quote" -> { val c = colors.accent; Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).drawBehind { drawRoundRect(c, Offset.Zero, androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())) }.padding(start = 14.dp)) { Words(phone, page, l) } }
             "callout" -> Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.accentSoft).padding(14.dp, 8.dp)) {
-                Box(Modifier.width(28.dp).padding(top = 5.dp)) { r.icon?.takeIf { i -> i.none { it in 'a'..'z' } }?.let { Text(it) } ?: Glyph("info", null, size = 18.dp, tint = colors.accent) }
+                Box(Modifier.width(28.dp).padding(top = 5.dp)) { if (!iconLook(r.icon, 20.dp) { Text(it) }) Glyph("info", null, size = 18.dp, tint = colors.accent) }
                 Words(phone, page, l)
             }
-            "code" -> Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.sunken).border(1.dp, colors.line, RoundedCornerShape(12.dp)).padding(14.dp, 8.dp)) { Words(phone, page, l) }
+            "code" -> Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.sunken).border(1.dp, colors.line, RoundedCornerShape(12.dp))) {
+                CodeHead(phone, page, l, still)
+                Box(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) { Words(phone, page, l) }
+            }
             "canvas" -> if (still) Told(r) else BoardCard(phone, page, l.id)
             "meeting_note" -> if (still) Told(r) else MeetingCard(phone, page, l.id)
             "table" -> if (still) Told(r) else GridCard(phone, page, l)
@@ -157,6 +167,49 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
             else -> if (r.way != null) Way(phone, r) else if (r.writable || r.label.isEmpty()) Words(phone, page, l) else Told(r)
         }
     }
+}
+
+/** The language of the code, which is changed here, and its copy. */
+@Composable
+private fun CodeHead(phone: Phone, page: PageState, l: Line, still: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    val c = LocalContext.current
+    val now = l.row.language.orEmpty()
+    val name = remember(now) { codeLanguage(now) }
+    val copied = tr("mobile-copied")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, Modifier.clip(RoundedCornerShape(8.dp)).then(if (page.writable && !still) Modifier.clickable(role = Role.Button) { open = true } else Modifier).padding(14.dp, 9.dp), colors.faint, style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.weight(1f))
+        if (!still) IconBtn("copy", tr("mobile-copy"), size = 36.dp) { c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", l.text)); phone.notice = copied }
+    }
+    if (open) Sheet({ open = false }) {
+        var ask by remember { mutableStateOf("") }
+        val all = remember { codeLanguages() }
+        Field(ask, tr("editor-blocks-menu-language"), hint = tr("mobile-search")) { ask = it }
+        LazyColumn(Modifier.padding(top = 8.dp).heightIn(max = 420.dp)) {
+            items(all.filter { it.name.contains(ask.trim(), true) }, { it.id }) { x -> Item(x.name, onClick = { open = false; page.flush(); page.within { setLanguage(page.id, l.id, x.id) } }) { if (x.id == now) Glyph("check", null, size = 18.dp, tint = colors.accent) } }
+        }
+    }
+}
+
+/** Past this, code is only text: it is painted again with every letter. */
+private const val PAINTED = 20_000
+
+private fun runsOf(language: String, text: String) = if (text.length > PAINTED) emptyList() else codeRuns(language, text)
+
+private fun codeInk(look: String, c: Colors) = when (look) {
+    "comment" -> c.faint
+    "keyword" -> c.accentText
+    "string" -> Colors.accents(c.content.red < .5f).getValue("amber")
+    "number", "literal" -> Colors.accents(c.content.red < .5f).getValue("violet")
+    "removed" -> c.danger
+    else -> c.info
+}
+
+@Composable
+private fun painted(language: String, text: String): AnnotatedString {
+    val c = colors
+    return remember(language, text, c) { AnnotatedString(text, runsOf(language, text).map { AnnotatedString.Range(SpanStyle(color = codeInk(it.look, c)), it.start.toInt(), it.end.toInt()) }) }
 }
 
 /** What the phone does not show yet: what it is. */
@@ -230,7 +283,7 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
     val around = Modifier.fillMaxWidth().padding(top = top, bottom = 5.dp).heightIn(min = 24.dp)
     if (page.focus != l.id || !l.row.writable) {
         val code = l.row.kind == "code"
-        val shown = if (code) AnnotatedString(l.text) else said(phone, l, rich(l.text) { link -> open(phone, link) })
+        val shown = if (code) painted(l.row.language.orEmpty(), l.text) else said(phone, l, rich(l.text) { link -> open(phone, link) })
         val laid = remember { arrayOfNulls<TextLayoutResult>(1) }
         val write = { at: Offset? ->
             if (l.row.writable) {
@@ -251,9 +304,12 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
     LaunchedEffect(Unit) { r.requestFocus() }
     val changed = remember(l) { InputTransformation { page.typed(l, this) } }
     val say = tr("mobile-write-hint")
+    val c = colors
+    val language = l.row.language
+    val paint = remember(language, c) { if (language == null) null else OutputTransformation { for (r in runsOf(language, asCharSequence().toString())) addStyle(SpanStyle(color = codeInk(r.look, c)), r.start.toInt(), r.end.toInt()) } }
     Backspace(page, l) { BasicTextField(
         l.state, around.onPreviewKeyEvent { it.key == Key.Backspace && it.type == KeyEventType.KeyDown && page.backspace(l) }.focusRequester(r).onFocusChanged { if (!it.isFocused) page.flush() }.semantics { contentDescription = say },
-        inputTransformation = changed, textStyle = style, cursorBrush = SolidColor(colors.accent),
+        inputTransformation = changed, outputTransformation = paint, textStyle = style, cursorBrush = SolidColor(colors.accent),
         keyboardOptions = KeyboardOptions(if (l.row.kind == "code") KeyboardCapitalization.None else KeyboardCapitalization.Sentences, autoCorrectEnabled = l.row.kind != "code"),
         decorator = { inner -> Box { if (l.text.isEmpty()) Text(say, style = style.copy(color = colors.faint, textDecoration = null)); inner() } },
     ) }
@@ -355,9 +411,10 @@ private fun formulas(text: String, size: TextUnit): Map<String, InlineTextConten
 }
 
 @Composable
-private fun Picture(phone: Phone, hash: String?, label: String) {
+private fun Picture(phone: Phone, hash: String?, label: String, wide: Float) {
+    val part by animateFloatAsState(wide, label = "wide")
     val b = pictureOf(phone, hash)
-    if (b != null) Image(b, label, Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillWidth)
+    if (b != null) Box(Modifier.fillMaxWidth(), Alignment.Center) { Image(b, label, Modifier.fillMaxWidth(part).padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillWidth) }
     else Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(colors.surface).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Glyph("image", null, tint = colors.faint)
         Text(tr("mobile-picture-coming"), Modifier.padding(top = 8.dp), colors.faint, style = MaterialTheme.typography.bodySmall)

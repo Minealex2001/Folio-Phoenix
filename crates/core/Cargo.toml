@@ -13,6 +13,8 @@ anyhow.workspace = true
 # Namespace-aware XML for CalDAV (WebDAV multistatus). Already in the lockfile (plist uses it). MIT.
 quick-xml = "0.42"
 web-time.workspace = true
+# Emoji data (names, groups) for the pickers (emoji.rs). MIT OR Apache-2.0, plus Unicode-3.0 for the data.
+emojis = "0.9.1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 uuid = { version = "1", features = ["v4", "js"] }

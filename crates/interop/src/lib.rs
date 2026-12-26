@@ -12,6 +12,8 @@
 //! No GPUI and nothing platform specific: paths through `std::path`, file names safe on Windows,
 //! macOS and Linux. Imported content is untrusted: see `zipx` and `import` for the limits.
 
+pub mod article;
+pub mod code;
 pub mod composite;
 pub mod conflicts;
 pub mod dates;
@@ -74,6 +76,25 @@ pub fn markdown_to_blocks(md: &str) -> Vec<folio_core::Block> {
         }
     }
     mdin::parse(md, &mut TextOnly).blocks
+}
+
+/// Multi-line text with Markdown block syntax (headings, lists, to-dos, quotes, fences, tables):
+/// Ctrl+V makes blocks of it (`FEATURES.md` section 19), like the old app's `_pasteMarkdownAsBlocks`.
+/// Plain prose over several lines stays text in the block.
+pub fn looks_like_markdown(clip: &str) -> bool {
+    let lines: Vec<&str> = clip.lines().map(str::trim_start).filter(|l| !l.is_empty()).collect();
+    if lines.len() < 2 {
+        return false;
+    }
+    lines.iter().any(|l| {
+        let ordered = l.find(['.', ')']).is_some_and(|i| i > 0 && l[..i].bytes().all(|b| b.is_ascii_digit()) && l[i + 1..].starts_with(' '));
+        ordered
+            || l.starts_with("```")
+            || l.starts_with("> ")
+            || (l.starts_with('|') && l.ends_with('|'))
+            || ["- ", "* ", "+ "].iter().any(|m| l.starts_with(m))
+            || (1..=6).contains(&(l.len() - l.trim_start_matches('#').len())) && l.trim_start_matches('#').starts_with(' ')
+    })
 }
 
 /// Blocks as the Markdown another service reads (an issue's description): no Folio marks, links to the notebook left
@@ -188,6 +209,11 @@ impl Tally {
             .map(|(w, n, ex)| if ex.is_empty() { format!("{w}: {n}") } else { format!("{w}: {n} {}", folio_i18n::tr!("store-tally-examples", examples = ex.join(", "))) })
             .collect()
     }
+}
+
+/// Whether a file goes into an open notebook as a page. Anything else is a notebook of its own.
+pub fn loose_page(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, e)| ["md", "markdown", "txt", "html", "htm", "csv", "canvas"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// Log what a conversion could not carry over: kind and count (never the examples, they are page or file names).

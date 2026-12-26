@@ -83,6 +83,10 @@ class Likes(c: Context) {
     fun pen() { penSeen = true; keep("pen", true); fingers(false) }
     fun tools(v: List<Pair<Tool, Boolean>>) { tools = v; keep("tools", v.joinToString(" ") { (t, on) -> (if (on) "+" else "-") + t.name }) }
     fun ink(hex: String) { inks = (listOf(hex) + (inks - hex)).take(6); keep("inks", inks.joinToString(" ")) }
+    /** The emojis chosen last as icons, the newest first. */
+    var icons by mutableStateOf(kept.getString("icons", "")!!.split(' ').filter { it.isNotEmpty() })
+        private set
+    fun iconUsed(icon: String) { icons = (listOf(icon) + (icons - icon)).take(24); keep("icons", icons.joinToString(" ")) }
     fun used(kind: String) { kinds = (listOf(kind) + (kinds - kind)).take(4); keep("kinds", kinds.joinToString(" ")) }
 
     // The assistant of the phone.
