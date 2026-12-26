@@ -98,6 +98,8 @@ pub enum BoardEvent {
 #[derive(Default)]
 pub struct Geo {
     pub root: Bounds<Pixels>,
+    /// Where the columns go: what the header and the filters leave, however high they are.
+    area: Bounds<Pixels>,
     pub lanes: HashMap<String, Bounds<Pixels>>,
     pub bodies: HashMap<String, Bounds<Pixels>>,
     pub cards: HashMap<(String, String), Bounds<Pixels>>,
@@ -1579,14 +1581,15 @@ impl Render for BoardView {
         self.ensure_lanes();
         let t = tokens(cx).clone();
         let theme = cx.global::<Theme>();
-        let (root_w, root_h) = {
+        let (root_w, root_h, area_h) = {
             let g = self.geo.borrow();
-            (f32::from(g.root.size.width), f32::from(g.root.size.height))
+            (f32::from(g.root.size.width), f32::from(g.root.size.height), f32::from(g.area.size.height))
         };
         let narrow = root_w > 1. && root_w < NARROW_W;
         let full = self.full;
         let root_h = if root_h > 1. { root_h } else { BLOCK_H };
-        let max_h = (root_h - CHROME_H).max(200.);
+        // (measured: with the header in two lines, or with a bigger text, the last card was cut)
+        let max_h = if area_h > 1. { (area_h - 12.).max(120.) } else { (root_h - CHROME_H).max(200.) };
         let view_cx: &Context<Self> = cx;
 
         let mut lanes = div()
@@ -1669,6 +1672,23 @@ impl Render for BoardView {
         .absolute()
         .size_full();
 
+        let weak = cx.entity().downgrade();
+        let geo = self.geo.clone();
+        let area = canvas(
+            |_, _, _| (),
+            move |bounds, _, _, cx| {
+                let was = std::mem::replace(&mut geo.borrow_mut().area, bounds);
+                if (f32::from(was.size.height) - f32::from(bounds.size.height)).abs() > 0.5 {
+                    let w = weak.clone();
+                    cx.defer(move |cx| {
+                        w.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            },
+        )
+        .absolute()
+        .size_full();
+
         let ghost = self.drag.as_ref().and_then(|d| {
             let card = self.card(&d.key)?;
             let el = self.render_card(&t, theme, card, &d.from, true, view_cx);
@@ -1703,7 +1723,7 @@ impl Render for BoardView {
         root = root
             .child(self.render_header(&t, narrow, view_cx))
             .child(self.render_bar(&t, narrow, view_cx))
-            .child(div().relative().flex_1().min_h_0().child(lanes).children(self.h_scroll_indicator(&t)))
+            .child(div().relative().flex_1().min_h_0().child(area).child(lanes).children(self.h_scroll_indicator(&t)))
             .child(listeners)
             .children(self.render_sheet(&t, theme, narrow, window, view_cx))
             .children(self.render_menu(&t, view_cx))
