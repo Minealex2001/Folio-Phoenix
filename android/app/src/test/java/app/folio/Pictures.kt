@@ -87,6 +87,16 @@ import java.util.UUID
 /** Here nobody starts what works in the background. */
 class PicturesPhone : FolioPhone(), androidx.work.Configuration.Provider {
     override val workManagerConfiguration get() = androidx.work.Configuration.Builder().build()
+
+    /**
+     * AndroidX keeps the first `Application` of the process for every `ViewModel`. A phone has only one, but here each
+     * test has its own: without this the screens of the second test are of the application of the first.
+     */
+    override fun onCreate() {
+        val factory = ViewModelProvider.AndroidViewModelFactory::class.java
+        factory.declaredFields.single { java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == factory }.apply { isAccessible = true }.set(null, null)
+        super.onCreate()
+    }
 }
 
 /** Every screen, drawn on this computer with the real core: to put beside the mockup. */
@@ -413,7 +423,8 @@ class Pictures {
         rest(2000)
         val nb = runBlocking {
             withContext(app.calls) {
-                app.folio.createNotebook("Vieja").id().let { app.folio.removeNotebook(it) }
+                // Let go of first: Windows does not move the folder of an open file.
+                app.folio.createNotebook("Vieja").use { it.id() }.let { app.folio.removeNotebook(it) }
                 app.folio.createNotebook("Casa").also { fill(it) }
             }
         }
@@ -453,6 +464,8 @@ class Pictures {
             ui { phone.email = null; phone.home() }
         }
         // For real: the open one goes to the trash too.
+        // Not on Windows, which does not move the folder of an open notebook. A phone does, and so does the CI.
+        if (System.getProperty("os.name").startsWith("Windows")) return
         ui { phone.go(Place.Notebooks) }
         more("Casa")
         tap(tr("mobile-nb-delete"))

@@ -138,6 +138,7 @@ android {
             t.systemProperty("user.language", "es")
             t.outputs.upToDateWhen { false }
             t.testLogging.showStandardStreams = true
+            t.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         }
     }
     androidResources.ignoreAssetsPattern = "!search-engines:!brand-*:!JetBrainsMono-Bold*"

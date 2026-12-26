@@ -136,7 +136,7 @@ class Reminders(private val app: Context) {
         val all = JSONArray(list.map { JSONObject(mapOf("notebook" to it.notebook, "page" to it.page, "block" to it.block, "title" to it.title, "text" to it.text, "day" to it.day, "minute" to it.minute, "on" to it.on)) })
         val tmp = File(file.path + ".tmp")
         tmp.writeText(all.toString())
-        tmp.renameTo(file)
+        tmp.over(file)
     }
 
     companion object {
