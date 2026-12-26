@@ -1,5 +1,5 @@
 //! Ajustes › Integraciones (mockup `crates/ui/mockup/integraciones`, frame 1): the services grouped
-//! in cards (iCloud, CalDAV, Microsoft and Google «Próximamente», Suscripciones ICS), the connected
+//! in cards (iCloud, CalDAV, Microsoft, Google, Suscripciones ICS), the connected
 //! accounts of the open notebook with how they stand, and the way to every dialog of an account
 //! (`cal_account_dialog.rs`). «Desconectar» is deferred: the account leaves the list at once and
 //! is only forgotten after a few seconds, while «Deshacer» is offered.
@@ -615,7 +615,7 @@ impl IntegrationsView {
     }
 
     fn card(&self, t: &Tokens, provider: &'static str, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let soon = matches!(provider, "google");
+        let soon = crate::cal_oauth::Service::of(provider).is_some_and(|s| !s.ready());
         let (name, desc) = match provider {
             "icloud" => ("iCloud", folio_i18n::tr_static!("cal-integ-icloud-desc")),
             "caldav" => ("CalDAV", folio_i18n::tr_static!("cal-integ-caldav-desc")),

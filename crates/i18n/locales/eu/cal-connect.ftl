@@ -83,3 +83,4 @@ cal-connect-ics-title = ICS harpidetzak
 cal-connect-ics-sub = Web-helbide batetik sortutako irakurtzeko soilik diren egutegiak. Zure zereginekin eta gertaerekin batera ikusten dira.
 cal-connect-back = Itzuli
 cal-connect-timeout = denbora agortu da
+cal-connect-sub-google-ready = Google Calendar eta Workspace

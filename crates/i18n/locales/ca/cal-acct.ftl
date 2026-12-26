@@ -145,3 +145,12 @@ cal-acct-pick-none = Tria almenys un calendari
 cal-acct-pick-count = { $n } de { $total }
 cal-acct-ok = Fet
 cal-acct-done = Fet
+
+cal-acct-google-reauth = Google ha tancat la sessió d'aquest compte (per exemple, perquè has canviat la contrasenya o has retirat el permís). Els esdeveniments continuen aquí i no hauràs de tornar a triar els calendaris.
+cal-acct-google-intro = Inicia sessió amb el teu compte de Google. S'obre una pàgina de Google al navegador: Folio no veu mai la teva contrasenya.
+cal-acct-google-go-reauth = Torna a iniciar sessió amb Google
+cal-acct-google-go = Inicia sessió amb Google
+cal-acct-google-browser = Hem obert la pàgina de Google. Torna aquí quan acabis.
+cal-acct-google-sub = Google Calendar i Google Workspace
+cal-acct-google-meet = Crea una reunió de Meet als esdeveniments nous
+cal-acct-google-meet-desc = Desactivat per defecte. Afegeix un enllaç de Google Meet a cada esdeveniment que creïs a Folio.

@@ -145,3 +145,12 @@ cal-acct-pick-none = Aukeratu gutxienez egutegi bat
 cal-acct-pick-count = { $n }/{ $total }
 cal-acct-ok = Ados
 cal-acct-done = Eginda
+
+cal-acct-google-reauth = Googlek kontu honen saioa itxi du (adibidez, pasahitza aldatu duzulako edo baimena kendu duzulako). Zure gertaerak hemen daude eta ez dituzu egutegiak berriro aukeratu beharko.
+cal-acct-google-intro = Hasi saioa zure Google kontuarekin. Googleren orri bat irekiko da nabigatzailean: Foliok ez du inoiz zure pasahitza ikusten.
+cal-acct-google-go-reauth = Hasi saioa berriro Googlerekin
+cal-acct-google-go = Hasi saioa Googlerekin
+cal-acct-google-browser = Googleren orria ireki dugu. Itzuli hona amaitzean.
+cal-acct-google-sub = Google Calendar eta Google Workspace
+cal-acct-google-meet = Sortu Meet bilera gertaera berrietan
+cal-acct-google-meet-desc = Lehenespenez desaktibatuta. Google Meet esteka bat gehitzen dio Folion sortzen duzun gertaera bakoitzari.

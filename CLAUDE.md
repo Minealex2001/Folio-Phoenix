@@ -750,8 +750,10 @@ Sin verificar o verde:
     Microsoft lo registra el dueño (ID en `docs/REGISTRO_MICROSOFT.md`). Hecho: iCloud y CalDAV con
     Ajustes › Integraciones (`integrations_view.rs`, `cal_account_dialog.rs`, `cal_accounts.rs`,
     `acct_secrets.rs`, `crates/secrets`), edición de eventos de cuenta y aviso de conflicto
-    (`cal_conflict.rs`). Probado contra Radicale. Microsoft (`ms_oauth.rs`, `folio-core::calendar::graph`):
-    probado contra un servidor falso (`FOLIO_MS_TEST_AUTHORITY`/`_GRAPH`), sin cuenta real todavía. Falta Google.
+    (`cal_conflict.rs`). Probado contra Radicale. Microsoft (`cal_oauth.rs`, `folio-core::calendar::graph`):
+    probado contra un servidor falso (`FOLIO_MS_TEST_AUTHORITY`/`_GRAPH`), sin cuenta real todavía. Google (2026-12-26,
+    `folio-core::calendar::google`, `cal_oauth.rs`): hecho, contra un servidor falso (`FOLIO_GOOGLE_TEST_AUTHORITY`/`_API`); «Próximamente» hasta que el
+    dueño lo registre (`docs/REGISTRO_GOOGLE.md`; variables de Actions `FOLIO_GOOGLE_CLIENT_ID`/`_SECRET`).
     La sincronización la lleva la app (`cal_sync.rs`): al abrir la libreta y cada minuto lo que toca,
     con cualquier pantalla; botón «Sincronizar» en la cabecera del calendario.
   - Calendario del sistema (2026-12-14, `cloud/calendario-sistema`, `docs/CALENDARIO_SISTEMA.md`): solo

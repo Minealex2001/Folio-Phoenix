@@ -19,3 +19,6 @@ cal-accounts-no-source-account = Este calendário não é de nenhuma conta
 cal-accounts-account-gone = A conta não existe mais
 cal-accounts-sign-in-again = É preciso fazer login de novo
 cal-accounts-no-stored-access = não há acesso salvo
+
+cal-accounts-google-denied = O Google não deu acesso aos calendários desta conta.
+cal-accounts-google-no-session = O Google não permitiu manter a sessão iniciada

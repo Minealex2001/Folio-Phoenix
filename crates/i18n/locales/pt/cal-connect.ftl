@@ -83,3 +83,4 @@ cal-connect-ics-title = Assinaturas ICS
 cal-connect-ics-sub = Calendários somente leitura a partir de um endereço web. Aparecem junto com suas tarefas e eventos.
 cal-connect-back = Voltar
 cal-connect-timeout = tempo esgotado
+cal-connect-sub-google-ready = Google Calendar e Workspace

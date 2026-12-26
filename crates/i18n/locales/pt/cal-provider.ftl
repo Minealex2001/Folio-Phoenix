@@ -65,3 +65,14 @@ cal-provider-graph-label = Outlook e Microsoft 365
 cal-provider-graph-fetch = Os calendários do Outlook são sincronizados com a conta
 cal-provider-graph-tz = Alguns eventos do Outlook chegam em outro fuso horário e foram lidos como UTC
 cal-provider-graph-rrule = O Outlook não aceita esta forma de repetir o evento
+
+cal-provider-google-bad-data = Resposta inválida do Google
+cal-provider-google-expired = A sessão do Google expirou: entre de novo
+cal-provider-google-denied = O Google negou o acesso ao calendário
+cal-provider-google-not-found = O Google não encontra o calendário ou o evento
+cal-provider-google-changed = O evento mudou no Google Calendar desde que você o leu
+cal-provider-google-throttled = O Google pede para esperar antes de tentar de novo
+cal-provider-google-resync = A sincronização do Google Calendar precisa começar de novo
+cal-provider-google-help = Seu navegador abrirá para você entrar com o Google.
+cal-provider-google-status = O Google respondeu com erro { $status } ({ $code })
+cal-provider-google-fetch = Os calendários do Google Calendar são sincronizados com a conta

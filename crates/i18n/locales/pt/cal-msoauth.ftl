@@ -13,3 +13,10 @@ cal-msoauth-page-admin-text = Volte ao Folio: lá você verá o que fazer.
 cal-msoauth-page-fail-title = O login não foi feito
 cal-msoauth-page-fail-text = Volte ao Folio para tentar de novo.
 cal-msoauth-page-404 = Este endereço serve apenas para fazer login.
+
+cal-msoauth-google-cancelled = O login no Google foi cancelado.
+cal-msoauth-google-incomplete = O Google não concluiu o login ({ $err }).
+cal-msoauth-google-no-access = O Google não devolveu um acesso
+cal-msoauth-google-signed-out = O Google encerrou a sessão
+cal-msoauth-google-throttled = O Google pede para esperar um pouco
+cal-msoauth-google-rejected = O Google recusou o acesso (HTTP { $status }{ $sep }{ $code })

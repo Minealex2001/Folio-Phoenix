@@ -1,4 +1,4 @@
-//! Calendar accounts (iCloud, CalDAV, Microsoft; Google later) on the app side: the HTTP client
+//! Calendar accounts (iCloud, CalDAV, Microsoft, Google) on the app side: the HTTP client
 //! the providers use, signing in (discovery and the list of calendars), storing an account with its
 //! calendars and its secret, and syncing one calendar of an account (first the changes made here,
 //! then the server's). Screens call these from the background executor: everything here blocks.
@@ -15,7 +15,7 @@ use web_time::Duration;
 
 use anyhow::{Result, anyhow};
 use folio_core::calendar::caldav::CalDavProvider;
-use folio_core::calendar::graph::GraphProvider;
+use folio_core::calendar::{google::GoogleProvider, graph::GraphProvider};
 use folio_core::calendar::model::PALETTE;
 use folio_core::calendar::{
     Account, AccountStatus, Credentials, ExternalItem, FetchError, FetchErrorKind, HttpClient, HttpRequest, HttpResponse, Registry, RemoteCalendar, SeriesScope, Source,
@@ -149,7 +149,8 @@ pub fn register(reg: Registry) -> Registry {
     let zone = local_zone();
     reg.with(Arc::new(CalDavProvider::caldav(http.clone()).with_local_zone(zone.clone())))
         .with(Arc::new(CalDavProvider::icloud(http.clone()).with_local_zone(zone.clone())))
-        .with(Arc::new(graph_provider(http).with_local_zone(zone)))
+        .with(Arc::new(graph_provider(http.clone()).with_local_zone(zone.clone())))
+        .with(Arc::new(google_provider(http).with_local_zone(zone)))
         .with(Arc::new(crate::syscal::SystemProvider::new(crate::syscal::backend())))
 }
 
@@ -174,7 +175,17 @@ fn graph_provider(http: Arc<dyn HttpClient>) -> GraphProvider {
     p
 }
 
-/// The client for sign-in calls (Microsoft's token endpoint).
+fn google_provider(http: Arc<dyn HttpClient>) -> GoogleProvider {
+    let p = GoogleProvider::new(http);
+    // Debug builds may talk to a local fake (`FOLIO_GOOGLE_TEST_API=http://127.0.0.1:<port>`).
+    #[cfg(debug_assertions)]
+    if let Some(base) = std::env::var("FOLIO_GOOGLE_TEST_API").ok().filter(|v| !v.is_empty()) {
+        return p.with_base(base);
+    }
+    p
+}
+
+/// The client for sign-in calls (the token endpoints).
 pub fn http() -> &'static UreqClient {
     static C: std::sync::OnceLock<UreqClient> = std::sync::OnceLock::new();
     C.get_or_init(UreqClient::new)
@@ -182,7 +193,7 @@ pub fn http() -> &'static UreqClient {
 
 /// Whether an account signs in through the service's page (its secret is a refresh token).
 pub fn is_oauth(provider: &str) -> bool {
-    provider == "microsoft"
+    crate::cal_oauth::Service::of(provider).is_some()
 }
 
 /// Whether an account keeps a secret at all. The system calendar has none: the system's permission
@@ -283,6 +294,7 @@ pub fn sign_in_message(provider: &str, e: &FetchError) -> String {
             tr!("cal-accounts-apple-password")
         }
         FetchErrorKind::Auth | FetchErrorKind::AuthExpired if provider == "microsoft" => tr!("cal-accounts-ms-denied"),
+        FetchErrorKind::Auth | FetchErrorKind::AuthExpired if provider == "google" => tr!("cal-accounts-google-denied"),
         FetchErrorKind::Auth | FetchErrorKind::AuthExpired => tr!("cal-accounts-server-denied"),
         FetchErrorKind::Offline => tr!("cal-accounts-connect-failed", detail = e.message.as_str()),
         FetchErrorKind::NotFound | FetchErrorKind::Config => tr!("cal-accounts-no-calendars", detail = e.message.as_str()),
@@ -330,34 +342,34 @@ pub fn sign_in(reg: &Registry, provider: &str, server: &str, user: &str, passwor
     Ok(Found { account, calendars, password })
 }
 
-/// After the browser sign-in ([`crate::ms_oauth::sign_in`]): who signed in and their calendars.
+/// After the browser sign-in ([`crate::cal_oauth::sign_in`]): who signed in and their calendars.
 /// The secret kept is the refresh token. Nothing is stored. Blocking.
-pub fn sign_in_oauth(reg: &Registry, provider: &str, tokens: crate::ms_oauth::Tokens) -> Result<Found, FetchError> {
+pub fn sign_in_oauth(reg: &Registry, provider: &str, tokens: crate::cal_oauth::Tokens) -> Result<Found, FetchError> {
     let p = reg.get(provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-no-account-type")))?;
-    let refresh = tokens.refresh.clone().ok_or_else(|| FetchError::new(FetchErrorKind::BadData, tr!("cal-accounts-ms-no-session")))?;
+    let refresh = tokens.refresh.clone().ok_or_else(|| FetchError::new(FetchErrorKind::BadData, if provider == "google" { tr!("cal-accounts-google-no-session") } else { tr!("cal-accounts-ms-no-session") }))?;
     let draft = Account { id: format!("acc_{}", crate::ids::uuid_v4()), provider: provider.into(), display: String::new(), config: json!({}) };
     let cred = Credentials::new("", tokens.access.as_str());
     let word = provider_word(provider);
     let account = p.discover(&draft, &cred).map_err(|e| log_sign_in(word, &e))?;
     let calendars = p.list_calendars(&account, &cred).map_err(|e| log_sign_in(word, &e))?;
     crate::diag::info("accounts: signed in with the browser", &[("kind", word.into()), ("calendars", calendars.len().into())]);
-    crate::ms_oauth::remember_access(&account.id, &tokens);
+    crate::cal_oauth::remember_access(&account.id, &tokens);
     Ok(Found { account, calendars, password: refresh })
 }
 
 /// After signing in again through the browser: check that it is the same account and keep its new
 /// refresh token. Blocking.
-pub fn reauth_oauth(reg: &Registry, writer: &WriterHandle, db: &Path, account: &Account, tokens: crate::ms_oauth::Tokens) -> Result<(), FetchError> {
-    let keep = crate::ms_oauth::Tokens { access: tokens.access.clone(), refresh: None, expires_ms: tokens.expires_ms };
+pub fn reauth_oauth(reg: &Registry, writer: &WriterHandle, db: &Path, account: &Account, tokens: crate::cal_oauth::Tokens) -> Result<(), FetchError> {
+    let keep = crate::cal_oauth::Tokens { access: tokens.access.clone(), refresh: None, expires_ms: tokens.expires_ms };
     let found = sign_in_oauth(reg, &account.provider, tokens)?;
-    crate::ms_oauth::forget_access(&found.account.id);
+    crate::cal_oauth::forget_access(&found.account.id);
     let (was, now) = (account_user(account), account_user(&found.account));
     if !was.eq_ignore_ascii_case(&now) {
         crate::diag::warn("accounts: signed in with a different account than the one being renewed", &[("kind", provider_word(&account.provider).into())]);
         return Err(FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-other-account", now = now.as_str(), was = was.as_str())));
     }
     update_secret(writer, db, account, &found.password).map_err(other)?;
-    crate::ms_oauth::remember_access(&account.id, &keep);
+    crate::cal_oauth::remember_access(&account.id, &keep);
     Ok(())
 }
 
@@ -465,7 +477,7 @@ pub fn update_secret(writer: &WriterHandle, db: &Path, account: &Account, passwo
 /// An account was deleted on another computer: its password or token goes from this one too.
 pub fn forget_secret(writer: &WriterHandle, db: &Path, account: &str, place: &str) {
     let key = folio_secrets::account_key(&notebook_id(db), account);
-    crate::ms_oauth::forget_access(account);
+    crate::cal_oauth::forget_access(account);
     if let Err(e) = acct_secrets::store_for(acct_secrets::place_of(place), db, writer).delete(&key) {
         crate::diag::warn("accounts: could not delete the saved access", &[("account", crate::diag::text(account)), ("error", crate::diag::err(&e))]);
     }
@@ -474,7 +486,7 @@ pub fn forget_secret(writer: &WriterHandle, db: &Path, account: &str, place: &st
 /// [`forget_secret`] for a notebook that is not open.
 pub fn forget_secret_closed(db: &Path, account: &str, place: &str) {
     let key = folio_secrets::account_key(&notebook_id(db), account);
-    crate::ms_oauth::forget_access(account);
+    crate::cal_oauth::forget_access(account);
     if let Err(e) = acct_secrets::delete_closed(acct_secrets::place_of(place), db, &key) {
         crate::diag::warn("accounts: could not delete the saved access", &[("account", crate::diag::text(account)), ("error", crate::diag::err(&e))]);
     }
@@ -492,7 +504,7 @@ pub fn delete_account(writer: &WriterHandle, db: &Path, account: &Account) -> Re
         }
     }
     crate::diag::info("accounts: account forgotten in this notebook", &[("kind", provider_word(&account.provider).into()), ("account", crate::diag::text(&account.id))]);
-    crate::ms_oauth::forget_access(&account.id);
+    crate::cal_oauth::forget_access(&account.id);
     Ok(())
 }
 
@@ -533,10 +545,11 @@ pub fn credentials(db: &Path, writer: &WriterHandle, account: &Account) -> Resul
     // The secret is a refresh token: hand out a current access token, renewing it (and keeping the
     // new refresh token Microsoft sends back) when the cached one is about to expire.
     let now = now_ms();
-    if let Some(access) = crate::ms_oauth::cached_access(&account.id, now) {
+    if let Some(access) = crate::cal_oauth::cached_access(&account.id, now) {
         return Ok(Some(Credentials::new(account_user(account), access.as_str())));
     }
-    let t = crate::ms_oauth::refresh(http(), &secret, now)?;
+    let service = crate::cal_oauth::Service::of(&account.provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, tr!("cal-accounts-no-account-type")))?;
+    let t = crate::cal_oauth::refresh(service, http(), &secret, now)?;
     if let Some(r) = &t.refresh
         && r.as_str() != secret.as_str()
     {
@@ -545,7 +558,7 @@ pub fn credentials(db: &Path, writer: &WriterHandle, account: &Account) -> Resul
             FetchError::new(FetchErrorKind::Other, tr!("cal-accounts-save-secret-failed", detail = e.to_string()))
         })?;
     }
-    crate::ms_oauth::remember_access(&account.id, &t);
+    crate::cal_oauth::remember_access(&account.id, &t);
     Ok(Some(Credentials::new(account_user(account), t.access.as_str())))
 }
 
@@ -704,7 +717,7 @@ fn sync_inner(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source,
             // «permission») and the account explains it; the next sync tries again.
             return FetchError::new(FetchErrorKind::Auth, msg);
         }
-        crate::ms_oauth::forget_access(&account.id);
+        crate::cal_oauth::forget_access(&account.id);
         if !last_try {
             return FetchError::new(FetchErrorKind::AuthExpired, tr!("cal-accounts-sign-in-again"));
         }

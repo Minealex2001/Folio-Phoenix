@@ -22,3 +22,4 @@ cal-edit-opt-all = Guztiak
 cal-edit-opt-all-sub = Serie osoa, iraganeko aldiak ere bai.
 cal-edit-rule-changed = Errepikapena aldatu duzu: aldi honetatik aurrera edo serie osoan aplikatzen da.
 cal-edit-repeats = Gertaera hau errepikatu egiten da. Zein alditan aplikatu?
+cal-edit-repeat-note-google = Errepikapen bakoitza bereiz aldatzen da. Seriea, Google Calendar-en.

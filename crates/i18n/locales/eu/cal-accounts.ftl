@@ -19,3 +19,6 @@ cal-accounts-no-source-account = Egutegi hau ez da inongo kontutakoa
 cal-accounts-account-gone = Kontua ez dago jada
 cal-accounts-sign-in-again = Berriro hasi behar da saioa
 cal-accounts-no-stored-access = ez dago sarbiderik gordeta
+
+cal-accounts-google-denied = Googlek ez du kontu honen egutegietarako sarbiderik eman.
+cal-accounts-google-no-session = Googlek ez du saioa irekita mantentzen utzi

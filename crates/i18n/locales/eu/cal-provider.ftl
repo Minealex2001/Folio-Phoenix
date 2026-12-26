@@ -65,3 +65,14 @@ cal-provider-graph-label = Outlook eta Microsoft 365
 cal-provider-graph-fetch = Outlooken egutegiak beren kontuarekin sinkronizatzen dira
 cal-provider-graph-tz = Outlookeko gertaera batzuk beste ordu-eremu batean iristen dira eta UTC gisa irakurri dira
 cal-provider-graph-rrule = Outlookek ez du gertaera errepikatzeko modu hau onartzen
+
+cal-provider-google-bad-data = Googleren erantzun baliogabea
+cal-provider-google-expired = Google saioa iraungi da: hasi saioa berriro
+cal-provider-google-denied = Googlek egutegirako sarbidea ukatu du
+cal-provider-google-not-found = Googlek ez du egutegia edo gertaera aurkitzen
+cal-provider-google-changed = Gertaera Google Calendar-en aldatu da irakurri zenuenetik
+cal-provider-google-throttled = Googlek itxaroteko eskatzen du berriro saiatu aurretik
+cal-provider-google-resync = Google Calendar-en sinkronizazioa berriro hasi behar da
+cal-provider-google-help = Zure nabigatzailea irekiko da Googlerekin saioa hasteko.
+cal-provider-google-status = Googlek { $status } errorearekin erantzun du ({ $code })
+cal-provider-google-fetch = Google Calendar-en egutegiak beren kontuarekin sinkronizatzen dira

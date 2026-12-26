@@ -1,4 +1,4 @@
-//! Signing in to Microsoft (Outlook.com, Microsoft 365) in the system browser: OAuth 2.0
+//! Signing in to Microsoft (Outlook.com, Microsoft 365) and to Google in the system browser: OAuth 2.0
 //! authorization code with PKCE for a public client, answered on a loopback address.
 //!
 //! - Flow and parameters: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
@@ -13,6 +13,10 @@
 //!   `state`: 16 random bytes, checked on the answer.
 //! - Public client: no client secret exists or is sent. The client id is public
 //!   (`docs/REGISTRO_MICROSOFT.md`).
+//! - Google (https://developers.google.com/identity/protocols/oauth2/native-app, read 2026-12-26): the same flow, with
+//!   `http://127.0.0.1:<port>`. A «Desktop app» client gets a `client_secret` that is not one («installed apps … cannot
+//!   keep secrets»); it is sent when the build has it. The refresh token stays the same. The person may leave out a
+//!   permission, so the `scope` of the answer is looked at. Registration: `docs/REGISTRO_GOOGLE.md`.
 //!
 //! Nothing here logs a code or a token. The tokens live in zeroizing buffers; the refresh token goes
 //! to the account's secret store (`cal_accounts`), the access token only to an in-memory cache.
@@ -30,6 +34,82 @@ use folio_core::calendar::{FetchError, FetchErrorKind, HttpClient, HttpRequest};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
+
+/// Who signs the person in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Service {
+    Microsoft,
+    Google,
+}
+
+/// Folio's registration in Google Cloud, given when it is built (`docs/REGISTRO_GOOGLE.md`). Without it Google is not offered.
+const GOOGLE_ID: Option<&str> = option_env!("FOLIO_GOOGLE_CLIENT_ID");
+const GOOGLE_SECRET: Option<&str> = option_env!("FOLIO_GOOGLE_CLIENT_SECRET");
+const GOOGLE_EVENTS: &str = "https://www.googleapis.com/auth/calendar.events";
+const GOOGLE_LIST: &str = "https://www.googleapis.com/auth/calendar.calendarlist.readonly";
+
+/// Google's sign-in and token addresses; debug builds may use a local fake (`FOLIO_GOOGLE_TEST_AUTHORITY`).
+#[cfg(debug_assertions)]
+fn google_fake() -> Option<String> {
+    std::env::var("FOLIO_GOOGLE_TEST_AUTHORITY").ok().filter(|v| !v.is_empty()).map(|v| v.trim_end_matches('/').to_string())
+}
+#[cfg(not(debug_assertions))]
+fn google_fake() -> Option<String> {
+    None
+}
+
+impl Service {
+    pub fn of(provider: &str) -> Option<Service> {
+        match provider {
+            "microsoft" => Some(Service::Microsoft),
+            "google" => Some(Service::Google),
+            _ => None,
+        }
+    }
+
+    /// Whether this build can sign in to it.
+    pub fn ready(self) -> bool {
+        self == Service::Microsoft || google_fake().is_some() || !self.client().is_empty()
+    }
+
+    fn client(self) -> &'static str {
+        match self {
+            Service::Microsoft => CLIENT_ID,
+            Service::Google => GOOGLE_ID.unwrap_or(""),
+        }
+    }
+
+    fn scopes(self) -> String {
+        match self {
+            Service::Microsoft => SCOPES.into(),
+            Service::Google => format!("{GOOGLE_EVENTS} {GOOGLE_LIST}"),
+        }
+    }
+
+    fn sign_in_url(self) -> String {
+        match (self, google_fake()) {
+            (Service::Microsoft, _) => format!("{}/authorize", authority()),
+            (_, Some(f)) => format!("{f}/auth"),
+            _ => "https://accounts.google.com/o/oauth2/v2/auth".into(),
+        }
+    }
+
+    fn token_url(self) -> String {
+        match (self, google_fake()) {
+            (Service::Microsoft, _) => format!("{}/token", authority()),
+            (_, Some(f)) => format!("{f}/token"),
+            _ => "https://oauth2.googleapis.com/token".into(),
+        }
+    }
+
+    /// For the log.
+    pub fn word(self) -> &'static str {
+        match self {
+            Service::Microsoft => "microsoft",
+            Service::Google => "google",
+        }
+    }
+}
 
 /// Folio's registration (Entra ID, «Any Entra ID Tenant + Personal Microsoft accounts»). Public.
 pub const CLIENT_ID: &str = "cbe7786e-52fb-4087-9c46-01c83e3008ca";
@@ -124,23 +204,26 @@ fn form(pairs: &[(&str, &str)]) -> String {
     pairs.iter().map(|(k, v)| format!("{}={}", enc(k), enc(v))).collect::<Vec<_>>().join("&")
 }
 
-/// The address of Microsoft's sign-in page.
-pub fn authorize_url(redirect: &str, state: &str, challenge: &str, login_hint: Option<&str>) -> String {
+/// The address of the service's sign-in page.
+pub fn authorize_url(service: Service, redirect: &str, state: &str, challenge: &str, login_hint: Option<&str>) -> String {
+    let scopes = service.scopes();
     let mut p = vec![
-        ("client_id", CLIENT_ID),
+        ("client_id", service.client()),
         ("response_type", "code"),
         ("redirect_uri", redirect),
-        ("response_mode", "query"),
-        ("scope", SCOPES),
+        ("scope", &scopes),
         ("state", state),
         ("code_challenge", challenge),
         ("code_challenge_method", "S256"),
     ];
+    if service == Service::Microsoft {
+        p.push(("response_mode", "query"));
+    }
     match login_hint {
         Some(h) if !h.trim().is_empty() => p.push(("login_hint", h.trim())),
         _ => p.push(("prompt", "select_account")),
     }
-    format!("{}/authorize?{}", authority(), form(&p))
+    format!("{}?{}", service.sign_in_url(), form(&p))
 }
 
 /// The link an administrator opens to approve Folio for a whole organisation
@@ -183,8 +266,9 @@ pub enum SignInError {
 }
 
 impl SignInError {
-    pub fn message(&self) -> String {
+    pub fn message(&self, service: Service) -> String {
         match self {
+            SignInError::Cancelled if service == Service::Google => folio_i18n::tr!("cal-msoauth-google-cancelled"),
             SignInError::Cancelled => folio_i18n::tr!("cal-msoauth-cancelled"),
             SignInError::AdminApproval => folio_i18n::tr!("cal-msoauth-admin"),
             SignInError::Stopped => folio_i18n::tr!("cal-msoauth-stopped"),
@@ -193,8 +277,8 @@ impl SignInError {
     }
 }
 
-/// Read the answer Microsoft sent to the loopback address (`code`/`state` or `error`).
-pub fn read_answer(params: &HashMap<String, String>, state: &str) -> Option<Result<Zeroizing<String>, SignInError>> {
+/// Read the answer the service sent to the loopback address (`code`/`state` or `error`).
+pub fn read_answer(service: Service, params: &HashMap<String, String>, state: &str) -> Option<Result<Zeroizing<String>, SignInError>> {
     if let Some(err) = params.get("error") {
         let desc = params.get("error_description").map(String::as_str).unwrap_or("");
         // AADSTS65001 (no consent), 90094/90095 (admin approval required/requested).
@@ -204,7 +288,10 @@ pub fn read_answer(params: &HashMap<String, String>, state: &str) -> Option<Resu
         } else if err == "access_denied" {
             SignInError::Cancelled
         } else {
-            SignInError::Failed(folio_i18n::tr!("cal-msoauth-incomplete", err = err.as_str()))
+            SignInError::Failed(match service {
+                Service::Microsoft => folio_i18n::tr!("cal-msoauth-incomplete", err = err.as_str()),
+                Service::Google => folio_i18n::tr!("cal-msoauth-google-incomplete", err = err.as_str()),
+            })
         }));
     }
     let code = params.get("code")?;
@@ -215,25 +302,33 @@ pub fn read_answer(params: &HashMap<String, String>, state: &str) -> Option<Resu
     Some(Ok(Zeroizing::new(code.clone())))
 }
 
-fn token_call(http: &dyn HttpClient, body: String, now_ms: i64) -> Result<Tokens, FetchError> {
+fn token_call(service: Service, http: &dyn HttpClient, body: String, now_ms: i64) -> Result<Tokens, FetchError> {
     let body_is_refresh = body.contains("grant_type=refresh_token");
     let req = HttpRequest {
         method: "POST".into(),
-        url: format!("{}/token", authority()),
+        url: service.token_url(),
         headers: vec![("Content-Type".into(), "application/x-www-form-urlencoded".into()), ("Accept".into(), "application/json".into())],
         body: body.into_bytes(),
     };
     let t0 = Instant::now();
     let grant = if body_is_refresh { "refresh" } else { "exchange the code" };
-    let resp = http.send(req).inspect_err(|e| crate::diag::warn("accounts: Microsoft did not answer the token request", &[("step", grant.into()), ("error", crate::diag::text(&e.message)), ("ms", crate::diag::since(t0))]))?;
+    let resp = http.send(req).inspect_err(|e| crate::diag::warn("accounts: no answer to the token request", &[("service", service.word().into()), ("step", grant.into()), ("error", crate::diag::text(&e.message)), ("ms", crate::diag::since(t0))]))?;
     let v: Value = serde_json::from_slice(&resp.body).unwrap_or(Value::Null);
     if resp.status == 200 {
-        let access = v.get("access_token").and_then(Value::as_str).ok_or_else(|| FetchError::new(FetchErrorKind::BadData, &folio_i18n::tr!("cal-msoauth-no-access")))?;
+        let access = v.get("access_token").and_then(Value::as_str).ok_or_else(|| FetchError::new(FetchErrorKind::BadData, match service { Service::Microsoft => folio_i18n::tr!("cal-msoauth-no-access"), Service::Google => folio_i18n::tr!("cal-msoauth-google-no-access") }))?;
         let expires = v.get("expires_in").and_then(|e| e.as_i64().or_else(|| e.as_str().and_then(|s| s.parse().ok()))).unwrap_or(3600);
         crate::diag::info(
-            "accounts: Microsoft token obtained",
-            &[("step", grant.into()), ("expires_in_s", expires.into()), ("has_refresh_token", v.get("refresh_token").is_some().into()), ("ms", crate::diag::since(t0))],
+            "accounts: token obtained",
+            &[("service", service.word().into()), ("step", grant.into()), ("expires_in_s", expires.into()), ("has_refresh_token", v.get("refresh_token").is_some().into()), ("ms", crate::diag::since(t0))],
         );
+        // «Users may not grant your app access to all of them»: with only one of the two there is no calendar to show.
+        if service == Service::Google
+            && let Some(given) = v.get("scope").and_then(Value::as_str)
+            && ![GOOGLE_EVENTS, GOOGLE_LIST].iter().all(|s| given.split(' ').any(|g| g == *s))
+        {
+            crate::diag::warn("accounts: a permission was left out", &[("service", service.word().into())]);
+            return Err(FetchError::new(FetchErrorKind::Auth, folio_i18n::tr!("cal-accounts-google-denied")));
+        }
         return Ok(Tokens {
             access: Zeroizing::new(access.to_string()),
             refresh: v.get("refresh_token").and_then(Value::as_str).map(|r| Zeroizing::new(r.to_string())),
@@ -241,10 +336,11 @@ fn token_call(http: &dyn HttpClient, body: String, now_ms: i64) -> Result<Tokens
         });
     }
     let code = v.get("error").and_then(Value::as_str).unwrap_or("");
-    // `error` and `error_description` are Microsoft's technical words (AADSTS codes), never tokens.
+    // `error` and `error_description` are the service's technical words (AADSTS codes), never tokens.
     crate::diag::warn(
-        "accounts: Microsoft rejected the token request",
+        "accounts: the token request was rejected",
         &[
+            ("service", service.word().into()),
             ("step", grant.into()),
             ("status", resp.status.into()),
             ("error", crate::diag::text(code)),
@@ -253,30 +349,31 @@ fn token_call(http: &dyn HttpClient, body: String, now_ms: i64) -> Result<Tokens
         ],
     );
     match (resp.status, code) {
-        (_, "invalid_grant" | "interaction_required" | "consent_required") => Err(FetchError::new(FetchErrorKind::AuthExpired, &folio_i18n::tr!("cal-msoauth-signed-out"))),
-        (429 | 503, _) => Err(FetchError::new(FetchErrorKind::Throttled { retry_after_s: resp.header("retry-after").and_then(|s| s.trim().parse().ok()) }, &folio_i18n::tr!("cal-msoauth-throttled"))),
-        (s, c) => Err(FetchError::new(FetchErrorKind::Other, folio_i18n::tr!("cal-msoauth-rejected", status = s, sep = if c.is_empty() { "" } else { ", " }, code = c))),
+        (_, "invalid_grant" | "interaction_required" | "consent_required") => Err(FetchError::new(FetchErrorKind::AuthExpired, match service { Service::Microsoft => folio_i18n::tr!("cal-msoauth-signed-out"), Service::Google => folio_i18n::tr!("cal-msoauth-google-signed-out") })),
+        (429 | 503, _) => Err(FetchError::new(FetchErrorKind::Throttled { retry_after_s: resp.header("retry-after").and_then(|s| s.trim().parse().ok()) }, match service { Service::Microsoft => folio_i18n::tr!("cal-msoauth-throttled"), Service::Google => folio_i18n::tr!("cal-msoauth-google-throttled") })),
+        (s, c) => Err(FetchError::new(FetchErrorKind::Other, match service { Service::Microsoft => folio_i18n::tr!("cal-msoauth-rejected", status = s, sep = if c.is_empty() { "" } else { ", " }, code = c), Service::Google => folio_i18n::tr!("cal-msoauth-google-rejected", status = s, sep = if c.is_empty() { "" } else { ", " }, code = c) })),
     }
 }
 
 /// Exchange the code of the browser sign-in for tokens.
-pub fn exchange_code(http: &dyn HttpClient, code: &str, verifier: &str, redirect: &str, now_ms: i64) -> Result<Tokens, FetchError> {
-    let body = form(&[
-        ("client_id", CLIENT_ID),
-        ("grant_type", "authorization_code"),
-        ("scope", SCOPES),
-        ("code", code),
-        ("redirect_uri", redirect),
-        ("code_verifier", verifier),
-    ]);
-    token_call(http, body, now_ms)
+pub fn exchange_code(service: Service, http: &dyn HttpClient, code: &str, verifier: &str, redirect: &str, now_ms: i64) -> Result<Tokens, FetchError> {
+    ask(service, http, &[("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirect), ("code_verifier", verifier)], now_ms)
 }
 
-/// A new access token (and refresh token) from a refresh token.
+/// A new access token (and, from Microsoft, refresh token) from a refresh token.
 /// [`FetchErrorKind::AuthExpired`]: the session is over, sign in again.
-pub fn refresh(http: &dyn HttpClient, refresh_token: &str, now_ms: i64) -> Result<Tokens, FetchError> {
-    let body = form(&[("client_id", CLIENT_ID), ("grant_type", "refresh_token"), ("scope", SCOPES), ("refresh_token", refresh_token)]);
-    token_call(http, body, now_ms)
+pub fn refresh(service: Service, http: &dyn HttpClient, refresh_token: &str, now_ms: i64) -> Result<Tokens, FetchError> {
+    ask(service, http, &[("grant_type", "refresh_token"), ("refresh_token", refresh_token)], now_ms)
+}
+
+fn ask(service: Service, http: &dyn HttpClient, what: &[(&str, &str)], now_ms: i64) -> Result<Tokens, FetchError> {
+    let mut p = vec![("client_id", service.client())];
+    match service {
+        Service::Microsoft => p.push(("scope", SCOPES)),
+        Service::Google => p.extend(GOOGLE_SECRET.filter(|s| !s.is_empty()).map(|s| ("client_secret", s))),
+    }
+    p.extend(what);
+    token_call(service, http, form(&p), now_ms)
 }
 
 // ------------------------------------------------------------------ access tokens in memory
@@ -340,15 +437,17 @@ impl Loopback {
         Ok(Self { v4, v6, port })
     }
 
-    pub fn redirect_uri(&self) -> String {
-        format!("http://localhost:{}", self.port)
+    /// (Google advises against `localhost`, which a firewall may stop; Microsoft has it registered so.)
+    pub fn redirect_uri(&self, service: Service) -> String {
+        let host = if service == Service::Google { "127.0.0.1" } else { "localhost" };
+        format!("http://{host}:{}", self.port)
     }
 
-    /// Wait for Microsoft's answer: the code, or why there is none. Answers every browser request
+    /// Wait for the service's answer: the code, or why there is none. Answers every browser request
     /// with a short page. Blocking; checks `stop` ten times a second.
-    pub fn wait(&self, state: &str, stop: &AtomicBool, limit: Duration) -> Result<Zeroizing<String>, SignInError> {
+    pub fn wait(&self, service: Service, state: &str, stop: &AtomicBool, limit: Duration) -> Result<Zeroizing<String>, SignInError> {
         let until = Instant::now() + limit;
-        crate::diag::info("accounts: waiting for Microsoft in the browser", &[("port", self.port.into()), ("limit_s", limit.as_secs().into())]);
+        crate::diag::info("accounts: waiting for the browser", &[("service", service.word().into()), ("port", self.port.into()), ("limit_s", limit.as_secs().into())]);
         let t0 = Instant::now();
         loop {
             if stop.load(Ordering::Relaxed) || Instant::now() > until {
@@ -363,17 +462,17 @@ impl Loopback {
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             };
-            if let Some(r) = Self::serve(stream, state) {
+            if let Some(r) = Self::serve(service, stream, state) {
                 match &r {
-                    Ok(_) => crate::diag::info("accounts: Microsoft code received on the local port", &[("ms", crate::diag::since(t0))]),
-                    Err(e) => crate::diag::warn("accounts: Microsoft returned an error in the browser", &[("result", crate::diag::text(format!("{e:?}"))), ("ms", crate::diag::since(t0))]),
+                    Ok(_) => crate::diag::info("accounts: code received on the local port", &[("ms", crate::diag::since(t0))]),
+                    Err(e) => crate::diag::warn("accounts: the service returned an error in the browser", &[("result", crate::diag::text(format!("{e:?}"))), ("ms", crate::diag::since(t0))]),
                 }
                 return r;
             }
         }
     }
 
-    fn serve(mut s: TcpStream, state: &str) -> Option<Result<Zeroizing<String>, SignInError>> {
+    fn serve(service: Service, mut s: TcpStream, state: &str) -> Option<Result<Zeroizing<String>, SignInError>> {
         let _ = s.set_nonblocking(false);
         let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
         let mut buf = Vec::new();
@@ -404,9 +503,9 @@ impl Loopback {
         {
             params.extend(parse_pairs(body.trim()));
         }
-        let answer = read_answer(&params, state);
+        let answer = read_answer(service, &params, state);
         if let Some(err) = params.get("error") {
-            crate::diag::warn("accounts: the browser came back with a Microsoft error", &[("error", crate::diag::text(err)), ("description", crate::diag::text(params.get("error_description").map(String::as_str).unwrap_or("")))]);
+            crate::diag::warn("accounts: the browser came back with an error", &[("error", crate::diag::text(err)), ("description", crate::diag::text(params.get("error_description").map(String::as_str).unwrap_or("")))]);
         } else if answer.is_none() && !params.is_empty() {
             crate::diag::debug("accounts: request ignored on the local port (different state or no code)", &[("params", params.len().into())]);
         }
@@ -449,24 +548,24 @@ mod tests {
 
     #[test]
     fn ms_the_sign_in_page_asks_for_calendars_with_pkce() {
-        let u = authorize_url("http://localhost:5123", "st", "ch", None);
+        let u = authorize_url(Service::Microsoft, "http://localhost:5123", "st", "ch", None);
         assert!(u.starts_with("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=cbe7786e-52fb-4087-9c46-01c83e3008ca&"));
         for part in ["redirect_uri=http%3A%2F%2Flocalhost%3A5123", "scope=offline_access%20User.Read%20Calendars.ReadWrite", "code_challenge_method=S256", "state=st", "prompt=select_account"] {
             assert!(u.contains(part), "{part} in {u}");
         }
-        assert!(authorize_url("http://localhost:1", "s", "c", Some("ana@empresa.com")).contains("login_hint=ana%40empresa.com"));
+        assert!(authorize_url(Service::Microsoft, "http://localhost:1", "s", "c", Some("ana@empresa.com")).contains("login_hint=ana%40empresa.com"));
         assert!(!admin_consent_url().contains("common"));
     }
 
     #[test]
     fn ms_answers_on_the_loopback_are_read() {
         let p = |q: &str| parse_pairs(q);
-        assert_eq!(read_answer(&p("code=abc%2Fd&state=s1"), "s1").unwrap().unwrap().as_str(), "abc/d");
-        assert!(read_answer(&p("code=abc&state=otro"), "s1").is_none(), "a foreign state is ignored");
-        assert!(read_answer(&p(""), "s1").is_none(), "favicon and the like");
-        assert_eq!(read_answer(&p("error=access_denied&error_description=the+user+canceled"), "s1").unwrap().unwrap_err(), SignInError::Cancelled);
+        assert_eq!(read_answer(Service::Microsoft, &p("code=abc%2Fd&state=s1"), "s1").unwrap().unwrap().as_str(), "abc/d");
+        assert!(read_answer(Service::Microsoft, &p("code=abc&state=otro"), "s1").is_none(), "a foreign state is ignored");
+        assert!(read_answer(Service::Microsoft, &p(""), "s1").is_none(), "favicon and the like");
+        assert_eq!(read_answer(Service::Microsoft, &p("error=access_denied&error_description=the+user+canceled"), "s1").unwrap().unwrap_err(), SignInError::Cancelled);
         assert_eq!(
-            read_answer(&p("error=access_denied&error_description=AADSTS90094%3A+admin+approval"), "s1").unwrap().unwrap_err(),
+            read_answer(Service::Microsoft, &p("error=access_denied&error_description=AADSTS90094%3A+admin+approval"), "s1").unwrap().unwrap_err(),
             SignInError::AdminApproval
         );
     }
@@ -474,7 +573,7 @@ mod tests {
     #[test]
     fn ms_tokens_are_exchanged_and_refreshed() {
         let ok = Fake(Mutex::new(vec![]), 200, r#"{"access_token":"AT","refresh_token":"RT2","expires_in":3599,"token_type":"Bearer"}"#);
-        let t = exchange_code(&ok, "the-code", "ver", "http://localhost:9", 1000).unwrap();
+        let t = exchange_code(Service::Microsoft, &ok, "the-code", "ver", "http://localhost:9", 1000).unwrap();
         assert_eq!((t.access.as_str(), t.refresh.as_deref().map(|s| s.as_str()), t.expires_ms), ("AT", Some("RT2"), 1000 + 3_599_000));
         let req = ok.0.lock().unwrap()[0].clone();
         let body = String::from_utf8(req.body).unwrap();
@@ -484,9 +583,21 @@ mod tests {
         assert!(!format!("{t:?}").contains("AT"), "tokens are never printed");
 
         let gone = Fake(Mutex::new(vec![]), 400, r#"{"error":"invalid_grant","error_description":"AADSTS70008: expired"}"#);
-        assert_eq!(refresh(&gone, "RT", 0).unwrap_err().kind, FetchErrorKind::AuthExpired);
+        assert_eq!(refresh(Service::Microsoft, &gone, "RT", 0).unwrap_err().kind, FetchErrorKind::AuthExpired);
         let busy = Fake(Mutex::new(vec![]), 429, "{}");
-        assert!(matches!(refresh(&busy, "RT", 0).unwrap_err().kind, FetchErrorKind::Throttled { .. }));
+        assert!(matches!(refresh(Service::Microsoft, &busy, "RT", 0).unwrap_err().kind, FetchErrorKind::Throttled { .. }));
+    }
+
+    #[test]
+    fn google_asks_for_events_and_the_list_and_minds_what_was_given() {
+        let u = authorize_url(Service::Google, "http://127.0.0.1:5123", "st", "ch", None);
+        assert!(u.contains("scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.calendarlist.readonly"), "{u}");
+        assert!(u.contains("code_challenge_method=S256") && !u.contains("response_mode"));
+        let all = Fake(Mutex::new(vec![]), 200, r#"{"access_token":"AT","refresh_token":"RT","expires_in":3599,"scope":"https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly"}"#);
+        assert!(exchange_code(Service::Google, &all, "c", "v", "http://127.0.0.1:9", 0).unwrap().refresh.is_some());
+        let half = Fake(Mutex::new(vec![]), 200, r#"{"access_token":"AT","expires_in":3599,"scope":"https://www.googleapis.com/auth/calendar.events"}"#);
+        assert_eq!(exchange_code(Service::Google, &half, "c", "v", "http://127.0.0.1:9", 0).unwrap_err().kind, FetchErrorKind::Auth);
+        assert!(Service::of("google") == Some(Service::Google) && Service::of("icloud").is_none());
     }
 
     #[test]
@@ -502,7 +613,7 @@ mod tests {
     #[test]
     fn ms_the_loopback_takes_the_code_and_answers_the_browser() {
         let lb = Loopback::bind().unwrap();
-        let port = lb.redirect_uri().rsplit(':').next().unwrap().parse::<u16>().unwrap();
+        let port = lb.redirect_uri(Service::Microsoft).rsplit(':').next().unwrap().parse::<u16>().unwrap();
         let client = std::thread::spawn(move || {
             let get = |path: &str| {
                 let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -516,12 +627,12 @@ mod tests {
             (a, b)
         });
         let stop = AtomicBool::new(false);
-        let code = lb.wait("s9", &stop, Duration::from_secs(10)).unwrap();
+        let code = lb.wait(Service::Microsoft, "s9", &stop, Duration::from_secs(10)).unwrap();
         assert_eq!(code.as_str(), "C0DE");
         let (a, b) = client.join().unwrap();
         assert!(a.starts_with("HTTP/1.1 404"));
         assert!(b.starts_with("HTTP/1.1 200") && b.contains("Ya puedes volver a Folio"));
         stop.store(true, Ordering::Relaxed);
-        assert_eq!(lb.wait("s9", &stop, Duration::from_secs(1)).unwrap_err(), SignInError::Stopped);
+        assert_eq!(lb.wait(Service::Microsoft, "s9", &stop, Duration::from_secs(1)).unwrap_err(), SignInError::Stopped);
     }
 }

@@ -1178,7 +1178,7 @@ impl ConnectDialog {
 impl ConnectDialog {
     /// One choice of «Conectar calendarios».
     fn choice(&self, t: &Tokens, provider: &'static str, sub: String, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let soon = matches!(provider, "google");
+        let soon = crate::cal_oauth::Service::of(provider).is_some_and(|s| !s.ready());
         let count = match provider {
             "ics" => self.ics_sources().len(),
             p => self.accounts.iter().filter(|a| a.provider() == p).count(),
@@ -1238,7 +1238,7 @@ impl ConnectDialog {
             .child(self.choice(t, "icloud", tr!("cal-connect-sub-icloud"), 0, cx))
             .child(self.choice(t, "caldav", tr!("cal-connect-sub-caldav"), 1, cx))
             .child(self.choice(t, "microsoft", tr!("cal-connect-sub-microsoft"), 2, cx))
-            .child(self.choice(t, "google", tr!("cal-connect-sub-google"), 3, cx))
+            .child(self.choice(t, "google", if crate::cal_oauth::Service::Google.ready() { tr!("cal-connect-sub-google-ready") } else { tr!("cal-connect-sub-google") }, 3, cx))
             .child(div().my(t.space_1).h(px(1.)).bg(t.border_subtle))
             .child(self.choice(t, crate::syscal::PROVIDER, tr!("cal-connect-sub-system"), 4, cx))
             .child(self.choice(t, "ics", tr!("cal-connect-sub-ics"), 5, cx));

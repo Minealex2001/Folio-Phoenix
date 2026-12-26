@@ -102,7 +102,7 @@ mod cal_accounts;
 mod icon_pic;
 mod sys_accent;
 mod syscal;
-mod ms_oauth;
+mod cal_oauth;
 mod cal_alarms;
 mod cal_locked;
 mod cal_meet;

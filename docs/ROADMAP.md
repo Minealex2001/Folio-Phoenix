@@ -1040,7 +1040,7 @@ No cuenta en los totales de arriba.
 | Enlaces a un bloque | Hecho | |
 | Secciones por libreta | Hecho | Como los teamspaces de Notion |
 | Ajustes por libreta | Hecho | |
-| Calendario con cuentas | A medias | iCloud, CalDAV y Microsoft (sin cuenta real); Google sale «Próximamente» |
+| Calendario con cuentas | Hecho | iCloud, CalDAV, Microsoft y Google, sin cuentas reales; Google espera al registro del dueño |
 | Voces conocidas en las reuniones | Hecho | |
 | Quill con búsqueda en la web, y guardar una web como página | Hecho | Buscadores sin probar con claves reales |
 | Quill usa servidores MCP de otras apps | Hecho | |

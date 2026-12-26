@@ -13,3 +13,10 @@ cal-msoauth-page-admin-text = Itzuli Foliora: han ikusiko duzu zer egin.
 cal-msoauth-page-fail-title = Ez da saiorik hasi
 cal-msoauth-page-fail-text = Itzuli Foliora berriro saiatzeko.
 cal-msoauth-page-404 = Helbide hau saioa hasteko soilik da.
+
+cal-msoauth-google-cancelled = Googleren saio-hasiera bertan behera utzi da.
+cal-msoauth-google-incomplete = Googlek ez du saio-hasiera osatu ({ $err }).
+cal-msoauth-google-no-access = Googlek ez du sarbiderik itzuli
+cal-msoauth-google-signed-out = Googlek saioa itxi du
+cal-msoauth-google-throttled = Googlek pixka bat itxaroteko eskatzen du
+cal-msoauth-google-rejected = Googlek sarbidea ukatu du (HTTP { $status }{ $sep }{ $code })

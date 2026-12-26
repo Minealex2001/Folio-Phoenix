@@ -866,7 +866,7 @@ Plan acordado con el dueño, por fases:
       Sincroniza primero lo cambiado aquí; cuando el acceso deja de valer, pide volver a iniciar sesión.
     - **Ajustes › Integraciones** (`integrations_view.rs`, `cal_account_dialog.rs`): conectar, elegir
       calendarios, configurar (mostrar u ocultar, color, nombre, calendario para lo nuevo, cada cuánto
-      sincronizar) y desconectar con «Deshacer». Volver a iniciar sesión. Microsoft y Google, «Próximamente».
+      sincronizar) y desconectar con «Deshacer». Volver a iniciar sesión.
       El calendario tiene el selector «Conectar calendarios».
     - Eventos de cuenta: crear, editar, mover, cambiar de duración y borrar desde Folio, con «Deshacer», y
       se envían al momento. En series, las tres opciones: «Solo este» saca esa vez de la serie y crea un
@@ -883,7 +883,7 @@ Plan acordado con el dueño, por fases:
       las horas se escriben en la zona del equipo (`iana-time-zone` + la tabla de `tz.rs`; si la zona no
       está en la tabla, en UTC como antes).
   - Hecho (2026-12-12), Microsoft (Outlook.com, Microsoft 365, Exchange Online):
-    - Inicio de sesión en el navegador (`ms_oauth.rs`): OAuth 2.0 con PKCE, respuesta en `localhost` con un
+    - Inicio de sesión en el navegador (`cal_oauth.rs`): OAuth 2.0 con PKCE, respuesta en `localhost` con un
       puerto libre, ID de cliente del dueño (`docs/REGISTRO_MICROSOFT.md`), sin secreto. El token de
       renovación va donde las contraseñas de CalDAV (llavero o libreta cifrada) y se sustituye cada vez que
       Microsoft da otro; el de acceso solo vive en memoria.
@@ -1908,7 +1908,7 @@ estaba ya antes», no solo por MCP.
 | 5 | Inicio y aspecto: módulos que se ordenan y se ocultan, OLED, más acentos, iconos importados, ca, eu, gl y pt | Hecho (2026-12-26) |
 | 6 | Copias: WebDAV, carpeta de red, incrementales | Hecho (2026-12-25) |
 | 7 | Quill y reuniones: modo Plan, flujos, instrucciones propias, asistente en directo, métricas por hablante | Hecho (2026-12-26) |
-| 8 | Integraciones: Google Calendar, Jira, GitHub, GitLab, Trello, YouTrack, Slack, Teams, Discord | Hecho (2026-12-26), sin probar con cuentas de verdad, **menos Google Calendar, que falta** |
+| 8 | Integraciones: Google Calendar, Jira, GitHub, GitLab, Trello, YouTrack, Slack, Teams, Discord | Hecho (2026-12-26), sin probar con cuentas de verdad (Google Calendar espera al registro del dueño) |
 | Música | Spotify y Spotify Soloist, con buscador, letra y cola; control de medios | Hecho (2026-12-26), sin probar con una cuenta de verdad; falta decidir la letra |
 | 9 | Comentarios y chat al compartir, y repaso pantalla por pantalla | Hecho (2026-12-26); el repaso, en Linux |
 
@@ -2071,6 +2071,10 @@ Maqueta `crates/ui/mockup/musica/`, aprobada. Reglas de Spotify y fuentes, en `d
 - **Avisos a Slack, Teams y Discord** (`folio_connect::notice`, `links/notices.rs`): una tarea vence, es nueva o está hecha, y si falla una copia o la
   sincronización; de toda la libreta o de una página y sus subpáginas. Los manda un solo equipo, el que se conectó. Llevan el título de la tarea y de su página,
   nada más. Teams, con Workflows (los conectores antiguos ya no existen).
+- **Google Calendar** (2026-12-26, `folio-core::calendar::google`, `cal_oauth.rs`): se conecta como Microsoft, en el navegador; lee y escribe, con Meet en los
+  eventos nuevos si se enciende. Cada vez de una serie se cambia por separado. Recorrido en la app (Linux) contra un Google de mentira: conectar, elegir
+  calendarios, mover, crear y un borrado hecho allí. **Sin probar con una cuenta real: falta que el dueño registre Folio** (`docs/REGISTRO_GOOGLE.md`);
+  hasta entonces sale «Próximamente».
 - **Apps de este equipo** (`folio_mcp::bridge`, `links/apps.rs`): «Dejar que otras apps envíen páginas», apagado de serie, con el contrato del Folio
   anterior (`LOCAL_HTTP_API.md`: versiones 1 y 2, la segunda con el contenido cifrado) en `127.0.0.1:45831`, el mismo puerto que `/mcp`. Cada app pide permiso
   la primera vez, solo cambia las páginas que creó y, si quiere tocar otra, se pregunta siempre y se guarda antes una versión. Frente al anterior: no se dice

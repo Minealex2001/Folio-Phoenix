@@ -13,3 +13,10 @@ cal-msoauth-page-admin-text = Volve a Folio: alí verás que facer.
 cal-msoauth-page-fail-title = Non se iniciou sesión
 cal-msoauth-page-fail-text = Volve a Folio para tentalo de novo.
 cal-msoauth-page-404 = Este enderezo só serve para iniciar sesión.
+
+cal-msoauth-google-cancelled = Cancelouse o inicio de sesión en Google.
+cal-msoauth-google-incomplete = Google non completou o inicio de sesión ({ $err }).
+cal-msoauth-google-no-access = Google non devolveu un acceso
+cal-msoauth-google-signed-out = Google pechou a sesión
+cal-msoauth-google-throttled = Google pide agardar un pouco
+cal-msoauth-google-rejected = Google rexeitou o acceso (HTTP { $status }{ $sep }{ $code })

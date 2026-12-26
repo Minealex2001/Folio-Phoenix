@@ -59,6 +59,9 @@ env:
   # Baked into the binaries (crates/update/src/channel.rs): nightly is a separate app with its own data.
   # Schedule and cloud/** pushes have no input, so they are nightly.
   FOLIO_CHANNEL: ${{ inputs.channel || 'nightly' }}
+  # Signing in to Google Calendar (docs/REGISTRO_GOOGLE.md). Empty until the owner registers Folio: then it is «Próximamente».
+  FOLIO_GOOGLE_CLIENT_ID: ${{ vars.FOLIO_GOOGLE_CLIENT_ID }}
+  FOLIO_GOOGLE_CLIENT_SECRET: ${{ secrets.FOLIO_GOOGLE_CLIENT_SECRET }}
   # Which systems this run builds (schedule and pushes: all of them); tools/ci/publish.sh reads it. The jobs'
   # `if` cannot read `env` (https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability).
   SISTEMAS: ${{ (!inputs.sistemas || inputs.sistemas == 'todo') && 'windows macos linux' || inputs.sistemas }}
