@@ -19,6 +19,7 @@ mod page;
 mod passkey;
 mod props;
 mod publish;
+mod put;
 mod quick;
 mod quill;
 mod kanban;
@@ -35,6 +36,7 @@ mod widgets;
 
 pub use passkey::{PasskeyDialog, PasskeyIn, PasskeyRow, PasskeySaid};
 pub use props::{Named, PropAct, PropRow, prop_kinds, prop_seen};
+pub use put::{Embedded, WebPicture, today_words, web_address, web_picture};
 pub use publish::{PageOut, PageSeen, PageWant, PagesOut, address_of, is_address, is_page_link};
 pub use settings::{Setting, SettingClash, SettingSaid, SettingsNow, Whose};
 pub use shelf::Shelved;

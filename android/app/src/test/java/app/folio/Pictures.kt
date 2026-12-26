@@ -530,6 +530,57 @@ class Pictures {
         theme = ""
     }
 
+    /** What is put in a page: from its sheet, with a `/` or an `@`, and how it looks. */
+    @Test
+    fun put() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        fun id() = UUID.randomUUID().toString()
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with {
+            val garden = fill(nb).first
+            val p = nb.createPage(garden, "Riego")
+            fun last() = nb.page(p).rows.last().id
+            nb.add(p, last(), "breadcrumb", "", null, id())
+            nb.add(p, last(), "toc", "", null, id())
+            nb.add(p, last(), "h1", "Por goteo", null, id())
+            nb.add(p, last(), "paragraph", "El caudal es \\(Q = \\frac{V}{t}\\) en litros por hora.", null, id())
+            nb.addWeb(p, last(), "bookmark", "https://es.wikipedia.org/wiki/Riego_por_goteo", id())
+            nb.add(p, last(), "h2", "Lo del huerto", null, id())
+            nb.addPageEmbed(p, last(), garden, id())
+            p
+        }
+        ui { phone.opened(nb); phone.goTo(nb.id(), page) }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t) }
+            snap("pon-1-pagina")
+        }
+        theme = ""
+        ui { phone.page!!.tail() }
+        fun write(t: String) = ui { phone.page!!.current!!.let { l -> l.put(t, t.length) } }
+        write("/mar")
+        snap("pon-2-barra")
+        write("Mira @sem")
+        snap("pon-3-mencion")
+        // The first: the tree, out of sight, has one too.
+        screen.onAllNodesWithText("Semillas").onFirst().performClick()
+        rest(1200)
+        assertEquals("Mira [@Semillas](folio://open/${phone.tree.first { it.title == "Semillas" }.id}) ", phone.page!!.current!!.text)
+        // An empty paragraph turns into what is asked for.
+        ui { phone.page!!.tail() }
+        write("")
+        write("/lista")
+        screen.onAllNodesWithText(tr("shell-ext-block-numbered-label")).onLast().performClick()
+        rest(1200)
+        assertEquals("numbered" to "", phone.page!!.lines.last().let { it.row.kind to it.text })
+        ui { phone.page!!.child() }
+        assertEquals("Riego", phone.tree.first { it.id == phone.tree.first { p -> p.id == phone.page!!.id }.parent }.title)
+    }
+
     @Test
     fun stencils() {
         val app = screen.activity.application as FolioPhone

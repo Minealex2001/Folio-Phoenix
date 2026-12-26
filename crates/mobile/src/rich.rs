@@ -286,7 +286,10 @@ impl Notebook {
 
     /// The file at `path`, a block called `id` after `after` or at the end.
     pub fn add_file(&self, page: String, after: Option<String>, path: String, id: String) -> Result<()> {
-        self.change(&page, None, |s| put_file(s, &page, after.as_deref(), Path::new(&path), &id))
+        self.change(&page, None, |s| {
+            put_file(s, &page, after.as_deref(), Path::new(&path), &id)?;
+            crate::put::drop_empty(s, &page, after.as_deref())
+        })
     }
 
     /// The file at `path` that another app shared, at the end of `page` or of the inbox. Says which page.
@@ -365,6 +368,13 @@ pub fn way_of(b: &Block) -> Option<String> {
     if b.kind == "pageEmbed" {
         let v: Value = serde_json::from_str(&b.text).ok()?;
         return v.get("pageId")?.as_str().filter(|p| !p.trim().is_empty()).map(|p| format!("folio://open/{p}"));
+    }
+    if b.kind == "child_page" {
+        return Some(b.text.trim()).filter(|p| !p.is_empty()).map(|p| format!("folio://open/{p}"));
+    }
+    // A picture that was left where it is, on the web.
+    if b.kind == "image" {
+        return Some(b.text.trim()).filter(|u| u.starts_with("https://") || u.starts_with("http://")).map(str::to_string);
     }
     if !matches!(b.kind.as_str(), "bookmark" | "embed" | "drive" | "spotify" | "systemMedia" | "file" | "audio" | "video") {
         return None;

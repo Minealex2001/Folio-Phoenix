@@ -2,6 +2,7 @@
 
 use anyhow::{Context as _, Result, ensure};
 use folio_core::{Block, Highlight};
+use folio_store::attachments::attachment_hash_from_path;
 use folio_store::merge::{map_offset, merge_block_text, text_edits};
 use folio_store::{BlockPatch, Store};
 use serde_json::{Map, Value};
@@ -25,6 +26,9 @@ pub struct BlockRow {
     pub task: Option<TaskLook>,
     /// The attachment of a picture.
     pub picture: Option<String>,
+    /// The attachment of the icon of a web, and what it says of itself.
+    pub badge: Option<String>,
+    pub detail: Option<String>,
     /// That of a file, a sound or a film.
     pub file: Option<String>,
     /// Where it goes when it is touched: a page of Folio's or an address.
@@ -95,6 +99,8 @@ pub struct Piece {
     pub bold: bool,
     pub italic: bool,
     pub code: bool,
+    /// An equation: its source.
+    pub math: bool,
     pub strike: bool,
     pub underline: bool,
     /// `yellow`, `green`…
@@ -109,7 +115,8 @@ pub fn pieces(text: &str) -> Vec<Piece> {
             text: s.text,
             bold: s.marks.bold,
             italic: s.marks.italic,
-            code: s.marks.code || s.marks.math,
+            code: s.marks.code,
+            math: s.marks.math,
             strike: s.marks.strike,
             underline: s.marks.underline,
             highlight: s.marks.highlight.map(|h: Highlight| h.id().to_string()),
@@ -183,7 +190,14 @@ pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
                 number,
                 icon: (b.kind == "callout").then(|| crate::more::icon(str_of(&b.extra, "icon"))).flatten(),
                 task: task.as_ref().map(|m| TaskLook { due: str_of(m, "dueDate"), status: status_of(m), priority: str_of(m, "priority") }),
-                picture: (b.kind == "image").then(|| str_of(&b.extra, "src").or_else(|| Some(b.text.clone())).and_then(|s| folio_store::attachments::attachment_hash_from_path(&s))).flatten(),
+                picture: match b.kind.as_str() {
+                    "image" => str_of(&b.extra, "src").or_else(|| Some(b.text.clone())),
+                    "bookmark" => str_of(&b.extra, "image"),
+                    _ => None,
+                }
+                .and_then(|s| attachment_hash_from_path(&s)),
+                badge: (b.kind == "bookmark").then(|| str_of(&b.extra, "icon")).flatten().and_then(|s| attachment_hash_from_path(&s)),
+                detail: (b.kind == "bookmark").then(|| str_of(&b.extra, "description")).flatten(),
                 file: crate::rich::file_of(b),
                 way: crate::rich::way_of(b),
                 tint: look.text.as_deref().and_then(folio_interop::look::canon).map(Into::into),
@@ -313,7 +327,7 @@ pub fn put_with(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text
 
 /// The file a block shows is used by it.
 pub fn refer(s: &mut Store, page: &str, b: &Block) -> Result<()> {
-    let shown = if b.kind == "image" { folio_store::attachments::attachment_hash_from_path(&b.text) } else { crate::rich::file_of(b) };
+    let shown = if b.kind == "image" { attachment_hash_from_path(&b.text) } else { crate::rich::file_of(b) };
     if let Some(h) = shown {
         s.add_attachment_ref(&h, page, &b.id)?;
     }
@@ -421,7 +435,7 @@ pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &st
             }
             b.text = serde_json::to_string(&m)?;
         }
-        "divider" => {}
+        "divider" | "toc" | "breadcrumb" => {}
         "canvas" => b.text = folio_core::canvas::CanvasData::default().encode(),
         "table" => b.text = folio_core::table::Table::empty(3, 2).encode(),
         // Its columns are the usual ones.
@@ -434,6 +448,9 @@ pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &st
     }
     let last = s.load_blocks(page)?.last().map(|b| b.id.clone());
     s.insert_block_between(page, after.or(last.as_deref()), None, &b)?;
+    if !TEXTS.contains(&kind) && kind != "task" {
+        crate::put::drop_empty(s, page, after)?;
+    }
     Ok(())
 }
 

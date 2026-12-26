@@ -491,7 +491,8 @@ impl Notebook {
     pub fn add_picture(&self, page: String, after: Option<String>, bytes: Vec<u8>, name: String, id: String) -> Result<()> {
         self.change(&page, None, |s| {
             let path = store_picture(s, &bytes, &name)?;
-            page::put(s, &page, after.as_deref(), "image", &path, &id)
+            page::put(s, &page, after.as_deref(), "image", &path, &id)?;
+            crate::put::drop_empty(s, &page, after.as_deref())
         })
     }
 

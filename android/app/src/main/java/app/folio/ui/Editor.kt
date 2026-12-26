@@ -61,7 +61,9 @@ import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
 import app.folio.core.PageRow
+import app.folio.core.todayWords
 import app.folio.core.tr
+import app.folio.core.webAddress
 import app.folio.readPicture
 import java.io.File
 import java.time.LocalDateTime
@@ -101,6 +103,20 @@ private val MORE = listOf(
     Triple("camera", "camera", "mobile-take-photo"),
     Triple("record", "mic", "mobile-record"),
     Triple("divider", "minus", "shell-ext-block-divider-label"),
+    Triple("bookmark", "link", "mobile-kind-bookmark"),
+    Triple("embed", "external-link", "mobile-kind-embed"),
+    Triple("webimage", "image", "mobile-kind-webimage"),
+    Triple("pageEmbed", "book-open", "mobile-kind-pageembed"),
+    Triple("child_page", "file-text", "mobile-kind-child_page"),
+    Triple("toc", "list", "mobile-kind-toc"),
+    Triple("breadcrumb", "chevron-right", "mobile-kind-breadcrumb"),
+)
+
+/** And what goes inside a text. */
+private val WORDS = listOf(
+    Triple("mention", "at-sign", "mobile-mention"),
+    Triple("date", "calendar", "shell-ext-cmd-insert-date-label"),
+    Triple("inline", "sigma", "shell-ext-cmd-inline-equation-label"),
 )
 
 @Composable
@@ -158,13 +174,13 @@ private val LISTS = setOf("bullet", "numbered", "todo", "toggle")
 
 /** The bar over the keyboard: what it has first is what the block being written asks for. */
 @Composable
-fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: () -> Unit, onComment: (String, String) -> Unit, onLink: () -> Unit, onMention: () -> Unit) {
-    val picture = photo(page::picture)
+fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: () -> Unit, onComment: (String, String) -> Unit, onLink: () -> Unit, onMention: () -> Unit, put: Putting) {
     var words by remember { mutableStateOf(false) }
     val code = l.row.kind == "code"
     val picked = !l.field.selection.collapsed && !code
     val list = l.row.kind in LISTS
     Column {
+        Offers(phone, page, put)
         val says = if (picked) "mobile-on-words" else if (list) "mobile-on-list" else if (code) "mobile-on-code" else if (l.row.kind == "task") "mobile-on-task" else null
         AnimatedVisibility(says != null) {
             var last by remember { mutableStateOf(says) }
@@ -193,7 +209,7 @@ fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: 
                     IconBtn("indent-increase", tr("mobile-block-in"), on = list) { page.indent(l, 1) }
                     Between()
                     if (!code) IconBtn("at-sign", tr("mobile-mention"), onClick = onMention)
-                    IconBtn("image", tr("mobile-kind-image"), onClick = picture)
+                    IconBtn("image", tr("mobile-kind-image")) { put.put("image") }
                     IconBtn("undo-2", tr("mobile-undo"), enabled = page.can.undo || l.text != l.base) { page.undo(false) }
                     IconBtn("redo-2", tr("mobile-redo"), enabled = page.can.redo) { page.undo(true) }
                     IconBtn("trash-2", tr("mobile-block-delete")) { page.delete(l) }
@@ -207,31 +223,14 @@ fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: 
 private fun Between() = Box(Modifier.padding(horizontal = 4.dp).size(1.dp, 22.dp).background(colors.lineStrong))
 
 @Composable
-fun InsertSheet(phone: Phone, page: PageState, onClose: () -> Unit) {
+fun InsertSheet(phone: Phone, page: PageState, put: Putting, onClose: () -> Unit) {
     var ask by remember { mutableStateOf("") }
-    val picture = photo { b, n -> page.picture(b, n); onClose() }
-    val take = camera(phone) { b, n -> page.picture(b, n); onClose() }
-    val file = file(phone) { page.file(it); onClose() }
-    fun put(kind: String) {
-        phone.likes.used(kind)
-        if (kind == "record") { onClose(); return phone.newMeeting(page.id) }
-        if (kind == "image") return picture()
-        if (kind == "camera") return take()
-        if (kind == "file") return file()
-        onClose()
-        page.add(kind) {
-            when (kind) {
-                "canvas" -> phone.go(Place.Canvas(page.id, it, true))
-                "kanban" -> phone.go(Place.Kanban(page.id, it, true))
-                "database" -> phone.go(Place.Data(page.id, it, true))
-                "equation", "mermaid" -> page.asked = it
-            }
-        }
-    }
+    val words = page.current?.let { it.row.writable && it.row.kind != "code" } == true
+    fun put(kind: String) { put.put(kind); onClose() }
     Sheet(onClose) {
         Field(ask, tr("mobile-insert"), hint = tr("mobile-insert-hint")) { ask = it }
-        val all = KINDS + MORE
-        val seen = all.filter { tr(it.third).contains(ask.trim(), true) }
+        val all = KINDS + MORE + if (words) WORDS else emptyList()
+        val seen = all.filter { found(it, ask) }
         val last = phone.likes.kinds.mapNotNull { k -> all.firstOrNull { it.first == k } }
         if (ask.isBlank() && last.isNotEmpty()) {
             Label(tr("mobile-insert-recent"))
@@ -245,6 +244,88 @@ fun InsertSheet(phone: Phone, page: PageState, onClose: () -> Unit) {
                     Text(tr(name), Modifier.padding(top = 7.dp), colors.second, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
                 }
             }
+        }
+    }
+}
+
+private fun plain(s: String) = java.text.Normalizer.normalize(s.trim().lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+
+private fun found(what: Triple<String, String, String>, ask: String) = plain(ask).let { a -> plain(tr(what.third)).contains(a) || a.length > 1 && what.first.lowercase().startsWith(a) }
+
+/** What is being put. It lives with the page: the sheet or the word that asked for it is gone by the time a photograph comes. */
+class Putting(private val phone: Phone, private val page: PageState) {
+    /** What has to be said first: an address or a page. */
+    var asks by mutableStateOf<String?>(null)
+    internal var picture: () -> Unit = {}
+    internal var take: () -> Unit = {}
+    internal var file: () -> Unit = {}
+
+    fun put(kind: String) {
+        phone.likes.used(kind)
+        val l = page.current
+        page.into = l?.id
+        when (kind) {
+            "record" -> phone.newMeeting(page.id)
+            "image" -> picture()
+            "camera" -> take()
+            "file" -> file()
+            "bookmark", "embed", "webimage", "pageEmbed", "mention" -> asks = kind
+            "child_page" -> page.child()
+            "date" -> l?.let { page.insert(it, todayWords("${java.time.LocalDate.now()}") + " ") }
+            "inline" -> l?.let { page.wrap(it, "\\(", "\\)") }
+            // An empty paragraph turns into it.
+            else -> if (l != null && l.row.kind == "paragraph" && l.text.isBlank() && KINDS.any { it.first == kind }) page.kind(l, kind)
+            else page.add(kind) {
+                when (kind) {
+                    "canvas" -> phone.go(Place.Canvas(page.id, it, true))
+                    "kanban" -> phone.go(Place.Kanban(page.id, it, true))
+                    "database" -> phone.go(Place.Data(page.id, it, true))
+                    "equation", "mermaid" -> page.asked = it
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun putting(phone: Phone, page: PageState): Putting {
+    val p = remember(page) { Putting(phone, page) }
+    p.picture = photo(page::picture)
+    p.take = camera(phone, page::picture)
+    p.file = file(phone, page::file)
+    return p
+}
+
+/** What has to be said of what is being put. */
+@Composable
+fun PutSheets(phone: Phone, page: PageState, put: Putting) {
+    val close = { put.asks = null }
+    val wrong = tr("data-backup-far-err-address")
+    when (val kind = put.asks) {
+        null -> {}
+        "pageEmbed" -> PagePick(phone, tr("mobile-kind-pageembed"), page.id, close) { page.inside(it.id) }
+        "mention" -> PagePick(phone, tr("mobile-mention"), page.id, close) { mention(page, it) }
+        else -> LinkSheet(close) { typed ->
+            val url = webAddress(typed)
+            if (url == null) phone.notice = wrong else if (kind == "webimage") page.webPicture(url) else page.web(kind, url)
+        }
+    }
+}
+
+fun mention(page: PageState, p: PageRow) {
+    page.current?.let { page.insert(it, "[@${p.title.ifBlank { tr("mobile-untitled") }.replace("[", "").replace("]", "")}](folio://open/${p.id}) ") }
+}
+
+/** What matches the `/word` or the `@word` being written, over the bar of tools. */
+@Composable
+fun Offers(phone: Phone, page: PageState, put: Putting) {
+    val s = page.seek
+    val kinds = if (s?.mark == '/') (KINDS + MORE + WORDS).filter { found(it, s.ask) }.sortedBy { k -> phone.likes.kinds.indexOf(k.first).let { if (it < 0) 99 else it } } else emptyList()
+    val pages = if (s?.mark == '@') phone.tree.filter { it.id != page.id && !it.section && !it.folder && plain(it.title).contains(plain(s.ask)) }.take(12) else emptyList()
+    AnimatedVisibility(kinds.isNotEmpty() || pages.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth().background(colors.raised).horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 7.dp), Arrangement.spacedBy(6.dp)) {
+            for ((kind, icon, name) in kinds) Chip(tr(name), icon) { s?.let(page::drop); put.put(kind) }
+            for (p in pages) Chip(p.title.ifBlank { tr("mobile-untitled") }, "file-text") { s?.let(page::drop); mention(page, p) }
         }
     }
 }

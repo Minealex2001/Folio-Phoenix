@@ -94,7 +94,7 @@ import kotlin.math.abs
 private val WIDE = setOf("column_list", "table", "kanban", "database", "equation", "mermaid")
 
 /** What is over a page. */
-private enum class Over { Menu, Insert, Kind, KindAll, MoveAll, Mention, Link }
+private enum class Over { Menu, Insert, Kind, KindAll, MoveAll, Link }
 
 /** The block a finger took, and how far from its place it is. */
 class Dragged {
@@ -116,10 +116,11 @@ fun PageScreen(phone: Phone, page: PageState) {
     val list = remember { LazyListState(spot.first, spot.second) }
     DisposableEffect(Unit) { onDispose { phone.spots[page.id] = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset } }
     var seen by remember { mutableStateOf(false) }
+    val put = putting(phone, page)
     val rest = { focus.clearFocus(); page.focus = null }
     // The keyboard was put away: nothing is being written.
     LaunchedEffect(keyboard) {
-        if (!keyboard && seen && over == null) rest()
+        if (!keyboard && seen && over == null && put.asks == null) rest()
         seen = keyboard
     }
     BackHandler(page.chosen.isNotEmpty()) { page.chosen = emptySet() }
@@ -184,20 +185,20 @@ fun PageScreen(phone: Phone, page: PageState) {
             }
             AnimatedVisibility(choosing, enter = expandVertically(), exit = shrinkVertically()) { Chosen(page, { over = Over.MoveAll }) { over = Over.KindAll } }
             AnimatedVisibility(page.current != null, enter = expandVertically(), exit = shrinkVertically()) {
-                page.current?.let { l -> Tools(phone, page, l, { over = Over.Insert }, { over = Over.Kind }, { block, words -> rest(); phone.talks.write(Talks.Writing.New(block, words)); page.panel = true }, { over = Over.Link }) { over = Over.Mention } }
+                page.current?.let { l -> Tools(phone, page, l, { over = Over.Insert }, { over = Over.Kind }, { block, words -> rest(); phone.talks.write(Talks.Writing.New(block, words)); page.panel = true }, { over = Over.Link }, { put.put("mention") }, put) }
             }
         }
         Panel(phone, page, page.panel, { page.panel = false }) { i -> page.panel = false; page.lines.getOrNull(i)?.let { l -> page.unfold(l.id); scope.launch { list.animateScrollToItem(page.seen.indexOf(l) + 1) } } }
     }
     val close = { over = null }
     PropsSheet(page)
+    PutSheets(phone, page, put)
     when (over) {
         Over.Menu -> PageMenu(phone, page, close)
-        Over.Insert -> InsertSheet(phone, page, close)
+        Over.Insert -> InsertSheet(phone, page, put, close)
         Over.Kind -> Kinds(page.current?.row?.kind, close) { k -> page.current?.let { page.kind(it, k) } }
         Over.KindAll -> Kinds(null, close) { page.kindAll(page.chosen, it) }
         Over.MoveAll -> PagePick(phone, tr("mobile-move-to"), page.id, close) { page.moveTo(page.chosen, it.id) }
-        Over.Mention -> PagePick(phone, tr("mobile-mention"), page.id, close) { p -> page.current?.let { page.insert(it, "[@${p.title.ifBlank { tr("mobile-untitled") }.replace("[", "").replace("]", "")}](folio://open/${p.id}) ") } }
         Over.Link -> LinkSheet(close) { to -> page.current?.let { page.link(it, to) } }
         else -> {}
     }

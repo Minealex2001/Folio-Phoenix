@@ -333,6 +333,21 @@ fn get(url: &str, accept: &str, max: usize) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// The bytes of the picture at `url`. Blocking.
+pub fn picture(url: &str) -> Result<Vec<u8>> {
+    get(url, "image/*", PICTURE_MAX)
+}
+
+/// An address typed by the user: `http(s)` as is, a bare `host.tld/path` gets `https://`.
+pub fn typed_address(s: &str) -> Option<String> {
+    let s = s.trim();
+    if is_http_url(s) {
+        return Some(s.to_string());
+    }
+    let bare = !s.is_empty() && !s.contains("://") && !s.chars().any(char::is_whitespace) && s.split('/').next().is_some_and(|h| h.contains('.') && !h.starts_with('.') && !h.ends_with('.'));
+    bare.then(|| format!("https://{s}"))
+}
+
 pub fn host_for_log(url: &str) -> String {
     host_of(url.trim()).unwrap_or("").to_string()
 }

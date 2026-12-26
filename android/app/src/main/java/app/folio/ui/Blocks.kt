@@ -37,14 +37,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -72,6 +75,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.semantics.Role
@@ -80,6 +84,8 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
@@ -93,6 +99,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.folio.Line
@@ -112,7 +119,10 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
     Row(Modifier.fillMaxWidth().padding(start = left).then(if (ground != null) Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp)).background(behind).padding(horizontal = 10.dp, vertical = 3.dp) else Modifier)) {
         when (r.kind) {
             "divider" -> androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 14.dp), color = colors.lineStrong)
-            "image" -> Picture(phone, r.picture, r.label)
+            "toc" -> if (still) Told(r) else Index(phone, page)
+            "breadcrumb" -> if (still) Told(r) else Crumbs(phone, page)
+            "pageEmbed" -> if (still) Way(phone, r) else PageInside(phone, page, l)
+            "image" -> if (r.picture == null && r.way != null) Way(phone, r) else Picture(phone, r.picture, r.label)
             "bullet" -> { Mark { Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(colors.second)) }; Words(phone, page, l) }
             "numbered" -> { Mark { Text("${r.number}.", color = colors.second, style = MaterialTheme.typography.bodyMedium) }; Words(phone, page, l) }
             "toggle" -> {
@@ -233,7 +243,7 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
         Text(
             // What is only read leaves the touch to what it is in.
             shown, if (l.row.writable) around.pointerInput(l) { detectTapGestures { write(it - Offset(0f, top.toPx())) } }.semantics { onClick { write(null); true } } else around,
-            style = style, onTextLayout = { laid[0] = it },
+            style = style, inlineContent = formulas(l.text, style.fontSize), onTextLayout = { laid[0] = it },
         )
         return
     }
@@ -306,6 +316,7 @@ fun rich(text: String, onLink: ((String) -> Unit)? = null): AnnotatedString {
                     color = if (p.link != null) c.accent else Color.Unspecified,
                     textDecoration = if (lines.isEmpty()) null else TextDecoration.combine(lines),
                 )
+                if (p.math) { withStyle(SpanStyle(fontFamily = mono)) { appendInlineContent("math:${p.text}", p.text) }; continue }
                 val link = p.link
                 if (link != null && onLink != null) withLink(LinkAnnotation.Clickable(link, TextLinkStyles(s)) { onLink(link) }) { append(p.text) }
                 else withStyle(s) { append(p.text) }
@@ -314,13 +325,38 @@ fun rich(text: String, onLink: ((String) -> Unit)? = null): AnnotatedString {
     }
 }
 
+/** A picture of the notebook, once it is here. */
 @Composable
-private fun Picture(phone: Phone, hash: String?, label: String) {
+internal fun pictureOf(phone: Phone, hash: String?): ImageBitmap? {
     val nb = phone.notebook
     val bitmap by produceState<ImageBitmap?>(null, hash, phone.files) {
         if (value == null && hash != null && nb != null) value = withContext(phone.calls) { runCatching { nb.picture(hash) }.getOrNull()?.let(::decode) }
     }
-    val b = bitmap
+    return bitmap
+}
+
+/** The equations of a text, drawn at its size. Those that do not draw show their source. */
+@Composable
+private fun formulas(text: String, size: TextUnit): Map<String, InlineTextContent> {
+    if ("\\(" !in text) return emptyMap()
+    val sources = remember(text) { pieces(text).filter { it.math }.map { it.text }.distinct() }
+    val out = HashMap<String, InlineTextContent>()
+    for (src in sources) key(src) {
+        val d = drawing(false, src)
+        val image = d?.image
+        if (image != null && d.height > 0f) with(LocalDensity.current) {
+            // Drawn for letters of 20: to the size of these, and never taller than the line.
+            val by = minOf(size.toDp().value * 1.1f / 20f, size.toDp().value * 1.45f / d.height)
+            val (w, h) = (d.width * by).dp to (d.height * by).dp
+            out["math:$src"] = InlineTextContent(Placeholder(w.toSp(), h.toSp(), PlaceholderVerticalAlign.TextCenter)) { Image(image, src, Modifier.size(w, h)) }
+        }
+    }
+    return out
+}
+
+@Composable
+private fun Picture(phone: Phone, hash: String?, label: String) {
+    val b = pictureOf(phone, hash)
     if (b != null) Image(b, label, Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillWidth)
     else Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(colors.surface).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Glyph("image", null, tint = colors.faint)

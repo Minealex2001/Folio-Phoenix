@@ -460,23 +460,65 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         save(l)
     }
 
-    fun picture(bytes: ByteArray, name: String) {
-        val at = current
-        at?.let(::write)
-        val after = at?.id ?: lines.lastOrNull()?.id
+    /** Where something is put, when what asks for it takes the cursor meanwhile. */
+    var into: String? = null
+
+    /** [f] puts a block called `next` after the one with the cursor, or at the end. */
+    private fun put(then: (String) -> Unit = {}, stay: Boolean = false, f: (after: String?, next: String) -> Unit) {
+        val at = lines.firstOrNull { it.id == into } ?: current
+        into = null
         val next = UUID.randomUUID().toString()
+        val after = at?.id ?: lines.lastOrNull()?.id
+        at?.let(::write)
+        focus = if (stay) next else null
         again = true
-        act { nb.addPicture(id, after, bytes, name, next) }
+        act({ then(next) }) { f(after, next) }
     }
 
+    fun picture(bytes: ByteArray, name: String) = put { after, next -> nb.addPicture(id, after, bytes, name, next) }
+
     /** [file], a copy of ours that goes afterwards. */
-    fun file(file: File) {
-        val at = current
-        at?.let(::write)
-        val after = at?.id ?: lines.lastOrNull()?.id
-        val next = UUID.randomUUID().toString()
-        again = true
-        act { try { nb.addFile(id, after, file.path, next) } finally { file.delete() } }
+    fun file(file: File) = put { after, next -> try { nb.addFile(id, after, file.path, next) } finally { file.delete() } }
+
+    /** A web, a card or shown. What a card says of it is asked once, and comes when it comes. */
+    fun web(kind: String, url: String) = put({ next ->
+        if (kind == "bookmark") scope.launch { withContext(Dispatchers.IO) { runCatching { nb.keepWeb(id, next) } }; reload() }
+    }) { after, next -> nb.addWeb(id, after, kind, url, next) }
+
+    /** The picture at an address: it is kept in the notebook, like any other. */
+    fun webPicture(url: String) {
+        scope.launch {
+            try {
+                val p = withContext(Dispatchers.IO) { app.folio.core.webPicture(url) }
+                picture(p.bytes, p.name)
+            } catch (e: Problem) { phone.notice = e.said }
+        }
+    }
+
+    fun inside(of: String) = put { after, next -> nb.addPageEmbed(id, after, of, next) }
+
+    /** A page under this one, which is opened to name it. */
+    fun child() {
+        var made: String? = null
+        put({ phone.look(); made?.let { phone.go(Place.Page(it)) } }) { after, next -> made = nb.addChild(id, after, next) }
+    }
+
+    /** What is being looked for after a `/` or an `@`, from [from] to the cursor. */
+    class Seek(val mark: Char, val from: Int, val ask: String)
+
+    val seek: Seek? get() {
+        val l = current?.takeIf { it.row.writable && it.row.kind != "code" && it.state.selection.collapsed } ?: return null
+        val t = l.text.take(l.cursor)
+        val i = t.lastIndexOfAny(charArrayOf('/', '@'))
+        if (i < 0 || i > 0 && !t[i - 1].isWhitespace()) return null
+        return Seek(t[i], i, t.substring(i + 1)).takeIf { s -> s.ask.none { it.isWhitespace() } }
+    }
+
+    /** The `/word` goes: it was only to look for something. */
+    fun drop(s: Seek) {
+        val l = current ?: return
+        l.put(l.text.removeRange(s.from, l.cursor), s.from)
+        save(l)
     }
 
     /** The source of a drawing. */
@@ -493,15 +535,7 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     }
 
     /** A block of [kind] after the one with the cursor, or at the end. */
-    fun add(kind: String, then: (String) -> Unit = {}) {
-        val at = current
-        val next = UUID.randomUUID().toString()
-        focus = if (kind in THINGS) null else next
-        again = true
-        val after = at?.id ?: lines.lastOrNull()?.id
-        at?.let(::write)
-        act({ then(next) }) { nb.add(id, after, kind, "", null, next) }
-    }
+    fun add(kind: String, then: (String) -> Unit = {}) = put(then, kind !in THINGS) { after, next -> nb.add(id, after, kind, "", null, next) }
 
     /** Below the last block: an empty paragraph to write in. */
     fun tail() {
@@ -509,6 +543,7 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         val l = lines.lastOrNull()
         if (l != null && l.row.writable && l.row.task == null && l.text.isEmpty()) focus = l.id else {
             focus = null
+            into = null
             add("paragraph")
         }
     }
@@ -530,7 +565,7 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
 
     companion object {
         val HIGHLIGHT = Regex("==(?:\\{([a-z]+)\\})?(.+)==")
-        val THINGS = setOf("divider", "canvas", "column_list", "template_button", "table", "kanban", "database", "equation", "mermaid")
+        val THINGS = setOf("divider", "toc", "breadcrumb", "canvas", "column_list", "template_button", "table", "kanban", "database", "equation", "mermaid")
         val LISTS = setOf("bullet", "numbered", "todo")
         val SHORTCUTS = listOf("### " to "h3", "## " to "h2", "# " to "h1", "- " to "bullet", "* " to "bullet", "1. " to "numbered", "[] " to "todo", "[ ] " to "todo", "> " to "quote")
     }

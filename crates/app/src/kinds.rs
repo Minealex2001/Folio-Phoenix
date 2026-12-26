@@ -1020,15 +1020,7 @@ pub struct KindSpec {
     pub edit_title: bool,
 }
 
-/// An address typed by the user: `http(s)` as is, a bare `host.tld/path` gets `https://`.
-pub fn normalize_address(s: &str) -> Option<String> {
-    let s = s.trim();
-    if crate::attach::is_http_url(s) {
-        return Some(s.to_string());
-    }
-    let bare = !s.is_empty() && !s.contains("://") && !s.chars().any(char::is_whitespace) && s.split('/').next().is_some_and(|h| h.contains('.') && !h.starts_with('.') && !h.ends_with('.'));
-    bare.then(|| format!("https://{s}"))
-}
+pub use folio_web::preview::typed_address as normalize_address;
 
 /// Replace block `ix` (kept id) by a block of kind `name` with `text` and the extras `spec` sets.
 /// Returns the index of the block.

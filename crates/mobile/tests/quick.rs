@@ -432,3 +432,61 @@ fn blocks_that_hold_blocks() {
     assert!(nb.undo(page.clone()).unwrap());
     assert_eq!(nb.page(page).unwrap().rows.len(), rows.len() - 2, "all of it is one step");
 }
+
+/// Webs, other pages and the way to them, inside a page.
+#[test]
+fn what_is_put_in_a_page() {
+    use std::io::{Read, Write};
+    // A web of this computer, asked for once: its page, its icon and its picture.
+    let web = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", web.local_addr().unwrap());
+    let said = format!("<html><head><title>Riego por goteo</title><meta property=\"og:description\" content=\"Cómo se monta\"><meta property=\"og:image\" content=\"{at}/foto.png\"></head></html>");
+    std::thread::spawn(move || {
+        for c in web.incoming() {
+            let mut c = c.unwrap();
+            let mut b = [0; 2048];
+            let n = c.read(&mut b).unwrap();
+            let ask = String::from_utf8_lossy(&b[..n]).to_string();
+            let (kind, body): (_, &[u8]) = if ask.starts_with("GET / ") { ("text/html", said.as_bytes()) } else { ("image/png", b"\x89PNG\r\n\x1a\nuno") };
+            write!(c, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            c.write_all(body).unwrap();
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Huerto".into()).unwrap();
+    let rows = || nb.page(page.clone()).unwrap().rows;
+    let id = || folio_cloud_proto::Uuid::new_v4().to_string();
+
+    let card = id();
+    let empty = rows()[0].id.clone();
+    nb.add_web(page.clone(), Some(empty), "bookmark".into(), format!("{at}/"), card.clone()).unwrap();
+    assert_eq!(rows().len(), 1, "it takes the place of the empty paragraph");
+    nb.keep_web(page.clone(), card.clone()).unwrap();
+    let r = rows()[0].clone();
+    assert_eq!((r.label.as_str(), r.detail.as_deref(), r.way.as_deref()), ("Marcador web · Riego por goteo", Some("Cómo se monta"), Some(&*format!("{at}/"))));
+    assert!(nb.picture(r.picture.unwrap()).unwrap().is_some() && r.badge.is_some());
+    assert!(nb.add_web(page.clone(), None, "embed".into(), "file:///etc/passwd".into(), id()).is_err());
+
+    // Another page, seen in this one.
+    let other = nb.create_page(None, "Semillas".into()).unwrap();
+    let first = nb.page(other.clone()).unwrap().rows[0].clone();
+    nb.write_text(other.clone(), first.id, first.text, "Tomate y albahaca".into()).unwrap();
+    let inside = id();
+    nb.add_page_embed(page.clone(), Some(card), other.clone(), inside.clone()).unwrap();
+    let e = nb.embedded(page.clone(), inside.clone()).unwrap().unwrap();
+    assert_eq!((e.title.as_str(), e.rows[0].text.as_str(), e.rows[0].writable, e.expanded), ("Semillas", "Tomate y albahaca", false, false));
+    nb.expand_embed(page.clone(), inside.clone(), true).unwrap();
+    assert!(nb.embedded(page.clone(), inside.clone()).unwrap().unwrap().expanded);
+    nb.trash_page(other).unwrap();
+    assert!(nb.embedded(page.clone(), inside.clone()).unwrap().is_none());
+
+    // One below, and what is drawn from the page itself.
+    let child = nb.add_child(page.clone(), Some(inside), id()).unwrap();
+    assert_eq!(nb.tree().unwrap().iter().find(|p| p.id == child).unwrap().parent.as_deref(), Some(&*page));
+    assert_eq!(rows().last().unwrap().way.as_deref(), Some(&*format!("folio://open/{child}")));
+    nb.add(page.clone(), None, "toc".into(), String::new(), None, id()).unwrap();
+    nb.add(page.clone(), None, "breadcrumb".into(), String::new(), None, id()).unwrap();
+    assert_eq!(rows().iter().map(|r| r.kind.as_str()).collect::<Vec<_>>(), ["bookmark", "pageEmbed", "child_page", "toc", "breadcrumb"]);
+}
