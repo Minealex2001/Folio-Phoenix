@@ -179,9 +179,8 @@ aplicación de notas que no instala, no importa lo que ya tiene o puede perder l
 
 ## Parte 3. Interna: inventario completo de la app anterior y estado de la migración
 
-Estado a 2026-12-24, en la rama `claude/backend-plan-review-9d8108` (PR #78, commit `37ce561`). Ese día se contrastaron
-con el código y los planes, sin ejecutar la app, las filas que no estaban como «Hecho»; las que ya lo estaban no se repasaron una a
-una. **Folio Cloud, la web, Android, el tamaño de la interfaz y las barras que se ensanchan están solo en esa rama, no en `master`.**
+Estado a 2026-12-26, en la rama `claude/gracious-ride-4qvgti` (PR #83). Ese día se contrastaron con el código, sin ejecutar la app, todas las
+filas que no estaban como «Hecho»; las que ya lo estaban no se repasaron una a una.
 
 Esta parte recorre `FolioApp/docs/FEATURES.md` entero: las secciones §1 a §56, el
 apéndice de ajustes y los apéndices de correcciones. Cada función de la app Flutter tiene su fila, esté
@@ -201,13 +200,13 @@ fase de `docs/PLAN_FOLIO_CLOUD.md`.
 
 ### Avance de la migración
 
-El inventario tiene **607 funciones**. Quitando las 45 que no se migran y las 13 que están por decidir, quedan **549 por traer** (entre paréntesis, el recuento anterior):
+El inventario tiene **607 funciones**. Quitando las 53 que no se migran y las 2 que están por decidir, quedan **552 por traer** (entre paréntesis, el recuento del 2026-12-24):
 
 | Estado | Funciones | % |
 |---|---|---|
-| Hecho | 390 (302) | 71 % (56 %) |
-| A medias | 48 (57) | 9 % (10 %) |
-| Falta | 111 (184) | 20 % (34 %) |
+| Hecho | 486 (390) | 88 % |
+| A medias | 33 (48) | 6 % |
+| Falta | 33 (111) | 6 % |
 
 El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un atajo de teclado o toda la sincronización entre dispositivos. Sirve para ver la tendencia, no como medida de trabajo pendiente.
 
@@ -215,37 +214,37 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 |---|---|---|---|---|---|---|
 | §1 Plataformas | 7 | 4 | 2 | 0 | 0 | 1 |
 | §2 Editor de bloques | 10 | 9 | 0 | 1 | 0 | 0 |
-| §3 Tipos de bloque | 54 | 46 | 5 | 2 | 0 | 1 |
+| §3 Tipos de bloque | 54 | 50 | 2 | 0 | 1 | 1 |
 | §4 Texto enriquecido | 8 | 7 | 0 | 0 | 0 | 1 |
-| §5 Barra de formato flotante | 9 | 6 | 0 | 2 | 0 | 1 |
+| §5 Barra de formato flotante | 9 | 7 | 0 | 1 | 0 | 1 |
 | §6 Menú `/` | 8 | 8 | 0 | 0 | 0 | 0 |
 | §7 Menciones `@` | 4 | 4 | 0 | 0 | 0 | 0 |
 | §8 Atajos del editor | 11 | 11 | 0 | 0 | 0 | 0 |
-| §9 Atajos Markdown al escribir | 8 | 7 | 0 | 0 | 1 | 0 |
+| §9 Atajos Markdown al escribir | 8 | 7 | 0 | 1 | 0 | 0 |
 | §10 Atajos de la app e historial de navegación | 12 | 12 | 0 | 0 | 0 | 0 |
 | §11 a §14 Selección, arrastre, duplicado y apariencia | 15 | 15 | 0 | 0 | 0 | 0 |
 | §15 y §16 Historial y deshacer | 11 | 11 | 0 | 0 | 0 | 0 |
-| §17 a §19 Medios y pegado | 15 | 9 | 4 | 2 | 0 | 0 |
-| §20 y §50 Reuniones | 30 | 23 | 2 | 5 | 0 | 0 |
-| §21 Colaboración en tiempo real | 7 | 0 | 2 | 5 | 0 | 0 |
-| §22 Sincronización P2P entre dispositivos | 12 | 6 | 1 | 4 | 1 | 0 |
-| §23, §24 y §49 Quill | 49 | 32 | 9 | 8 | 0 | 0 |
+| §17 a §19 Medios y pegado | 15 | 13 | 1 | 1 | 0 | 0 |
+| §20 y §50 Reuniones | 30 | 28 | 2 | 0 | 0 | 0 |
+| §21 Colaboración en tiempo real | 7 | 6 | 0 | 1 | 0 | 0 |
+| §22 Sincronización P2P entre dispositivos | 12 | 6 | 1 | 0 | 0 | 5 |
+| §23, §24 y §49 Quill | 49 | 41 | 6 | 2 | 0 | 0 |
 | §24.1 Copias en NAS o servidor | 13 | 10 | 2 | 0 | 0 | 1 |
-| §25 Folio Cloud | 41 | 18 | 7 | 9 | 3 | 4 |
+| §25 Folio Cloud | 41 | 29 | 5 | 3 | 0 | 4 |
 | §26 y §56 Seguridad y almacenamiento | 22 | 20 | 2 | 0 | 0 | 0 |
-| §27, §28 y §40 Importar y exportar | 9 | 7 | 0 | 2 | 0 | 0 |
-| §29 Integraciones | 19 | 1 | 0 | 18 | 0 | 0 |
+| §27, §28 y §40 Importar y exportar | 9 | 9 | 0 | 0 | 0 | 0 |
+| §29 Integraciones | 19 | 17 | 0 | 0 | 1 | 1 |
 | §30 y §31 Búsqueda y captura rápida | 11 | 11 | 0 | 0 | 0 | 0 |
-| §32 y §33 Temas e iconos | 18 | 12 | 0 | 6 | 0 | 0 |
-| §34 a §36 Primer uso, actualizaciones y diagnóstico | 26 | 17 | 3 | 1 | 1 | 4 |
+| §32 y §33 Temas e iconos | 18 | 17 | 0 | 1 | 0 | 0 |
+| §34 a §36 Primer uso, actualizaciones y diagnóstico | 26 | 17 | 3 | 2 | 0 | 4 |
 | §37 a §41 Zen, bloques sincronizados, grafo, lienzo | 25 | 24 | 0 | 0 | 0 | 1 |
-| §42, §43 y §48 Inicio, tareas y widgets | 65 | 26 | 3 | 28 | 6 | 2 |
-| §44 Papelera de páginas | 12 | 10 | 0 | 1 | 1 | 0 |
+| §42, §43 y §48 Inicio, tareas y widgets | 65 | 43 | 4 | 14 | 0 | 4 |
+| §44 Papelera de páginas | 12 | 11 | 0 | 1 | 0 | 0 |
 | §45 Servidor MCP local | 16 | 14 | 1 | 1 | 0 | 0 |
 | §46 y §47 Personalización avanzada | 23 | 3 | 0 | 0 | 0 | 20 |
-| §51 a §55 Licencias, Staff, organizaciones y tienda | 23 | 7 | 2 | 5 | 0 | 9 |
-| Funciones que FEATURES.md menciona de paso | 14 | 6 | 2 | 6 | 0 | 0 |
-| **Total** | **607** | **390** | **48** | **111** | **13** | **45** |
+| §51 a §55 Licencias, Staff, organizaciones y tienda | 23 | 11 | 2 | 1 | 0 | 9 |
+| Funciones que FEATURES.md menciona de paso | 14 | 11 | 0 | 3 | 0 | 0 |
+| **Total** | **607** | **486** | **33** | **33** | **2** | **53** |
 
 ### §1 Plataformas
 
@@ -254,9 +253,9 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 1 | Windows | Hecho | Se desarrolla y se prueba aquí | |
 | 1 | macOS | Hecho | «Probado en CI»; sin ver en un Mac | |
 | 1 | Linux | Hecho | «Probado en CI» y a mano bajo Xvfb | |
-| 1 | Android | A medias | App nativa (Kotlin y Compose) con el núcleo de Folio: cuenta, libretas, Inicio, Tareas, Calendario, árbol, búsqueda, páginas de texto con fotos y lienzo completo con lápiz o dedo y Quill (con clave propia o con Gemini Nano en el teléfono). Sin Reuniones; tablas y tableros solo se nombran. `docs/FOLIO_MOVIL.md` | 1.0 (C6) |
+| 1 | Android | A medias | Ya hay reuniones, tablas, bases de datos y tableros; faltan plantillas, música, Plan, flujos, sincronizar integraciones, medios en página | 1.0 (C6) |
 | 1 | iOS | No se migra | Fuera de momento (dueño, 2026-12-25) | |
-| 1 | Web | A medias | La misma app en el navegador (C5). No graba reuniones ni conecta calendarios; Quill solo con clave propia. `docs/FOLIO_WEB.md` | 1.0 (C5) |
+| 1 | Web | A medias | Folio en el navegador; sin grabar reuniones, calendarios conectados, música, integraciones ni copias a servidor | 1.0 (C5) |
 | 1 | Local primero: los datos en disco, la nube opcional | Hecho | | |
 
 ### §2 Editor de bloques
@@ -272,7 +271,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 2 | Barra de acciones debajo de bloques grandes (base de datos, columnas) | Hecho | De otra forma: las acciones están en el asa y en el menú del bloque, y los bloques grandes llevan las suyas en su cabecera | |
 | 2 | Botones `+` de fila y columna en las tablas, y menú de pegar y eliminar | Hecho | Pegar en una celda reparte lo copiado de una hoja de cálculo o de una tabla Markdown | |
 | 2 | Asa para redimensionar imagen | Hecho | | |
-| 2 | Asa para redimensionar vídeo, embed, archivo y Spotify | Falta | Son tarjetas | Beta |
+| 2 | Asa para redimensionar vídeo, embed, archivo y Spotify | Falta | Solo la imagen tiene asa; vídeo, PDF y embeds tienen altura fija | Beta |
 
 ### §3 Tipos de bloque
 
@@ -308,7 +307,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 3 | `template_button` Botón de plantilla | Hecho | | |
 | 3 | `column_list` Columnas | Hecho | | |
 | 3 | `canvas` Lienzo | Hecho | | |
-| 3 | `embed` Web o YouTube incrustado | A medias | Tarjeta con vista previa (YouTube, Vimeo, Spotify y Open Graph); se abre en el navegador, sin reproductor dentro | Beta |
+| 3 | `embed` Web o YouTube incrustado | A medias | Tarjeta con vista previa que abre el navegador; sin reproductor incrustado | Beta |
 | 3 | `task` Tarea enriquecida (no está en el menú `/`) | Hecho | Mismo JSON que la anterior | |
 | 3 | Kanban: columnas, tarjetas ligadas a tareas | Hecho | | |
 | 3 | Kanban: cambiar entre tablero y editor clásico | Hecho | «Ocupar toda la página» en el menú del bloque y «Volver a la página» | |
@@ -327,8 +326,8 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 3 | Tarjetas bloqueadas en rojo y tachadas, sin arrastre | Hecho | | |
 | 3 | Aviso si hay varios tableros en la página | No se migra | En la nueva todos funcionan: cada tablero tiene sus columnas y enseña las tareas de la página | |
 | 3 | Tarea: etiquetas y persona asignada | Hecho | Se guardan y se buscan | |
-| 3 | Tarea: estimación, puntos de historia, propiedades propias, «bloqueada por» | A medias | Estimación y puntos se editan; las propiedades propias solo se conservan; «bloqueada por» no está | Beta |
-| 3 | Tarea: metadatos de IA (generada, confianza, fecha sugerida) | Falta | Va con Quill | Beta |
+| 3 | Tarea: estimación, puntos de historia, propiedades propias, «bloqueada por» | A medias | Estimación y puntos se editan; propiedades propias solo se conservan; falta «bloqueada por» | Beta |
+| 3 | Tarea: metadatos de IA (generada, confianza, fecha sugerida) | Por decidir | Quill ya marca los bloques que escribe; ¿hace falta también en cada tarea? | |
 | 3 | Tarea en el editor: casilla, barra rápida y vista ampliada | Hecho | | |
 | 3 | Mover un bloque de tarea a otra página | Hecho | Desde el menú del bloque y desde la hoja de la tarea, con «Deshacer» | |
 | 3 | Selector de tipo de bloque («Convertir en») | Hecho | Texto, código, tabla, ecuación, Mermaid, aviso y desplegable (PR #42) | |
@@ -356,8 +355,8 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 5 | Botones de negrita, cursiva, subrayado, código y tachado | Hecho | En la barra fija | |
 | 5 | Botón de enlace con diálogo de URL y etiqueta | Hecho | | |
 | 5 | Botón de mencionar página | Hecho | Y otro para la fecha de hoy | |
-| 5 | Mención de usuario | Falta | Va con la colaboración | Después |
-| 5 | Insertar fecha | Falta | Sin botón en la barra; está en el menú `/` | Beta |
+| 5 | Mención de usuario | Falta | No hay mención de persona; solo de página y bloque | Después |
+| 5 | Insertar fecha | Hecho | Botón de fecha de hoy en la barra flotante | |
 | 5 | Matemáticas en línea | Hecho | Botón ∑ y «Ecuación en línea» en el menú `/` | |
 
 ### §6 Menú `/`
@@ -408,7 +407,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 9 | `# ` → encabezado 1 | Hecho | | |
 | 9 | `## ` → encabezado 2 | Hecho | | |
 | 9 | `### ` → encabezado 3 | Hecho | | |
-| 9 | `# ` sin texto no convierte | Por decidir | La nueva sí convierte `# ` sin texto en encabezado; decidir si se quiere la regla antigua | |
+| 9 | `# ` sin texto no convierte | Falta | Sin decidir; `# ` sin texto sigue convirtiendo, no existe la regla antigua | |
 | 9 | Escribir `- ` en una línea nueva parte el párrafo | Hecho | | |
 
 ### §10 Atajos de la app e historial de navegación
@@ -472,16 +471,16 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 17 | Imagen desde una URL | Hecho | Con «Cargar imagen» | |
 | 17 | Un párrafo con una URL de imagen pasa a ser imagen | Hecho | Al pulsar Enter | |
 | 17 | Vídeo desde el disco | Hecho | | |
-| 17 | Vídeo desde una URL | A medias | Queda como tarjeta | Beta |
-| 17 | Audio desde el disco | A medias | Queda como tarjeta | Beta |
+| 17 | Vídeo desde una URL | A medias | Con dirección web queda como tarjeta; solo se reproducen archivos locales | Beta |
+| 17 | Audio desde el disco | Hecho | Audio desde el disco suena dentro de la página | |
 | 17 | Archivo adjunto con nombre, tamaño y abrir | Hecho | | |
-| 17 | Medios cifrados de las salas de colaboración | Falta | Va con §21 | Después |
+| 17 | Medios cifrados de las salas de colaboración | Hecho | Los adjuntos de libretas compartidas suben y bajan cifrados | |
 | 18 | Ancho de imagen del 20 al 100 % con el asa | Hecho | | |
 | 18 | Menú «Más pequeño», «Más grande», 50, 75, 100 % | Hecho | | |
 | 19 | Pegar URL: como enlace | Hecho | | |
 | 19 | Pegar URL: como embed | Hecho | «Insertar con vista previa» | |
 | 19 | Pegar URL: como marcador, con el título de la web | Hecho | | |
-| 19 | Pegar URL: como mención con el título; marca de YouTube | Falta | | Beta |
+| 19 | Pegar URL: como mención con el título; marca de YouTube | Falta | Hay marcador con título; no hay enlace con título ni marca de YouTube al pegar |
 | 19 | Pegar Markdown de varias líneas como bloques | Hecho | También en columnas; el Ctrl+V real lo prueba el dueño | |
 
 ### §20 y §50 Reuniones
@@ -491,7 +490,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 20 | Estados del bloque: preparar, grabar, procesar, terminado | Hecho | | |
 | 20 | Solo transcripción y hablantes; sin emociones ni biometría | Hecho | | |
 | 20 | Transcripción local con Whisper | Hecho | Falta probar con voz real | |
-| 20 | Transcripción en la nube (Quill Cloud) | Falta | | 1.0 |
+| 20 | Transcripción en la nube (Quill Cloud) | Hecho | Transcribir en Quill Cloud al grabar y «Transcribir otra vez» |
 | 20 | Descarga de modelos | Hecho | | |
 | 20 | Proceso aparte para que un fallo no tumbe Folio | Hecho | | |
 | 20 | La sesión sigue al cambiar de página | Hecho | | |
@@ -499,13 +498,13 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 20 | Separación de hablantes | Hecho | | |
 | 20 | Mezcla de micrófono y audio del sistema | Hecho | | |
 | 20 | Captura del audio del sistema | Hecho | macOS y Linux «solo compila» | |
-| 20 | Perfil de hardware | A medias | Elige por la memoria de la GPU; no mira RAM ni CPU | Beta |
+| 20 | Perfil de hardware | A medias | Elige modelo solo por memoria de la GPU; no mira RAM ni CPU | Beta |
 | 20 | Idiomas y detección automática | Hecho | | |
-| 20, 50 | Asistente en vivo: sugerencias durante la grabación | Falta | Depende de Quill | 1.0 |
+| 20, 50 | Asistente en vivo: sugerencias durante la grabación | Hecho | Pestaña «Ayuda» al grabar, con sugerencias a petición y compromisos | |
 | 20, 50 | Asistente en vivo: compromisos detectados a tareas | Hecho | «Ayuda» al grabar: el usuario crea la tarea con un clic |  |
-| 20, 50 | Asistente en vivo: listas de comprobación según la agenda | Falta | Depende de Quill | 1.0 |
+| 20, 50 | Asistente en vivo: listas de comprobación según la agenda | Hecho | Orden del día de la página como lista marcable al grabar; no la genera la IA | |
 | 20, 50 | Historial global de reuniones, con búsqueda y filtros | Hecho | | |
-| 20, 50 | Preparación previa: resumen y agenda antes de la reunión | A medias | Nota preparada desde el calendario; el resumen escrito por IA depende de Quill | Beta |
+| 20, 50 | Preparación previa: resumen y agenda antes de la reunión | A medias | Nota preparada antes de la reunión; falta el resumen escrito por IA | Beta |
 | 20, 50 | Sugerir empezar la nota al detectar una reunión | Hecho | Por calendario y por «Llamada detectada» | |
 | 20, 50 | Marcadores en la línea de tiempo del audio | Hecho | El tipo se elige al marcar desde la página, la barra y la ventana flotante; después de la reunión se añaden, se cambian, se anotan y se quitan | |
 | 20 | Silenciar el micrófono o el audio del sistema mientras se graba | Hecho | El reloj sigue y el tramo silenciado se graba como silencio. Protocolo del motor 4: un motor antiguo avisa y sigue grabando. Probado con fuentes de fichero, no con dispositivos reales | |
@@ -523,29 +522,29 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 21 | Salas de colaboración | A medias | En su lugar, libretas compartidas (C7): invitar, aceptar, papeles, quitar y abandonar funcionan por dentro; sin pantallas, la maqueta espera al dueño | Después (C7) |
-| 21 | Cifrado de extremo a extremo con código de unión | A medias | Invitación firmada, por enlace o correo, con un secreto que el servidor no ve; sin pantallas | Después (C7) |
+| 21 | Salas de colaboración | Hecho | Libretas compartidas (sustituyen las salas), con pantallas, cursores y chat | |
+| 21 | Cifrado de extremo a extremo con código de unión | Hecho | Invitación cifrada por enlace o correo, con pantalla | |
 | 21 | Chat de sala cifrado | Hecho | Chat de la libreta compartida, de extremo a extremo; también en Android (sin probar en un teléfono) |  |
-| 21 | Contador de mensajes sin leer | Falta | | Después |
-| 21 | Subida de medios cifrados | Falta | | Después |
-| 21 | Descarga, descifrado y caché de medios | Falta | | Después |
-| 21 | Progreso de subida con tiempo estimado | Falta | | Después |
+| 21 | Contador de mensajes sin leer | Hecho | Contador de no leídos por página y punto en el icono |
+| 21 | Subida de medios cifrados | Hecho | El motor cifra y sube los adjuntos, por partes si son grandes |
+| 21 | Descarga, descifrado y caché de medios | Hecho | Los adjuntos que faltan se bajan, descifran y guardan en la libreta |
+| 21 | Progreso de subida con tiempo estimado | Falta | Solo se dice cuántos cambios quedan; sin progreso de subida ni tiempo estimado |
 
 ### §22 Sincronización P2P entre dispositivos
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 22 | Descubrimiento de dispositivos en la red local | Falta | Entre equipos se sincroniza por Folio Cloud; la red local sin nube va después, sin fecha | Después |
-| 22 | Emparejamiento con petición y aceptación | Falta | Va con la red local. Con cuenta, un equipo nuevo entra con «Usar un equipo con sesión» | Después |
-| 22 | Dispositivos emparejados recordados | Falta | Va con la red local. Los de la cuenta se ven y se quitan en Ajustes › Folio Cloud | Después |
-| 22 | Relay para salir de la red local | Por decidir | En la anterior era un ajuste sin función | |
+| 22 | Descubrimiento de dispositivos en la red local | No se migra | Sincronización por red local, fuera del plan; entre equipos se usa Folio Cloud | |
+| 22 | Emparejamiento con petición y aceptación | No se migra | Sincronización por red local, fuera del plan; entre equipos se usa Folio Cloud | |
+| 22 | Dispositivos emparejados recordados | No se migra | Sincronización por red local, fuera del plan; entre equipos se usa Folio Cloud | |
+| 22 | Relay para salir de la red local | No se migra | Sincronización por red local, fuera del plan; entre equipos se usa Folio Cloud | |
 | 22 | Paquete de sincronización con adjuntos | Hecho | Por Folio Cloud, no por red local | |
 | 22 | Fusión a tres vías por página y bloque | Hecho | Por Folio Cloud: documentos CRDT (Loro) que se juntan solos | |
 | 22 | Marcas de borrado para no resucitar páginas | Hecho | Por Folio Cloud | |
 | 22 | Resolver conflictos: tu versión, la otra, ambas | Hecho | Por Folio Cloud: tarjeta en la página para conservar o borrar, o elegir entre dos valores; el texto se junta solo | |
 | 22 | Cola de conflictos que se conserva por libreta | Hecho | Por Folio Cloud | |
-| 22 | Acceso a los conflictos desde el indicador, el editor, Inicio y Ajustes | A medias | Desde la barra de estado y en la propia página; no desde Inicio ni Ajustes | Beta |
-| 22 | Última dirección conocida si falla el descubrimiento | Falta | Va con la red local | Después |
+| 22 | Acceso a los conflictos desde el indicador, el editor, Inicio y Ajustes | A medias | Desde barra de estado y página; no desde Inicio ni Ajustes | Beta |
+| 22 | Última dirección conocida si falla el descubrimiento | No se migra | Sincronización por red local, fuera del plan; entre equipos se usa Folio Cloud | |
 | 22 | Canal cifrado y autenticado entre dispositivos | Hecho | Por Folio Cloud: cifrado de extremo a extremo y lotes firmados | |
 
 ### §23, §24 y §49 Quill
@@ -560,37 +559,37 @@ dictado y chat temporal.
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
 | 23 | Activar la IA con diálogo de consentimiento | Hecho | Consentimiento por proveedor de la nube |  |
-| 23 | Subtítulo fijo «Asistente IA» | A medias | Quill tiene mascota y nombre; sin ese subtítulo | Beta |
-| 23 | Marca «generado por IA» en los bloques, que se quita al editar | A medias | Los cambios de Quill quedan en el historial con su etiqueta; sin marca en el bloque | Beta |
+| 23 | Subtítulo fijo «Asistente IA» | A medias | Mascota y nombre Quill; sin subtítulo «Asistente IA» | Beta |
+| 23 | Marca «generado por IA» en los bloques, que se quita al editar | Hecho | Marca en el margen de los bloques de Quill; se quita al editar a mano | |
 | 23 | Ajustes › IA básico: estado, comparativa nube y local, proveedor y modelo | Hecho | Ajustes › Quill |  |
-| 23 | Ajustes › IA experiencia: pensamiento, vista dividida, Copilot, instrucciones propias | A medias | Copilot por ACP, modelo por función e instrucciones propias; sin vista dividida | Beta |
+| 23 | Ajustes › IA experiencia: pensamiento, vista dividida, Copilot, instrucciones propias | A medias | Hay Copilot, modelo por función e instrucciones; faltan pensamiento visible y vista dividida | Beta |
 | 23 | Ajustes › IA avanzado: ventana de contexto, endpoint, clave, tiempo de espera, lista de modelos | Hecho | Claves solo en el llavero |  |
 | 23 | Proveedor Ollama | Hecho |  |  |
 | 23 | Proveedor LM Studio | Hecho |  |  |
-| 23 | Proveedor Quill Cloud | Falta |  | 1.0 |
+| 23 | Proveedor Quill Cloud | Hecho | Quill Cloud como proveedor, con su tarjeta en Ajustes | |
 | 23 | Proveedor OpenAI con clave propia | Hecho | Además Claude, Mistral, Meta, DeepSeek, GitHub Copilot y el motor de Folio | |
 | 23 | Proveedor Gemini con clave propia | Hecho |  |  |
 | 23 | Modo chat | Hecho | Panel, esquina y pantalla completa |  |
-| 23 | Modo resumir la página | A medias | Se pide en el chat o desde el editor; sin modo propio | Beta |
+| 23 | Modo resumir la página | A medias | Se pide en chat o con la ficha «Resumir»; sin modo propio | Beta |
 | 23 | Modo añadir al final de la página | Hecho | Herramienta `add_blocks`, con permiso | |
 | 23 | Modo reemplazar la página | Hecho | Herramientas `edit_block` y `delete_blocks`, con permiso | |
 | 23 | Modo editar secciones | Hecho | Quill dentro del editor sobre una selección |  |
 | 23 | Modo crear página con contenido | Hecho | Herramienta `create_page` | |
 | 23 | Uso de herramientas en bucle (hasta 14 pasos) | Hecho | Hasta 8 rondas |  |
-| 23 | Ajuste para apagar el uso de herramientas | A medias | Reglas «Nunca» por tipo de acción en Ajustes › Quill › Permisos; sin interruptor general | Beta |
-| 23 | Generar imagen desde el chat | Falta |  | 1.0 |
-| 23 | Generar imagen: entrada propia con «usar la página como contexto» | Falta |  | 1.0 |
-| 23 | Imagen generada: tarjeta en el chat e «Insertar en la página» | Falta |  | 1.0 |
+| 23 | Ajuste para apagar el uso de herramientas | A medias | Permisos «Nunca» por tipo de acción; sin interruptor general de herramientas | Beta |
+| 23 | Generar imagen desde el chat | Hecho | Quill propone la imagen en el chat y la crea al aceptar | |
+| 23 | Generar imagen: entrada propia con «usar la página como contexto» | Hecho | «Crear una imagen» en la página, con «Usar esta página» | |
+| 23 | Imagen generada: tarjeta en el chat e «Insertar en la página» | Hecho | Tarjeta en el chat con «Insertar en la página» | |
 | 23 | Modo Plan: propuesta editable | Hecho |  |  |
 | 23 | Modo Plan: aprobar y ejecutar | Hecho | «Hacerlo» da permiso para todos los pasos |  |
 | 23 | Modo Plan: ajustar y rechazar | Hecho | Se edita cada paso, se pide un cambio o se descarta |  |
 | 23 | Modo Plan: confirmación extra para borrados permanentes | Hecho | Los borrados permanentes preguntan siempre |  |
 | 23 | Panel: cabecera con título del hilo y contexto | Hecho |  |  |
 | 23 | Panel: barra de tokens y tinta | Hecho | Medidor de contexto con compactación |  |
-| 23 | Panel: acoplado estrecho, amplio y vista dividida | A medias | Panel derecho, esquina y pantalla completa; sin vista dividida | Beta |
+| 23 | Panel: acoplado estrecho, amplio y vista dividida | A medias | Panel derecho, esquina y pantalla completa; falta vista dividida | Beta |
 | 23 | Hilos: selector con búsqueda, renombrar, eliminar, nuevo chat | Hecho | Buscar, renombrar, borrar y conversación nueva | |
 | 23 | Hilos: título automático tras el primer turno | Hecho | Sale de la primera pregunta, sin modelo; se puede cambiar | |
-| 23 | Mensajes: razonamiento, escritura progresiva, valoración | A medias | Escritura progresiva; sin valoración | Beta |
+| 23 | Mensajes: razonamiento, escritura progresiva, valoración | A medias | Escritura progresiva; faltan razonamiento visible y valorar respuestas | Beta |
 | 23 | Compositor: fichas de contexto, `@` y adjuntos | Hecho |  |  |
 | 23 | Estado vacío del chat | Hecho | Con sugerencias |  |
 | 23 | Adjuntar archivos | Hecho |  |  |
@@ -598,11 +597,11 @@ dictado y chat temporal.
 | 23 | Insertar tareas y listas desde la respuesta | Hecho | Herramientas `create_task` y `add_blocks` | |
 | 23 | Traducción bilingüe de la página | Hecho | «Traducir a…» y «Insertar traducciones» |  |
 | 23 | Comandos de IA en el menú `/` | Hecho | `/quill` y «Quill: traducir la página» |  |
-| 23 | Inspector de herramientas | Falta |  | Después |
-| 23, 49 | Workflows guardados, de un clic | Falta |  | 1.0 |
+| 23 | Inspector de herramientas | Falta | No hay inspector de llamadas a herramientas | Después |
+| 23, 49 | Workflows guardados, de un clic | Hecho | Flujos: preguntas guardadas que se lanzan con un clic | |
 | 23, 49 | Memoria de la libreta inyectada en las respuestas | Hecho | Automática: perfil y recuerdos parecidos, citados |  |
 | 23, 49 | Pantalla para revisar, añadir, editar y borrar la memoria | Hecho | Quill › Memoria; también importar de otra IA |  |
-| 23, 49 | Explorador de capacidades | Falta |  | Después |
+| 23, 49 | Explorador de capacidades | Falta | No hay página con todas las capacidades | Después |
 | 24 | Contexto `@`: página actual | Hecho | La página abierta es el contexto |  |
 | 24 | Contexto `@`: otras páginas | Hecho |  |  |
 | 24 | Contexto `@`: nota de reunión | Hecho | También preguntar desde la pantalla de la reunión |  |
@@ -616,10 +615,10 @@ dictado y chat temporal.
 | 24.1 | Copia cifrada programada | Hecho | A una carpeta | |
 | 24.1 | Copia incremental (solo lo que cambia) | Hecho | En el servidor o NAS: un adjunto solo se envía una vez. Las del equipo siguen siendo un archivo entero | |
 | 24.1 | Exportación manual a un archivo | Hecho | `.foliobackup` | |
-| 24.1 | Destino: carpeta de red SMB/UNC con credenciales | A medias | Vale cualquier carpeta que el sistema ya abra; el usuario y la contraseña se los pide el sistema, no Folio | Beta |
+| 24.1 | Destino: carpeta de red SMB/UNC con credenciales | A medias | Cualquier carpeta que abra el sistema; Folio no pide credenciales SMB | Beta |
 | 24.1 | Destino: WebDAV | Hecho | Contraseña en el llavero; fuera de la red de casa, solo https | |
 | 24.1 | Combinar con la copia en Folio Cloud | Hecho | «Subir copias a Folio Cloud», una al día si hubo cambios | |
-| 24.1 | Intervalo «en cada cambio» | A medias | El mínimo son 5 minutos, y también al cerrar o bloquear | Beta |
+| 24.1 | Intervalo «en cada cambio» | A medias | Mínimo 5 minutos y al cerrar; sin «en cada cambio» | Beta |
 | 24.1 | Intervalo de 30 minutos a 24 horas | Hecho | Lo elige el usuario | |
 | 24.1 | Probar la conexión al configurar | Hecho | Escribe, lee y borra un archivo antes de darla por buena | |
 | 24.1 | Número de copias a conservar | Hecho | Guarda 10 | |
@@ -636,14 +635,14 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
 | 25 | Cuenta e inicio de sesión | Hecho | Correo, passkey, contraseña de cifrado y clave de recuperación | |
-| 25 | Ajustes › Folio Cloud: cuenta, plan, tinta, copias, familia, publicación, zona peligrosa | A medias | Cuenta, dispositivos, seguridad, servidor, espacio, copias y tus datos; faltan tinta, familia, publicación y cambiar de plan | 1.0 (C8, C9) |
-| 25 | Nombre visible editable | Falta | | 1.0 |
+| 25 | Ajustes › Folio Cloud: cuenta, plan, tinta, copias, familia, publicación, zona peligrosa | A medias | Cuenta, plan, equipo, publicado, dispositivos; tinta en Ajustes › Quill; falta familia | 1.0 (C8, C9) |
+| 25 | Nombre visible editable | Falta | La cuenta no tiene nombre visible editable |
 | 25 | Descargar mis datos | Hecho | Una copia de cada libreta y un resumen de la cuenta | |
 | 25 | Eliminar la cuenta con 30 días de gracia, cancelable | Hecho | | |
 | 25 | Las libretas locales no se tocan al cerrar sesión o borrar la cuenta | Hecho | | |
 | 25 | Plan gratuito (500 MiB) | Hecho | Plan «Gratis» en el servidor, 1 GB en la beta; el tamaño definitivo lo confirma el dueño | |
-| 25 | Plan de pago (5 GiB, ampliaciones) | A medias | El servidor admite planes, que el dueño crea y asigna en su panel; no se pueden comprar y los precios están sin confirmar | 1.0 (C9) |
-| 25 | Permisos por plan: copias, IA, publicar, colaborar | A medias | Espacio, días de historial y copias; publicar y compartir, cuando existan | 1.0 (C7, C8) |
+| 25 | Plan de pago (5 GiB, ampliaciones) | A medias | Planes comprables en la web; sin ampliaciones sueltas; Stripe real sin probar | 1.0 (C9) |
+| 25 | Permisos por plan: copias, IA, publicar, colaborar | Hecho | Espacio, historial, copias, publicar, equipo y tinta por plan | |
 | 25 | Sincronización entre dispositivos por la nube, con fusión | Hecho | Páginas, bases de datos, lienzos, adjuntos, calendarios propios, Quill y ajustes de la libreta; el audio de reuniones, solo si se activa | |
 | 25 | Indicador único de guardado y sincronización | Hecho | En la barra de estado | |
 | 25 | Hoja con el estado de cada libreta y «Sincronizar ahora» | Hecho | Panel de la barra de estado | |
@@ -658,22 +657,22 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 25 | Copia en la nube: listar, importar, descargar y borrar | Hecho | Se restaura como libreta nueva; las recientes están protegidas contra borrado | |
 | 25 | Copia en la nube tras la copia programada | Hecho | Una al día, si hubo cambios | |
 | 25 | Cuota de almacenamiento y recorte de copias | Hecho | Con «Ver qué ocupa», liberar espacio y límite de copias por plan | |
-| 25 | Importar todas las libretas al iniciar sesión | A medias | Al entrar se ven las libretas de la cuenta y se añaden las que se quieran; no se traen todas solas | 1.0 |
-| 25 | IA en la nube con tinta | Falta | Quill Cloud | Después |
-| 25 | Precios de referencia y catálogo en la app | Falta | Va con los pagos | 1.0 (C9) |
-| 25 | Transcripción en la nube por trozos | Falta | | Después |
-| 25 | Publicar una página en la web, con su dirección | Falta | | 1.0 (C8) |
-| 25 | Listar y retirar páginas publicadas | Falta | | 1.0 (C8) |
-| 25 | Compartir la libreta con un enlace público de solo lectura | Falta | Va con publicar | 1.0 (C8) |
-| 25 | Invitar a un editor con correo y código | A medias | Hecho por dentro, por correo o por enlace; sin pantallas | Después (C7) |
-| 25 | «Compartidas conmigo» en el selector de libretas; abandonar | A medias | Aceptar y abandonar, hechos por dentro; sin pantallas | Después (C7) |
-| 25 | Cliente web | A medias | Folio entero en el navegador, también en tableta y teléfono; lo que falta está en §1 «Web» | 1.0 (C5) |
+| 25 | Importar todas las libretas al iniciar sesión | A medias | Se ven las libretas de la cuenta y se añaden una a una | 1.0 |
+| 25 | IA en la nube con tinta | Hecho | Quill Cloud con tinta, saldo y aviso cuando se acaba | |
+| 25 | Precios de referencia y catálogo en la app | A medias | Botón que abre los planes en la web; sin catálogo ni precios dentro | 1.0 (C9) |
+| 25 | Transcripción en la nube por trozos | Hecho | La grabación se parte y comprime para transcribirla en la nube |
+| 25 | Publicar una página en la web, con su dirección | Hecho | Publicar una página con su dirección |
+| 25 | Listar y retirar páginas publicadas | Hecho | Ajustes › Folio Cloud › Publicado: listar y retirar |
+| 25 | Compartir la libreta con un enlace público de solo lectura | Hecho | Página publicada «solo con el enlace», cifrada; es por página con subpáginas, no libreta viva | |
+| 25 | Invitar a un editor con correo y código | Hecho | Diálogo de compartir: invitar por correo o enlace, con papel | |
+| 25 | «Compartidas conmigo» en el selector de libretas; abandonar | Hecho | Aceptar invitaciones y abandonar desde la interfaz | |
+| 25 | Cliente web | A medias | Cliente web completo salvo lo de la fila 259 | 1.0 (C5) |
 | 25 | Aplicación instalable desde el navegador (PWA) | Hecho | Abre sin conexión; probado en Chromium | |
-| 25 | Facturación con Stripe: compra y portal | Por decidir | La compra está decidida y sin hacer (C9); falta elegir entre Stripe y un vendedor legal (Paddle, Lemon Squeezy) | |
-| 25 | Tarifa de estudiante con correo institucional | Falta | Plan decidido por el dueño; precio sin confirmar | 1.0 (C9) |
-| 25 | Familia | Falta | Plan decidido por el dueño (6 cuentas); se propone para después del lanzamiento | Después |
-| 25 | Microsoft Store como canal de pago | Por decidir | | |
-| 25 | Recarga mensual de tinta | Por decidir | | |
+| 25 | Facturación con Stripe: compra y portal | Hecho | Compra y portal con Stripe; solo probado con un Stripe falso | |
+| 25 | Tarifa de estudiante con correo institucional | Hecho | Plan estudiante con código al correo del centro, en la web | |
+| 25 | Familia | Falta | No hay plan Familia; previsto para después del lanzamiento | Después |
+| 25 | Microsoft Store como canal de pago | Falta | Sin decidir; no hay pago por Microsoft Store |
+| 25 | Recarga mensual de tinta | Hecho | Cada plan da sus gotas de tinta al mes |
 | 25 | Telemetría con sesión | No se migra | Decisión: sin estadísticas de uso | |
 | 25 | Entorno de pruebas y funciones del servidor | No se migra | Es del servidor | |
 
@@ -683,7 +682,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 |---|---|---|---|---|
 | 26 | Cifrado opcional por libreta | Hecho | Cifrada viene preseleccionada | |
 | 26 | Contraseña maestra con mostrar y ocultar | Hecho | Con medidor de fortaleza y mínimo de 10 | |
-| 26 | Passkeys | A medias | Para la cuenta de Folio Cloud, sí; para desbloquear una libreta, no | Después |
+| 26 | Passkeys | A medias | Passkeys para la cuenta, no para desbloquear una libreta | Después |
 | 26 | Windows Hello | Hecho | Solo compila; lo prueba el dueño. Además Touch ID y llavero | |
 | 26 | Diálogo para verificar la identidad | Hecho | También antes de exportar una libreta cifrada | |
 | 26 | Pantalla de bloqueo | Hecho | Con vista «libre/ocupado» del calendario | |
@@ -691,7 +690,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 26 | Límite de intentos de desbloqueo | Hecho | | |
 | 26 | Elegir cifrado y contraseña en el primer uso | Hecho | | |
 | 26 | Clave de desbloqueo rápido en el almacén seguro del sistema | Hecho | | |
-| 26 | Perfil de Argon2id y mejora posterior | A medias | El almacén lo hace; la app no lo ofrece | Beta |
+| 26 | Perfil de Argon2id y mejora posterior | A medias | El almacén tiene los dos perfiles Argon2id; la app no los ofrece | Beta |
 | 26 | En libretas cifradas el índice de búsqueda no queda en claro en el disco | Hecho | El índice va dentro de la base cifrada; hay prueba | |
 | 26 | No sustituir una libreta con páginas por una vacía | Hecho | Por diseño: restaurar nunca sobrescribe una libreta | |
 | 26 | Guardar lo pendiente antes de bloquear o cambiar de libreta | Hecho | | |
@@ -730,11 +729,11 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 29 | Trello: tableros, listas y tarjetas como tareas | Hecho |  | |
 | 29 | YouTrack: sincronizar tareas | Hecho |  | |
 | 29 | Discord: avisos | Hecho |  | |
-| 29 | Slack: avisos y comandos `/folio` | A medias | Avisos; los comandos, fuera de momento (dueño, 2026-12-26) | |
+| 29 | Slack: avisos y comandos `/folio` | Hecho | Avisos a Slack hechos; comandos `/folio` fuera de momento (dueño) | |
 | 29 | Microsoft Teams: avisos con tarjetas | Hecho | Con Workflows | |
 | 29 | Spotify: reproductor, buscador y listas | Hecho | Con Spotify Soloist, cola y letra (apagada); sin probar con una cuenta de verdad | 1.0 |
-| 29 | YouTube Music | Falta | Dentro: integraciones como en la anterior (dueño, 2026-12-25) | |
-| 29 | Controles multimedia del sistema | Falta | | 1.0 |
+| 29 | YouTube Music | Por decidir | El dueño pidió «mínimo Spotify» (2026-12-26); YouTube Music no tiene API oficial. ¿Se quiere? | |
+| 29 | Controles multimedia del sistema | Hecho | Pestaña Música: ver y controlar lo que suene en otras aplicaciones |
 | 29 | Puente HTTP local | Hecho | Mismo contrato; sin el catálogo de emojis por app | |
 | 29 | Comandos entrantes desde servicios conectados | No se migra | De momento (dueño, 2026-12-26) | |
 | 29 | Conversión de formato entre Folio y Slack, Discord, Teams | Hecho | De Markdown a Jira y al revés; los avisos son una línea de texto con enlace | |
@@ -766,9 +765,9 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 32 | Tema claro | Hecho | Sin repasar en lo nuevo | |
 | 32 | Tema oscuro | Hecho | | |
 | 32 | Tema OLED | Hecho | | |
-| 32 | Acento: seguir al sistema | Falta | | Beta |
+| 32 | Acento: seguir al sistema | Hecho | Acento «del sistema» en Ajustes › Apariencia |
 | 32 | Acento: el de Folio | Hecho | Verde musgo y tres más | |
-| 32 | Acento: color personalizado | Falta | | Beta |
+| 32 | Acento: color personalizado | Hecho | Color de acento a medida |
 | 32 | Fuente propia | Hecho | Títulos con serifa o sin ella, a elegir | |
 | 32 | Escala de la interfaz en Ajustes | Hecho | Tres tamaños: Compacto, Normal y Grande | |
 | 32 | `Ctrl +`, `Ctrl -`, `Ctrl 0` | Hecho | Cambian el tamaño de la interfaz | |
@@ -778,8 +777,8 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 33 | Selector de icono: importados | Hecho | | |
 | 33 | Icono de texto libre | Hecho | Una o dos letras, desde el selector de emoji | |
 | 33 | Quitar el icono | Hecho | PR #40 | |
-| 33 | Importar iconos SVG y PNG | Falta | | Después |
-| 33 | Explorador de Iconify | Falta | | Después |
+| 33 | Importar iconos SVG y PNG | Hecho | Importar SVG o PNG como icono de página |
+| 33 | Explorador de Iconify | Falta | Sin explorador de Iconify |
 
 ### §34 a §36 Primer uso, actualizaciones y diagnóstico
 
@@ -791,23 +790,23 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 34 | Personalización: apariencia y bloqueo | Hecho | «Hazlo tuyo» | |
 | 34 | Fiabilidad: copias y arranque | Hecho | «En tu equipo» | |
 | 34 | Privacidad y confianza | Hecho | Sin estadísticas; informes de fallo apagados | |
-| 34 | Presentación de Folio Cloud con compra | A medias | Paso «Folio Cloud» en el primer uso, sin compra | 1.0 (C9) |
+| 34 | Presentación de Folio Cloud con compra | A medias | Paso «Folio Cloud» en el primer uso, sin compra ni planes | 1.0 (C9) |
 | 34 | Presentación de Quill | Hecho | «Hola, soy Quill» y su propio paso | |
 | 34 | Páginas iniciales según el perfil (4 a 6) | No se migra | Lo mismo: una página «Empieza aquí» | |
 | 34 | Importar una copia desde un archivo | Hecho | | |
 | 34 | Importar una copia desde Folio Cloud | Hecho | Primera opción de «¿Qué quieres traer?» | |
 | 34 | Importar desde Notion | Hecho | | |
 | 34 | Lista «Primera semana» en Inicio | Hecho | | |
-| 34 | Tarjeta de invitado de Folio Cloud | Por decidir | Se descartó cuando Folio Cloud quedaba fuera; ahora existe | |
+| 34 | Tarjeta de invitado de Folio Cloud | Falta | Sin tarjeta en Inicio; Ajustes sin sesión presenta Folio Cloud | |
 | 35 | Comprobar versiones en GitHub | Hecho | | |
-| 35 | Aviso al arrancar y en «Acerca de» | A medias | Indicador en la barra de estado y «Acerca de»; el diálogo al arrancar, sin comprobar | AA |
+| 35 | Aviso al arrancar y en «Acerca de» | A medias | Aviso en barra de estado y «Acerca de»; sin diálogo al arrancar | AA |
 | 35 | Notas de la versión antes de actualizar | Hecho | | |
 | 35 | Descarga e instalación guiada | Hecho | En los tres sistemas; instalador propio en Windows | |
 | 35 | Canales estable y beta | Hecho | Y Nightly aparte | |
 | 35 | Comprobar el instalador antes de ejecutarlo | Hecho | SHA-256 y firma propia | |
 | 36 | Informe manual de fallo a un servidor | No se migra | La nueva no envía nada: abre un aviso en GitHub | |
-| 36 | Seguir el informe desde Ajustes | Falta | Va con Cloud | Después |
-| 36 | Banner «BETA» según la compilación | A medias | Nightly lleva su nombre; no hay distintivo «BETA» | AA |
+| 36 | Seguir el informe desde Ajustes | Falta | No se puede seguir un informe desde Ajustes | Después |
+| 36 | Banner «BETA» según la compilación | A medias | El canal se ve en «Acerca de»/actualizaciones; sin banner «BETA» | AA |
 | 36 | Registro local sin datos privados | Hecho | | |
 | 36 | Historial de sesiones de IA | Hecho | Las conversaciones de Quill se guardan en la libreta | |
 | 36 | Telemetría opcional | No se migra | Decisión: sin estadísticas de uso | |
@@ -849,22 +848,22 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 42 | Inicio cuando no hay página abierta | Hecho | | |
 | 42 | Ajuste «Abrir en Inicio» tras desbloquear | No se migra | Siempre se abre en Inicio (dueño, 2026-12-24) | |
 | 42 | Saludo según la hora | Hecho | | |
-| 42 | Fecha y hora destacadas | A medias | Fecha y saludo; sin hora | Beta |
-| 42 | Reloj: 12 o 24 horas, segundos, zona horaria | Falta | | Beta |
-| 42 | Una o dos columnas, automático o forzado | Falta | | Beta |
-| 42 | Reordenar, mostrar y ocultar módulos | Falta | | Beta |
-| 42 | Módulo Folio Cloud | Falta | El estado está en la barra de estado | 1.0 |
-| 42 | Módulo estado de la libreta | Falta | | Beta |
+| 42 | Fecha y hora destacadas | Hecho | Fecha y saludo; la hora, con el módulo «Reloj» | |
+| 42 | Reloj: 12 o 24 horas, segundos, zona horaria | Falta | Reloj fijo HH:MM; sin 12/24, segundos ni zona horaria |
+| 42 | Una o dos columnas, automático o forzado | A medias | Dos o una columna según el ancho; no se puede forzar |
+| 42 | Reordenar, mostrar y ocultar módulos | Hecho | «Personalizar Inicio»: arrastrar, subir, ocultar y añadir módulos |
+| 42 | Módulo Folio Cloud | Falta | No hay módulo Folio Cloud; «Libreta» solo dice que está en la nube | 1.0 |
+| 42 | Módulo estado de la libreta | Hecho | Módulo «Libreta»: cifrado, nube, tamaño, última copia |
 | 42 | Módulo de bienvenida | Hecho | «Primera semana» | |
-| 42 | Módulo novedades de la versión | Falta | | AA |
-| 42 | Módulo buscar | Falta | La búsqueda está en Ctrl+K | Beta |
-| 42 | Módulo páginas raíz | Falta | Hay «Notas recientes» | Beta |
-| 42 | Módulo estadísticas | Falta | Lo había; salió con el rediseño de Inicio del 2026-12-15 | Por decidir |
+| 42 | Módulo novedades de la versión | Hecho | Módulo de novedades de la versión |
+| 42 | Módulo buscar | Hecho | Módulo «Buscar» | |
+| 42 | Módulo páginas raíz | Hecho | Módulo de páginas principales | |
+| 42 | Módulo estadísticas | Hecho | Módulo «Libreta» cuenta páginas y tareas abiertas | |
 | 42 | Módulo recientes | Hecho | | |
 | 42 | Módulo tareas (14 días, franja semanal) | Hecho | «Hoy» y «Próximos días», junto a los eventos | |
-| 42 | Preguntar a la IA por esas tareas | Falta | Va con Quill | Beta |
-| 42 | Módulo accesos rápidos | A medias | Tarjeta «Captura rápida»: nota, tarea y evento | Beta |
-| 42 | Módulo consejo del día | Falta | | Beta |
+| 42 | Preguntar a la IA por esas tareas | Falta | Sin botón en Inicio para preguntar a Quill por las tareas | Beta |
+| 42 | Módulo accesos rápidos | A medias | Captura rápida: nota, tarea y evento; faltan grafo, plantillas, bloquear, importar | Beta |
+| 42 | Módulo consejo del día | Hecho | Módulo «Consejo del día» |
 | 42 | Módulo crear página | Hecho | Botón de nota en «Captura rápida» | |
 | 43 | Tareas de la libreta, sin tablero | Hecho | | |
 | 43 | Acceso desde la barra lateral y desde Inicio | Hecho | | |
@@ -880,37 +879,37 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 43 | Orden por vencimiento; subtareas fuera de la lista | Hecho | | |
 | 43 | Abrir la página y el bloque de la tarea | Hecho | Se desplaza hasta el bloque | |
 | 43 | Mover la tarea a otra página | Hecho | | |
-| 48 | Catálogo de widgets con permisos | Por decidir | Va con §46 | |
-| 48 | Rejilla que se reordena arrastrando | Por decidir | | |
-| 48 | Editar, borrar y redimensionar cada widget | Por decidir | | |
-| 48 | Columnas según el ancho | Por decidir | | |
-| 48 | Widget `activity` | Falta | Lo había; salió con el rediseño de Inicio del 2026-12-15 | Por decidir |
+| 48 | Catálogo de widgets con permisos | No se migra | Rejilla de widgets propia, fuera con el editor visual | |
+| 48 | Rejilla que se reordena arrastrando | Hecho | Los módulos de Inicio se reordenan arrastrando |
+| 48 | Editar, borrar y redimensionar cada widget | No se migra | Editar y redimensionar widgets era del editor visual; ocultar sí está |
+| 48 | Columnas según el ancho | Hecho | Las columnas de Inicio siguen al ancho disponible |
+| 48 | Widget `activity` | Falta | Sin módulo de actividad | Por decidir |
 | 48 | Widget `agenda` | Hecho | «Hoy» y «Próximos días», parte fija | |
-| 48 | Widget `ai` | Falta | Va con Quill | Beta |
-| 48 | Widget `bookmarks` | Falta | | Por decidir |
-| 48 | Widget `books` | Por decidir | En la anterior era una maqueta | |
+| 48 | Widget `ai` | Falta | Sin módulo de IA en Inicio | Beta |
+| 48 | Widget `bookmarks` | Falta | Sin módulo de marcadores |
+| 48 | Widget `books` | Falta | Sin decidir; en la anterior era una maqueta | |
 | 48 | Widget `calendar` | Hecho | Minicalendario, parte fija | |
-| 48 | Widget `clock` | Falta | | Beta |
+| 48 | Widget `clock` | Hecho | Módulo «Reloj» |
 | 48 | Widget `create_page` | Hecho | Botón de nota en «Captura rápida» | |
 | 48 | Widget `daily_notes` | No se migra | «Notas diarias» se quitó por decisión del dueño | |
-| 48 | Widget `database_view` | Falta | | Beta |
-| 48 | Widget `favorite_page` | Falta | | Beta |
-| 48 | Widget `folio_cloud` | Falta | | 1.0 |
-| 48 | Widget `github` | Falta | | 1.0 |
-| 48 | Widget `habits` | Falta | | Por decidir |
-| 48 | Widget `mini_stats` | Falta | Lo había; salió con el rediseño de Inicio del 2026-12-15 | Por decidir |
-| 48 | Widget `music` | Falta | El reproductor tiene sitio en el pie de la barra lateral | 1.0 |
+| 48 | Widget `database_view` | Falta | Sin módulo de vista de base de datos |
+| 48 | Widget `favorite_page` | Hecho | Módulo «Favoritos» |
+| 48 | Widget `folio_cloud` | Falta | Sin módulo Folio Cloud |
+| 48 | Widget `github` | Falta | Sin módulo de GitHub |
+| 48 | Widget `habits` | Falta | Sin módulo de hábitos |
+| 48 | Widget `mini_stats` | A medias | «Libreta» da páginas, tareas y tamaño; sin bloques ni tiempo activo | Por decidir |
+| 48 | Widget `music` | Falta | Sin módulo en Inicio; el reproductor está al pie de la barra lateral | 1.0 |
 | 48 | Widget `onboarding` | Hecho | «Primera semana» | |
-| 48 | Widget `quick_actions` | A medias | Tarjeta «Captura rápida»: nota, tarea y evento | Beta |
+| 48 | Widget `quick_actions` | A medias | Captura rápida: nota, tarea y evento; faltan los demás accesos | Beta |
 | 48 | Widget `recents` | Hecho | Parte fija | |
-| 48 | Widget `root_pages` | Falta | Hay «Notas recientes» | Beta |
-| 48 | Widget `rss` | Por decidir | En la anterior era una maqueta | |
-| 48 | Widget `search` | Falta | La búsqueda está en Ctrl+K | Beta |
+| 48 | Widget `root_pages` | Hecho | Módulo de páginas principales | |
+| 48 | Widget `rss` | Falta | Sin decidir; en la anterior era una maqueta | |
+| 48 | Widget `search` | Hecho | Módulo «Buscar» | |
 | 48 | Widget `tasks` | Hecho | Parte fija | |
-| 48 | Widget `tip` | Falta | | Beta |
-| 48 | Widget `vault_status` | Falta | | Beta |
-| 48 | Widget `weather` | Falta | | Por decidir |
-| 48 | Widget `whats_new` | Falta | | AA |
+| 48 | Widget `tip` | Hecho | Módulo de consejo |
+| 48 | Widget `vault_status` | Hecho | Módulo «Libreta» |
+| 48 | Widget `weather` | Falta | Sin módulo del tiempo |
+| 48 | Widget `whats_new` | Hecho | Módulo de novedades |
 
 ### §44 Papelera de páginas
 
@@ -921,7 +920,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 44 | Eliminar definitivamente | Hecho | | |
 | 44 | Vaciar la papelera | Hecho | Con confirmación | |
 | 44 | Purga a los 30 días | Hecho | | |
-| 44 | Siempre queda al menos una página activa | Por decidir | La nueva admite una libreta sin páginas; decidir si se quiere la regla antigua | |
+| 44 | Siempre queda al menos una página activa | Falta | Sin decidir; se admite una libreta sin páginas | |
 | 44 | Lo que está en la papelera no sale en árbol, búsqueda, grafo ni tareas | Hecho | Leído en el código; sin una prueba que cubra los cuatro sitios | |
 | 44 | Menú de la página: emoji | Hecho | Selector de emojis en la cabecera y en el árbol (PR #40) | |
 | 44 | Menú de la página: mover y renombrar | Hecho | Arrastrar en el árbol, «Mover a…» con búsqueda y renombrar con doble clic (PR #40) | |
@@ -940,14 +939,14 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 45 | «Copiar JSON de Claude Desktop» | Hecho | También Claude Code, GitHub Copilot y genérica |  |
 | 45 | Solo escucha en el propio equipo | Hecho | `127.0.0.1:45831`, comprueba `Host` y `Origin` |  |
 | 45 | Acciones de contenido: crear página, añadir, reemplazar, editar e insertar bloques, tareas, traducir | Hecho | Las herramientas de Quill, con permiso | |
-| 45 | Acciones de gestión: carpetas, renombrar, mover, reordenar, duplicar, emoji, etiquetas, papelera | A medias | Renombrar, mover, icono, etiquetas, propiedades y papelera; sin duplicar ni crear carpetas | 1.0 |
+| 45 | Acciones de gestión: carpetas, renombrar, mover, reordenar, duplicar, emoji, etiquetas, papelera | A medias | Renombrar, mover, icono, etiquetas, papelera; faltan duplicar y crear carpetas | 1.0 |
 | 45 | Buscar páginas y listar hijas | Hecho |  |  |
 | 45 | Leer el contenido de una página | Hecho |  |  |
 | 45 | Lista de páginas legibles por libreta | Hecho | Una página cubre sus hijas |  |
 | 45 | Diálogo: denegar, permitir una vez, permitir y recordar | Hecho |  |  |
 | 45 | Gestionar la lista en Ajustes | Hecho |  |  |
 | 45 | Aprobación por cliente la primera vez | Hecho |  |  |
-| 45 | Volver a pedir permiso si cambian las capacidades | Falta |  | 1.0 |
+| 45 | Volver a pedir permiso si cambian las capacidades | Falta | La aprobación no caduca al cambiar las capacidades | 1.0 |
 | 45 | Revocar un cliente desde Ajustes › Integraciones | Hecho | Se revoca en Ajustes › Quill |  |
 
 ### §46 y §47 Personalización avanzada
@@ -987,20 +986,20 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 51 | Avisos de terceros en el repositorio y en los instaladores | Hecho | | |
 | 52 | Staff: panel de métricas | Hecho | En el panel de administración de `folio-cloud`, no en la app | |
 | 52 | Staff: gestión de usuarios | Hecho | En el panel de `folio-cloud`: cuentas, invitaciones, límites, suspender y borrar | |
-| 52 | Staff: facturación e ingresos | Falta | En el panel de `folio-cloud`, con los pagos | 1.0 (C9) |
-| 52 | Staff: catálogo de precios | A medias | En el panel de `folio-cloud`: planes con sus límites, sin precios | 1.0 (C9) |
+| 52 | Staff: facturación e ingresos | A medias | Panel con suscripciones y licencias; sin totales de ingresos | 1.0 (C9) |
+| 52 | Staff: catálogo de precios | Hecho | Planes con precio mensual, anual o único y descuentos, en el panel | |
 | 52 | Staff: salas de colaboración | No se migra | | |
 | 52 | Staff: diagnósticos e informes | Hecho | En el panel de `folio-cloud`: errores del servidor; la app no envía informes | |
 | 52 | Staff: organizaciones | No se migra | | |
 | 52 | Staff: moderación de plantillas | No se migra | | |
-| 52 | Staff: páginas publicadas | Falta | Retirar una página pública desde el panel, propuesto con publicar | 1.0 (C8) |
+| 52 | Staff: páginas publicadas | Hecho | El panel lista, retira y restaura páginas publicadas | |
 | 52 | Staff: libretas compartidas | No se migra | | |
 | 52 | Staff: explorador de objetos | No se migra | | |
 | 52 | Staff: registro de auditoría | Hecho | En el panel de `folio-cloud` | |
-| 53 | Organizaciones de empresa y de centro educativo | Falta | Teams: la organización como dueña de las libretas | Después (C7) |
-| 53 | Verificación de dominios | Falta | | Después |
-| 53 | Roles y miembros | A medias | Papeles por libreta, hechos por dentro; sin organización ni pantallas | Después (C7) |
-| 53 | Políticas y cuotas compartidas | Falta | | Después |
+| 53 | Organizaciones de empresa y de centro educativo | Hecho | Equipos dueños de libretas; sin distinguir empresa o centro | |
+| 53 | Verificación de dominios | Falta | Sin verificación de dominio de organización (solo la de estudiantes) |
+| 53 | Roles y miembros | Hecho | Miembros y papeles en Equipo y en Compartir | |
+| 53 | Políticas y cuotas compartidas | A medias | Plan de equipo con espacio por editor; sin políticas ni cuota común |
 | 54 | Tienda de extensiones `.folioapp` | No se migra | Fuera (dueño, 2026-12-25); de momento | |
 | 54 | Instalar, actualizar y desinstalar extensiones | No se migra | Fuera (dueño, 2026-12-25); de momento | |
 | 54 | Firma y permisos de las extensiones | No se migra | Fuera (dueño, 2026-12-25); de momento | |
@@ -1014,18 +1013,18 @@ No tienen sección propia, pero aparecen dentro de otras.
 |---|---|---|---|---|
 | 15, 44 | Etiquetas y propiedades de página | Hecho | Propiedades de los 7 tipos de la app anterior; «Etiquetas» es una propiedad de selección múltiple (PR #40) | |
 | 37, 44 | Comentarios de página | Hecho | De unas palabras o de la página, con respuestas y «Resuelto» |  |
-| 44 | Permisos de página | Falta | Va con la colaboración | Después |
+| 44 | Permisos de página | Falta | Permisos solo por libreta, no por página | Después |
 | 37 | Panel de retroenlaces | Hecho | Pestaña «Enlaces», con menciones sin enlazar y enlaces rotos | |
 | 10, 42 | Galería de plantillas | Hecho | Solo escritorio y web |  |
 | 44 | Crear una página desde una plantilla | Hecho | |  |
-| 52 | Plantillas de la comunidad | Falta | | Después |
+| 52 | Plantillas de la comunidad | Falta | Plantillas propias, de Folio y por archivo; sin comunidad |
 | 3 | Bloque Spotify | Hecho | Tarjeta con vista previa y «Reproducir» con la cuenta conectada | 1.0 |
-| 29 | Bloque multimedia del sistema | Falta | Sale como tarjeta genérica | 1.0 |
+| 29 | Bloque multimedia del sistema | Falta | El bloque `systemMedia` sigue como tarjeta genérica | 1.0 |
 | 1 | Bandeja del sistema | Hecho | Icono provisional | |
 | 34 | Abrir Folio al iniciar el sistema | Hecho | Apagado por defecto; el arranque real lo prueba el dueño | |
 | 22, 25 | Varias libretas y cambio de libreta | Hecho | | |
 | 25 | Papelera de libretas | Hecho | 30 días | |
-| — | Idiomas de la interfaz (la anterior tenía 6) | A medias | Español e inglés; faltan los otros 4 | Beta |
+| — | Idiomas de la interfaz (la anterior tenía 6) | Hecho | Los seis idiomas, completos y elegibles en Ajustes | |
 
 ### Lo que tiene la nueva y no estaba en el inventario
 
@@ -1041,7 +1040,7 @@ No cuenta en los totales de arriba.
 | Enlaces a un bloque | Hecho | |
 | Secciones por libreta | Hecho | Como los teamspaces de Notion |
 | Ajustes por libreta | Hecho | |
-| Calendario con cuentas | A medias | iCloud y CalDAV; Microsoft sin probar con una cuenta real; falta Google |
+| Calendario con cuentas | A medias | iCloud, CalDAV y Microsoft (sin cuenta real); Google sale «Próximamente» |
 | Voces conocidas en las reuniones | Hecho | |
 | Quill con búsqueda en la web, y guardar una web como página | Hecho | Buscadores sin probar con claves reales |
 | Quill usa servidores MCP de otras apps | Hecho | |
