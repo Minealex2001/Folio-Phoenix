@@ -135,7 +135,12 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
     let today = today();
     let mut past = chat.past(at);
     let mut summary = past.summary.as_ref().map(|s| s.text.clone());
-    let need = |tools: bool| budget::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &past.history, tools, today);
+    let own = super::Prefs::read(&folio).own;
+    let need = |tools: bool| {
+        let mut n = budget::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &past.history, tools, today);
+        n.fixed += budget::tokens(&folio_quill::prompt::own_block(&own));
+        n
+    };
     let with = need(true);
     // Gemini Nano has no room for them, and Folio does not give them to it.
     let tools = kind != folio_llm::ProviderKind::Nano && budget::tools_fit(&with);
@@ -169,7 +174,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
     };
     chat.turn(at, |t| (t.sent, t.egress, t.end) = (sent, Some(set.provider.egress()), End::Going(doing)));
 
-    let opts = AskOptions { images, profile: memory.profile, summary, context_tokens: Some(context as u32), ..AskOptions::for_context(context) };
+    let opts = AskOptions { images, profile: memory.profile, own, summary, context_tokens: Some(context as u32), ..AskOptions::for_context(context) };
     let mut told = Instant::now();
     let mut on_token = |s: &str| {
         // Whoever was asking closed the notebook.

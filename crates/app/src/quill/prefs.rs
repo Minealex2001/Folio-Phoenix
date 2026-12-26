@@ -230,6 +230,8 @@ pub struct QuillPrefs {
     pub web: super::web_tools::WebPrefs,
     /// Quill Cloud: only providers of the European Union. On by default.
     pub cloud_eu: bool,
+    /// «Instrucciones propias»: what the user wants in every answer of the chat, in their words.
+    pub instructions: String,
 }
 
 /// «Quill en la esquina»: on by default; «Ocultar siempre» turns it off, «Ocultar en esta página» lists the page.
@@ -291,6 +293,7 @@ impl Default for QuillPrefs {
             copilot_tools: false,
             web: Default::default(),
             cloud_eu: true,
+            instructions: String::new(),
         }
     }
 }
@@ -485,6 +488,7 @@ impl QuillPrefs {
             external: super::ext_mcp::ExtPrefs::from_json(v.get("externalMcp")),
             copilot_tools: b("copilotTools", false),
             web: super::web_tools::WebPrefs::from_json(v.get("web")),
+            instructions: v.get("instructions").and_then(Value::as_str).unwrap_or_default().to_string(),
             cloud_eu: v.pointer("/cloud/eu").and_then(Value::as_bool).unwrap_or(d.cloud_eu),
         }
     }
@@ -513,6 +517,7 @@ impl QuillPrefs {
             "copilotTools": self.copilot_tools,
             "web": self.web.to_json(),
             "cloud": { "eu": self.cloud_eu },
+            "instructions": self.instructions,
         })
     }
 

@@ -402,7 +402,7 @@ impl QuillHub {
         let reserve = folio_quill::ask::AskOptions::for_context(context).max_tokens as usize;
         // as the question's thread decides (`tools_fit`): without the tools in a small context
         let instr = if with_tools + reserve + TOOLS_MIN_FREE <= context { with_tools } else { without };
-        let instructions = instr + if self.chat.temporary { 0 } else { self.ctx.profile };
+        let instructions = instr + if self.chat.temporary { 0 } else { self.ctx.profile } + budget::tokens(&folio_quill::prompt::own_block(&self.prefs.instructions));
         let text = self.input(surface).read(cx).value().to_string();
         let question = budget::tokens(&text) + budget::tokens(&format!("<sources>\n</sources>\n\n{}: ", folio_quill::prompt::QUESTION_LABEL)) + budget::MESSAGE_OVERHEAD;
         let images = self.compose.images.len();

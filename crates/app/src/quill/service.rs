@@ -286,6 +286,8 @@ pub struct QuillHub {
     pub(crate) convs: Vec<ConvMeta>,
     pub(crate) convs_loaded: bool,
     pub(crate) input_panel: Entity<TextArea>,
+    /// Ajustes › Quill › «Instrucciones propias».
+    pub(crate) own_area: Entity<TextArea>,
     pub(crate) input_full: Entity<TextArea>,
     pub(crate) conv_query: Entity<TextField>,
     pub(crate) rename_field: Entity<TextField>,
@@ -378,6 +380,7 @@ impl QuillHub {
         let input_full = cx.new(|cx| TextArea::new("quill-input-full", &tr!("quillset-service-input-full"), cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare().accept_pastes());
         let conv_query = cx.new(|cx| TextField::plain("quill-conv-search", &tr!("quillset-service-search-conversations"), cx).icon(folio_ui::IconName::Search).max_chars(80));
         let rename_field = cx.new(|cx| TextField::plain("quill-rename", &tr!("quillset-service-conversation-name"), cx).max_chars(120));
+        let own_area = cx.new(|cx| TextArea::new("quill-own", &tr!("quillset-set-own-hint"), cx).max_chars(folio_quill::prompt::OWN_MAX).max_lines(8).multiline());
         let key_field = cx.new(|cx| TextField::secret("quill-key", &tr!("quillset-service-paste-key"), cx).max_chars(400));
         let url_field = cx.new(|cx| TextField::plain("quill-url", "https://…", cx).max_chars(300));
         let ghe_field = cx.new(|cx| TextField::plain("quill-ghe", &tr!("quillset-service-ghe-placeholder"), cx).max_chars(260));
@@ -396,6 +399,12 @@ impl QuillHub {
             cx.subscribe(&key_field, |this, _, ev: &FieldEvent, cx| {
                 if matches!(ev, FieldEvent::Submit) {
                     this.setup_save_key(cx);
+                }
+            }),
+            cx.subscribe(&own_area, |this, a, ev: &FieldEvent, cx| {
+                let text = a.read(cx).value().to_string();
+                if matches!(ev, FieldEvent::Changed) && text != this.prefs.instructions {
+                    this.change_prefs(|p| p.instructions = text, cx);
                 }
             }),
             cx.subscribe(&input_panel, |this, _, ev: &FieldEvent, cx| this.on_input(Surface::Panel, ev, cx)),
@@ -448,6 +457,7 @@ impl QuillHub {
             convs: Vec::new(),
             convs_loaded: false,
             input_panel,
+            own_area,
             input_full,
             conv_query,
             rename_field,
@@ -622,6 +632,11 @@ impl QuillHub {
         let engine_model = |q: &QuillPrefs| (q.provider == Some(ProviderKind::Embedded)).then(|| q.model_for(ProviderKind::Embedded));
         let engine_changed = engine_model(&self.prefs).is_some() && engine_model(&p) != engine_model(&self.prefs);
         self.prefs = p;
+        // (it may come from another computer)
+        if self.own_area.read(cx).value() != self.prefs.instructions {
+            let text = self.prefs.instructions.clone();
+            self.own_area.update(cx, |a, cx| a.set_value(&text, cx));
+        }
         if engine_changed {
             self.engine.unload();
         }
@@ -972,6 +987,7 @@ impl QuillHub {
             writer: nb.writer.clone(),
             conversation_id: if self.chat.temporary { None } else { self.chat.conv_id.clone() },
             temporary: self.chat.temporary,
+            own: self.prefs.instructions.clone(),
             rules: folio_quill::tools::Action::ALL.into_iter().map(|a| (a, self.prefs.rule(a))).collect(),
             appearance: super::host::appearance_now(cx),
             external: self.prefs.external.clone(),
@@ -2006,9 +2022,12 @@ async fn ask_thread(
     let Past { mut history, titled, mut summary, covers } = past;
     let kind = provider.kind();
     let mut need = super::context::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &history, true);
+    let own = folio_quill::budget::tokens(&folio_quill::prompt::own_block(&host.own));
+    need.fixed += own;
     let tools = super::context::tools_fit(&need);
     if !tools {
         need = super::context::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &history, false);
+        need.fixed += own;
     }
     let mut compacted = 0;
     let plan = need.plan();
@@ -2098,6 +2117,7 @@ async fn ask_thread(
     if tools && !agent_tools && host.pictures {
         ext_specs.push(folio_quill::pictures::spec());
     }
+    let host_own = host.own;
     let chat_host = super::host::ChatHost {
         db: db.clone(),
         writer: host.writer,
@@ -2135,7 +2155,7 @@ async fn ask_thread(
             Some(h) => h,
             None => &mut no_tools,
         };
-        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host, &cancel, &mut on_token, &mut on_event).await
+        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, host_own, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host, &cancel, &mut on_token, &mut on_event).await
     };
     // the grounded searches' pages are always listed with the answer (Google's terms), and its suggestions shown
     let grounded = local.as_mut().and_then(|h| h.web.grounded.take());

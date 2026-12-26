@@ -79,6 +79,7 @@ impl QuillHub {
                         .control(Button::new("quill-set-corner-pages", tr!("quillset-set-show-all")).sm().outline().on_click(move |_, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.corner.hidden_pages.clear(), cx)))),
                 )
             })
+            .row(SettingsRow::new(tr!("quillset-set-own")).description(tr!("quillset-set-own-desc")).below(div().w_full().pt(tokens(cx).space_2).child(self.own_area.clone())))
             .into_any_element()
     }
 

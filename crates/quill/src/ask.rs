@@ -28,6 +28,8 @@ pub struct AskOptions {
     pub images: Vec<folio_llm::ImagePart>,
     /// The user's profile from the memory (`memory::profile`), always in the system prompt. Empty in a temporary chat.
     pub profile: Vec<crate::memory::ProfileFact>,
+    /// The user's own instructions for the chat ([`crate::prompt::own_block`]). Empty: none.
+    pub own: String,
     /// The model is an agent that brings its own tools (GitHub Copilot with «Dejar que Copilot use herramientas»):
     /// rule 4 says it may use them and that Folio asks first ([`crate::prompt::agent_tools_rule`]).
     pub agent_tools: bool,
@@ -40,7 +42,7 @@ pub struct AskOptions {
 
 impl Default for AskOptions {
     fn default() -> Self {
-        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new(), agent_tools: false, agent_folio: false, native_web_search: false }
+        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new(), own: String::new(), agent_tools: false, agent_folio: false, native_web_search: false }
     }
 }
 
@@ -124,6 +126,7 @@ pub async fn answer_with_more_later(
         // the ids the agent needs to change something with Folio's tools
         last.content = format!("{}{}", crate::prompt::sources_block_ids(sources), crate::prompt::question_line(question));
     }
+    crate::prompt::add_own(&mut messages, &opts.own);
     crate::prompt::add_profile(&mut messages, &opts.profile);
     add_summary(&mut messages, opts.summary.as_deref());
     crate::prompt::attach_images(&mut messages, &opts.images);
@@ -191,6 +194,7 @@ pub async fn answer_with_tools_later(
     on_event: &mut dyn FnMut(AgentEvent),
 ) -> Result<TurnResult, LlmError> {
     let mut messages = build_messages_tools(question, history, sources, today, opts.history_chars);
+    crate::prompt::add_own(&mut messages, &opts.own);
     crate::prompt::add_profile(&mut messages, &opts.profile);
     add_summary(&mut messages, opts.summary.as_deref());
     crate::prompt::attach_images(&mut messages, &opts.images);
@@ -218,7 +222,7 @@ pub async fn answer_with_tools_later(
         },
         sources: sources.to_vec(),
         taint: Taint::default(),
-        read_only_system: Some(system_prompt(today) + &crate::prompt::profile_block(&opts.profile) + &summary),
+        read_only_system: Some(system_prompt(today) + &crate::prompt::own_block(&opts.own) + &crate::prompt::profile_block(&opts.profile) + &summary),
     };
     run_turn_later(provider, &input, tools, host, cancel, on_token, on_event).await
 }

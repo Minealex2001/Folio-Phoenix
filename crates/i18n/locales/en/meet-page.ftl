@@ -44,6 +44,18 @@ meet-page-add-marker = Add a marker here
 meet-page-add-marker-why = Play the audio or pick a transcript line
 meet-page-markers = Markers
 meet-page-no-markers = No markers yet. Play the audio or pick a line and add one at that moment.
+meet-page-talk = Who talked
+meet-page-talk-share = { $pct }%
+meet-page-talk-turns = { $count ->
+    [one] 1 turn
+   *[other] { $count } turns
+}
+meet-page-talk-longest = longest, { $time }
+meet-page-talk-questions = { $count ->
+    [one] 1 question
+   *[other] { $count } questions
+}
+meet-page-talk-pace = { $count } words per minute
 meet-page-add-note = Add a note
 meet-page-remove-marker = Remove the marker
 meet-page-ask = Ask

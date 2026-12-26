@@ -31,6 +31,8 @@ use crate::meeting_live::{Live, Phase};
 use crate::meetings_ui::{minute_link, speaker_chip, speaker_colors};
 use crate::page::PageView;
 
+#[path = "meeting_page_talk.rs"]
+mod talk_card;
 #[path = "meeting_page_voices.rs"]
 mod voices_card;
 
@@ -1594,6 +1596,7 @@ impl MeetingPage {
         if !m.bookmarks.is_empty() {
             out.push(c.into_any_element());
         }
+        out.extend(self.talk_section(t));
         out
     }
 

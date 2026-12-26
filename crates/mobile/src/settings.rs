@@ -93,6 +93,7 @@ fn knows(k: &str, kept: &Kept) -> bool {
     let one = LOOKS.contains(&k)
         || k.starts_with("phone/")
         || k == "quill/active"
+        || k == "quill/instructions"
         || k.starts_with("quill/connections/")
         || k.starts_with("quill/permissions/")
         || k.strip_prefix(SECRET).is_some_and(|e| e.starts_with("quill/connection/"));
@@ -292,6 +293,7 @@ fn name_of(k: &str, v: &str) -> String {
         "app/accent" => tr!("shell-settings-accent"),
         "app/titleFont" => tr!("shell-settings-title-font"),
         "app/language" => tr!("language-title"),
+        "quill/instructions" => tr!("quillset-set-own"),
         "quill/active" => tr!("cloud-prefs-model"),
         "phone/tools" => tr!("cloud-prefs-phone-bar"),
         "phone/pull" => tr!("shell-phone-pull"),

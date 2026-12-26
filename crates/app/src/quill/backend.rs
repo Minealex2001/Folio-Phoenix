@@ -383,6 +383,8 @@ pub struct HostSetup {
     pub conversation_id: Option<String>,
     /// Temporary chat: no memory; same permissions.
     pub temporary: bool,
+    /// The user's own instructions.
+    pub own: String,
     pub rules: std::collections::HashMap<folio_quill::tools::Action, folio_quill::tools::Rule>,
     pub appearance: folio_quill::tools::AppearanceChange,
     /// Other apps' MCP servers enabled for Quill (`ext_mcp.rs`): their tools are offered with Quill's own.
@@ -575,6 +577,7 @@ pub async fn answer(
     sources: &[Source],
     images: Vec<folio_llm::ImagePart>,
     profile: Vec<folio_quill::memory::ProfileFact>,
+    own: String,
     context_tokens: usize,
     summary: Option<String>,
     tools: bool,
@@ -591,6 +594,7 @@ pub async fn answer(
     let opts = folio_quill::ask::AskOptions {
         images,
         profile,
+        own,
         summary,
         context_tokens: Some(context_tokens as u32),
         agent_tools,

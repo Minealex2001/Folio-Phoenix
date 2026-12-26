@@ -1907,7 +1907,7 @@ estaba ya antes», no solo por MCP.
 | 4 | Medios: visor de PDF, vídeo y audio en la página, marcadores con título e icono | Maqueta antes |
 | 5 | Inicio y aspecto: módulos que se ordenan y se ocultan, OLED, más acentos, iconos importados, ca, eu, gl y pt | Maqueta antes |
 | 6 | Copias: WebDAV, carpeta de red, incrementales | Hecho (2026-12-25) |
-| 7 | Quill y reuniones: modo Plan, flujos, instrucciones propias, asistente en directo, métricas por hablante | |
+| 7 | Quill y reuniones: modo Plan, flujos, instrucciones propias, asistente en directo, métricas por hablante | A medias (2026-12-26): instrucciones y métricas hechas; lo demás, con la maqueta sin validar |
 | 8 | Integraciones: Google Calendar, Jira, GitHub, GitLab, Trello, YouTrack, Slack, Teams, Discord, Spotify, control de medios | |
 | 9 | Comentarios y chat al compartir, y repaso pantalla por pantalla | Maqueta antes |
 
@@ -1977,3 +1977,13 @@ estaba ya antes», no solo por MCP.
 - Probado en Linux bajo Xvfb contra un servidor WebDAV de prueba y una carpeta: contraseña mala, dirección sin https, enviar,
   restaurar, servidor apagado y dejar de usarlo. Sin probar: un NAS de verdad, el llavero (allí no había) y una libreta con contraseña
   en la app.
+
+### Bloque 7: Quill y reuniones (a medias)
+
+- **«Quién habló»** (`meeting_page_talk.rs`, `folio_core::meeting::talk`): tiempo, porcentaje, intervenciones, la más larga, preguntas y
+  palabras por minuto de cada voz, en la página de la reunión a partir de dos voces. Todos los porcentajes de Reuniones salen ahora de esa cuenta
+  (tiempo hablado, no palabras).
+- **Instrucciones propias** (Ajustes › Quill › General; `QuillPrefs::instructions`, `folio_quill::prompt::own_block`): hasta 2.000
+  caracteres, solo para el chat, en todos los equipos y también en Android (allí se siguen, no se escriben). No cambian las reglas de seguridad ni
+  los permisos.
+- **Plan, flujos y ayuda en la reunión:** maqueta `crates/ui/mockup/quill-plan/`, sin validar. Sin hacer.

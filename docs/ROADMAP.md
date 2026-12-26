@@ -517,7 +517,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 20 | Asistentes del evento como nombres de hablante | Hecho | ICS, Microsoft y calendario del sistema; macOS «solo compila» | |
 | 20 | Saltar silencios al reproducir y coincidencias de búsqueda en la barra | Hecho | | |
 | 20 | Recortar el audio y guardarlo como WAV | Hecho | Sin probar en la app con una libreta cifrada | |
-| 20, 50 | Métricas: tiempo de palabra por hablante y duración | Falta | | Beta |
+| 20, 50 | Métricas: tiempo de palabra por hablante y duración | Hecho | «Quién habló» en la página de la reunión | Beta |
 
 ### §21 Colaboración en tiempo real
 
@@ -563,7 +563,7 @@ dictado y chat temporal.
 | 23 | Subtítulo fijo «Asistente IA» | A medias | Quill tiene mascota y nombre; sin ese subtítulo | Beta |
 | 23 | Marca «generado por IA» en los bloques, que se quita al editar | A medias | Los cambios de Quill quedan en el historial con su etiqueta; sin marca en el bloque | Beta |
 | 23 | Ajustes › IA básico: estado, comparativa nube y local, proveedor y modelo | Hecho | Ajustes › Quill |  |
-| 23 | Ajustes › IA experiencia: pensamiento, vista dividida, Copilot, instrucciones propias | A medias | Copilot por ACP y modelo por función; sin instrucciones propias | Beta |
+| 23 | Ajustes › IA experiencia: pensamiento, vista dividida, Copilot, instrucciones propias | A medias | Copilot por ACP, modelo por función e instrucciones propias; sin vista dividida | Beta |
 | 23 | Ajustes › IA avanzado: ventana de contexto, endpoint, clave, tiempo de espera, lista de modelos | Hecho | Claves solo en el llavero |  |
 | 23 | Proveedor Ollama | Hecho |  |  |
 | 23 | Proveedor LM Studio | Hecho |  |  |

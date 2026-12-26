@@ -43,7 +43,7 @@ const MEET: [&str; 17] = [
     "calPrepMin", "calEndAsk", "calNotesNewTab", "callDetect", "callMuted",
 ];
 /// Of `quill.json`, those that are one value.
-const QUILL: [&str; 7] = ["enabled", "cloud/eu", "corner/shown", "corner/inRail", "web/enabled", "web/engine", "web/searxngUrl"];
+const QUILL: [&str; 8] = ["enabled", "instructions", "cloud/eu", "corner/shown", "corner/inRail", "web/enabled", "web/engine", "web/searxngUrl"];
 
 pub const LOOK: &str = "look";
 pub const AI: &str = "quill";
@@ -832,6 +832,7 @@ pub fn name_of(k: &str, v: &str, w: &str) -> String {
         "quill/corner/shown" => tr!("quillset-set-corner"),
         "quill/corner/inRail" => tr!("quillset-set-corner-where"),
         "quill/cloud/eu" => tr!("quillset-cloud-eu"),
+        "quill/instructions" => tr!("quillset-set-own"),
         "quill/active" => tr!("cloud-prefs-model"),
         _ if k.starts_with("app/homeHeader/") => tr!("shell-settings-home-header"),
         _ if k.starts_with("meet/") => tr!("cloud-prefs-meetings"),

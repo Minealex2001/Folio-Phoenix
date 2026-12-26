@@ -154,6 +154,8 @@ struct Prefs {
     picks: HashMap<String, String>,
     /// Quill Cloud: not only the European Union.
     cloud_far: bool,
+    /// The user's own instructions, written on a computer.
+    own: String,
 }
 
 /// Quill Cloud's connection, in every device (the desktop's `CLOUD_ID`).
@@ -183,6 +185,7 @@ impl Prefs {
             conns: v.get("connections").and_then(Value::as_object).map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default(),
             picks: words("picks"),
             cloud_far: v.get("cloudFar").and_then(Value::as_bool).unwrap_or(false),
+            own: v.get("own").and_then(Value::as_str).unwrap_or_default().to_string(),
         }
     }
 
@@ -194,7 +197,7 @@ impl Prefs {
 
     fn write(&self, me: &Inner) -> Res<()> {
         let rules: HashMap<&str, &str> = self.rules.iter().filter_map(|(a, r)| Some((a.id(), match r { Rule::Always => "always", Rule::Never => "never", Rule::Ask => return None }))).collect();
-        let v = json!({ "provider": self.provider.map(ProviderKind::id), "models": self.models, "regions": self.regions, "rules": rules, "connections": self.conns, "picks": self.picks, "cloudFar": self.cloud_far });
+        let v = json!({ "provider": self.provider.map(ProviderKind::id), "models": self.models, "regions": self.regions, "rules": rules, "connections": self.conns, "picks": self.picks, "cloudFar": self.cloud_far, "own": self.own });
         let to = me.data.join("quill.json");
         let new = me.data.join("quill.json.new");
         std::fs::write(&new, serde_json::to_vec(&v)?)?;
@@ -528,6 +531,7 @@ pub(crate) fn shared(me: &Inner, out: &mut Here) {
     };
     out.insert("quill/active".into(), active);
     out.insert("quill/cloud/eu".into(), if p.cloud_far { Mine::Is("false".into()) } else { Mine::Plain });
+    out.insert("quill/instructions".into(), if p.own.is_empty() { Mine::Plain } else { Mine::Is(json!(p.own).to_string()) });
     for (a, r) in &p.rules {
         let word = match r { Rule::Always => "always", Rule::Never => "never", Rule::Ask => continue };
         out.insert(format!("quill/permissions/{}", a.id()), Mine::Is(json!(word).to_string()));
@@ -597,6 +601,7 @@ pub(crate) fn take(me: &Inner, came: &[(String, String)]) -> Res<()> {
                         _ => p.rules.remove(&a),
                     };
                 }
+                (None, v) if *k == "instructions" => p.own = v.as_ref().and_then(Value::as_str).unwrap_or_default().to_string(),
                 _ => {}
             }
         }

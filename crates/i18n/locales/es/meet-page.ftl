@@ -44,6 +44,18 @@ meet-page-add-marker = Añadir marcador aquí
 meet-page-add-marker-why = Reproduce el audio o elige una línea de la transcripción
 meet-page-markers = Marcadores
 meet-page-no-markers = No hay marcadores. Reproduce el audio o elige una línea y añade uno en ese momento.
+meet-page-talk = Quién habló
+meet-page-talk-share = { $pct } %
+meet-page-talk-turns = { $count ->
+    [one] 1 intervención
+   *[other] { $count } intervenciones
+}
+meet-page-talk-longest = la más larga, { $time }
+meet-page-talk-questions = { $count ->
+    [one] 1 pregunta
+   *[other] { $count } preguntas
+}
+meet-page-talk-pace = { $count } palabras por minuto
 meet-page-add-note = Añadir una nota
 meet-page-remove-marker = Quitar el marcador
 meet-page-ask = Preguntar
