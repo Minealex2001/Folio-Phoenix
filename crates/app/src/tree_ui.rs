@@ -525,7 +525,7 @@ impl FolioApp {
             let path = crate::tree::ancestors(&self.depths, r)
                 .into_iter()
                 .map(|a| match (&self.rows[a].emoji, self.rows[a].section) {
-                    (Some(e), true) => format!("{e} {}", self.rows[a].display_title()),
+                    (Some(e), true) => folio_core::icon::named(Some(e), &self.rows[a].display_title()),
                     _ => self.rows[a].display_title().to_string(),
                 })
                 .collect::<Vec<_>>()
@@ -542,7 +542,7 @@ impl FolioApp {
             });
         }
         let title = self.rows[ix].display_title();
-        let view = cx.new(|cx| MoveDialog::new(title, all, window, cx));
+        let view = cx.new(|cx| MoveDialog::new(title, all, cx));
         let moving = id.to_string();
         let sub = cx.subscribe(&view, move |this, _, ev: &MoveEvent, cx| match ev {
             MoveEvent::Pick(parent) => {
@@ -698,6 +698,36 @@ impl FolioApp {
                 }
                 Ok(Err(e)) => this.toast(tr!("views-tree-err-folder-create", error = e.to_string()), ToastTone::Danger, None, cx),
                 Err(_) => this.toast(tr!("views-tree-err-folder-create-timeout"), ToastTone::Danger, None, cx),
+            })
+            .ok();
+        }));
+    }
+
+    /// «Duplicar»: a copy after it, with the pages under it.
+    pub(crate) fn duplicate_page(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.cloud_read_only(cx) {
+            return;
+        }
+        let (Some(w), Some(row)) = (self.writer.clone(), self.rows.iter().find(|r| r.id == id)) else { return };
+        let title = tr!("common-copy-of", name = row.title.as_ref());
+        let (id, folder) = (id.to_string(), row.folder);
+        let rx = w.run_job("duplicate page", move |s| s.duplicate_page(&id, true, &title));
+        self.tree_ui.op = Some(cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(60)) }).await;
+            this.update(cx, |this, cx| match r {
+                Ok(Ok(new)) => {
+                    this.after_tree.push(Box::new(move |this, cx| {
+                        if let Some(ix) = this.rows.iter().position(|r| r.id == new) {
+                            this.reveal_row(ix);
+                        }
+                        if !folder {
+                            this.go_to(&new, crate::app::Dest::Current, None, false, cx);
+                        }
+                    }));
+                    this.reload_tree(None, cx);
+                }
+                Ok(Err(e)) => this.toast(tr!("views-tree-err-duplicate", error = e.to_string()), ToastTone::Danger, None, cx),
+                Err(_) => this.toast(tr!("views-tree-err-change-timeout"), ToastTone::Danger, None, cx),
             })
             .ok();
         }));

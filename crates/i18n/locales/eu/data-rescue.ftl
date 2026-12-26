@@ -1,0 +1,22 @@
+### Una libreta que no se abre, o cuyo archivo está dañado (`rescue.rs`).
+data-rescue-title = Ezin izan da «{ $name }» ireki
+data-rescue-damaged = Koadernoaren fitxategia hondatuta dago.
+data-rescue-hint = Ez da hartako ezer ezabatzen ez aldatzen.
+data-rescue-go = Erreskatatu ahal dena
+data-rescue-go-detail = Koaderno berri batean.
+data-rescue-latest = Leheneratu azken kopia
+data-rescue-other-copy = Beste kopia bat…
+data-rescue-retry = Saiatu berriro
+data-rescue-folder = Ireki bere karpeta
+data-rescue-running = Koadernoa erreskatatzen
+data-rescue-running-detail = Irakur daitekeen guztia irakurtzen…
+data-rescue-done = Koadernoa erreskatatuta
+data-rescue-pages = Orriak
+data-rescue-untitled = Izenbururik gabe
+data-rescue-some-lost = Zati bat ezin zen irakurri. Koaderno hondatua zegoen lekuan dago.
+data-rescue-all = Dena irakurri ahal izan da.
+data-rescue-failed = Ezin izan da ezer erreskatatu: { $error }
+data-rescue-name = { $name } (erreskatatua)
+data-rescue-lost-page = Berreskuratutako orria
+data-rescue-found = Koaderno honen fitxategiak kalteak ditu.
+data-rescue-found-go = Erreskatatu

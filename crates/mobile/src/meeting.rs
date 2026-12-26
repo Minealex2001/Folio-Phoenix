@@ -29,15 +29,11 @@ use folio_store::attachments::{ReadSeek, attachment_hash_from_path};
 use folio_store::{BlockPatch, Store};
 use serde_json::{Value, json};
 
-use crate::notebook::Notebook;
+use crate::notebook::{Notebook, now_ms};
 use crate::{Folio, Inner, Problem, Result, lock, tr};
 
 /// The ones a phone can run (`models::CATALOG`).
 const MODELS: [&str; 3] = ["base-q8_0", "small-q5_1", "tiny"];
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
-}
 
 fn uuid() -> String {
     folio_cloud_proto::Uuid::new_v4().to_string()
@@ -638,11 +634,10 @@ fn put(s: &mut Store, page: &str, b: Block) -> Res<()> {
     Ok(())
 }
 
-/// The folder of the meetings, with its name in either language.
+/// The folder of the meetings, with its name in any language.
 fn folder(s: &mut Store) -> Res<String> {
-    use folio_i18n::Lang::*;
     let name = folio_i18n::tr!("meet-glue-folder");
-    for n in [name.clone(), folio_i18n::tr_in(Es, "meet-glue-folder", None), folio_i18n::tr_in(En, "meet-glue-folder", None)] {
+    for n in std::iter::once(name.clone()).chain(folio_i18n::Lang::ALL.iter().map(|l| folio_i18n::tr_in(*l, "meet-glue-folder", None))) {
         if let Some(f) = s.find_root_page_by_title(&n)? {
             return Ok(f);
         }
@@ -689,7 +684,7 @@ pub struct Lost {
 }
 
 impl Notebook {
-    fn inner(&self) -> Res<Arc<Inner>> {
+    pub(crate) fn inner(&self) -> Res<Arc<Inner>> {
         self.folio().context("folio is closed")
     }
 

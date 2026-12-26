@@ -7,12 +7,16 @@
      The system-audio tap is covered by NSAudioCaptureUsageDescription in Info.plist (no entitlement).
      «Calendario del sistema» reads the Mac's Calendar with EventKit: with the hardened runtime that needs the
      calendars entitlement (Folio only reads; EventKit has no read-only access).
-     https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.personal-information.calendars -->
+     https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.personal-information.calendars
+     The music looks at what Music and Spotify play, and pauses them, with Apple events.
+     https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.automation.apple-events -->
 <plist version="1.0">
 <dict>
     <key>com.apple.security.device.audio-input</key>
     <true/>
     <key>com.apple.security.personal-information.calendars</key>
+    <true/>
+    <key>com.apple.security.automation.apple-events</key>
     <true/>
 </dict>
 </plist>

@@ -99,3 +99,4 @@ onb-lines-095 = What you tell me, I won't forget.
 onb-lines-096 = I'll ask you every time.
 onb-lines-097 = I'll do it without asking. You can always undo it.
 onb-lines-098 = That one, I won't touch.
+onb-lines-accent = I like that one too.

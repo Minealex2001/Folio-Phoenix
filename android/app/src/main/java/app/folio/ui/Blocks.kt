@@ -1,8 +1,13 @@
 package app.folio.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.BitmapFactory
+import android.view.inputmethod.InputConnectionWrapper
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
@@ -34,32 +39,29 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
-import android.view.inputmethod.InputConnectionWrapper
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.InterceptPlatformTextInput
-import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -68,14 +70,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
@@ -89,12 +103,16 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
+import app.folio.core.codeLanguage
+import app.folio.core.codeLanguages
+import app.folio.core.codeRuns
 import app.folio.core.pieces
 import app.folio.core.tr
 import kotlinx.coroutines.withContext
@@ -103,13 +121,24 @@ import kotlinx.coroutines.withContext
 fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
     val r = l.row
     val left by animateDpAsState((r.depth.toInt().coerceAtMost(8) * 22).dp, label = "depth")
-    Row(Modifier.fillMaxWidth().padding(start = left)) {
+    val ground = r.ground?.let { groundOf(it) }
+    val behind by animateColorAsState(ground ?: Color.Transparent, label = "ground")
+    Row(Modifier.fillMaxWidth().padding(start = left).then(if (ground != null) Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp)).background(behind).padding(horizontal = 10.dp, vertical = 3.dp) else Modifier)) {
         when (r.kind) {
             "divider" -> androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 14.dp), color = colors.lineStrong)
-            "image" -> Picture(phone, r.picture, r.label)
+            "toc" -> if (still) Told(r) else Index(phone, page)
+            "breadcrumb" -> if (still) Told(r) else Crumbs(phone, page)
+            "pageEmbed" -> if (still) Way(phone, r) else PageInside(phone, page, l)
+            "image" -> if (r.picture == null && r.way != null) Way(phone, r) else Picture(phone, r.picture, r.label, r.wide)
             "bullet" -> { Mark { Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(colors.second)) }; Words(phone, page, l) }
             "numbered" -> { Mark { Text("${r.number}.", color = colors.second, style = MaterialTheme.typography.bodyMedium) }; Words(phone, page, l) }
-            "toggle" -> { Mark { Glyph("chevron-down", null, size = 16.dp, tint = colors.faint) }; Words(phone, page, l) }
+            "toggle" -> {
+                val shut = !still && l.id in page.folded
+                val turn by animateFloatAsState(if (shut) -90f else 0f, label = "fold")
+                val say = tr(if (shut) "mobile-unfold" else "mobile-fold")
+                Box(Modifier.offset(x = (-9).dp).size(35.dp, 40.dp).then(if (still) Modifier else Modifier.clickable(role = Role.Button) { page.fold(l) }.semantics { contentDescription = say }), Alignment.Center) { Glyph("chevron-down", null, Modifier.rotate(turn), size = 16.dp, tint = colors.faint) }
+                Box(Modifier.offset(x = (-9).dp)) { Words(phone, page, l) }
+            }
             "todo", "task" -> {
                 Tick(r.done, l.text, Modifier.offset(x = (-9).dp).padding(end = 0.dp), r.kind == "task", page.writable && !still) { page.tick(l) }
                 Column(Modifier.weight(1f).offset(x = (-9).dp).padding(top = 5.dp)) {
@@ -119,15 +148,19 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
             }
             "quote" -> { val c = colors.accent; Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).drawBehind { drawRoundRect(c, Offset.Zero, androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())) }.padding(start = 14.dp)) { Words(phone, page, l) } }
             "callout" -> Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.accentSoft).padding(14.dp, 8.dp)) {
-                Box(Modifier.width(28.dp).padding(top = 5.dp)) { r.icon?.takeIf { i -> i.none { it in 'a'..'z' } }?.let { Text(it) } ?: Glyph("info", null, size = 18.dp, tint = colors.accent) }
+                Box(Modifier.width(28.dp).padding(top = 5.dp)) { if (!iconLook(r.icon, 20.dp) { Text(it) }) Glyph("info", null, size = 18.dp, tint = colors.accent) }
                 Words(phone, page, l)
             }
-            "code" -> Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.sunken).border(1.dp, colors.line, RoundedCornerShape(12.dp)).padding(14.dp, 8.dp)) { Words(phone, page, l) }
+            "code" -> Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.sunken).border(1.dp, colors.line, RoundedCornerShape(12.dp))) {
+                CodeHead(phone, page, l, still)
+                Box(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) { Words(phone, page, l) }
+            }
             "canvas" -> if (still) Told(r) else BoardCard(phone, page, l.id)
             "meeting_note" -> if (still) Told(r) else MeetingCard(phone, page, l.id)
             "table" -> if (still) Told(r) else GridCard(phone, page, l)
             "kanban" -> if (still) Told(r) else KanbanBlock(phone, page, l)
             "database" -> if (still) Told(r) else DataCard(phone, page, l)
+            "drive" -> if (still) Told(r) else DriveCard(phone, page, l)
             "equation", "mermaid" -> Drawn(phone, page, l, still)
             "column_list" -> if (still) Told(r) else Columns(phone, page, l)
             "template_button" -> if (still) Told(r) else TemplateButton(phone, page, l)
@@ -135,6 +168,49 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
             else -> if (r.way != null) Way(phone, r) else if (r.writable || r.label.isEmpty()) Words(phone, page, l) else Told(r)
         }
     }
+}
+
+/** The language of the code, which is changed here, and its copy. */
+@Composable
+private fun CodeHead(phone: Phone, page: PageState, l: Line, still: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    val c = LocalContext.current
+    val now = l.row.language.orEmpty()
+    val name = remember(now) { codeLanguage(now) }
+    val copied = tr("mobile-copied")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, Modifier.clip(RoundedCornerShape(8.dp)).then(if (page.writable && !still) Modifier.clickable(role = Role.Button) { open = true } else Modifier).padding(14.dp, 9.dp), colors.faint, style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.weight(1f))
+        if (!still) IconBtn("copy", tr("mobile-copy"), size = 36.dp) { c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", l.text)); phone.notice = copied }
+    }
+    if (open) Sheet({ open = false }) {
+        var ask by remember { mutableStateOf("") }
+        val all = remember { codeLanguages() }
+        Field(ask, tr("editor-blocks-menu-language"), hint = tr("mobile-search")) { ask = it }
+        LazyColumn(Modifier.padding(top = 8.dp).heightIn(max = 420.dp)) {
+            items(all.filter { it.name.contains(ask.trim(), true) }, { it.id }) { x -> Item(x.name, onClick = { open = false; page.flush(); page.within { setLanguage(page.id, l.id, x.id) } }) { if (x.id == now) Glyph("check", null, size = 18.dp, tint = colors.accent) } }
+        }
+    }
+}
+
+/** Past this, code is only text: it is painted again with every letter. */
+private const val PAINTED = 20_000
+
+private fun runsOf(language: String, text: String) = if (text.length > PAINTED) emptyList() else codeRuns(language, text)
+
+private fun codeInk(look: String, c: Colors) = when (look) {
+    "comment" -> c.faint
+    "keyword" -> c.accentText
+    "string" -> Colors.accents(c.content.red < .5f).getValue("amber")
+    "number", "literal" -> Colors.accents(c.content.red < .5f).getValue("violet")
+    "removed" -> c.danger
+    else -> c.info
+}
+
+@Composable
+private fun painted(language: String, text: String): AnnotatedString {
+    val c = colors
+    return remember(language, text, c) { AnnotatedString(text, runsOf(language, text).map { AnnotatedString.Range(SpanStyle(color = codeInk(it.look, c)), it.start.toInt(), it.end.toInt()) }) }
 }
 
 /** What the phone does not show yet: what it is. */
@@ -149,6 +225,27 @@ private fun Told(r: app.folio.core.BlockRow) = Row(
 @Composable
 private fun Mark(content: @Composable () -> Unit) = Box(Modifier.width(26.dp).height(34.dp), Alignment.CenterStart) { content() }
 
+/** The colour of the words of a block: the roles of the desktop (`crates/app/src/appearance.rs`). */
+@Composable
+internal fun tintOf(role: String): Color? = when (role) {
+    "subtle" -> colors.muted
+    "primary" -> colors.accentText
+    "secondary" -> colors.info
+    "tertiary" -> Colors.accents(colors.content.red < .5f).getValue("violet")
+    "error" -> colors.danger
+    "success" -> colors.accent
+    "warning" -> colors.warning
+    else -> null
+}
+
+/** And that of what is behind them. */
+@Composable
+internal fun groundOf(role: String): Color? = when (role) {
+    "surface", "subtle" -> colors.surface
+    "primary" -> colors.accentSoft
+    else -> tintOf(role)?.copy(alpha = .16f)
+}
+
 @Composable
 private fun style(l: Line): TextStyle {
     val t = MaterialTheme.typography
@@ -158,7 +255,7 @@ private fun style(l: Line): TextStyle {
         "h3" -> t.titleLarge.copy(fontSize = 18.sp, lineHeight = 25.sp, color = colors.strong)
         "code" -> t.bodyMedium.copy(fontFamily = mono, fontSize = 13.5.sp, color = colors.text)
         else -> t.bodyLarge.copy(color = colors.text)
-    }
+    }.let { b -> val f = l.row.scale; val c = l.row.tint?.let { tintOf(it) } ?: b.color; if (f == 1f) b.copy(color = c) else b.copy(color = c, fontSize = b.fontSize * f, lineHeight = b.lineHeight * f) }
     return if (l.row.done) base.copy(color = colors.faint, textDecoration = TextDecoration.LineThrough) else base
 }
 
@@ -187,7 +284,7 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
     val around = Modifier.fillMaxWidth().padding(top = top, bottom = 5.dp).heightIn(min = 24.dp)
     if (page.focus != l.id || !l.row.writable) {
         val code = l.row.kind == "code"
-        val shown = if (code) AnnotatedString(l.text) else rich(l.text) { link -> open(phone, link) }
+        val shown = if (code) painted(l.row.language.orEmpty(), l.text) else said(phone, l, rich(l.text) { link -> open(phone, link) })
         val laid = remember { arrayOfNulls<TextLayoutResult>(1) }
         val write = { at: Offset? ->
             if (l.row.writable) {
@@ -200,7 +297,7 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
         Text(
             // What is only read leaves the touch to what it is in.
             shown, if (l.row.writable) around.pointerInput(l) { detectTapGestures { write(it - Offset(0f, top.toPx())) } }.semantics { onClick { write(null); true } } else around,
-            style = style, onTextLayout = { laid[0] = it },
+            style = style, inlineContent = formulas(l.text, style.fontSize), onTextLayout = { laid[0] = it },
         )
         return
     }
@@ -208,12 +305,33 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
     LaunchedEffect(Unit) { r.requestFocus() }
     val changed = remember(l) { InputTransformation { page.typed(l, this) } }
     val say = tr("mobile-write-hint")
+    val c = colors
+    val language = l.row.language
+    val paint = remember(language, c) { if (language == null) null else OutputTransformation { for (r in runsOf(language, asCharSequence().toString())) addStyle(SpanStyle(color = codeInk(r.look, c)), r.start.toInt(), r.end.toInt()) } }
     Backspace(page, l) { BasicTextField(
         l.state, around.onPreviewKeyEvent { it.key == Key.Backspace && it.type == KeyEventType.KeyDown && page.backspace(l) }.focusRequester(r).onFocusChanged { if (!it.isFocused) page.flush() }.semantics { contentDescription = say },
-        inputTransformation = changed, textStyle = style, cursorBrush = SolidColor(colors.accent),
+        inputTransformation = changed, outputTransformation = paint, textStyle = style, cursorBrush = SolidColor(colors.accent),
         keyboardOptions = KeyboardOptions(if (l.row.kind == "code") KeyboardCapitalization.None else KeyboardCapitalization.Sentences, autoCorrectEnabled = l.row.kind != "code"),
         decorator = { inner -> Box { if (l.text.isEmpty()) Text(say, style = style.copy(color = colors.faint, textDecoration = null)); inner() } },
     ) }
+}
+
+/** [text] with what somebody commented on marked: touching it opens the comments. */
+@Composable
+private fun said(phone: Phone, l: Line, text: AnnotatedString): AnnotatedString {
+    val quotes = phone.talks.now?.remarks.orEmpty().filter { it.block == l.id && !it.done && it.quote.isNotBlank() }.map { it.quote }
+    val c = colors
+    if (quotes.isEmpty()) return text
+    return remember(text, quotes, c) {
+        buildAnnotatedString {
+            append(text)
+            for (q in quotes) {
+                val words = pieces(q).joinToString("") { it.text }
+                val at = text.text.indexOf(words)
+                if (words.isNotEmpty() && at >= 0) addLink(LinkAnnotation.Clickable("comment", TextLinkStyles(SpanStyle(background = c.accentSoft, textDecoration = TextDecoration.Underline))) { phone.page?.talk = true }, at, at + words.length)
+            }
+        }
+    }
 }
 
 /** Where the [n]th letter of [shown] is in [raw], which has the marks too. */
@@ -229,9 +347,9 @@ internal fun rawOffset(raw: String, shown: String, n: Int): Int {
 }
 
 internal fun open(phone: Phone, link: String) {
-    val page = link.removePrefix("folio://open/")
-    if (page != link) return phone.go(Place.Page(page.substringBefore('#')))
-    // Only what a browser or the mail opens: a link in a note cannot start any other app.
+    if (link.startsWith("folio:")) return phone.follow(link)
+    // Only what a browser, the mail or the dialler opens: a link in a note cannot start any other app, nor call.
+    if (link.startsWith("tel:")) runCatching { phone.getApplication<android.app.Application>().startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse(link)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
     if (link.startsWith("https://") || link.startsWith("http://") || link.startsWith("mailto:")) runCatching {
         phone.getApplication<android.app.Application>().startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }
@@ -256,6 +374,7 @@ fun rich(text: String, onLink: ((String) -> Unit)? = null): AnnotatedString {
                     color = if (p.link != null) c.accent else Color.Unspecified,
                     textDecoration = if (lines.isEmpty()) null else TextDecoration.combine(lines),
                 )
+                if (p.math) { withStyle(SpanStyle(fontFamily = mono)) { appendInlineContent("math:${p.text}", p.text) }; continue }
                 val link = p.link
                 if (link != null && onLink != null) withLink(LinkAnnotation.Clickable(link, TextLinkStyles(s)) { onLink(link) }) { append(p.text) }
                 else withStyle(s) { append(p.text) }
@@ -264,14 +383,40 @@ fun rich(text: String, onLink: ((String) -> Unit)? = null): AnnotatedString {
     }
 }
 
+/** A picture of the notebook, once it is here. */
 @Composable
-private fun Picture(phone: Phone, hash: String?, label: String) {
+internal fun pictureOf(phone: Phone, hash: String?, most: Int = 1400): ImageBitmap? {
     val nb = phone.notebook
     val bitmap by produceState<ImageBitmap?>(null, hash, phone.files) {
-        if (value == null && hash != null && nb != null) value = withContext(phone.calls) { runCatching { nb.picture(hash) }.getOrNull()?.let(::decode) }
+        if (value == null && hash != null && nb != null) value = withContext(phone.calls) { runCatching { nb.picture(hash) }.getOrNull()?.let { decode(it, most) } }
     }
-    val b = bitmap
-    if (b != null) Image(b, label, Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillWidth)
+    return bitmap
+}
+
+/** The equations of a text, drawn at its size. Those that do not draw show their source. */
+@Composable
+private fun formulas(text: String, size: TextUnit): Map<String, InlineTextContent> {
+    if ("\\(" !in text) return emptyMap()
+    val sources = remember(text) { pieces(text).filter { it.math }.map { it.text }.distinct() }
+    val out = HashMap<String, InlineTextContent>()
+    for (src in sources) key(src) {
+        val d = drawing(false, src)
+        val image = d?.image
+        if (image != null && d.height > 0f) with(LocalDensity.current) {
+            // Drawn for letters of 20: to the size of these, and never taller than the line.
+            val by = minOf(size.toDp().value * 1.1f / 20f, size.toDp().value * 1.45f / d.height)
+            val (w, h) = (d.width * by).dp to (d.height * by).dp
+            out["math:$src"] = InlineTextContent(Placeholder(w.toSp(), h.toSp(), PlaceholderVerticalAlign.TextCenter)) { Image(image, src, Modifier.size(w, h)) }
+        }
+    }
+    return out
+}
+
+@Composable
+private fun Picture(phone: Phone, hash: String?, label: String, wide: Float) {
+    val part by animateFloatAsState(wide, label = "wide")
+    val b = pictureOf(phone, hash)
+    if (b != null) Box(Modifier.fillMaxWidth(), Alignment.Center) { Image(b, label, Modifier.fillMaxWidth(part).padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.FillWidth) }
     else Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(colors.surface).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Glyph("image", null, tint = colors.faint)
         Text(tr("mobile-picture-coming"), Modifier.padding(top = 8.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
@@ -279,10 +424,10 @@ private fun Picture(phone: Phone, hash: String?, label: String) {
 }
 
 /** Not larger than a screen needs: a photograph whole would fill the memory. */
-fun decode(bytes: ByteArray): ImageBitmap? {
+fun decode(bytes: ByteArray, most: Int = 1400): ImageBitmap? {
     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
     var by = 1
-    while (maxOf(o.outWidth, o.outHeight) / (by * 2) >= 1400) by *= 2
+    while (maxOf(o.outWidth, o.outHeight) / (by * 2) >= most) by *= 2
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = by })?.asImageBitmap()
 }

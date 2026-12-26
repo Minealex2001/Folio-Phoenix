@@ -56,7 +56,8 @@ pub(super) fn accent(a: Accent) -> &'static str {
         Accent::Amber => folio_i18n::tr_static!("onb-lines-026"),
         Accent::Blue => folio_i18n::tr_static!("onb-lines-027"),
         Accent::Violet => folio_i18n::tr_static!("onb-lines-028"),
-        _ => folio_i18n::tr_static!("onb-lines-029"),
+        Accent::Green => folio_i18n::tr_static!("onb-lines-029"),
+        _ => folio_i18n::tr_static!("onb-lines-accent"),
     }
 }
 
@@ -102,6 +103,10 @@ pub(super) fn language(code: &str) -> &'static str {
     match code {
         "es" => folio_i18n::tr_static!("onb-lines-045"),
         "en" => folio_i18n::tr_static!("onb-lines-046"),
+        "ca" => "Català, perfecte.",
+        "eu" => "Euskara, bikain.",
+        "gl" => "Galego, perfecto.",
+        "pt" => "Português, perfeito.",
         _ => folio_i18n::tr_static!("onb-lines-047"),
     }
 }

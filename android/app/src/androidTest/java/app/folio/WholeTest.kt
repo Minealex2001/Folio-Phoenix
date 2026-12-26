@@ -145,7 +145,8 @@ class WholeTest {
 
         tap(tr("mobile-notebook-new"))
         type(tr("mobile-notebook-name"), "Casa")
-        tap(tr("mobile-welcome-new"))
+        // The sheet goes up with the keyboard.
+        still(By.text(tr("mobile-welcome-new"))).click()
         // It comes with a page that welcomes.
         find(By.text(tr("mobile-recent")))
         snap("3-home")

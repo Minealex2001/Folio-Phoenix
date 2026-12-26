@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/log", "crates/i18n", "crates/app", "crates/store", "crates/ui", "crates/meeting", "crates/interop", "crates/formula", "crates/update", "crates/secrets", "crates/llm", "crates/llm-worker", "crates/quill", "crates/mcp", "crates/web", "tools/licenses", "tools/folio-sign", "tools/folio-icons", "tools/folio-calls", "crates/setup", "crates/cloud-proto", "crates/cloud-server", "crates/sync", "crates/web-check", "crates/mobile"]
+members = ["crates/core", "crates/log", "crates/i18n", "crates/app", "crates/store", "crates/ui", "crates/meeting", "crates/interop", "crates/formula", "crates/pdf", "crates/media", "crates/update", "crates/secrets", "crates/llm", "crates/llm-worker", "crates/quill", "crates/mcp", "crates/web", "tools/licenses", "tools/folio-sign", "tools/folio-icons", "tools/folio-calls", "crates/setup", "crates/cloud-proto", "crates/cloud-server", "crates/sync", "crates/web-check", "crates/mobile", "crates/connect", "crates/music", "crates/weather"]
 # The meeting worker (Whisper, C++ toolchain) is built on its own: `./x.ps1 worker`.
 # tools/crdt-spike: Folio Cloud C0, compares CRDT libraries on its own (own lockfile and target).
 exclude = ["crates/meeting-worker", "crates/audio", "vendor/cosmic-text", "tools/crdt-spike"]
@@ -13,6 +13,7 @@ license = "UNLICENSED"
 [workspace.dependencies]
 folio-core = { path = "crates/core" }
 folio-log = { path = "crates/log" }
+folio-weather = { path = "crates/weather" }
 folio-i18n = { path = "crates/i18n" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

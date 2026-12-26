@@ -72,6 +72,8 @@ pub enum CalEvent {
     Undoable { message: String, undo: CalUndo },
     /// «Unirse y grabar» (`join`) or «Grabar reunión» on an event (`cal_meet.rs`).
     RecordMeeting { event: crate::cal_meet::EventRef, join: bool },
+    /// «Preparar con Quill».
+    PrepareMeeting { event: crate::cal_meet::EventRef },
     /// «Crear reunión desde este evento»: its note, opened.
     MeetingNotes(crate::cal_meet::EventRef),
     /// «Abrir notas de la reunión».
@@ -815,8 +817,7 @@ impl CalendarScreen {
                         (cal_data::export_tasks(&all, now.now_ms), n)
                     } else {
                         let ev = store.cal_all_events().map_err(|e| format!("{e:#}"))?;
-                        let cals = store.cal_calendars().map_err(|e| format!("{e:#}"))?;
-                        (cal_data::export_events(&ev, &cals, now.now_ms), ev.len())
+                        (cal_data::export_events(&ev, now.now_ms), ev.len())
                     };
                     folio_store::fs::write(&target, text).map_err(|e| format!("{e}"))?;
                     Ok(n)
@@ -1197,7 +1198,7 @@ fn source_status(s: &Source, count: i64, now: i64, account: bool) -> (String, bo
         (Some(e), ok) => {
             let msg = m::unpack_error(e).1.to_string();
             match ok {
-                Some(ok) => (tr!("cal-view-copy-from", msg = msg.as_str(), age = folio_i18n::pick(age_text(now - ok).trim_start_matches("hace ").to_string(), age_text(now - ok))), true),
+                Some(ok) => (tr!("cal-view-copy-from", msg = msg.as_str(), age = crate::cal_model::bare_age(&age_text(now - ok))), true),
                 None => (msg, true),
             }
         }
@@ -2412,6 +2413,12 @@ impl CalendarScreen {
                         this.close_detail(cx);
                         cx.emit(CalEvent::RecordMeeting { event: ev2.clone(), join });
                     })));
+                    if links.quill && { let c = crate::clock::Clock::now(); ev.start > Wall::from_ms(c.now_ms + c.offset_ms) } {
+                        actions = actions.child(Button::new("cd-prep", tr!("cal-meet-prepare")).outline().sm().icon(IconName::Quill).on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_detail(cx);
+                            cx.emit(CalEvent::PrepareMeeting { event: ev.clone() });
+                        })));
+                    }
                     // prepared before it starts: its notes too
                     if let Some(n) = note {
                         notes_row = Some(open_notes("cd-notes", n.page_id, cx));

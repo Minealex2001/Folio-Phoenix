@@ -117,6 +117,8 @@ jobs:
       - name: Build
         run: cargo test $($env:CARGO_ARGS -split ' ') --no-run
       - name: Tests (whole workspace, or the packages chosen)
+        env:
+          FOLIO_MEDIA_REQUIRED: "1"
         run: cargo test $($env:CARGO_ARGS -split ' ') --no-fail-fast -- --test-threads=4
       # Folio Cloud without Docker: a real service of Windows (docs/FOLIO_CLOUD_PROPIO.md).
       - name: Folio Cloud as a service
@@ -160,6 +162,8 @@ jobs:
       - name: Tests (pure crates and the app's system pieces)
         env:
           FOLIO_TEST_KEYRING: "1"
+          # crates/media/tests/play.rs: a video is played for real, and no player is a failure.
+          FOLIO_MEDIA_REQUIRED: "1"
         run: |
           if [ -n "$PURE_ARGS" ]; then cargo test $PURE_ARGS; fi
           if [ "$APP" = true ]; then cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS; fi
@@ -276,7 +280,8 @@ jobs:
             libasound2-dev libpipewire-0.3-dev libfontconfig-dev libfreetype-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
             libvulkan-dev libdbus-1-dev xvfb mesa-vulkan-drivers x11-utils desktop-file-utils shared-mime-info \
-            dbus gnome-keyring xdotool imagemagick evolution-data-server appstream
+            dbus gnome-keyring xdotool imagemagick evolution-data-server appstream \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
       # The AppImage's launcher entry and AppStream metadata, validated as appimagetool does in release.yml
       # (it refuses to build on a warning): otherwise a mistake only shows in the nightly Release.
       - name: AppImage metadata
@@ -294,6 +299,8 @@ jobs:
           cargo test $CARGO_ARGS --no-run
           if [ "$APP" = true ]; then cargo build -p folio-app; fi
       - name: Tests (pure crates and the app's system pieces)
+        env:
+          FOLIO_MEDIA_REQUIRED: "1"
         run: |
           if [ -n "$PURE_ARGS" ]; then cargo test $PURE_ARGS; fi
           if [ "$APP" = true ]; then cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS; fi

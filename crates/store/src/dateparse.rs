@@ -1,4 +1,5 @@
-//! Natural-language parsing of a quick-captured task line (Spanish and English):
+//! Natural-language parsing of a quick-captured task line (Spanish and English, and the words Catalan, Basque,
+//! Galician and Portuguese have for the same, which [`canon`] turns into the Spanish ones):
 //! date, time, priority, status and `#tags`. A pure module (the caller passes
 //! today as a day count), so it is unit-tested with a fixed "today".
 //!
@@ -127,10 +128,10 @@ pub fn fold(s: &str) -> String {
     s.chars()
         .flat_map(char::to_lowercase)
         .map(|c| match c {
-            'á' | 'à' | 'ä' | 'â' => 'a',
+            'á' | 'à' | 'ä' | 'â' | 'ã' => 'a',
             'é' | 'è' | 'ë' | 'ê' => 'e',
             'í' | 'ì' | 'ï' | 'î' => 'i',
-            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
             'ú' | 'ù' | 'ü' | 'û' => 'u',
             'ñ' => 'n',
             c => c,
@@ -168,7 +169,118 @@ fn tokenize(s: &str) -> Vec<Tok> {
             _ => {}
         }
     }
+    settle(&mut out);
     out
+}
+
+/// The Spanish word for one of Catalan, Basque, Galician or Portuguese that says the same (`raw`, in lowercase, tells
+/// apart what is the same without accents). Only words that are nothing else in Spanish or English.
+fn canon(core: &str, raw: &str) -> Option<&'static str> {
+    // «d'abril», «d'aquí»
+    let core = core.strip_prefix("d'").or_else(|| core.strip_prefix("d’")).unwrap_or(core);
+    let basque = |s: &str| {
+        Some(match s {
+            "urtarrila" => "enero",
+            "otsaila" => "febrero",
+            "martxoa" => "marzo",
+            "apirila" => "abril",
+            "maiatza" => "mayo",
+            "ekaina" => "junio",
+            "uztaila" => "julio",
+            "abuztua" => "agosto",
+            "iraila" => "septiembre",
+            "urria" => "octubre",
+            "azaroa" => "noviembre",
+            "abendua" => "diciembre",
+            _ => return None,
+        })
+    };
+    Some(match core {
+        "avui" | "hoxe" | "hoje" | "gaur" => "hoy",
+        "dema" | "amanha" | "bihar" => "manana",
+        "mana" if raw.starts_with("mañá") => "manana",
+        "ahir" | "onte" | "ontem" | "atzo" => "ayer",
+        "as" if matches!(raw, "ás" | "às") => "las",
+        "aquesta" => "esta",
+        "aquest" => "este",
+        "propera" => "proxima",
+        "vinent" => "proximo",
+        "setmana" => "semana",
+        "setmanes" => "semanas",
+        "dies" => "dias",
+        "mesos" => "meses",
+        "any" | "anys" => "anos",
+        "em" => "en",
+        "fim" => "fin",
+        "asteburua" | "asteburuan" => "finde",
+        "dilluns" | "luns" | "segunda-feira" | "astelehena" | "astelehenean" => "lunes",
+        "dimarts" | "terça-feira" | "asteartea" | "asteartean" => "martes",
+        "dimecres" | "mercores" | "quarta-feira" | "asteazkena" | "asteazkenean" => "miercoles",
+        "dijous" | "xoves" | "quinta-feira" | "osteguna" | "ostegunean" => "jueves",
+        "divendres" | "venres" | "sexta-feira" | "ostirala" | "ostiralean" => "viernes",
+        "dissabte" | "larunbata" | "larunbatean" => "sabado",
+        "diumenge" | "igandea" | "igandean" => "domingo",
+        "gener" | "xaneiro" | "janeiro" => "enero",
+        "febrer" | "febreiro" | "fevereiro" => "febrero",
+        "març" | "março" => "marzo",
+        "maig" | "maio" => "mayo",
+        "juny" | "xuño" | "junho" => "junio",
+        "xuno" if raw.starts_with("xuño") => "junio",
+        "juliol" | "xullo" | "julho" => "julio",
+        "agost" => "agosto",
+        "abril" => "abril",
+        "setembre" | "setembro" => "septiembre",
+        "octubre" => "octubre",
+        "outubro" => "octubre",
+        "novembre" | "novembro" => "noviembre",
+        "desembre" | "decembro" | "dezembro" => "diciembre",
+        "quatre" | "catro" | "quatro" => "cuatro",
+        "cinc" => "cinco",
+        "duas" | "dues" | "dous" | "dois" => "dos",
+        "sis" => "seis",
+        "dez" => "diez",
+        "urxente" | "premiazkoa" => "urgente",
+        "mitjana" => "media",
+        "baixa" => "baja",
+        "progres" | "progresso" | "andamento" => "progreso",
+        c => return basque(c).or_else(|| c.strip_suffix("ren").and_then(basque)),
+    })
+}
+
+/// [`canon`] on every word, and what depends on the ones around it.
+fn settle(t: &mut [Tok]) {
+    let mut foreign = vec![false; t.len()];
+    for (i, x) in t.iter_mut().enumerate() {
+        let raw = x.raw.to_lowercase();
+        let raw = raw.trim_end_matches([',', ';', '.', ':']);
+        if let Some(c) = canon(&x.core, raw).filter(|c| *c != x.core) {
+            x.core = c.to_string();
+            foreign[i] = true;
+        }
+        // «10:30etan»
+        if x.core.contains(':')
+            && let Some(cut) = x.core.strip_suffix("etan").or_else(|| x.core.strip_suffix("ean")).map(str::to_string)
+        {
+            x.core = cut;
+        }
+    }
+    for i in 0..t.len() {
+        // «urtarrilaren 15ean»
+        if i > 0 && foreign[i - 1] && month_of(&t[i - 1].core).is_some() {
+            let day = ["ean", "an", "a"].iter().find_map(|s| t[i].core.strip_suffix(s)).filter(|d| day_num(d).is_some()).map(str::to_string);
+            if let Some(d) = day {
+                t[i].core = d;
+            }
+        }
+        // «o luns», «na sexta-feira», «o 15 de xaneiro»: the article goes with the date, as «el».
+        if matches!(t[i].core.as_str(), "o" | "no" | "na" | "ao" | "ata" | "ate") {
+            let day = foreign.get(i + 1).copied().unwrap_or(false) && t.get(i + 1).is_some_and(|n| weekday_of(&n.core).is_some());
+            let month = t.get(i + 1).is_some_and(|n| day_num(&n.core).is_some()) && foreign.get(i + 3).copied().unwrap_or(false) && t.get(i + 3).is_some_and(|n| month_of(&n.core).is_some());
+            if day || month {
+                t[i].core = "el".to_string();
+            }
+        }
+    }
 }
 
 fn num(s: &str) -> Option<u32> {
@@ -279,6 +391,15 @@ fn date_core(t: &[Tok], j: usize, today: i64, had_el: bool) -> Option<(usize, i6
         }
         // The old app: next week = today + 14, this week = today + 7.
         ("proxima", Some("semana")) | ("next", Some("week")) => return Some((2, today + 14)),
+        ("semana", Some("proximo")) => return Some((2, today + 14)),
+        ("semana", Some("que")) if matches!(c(2), Some("viene" | "ve" | "vem" | "ven")) => return Some((3, today + 14)),
+        ("la" | "a", Some("semana")) if c(2) == Some("que") && matches!(c(3), Some("viene" | "ve" | "vem" | "ven")) => return Some((4, today + 14)),
+        // «demà passat», «depois de amanhã», «etzi»
+        ("manana", Some("passat")) => return Some((2, today + 2)),
+        ("depois" | "despois", Some("de")) if c(2) == Some("manana") => return Some((3, today + 2)),
+        ("etzi", _) => return Some((1, today + 2)),
+        ("cap", Some("de")) if c(2) == Some("semana") => return Some((3, weekend(today))),
+        ("fi", Some("de")) if c(2) == Some("mes") => return Some((3, end_of_month(today))),
         ("esta", Some("semana")) | ("this", Some("week")) => return Some((2, today + 7)),
         _ => {}
     }
@@ -286,7 +407,7 @@ fn date_core(t: &[Tok], j: usize, today: i64, had_el: bool) -> Option<(usize, i6
         "manana" | "tomorrow" => {
             // "por la mañana" is the morning, not tomorrow.
             let prev = j.checked_sub(1).map(|p| t[p].core.as_str());
-            if a == "manana" && matches!(prev, Some("la" | "esta" | "de" | "por" | "en" | "cada" | "toda" | "esa")) {
+            if a == "manana" && matches!(prev, Some("la" | "esta" | "de" | "por" | "en" | "cada" | "toda" | "esa" | "pola" | "a" | "à" | "á")) {
                 return None;
             }
             return Some((1, today + 1));
@@ -312,6 +433,8 @@ fn date_core(t: &[Tok], j: usize, today: i64, had_el: bool) -> Option<(usize, i6
     let (lead, rest) = match (a, b) {
         ("en" | "in", _) => (1, 1),
         ("dentro", Some("de")) => (2, 2),
+        // «d'aquí a 3 dies», «daqui a 3 dias»
+        ("d'aqui" | "d’aqui" | "daqui", Some("a")) => (2, 2),
         _ => (0, 0),
     };
     if lead > 0 {
@@ -513,7 +636,7 @@ fn time_core(t: &[Tok], j: usize, loose: bool) -> Option<(usize, u32, u32)> {
 fn time_at(t: &[Tok], i: usize, date_found: bool) -> Option<(usize, u32, u32)> {
     let c = |k: usize| t.get(i + k).map(|x| x.core.as_str());
     let lead = match (c(0), c(1)) {
-        (Some("a"), Some("las" | "la")) => 2,
+        (Some("a"), Some("las" | "la" | "les")) => 2,
         (Some("las" | "at"), _) => 1,
         (Some("@"), _) => 1,
         _ => 0,
@@ -774,6 +897,37 @@ mod tests {
             assert_eq!(r.due_day, Some(today() + off), "{s}");
             assert_eq!(r.title, "Llamar a Ana", "{s}");
             assert_eq!(r.parts.len(), 1, "{s}");
+        }
+    }
+
+    #[test]
+    fn the_other_languages_say_the_same() {
+        let t = today();
+        for (s, day) in [
+            // Catalan
+            ("Trucar avui", t), ("Trucar demà", t + 1), ("Trucar demà passat", t + 2), ("Trucar ahir", t - 1), ("Trucar dilluns", t + 4), ("Trucar el dilluns", t + 4), ("Trucar d'aquí a 3 dies", t + 3),
+            ("Trucar en 2 setmanes", t + 14), ("Trucar la setmana que ve", t + 14), ("Trucar aquesta setmana", t + 7), ("Trucar el 15 de gener", days_from_civil(2027, 1, 15)), ("Trucar 3 d'abril", days_from_civil(2027, 4, 3)),
+            ("Trucar cap de setmana", t + 2), ("Trucar 20 de març", days_from_civil(2027, 3, 20)),
+            // Galician
+            ("Chamar hoxe", t), ("Chamar mañá", t + 1), ("Chamar pasado mañá", t + 2), ("Chamar onte", t - 1), ("Chamar o luns", t + 4), ("Chamar o 15 de xaneiro", days_from_civil(2027, 1, 15)), ("Chamar 2 de xuño", days_from_civil(2027, 6, 2)),
+            ("Chamar en 3 días", t + 3), ("Chamar a semana que vén", t + 14),
+            // Portuguese
+            ("Ligar hoje", t), ("Ligar amanhã", t + 1), ("Ligar depois de amanhã", t + 2), ("Ligar ontem", t - 1), ("Ligar na terça-feira", t + 5), ("Ligar em 3 dias", t + 3), ("Ligar próxima semana", t + 14),
+            ("Ligar 15 de janeiro", days_from_civil(2027, 1, 15)), ("Ligar 20 de março", days_from_civil(2027, 3, 20)), ("Ligar fim de semana", t + 2),
+            // Basque
+            ("Deitu gaur", t), ("Deitu bihar", t + 1), ("Deitu etzi", t + 2), ("Deitu atzo", t - 1), ("Deitu astelehenean", t + 4), ("Deitu urtarrilaren 15ean", days_from_civil(2027, 1, 15)), ("Deitu asteburuan", t + 2),
+        ] {
+            let r = p(s);
+            assert_eq!(r.due_day, Some(day), "{s}");
+            assert_eq!(r.title, s.split(' ').next().unwrap(), "{s}");
+        }
+        assert_eq!(p("Trucar demà a les 10").time, Some((10, 0)));
+        assert_eq!(p("Chamar mañá ás 10:30").time, Some((10, 30)));
+        assert_eq!(p("Deitu bihar 10:30etan").time, Some((10, 30)));
+        assert_eq!(p("Correr pola mañá").due_day, None);
+        // Words that only look like one.
+        for s in ["As 10 páginas do relatório", "Leer o escribir", "Any idea", "Ver a segunda parte", "Llamar a Marc", "Sexta entrega"] {
+            assert!(p(s).is_plain(), "{s}: {:?}", p(s));
         }
     }
 

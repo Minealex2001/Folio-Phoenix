@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -53,18 +54,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import app.folio.Lent
 import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
-import androidx.core.content.FileProvider
-import app.folio.Lent
+import app.folio.core.PageRow
+import app.folio.core.todayWords
+import app.folio.core.tr
+import app.folio.core.webAddress
 import app.folio.readPicture
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import app.folio.core.PageRow
-import app.folio.core.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -93,6 +96,7 @@ private val MORE = listOf(
     Triple("table", "table", "mobile-kind-table"),
     Triple("kanban", "square-kanban", "mobile-kind-kanban"),
     Triple("database", "layout-grid", "mobile-kind-database"),
+    Triple("drive", "folder", "mobile-kind-drive"),
     Triple("column_list", "columns-2", "shell-ext-block-column-list-label"),
     Triple("template_button", "layers", "shell-ext-block-template-button-label"),
     Triple("equation", "sigma", "mobile-kind-equation"),
@@ -100,13 +104,31 @@ private val MORE = listOf(
     Triple("camera", "camera", "mobile-take-photo"),
     Triple("record", "mic", "mobile-record"),
     Triple("divider", "minus", "shell-ext-block-divider-label"),
+    Triple("bookmark", "link", "mobile-kind-bookmark"),
+    Triple("webpage", "download", "mobile-kind-webpage"),
+    Triple("embed", "external-link", "mobile-kind-embed"),
+    Triple("webimage", "image", "mobile-kind-webimage"),
+    Triple("pageEmbed", "book-open", "mobile-kind-pageembed"),
+    Triple("child_page", "file-text", "mobile-kind-child_page"),
+    Triple("toc", "list", "mobile-kind-toc"),
+    Triple("breadcrumb", "chevron-right", "mobile-kind-breadcrumb"),
 )
+
+/** And what goes inside a text. */
+private val WORDS = listOf(
+    Triple("mention", "at-sign", "mobile-mention"),
+    Triple("date", "calendar", "shell-ext-cmd-insert-date-label"),
+    Triple("inline", "sigma", "shell-ext-cmd-inline-equation-label"),
+)
+
+/** What a text turns into besides another kind of text, and back. */
+private val TURNS = MORE.filter { it.first in setOf("table", "equation", "mermaid") }
 
 @Composable
 fun Kinds(now: String?, onClose: () -> Unit, onPick: (String) -> Unit) = Sheet(onClose) {
     Text(tr("mobile-turn-into"), Modifier.padding(bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
     LazyColumn {
-        items(KINDS) { (kind, icon, name) -> Item(tr(name), onClick = { onClose(); onPick(kind) }, lead = { Lead(icon) }) { if (kind == now) Glyph("check", null, size = 18.dp, tint = colors.accent) } }
+        items(KINDS + TURNS) { (kind, icon, name) -> Item(tr(name), onClick = { onClose(); onPick(kind) }, lead = { Lead(icon) }) { if (kind == now) Glyph("check", null, size = 18.dp, tint = colors.accent) } }
     }
 }
 
@@ -157,13 +179,13 @@ private val LISTS = setOf("bullet", "numbered", "todo", "toggle")
 
 /** The bar over the keyboard: what it has first is what the block being written asks for. */
 @Composable
-fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: () -> Unit, onMention: () -> Unit) {
-    val picture = photo(page::picture)
+fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: () -> Unit, onComment: (String, String) -> Unit, onLink: () -> Unit, onMention: () -> Unit, put: Putting) {
     var words by remember { mutableStateOf(false) }
     val code = l.row.kind == "code"
     val picked = !l.field.selection.collapsed && !code
     val list = l.row.kind in LISTS
     Column {
+        Offers(phone, page, put)
         val says = if (picked) "mobile-on-words" else if (list) "mobile-on-list" else if (code) "mobile-on-code" else if (l.row.kind == "task") "mobile-on-task" else null
         AnimatedVisibility(says != null) {
             var last by remember { mutableStateOf(says) }
@@ -174,14 +196,19 @@ fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: 
         AnimatedContent(picked || (words && !code), Modifier.background(colors.raised).navigationBarsPadding(), label = "tools") { marks ->
             Row(Modifier.fillMaxWidth().height(48.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (marks) {
+                    if (picked) IconBtn("quill", tr("mobile-quill-block")) { l.field.selection.let { s -> phone.quill.pen(page, listOf(l.id), s.min, s.max) } }
                     if (!picked) { IconBtn("chevron-left", tr("mobile-back")) { words = false }; Between() }
+                    else if (phone.talks.can) IconBtn("message-square", tr("cloud-talk-comment")) { onComment(l.id, l.field.selection.let { s -> l.field.text.substring(s.min, s.max) }) }
                     IconBtn("bold", tr("mobile-block-bold")) { page.wrap(l, "**") }
                     IconBtn("italic", tr("mobile-block-italic")) { page.wrap(l, "*") }
+                    IconBtn("underline", tr("mobile-block-underline")) { page.wrap(l, "<u>", "</u>") }
                     IconBtn("strikethrough", tr("mobile-block-strike")) { page.wrap(l, "~~") }
                     IconBtn("highlighter", tr("mobile-highlight")) { page.wrap(l, "==") }
                     IconBtn("code", tr("mobile-block-code")) { page.wrap(l, "`") }
+                    IconBtn("link", tr("editor-blocks-link"), onClick = onLink)
                 } else {
                     IconBtn("plus", tr("mobile-insert"), onClick = onInsert)
+                    IconBtn("quill", tr("mobile-quill-block")) { phone.quill.pen(page, listOf(l.id), blank = l.text.isBlank()) }
                     if (!code) IconBtn("type", tr("mobile-format")) { words = true }
                     if (l.row.task == null) IconBtn("refresh-cw", tr("mobile-turn-into"), onClick = onKind)
                     Between()
@@ -189,7 +216,7 @@ fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: 
                     IconBtn("indent-increase", tr("mobile-block-in"), on = list) { page.indent(l, 1) }
                     Between()
                     if (!code) IconBtn("at-sign", tr("mobile-mention"), onClick = onMention)
-                    IconBtn("image", tr("mobile-kind-image"), onClick = picture)
+                    IconBtn("image", tr("mobile-kind-image")) { put.put("image") }
                     IconBtn("undo-2", tr("mobile-undo"), enabled = page.can.undo || l.text != l.base) { page.undo(false) }
                     IconBtn("redo-2", tr("mobile-redo"), enabled = page.can.redo) { page.undo(true) }
                     IconBtn("trash-2", tr("mobile-block-delete")) { page.delete(l) }
@@ -203,31 +230,14 @@ fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: 
 private fun Between() = Box(Modifier.padding(horizontal = 4.dp).size(1.dp, 22.dp).background(colors.lineStrong))
 
 @Composable
-fun InsertSheet(phone: Phone, page: PageState, onClose: () -> Unit) {
+fun InsertSheet(phone: Phone, page: PageState, put: Putting, onClose: () -> Unit) {
     var ask by remember { mutableStateOf("") }
-    val picture = photo { b, n -> page.picture(b, n); onClose() }
-    val take = camera(phone) { b, n -> page.picture(b, n); onClose() }
-    val file = file(phone) { page.file(it); onClose() }
-    fun put(kind: String) {
-        phone.likes.used(kind)
-        if (kind == "record") { onClose(); return phone.newMeeting(page.id) }
-        if (kind == "image") return picture()
-        if (kind == "camera") return take()
-        if (kind == "file") return file()
-        onClose()
-        page.add(kind) {
-            when (kind) {
-                "canvas" -> phone.go(Place.Canvas(page.id, it, true))
-                "kanban" -> phone.go(Place.Kanban(page.id, it, true))
-                "database" -> phone.go(Place.Data(page.id, it, true))
-                "equation", "mermaid" -> page.asked = it
-            }
-        }
-    }
+    val words = page.current?.let { it.row.writable && it.row.kind != "code" } == true
+    fun put(kind: String) { put.put(kind); onClose() }
     Sheet(onClose) {
         Field(ask, tr("mobile-insert"), hint = tr("mobile-insert-hint")) { ask = it }
-        val all = KINDS + MORE
-        val seen = all.filter { tr(it.third).contains(ask.trim(), true) }
+        val all = KINDS + MORE + if (words) WORDS else emptyList()
+        val seen = all.filter { found(it, ask) }
         val last = phone.likes.kinds.mapNotNull { k -> all.firstOrNull { it.first == k } }
         if (ask.isBlank() && last.isNotEmpty()) {
             Label(tr("mobile-insert-recent"))
@@ -245,25 +255,156 @@ fun InsertSheet(phone: Phone, page: PageState, onClose: () -> Unit) {
     }
 }
 
+private fun plain(s: String) = java.text.Normalizer.normalize(s.trim().lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+
+private fun found(what: Triple<String, String, String>, ask: String) = plain(ask).let { a -> plain(tr(what.third)).contains(a) || a.length > 1 && what.first.lowercase().startsWith(a) }
+
+/** What is being put. It lives with the page: the sheet or the word that asked for it is gone by the time a photograph comes. */
+class Putting(private val phone: Phone, private val page: PageState) {
+    /** What has to be said first: an address or a page. */
+    var asks by mutableStateOf<String?>(null)
+    internal var picture: () -> Unit = {}
+    internal var take: () -> Unit = {}
+    internal var file: () -> Unit = {}
+
+    fun put(kind: String) {
+        phone.likes.used(kind)
+        val l = page.current
+        page.into = l?.id
+        when (kind) {
+            "record" -> phone.newMeeting(page.id)
+            "image" -> picture()
+            "camera" -> take()
+            "file" -> file()
+            "bookmark", "webpage", "embed", "webimage", "pageEmbed", "mention" -> asks = kind
+            "child_page" -> page.child()
+            "date" -> l?.let { page.insert(it, todayWords("${java.time.LocalDate.now()}") + " ") }
+            "inline" -> l?.let { page.wrap(it, "\\(", "\\)") }
+            // An empty paragraph turns into it.
+            else -> if (l != null && l.row.kind == "paragraph" && l.text.isBlank() && KINDS.any { it.first == kind }) page.kind(l, kind)
+            else page.add(kind) {
+                when (kind) {
+                    "canvas" -> phone.go(Place.Canvas(page.id, it, true))
+                    "kanban" -> phone.go(Place.Kanban(page.id, it, true))
+                    "database" -> phone.go(Place.Data(page.id, it, true))
+                    "drive" -> phone.go(Place.Drive(page.id, it, true))
+                    "equation", "mermaid" -> page.asked = it
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun putting(phone: Phone, page: PageState): Putting {
+    val p = remember(page) { Putting(phone, page) }
+    p.picture = photo(page::picture)
+    p.take = camera(phone, page::picture)
+    p.file = file(phone, page::file)
+    return p
+}
+
+/** What has to be said of what is being put. */
+@Composable
+fun PutSheets(phone: Phone, page: PageState, put: Putting) {
+    val close = { put.asks = null }
+    val wrong = tr("data-backup-far-err-address")
+    when (val kind = put.asks) {
+        null -> {}
+        "pageEmbed" -> PagePick(phone, tr("mobile-kind-pageembed"), page.id, close) { page.inside(it.id) }
+        "mention" -> PagePick(phone, tr("mobile-mention"), page.id, close) { mention(page, it) }
+        else -> LinkSheet(close) { typed ->
+            val url = webAddress(typed)
+            if (url == null) phone.notice = wrong else if (kind == "webimage") page.webPicture(url) else if (kind == "webpage") page.webPage(url) else page.web(kind, url)
+        }
+    }
+}
+
+fun mention(page: PageState, p: PageRow) {
+    page.current?.let { page.insert(it, "[@${p.title.ifBlank { tr("mobile-untitled") }.replace("[", "").replace("]", "")}](folio://open/${p.id}) ") }
+}
+
+/** What matches the `/word` or the `@word` being written, over the bar of tools. */
+@Composable
+fun Offers(phone: Phone, page: PageState, put: Putting) {
+    val s = page.seek
+    val kinds = if (s?.mark == '/') (KINDS + MORE + WORDS).filter { found(it, s.ask) }.sortedBy { k -> phone.likes.kinds.indexOf(k.first).let { if (it < 0) 99 else it } } else emptyList()
+    val pages = if (s?.mark == '@') phone.tree.filter { it.id != page.id && !it.section && !it.folder && plain(it.title).contains(plain(s.ask)) }.take(12) else emptyList()
+    AnimatedVisibility(kinds.isNotEmpty() || pages.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth().background(colors.raised).horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 7.dp), Arrangement.spacedBy(6.dp)) {
+            for ((kind, icon, name) in kinds) Chip(tr(name), icon) { s?.let(page::drop); put.put(kind) }
+            for (p in pages) Chip(p.title.ifBlank { tr("mobile-untitled") }, "file-text") { s?.let(page::drop); mention(page, p) }
+        }
+    }
+}
+
+/** What can say the same in two places, besides the text (`sync_block` in `crates/mobile/src/more.rs`). */
+private val TWINS = setOf("image", "table", "divider", "equation", "mermaid", "bookmark", "file", "audio", "video", "embed")
+
+/** Where the words chosen lead. */
+@Composable
+fun LinkSheet(onClose: () -> Unit, onDone: (String) -> Unit) = Sheet(onClose) {
+    var to by remember { mutableStateOf("") }
+    val go = { if (to.isNotBlank()) { onDone(to); onClose() } }
+    Field(to, tr("editor-blocks-address"), hint = "https://", url = true, focus = true, onDone = go) { to = it }
+    Btn(tr("mobile-canvas-add"), Modifier.fillMaxWidth().padding(top = 14.dp), enabled = to.isNotBlank(), onClick = go)
+}
+
+/** The colour of the words of a block, what is behind them and how big they are. It stays open: the block shows it. */
+@Composable
+private fun LookOf(page: PageState, l: Line, onClose: () -> Unit) = Sheet(onClose) {
+    val r = l.row
+    fun put(tint: String? = r.tint, ground: String? = r.ground, scale: Float = r.scale) = page.within { blockLook(page.id, l.id, tint, ground, scale) }
+    @Composable fun dot(on: Boolean, name: String, fill: Color, words: Color, onClick: () -> Unit) {
+        val say = tr("editor-blocks-$name")
+        Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = say }, Alignment.Center) {
+            Box(Modifier.size(34.dp).clip(CircleShape).background(fill).border(2.dp, if (on) colors.accent else colors.lineStrong, CircleShape), Alignment.Center) { Text("A", color = words, style = MaterialTheme.typography.labelMedium) }
+        }
+    }
+    Label(tr("editor-blocks-text-color"))
+    Row { dot(r.tint == null, "default", colors.surface, colors.text) { put(tint = null) }; for (k in listOf("subtle", "primary", "secondary", "tertiary", "error")) dot(r.tint == k, "role-$k", colors.surface, tintOf(k) ?: colors.text) { put(tint = k) } }
+    Label(tr("editor-blocks-background"))
+    Row { dot(r.ground == null, "no-background", colors.content, colors.text) { put(ground = null) }; for (k in listOf("surface", "primary", "secondary", "tertiary", "error")) dot(r.ground == k, if (k == "surface") "role-neutral" else "role-$k", groundOf(k) ?: colors.chip, colors.text) { put(ground = k) } }
+    Label(tr("editor-blocks-size"))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((n, f) in listOf("S" to .85f, "M" to 1f, "L" to 1.15f, "XL" to 1.3f)) Chip(n, on = kotlin.math.abs(r.scale - f) < .005f) { put(scale = f) } }
+    if (r.tint != null || r.ground != null || r.scale != 1f) TextBtn(tr("editor-blocks-reset")) { put(null, null, 1f) }
+}
+
 /** What a block held down can be asked for. */
 @Composable
 fun BlockMenu(phone: Phone, page: PageState, l: Line, onClose: () -> Unit) {
     var into by remember { mutableStateOf(false) }
     var away by remember { mutableStateOf(false) }
+    var twin by remember { mutableStateOf(false) }
+    var look by remember { mutableStateOf(false) }
+    var face by remember { mutableStateOf(false) }
     val c = LocalContext.current
     val words = l.row.writable && l.row.task == null
+    if (twin) return PagePick(phone, tr("editor-synced-make"), page.id, onClose) { to -> page.flush(); page.within { syncBlock(page.id, l.id, to.id, java.util.UUID.randomUUID().toString()) } }
+    if (face) return Sheet(onClose) { IconChoice(phone, l.row.icon) { onClose(); page.within { setBlockIcon(page.id, l.id, it) } } }
+    if (look) return LookOf(page, l, onClose)
     if (into) return Kinds(l.row.kind, onClose) { page.kind(l, it) }
     if (away) return PagePick(phone, tr("mobile-move-to"), page.id, onClose) { page.moveTo(setOf(l.id), it.id) }
     DropdownMenu(true, onClose, offset = DpOffset(20.dp, 4.dp), shape = RoundedCornerShape(16.dp), containerColor = colors.raised, border = androidx.compose.foundation.BorderStroke(1.dp, colors.lineStrong)) {
         Column(Modifier.width(236.dp)) {
-            if (words) Ask(tr("mobile-turn-into"), "refresh-cw") { into = true }
+            if (words || TURNS.any { it.first == l.row.kind }) Ask(tr("mobile-turn-into"), "refresh-cw") { into = true }
+            if (words && page.writable && l.row.kind != "code") Ask(tr("editor-blocks-menu-appearance"), "palette") { look = true }
+            if (l.row.kind == "callout" && page.writable) Ask(tr("mobile-page-icon"), "smile") { face = true }
+            if (l.row.kind == "image" && l.row.picture != null && page.writable) Row(Modifier.padding(12.dp, 6.dp), Arrangement.spacedBy(6.dp)) {
+                for (w in listOf(.25f, .5f, .75f, 1f)) Chip("${(w * 100).toInt()} %", on = kotlin.math.abs(l.row.wide - w) < .01f) { onClose(); page.within { setPictureWidth(page.id, l.id, w) } }
+            }
             Ask(tr("mobile-move-to"), "move") { away = true }
             Ask(tr("mobile-duplicate"), "copy") { onClose(); page.duplicate(setOf(l.id)) }
+            if (l.row.twins == 0u && page.writable && (words || l.row.kind in TWINS)) Ask(tr("editor-synced-make"), "refresh-cw") { twin = true }
+            if (l.row.twins > 0u && page.writable) {
+                Ask(tr("editor-synced-copy"), "copy") { twin = true }
+                Ask(tr("editor-synced-unlink"), "unlink") { onClose(); page.within { unsyncBlock(page.id, l.id) } }
+            }
             Ask(tr("mobile-copy-link"), "link") {
                 onClose()
-                c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", "folio://open/${page.id}#${l.id}"))
+                c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", phone.notebook?.outside(page.id, l.id)))
             }
-            if (l.text.isNotBlank()) Ask(tr("mobile-quill-block"), "quill") { onClose(); phone.quill.show("«${l.text.trim()}»\n") }
+            if (l.text.isNotBlank()) Ask(tr("mobile-quill-block"), "quill") { onClose(); if (page.writable) phone.quill.pen(page, listOf(l.id)) else phone.quill.show("«${l.text.trim()}»\n") }
             Ask(tr("mobile-choose"), "square-check") { onClose(); page.choose(l.id) }
             if (words && l.row.kind != "code") Row(Modifier.padding(12.dp, 8.dp), Arrangement.spacedBy(6.dp)) {
                 for ((id, tint) in MARKER) {
@@ -288,8 +429,10 @@ private fun Ask(text: String, icon: String, danger: Boolean = false, onClick: ()
 
 /** What can be done to those chosen. */
 @Composable
-fun Chosen(page: PageState, onMove: () -> Unit, onKind: () -> Unit) {
+fun Chosen(phone: Phone, page: PageState, onMove: () -> Unit, onKind: () -> Unit) {
     val shape = RoundedCornerShape(26.dp)
+    val c = LocalContext.current
+    val copied = tr("mobile-copied")
     Row(Modifier.navigationBarsPadding().padding(12.dp, 8.dp).fillMaxWidth().shadow(10.dp, shape).clip(shape).background(colors.raised).border(1.dp, colors.lineStrong, shape).padding(horizontal = 6.dp), Arrangement.SpaceEvenly) {
         @Composable fun act(icon: String, name: String, danger: Boolean = false, f: () -> Unit) {
             val c = if (danger) colors.danger else colors.second
@@ -300,22 +443,27 @@ fun Chosen(page: PageState, onMove: () -> Unit, onKind: () -> Unit) {
         }
         act("move", "mobile-move", f = onMove)
         act("refresh-cw", "mobile-turn", f = onKind)
+        act("quill", "mobile-quill") { phone.quill.pen(page, page.lines.filter { it.id in page.chosen }.map { it.id }); page.chosen = emptySet() }
         act("copy", "mobile-duplicate") { page.duplicate(page.chosen); page.chosen = emptySet() }
+        act("clipboard-paste", "mobile-copy") { page.markdown(page.chosen) { c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", it)); phone.notice = copied }; page.chosen = emptySet() }
         act("trash-2", "mobile-delete", true) { page.deleteAll(page.chosen) }
     }
 }
 
 /** A page of the notebook, to go or to name. */
 @Composable
-fun PagePick(phone: Phone, title: String, but: String?, onClose: () -> Unit, onPick: (PageRow) -> Unit) {
+fun PagePick(phone: Phone, title: String, but: String?, onClose: () -> Unit, holds: Boolean = false, onPick: (PageRow) -> Unit) {
+    // What holds pages, for another page: not itself nor what hangs from it. For a block or a mention, only pages.
+    val out = HashSet<String>()
+    if (holds) for (p in phone.tree) if (p.id == but || p.parent in out) out += p.id
     var ask by remember { mutableStateOf("") }
     Sheet(onClose) {
         Field(ask, title, hint = tr("mobile-search"), focus = true) { ask = it }
         Spacer(Modifier.height(8.dp))
-        val seen = phone.tree.filter { !it.section && it.id != but && it.title.contains(ask.trim(), true) }
+        val seen = phone.tree.filter { it.id != but && (if (holds) it.id !in out else !it.section && !it.folder) && it.title.contains(ask.trim(), true) }
         LazyColumn(Modifier.heightIn(max = 420.dp)) {
             if (seen.isEmpty()) item { Text(tr("mobile-search-none"), Modifier.padding(8.dp, 16.dp), colors.faint) }
-            items(seen, { it.id }) { p -> Item(p.title.ifBlank { tr("mobile-untitled") }, phone.tree.firstOrNull { it.id == p.parent }?.title, { onClose(); onPick(p) }, lead = { PageIcon(p.icon); Spacer(Modifier.width(10.dp)) }) }
+            items(seen, { it.id }) { p -> Item(p.title.ifBlank { tr("mobile-untitled") }, phone.tree.firstOrNull { it.id == p.parent }?.title, { onClose(); onPick(p) }, lead = { PageIcon(p.icon, folder = p.folder); Spacer(Modifier.width(10.dp)) }) }
         }
     }
 }

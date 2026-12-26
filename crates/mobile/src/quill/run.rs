@@ -17,13 +17,16 @@ use folio_quill::permits::{Gate, Resolution, TaintFrom, after_decision, gate, me
 use folio_quill::providers::error_word;
 use folio_quill::read_tools::{self, ReadCtx};
 use folio_quill::retrieve::{RetrieveOptions, retrieve_pages};
+use folio_quill::plan::{self, PlanCard, PlanState};
 use folio_quill::tools::{self, Action, Decision, Rule, Taint};
+use folio_quill::web_turn::WebTurn;
 use folio_quill::{Answer, actions};
 use folio_store::QuillNewChange;
 
-use super::chat::{End, QuillChat, Sent, Step, StepLook, Summary, Waiting, card_of, change_of};
+use super::chat::{Asks, End, QuillChat, Sent, Step, StepLook, Summary, Waiting, card_of, change_of};
 use super::{Prefs, keep_rule, setup};
 use crate::calendar::offset_at;
+use crate::lock;
 
 /// How often the app is told of new letters.
 const LETTERS: Duration = Duration::from_millis(60);
@@ -52,10 +55,18 @@ pub(super) fn answer(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) {
         Ok(a) => folio_log::info("phone: quill: answered", &[("provider", a.provider.id().into()), ("cites", a.citations.len().into()), ("ms", folio_log::since(t0))]),
         Err(e) => folio_log::warn("phone: quill: not answered", &[("kind", error_word(e.kind).into()), ("detail", e.detail.as_deref().map(folio_log::text).into()), ("ms", folio_log::since(t0))]),
     }
+    let carried = chat.quietly(at, |t| t.asks).unwrap_or_default();
+    let mut well = r.is_ok();
     chat.turn(at, |t| {
         t.waiting = None;
         match r {
             Ok(a) => {
+                if let Some(n) = &a.native_search {
+                    t.web.native(n);
+                }
+                if t.asks == Asks::Plan {
+                    t.plan = plan::parse(&a.text).map(|(_, steps)| PlanCard::new(steps));
+                }
                 (t.text, t.cites, t.unknown, t.truncated) = (a.text, a.citations, a.unknown, a.truncated);
                 (t.model, t.egress) = (a.model, Some(a.egress));
                 t.end = End::Done;
@@ -71,6 +82,17 @@ pub(super) fn answer(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) {
             }
         }
     });
+    if let Asks::Carry { of, .. } = carried {
+        well &= !cancel.is_cancelled();
+        chat.turn(of, |t| {
+            if let Some(p) = &mut t.plan {
+                p.ended(well);
+            }
+        });
+        if chat.keep_plan(of).is_err() {
+            folio_log::warn("phone: quill: the plan was not kept", &[]);
+        }
+    }
     if let Err(e) = chat.finish(at) {
         folio_log::warn("phone: quill: the answer was not kept", &[("error", folio_log::err(&e))]);
     }
@@ -102,7 +124,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
     let nb = chat.notebook().map_err(shut)?;
     let folio = nb.folio().ok_or_else(|| LlmError::new(ErrorKind::Server, ""))?;
     let given = nb.read(super::given).map_err(broken("consent"))?;
-    let set = setup(&folio, &given)?;
+    let set = setup(&folio, folio_quill::tasks::Task::Chat, &given)?;
     let kind = set.kind;
     chat.turn(at, |t| (t.provider, t.region, t.model) = (Some(kind), set.region, set.model.clone()));
     if !nb.read(|s| super::allowed(&folio, s, kind)).map_err(broken("consent"))? {
@@ -110,7 +132,18 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
     }
     index(chat, cancel)?;
 
-    let Some((question, open, images)) = chat.quietly(at, |t| (t.question.clone(), t.open.clone(), t.images.clone())) else { return Err(LlmError::cancelled()) };
+    let Some((mut question, open, images, asks)) = chat.quietly(at, |t| (t.question.clone(), t.open.clone(), t.images.clone(), t.asks)) else { return Err(LlmError::cancelled()) };
+    let attached = lock(&chat.pages).clone();
+    let mut steps = 0;
+    if let Asks::Carry { of, from } = asks {
+        let left = chat.turn(of, |t| {
+            let p = t.plan.as_mut()?;
+            p.state = PlanState::Running;
+            Some(p.steps[from.min(p.steps.len())..].to_vec())
+        });
+        let left = left.flatten().unwrap_or_default();
+        (question, steps) = (plan::carry_out(&left), left.len());
+    }
     // It was changed after the photograph was taken.
     let sees = if kind == ProviderKind::Cloud { cloud::sees(&set.model) } else { kind.sees_images() };
     if !images.is_empty() && !sees {
@@ -119,7 +152,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
     let context = set.context;
     let (mut sources, memory) = nb
         .read(|s| {
-            let found = match retrieve_pages(s, None, None, &question, open.as_ref(), &chat.pages, &RetrieveOptions::for_context(context), cancel) {
+            let found = match retrieve_pages(s, None, None, &question, open.as_ref(), &attached, &RetrieveOptions::for_context(context), cancel) {
                 Ok(f) => f,
                 Err(e) => return Ok(Err(shut(e))),
             };
@@ -128,6 +161,10 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
         })
         .map_err(broken("retrieve"))??;
     sources.extend(memory.sources);
+    if steps > 0 {
+        // What comes by itself from a meeting does not make every step ask again.
+        sources.retain(|s| s.from_open_page || attached.iter().any(|p| Some(&p.page_id) == s.page_id.as_ref()) || s.kind != folio_quill::SourceKind::Meeting);
+    }
     folio_quill::renumber(&mut sources);
     drop(nb);
 
@@ -135,14 +172,23 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
     let today = today();
     let mut past = chat.past(at);
     let mut summary = past.summary.as_ref().map(|s| s.text.clone());
-    let need = |tools: bool| budget::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &past.history, tools, today);
+    let prefs = super::Prefs::read(&folio);
+    let own = prefs.own.clone();
+    let need = |tools: bool| {
+        let mut n = budget::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &past.history, tools, today);
+        n.fixed += budget::tokens(&folio_quill::prompt::own_block(&own));
+        n
+    };
     let with = need(true);
     // Gemini Nano has no room for them, and Folio does not give them to it.
     let tools = kind != folio_llm::ProviderKind::Nano && budget::tools_fit(&with);
+    if steps > 0 && !tools {
+        return Err(LlmError::new(ErrorKind::ToolsUnsupported, tr!("quillui-chat-plan-small")));
+    }
     let plan = if tools { with } else { need(false) }.plan();
     let mut compacted = 0;
     match plan {
-        Plan::TooBig { over } => return Err(LlmError::new(ErrorKind::ContextTooLong, budget::too_big_message(&set.model, images.len(), chat.pages.len() + usize::from(open.is_some()))).with_detail(format!("{over} tokens too many for {context}"))),
+        Plan::TooBig { over } => return Err(LlmError::new(ErrorKind::ContextTooLong, budget::too_big_message(&set.model, images.len(), attached.len() + usize::from(open.is_some()))).with_detail(format!("{over} tokens too many for {context}"))),
         Plan::Compact { fold, sources: fit } => {
             chat.turn(at, |t| t.end = End::Going(tr!("mobile-quill-summing")));
             let fold = fold.min(past.titled.len());
@@ -169,7 +215,19 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
     };
     chat.turn(at, |t| (t.sent, t.egress, t.end) = (sent, Some(set.provider.egress()), End::Going(doing)));
 
-    let opts = AskOptions { images, profile: memory.profile, summary, context_tokens: Some(context as u32), ..AskOptions::for_context(context) };
+    // The web, for whoever can use tools.
+    let mut web = if tools { WebTurn::resolve(&prefs.web, kind, |e| super::web_key(&folio, e)) } else { WebTurn::default() };
+    let native = web.native.is_some() && kind != ProviderKind::Gemini;
+    if web.native.is_some() && kind == ProviderKind::Gemini {
+        // It cannot search in a question with tools: its search is a tool, asked apart.
+        web.grounded_key = super::web_mark(&prefs, kind);
+        if !folio_quill::web_turn::search_refused(&web.grounded_key) {
+            web.grounded_by = setup(&folio, folio_quill::tasks::Task::Chat, &given).ok().map(|s| s.provider);
+        }
+    }
+    let native_name = web.native.clone();
+    let mode = if asks == Asks::Plan { plan::propose_rule() } else { "" };
+    let opts = AskOptions { mode, native_web_search: native,  images, profile: memory.profile, own, summary, context_tokens: Some(context as u32), ..AskOptions::for_context(context) };
     let mut told = Instant::now();
     let mut on_token = |s: &str| {
         // Whoever was asking closed the notebook.
@@ -190,26 +248,43 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
     }
     // How this phone looks is not Quill's.
     let mut specs: Vec<_> = tools::specs_for_context(context).into_iter().filter(|t| tools::find(&t.name).and_then(|t| t.action) != Some(Action::Appearance)).collect();
-    if chat.notebook().ok().and_then(|n| n.folio()).is_some_and(|f| super::pictures::offered(&f)) {
+    specs.extend(web.specs());
+    if steps > 0 {
+        specs.push(plan::step_done_spec(steps));
+    }
+    if asks != Asks::Plan && chat.notebook().ok().and_then(|n| n.folio()).is_some_and(|f| super::pictures::offered(&f)) {
         specs.push(folio_quill::pictures::spec());
     }
-    let mut host = Host { chat: chat.clone(), at, cancel: cancel.clone(), today };
+    let mut host = Host { chat: chat.clone(), at, cancel: cancel.clone(), today, asks, web };
     let mut on_event = |ev: AgentEvent| {
         chat.turn(at, |t| match ev {
             // What came before was said on the way to its tools.
             AgentEvent::Round(n) if n > 1 => t.text.clear(),
+            AgentEvent::ToolStarted { tool, .. } if tool == plan::T_STEP_DONE => {}
             AgentEvent::ToolStarted { call_id, summary, .. } => t.steps.push(Step { call: call_id, line: summary, look: StepLook::Going, why: None, action: None, res: None, other: None }),
             AgentEvent::ToolFinished { call_id, ok, summary } => {
                 if let Some(s) = t.step(&call_id) {
                     (s.look, s.why) = if ok { (StepLook::Done, None) } else { (StepLook::Failed, Some(summary)) };
                 }
             }
-            AgentEvent::Round(_) | AgentEvent::Changed { .. } => {}
+            AgentEvent::Round(_) | AgentEvent::Changed { .. } | AgentEvent::Thinking(_) => {}
         });
     };
     let r = ask::answer_with_tools(set.provider.as_ref(), &question, &past.history, &sources, today, &opts, &specs, &mut host, cancel, &mut on_token, &mut on_event);
     by(chat, at, set.provider.as_ref());
-    Ok(r?.answer)
+    let mut a = r?.answer;
+    if let Some(g) = host.web.grounded.take() {
+        // Google asks for the pages its search used to be always listed.
+        let mut next = a.citations.iter().map(|c| c.n).chain(sources.iter().map(|s| s.n)).max().unwrap_or(0) + 1;
+        for p in g.pages {
+            if !a.citations.iter().any(|c| c.source.web_url() == p.web_url()) {
+                a.citations.push(folio_quill::Citation { n: next, source: folio_quill::Source { n: next, ..p } });
+                next += 1;
+            }
+        }
+        a.native_search = Some(folio_quill::NativeSearch { engine: native_name.unwrap_or_default(), searches: g.searches.max(1), entry_point_html: g.entry_point_html, google_grounded: true });
+    }
+    Ok(a)
 }
 
 /// Who answered, of Quill Cloud: where the desktop keeps it.
@@ -225,12 +300,34 @@ struct Host {
     at: usize,
     cancel: CancelToken,
     today: i64,
+    asks: Asks,
+    web: WebTurn,
 }
 
 const NO_READ: &str = "Could not read the notebook.";
 
 impl ToolHost for Host {
     fn call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
+        if call.name == plan::T_STEP_DONE {
+            let (Some(i), Asks::Carry { of, from }) = (plan::step_of(call), self.asks) else { return ToolOutcome::error("Say the number of the step.") };
+            self.chat.turn(of, |t| {
+                if let Some(p) = &mut t.plan {
+                    p.step_done(from + i);
+                }
+            });
+            return ToolOutcome::ok("Noted.");
+        }
+        if folio_quill::web::is_web(&call.name) {
+            let (chat, at) = (self.chat.clone(), self.at);
+            let mut used = |u| {
+                chat.quietly(at, |t| t.web.used(u));
+            };
+            return folio_llm::at_once(self.web.call_later(call, &self.cancel, &mut used)).unwrap_or_else(|| ToolOutcome::error("Not available now."));
+        }
+        let changes = tools::is_memory_write(&call.name) || tools::find(&call.name).and_then(|t| t.action).is_some();
+        if self.asks == Asks::Plan && changes {
+            return ToolOutcome::error("Plan mode: nothing can be changed yet. Answer with the numbered steps of the plan.");
+        }
         if folio_quill::pictures::is_picture(&call.name) {
             return match folio_quill::pictures::asked(call) {
                 Ok((what, shape)) => {
@@ -273,7 +370,12 @@ impl Host {
                 }
             });
         };
-        let permission = match gate(Prefs::read(&folio).rule(action), action, taint) {
+        let rule = Prefs::read(&folio).rule(action);
+        // «Hacerlo» is «Permitir una vez» for each step; what always asks still does, and so does what comes after
+        // reading something that cannot give orders.
+        let granted = matches!(self.asks, Asks::Carry { .. }) && rule != Rule::Never && action.can_always() && !taint.any();
+        let permission = match gate(rule, action, taint) {
+            Gate::Ask { .. } if granted => "once",
             Gate::Refuse(m) => {
                 was(Some(Resolution::AutoNever));
                 return ToolOutcome::error(m);

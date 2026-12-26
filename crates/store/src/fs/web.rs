@@ -322,6 +322,11 @@ pub(crate) fn base_head(p: &Path) -> Option<Vec<u8>> {
     with(|d| Ok(d.bases.head(&name(p)))).ok()?
 }
 
+/// (There are no links here.)
+pub fn symlink_metadata(p: impl AsRef<Path>) -> io::Result<Metadata> {
+    metadata(p)
+}
+
 pub fn read(p: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
     File::open(p)?.read_to_end(&mut out)?;

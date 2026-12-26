@@ -149,6 +149,7 @@ impl FolioApp {
                 Err(OpenOutcome::NeedsPassword(info)) => view.update(cx, |v, cx| v.notebook_ready(info, cx)),
                 Err(OpenOutcome::NoNotebooks) => {}
                 Err(OpenOutcome::Failed(e)) => view.update(cx, |v, cx| v.show_error(e, cx)),
+                Err(OpenOutcome::Damaged) => view.update(cx, |v, cx| v.show_error(folio_i18n::tr!("data-rescue-damaged"), cx)),
             }
             return;
         }
@@ -189,9 +190,15 @@ impl FolioApp {
                 self.sidebar_message = None;
                 self.show_onboarding(true, cx);
             }
+            Err(OpenOutcome::Damaged) => {
+                self.drop_lock_view(cx);
+                self.notebook_opened(Err(folio_i18n::tr!("data-rescue-damaged")), cx);
+                self.rescue_open_failed(true, cx);
+            }
             Err(OpenOutcome::Failed(e)) => {
                 self.drop_lock_view(cx);
                 self.notebook_opened(Err(e), cx);
+                self.rescue_open_failed(false, cx);
             }
         }
     }
@@ -519,7 +526,7 @@ impl FolioApp {
     }
 
     /// What «Integraciones» needs of the open notebook (`None`: none open, or one only in memory).
-    fn integrations_ctx(&self) -> Option<crate::cal_account_dialog::AccountCtx> {
+    pub(crate) fn integrations_ctx(&self) -> Option<crate::cal_account_dialog::AccountCtx> {
         if self.in_memory {
             return None;
         }
@@ -563,13 +570,25 @@ impl FolioApp {
         }
         self.sec.settings_sub = None;
         if self.screens.main == MainView::Settings {
-            let gone = self.screens.before_settings == MainView::Notebooks && self.screens.notebooks.is_none();
+            let gone = match self.screens.before_settings {
+                MainView::Notebooks => self.screens.notebooks.is_none(),
+                MainView::Templates => self.screens.templates.is_none(),
+                MainView::Music => self.screens.music.is_none(),
+                _ => false,
+            };
             self.show_main(if gone { MainView::Page } else { self.screens.before_settings }, cx);
         }
         cx.notify();
     }
 
     /// Open Ajustes (sidebar foot, Ctrl+,).
+    pub(crate) fn open_integrations(&mut self, cx: &mut Context<Self>) {
+        self.open_settings(cx);
+        if let Some(s) = self.sec.settings.clone() {
+            s.update(cx, |s, cx| s.show_integrations(cx));
+        }
+    }
+
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
         if self.is_locked() || self.sec.onboarding.is_some() {
             return;
@@ -592,11 +611,15 @@ impl FolioApp {
         let (settings, nb) = (self.settings.clone(), self.notebook_security());
         let (app, cloud) = (cx.weak_entity(), self.cloud.clone());
         let cloud = cx.new(|cx| crate::cloud::settings_ui::CloudSettings::new(app, cloud, cx));
+        let data = self.data_dir_for_menu();
         let view = cx.new(|cx| SettingsView::new(settings, nb, cx));
         view.update(cx, |v, cx| {
             v.set_autostart(autostart, cx);
             v.set_integrations(integ, cx);
             v.set_cloud(cloud, cx);
+            if let Some(d) = data {
+                v.set_pictures(crate::attach::remote_cache(&d), cx);
+            }
         });
         self.sec.settings_sub = Some(cx.subscribe(&view, |this, view, ev: &SettingsEvent, cx| match ev {
             SettingsEvent::Changed(s, sys) => this.settings_changed(s.clone(), *sys, cx),
@@ -809,6 +832,8 @@ impl FolioApp {
         out.extend(self.cloud_overlays(cx));
         out.extend(self.backup_overlays(cx));
         out.extend(self.impex_overlay());
+        out.extend(self.tpl_overlay(cx));
+        out.extend(self.link_panel.as_ref().map(|(p, _)| p.clone().into_any_element()));
         out.extend(self.desktop_only_overlay());
         if let Some(v) = &self.sec.lock {
             out.push(v.clone().into_any_element());

@@ -22,3 +22,4 @@ cal-edit-opt-all = All of them
 cal-edit-opt-all-sub = The whole series, past occurrences too.
 cal-edit-rule-changed = You changed the repeat rule: it applies from this occurrence or to the whole series.
 cal-edit-repeats = This event repeats. Which occurrences does it apply to?
+cal-edit-repeat-note-google = Each occurrence is changed separately. The series, in Google Calendar.

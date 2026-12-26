@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,7 +61,10 @@ fun step(forward: Boolean, still: Boolean): ContentTransform {
 }
 
 @Composable
-fun App(phone: Phone) {
+fun App(phone: Phone) = CompositionLocalProvider(LocalPhone provides phone) { Everything(phone) }
+
+@Composable
+private fun Everything(phone: Phone) {
     BackHandler(phone.canGoBack) { phone.goBack() }
     val still = still()
     Box(Modifier.fillMaxSize().background(colors.content)) {
@@ -78,14 +82,22 @@ fun App(phone: Phone) {
                 Place.Bars -> BarsScreen(phone)
                 Place.Trash -> TrashScreen(phone)
                 Place.Crews -> CrewsScreen(phone)
+                Place.Cloud -> CloudScreen(phone)
                 Place.Published -> PagesScreen(phone)
+                Place.Copies -> CopiesScreen(phone)
+                Place.Lockup -> LockupScreen(phone)
                 Place.Synced -> SyncedScreen(phone)
                 Place.Quill -> QuillSettings(phone)
+                Place.QuillTasks -> QuillTasksScreen(phone)
+                Place.QuillUsage -> QuillUsageScreen(phone)
+                Place.QuillWeb -> QuillWebScreen(phone)
+                Place.QuillMemory -> MemoryScreen(phone)
                 Place.Assistant -> AssistantSettings(phone)
                 is Place.Canvas -> BoardScreen(phone, p)
                 Place.Recording -> RecordScreen(phone)
                 is Place.Meeting -> MeetingScreen(phone, p)
                 Place.Ears -> EarsScreen(phone)
+                is Place.Drive -> DriveScreen(phone, p)
                 is Place.Data -> DataScreen(phone, p)
                 is Place.Graph -> GraphScreen(phone)
                 is Place.Kanban -> KanbanScreen(phone, p)
@@ -94,6 +106,9 @@ fun App(phone: Phone) {
         }
         Going(phone, Modifier.align(Alignment.BottomCenter))
         if (phone.quill.open) QuillSheet(phone)
+        // What it used is counted by now, and the ink is less.
+        LaunchedEffect(phone.quill.talk.busy) { if (!phone.quill.talk.busy && phone.quill.talk.turns.isNotEmpty()) phone.quill.look() }
+        phone.quill.pen?.let { PenSheet(phone, it) }
         phone.quill.asked?.let { CloudAsk(phone, it) }
         SharedSheet(phone)
         Doors(phone)
@@ -102,6 +117,7 @@ fun App(phone: Phone) {
         PagesSheets(phone)
         Here(phone)
         AskNotices(phone)
+        HelpSheet(phone)
         Notice(phone, Modifier.align(Alignment.BottomCenter))
     }
 }

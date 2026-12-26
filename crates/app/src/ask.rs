@@ -39,9 +39,11 @@ pub(crate) enum Flow {
     Impex,
     Restore,
     Space,
+    Template,
+    Link,
 }
 
-const FLOWS: [Flow; 5] = [Flow::Meeting, Flow::Setup, Flow::Impex, Flow::Restore, Flow::Space];
+const FLOWS: [Flow; 7] = [Flow::Meeting, Flow::Setup, Flow::Impex, Flow::Restore, Flow::Space, Flow::Template, Flow::Link];
 
 impl FolioApp {
     fn flow_open(&self, f: Flow, cx: &gpui::App) -> bool {
@@ -51,6 +53,8 @@ impl FolioApp {
             Flow::Impex => self.impex_open(cx),
             Flow::Restore => self.bk.restore_presence.is_open(),
             Flow::Space => self.cloud_space_open(),
+            Flow::Template => self.tpl_open(),
+            Flow::Link => self.link_panel_open(cx),
         }
     }
 
@@ -61,6 +65,8 @@ impl FolioApp {
             Flow::Setup => self.quill.hub.read(cx).setup.working(),
             Flow::Impex => self.impex_running(cx),
             Flow::Restore => self.restore_running(),
+            Flow::Template => self.tpl_busy(),
+            Flow::Link => self.link_panel_busy(cx),
         }
     }
 
@@ -71,6 +77,8 @@ impl FolioApp {
             Flow::Impex => self.impex_leave(cx),
             Flow::Restore => self.close_restore(cx),
             Flow::Space => self.cloud_space_close(cx),
+            Flow::Template => self.tpl_close(cx),
+            Flow::Link => self.link_panel_close(cx),
         }
     }
 

@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 use super::Cloud;
 use super::account_dialog::error_words;
 use super::notebooks_dialog::{Load, name_of, tile};
-use super::share::person;
+use super::share::{called, person};
 use super::share_dialog::{code, looks_like_mail, person_color};
 use super::sync_dialog::{error_line, space_label};
 use crate::app::FolioApp;
@@ -483,7 +483,7 @@ impl TeamPage {
                     if admin {
                         menu = menu.entry(MenuSeparator);
                     }
-                    let name = email_name(p.email.as_deref());
+                    let name = called(p.name.as_deref(), p.email.as_deref());
                     menu = menu.entry(item(tr!("cloud-share-check", name = name.as_str()), IconName::ShieldCheck).on_click(cx.listener(move |this, _, _, cx| this.ask(Asked::Code(id), cx))));
                     if admin {
                         menu = menu.entry(item(tr!("cloud-team-remove"), IconName::X).danger(true).on_click(cx.listener(move |this, _, _, cx| this.ask(Asked::Remove(id), cx))));
@@ -527,7 +527,7 @@ impl TeamPage {
                     this.close_menu(cx);
                     this.people_of = (this.people_of != Some(id)).then_some(id);
                 })));
-                let to: Vec<_> = team.people.iter().filter(|p| nb.access != Access::Listed || nb.people.iter().any(|(a, _)| *a == p.account)).map(|p| (p.account, email_name(p.email.as_deref()))).collect();
+                let to: Vec<_> = team.people.iter().filter(|p| nb.access != Access::Listed || nb.people.iter().any(|(a, _)| *a == p.account)).map(|p| (p.account, called(p.name.as_deref(), p.email.as_deref()))).collect();
                 if !to.is_empty() {
                     menu = menu.entry(MenuSeparator);
                 }
@@ -838,7 +838,7 @@ impl TeamPage {
                         None if n.access == Access::Listed => tr!("cloud-team-in-none"),
                         None => tr!("cloud-team-in-role"),
                     };
-                    let name = email_name(p.email.as_deref());
+                    let name = called(p.name.as_deref(), p.email.as_deref());
                     let control = self.pick(format!("cteam-in-{}-{}", n.id, p.account), text, Of::In(n.id, p.account), cx);
                     let row = div()
                         .flex()
@@ -871,7 +871,7 @@ impl TeamPage {
         let name = n.name.clone().unwrap_or_else(|| tr!("cloud-set-list-unnamed"));
         match &self.asking {
             Some(Asked::Give(id, to)) if *id == n.id => {
-                let who = email_name(team.people.iter().find(|p| p.account == *to).and_then(|p| p.email.as_deref()));
+                let who = team.people.iter().find(|p| p.account == *to).map_or_else(|| tr!("cloud-share-somebody"), |p| called(p.name.as_deref(), p.email.as_deref()));
                 return self.question(tr!("cloud-team-give-title", name = name.as_str(), who = who.as_str()), tr!("cloud-team-give-sub"), tr!("cloud-team-give-go"), false, t, cx);
             }
             Some(Asked::Password(id)) if *id == n.id => return self.password_row(&name, t, cx),

@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
     /** A notice was touched, or another app shared something. */
     private fun follow(intent: Intent) {
         if (intent.action == Intent.ACTION_VIEW) {
-            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) intent.dataString?.let(phone.people::link)
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) intent.dataString?.let { if (it.startsWith("folio:", true)) phone.follow(it) else phone.people.link(it) }
             return
         }
         if (intent.action == UPDATE) { if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) phone.renew.show(); return }

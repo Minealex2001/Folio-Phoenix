@@ -1,0 +1,34 @@
+# Informes de fallo: diálogo y Ajustes. El texto del informe va en español (es para quien lo lee en GitHub).
+
+data-crash-kind-panic = Error intern de Folio
+data-crash-kind-unclean = Folio no es va tancar bé l'última vegada
+data-crash-kind-worker = El motor de reunions s'ha tancat sol
+data-crash-kind-error = Folio ha tingut un error i ha continuat obert
+data-crash-copied = Copiat. Enganxa'l on vulguis: Folio no l'envia enlloc.
+data-crash-saved = Desat a { $path }
+data-crash-save-failed = No s'ha pogut desar: { $error }
+data-crash-issue-opened = S'ha obert GitHub al navegador. Copia l'informe i enganxa'l a l'avís si l'hi vols incloure.
+data-crash-title-closed = Folio s'ha tancat per un error intern
+data-crash-title-open = Folio ha tingut un error, però continua obert
+data-crash-subtitle = Aquest és l'informe tal com està desat al teu equip. Folio no l'envia: pots copiar-lo, desar-lo o obrir un avís a GitHub i enganxar-l'hi.
+data-crash-save-as = Desa com a…
+data-crash-open-issue = Obre un avís a GitHub
+data-crash-dialog-failed = el quadre de desar no s'ha obert ({ $error })
+data-crash-no-data-dir = Aquesta execució no té carpeta de dades, així que no porta registre.
+data-crash-latest-copied = Últim informe copiat.
+data-crash-no-report = No hi ha cap informe.
+data-crash-cleared = Registre i informes esborrats.
+data-crash-clear-failed = No s'han pogut esborrar: { $error }
+data-crash-clear = Esborra els registres
+data-crash-latest-desc = { $kind } · { $date }. N'hi ha { $count } en total; es guarden els 20 últims.
+data-crash-none-saved = No hi ha cap informe desat.
+data-crash-section = Registre i informes d'error
+data-crash-intro = Folio desa al teu equip un registre del que fa, sense el text de les notes, els títols, els noms de les llibretes, contrasenyes, claus ni àudio. No envia res: no hi ha estadístiques d'ús.
+data-crash-reports-on = Si Folio té un error t'ensenya l'informe, al moment o en tornar a obrir-lo si s'ha tancat, perquè decideixis si el comparteixes.
+data-crash-log = Registre
+data-crash-latest = Últim informe
+data-crash-clear-detail = Buida el registre i esborra tots els informes desats.
+data-crash-reports = Informes d'error
+data-crash-reports-off = Apagat: els informes es desen igualment al teu equip, però Folio no te'ls ofereix.
+data-crash-mine = Avisos que has enviat
+data-crash-mine-see = Mostra a GitHub

@@ -208,6 +208,24 @@ fn create_page_and_undo_moves_it_to_the_trash() {
 }
 
 #[test]
+fn folders_and_copies() {
+    let (_d, mut s) = store();
+    let (plan, a) = plan_apply(&mut s, tools::T_CREATE_PAGE, json!({"title": "Casa", "folder": true, "markdown": "nada"}));
+    assert_eq!(plan.summary, "Crear la carpeta «Casa»");
+    let folder = a.page_id.unwrap();
+    assert_eq!(s.page_meta(&folder).unwrap().unwrap().extra.get("isFolder"), Some(&json!(true)));
+    let (_, a) = plan_apply(&mut s, tools::T_CREATE_PAGE, json!({"title": "Plano", "parent": "Casa", "markdown": "Una línea"}));
+    let page = a.page_id.unwrap();
+    let (_, a) = plan_apply(&mut s, tools::T_DUPLICATE_PAGE, json!({"page": page}));
+    let copy = a.page_id.clone().unwrap();
+    let info = s.quill_page_info(&copy).unwrap().unwrap();
+    assert_eq!((info.title.as_str(), info.parent_id.as_deref()), ("Plano (copia)", Some(folder.as_str())));
+    assert_eq!(texts(&s, &copy), ["paragraph:Una línea"]);
+    assert!(matches!(actions::undo(&mut s, &a.undo, &uctx(&a)).unwrap(), UndoOutcome::Done { .. }));
+    assert!(s.quill_page_info(&copy).unwrap().unwrap().trashed);
+}
+
+#[test]
 fn rename_move_and_icon() {
     let (_d, mut s) = store();
     let (a_id, _) = page(&mut s, None, "A", &[]);

@@ -1,0 +1,22 @@
+cal-msoauth-cancelled = S'ha cancel·lat l'inici de sessió a Microsoft.
+cal-msoauth-admin = La teva organització ha d'aprovar Folio.
+cal-msoauth-stopped = S'ha deixat d'esperar el navegador.
+cal-msoauth-incomplete = Microsoft no ha completat l'inici de sessió ({ $err }).
+cal-msoauth-no-access = Microsoft no ha retornat cap accés
+cal-msoauth-signed-out = Microsoft ha tancat la sessió
+cal-msoauth-throttled = Microsoft demana esperar una mica
+cal-msoauth-rejected = Microsoft ha rebutjat l'accés (HTTP { $status }{ $sep }{ $code })
+cal-msoauth-page-ok = Ja pots tornar a Folio. Aquesta pestanya es pot tancar.
+cal-msoauth-page-ok-title = Sessió iniciada
+cal-msoauth-page-admin-title = Falta l'aprovació de la teva organització
+cal-msoauth-page-admin-text = Torna a Folio: allà veuràs què cal fer.
+cal-msoauth-page-fail-title = No s'ha iniciat la sessió
+cal-msoauth-page-fail-text = Torna a Folio per intentar-ho de nou.
+cal-msoauth-page-404 = Aquesta adreça només serveix per iniciar la sessió.
+
+cal-msoauth-google-cancelled = S'ha cancel·lat l'inici de sessió a Google.
+cal-msoauth-google-incomplete = Google no ha completat l'inici de sessió ({ $err }).
+cal-msoauth-google-no-access = Google no ha retornat cap accés
+cal-msoauth-google-signed-out = Google ha tancat la sessió
+cal-msoauth-google-throttled = Google demana esperar una mica
+cal-msoauth-google-rejected = Google ha rebutjat l'accés (HTTP { $status }{ $sep }{ $code })

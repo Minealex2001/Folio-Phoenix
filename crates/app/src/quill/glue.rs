@@ -32,6 +32,7 @@ impl FolioApp {
                 self.quill_open_page_at(page_id, None, cx);
             }
             QuillEvent::OpenEvent { event_id } => self.quill_open_event(event_id.clone(), cx),
+            QuillEvent::LiveHelp => self.live_help_cmd(&super::live_help::HelpCmd::Ask, cx),
             QuillEvent::RecordingAgreed(then) => self.meet_far_agreed(then.clone(), cx),
             QuillEvent::LearnStatus => cx.notify(),
             QuillEvent::GoFull => {

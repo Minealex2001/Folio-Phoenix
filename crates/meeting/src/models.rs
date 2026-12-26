@@ -128,9 +128,14 @@ pub fn by_id(id: &str) -> Option<&'static ModelSpec> {
 }
 
 /// The model for this computer: a GPU with 3 GB or more runs the large model in real time (measured
-/// on an RTX 5080 with Vulkan); the processor alone keeps up with Small (measured on a Ryzen 7 9700X).
+/// on an RTX 5080 with Vulkan); the processor alone keeps up with Small (measured on a Ryzen 7 9700X), unless it
+/// has few threads: then Base, about three times lighter.
 pub fn auto_choice(gpus: &[Gpu]) -> &'static ModelSpec {
-    if gpus.iter().any(|g| g.vram_mb >= 3_000) { by_id("large-v3-turbo-q8_0").unwrap() } else { by_id("small-q5_1").unwrap() }
+    choice(gpus, std::thread::available_parallelism().map_or(8, |n| n.get()))
+}
+
+fn choice(gpus: &[Gpu], threads: usize) -> &'static ModelSpec {
+    if gpus.iter().any(|g| g.vram_mb >= 3_000) { by_id("large-v3-turbo-q8_0").unwrap() } else if threads < 4 { by_id("base-q8_0").unwrap() } else { by_id("small-q5_1").unwrap() }
 }
 
 /// Is the model a GPU model (too slow for live use on the processor)?
@@ -558,9 +563,10 @@ mod tests {
             assert_eq!(m.sha256.len(), 64, "{}", m.id);
             assert!(m.url(BASE_URL).starts_with("https://github.com/k2-fsa/sherpa-onnx/releases/download/"));
         }
-        assert_eq!(auto_choice(&[]).id, "small-q5_1");
-        assert_eq!(auto_choice(&[Gpu { name: "iGPU".into(), vram_mb: 512 }]).id, "small-q5_1");
-        assert_eq!(auto_choice(&[Gpu { name: "RTX".into(), vram_mb: 16_000 }]).id, "large-v3-turbo-q8_0");
+        assert_eq!(choice(&[], 8).id, "small-q5_1");
+        assert_eq!(choice(&[Gpu { name: "iGPU".into(), vram_mb: 512 }], 8).id, "small-q5_1");
+        assert_eq!(choice(&[], 2).id, "base-q8_0");
+        assert_eq!(choice(&[Gpu { name: "RTX".into(), vram_mb: 16_000 }], 2).id, "large-v3-turbo-q8_0");
         assert!(needs_gpu(by_id("large-v3-turbo-q8_0").unwrap()) && !needs_gpu(by_id("base-q8_0").unwrap()));
     }
 

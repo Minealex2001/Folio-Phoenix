@@ -59,12 +59,24 @@ pub enum SlashAction {
     Columns,
     /// A button that inserts a set of blocks.
     TemplateButton,
+    /// A new page under this one, and the link to it here.
+    ChildPage,
+    /// This block, the same on other pages (`page_synced.rs`).
+    Synced,
+    /// The index of the page's headings.
+    Toc,
+    /// The pages above this one.
+    Breadcrumb,
+    /// Opens the `@` menu.
+    MentionPage,
     /// Inline command: insert today's date as text.
     InsertDate,
     /// Inline command: an inline formula `\(\)` with the caret inside.
     InlineEquation,
     /// Inline command: duplicate the previous block.
     DuplicatePrev,
+    /// Opens «Convertir en» for this block.
+    Convert,
     /// Quill writes here (the prompt bar in the page).
     Quill,
     /// Quill draws a picture here.
@@ -104,9 +116,15 @@ const NATIVE: &[(&str, SlashAction, IconName)] = &[
     ("folio.command.drive", SlashAction::Drive, IconName::FolderOpen),
     ("folio.command.columns", SlashAction::Columns, IconName::PanelLeft),
     ("folio.command.template-button", SlashAction::TemplateButton, IconName::Layers),
+    ("folio.command.child-page", SlashAction::ChildPage, IconName::FileText),
+    ("folio.command.synced", SlashAction::Synced, IconName::Layers),
+    ("folio.command.toc", SlashAction::Toc, IconName::List),
+    ("folio.command.breadcrumb", SlashAction::Breadcrumb, IconName::ChevronRight),
+    ("folio.command.mention-page", SlashAction::MentionPage, IconName::AtSign),
     ("folio.command.insert-date", SlashAction::InsertDate, IconName::Calendar),
     ("folio.command.inline-equation", SlashAction::InlineEquation, IconName::Sigma),
     ("folio.command.duplicate-previous", SlashAction::DuplicatePrev, IconName::Copy),
+    ("folio.command.convert", SlashAction::Convert, IconName::RefreshCw),
     ("folio.command.quill", SlashAction::Quill, IconName::Quill),
     ("folio.command.quill-image", SlashAction::QuillImage, IconName::Image),
     ("folio.command.quill-translate-page", SlashAction::QuillTranslatePage, IconName::Languages),

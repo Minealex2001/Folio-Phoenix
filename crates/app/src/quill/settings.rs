@@ -79,6 +79,7 @@ impl QuillHub {
                         .control(Button::new("quill-set-corner-pages", tr!("quillset-set-show-all")).sm().outline().on_click(move |_, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.corner.hidden_pages.clear(), cx)))),
                 )
             })
+            .row(SettingsRow::new(tr!("quillset-set-own")).description(tr!("quillset-set-own-desc")).below(div().w_full().pt(tokens(cx).space_2).child(self.own_area.clone())))
             .into_any_element()
     }
 
@@ -98,12 +99,21 @@ impl QuillHub {
             Action::DeleteForever => folio_i18n::tr_static!("quillset-set-action-delete"),
             Action::Appearance => folio_i18n::tr_static!("quillset-set-action-appearance"),
         };
-        let mut group = SettingsGroup::new().row(
+        let hub = cx.entity();
+        let mut group = SettingsGroup::new()
+            .row(
+                SettingsRow::new(tr!("quillset-set-tools"))
+                    .description(tr!("quillset-set-tools-desc"))
+                    .control(Switch::new("quill-set-tools", p.tools).on_change(move |on, _, cx| hub.update(cx, |this, cx| this.change_prefs(|p| p.tools = on, cx)))),
+            );
+        if p.tools {
+            group = group.row(
             SettingsRow::new(tr!("quillset-set-read"))
                 .description(tr!("quillset-set-read-desc"))
                 .control(fixed(&t, IconName::Eye, tr!("quillset-set-never-asks"))),
-        );
-        for a in Action::ALL {
+            );
+        }
+        for a in Action::ALL.into_iter().filter(|_| p.tools) {
             let row = SettingsRow::new(a.label()).description(describe(a));
             let row = if !a.can_always() {
                 row.control(fixed(&t, IconName::Lock, tr!("quillset-set-always-asks")))

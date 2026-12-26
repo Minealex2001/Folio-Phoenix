@@ -56,7 +56,7 @@ fn builtins_go_through_the_same_checks() {
             assert!(r.block_type(t).is_some_and(|b| b.caps.creatable), "{}", c.id);
         }
     }
-    assert_eq!(r.exporters().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["Markdown", "HTML", "PDF"]);
+    assert_eq!(r.exporters().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["Markdown", "HTML", "PDF", "Texto"]);
     assert_eq!(r.importer_for_file("Copia.FOLIOBACKUP").map(|i| i.id.as_str()), Some(ids::IMPORT_BACKUP));
     assert_eq!(r.importer_for_file("nota.md").map(|i| i.id.as_str()), Some(ids::IMPORT_MARKDOWN));
     assert!(r.importer_for_file("sin-extension").is_none());
@@ -217,7 +217,7 @@ fn the_catalogue_speaks_each_language_and_searches_in_both() {
     assert_eq!(en.command("folio.command.h1").map(|c| c.label.as_str()), Some("Heading 1"));
     assert_eq!(es.command("folio.command.h1").map(|c| c.label.as_str()), Some("Título 1"));
     assert_eq!(en.block_type("kanban").map(|b| b.label.as_str()), Some("Kanban board"));
-    assert_eq!(en.exporters().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["Markdown", "HTML", "PDF"]);
+    assert_eq!(en.exporters().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["Markdown", "HTML", "PDF", "Text"]);
     // The same commands, in the same order, whatever the language.
     assert_eq!(en.commands().map(|c| c.id.as_str()).collect::<Vec<_>>(), es.commands().map(|c| c.id.as_str()).collect::<Vec<_>>());
     // Typing the other language's word still finds the command.

@@ -59,7 +59,7 @@ fn sub(id: &ElementId, name: &'static str) -> ElementId {
 impl FolioApp {
     // -- sidebar ---------------------------------------------------------------------------
 
-    fn render_sidebar(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(&self, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mut nav = SidebarNav::new("nav", crate::prefs::nav_layout(cx)).active(nav().iter().position(|(.., v)| *v == self.screens.main));
         for (label, icon, target) in self::nav() {
             let open_tasks = self.screens.open_tasks.filter(|n| target == MainView::Tasks && *n > 0);
@@ -107,7 +107,7 @@ impl FolioApp {
         // On a phone (`phone.rs`) the four sections are at the top of the screen, and there are no shortcuts to tell.
         let phone = t.phone.is_some();
         let search = SearchButton::new("search", folio_i18n::tr_static!("shell-chrome-search-or-create"));
-        let search = if phone { search } else { search.hint(crate::wording::shortcut("Mod+K")) };
+        let search = if phone { search } else { search.hint(crate::keymap::text("search")) };
         let shell = SidebarShell::new()
             .header(NotebookSwitcher::new("notebook", name).encrypted(self.current_is_encrypted()).on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                 let at = point(ev.position().x - px(24.), ev.position().y + px(16.));
@@ -127,6 +127,7 @@ impl FolioApp {
                 )
             }))
             .virtual_body(tree)
+            .footer(div().children(self.render_player(t, window, cx)))
             .footer(footer);
         div()
             // While a row is renamed in place, its field gets the keys (Delete edits, Enter keeps the name).
@@ -264,7 +265,7 @@ impl FolioApp {
         let drag = self.tree_ui.drag.as_ref()?;
         let row = self.rows.iter().find(|r| r.id == drag.id)?;
         let lead = match (&row.emoji, row.folder) {
-            (Some(e), _) => div().flex_none().text_size(t.text_sm).child(e.clone()).into_any_element(),
+            (Some(e), _) => div().flex_none().text_size(t.text_sm).child(folio_ui::Glyph::new(e.clone()).size(t.icon_md)).into_any_element(),
             (None, true) if row.section => Icon::new(IconName::Layers).size(t.icon_sm).color(t.text_muted).into_any_element(),
             (None, true) => Icon::new(IconName::Folder).size(t.icon_sm).color(t.text_muted).into_any_element(),
             (None, false) => Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_muted).into_any_element(),
@@ -550,6 +551,36 @@ impl FolioApp {
                     .on_close(cx.listener(|this, _, _, cx| this.close_notebooks_tab(cx))),
             );
         }
+        if self.screens.templates.is_some() {
+            strip = strip.tab(
+                Tab::new("tab-templates", folio_i18n::tr_static!("tpl-title"))
+                    .icon(IconName::LayoutGrid)
+                    .active(self.screens.main == MainView::Templates)
+                    .max_width(t.sidebar_width)
+                    .on_click(cx.listener(|this, _, _, cx| this.show_main(MainView::Templates, cx)))
+                    .on_aux_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        if ev.is_middle_click() {
+                            this.close_templates_tab(cx);
+                        }
+                    }))
+                    .on_close(cx.listener(|this, _, _, cx| this.close_templates_tab(cx))),
+            );
+        }
+        if self.screens.music.is_some() {
+            strip = strip.tab(
+                Tab::new("tab-music", folio_i18n::tr_static!("music-title"))
+                    .icon(IconName::Music)
+                    .active(self.screens.main == MainView::Music)
+                    .max_width(t.sidebar_width)
+                    .on_click(cx.listener(|this, _, _, cx| this.show_music(cx)))
+                    .on_aux_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        if ev.is_middle_click() {
+                            this.close_music_tab(cx);
+                        }
+                    }))
+                    .on_close(cx.listener(|this, _, _, cx| this.close_music_tab(cx))),
+            );
+        }
         // «Ajustes», the same.
         if self.sec.settings.is_some() {
             strip = strip.tab(
@@ -684,7 +715,7 @@ impl FolioApp {
         let quill = crate::quill::inline_view::status(cx);
         let toolbar = if quill.on() && top_format {
             let selecting = self.page.read(cx).selecting();
-            let tip = folio_i18n::tr!("shell-chrome-quill-selection-tip", shortcut = crate::wording::shortcut("Mod+J"));
+            let tip = folio_i18n::tr!("shell-chrome-quill-selection-tip", shortcut = crate::keymap::text("quill"));
             toolbar.child(ToolbarSeparator).child(
                 ToolbarButton::new("tb-quill", IconName::Quill)
                     .tooltip(tip)
@@ -756,9 +787,9 @@ impl FolioApp {
         matches!(self.screens.main, MainView::Page | MainView::Preview)
     }
 
-    /// The side column can be seen: always over a page; on the other screens only Quill and «Compartir» use it.
+    /// The side column can be seen: always over a page; on the other screens only Quill, «Compartir» and the chat use it.
     pub(crate) fn side_panel_shown(&self) -> bool {
-        self.page_chrome() || self.panel_tab == crate::cloud::share::TAB_SHARE || (self.panel_tab == crate::quill::TAB_QUILL && self.screens.main != MainView::Quill)
+        self.page_chrome() || matches!(self.panel_tab, crate::cloud::share::TAB_SHARE | crate::cloud::talk::TAB_TALK) || (self.panel_tab == crate::quill::TAB_QUILL && self.screens.main != MainView::Quill)
     }
 
     // -- status bar ---------------------------------------------------------------------------------
@@ -850,12 +881,16 @@ impl FolioApp {
             return panel; // Quill beside another screen: just the column
         }
         let share = self.can_share(cx).then(|| RailItem::new(IconName::Users, folio_i18n::tr_static!("shell-chrome-share")));
+        let talk = self.can_talk(cx).then(|| RailItem::new(IconName::MessageSquare, folio_i18n::tr_static!("cloud-talk-title")).dot(self.talk_news()));
+        let mut tabs = vec![0, crate::side_screens::TAB_HISTORY];
+        tabs.extend(share.is_some().then_some(crate::cloud::share::TAB_SHARE));
+        tabs.extend(talk.is_some().then_some(crate::cloud::talk::TAB_TALK));
         let rail = PanelRail::new([
             RailItem::new(IconName::List, folio_i18n::tr_static!("shell-chrome-outline")),
             RailItem::new(IconName::History, folio_i18n::tr_static!("shell-chrome-history")),
-        ].into_iter().chain(share))
-        .active((open && !quill).then_some(self.panel_tab))
-        .on_select(move |ix, _, cx| me.update(cx, |this, cx| this.rail_select(ix, cx)));
+        ].into_iter().chain(share).chain(talk))
+        .active(tabs.iter().position(|t| open && !quill && *t == self.panel_tab))
+        .on_select(move |ix, _, cx| me.update(cx, |this, cx| this.rail_select(tabs[ix], cx)));
         div().h_full().flex_none().flex().child(panel).child(rail).into_any_element()
     }
 
@@ -868,6 +903,10 @@ impl FolioApp {
         if tab == crate::cloud::share::TAB_SHARE {
             // (one that is not in the cloud goes there first)
             self.cloud_share_open(cx);
+            return;
+        }
+        if tab == crate::cloud::talk::TAB_TALK {
+            self.talk_open(None, None, cx);
             return;
         }
         if !self.panel.is_open() {
@@ -889,6 +928,7 @@ impl FolioApp {
         let title = match self.panel_tab {
             crate::side_screens::TAB_HISTORY => folio_i18n::tr_static!("shell-chrome-history"),
             crate::cloud::share::TAB_SHARE => folio_i18n::tr_static!("shell-chrome-share"),
+            crate::cloud::talk::TAB_TALK => folio_i18n::tr_static!("cloud-talk-title"),
             crate::cloud::publish::TAB_PUBLISH => folio_i18n::tr_static!("cloud-pub-go"),
             _ => folio_i18n::tr_static!("shell-chrome-outline"),
         };
@@ -908,6 +948,12 @@ impl FolioApp {
             panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-history", self.panel_tab_epoch), t));
         } else if let (true, Some(body)) = (self.panel.mounted() && self.panel_tab == crate::cloud::share::TAB_SHARE, self.share_panel()) {
             panel = panel.child(folio_ui::motion::fade_in(div().w_full().child(body), folio_ui::motion::replay_id("panel-tab-share", self.panel_tab_epoch), t));
+        } else if let (true, Some(body)) = (self.panel.mounted() && self.panel_tab == crate::cloud::talk::TAB_TALK, self.talk_panel()) {
+            let (scroll, foot) = (body.read(cx).scroll.clone(), body.read(cx).foot(body.clone(), t, cx));
+            panel = panel.id("side-panel-talk").track_scroll(&scroll).child(folio_ui::motion::fade_in(div().w_full().child(body), folio_ui::motion::replay_id("panel-tab-talk", self.panel_tab_epoch), t));
+            if let Some(f) = foot {
+                panel = panel.footer(f);
+            }
         } else if let (true, Some(body)) = (self.panel.mounted() && self.panel_tab == crate::cloud::publish::TAB_PUBLISH, self.publish_panel()) {
             panel = panel.child(folio_ui::motion::fade_in(div().w_full().child(body), folio_ui::motion::replay_id("panel-tab-publish", self.panel_tab_epoch), t));
         } else if self.panel.mounted() {
@@ -994,6 +1040,8 @@ impl FolioApp {
             }
             MenuKind::NotebookRow { local, cloud } => self.notebook_row_menu(local, cloud, cx),
             MenuKind::NotebookImport => self.notebook_import_menu(cx),
+            MenuKind::Template(id) => self.template_menu(id, cx),
+            MenuKind::Music(m) => self.music_menu(&m, cx),
             MenuKind::Tree(page_id) => {
                 let folder = self.rows.iter().find(|r| r.id == page_id).is_some_and(|r| r.folder);
                 let id = move || page_id.clone();
@@ -1010,7 +1058,7 @@ impl FolioApp {
                             this.new_folder(Some(b.clone()), cx);
                         })));
                 } else {
-                    let (a, b, c) = (id(), id(), id());
+                    let (a, b, c, l) = (id(), id(), id(), id());
                     menu = menu
                         .entry(MenuItem::new(folio_i18n::tr_static!("common-open")).icon(IconName::FileText).on_click(cx.listener(move |this, _, _, cx| {
                             this.close_menu(cx);
@@ -1020,12 +1068,28 @@ impl FolioApp {
                             this.close_menu(cx);
                             this.go_to(&b, Dest::NewTab, None, false, cx);
                         })))
+                        .entry(MenuItem::new(folio_i18n::tr_static!("common-copy-link")).icon(IconName::Link).on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_menu(cx);
+                            this.copy_page_link(&l, cx);
+                        })))
                         .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-subpage")).icon(IconName::Plus).on_click(cx.listener(move |this, _, _, cx| {
                             this.close_menu(cx);
                             this.new_page(Some(c.clone()), Dest::Current, cx);
                         })));
                 }
-                let (r, i, m, f, e, d) = (id(), id(), id(), id(), id(), id());
+                let dup = id();
+                let (r, i, m, f, e, d, u, k) = (id(), id(), id(), id(), id(), id(), id(), id());
+                let s = id();
+                let starred = crate::notebook_prefs::favorites().contains(&s);
+                let label = if starred { folio_i18n::tr_static!("shell-chrome-favorite-off") } else { folio_i18n::tr_static!("shell-chrome-favorite-on") };
+                menu = menu.entry(MenuItem::new(label).icon(IconName::Star).on_click(cx.listener(move |this, _, _, cx| {
+                    this.close_menu(cx);
+                    this.toggle_favorite(&s, cx);
+                })));
+                menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("tpl-from")).icon(IconName::LayoutGrid).on_click(cx.listener(move |this, _, _, cx| {
+                    this.close_menu(cx);
+                    this.show_templates(Some(u.clone()), cx);
+                })));
                 menu = menu
                     .entry(MenuSeparator)
                     .entry(MenuItem::new(folio_i18n::tr_static!("common-rename")).icon(IconName::Pencil).on_click(cx.listener(move |this, _, window, cx| {
@@ -1049,6 +1113,14 @@ impl FolioApp {
                                 this.set_folder(&f, !folder, cx);
                             })),
                     )
+                    .entry(MenuItem::new(folio_i18n::tr_static!("common-duplicate")).icon(IconName::Copy).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.duplicate_page(&dup, cx);
+                    })))
+                    .entry(MenuItem::new(folio_i18n::tr_static!("tpl-save")).icon(IconName::LayoutGrid).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.tpl_save_page(&k, cx);
+                    })))
                     .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-export")).icon(IconName::Upload).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
                         this.open_export(Some(&e), cx);
@@ -1066,9 +1138,17 @@ impl FolioApp {
             }
             MenuKind::TreeNew => Menu::new()
                 .width(t.menu_width)
-                .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-page")).icon(IconName::FileText).shortcut(crate::wording::shortcut("Mod+N")).on_click(cx.listener(|this, _, _, cx| {
+                .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-page")).icon(IconName::FileText).shortcut(crate::keymap::text("new-page")).on_click(cx.listener(|this, _, _, cx| {
                     this.close_menu(cx);
                     this.new_page(None, Dest::NewTab, cx);
+                })))
+                .entry(MenuItem::new(folio_i18n::tr_static!("tpl-from")).icon(IconName::LayoutGrid).on_click(cx.listener(|this, _, _, cx| {
+                    this.close_menu(cx);
+                    this.show_templates(None, cx);
+                })))
+                .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-task")).icon(IconName::CircleCheck).shortcut(crate::keymap::text("task")).on_click(cx.listener(|this, _, window, cx| {
+                    this.close_menu(cx);
+                    this.quick_task_action(window, cx);
                 })))
                 .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-folder")).icon(IconName::Folder).on_click(cx.listener(|this, _, _, cx| {
                     this.close_menu(cx);
@@ -1151,6 +1231,7 @@ impl FolioApp {
                         this.rail_select(tab, cx);
                     }))
                 };
+                let talk = self.can_talk(cx);
                 Menu::new()
                     .width(t.menu_width)
                     .entry(MenuItem::new(folio_i18n::tr_static!("common-undo")).icon(IconName::Undo2).shortcut(crate::wording::shortcut("Mod+Z")).disabled(!can_undo).on_click(cx.listener(|this, _, window, cx| {
@@ -1164,6 +1245,7 @@ impl FolioApp {
                     .entry(MenuSeparator)
                     .entry(section(folio_i18n::tr_static!("shell-chrome-outline"), IconName::List, 0, cx))
                     .entry(section(folio_i18n::tr_static!("shell-chrome-history"), IconName::History, crate::side_screens::TAB_HISTORY, cx))
+                    .map(|m| if talk { m.entry(section(folio_i18n::tr_static!("cloud-talk-title"), IconName::MessageSquare, crate::cloud::talk::TAB_TALK, cx)) } else { m })
                     .entry(MenuItem::new(folio_i18n::tr_static!("shell-search-graph-view")).icon(IconName::GitBranch).on_click(cx.listener(|this, _, _, cx| {
                         this.close_menu(cx);
                         this.open_graph(cx);
@@ -1177,7 +1259,13 @@ impl FolioApp {
                         this.close_menu(cx);
                         this.page.update(cx, |p, cx| p.set_locked(!locked, cx));
                     })))
-                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-zen-mode")).icon(IconName::Maximize2).shortcut("F11").checked(self.zen.is_some()).on_click(cx.listener(|this, _, window, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("tpl-save")).icon(IconName::LayoutGrid).on_click(cx.listener(|this, _, _, cx| {
+                        this.close_menu(cx);
+                        if let Some(id) = this.current_page_id().map(str::to_string) {
+                            this.tpl_save_page(&id, cx);
+                        }
+                    })))
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-zen-mode")).icon(IconName::Maximize2).shortcut(crate::keymap::text("zen")).checked(self.zen.is_some()).on_click(cx.listener(|this, _, window, cx| {
                         this.close_menu(cx);
                         this.zen_toggle(window, cx);
                     })))
@@ -1280,10 +1368,7 @@ impl FolioApp {
         if pages > 0 {
             for r in self.other_sections(&id) {
                 let row = &self.rows[r];
-                let name = match &row.emoji {
-                    Some(e) => format!("{e} {}", row.display_title()),
-                    None => row.display_title().to_string(),
-                };
+                let name = folio_core::icon::named(row.emoji.as_deref(), &row.display_title());
                 choices.push((SectionFate::To(row.id.clone()), folio_i18n::tr!("shell-chrome-move-them-to", name = name).into(), folio_i18n::tr_static!("shell-chrome-they-go-to-the-end-of-that-section").into(), IconName::ArrowRight));
             }
             if choices.is_empty() {
@@ -1349,7 +1434,7 @@ impl FolioApp {
                     .ghost()
                     .sm()
                     .icon(IconName::Minimize2)
-                    .tooltip(folio_i18n::tr_static!("shell-chrome-exit-zen-mode-f11"))
+                    .tooltip(folio_i18n::tr!("shell-chrome-exit-zen-mode-f11", shortcut = crate::keymap::text("zen")))
                     .on_click(cx.listener(|this, _, window, cx| this.zen_leave(window, cx))),
             );
         let layer = div().absolute().top(t.space_3).right(t.space_4).child(button);
@@ -1400,6 +1485,11 @@ impl Render for FolioApp {
         crate::attach::set_synced(self.cloud.read(cx).syncs_open());
         let t = tokens(cx).clone();
         self.cloud_here(cx);
+        self.talk_follow(cx);
+        // Nothing has had the keys yet (Folio just opened on Inicio): the shortcuts work from the start.
+        if window.focused(cx).is_none() {
+            window.focus(&self.keys_focus, cx);
+        }
         let phone = t.phone.is_some();
         #[cfg(target_arch = "wasm32")]
         if self.sec.onboarding.is_none() {
@@ -1433,7 +1523,7 @@ impl Render for FolioApp {
         };
 
         self.tree_frame(window, cx);
-        let sidebar = self.render_sidebar(&t, cx);
+        let sidebar = self.render_sidebar(&t, window, cx);
         let sidebar = if phone { Some(sidebar) } else { fold(sidebar, Some(t.sidebar), None) };
         let mut main = div()
             .flex_1()
@@ -1498,6 +1588,10 @@ impl Render for FolioApp {
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
                 if this.screens.main == MainView::Notebooks {
                     this.close_notebooks_tab(cx);
+                } else if this.screens.main == MainView::Templates {
+                    this.close_templates_tab(cx);
+                } else if this.screens.main == MainView::Music {
+                    this.close_music_tab(cx);
                 } else if this.screens.main == MainView::Settings {
                     this.close_settings_tab(cx);
                 } else if let Some(i) = this.tabs.active_index() {

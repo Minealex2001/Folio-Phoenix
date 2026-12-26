@@ -28,7 +28,7 @@ use serde_json::Value;
 use crate::editor::EditorEvent;
 use crate::page::{PageEvent, PageState, PageView, RowTarget};
 use crate::page_ext::ImgState;
-use crate::page_props::{Cover, HeaderMeta, Prop, PropType, Section, option_slot};
+use crate::page_props::{Cover, Drawn as _, HeaderMeta, Prop, PropType, Section, option_slot};
 use crate::theme::Theme;
 
 /// What the header's text editor is pointed at (the page's one `TextEditor`, as for the title).
@@ -55,6 +55,8 @@ pub(crate) enum CoverImg {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum HeaderPop {
     Icon,
+    /// The icon of the callout with this uid.
+    Callout(u64),
     Cover,
     /// Edit the value of the property with this id.
     Value(String),
@@ -1035,7 +1037,7 @@ impl PageView {
                         .hover(|s| s.bg(tk.surface_hover))
                         .text_size(theme.emoji_size * 0.9)
                         .line_height(theme.emoji_size)
-                        .child(emoji),
+                        .child(folio_ui::Glyph::new(emoji).size(theme.emoji_size)),
                 )
                 .on_click(move |e, window, cx| {
                     let at = e.position();

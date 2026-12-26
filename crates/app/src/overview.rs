@@ -44,6 +44,8 @@ pub struct HomeRequest {
     pub month: u32,
     /// Local day (days since 1970-01-01) the user picked in the calendar.
     pub selected_day: Option<i64>,
+    /// The lists of blocks its parts show.
+    pub lists: crate::home::more::Wanted,
 }
 
 #[derive(Clone, Debug)]
@@ -65,12 +67,17 @@ pub struct HomeData {
     /// «Próximos eventos»: today and tomorrow (or the next days with something).
     pub agenda: Vec<crate::cal_home::AgendaRow>,
     pub activity: Vec<Activity>,
+    pub lists: crate::home::more::Lists,
     pub today_tasks: Vec<TaskItem>,
     /// True when `today_tasks` are overdue or due in the next 14 days; false when none has
     /// such a date and these are the open tasks of the latest edited pages.
     pub today_is_dated: bool,
     pub edited_today: i64,
     pub pages: i64,
+    pub folders: i64,
+    pub done_tasks: i64,
+    /// Bytes of the notebook's file.
+    pub size: u64,
     /// Meetings of the notebook (the "Reuniones" tile).
     pub meetings: i64,
 }
@@ -87,7 +94,11 @@ pub struct Overview {
 /// Run the queries on `db`.
 pub fn load(db: &Path, req: &Request) -> Result<Overview> {
     let s = open_reader(db)?;
-    load_with(&s, req)
+    let mut out = load_with(&s, req)?;
+    if let Some(h) = &mut out.home {
+        h.size = folio_store::fs::metadata(db).map(|m| m.len()).unwrap_or(0);
+    }
+    Ok(out)
 }
 
 pub fn load_with(s: &Store, req: &Request) -> Result<Overview> {
@@ -108,7 +119,9 @@ pub fn load_with(s: &Store, req: &Request) -> Result<Overview> {
         }
         let (a, b) = req.clock.day_bounds(req.clock.today());
         d.edited_today = s.count_pages_edited_between(a, b)?;
-        d.pages = s.count_live_pages()?;
+        d.folders = s.count_live_folders()?;
+        d.pages = s.count_live_pages()? - d.folders;
+        d.done_tasks = s.count_tasks(TaskFilter::Done, &today)?;
         d.meetings = s.count_meetings()?;
         // A calendar that cannot be read must not take the rest of Home down: the card just stays empty.
         if let Ok(c) = crate::cal_home::load(s, &req.clock, h.year, h.month) {
@@ -116,6 +129,7 @@ pub fn load_with(s: &Store, req: &Request) -> Result<Overview> {
             d.event_days = c.event_days;
         }
         d.activity = s.recent_activity(ACTIVITY_LINES)?;
+        d.lists = crate::home::more::load(s, h.lists, &today)?;
         d.today_tasks = due_window(s.tasks(TaskFilter::Open, &today, None)?, &today, TODAY_TASKS);
         d.today_is_dated = !d.today_tasks.is_empty();
         if d.today_tasks.is_empty() {
@@ -197,7 +211,7 @@ mod tests {
         assert!(only_count.home.is_none() && only_count.tasks.is_none());
 
         let (y, m, _) = folio_store::queries::civil_from_days(clock.today());
-        let req = Request { clock, home: Some(HomeRequest { year: y as i32, month: m, selected_day: Some(clock.today()) }), tasks: true };
+        let req = Request { clock, home: Some(HomeRequest { year: y as i32, month: m, selected_day: Some(clock.today()), lists: Default::default() }), tasks: true };
         let all = load(&db, &req).unwrap();
         assert_eq!(all.tasks.as_ref().unwrap().len(), 1);
         let home = all.home.unwrap();
@@ -229,7 +243,7 @@ mod tests {
         s.cal_put_event(&OwnEvent { id: "e2".into(), calendar_id: "cal".into(), data: far }).unwrap();
         drop(s);
         let (y, m, _) = folio_store::queries::civil_from_days(today);
-        let req = Request { clock, home: Some(HomeRequest { year: y as i32, month: m, selected_day: None }), tasks: false };
+        let req = Request { clock, home: Some(HomeRequest { year: y as i32, month: m, selected_day: None, lists: Default::default() }), tasks: false };
         let home = load(&db, &req).unwrap().home.unwrap();
         assert_eq!(home.agenda.len(), 1);
         assert_eq!(home.agenda[0].title, "Cena");

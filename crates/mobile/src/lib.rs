@@ -5,10 +5,18 @@
 //! wrote, the connection came back) is told to a [`Listener`]. All texts come from `folio-i18n` ([`tr`]); errors say
 //! theirs already.
 
+mod cloud;
 mod calendar;
+mod carry;
+mod clash;
+mod copies;
+mod lockup;
 mod draw;
+mod data;
+mod drive;
 mod error;
 mod graph;
+mod history;
 mod inner;
 mod meeting;
 mod more;
@@ -16,23 +24,33 @@ mod notebook;
 mod orders;
 mod page;
 mod passkey;
+mod props;
 mod publish;
+mod put;
 mod quick;
 mod quill;
 mod kanban;
 mod rich;
 mod settings;
 mod share;
+mod talk;
+mod templates;
 mod team;
 mod shelf;
 mod undo;
 mod update;
 mod widgets;
 
+pub use cloud::{CloudAsk, CloudClean, CloudDevice, CloudGuest, CloudHelp, CloudHome, CloudTaken, CloudTakes};
 pub use passkey::{PasskeyDialog, PasskeyIn, PasskeyRow, PasskeySaid};
+pub use props::{Named, PropAct, PropRow, prop_kinds, prop_seen};
+pub use carry::{Carried, Carrying, Imported, loose_pages};
+pub use copies::{CopyAt, CopyLook, CopyPlans, CopyRow, RescuedNow};
+pub use put::{CodeRun, Embedded, EmojiTab, WebPicture, code_language, code_languages, code_runs, emoji_find, emoji_tabs, is_markdown, today_words, web_address, web_picture};
 pub use publish::{PageOut, PageSeen, PageWant, PagesOut, address_of, is_address, is_page_link};
 pub use settings::{Setting, SettingClash, SettingSaid, SettingsNow, Whose};
 pub use shelf::Shelved;
+pub use talk::{Remark, Spoken, Talk};
 pub use update::{Checked, Fetching, NewVersion, Updates};
 pub use widgets::{BoardAt, NotebookHere};
 pub use share::{Face, Invited, Part, Person, Sent, Shared};
@@ -52,17 +70,24 @@ use tokio::runtime::Runtime;
 use zeroize::Zeroizing;
 
 pub use error::Problem;
-pub use more::Told;
+pub use more::{LinkTarget, Told, link_target};
+pub use clash::{Clash, ClashAnswer, ClashChoice};
 pub use orders::{MediaKey, Order, order};
 pub use inner::{Within, InnerAct};
-pub use graph::{GraphLook, GraphSpot, GraphTie};
-pub use calendar::{CalEvent, CalendarRow, EventDraft, Moment, Reach, RepeatChoice, calendar_colors, repeat_choices};
+pub use graph::{GraphLook, GraphSection, GraphSpot, GraphTie};
+pub use history::{Against, Tie, Ties, Version, VersionLook, VersionMark, VersionRow};
+pub use calendar::{
+    CalEvent, CalendarRow, DeviceCalendar, DeviceEvent, DeviceShown, EventDraft, Every, Moment, Reach, RepeatChoice, Repeated, Repeating, calendar_colors, repeat_choices, repeat_pieces,
+    repeat_words,
+};
+pub use drive::{Drive, DriveAct, DriveFile, DriveFolder, DriveFound, DrivePlace};
 pub use draw::{BoardNode, CanvasAct, canvas_templates};
 pub use meeting::{AudioLook, EarModel, Ears, Lost, MeetCloud, MeetingAction, MeetingAudio, MeetingItem, MeetingLook, MeetingMark, MeetingPoint, MeetingSeen, RecordLook, RecordNow, Recording, Summing, Turn};
 pub use notebook::Notebook;
-pub use quill::{DrawLook, Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillDraw, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillPainter, QuillProvider, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook};
+pub use quill::{QuillOption, QuillTask, QuillUsage, TaskPick, thousands, QuillWriter, WriterInk, WriterLook, WriterState, WriterWhat, writer_languages, DrawLook, quill_flow_filled, MemoryGroup, PlanLook, QuillEngine, QuillFact, QuillFlow, QuillHint, QuillLearns, QuillMemoryKind, QuillMemoryLook, QuillPage, QuillPlan, QuillWeb, Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillDraw, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillPainter, QuillProvider, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook};
 pub use kanban::{Kanban, KanbanAct, KanbanCard, KanbanLane, TaskAct, TaskMore, TaskStep};
-pub use rich::{Data, DataAct, DataCell, DataGroup, DataProp, DataRow, DataView, Drawing, FileLook, Grid, GridAct, Inks, draw_source};
+pub use data::{Data, DataAct, DataCell, DataChoice, DataFile, DataGroup, DataLook, DataPart, DataProp, DataPull, DataRow, DataSort, DataTest, DataTests, DataView, data_functions, data_kinds, data_looks, data_ops, data_sums};
+pub use rich::{Drawing, FileLook, Grid, GridAct, Inks, draw_source};
 pub use page::{BlockRow, Merged, Piece, Reminder, Spot, Task, TaskLook};
 
 uniffi::setup_scaffolding!("folio");
@@ -123,10 +148,14 @@ pub trait Listener: Send + Sync {
     fn invitations(&self, said: Vec<String>);
     /// Who is in the open notebook, or who has it open now, changed.
     fn people(&self);
+    /// Somebody said something in the open notebook.
+    fn said(&self);
     /// Another device changed these of the app's own: to be put here.
     fn settings(&self, came: Vec<settings::Setting>);
     /// What [`Folio::settings_now`] says changed.
     fn settings_state(&self);
+    /// Another device of the account asks for its keys, or no longer does: [`Folio::cloud_asking`].
+    fn asking(&self);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -206,6 +235,8 @@ enum Going {
 }
 
 struct Signed {
+    /// Of now: it can change.
+    email: String,
     account: Arc<Account>,
     engine: Arc<Engine>,
 }
@@ -300,6 +331,7 @@ impl Folio {
         // What a download left behind when the app was closed.
         let _ = std::fs::remove_dir_all(joining(&data));
         folio_quill::actions::set_local_offset(calendar::offset_at);
+        quill::begin(&data);
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("folio-cloud").enable_all().build().map_err(anyhow::Error::from)?;
         let place = Place { data_dir: data.clone(), secrets: Arc::new(Secrets(vault)) };
         let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None), nano: Mutex::new(None), hearing: Default::default(), sharing: Default::default(), found: Mutex::new(None), quill_prefs: Mutex::new(()), settings: Default::default() };
@@ -319,7 +351,7 @@ impl Folio {
     }
 
     pub fn email(&self) -> Option<String> {
-        lock(&self.0.signed).as_ref().map(|s| s.account.email.clone())
+        lock(&self.0.signed).as_ref().map(|s| s.email.clone())
     }
 
     /// Who is at the address the person typed (`192.168.1.10` is enough at home).
@@ -436,6 +468,7 @@ impl Folio {
             s.engine.shutdown().await;
             s.account.sign_out_shared().await
         })?;
+        me.discard_boxes();
         me.listener.sync(me.look());
         Ok(())
     }
@@ -575,7 +608,7 @@ impl Inner {
                 folio_log::info("phone: quill: cloud: not known what there is", &[("error", folio_log::err(&e))]);
             }
         });
-        *lock(&self.signed) = Some(Signed { account: a, engine });
+        *lock(&self.signed) = Some(Signed { email: email.clone(), account: a, engine });
         let open = lock(&self.open).clone();
         if let Some(n) = open {
             n.sync();
@@ -584,7 +617,7 @@ impl Inner {
     }
 
     fn watch(self: &Arc<Self>, engine: &Engine) {
-        let (mut events, mut status) = (engine.events(), engine.status());
+        let (mut events, mut status) = (engine.first_events(), engine.status());
         let me = Arc::downgrade(self);
         self.rt.spawn(async move {
             loop {
@@ -592,10 +625,16 @@ impl Inner {
                 let Some(me) = me.upgrade() else { return };
                 let open = || lock(&me.open).as_ref().and_then(|n| n.cloud());
                 match ev {
-                    Ok(SyncEvent::Applied { notebook, pages, tree, .. }) if open() == Some(notebook) => me.listener.changed(pages.into_iter().collect(), tree),
+                    Ok(SyncEvent::Applied { notebook, pages, tree, talk, .. }) if open() == Some(notebook) => {
+                        me.listener.changed(pages.into_iter().collect(), tree);
+                        if talk {
+                            me.listener.said();
+                        }
+                    }
                     Ok(SyncEvent::Attachments { notebook }) if open() == Some(notebook) => me.listener.files(),
                     Ok(SyncEvent::SettingsChanged { .. }) => me.settings_sync(),
                     Ok(SyncEvent::InvitesChanged) => me.invites(),
+                    Ok(SyncEvent::LinkRequested(_) | SyncEvent::LinkEnded { .. }) => me.listener.asking(),
                     Ok(SyncEvent::Presence { notebook, account, device, here }) if open() == Some(notebook) => me.presence(account, device, here),
                     Ok(SyncEvent::SessionEnded) => {
                         let gone = lock(&me.signed).take();
@@ -604,6 +643,7 @@ impl Inner {
                         if let (Some(s), Some(n)) = (&gone, open) {
                             n.let_go(&s.engine).await;
                         }
+                        me.discard_boxes();
                         let _ = account::forget(&me.place);
                         me.listener.signed_out();
                         return;
@@ -740,12 +780,13 @@ impl Inner {
 
     fn open_as(self: &Arc<Self>, n: notebooks::NotebookInfo, store: impl FnOnce(&notebooks::NotebookInfo) -> anyhow::Result<folio_store::Store>, password: Option<Zeroizing<String>>) -> Result<Arc<Notebook>> {
         // The one that is open stays when this one does not open.
-        let store = store(&n)?;
+        let store = store(&n).map_err(|e| if folio_store::rescue::is_damage(&e) { Problem::Damaged { text: folio_i18n::tr!("data-rescue-damaged") } } else { e.into() })?;
         let n = Notebook::open(self, n, store, password)?;
         notebooks::touch(n.info());
         self.close();
         *lock(&self.open) = Some(n.clone());
         n.sync();
+        n.tidy();
         self.listener.sync(self.look());
         Ok(n)
     }
@@ -753,9 +794,15 @@ impl Inner {
     fn close(&self) {
         let Some(n) = lock(&self.open).take() else { return };
         self.nobody_here();
-        let engine = lock(&self.signed).as_ref().map(|s| s.engine.clone());
-        if let Some(e) = engine {
-            self.rt.block_on(n.let_go(&e));
+        n.last_versions();
+        let signed = lock(&self.signed).as_ref().map(|s| (s.account.clone(), s.engine.clone()));
+        if let Some((a, e)) = signed {
+            self.rt.block_on(async {
+                n.let_go(&e).await;
+                if n.key().is_some() && n.cloud().is_some() && !n.is_out() && self.locked_sync() {
+                    n.box_up(&a, &e).await;
+                }
+            });
         }
     }
 }

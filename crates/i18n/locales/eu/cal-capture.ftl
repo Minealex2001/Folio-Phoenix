@@ -1,0 +1,10 @@
+cal-capture-today-at = Gaur { $time }
+cal-capture-prio-highest = Gorena
+cal-capture-prio-high = Handia
+cal-capture-prio-medium = Ertaina
+cal-capture-prio-low = Txikia
+cal-capture-in-progress = Abian
+cal-capture-remove = Kendu (hitzak izenburura itzultzen dira)
+cal-capture-into = «{ $page }» orrira doa. Aldatu
+cal-capture-into-search = Bilatu orri bat
+cal-capture-into-none = Ez dago izen hori duen orririk

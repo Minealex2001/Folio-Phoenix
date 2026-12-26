@@ -4,7 +4,7 @@
 //! subscriptions and accounts, recurring series and dated tasks all behave as they do there.
 //! No GPUI here: pure functions, unit-tested; the store is only read.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use anyhow::Result;
 use folio_core::calendar::{self as fc, Wall};
@@ -158,59 +158,19 @@ pub struct EventHit {
     pub all_day: bool,
 }
 
-/// Whether every word of `query` (folded) is in the title or the place.
-pub fn matches(query: &str, title: &str, place: &str) -> bool {
-    let q = crate::graph_model::fold(query.trim());
-    if q.is_empty() {
-        return false;
-    }
-    let hay = format!("{} {}", crate::graph_model::fold(title), crate::graph_model::fold(place));
-    q.split_whitespace().all(|w| hay.contains(w))
-}
+pub use folio_interop::cal::matches;
 
-/// Events of visible calendars (own, subscriptions, accounts) whose title or place match `query`:
-/// the next occurrence of each (the last one when a series is over), upcoming first, at most
-/// `limit`. Reads the whole cache; run it off the UI thread.
+/// Events of visible calendars that match `query` ([`folio_interop::cal::find`]). Run it off the UI thread.
 pub fn search_events(store: &Store, query: &str, clock: &Clock, offset: &dyn Fn(i64) -> i64, limit: usize) -> Result<Vec<EventHit>> {
-    if query.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let today = clock.today();
-    let calendars = store.cal_calendars()?;
-    let sources = store.cal_sources()?;
-    let cal: HashMap<&str, &fc::Calendar> = calendars.iter().filter(|c| c.visible).map(|c| (c.id.as_str(), c)).collect();
-    let src: HashMap<&str, &fc::Source> = sources.iter().filter(|s| s.visible).map(|s| (s.id.as_str(), s)).collect();
-    let (from, to) = (today - 366, today + 731);
-    let mut found: Vec<CalItem> = Vec::new();
-    let mut pick = |items: Vec<CalItem>| {
-        // The next occurrence that has not started its day yet, else the latest one.
-        if let Some(it) = items.iter().find(|i| i.days().1 >= today).or(items.last()) {
-            found.push(it.clone());
-        }
-    };
-    for e in store.cal_all_events()? {
-        let Some(c) = cal.get(e.calendar_id.as_str()) else { continue };
-        if !matches(query, &e.data.title, &e.data.location) {
-            continue;
-        }
-        pick(m::occurrence_items(Origin::Event, &e.id, &e.calendar_id, &c.color, &e.data, fc::ItemKind::Event, true, &fc::SyncStatus::Synced, from, to, offset));
-    }
-    for (sid, it) in store.cal_source_items_all()? {
-        let Some(s) = src.get(sid.as_str()) else { continue };
-        if !matches(query, &it.data.title, &it.data.location) {
-            continue;
-        }
-        pick(m::occurrence_items(Origin::External, &it.external_id, &sid, &s.color, &it.data, it.kind, crate::cal_sync::may_edit(&it), &it.sync, from, to, offset));
-    }
-    found.sort_by(|a, b| {
-        let (ua, ub) = (a.days().1 >= today, b.days().1 >= today);
-        // Upcoming ones by date ascending; past ones, the most recent first.
-        ub.cmp(&ua).then_with(|| if ua { a.start.cmp(&b.start) } else { b.start.cmp(&a.start) }).then_with(|| a.title.cmp(&b.title))
-    });
-    found.truncate(limit);
+    let found = folio_interop::cal::find(store, query, clock.today(), offset, limit)?;
     Ok(found
         .into_iter()
-        .map(|i| EventHit { key: i.key, day: i.start.day, title: i.title, place: i.location, color: i.color, start: i.start, all_day: i.all_day })
+        .filter_map(|f| {
+            // As the calendar draws it, so that its card opens.
+            let origin = if f.own { Origin::Event } else { Origin::External };
+            let i = m::occurrence_items(origin, &f.id, &f.group, &f.color, &f.data, f.kind, false, &fc::SyncStatus::Synced, f.start.day, f.start.day + 1, offset).into_iter().find(|i| i.start == f.start)?;
+            Some(EventHit { key: i.key, day: i.start.day, title: i.title, place: i.location, color: i.color, start: i.start, all_day: i.all_day })
+        })
         .collect())
 }
 
@@ -343,11 +303,11 @@ mod tests {
 
     #[test]
     fn search_matches_every_word_ignoring_case_and_accents() {
-        assert!(matches("reunion", "Reunión de equipo", ""));
-        assert!(matches("EQUIPO reunión", "Reunión de equipo", ""));
-        assert!(matches("sala 3", "Revisión", "Sala 3, planta 2"));
-        assert!(!matches("equipo cena", "Reunión de equipo", ""));
-        assert!(!matches("  ", "Reunión", ""));
+        assert!(matches("reunion", &["Reunión de equipo", ""]));
+        assert!(matches("EQUIPO reunión", &["Reunión de equipo", ""]));
+        assert!(matches("sala 3", &["Revisión", "Sala 3, planta 2"]));
+        assert!(!matches("equipo cena", &["Reunión de equipo", ""]));
+        assert!(!matches("  ", &["Reunión", ""]));
     }
 
     fn store() -> (tempfile::TempDir, Store) {

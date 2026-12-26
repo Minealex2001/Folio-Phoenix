@@ -15,7 +15,7 @@
 //! | `fake-tool-badjson:<name>` | like `fake-tool:<name>` but the arguments are not valid JSON (`ToolCall::valid_json` false) |
 //! | `fake-tool-loop:<name>[:<json>]` | [`FakeScript::ToolLoop`]: calls the tool in every round and never answers (to test the round limit) |
 //! | (any, compaction)      | a request whose last user message has `<conversation>` gets [`FakeProvider::summary_for`] |
-//! | `fake-say:<text>`      | [`FakeScript::Say`]: exactly that |
+//! | `fake-say:<text>`      | [`FakeScript::Say`]: exactly that (`\n` is a new line) |
 //! | `fake-notools`         | [`FakeScript::NoTools`]: with tools offered fails with [`ErrorKind::ToolsUnsupported`]; without them, like `fake` |
 //!
 //! In the app (debug builds only) the model comes from `FOLIO_QUILL_FAKE_MODEL`, e.g.
@@ -114,7 +114,7 @@ impl FakeScript {
             return Self::Tools(parse_calls(spec));
         }
         if let Some(text) = strip_prefix_ci(original, "fake-say:") {
-            return Self::Say(text.into());
+            return Self::Say(text.replace("\\n", "\n"));
         }
         let m = original.to_ascii_lowercase();
         match m.as_str() {

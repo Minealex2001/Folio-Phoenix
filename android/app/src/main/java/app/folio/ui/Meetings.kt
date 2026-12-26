@@ -80,12 +80,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.folio.Asked
 import app.folio.Phone
-import app.folio.Starting
 import app.folio.Place
 import app.folio.Player
+import app.folio.SUMMARY
+import app.folio.Starting
 import app.folio.clock
-import app.folio.live
-import app.folio.over
 import app.folio.core.AudioLook
 import app.folio.core.EarModel
 import app.folio.core.Ears
@@ -99,18 +98,20 @@ import app.folio.core.Summing
 import app.folio.core.Turn
 import app.folio.core.tr
 import app.folio.core.trWith
+import app.folio.live
+import app.folio.over
 import app.folio.said
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Red = Color(0xFFE5735F)
 
@@ -145,7 +146,7 @@ private fun recorder(phone: Phone, go: () -> Unit): () -> Unit {
 /** What it is called when nobody says. */
 fun meetingName(): String = trOf("mobile-meet-default", "day" to dayShort(LocalDate.now()))
 
-private val TONGUES = listOf(null, "es", "en")
+private val TONGUES = listOf(null) + LANGUAGES.map { it.first }
 
 /** Where it is transcribed: here, or in Quill Cloud at the end. */
 @Composable
@@ -241,7 +242,7 @@ fun MeetingSheet(phone: Phone, s: Starting) {
         if (hears || far) {
             Label(tr("mobile-ear-language"))
             Spacer(Modifier.height(6.dp))
-            Choose(listOf(tr("mobile-ear-any"), "Español", "English"), TONGUES.indexOf(ears?.language).coerceAtLeast(0)) { i -> scope.launch { withContext(Dispatchers.IO) { app.folio.earLanguage(TONGUES[i]) }; again++ } }
+            PickOne(listOf(tr("mobile-ear-any")) + LANGUAGES.map { it.second }, TONGUES.indexOf(ears?.language).coerceAtLeast(0)) { i -> scope.launch { withContext(Dispatchers.IO) { app.folio.earLanguage(TONGUES[i]) }; again++ } }
         } else if (ears?.able == true) Item(tr("mobile-record-later"), tr("mobile-ear-get"), { close(); phone.go(Place.Ears) }, lead = { Lead("download") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
         Btn(tr("mobile-meet-start"), Modifier.padding(top = 16.dp).fillMaxWidth(), "mic", onClick = record)
     }
@@ -549,7 +550,8 @@ fun MeetingScreen(phone: Phone, at: Place.Meeting) {
     fun sum() {
         failed = null
         if (phone.quill.now == null) return phone.go(Place.Quill)
-        if (!phone.quill.allowed) { consent = true; return }
+        if (phone.quill.sums == null) { failed = tr("quillset-meet-task-off"); return }
+        if (!phone.quill.maySum) { consent = true; return }
         val how = Summing()
         part = 0f
         summing = how to scope.launch {
@@ -626,11 +628,11 @@ fun MeetingScreen(phone: Phone, at: Place.Meeting) {
         Text(tr("mobile-meet-silence-sub"), Modifier.padding(top = 6.dp, bottom = 16.dp), colors.second, style = MaterialTheme.typography.bodyMedium)
         Btn(tr("mobile-delete"), Modifier.fillMaxWidth(), "trash-2") { silencing = false; player?.pause(); player = null; change { meetingSilence(at.page, at.block) } }
     }
-    val now = phone.quill.now
+    val now = phone.quill.sums
     if (consent && now != null) Sheet({ consent = false }) {
         Text(trOf("quillset-consent-title-ask", "name" to now.name), color = colors.strong, style = MaterialTheme.typography.titleLarge)
         Text(trOf("mobile-quill-consent", "to" to now.place), Modifier.padding(top = 6.dp, bottom = 16.dp), colors.second, style = MaterialTheme.typography.bodyMedium)
-        Btn(tr("mobile-meet-sum"), Modifier.fillMaxWidth()) { consent = false; phone.quill.allow(::sum) }
+        Btn(tr("mobile-meet-sum"), Modifier.fillMaxWidth()) { consent = false; phone.quill.allow(SUMMARY) { phone.quill.maySum = true; sum() } }
     }
 }
 
@@ -771,6 +773,6 @@ fun EarsScreen(phone: Phone) {
         }
         Text(tr("mobile-ear-where"), Modifier.padding(top = 10.dp, start = 2.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
         Heading(tr("mobile-ear-language"))
-        Choose(listOf(tr("mobile-ear-any"), "Español", "English"), TONGUES.indexOf(e.language).coerceAtLeast(0)) { act { earLanguage(TONGUES[it]) } }
+        PickOne(listOf(tr("mobile-ear-any")) + LANGUAGES.map { it.second }, TONGUES.indexOf(e.language).coerceAtLeast(0)) { act { earLanguage(TONGUES[it]) } }
     }
 }

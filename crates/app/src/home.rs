@@ -3,6 +3,13 @@
 //! back to, a month calendar and quick capture. It only shows data; the app (`screens.rs`) loads it
 //! and performs what the view asks for through `HomeEvent`.
 
+#[path = "home/more.rs"]
+pub mod more;
+#[path = "home/parts.rs"]
+pub mod parts;
+#[path = "home/weather.rs"]
+pub mod weather;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use folio_store::queries::days_from_civil;
@@ -25,8 +32,10 @@ use crate::home_header::{HeaderEvent, HomeHeader, HomeHeaderPrefs};
 use crate::home_hero::{DayCounts, Target, tabbable};
 use crate::overview::{HomeData, HomeRequest, TODAY_TASKS, TODAY_WINDOW_DAYS};
 use crate::tasks::rich;
+use parts::{HomePart, HomeParts, Shelf};
 
 pub enum HomeEvent {
+    Weather(weather::WeatherPrefs),
     /// Open a page (`new_tab`: in a tab of its own), optionally at a block.
     OpenPage { page_id: String, new_tab: bool, block: Option<String> },
     NewNote,
@@ -48,8 +57,14 @@ pub enum HomeEvent {
     AddEvent(crate::cal_composer::EventDraft),
     /// The head of Home was changed: keep it.
     Header(HomeHeaderPrefs),
+    /// Its parts were chosen or moved.
+    Parts(HomeParts),
     /// Something went wrong with its picture.
     HeaderFailed(&'static str),
+    /// Something of the app was asked for.
+    Go(more::HomeGo),
+    /// Columns and clock.
+    Look(more::HomeLook),
 }
 
 pub struct HomeView {
@@ -79,6 +94,14 @@ pub struct HomeView {
     hovered_note: Option<String>,
     /// One column: there is no room for the calendar beside the day.
     narrow: bool,
+    /// «Personalizar Inicio» is open.
+    arranging: bool,
+    shelf: Shelf,
+    /// It draws again with what sounds.
+    _music: Option<Subscription>,
+    weather: Option<(Entity<weather::WeatherPart>, Subscription)>,
+    /// The next look of the clock.
+    tick: Option<gpui::Task<()>>,
     /// Bumped whenever the screen is shown, so the entrance plays again.
     epoch: usize,
 }
@@ -182,10 +205,11 @@ impl HomeView {
         let clock = Clock::now();
         let (y, m, _) = folio_store::queries::civil_from_days(clock.today());
         let header = cx.new(HomeHeader::new);
-        let sub = cx.subscribe(&header, |_, _, ev: &HeaderEvent, cx| {
+        let sub = cx.subscribe(&header, |this: &mut Self, _, ev: &HeaderEvent, cx| {
             cx.emit(match ev {
                 HeaderEvent::Link(Target::Tasks) => HomeEvent::ShowTasks,
                 HeaderEvent::Link(Target::Events) => HomeEvent::ShowCalendar,
+                HeaderEvent::Arrange => return this.arrange(true, cx),
                 HeaderEvent::Save(h) => HomeEvent::Header(h.clone()),
                 HeaderEvent::Failed(m) => HomeEvent::HeaderFailed(m),
             });
@@ -214,13 +238,21 @@ impl HomeView {
             rank: HashMap::new(),
             hovered_note: None,
             narrow: false,
+            arranging: false,
+            shelf: Shelf::default(),
+            _music: None,
+            weather: None,
+            tick: None,
             epoch: 0,
         }
     }
 
     /// What the calendar currently shows (the app passes it to the loader).
-    pub fn request(&self) -> HomeRequest {
-        HomeRequest { year: self.year, month: self.month, selected_day: self.selected_day }
+    pub fn request(&self, cx: &gpui::App) -> HomeRequest {
+        let parts = HomeParts::current(cx).0;
+        let on = |p| parts.contains(&p);
+        let lists = more::Wanted { repeats: on(HomePart::Repeats), bookmarks: on(HomePart::Bookmarks), databases: on(HomePart::Databases) };
+        HomeRequest { year: self.year, month: self.month, selected_day: self.selected_day, lists }
     }
 
     /// The week start before the first draw (no notification needed).
@@ -245,6 +277,7 @@ impl HomeView {
 
     pub fn show_again(&mut self, cx: &mut Context<Self>) {
         self.epoch += 1;
+        self.arranging = false;
         self.forget_done();
         let clock = Clock::now();
         // Midnight passed while the app was open: follow the new today.
@@ -598,7 +631,7 @@ impl HomeView {
             return None;
         }
         let (field, name, hint) = if self.adding {
-            let hint = folio_i18n::tr!("shell-home-task-hint", inbox = crate::capture_into::name(cx), shortcut = crate::wording::shortcut("Mod+Mayús+T"));
+            let hint = folio_i18n::tr!("shell-home-task-hint", inbox = crate::capture_into::name(cx), shortcut = crate::keymap::text("task"));
             (self.quick.clone()?, "home-line-task", hint)
         } else if self.adding_event {
             (self.quick_event.clone()?, "home-line-event", folio_i18n::tr!("shell-home-event-hint"))
@@ -679,15 +712,20 @@ impl HomeView {
                 ),
             );
         }
-        if !plan.next.is_empty() {
-            col = col.child(self.heading(folio_i18n::tr!("shell-home-next-days"), t).mt(t.space_5));
-            for (day, entries) in &plan.next {
-                col = col
-                    .child(div().pt(t.space_2).pb(t.space_0_5).text_size(t.text_meta).text_color(t.text_muted).child(self.day_heading(*day)))
-                    .child(self.lines(entries, t, cx));
-            }
-        }
         col.into_any_element()
+    }
+
+    fn next_block(&self, plan: &Plan, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if plan.next.is_empty() {
+            return None;
+        }
+        let mut col = div().flex().flex_col().child(self.heading(folio_i18n::tr!("shell-home-next-days"), t));
+        for (day, entries) in &plan.next {
+            col = col
+                .child(div().pt(t.space_2).pb(t.space_0_5).text_size(t.text_meta).text_color(t.text_muted).child(self.day_heading(*day)))
+                .child(self.lines(entries, t, cx));
+        }
+        Some(col.into_any_element())
     }
 
     fn note_card(&self, p: &RecentPage, i: usize, look: Look, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -762,7 +800,7 @@ impl HomeView {
         col.into_any_element()
     }
 
-    fn side_block(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn calendar_block(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity();
         let today = self.clock.today();
         let (ty, tm, td) = folio_store::queries::civil_from_days(today);
@@ -793,6 +831,13 @@ impl HomeView {
             .text_color(t.text_faint)
             .child(mark(t.accent, folio_i18n::tr_static!("shell-home-legend-events")))
             .child(mark(t.text_faint, folio_i18n::tr_static!("shell-home-legend-notes")));
+        div().w_full().child(calendar).child(legend).into_any_element()
+    }
+
+    fn capture_block(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if crate::peers::reader(cx) {
+            return None;
+        }
         let note = Button::new("home-capture-note", folio_i18n::tr!("shell-home-capture-note"))
             .outline()
             .icon(IconName::FileText)
@@ -812,24 +857,47 @@ impl HomeView {
             .child(self.heading(folio_i18n::tr!("shell-home-quick-capture"), t))
             .child(div().flex().flex_wrap().gap(t.space_1_5).child(note).child(task).child(event))
             .children(self.quick_line(Slot::Capture, t, cx));
-        let capture = if crate::peers::reader(cx) { div() } else { capture };
-        if t.phone.is_some() {
-            // (what is asked for the most, nearer the top)
-            return div().w_full().flex().flex_col().gap(t.space_6).child(capture).child(div().w_full().child(calendar).child(legend)).into_any_element();
+        Some(capture.into_any_element())
+    }
+
+    fn part(&mut self, p: HomePart, plan: Option<&Plan>, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match p {
+            HomePart::Today => Some(self.today_block(plan, t, cx)),
+            HomePart::Next => self.next_block(plan?, t, cx),
+            HomePart::Writing => Some(self.notes_block(t, cx)),
+            HomePart::Calendar => Some(self.calendar_block(t, cx)),
+            HomePart::Capture => self.capture_block(t, cx),
+            other => self.part_extra(other, t, window, cx),
         }
+    }
+
+    /// The parts of the narrow column: beside the day, or under it when there is no room.
+    fn side(&mut self, list: Vec<HomePart>, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let width = t.sidebar_width + t.space_5;
-        let cal = div().w(width).flex_none().child(calendar).child(legend);
-        // Beside the day it is a column; under it, calendar and capture share the line.
-        if self.narrow {
-            div().flex().items_start().gap(t.space_8).child(cal).child(capture.flex_1().min_w_0()).into_any_element()
+        let under = self.narrow && t.phone.is_none();
+        let mut cal = None;
+        let mut rest = div().min_w_0().flex().flex_col().gap(if t.phone.is_some() { t.space_6 } else { t.space_5 });
+        for p in list {
+            let Some(el) = self.part(p, None, t, window, cx) else { continue };
+            // Under the day, the calendar and what goes with it share the line.
+            if under && p == HomePart::Calendar {
+                cal = Some(div().w(width).flex_none().child(el));
+            } else {
+                rest = rest.child(el);
+            }
+        }
+        if under {
+            div().flex().items_start().gap(t.space_8).children(cal).child(rest.flex_1())
+        } else if self.narrow {
+            rest.w_full()
         } else {
-            div().w(width).flex().flex_col().gap(t.space_5).child(cal).child(capture).into_any_element()
+            rest.w(width)
         }
     }
 }
 
 impl Render for HomeView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let epoch = self.epoch;
         let today = self.clock.today();
@@ -842,6 +910,15 @@ impl Render for HomeView {
         let (clock, counts) = (self.clock, plan.as_ref().map(|p| p.counts));
         self.header.update(cx, |h, _| h.set(clock, counts, epoch));
 
+        let (main, mut side, mut under) = HomeParts::current(cx).columns();
+        // A day picked in the calendar shows its notes, wherever they are.
+        if self.selected_day.is_some() && !main.contains(&HomePart::Writing) && !under.contains(&HomePart::Writing) {
+            under.insert(0, HomePart::Writing);
+        }
+        if t.phone.is_some() {
+            // (what is asked for the most, nearer the top)
+            side.sort_by_key(|p| *p != HomePart::Capture);
+        }
         let day = if empty_notebook {
             EmptyState::new(IconName::FileText, folio_i18n::tr!("shell-home-empty-title"))
                 .description(folio_i18n::tr!("shell-home-empty-detail"))
@@ -853,22 +930,28 @@ impl Render for HomeView {
                 )
                 .into_any_element()
         } else {
-            self.today_block(plan.as_ref(), &t, cx)
+            div().flex().flex_col().gap(t.space_5).children(main.into_iter().filter_map(|p| self.part(p, plan.as_ref(), &t, window, cx)).collect::<Vec<_>>()).into_any_element()
         };
         let day = enter(div().min_w_0().when(!self.narrow, |d| d.flex_1()).child(day), "day", 1);
-        let side = enter(div().flex_none().child(self.side_block(&t, cx)), "side", 2);
+        let side = (!side.is_empty()).then(|| enter(div().flex_none().child(self.side(side, &t, window, cx)), "side", 2));
         let body = if self.narrow {
-            div().flex().flex_col().gap(t.space_8).child(day).child(side)
+            div().flex().flex_col().gap(t.space_8).child(day).children(side)
         } else {
-            div().flex().items_start().gap(t.space_10).child(day).child(side)
+            div().flex().items_start().gap(t.space_10).child(day).children(side)
         };
-        let notes = (!empty_notebook).then(|| enter(div().child(self.notes_block(&t, cx)), "notes", 3));
+        let notes: Vec<AnyElement> = if empty_notebook { Vec::new() } else { under.into_iter().filter_map(|p| self.part(p, plan.as_ref(), &t, window, cx)).map(|el| enter(div().child(el), "notes", 3).into_any_element()).collect() };
 
+        let arranger = self.arranging.then(|| self.arranger(&t, cx));
         // The columns follow the room there is (sidebar, panels and window all change it).
+        let (columns, phone) = (more::HomeLook::current(cx).columns, t.phone.is_some());
         let (narrow, limit, view) = (self.narrow, t.content_max_width - t.space_6, cx.entity());
         let measure = canvas(
             move |b, _, cx| {
-                let now = b.size.width < limit;
+                let now = match columns {
+                    more::Columns::Auto => b.size.width < limit,
+                    more::Columns::One => true,
+                    more::Columns::Two => phone,
+                };
                 if now != narrow {
                     cx.defer(move |cx| {
                         view.update(cx, |v, cx| {
@@ -901,9 +984,10 @@ impl Render for HomeView {
                         .flex_col()
                         .gap(t.space_6)
                         .child(measure)
-                        .child(enter(div().child(self.header.clone()), "hero", 0))
-                        .child(body)
-                        .children(notes),
+                        .map(|d| match arranger {
+                            Some(a) => d.child(enter(div().child(a), "arrange", 0)),
+                            None => d.child(enter(div().child(self.header.clone()), "hero", 0)).child(body).children(notes),
+                        }),
                 ),
         )
     }

@@ -18,12 +18,9 @@ pub enum DesktopOnly {
 
 pub(crate) type Open = (gpui::Entity<DesktopDialog>, Subscription);
 
-/// Folio's website, where it is downloaded (another repository), in the language of the interface.
+/// Folio's website, where it is downloaded (another repository), in the nearest of its two languages.
 pub(crate) fn download_url() -> &'static str {
-    match folio_i18n::lang() {
-        folio_i18n::Lang::Es => "https://minealexgames.com/es/folio",
-        folio_i18n::Lang::En => "https://minealexgames.com/en/folio",
-    }
+    folio_i18n::pick("https://minealexgames.com/es/folio", "https://minealexgames.com/en/folio")
 }
 
 /// The browser can make an app of this page now (`crates/app/web/page.js`).

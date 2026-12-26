@@ -1057,6 +1057,11 @@ pub fn clean_registrations(sys: &dyn System, id: &Identity, dir: &Path) {
             Ok(())
         })();
     }
+    // The `folio://` links: the key goes only if it opens this copy.
+    let scheme = format!("{classes}folio");
+    if default(&format!("{scheme}\\shell\\open\\command")).is_some_and(|v| points_here(&v)) {
+        r = r.and_then(|_| sys.reg_delete_tree(&scheme));
+    }
     let run = r"Software\Microsoft\Windows\CurrentVersion\Run";
     if sys
         .reg_read(run)

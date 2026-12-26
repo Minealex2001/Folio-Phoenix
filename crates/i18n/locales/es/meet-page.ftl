@@ -44,6 +44,18 @@ meet-page-add-marker = Añadir marcador aquí
 meet-page-add-marker-why = Reproduce el audio o elige una línea de la transcripción
 meet-page-markers = Marcadores
 meet-page-no-markers = No hay marcadores. Reproduce el audio o elige una línea y añade uno en ese momento.
+meet-page-talk = Quién habló
+meet-page-talk-share = { $pct } %
+meet-page-talk-turns = { $count ->
+    [one] 1 intervención
+   *[other] { $count } intervenciones
+}
+meet-page-talk-longest = la más larga, { $time }
+meet-page-talk-questions = { $count ->
+    [one] 1 pregunta
+   *[other] { $count } preguntas
+}
+meet-page-talk-pace = { $count } palabras por minuto
 meet-page-add-note = Añadir una nota
 meet-page-remove-marker = Quitar el marcador
 meet-page-ask = Preguntar
@@ -176,3 +188,17 @@ meet-page-sum-send = Pulsa «Escribir el resumen» al terminar: se envía a { $t
 meet-page-done = hecho
 meet-page-done-detail = { $detail } · hecho
 meet-page-again = Transcribir otra vez
+
+# «Ayuda» durante la reunión (meeting_page_help.rs)
+meet-page-help = Ayuda
+meet-page-help-ask = Pedir
+meet-page-help-more = Otras
+meet-page-help-thinking = Pensando…
+meet-page-help-setup = Configurar Quill
+meet-page-help-suggestions = Sugerencias
+meet-page-help-what = Preguntas que hacer y cosas que faltan, según lo último que se ha dicho.
+meet-page-help-nothing = Nada que añadir por ahora.
+meet-page-help-commitments = Compromisos
+meet-page-help-commitments-none = Ninguno por ahora.
+meet-page-help-drop = Quitar
+meet-page-help-agenda-none = La página no tiene «Orden del día».

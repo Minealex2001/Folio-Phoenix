@@ -83,6 +83,10 @@ class Likes(c: Context) {
     fun pen() { penSeen = true; keep("pen", true); fingers(false) }
     fun tools(v: List<Pair<Tool, Boolean>>) { tools = v; keep("tools", v.joinToString(" ") { (t, on) -> (if (on) "+" else "-") + t.name }) }
     fun ink(hex: String) { inks = (listOf(hex) + (inks - hex)).take(6); keep("inks", inks.joinToString(" ")) }
+    /** The emojis chosen last as icons, the newest first. */
+    var icons by mutableStateOf(kept.getString("icons", "")!!.split(' ').filter { it.isNotEmpty() })
+        private set
+    fun iconUsed(icon: String) { icons = (listOf(icon) + (icons - icon)).take(24); keep("icons", icons.joinToString(" ")) }
     fun used(kind: String) { kinds = (listOf(kind) + (kinds - kind)).take(4); keep("kinds", kinds.joinToString(" ")) }
 
     // The assistant of the phone.
@@ -103,6 +107,11 @@ class Likes(c: Context) {
         private set
     fun calendar(v: String) { calendar = v; keep("calendar", v) }
 
+    /** The calendar as a list of what comes. */
+    var agenda by mutableStateOf(kept.getBoolean("agenda", false))
+        private set
+    fun agenda(v: Boolean) { agenda = v; keep("agenda", v) }
+
     /** The page where the last task went, in a notebook. Empty: the inbox. */
     fun into(notebook: String): String = kept.getString("into $notebook", "")!!
     fun into(notebook: String, page: String) = keep("into $notebook", page)
@@ -110,4 +119,8 @@ class Likes(c: Context) {
     /** The pages open in a notebook. */
     fun tabs(notebook: String): List<String> = kept.getString("tabs $notebook", "")!!.split(' ').filter { it.isNotEmpty() }
     fun tabs(notebook: String, v: List<String>) = keep("tabs $notebook", v.joinToString(" "))
+
+    /** What is shut in the tree of a notebook. */
+    fun shut(notebook: String): List<String> = kept.getString("shut $notebook", "")!!.split(' ').filter { it.isNotEmpty() }
+    fun shut(notebook: String, v: List<String>) = keep("shut $notebook", v.joinToString(" "))
 }

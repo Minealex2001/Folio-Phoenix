@@ -85,7 +85,7 @@ impl PageView {
             .text_color(t.accent_text)
             .cursor_pointer()
             .hover(|d| d.bg(t.surface_hover))
-            .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-blocks-ask-quill", shortcut = crate::wording::shortcut("Mod+J"))))
+            .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-blocks-ask-quill", shortcut = crate::keymap::text("quill"))))
             .child(Icon::new(IconName::Quill).size(t.icon_md).color(t.accent_text))
             .child(if n == 1 { "Quill".to_string() } else { tr!("editor-blocks-quill-blocks", n = n as i64) })
             .on_click(cx.listener(|this, _, window, cx| this.quill_invoke(window, cx))));
@@ -112,6 +112,40 @@ impl PageView {
         )
     }
 
+    /// The words selected become a link to a page: an `@` before them opens the menu, already looking for them.
+    fn mention_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(ix), Some((text, sel))) = (self.editing_ix(), self.editor_state(cx)) else { return };
+        // The menu only opens after a space or at the start.
+        let gap = text[..sel.start].chars().next_back().is_some_and(|c| !c.is_whitespace());
+        let at = if gap { " @" } else { "@" };
+        let new = format!("{}{at}{}", &text[..sel.start], &text[sel.start..]);
+        let (uid, pos) = (self.doc.blocks[ix].uid, sel.end + at.len());
+        self.structural(window, cx, move |doc, now| {
+            doc.edit_text(ix, &new, sel, pos..pos, false, now);
+            Some(crate::doc::Edited { caret: crate::history::Caret { uid, sel: pos..pos } })
+        });
+        self.refresh_slash(cx);
+    }
+
+    /// Today's date after the words selected.
+    fn date_after_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(ix), Some((text, sel))) = (self.editing_ix(), self.editor_state(cx)) else { return };
+        let secs = (crate::clock::Clock::now().now_ms / 1000).max(0);
+        let date = format!(" {}", crate::slash::date_text(secs));
+        let new = format!("{}{date}{}", &text[..sel.end], &text[sel.end..]);
+        let (uid, pos) = (self.doc.blocks[ix].uid, sel.end + date.len());
+        self.structural(window, cx, move |doc, now| {
+            doc.edit_text(ix, &new, sel, pos..pos, false, now);
+            Some(crate::doc::Edited { caret: crate::history::Caret { uid, sel: pos..pos } })
+        });
+    }
+
+    fn comment_selection(&mut self, cx: &mut Context<Self>) {
+        let (Some((block, ..)), Some((text, sel))) = (self.caret(cx), self.editor_state(cx)) else { return };
+        let quote = crate::remarks::shown(&text, sel);
+        cx.emit(crate::page::PageEvent::Comment { block, quote });
+    }
+
     pub(crate) fn render_format_float(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !crate::prefs::FormatBar::current(cx).floating() {
             return None;
@@ -127,6 +161,43 @@ impl PageView {
         let sel = editor.selection_bounds()?;
         let t = tokens(cx).clone();
         let fmt = |what: Format| cx.listener(move |this: &mut Self, _, window, cx| this.format(what, window, cx));
+        let comment = self.commentable.then(|| {
+            folio_ui::tap("ff-comment")
+                .flex()
+                .items_center()
+                .gap(t.space_1_5)
+                .h(px(28.))
+                .px(t.space_2)
+                .rounded(t.radius_sm)
+                .text_size(t.text_sm)
+                .text_color(t.text)
+                .cursor_pointer()
+                .hover(|d| d.bg(t.surface_hover))
+                .child(Icon::new(IconName::MessageSquare).size(t.icon_md))
+                .child(tr!("cloud-talk-comment"))
+                .on_click(cx.listener(|this, _, _, cx| this.comment_selection(cx)))
+        });
+        // Who may only read can say something of it.
+        if editor.is_read_only() {
+            let bar = div()
+                .flex()
+                .p(t.space_1)
+                .bg(t.surface_raised)
+                .border_1()
+                .border_color(t.border)
+                .rounded(t.radius_md)
+                .shadow(t.shadow_raised())
+                .occlude()
+                .capture_any_mouse_down(|_, window, _| window.prevent_default())
+                .child(comment?);
+            let key = (f32::from(sel.origin.x) as i64) ^ ((f32::from(sel.origin.y) as i64) << 20);
+            let body = pop_in(bar, replay_id("comment-float", key as usize), &t);
+            return Some(
+                deferred(anchored().position(point(sel.left(), sel.top() - px(6.))).anchor(Anchor::BottomLeft).snap_to_window_with_margin(Edges::all(t.space_2)).child(body))
+                    .with_priority(1)
+                    .into_any_element(),
+            );
+        }
         let quill = crate::quill::inline_view::status(cx).on().then(|| {
             folio_ui::tap("ff-quill")
                 .flex()
@@ -139,7 +210,7 @@ impl PageView {
                 .text_color(t.accent_text)
                 .cursor_pointer()
                 .hover(|d| d.bg(t.surface_hover))
-                .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-blocks-ask-quill", shortcut = crate::wording::shortcut("Mod+J"))))
+                .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-blocks-ask-quill", shortcut = crate::keymap::text("quill"))))
                 .child(Icon::new(IconName::Quill).size(t.icon_md).color(t.accent_text))
                 .child("Quill")
                 .on_click(cx.listener(|this, _, window, cx| this.quill_invoke(window, cx)))
@@ -160,7 +231,8 @@ impl PageView {
             // pressing the bar must not take the focus (and the selection) away from the block
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .children(quill)
-            .when(has_quill, |d| d.child(ToolbarSeparator))
+            .children(comment)
+            .when(has_quill || self.commentable, |d| d.child(ToolbarSeparator))
             .child(ToolbarButton::new("ff-bold", IconName::Bold).tooltip(tr!("editor-blocks-bold")).on_click(fmt(Format::Bold)))
             .child(ToolbarButton::new("ff-italic", IconName::Italic).tooltip(tr!("editor-blocks-italic")).on_click(fmt(Format::Italic)))
             .child(ToolbarButton::new("ff-code", IconName::Code).tooltip(tr!("editor-blocks-inline-code")).on_click(fmt(Format::Code)))
@@ -173,7 +245,14 @@ impl PageView {
             ))
             .child(ToolbarButton::new("ff-link", IconName::Link).tooltip(tr!("editor-blocks-link")).on_click(fmt(Format::Link)))
             .child(ToolbarButton::new("ff-math", IconName::Sigma).tooltip(tr!("editor-blocks-inline-equation")).on_click(fmt(Format::Math)))
+            .child(ToolbarButton::new("ff-mention", IconName::FileText).tooltip(tr!("editor-blocks-link-page")).on_click(cx.listener(|this, _, window, cx| this.mention_selection(window, cx))))
+            .child(ToolbarButton::new("ff-date", IconName::Calendar).tooltip(tr!("editor-blocks-insert-date")).on_click(cx.listener(|this, _, window, cx| this.date_after_selection(window, cx))))
             .child(ToolbarSeparator)
+            .child(ToolbarButton::new("ff-look", IconName::Droplet).tooltip(tr!("editor-blocks-menu-appearance")).on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                if let Some((uid, _)) = this.editing_block() {
+                    this.open_appearance_menu(uid, ev.position(), cx);
+                }
+            })))
             .child(ToolbarButton::new("ff-kind", IconName::Type).tooltip(tr!("editor-blocks-convert-to")).on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
                 if let Some((uid, _)) = this.editing_block() {
                     this.open_block_menu(uid, crate::page_ext::MenuKind::Convert, ev.position(), cx);

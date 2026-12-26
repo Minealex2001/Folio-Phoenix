@@ -1,0 +1,12 @@
+cal-data-gone = ese calendario xa non existe
+cal-data-no-provider = Este tipo de calendario non está dispoñible ({ $provider })
+cal-data-http-only = Só se admiten enderezos http e https
+cal-data-too-big = O ficheiro é demasiado grande para ser un calendario
+cal-data-read-failed = Non se puido ler o ficheiro (demasiado grande?): { $detail }
+cal-data-gone-url = Erro { $code }: o enderezo xa non existe
+cal-data-private = Erro { $code }: o calendario non é público ou o enderezo caducou
+cal-data-server-error = Erro { $code } do servidor
+cal-data-bad-url = O enderezo non é válido
+cal-data-timeout = O servidor non respondeu a tempo
+cal-data-offline = Non hai conexión co servidor
+cal-data-download-failed = Non se puido descargar: { $detail }

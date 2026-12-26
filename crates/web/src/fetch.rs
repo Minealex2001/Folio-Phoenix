@@ -49,6 +49,24 @@ pub fn get(raw: &str, accept: &str, cancel: &dyn Fn() -> bool) -> Result<Fetched
 }
 
 pub(crate) fn get_with(raw: &str, accept: &str, cancel: &dyn Fn() -> bool, allow_loopback: bool) -> Result<Fetched, WebError> {
+    get_within(raw, accept, cancel, &Limits { bytes: MAX_BYTES, time: TIMEOUT, allow_loopback, keep_https: false })
+}
+
+/// The bytes of a picture some page shows (its address may come from anywhere: the same rules as for any page,
+/// and an `https` one never ends in `http`). `allow_loopback`: tests that play the web with a local server.
+pub fn picture(raw: &str, bytes: u64, time: Duration, allow_loopback: bool) -> Result<Vec<u8>, WebError> {
+    get_within(raw, "image/*", &|| false, &Limits { bytes, time, allow_loopback, keep_https: true }).map(|f| f.body)
+}
+
+struct Limits {
+    bytes: u64,
+    time: Duration,
+    allow_loopback: bool,
+    keep_https: bool,
+}
+
+fn get_within(raw: &str, accept: &str, cancel: &dyn Fn() -> bool, limits: &Limits) -> Result<Fetched, WebError> {
+    let allow_loopback = limits.allow_loopback;
     let started = Instant::now();
     let mut url = check_url_with(raw, allow_loopback)?;
     let first_host = url.host_str().unwrap_or("").to_string();
@@ -57,7 +75,7 @@ pub(crate) fn get_with(raw: &str, accept: &str, cancel: &dyn Fn() -> bool, allow
         if cancel() {
             return Err(WebError::Cancelled);
         }
-        let left = TIMEOUT.checked_sub(started.elapsed()).filter(|d| *d > Duration::ZERO);
+        let left = limits.time.checked_sub(started.elapsed()).filter(|d| *d > Duration::ZERO);
         let Some(left) = left else {
             return Err(WebError::Network(folio_i18n::tr!("net-web-net-timeout")));
         };
@@ -79,6 +97,9 @@ pub(crate) fn get_with(raw: &str, accept: &str, cancel: &dyn Fn() -> bool, allow
                 return Err(WebError::Redirects);
             }
             let next = url.join(&loc).map_err(|_| WebError::BadUrl)?;
+            if limits.keep_https && url.scheme() == "https" && next.scheme() != "https" {
+                return Err(WebError::BadUrl);
+            }
             url = check_url_with(next.as_str(), allow_loopback)?;
             continue;
         }
@@ -90,7 +111,7 @@ pub(crate) fn get_with(raw: &str, accept: &str, cancel: &dyn Fn() -> bool, allow
         }
         let ct = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         let (mime, charset) = content_type(&ct);
-        let body = resp.body_mut().with_config().limit(MAX_BYTES).read_to_vec().map_err(map_err)?;
+        let body = resp.body_mut().with_config().limit(limits.bytes).read_to_vec().map_err(map_err)?;
         return Ok((status, Fetched { url, mime, charset, body }));
     })();
     let ms = folio_log::ms(started.elapsed());

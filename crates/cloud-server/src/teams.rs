@@ -583,8 +583,8 @@ impl Db {
         let admin = people.contains(&(me, TeamRole::Admin));
         let mut st = self.conn.prepare("SELECT doc FROM team_handovers WHERE team_id = ?1 ORDER BY version")?;
         let handovers = st.query_map([team.to_string()], |r| r.get::<_, Vec<u8>>(0))?.map(|d| Ok(d?.into())).collect::<rusqlite::Result<_>>()?;
-        let mut st = self.conn.prepare("SELECT a.id, a.email FROM team_members m JOIN accounts a ON a.id = m.account_id WHERE m.team_id = ?1 AND a.deleted_at IS NULL ORDER BY m.added_at, a.id")?;
-        let emails = st.query_map([team.to_string()], |r| Ok(Person { account: uuid_of(r.get(0)?)?, email: r.get(1)? }))?.collect::<rusqlite::Result<_>>()?;
+        let mut st = self.conn.prepare("SELECT a.id, a.email, a.display_name FROM team_members m JOIN accounts a ON a.id = m.account_id WHERE m.team_id = ?1 AND a.deleted_at IS NULL ORDER BY m.added_at, a.id")?;
+        let emails = st.query_map([team.to_string()], |r| Ok(Person { account: uuid_of(r.get(0)?)?, email: r.get(1)?, name: r.get(2)? }))?.collect::<rusqlite::Result<_>>()?;
         let mut st = self.conn.prepare(
             "SELECT n.id, n.own_password, n.bytes, COALESCE(n.changed_at, n.created_at), m.role,
                COALESCE((SELECT sealed FROM team_names x WHERE x.notebook_id = n.id AND x.account_id = ?2), (SELECT sealed FROM team_names x WHERE x.notebook_id = n.id AND x.account_id = '')),

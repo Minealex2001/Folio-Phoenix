@@ -40,6 +40,7 @@ shell-chrome-notebooks = Notebooks
 shell-chrome-new-notebook = New notebook
 shell-chrome-view-the-last-summary = View the last summary
 shell-chrome-new-folder = New folder
+shell-chrome-new-task = New task
 shell-chrome-open-in-new-tab = Open in new tab
 shell-chrome-change-icon = Change icon…
 shell-chrome-move-to = Move to…
@@ -70,7 +71,7 @@ shell-chrome-send-the-section-to-trash = Send the section to Trash
 shell-chrome-they-go-to-the-end-of-that-section = They go to the end of that section.
 shell-chrome-it-has-no-pages = It has no pages.
 shell-chrome-exit-zen-mode = Exit zen mode
-shell-chrome-exit-zen-mode-f11 = Exit zen mode (F11)
+shell-chrome-exit-zen-mode-f11 = Exit zen mode ({ $shortcut })
 shell-chrome-section-pages = { $count ->
         [one] It has 1 top-level page. What should we do with it?
        *[other] It has { $count } top-level pages. What should we do with them?
@@ -91,3 +92,5 @@ shell-chrome-delete-folder-title = Delete the folder “{ $title }”?
 shell-chrome-move-them-to = Move them to “{ $name }”
 shell-chrome-delete-section-button = Delete section
 shell-chrome-share = Share
+shell-chrome-favorite-on = Add to favourites
+shell-chrome-favorite-off = Remove from favourites

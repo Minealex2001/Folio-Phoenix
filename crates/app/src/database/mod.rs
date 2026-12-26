@@ -23,7 +23,6 @@ pub mod view;
 
 pub use media::DbHost;
 
-use folio_i18n::tr;
 use folio_core::database::{Ctx, Database, export_table};
 
 use crate::model::{DocBlock, Kind};

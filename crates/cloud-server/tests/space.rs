@@ -97,6 +97,9 @@ async fn a_version_made_on_one_device_is_restored_on_another() {
     let about: Vec<u8> = db(&srv).query_row("SELECT about FROM versions WHERE id = ?1", [uid.to_string()], |r| r.get(0)).unwrap();
     assert!(!about.windows(4).any(|w| w == b"Plan") && !about.windows(page.len()).any(|w| w == page.as_bytes()));
 
+    // Restoring keeps the page as it was: that version of `b` goes up on its own, and is waited for.
+    until("both versions are there", || db(&srv).query_row("SELECT COUNT(*) FROM versions WHERE about IS NOT NULL", [], |r| r.get::<_, i64>(0)).unwrap() == 2).await;
+
     // The owner empties it: it goes from the lists, and stays where it was made.
     assert!(report_of(&a.acct.space().await.unwrap(), nb).history > 0);
     assert!(b.acct.clean(nb, CleanWhat::History).await.unwrap() > 0);

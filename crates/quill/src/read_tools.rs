@@ -311,7 +311,7 @@ fn listar_paginas(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadC
         locked += usize::from(ask);
         if lines.len() < MAX_LISTED_PAGES {
             let depth = if parent_id.is_some() { 0 } else { e.depth as usize };
-            let icon = e.meta.emoji.as_deref().map(|i| format!("{i} ")).unwrap_or_default();
+            let icon = folio_core::icon::text(e.meta.emoji.as_deref()).map(|i| format!("{i} ")).unwrap_or_default();
             let mark = if ask { " · asks for permission to read it" } else { "" };
             lines.push(format!("{}- {icon}{} (id: {}){mark}", "  ".repeat(depth), e.meta.title, e.meta.id));
         }

@@ -65,3 +65,14 @@ cal-provider-graph-label = Outlook and Microsoft 365
 cal-provider-graph-fetch = Outlook calendars sync with their account
 cal-provider-graph-tz = Some Outlook events arrive in another time zone and were read as UTC
 cal-provider-graph-rrule = Outlook does not support this way of repeating the event
+
+cal-provider-google-bad-data = Invalid response from Google
+cal-provider-google-expired = Your Google session has expired: sign in again
+cal-provider-google-denied = Google denied access to the calendar
+cal-provider-google-not-found = Google cannot find the calendar or event
+cal-provider-google-changed = The event changed in Google Calendar since you read it
+cal-provider-google-throttled = Google asks you to wait before trying again
+cal-provider-google-resync = Google Calendar sync has to start over
+cal-provider-google-help = Your browser will open so you can sign in with Google.
+cal-provider-google-status = Google answered with error { $status } ({ $code })
+cal-provider-google-fetch = Google Calendar calendars sync with their account

@@ -519,7 +519,7 @@ impl FolioApp {
     pub(crate) fn update_busy(&self, cx: &gpui::App) -> Busy {
         let restoring = matches!(
             self.bk.restore.as_ref().map(|r| &r.step),
-            Some(crate::backups::RestoreStep::Checking | crate::backups::RestoreStep::Restoring { .. })
+            Some(crate::backups::RestoreStep::Checking | crate::backups::RestoreStep::Restoring { .. } | crate::backups::RestoreStep::Rescuing { .. })
         );
         busy_from(self.meet.busy(), self.bk.job.is_some() || restoring, self.impex_running(cx))
     }
@@ -750,7 +750,7 @@ impl FolioApp {
                 (n.db, n.id, n.name, dek)
             })
             .collect();
-        let root = self.bk.prefs.as_ref().and_then(|(_, p)| p.folder_in_use()).or_else(crate::backups::default_folder);
+        let root = self.bk.prefs.as_ref().and_then(|(_, p)| crate::backups::folder_in_use(p)).or_else(crate::backups::default_folder);
         let root = match root {
             Some(r) => r,
             None if needs_backup => {

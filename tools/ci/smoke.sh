@@ -2,7 +2,7 @@
 # Smoke tests of Folio's system pieces on a CI runner (macOS and Linux), beyond «it starts»:
 #   1. it starts with an empty data folder and keeps running;
 #   2. a second launch with the same data folder finds the first one and exits;
-#   3. a .foliobackup passed on the command line of a second launch reaches the first one's restore flow;
+#   3. a folio:// address of a second launch is read by the first one, and a .foliobackup passed on the command line of a second launch reaches the first one's restore flow;
 #   4. the «abrir al iniciar sesión» entry is written, read back and removed (FOLIO_AUTOSTART_NAME, so it
 #      is never the real one);
 #   5. Linux (X11): started with --background the window is withdrawn (unmapped), and a second launch
@@ -92,6 +92,12 @@ if [ "$OS" = Linux ] && command -v xwininfo >/dev/null; then
   [ "$S" = IsViewable ] || fail "the second launch did not show the hidden window ($S)"
   echo "ok: the second launch brought the window back"
 fi
+
+# -- 3. a link on the command line reaches the running Folio ----------------------------------------------
+"$BIN" --data-dir "$D" "folio://open/no-such-page" > "$OUT" 2>&1 || { cat "$OUT"; fail "the launch with a link failed"; }
+for _ in $(seq 1 20); do grep -rq "a page was asked for from outside" "$D/logs" && break; sleep 1; done
+grep -rq "a page was asked for from outside" "$D/logs" || fail "the link did not reach the running Folio"
+echo "ok: the link reached the running Folio"
 
 # -- 3. a backup on the command line reaches the restore flow --------------------------------------------
 B="$T/copia de prueba.foliobackup"

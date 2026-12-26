@@ -17,3 +17,4 @@ shell-notebooks-open = Abierta
 shell-notebooks-trashed = «{ $name }» está en la papelera
 shell-notebooks-purge = ¿Eliminar «{ $name }» para siempre?
 shell-notebooks-purge-sub = No se puede deshacer.
+shell-notebooks-add-all = Añadir todas ({ $count })

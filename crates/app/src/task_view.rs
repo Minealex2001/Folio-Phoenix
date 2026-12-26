@@ -5,7 +5,6 @@
 //! title edits it in place (the editor sits where the text is, like table cells), and any chip of
 //! the meta row opens a small popover to change the date, priority and status.
 
-use folio_i18n::tr;
 use folio_store::TaskPriority;
 use folio_ui::overlays::{Popover, floating_presence};
 use folio_ui::primitives::{Checkbox, SectionLabel};
@@ -164,6 +163,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
     let mut meta = div().h(px(META_H)).mt(px(META_GAP)).flex().items_center().gap(px(2.)).min_w_0().overflow_hidden();
     // Date: always there (a faint folio_i18n::tr_static!("views-kanban-group-due") until hovered when none is set).
     let due = due_text(&t, today);
+    let dated = due.is_some();
     let due_color = if overdue {
         theme.danger_text
     } else if t.due_date().is_some_and(|d| d == clock.today_iso()) && !t.done() {
@@ -178,7 +178,9 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
         Some(d) => due_chip.text_color(due_color).child(SharedString::from(d)),
         None => due_chip.map(folio_ui::touch::hidden).group_hover(group.clone(), |s| s.visible()).child(folio_i18n::tr_static!("views-kanban-group-due")),
     };
-    meta = meta.child(due_chip);
+    // Those that only show under the pointer go last: before the others they would leave a hole.
+    let mut unset = Vec::new();
+    if dated { meta = meta.child(due_chip) } else { unset.push(due_chip) }
     match t.priority {
         Some(p) => {
             meta = meta.child(
@@ -189,7 +191,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
             )
         }
         None => {
-            meta = meta.child(
+            unset.push(
                 chip(("task-prio", ix), theme)
                     .on_click(open(rc))
                     .map(folio_ui::touch::hidden)
@@ -274,6 +276,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
                 .child(Icon::new(IconName::Bell).size(theme.icon_size * 0.8).color(theme.link)),
         );
     }
+    meta = meta.children(unset);
     if !t.subtasks.is_empty() {
         let done = t.subtasks.iter().filter(|s| s.done).count();
         meta = meta.child(div().flex_1()).child(
@@ -320,15 +323,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
         .into_any_element()
 }
 
-pub(crate) fn recurrence_label(r: &str) -> &'static str {
-    match r {
-        "daily" => folio_i18n::tr_static!("views-tasks-rec-daily"),
-        "weekly" => folio_i18n::tr_static!("views-tasks-rec-weekly"),
-        "monthly" => folio_i18n::tr_static!("views-tasks-rec-monthly"),
-        "yearly" => folio_i18n::tr_static!("views-tasks-rec-yearly"),
-        _ => folio_i18n::tr_static!("views-tasks-rec-repeats"),
-    }
-}
+pub(crate) use folio_interop::task_block::recurrence_label;
 
 // ------------------------------------------------------------------ the page side
 
@@ -350,6 +345,7 @@ impl PageView {
         }
         let Some(ix) = self.doc.index_of(uid) else { return false };
         let Some(new) = task_block::apply(&self.doc.blocks[ix].source, &edit) else { return false };
+        let new = self.next_date_of(ix, new, cx);
         let now = self.now_ms();
         self.doc.history.seal();
         if !self.doc.edit_text(ix, &new, 0..0, 0..0, false, now) {
@@ -361,6 +357,14 @@ impl PageView {
         self.remeasure_block(ix);
         self.content_changed(cx);
         true
+    }
+
+    /// `new`, the text about to be written to task `ix`; when it completes a repeating task, the task on its next
+    /// date (and the window says which).
+    pub(crate) fn next_date_of(&self, ix: usize, new: String, cx: &mut Context<Self>) -> String {
+        let Some(next) = task_block::rolled(&self.doc.blocks[ix].source, &new, crate::clock::Clock::now().today()) else { return new };
+        cx.emit(PageEvent::Notice { message: crate::clock::next_date_text(next.day), error: false, open: None });
+        next.text
     }
 
     /// The checkbox of a task block.
@@ -560,8 +564,21 @@ impl PageView {
             prios = prios.child(option(("task-p", n), label.into(), selected, Edit::Priority(Some(stored)), cx));
         }
         let mut states = div().flex().flex_wrap().gap(tk.space_1);
-        for (n, s) in [Status::Todo, Status::InProgress, Status::Done].into_iter().enumerate() {
-            states = states.child(option(("task-s", n), s.label().into(), t.status == s, Edit::Status(s), cx));
+        // On a page with a board, its columns; anywhere else, the three states.
+        let board = self.doc.blocks.iter().find(|b| crate::kanban_view::is_board(b)).map(|b| crate::kanban::parse_config(&b.source));
+        match board {
+            Some(cfg) => {
+                let cur = crate::kanban::column_index(t.column.as_deref(), t.status, &cfg.columns);
+                for (n, c) in cfg.columns.iter().enumerate() {
+                    let edit = Edit::Column { id: c.id.clone(), status: task_block::column_status(&c.id) };
+                    states = states.child(option(("task-s", n), c.label().into(), n == cur, edit, cx));
+                }
+            }
+            None => {
+                for (n, s) in [Status::Todo, Status::InProgress, Status::Done].into_iter().enumerate() {
+                    states = states.child(option(("task-s", n), s.label().into(), t.status == s, Edit::Status(s), cx));
+                }
+            }
         }
         let pop = Popover::new()
             .child(SectionLabel::new(folio_i18n::tr_static!("views-kanban-group-due")))

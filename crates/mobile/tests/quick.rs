@@ -25,6 +25,8 @@ impl Certificates for Quiet {
 impl Listener for Quiet {
     fn settings(&self, _: Vec<folio_mobile::Setting>) {}
     fn settings_state(&self) {}
+    fn asking(&self) {}
+    fn said(&self) {}
     fn changed(&self, _: Vec<String>, _: bool) {}
     fn files(&self) {}
     fn sync(&self, _: SyncNow) {}
@@ -116,13 +118,169 @@ fn files_tables_and_databases_are_written() {
     assert_eq!(nb.grid(page.clone(), "t".into()).unwrap().cols, 3);
 
     nb.add(page.clone(), None, "database".into(), String::new(), None, "d".into()).unwrap();
-    nb.data_act(page.clone(), "d".into(), DataAct::AddRow { title: "Regar".into(), prop: None, value: String::new() }).unwrap();
+    nb.data_act(page.clone(), "d".into(), DataAct::AddRow { title: "Regar".into(), prop: None, value: String::new(), view: None }).unwrap();
     let d = nb.data(page.clone(), "d".into(), None, String::new()).unwrap();
     assert_eq!((d.rows[0].title.as_str(), d.views.len()), ("Regar", 4));
 
     nb.add(page.clone(), None, "equation".into(), String::new(), None, "e".into()).unwrap();
     nb.write_text(page.clone(), "e".into(), String::new(), "a^2".into()).unwrap();
     assert_eq!(row("e").text, "a^2");
+}
+
+/// All that the sheet of a task changes, and that what is written wrong changes nothing.
+#[test]
+fn all_a_task_has() {
+    use folio_mobile::TaskAct as Do;
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    nb.catch_task("Pintar mañana".into(), "2026-12-24".into(), None).unwrap();
+    let t = nb.tasks(false, "2026-12-24".into()).unwrap().remove(0);
+    let look = || nb.task_more(t.page.clone(), t.block.clone()).unwrap();
+    let act = |a: Do| nb.task_act(t.page.clone(), t.block.clone(), a);
+    act(Do::Start { day: Some("2026-12-24".into()) }).unwrap();
+    act(Do::Remind { on: true }).unwrap();
+    act(Do::Repeat { rule: Some("FREQ=WEEKLY".into()) }).unwrap();
+    act(Do::Estimate { text: "1h30".into() }).unwrap();
+    act(Do::Spent { text: "45".into() }).unwrap();
+    act(Do::Points { text: "2,5".into() }).unwrap();
+    let m = look();
+    assert_eq!((m.start.as_deref(), m.remind, m.rule.as_deref()), (Some("2026-12-24"), true, Some("FREQ=WEEKLY")));
+    assert_eq!((m.estimate.as_str(), m.spent.as_str(), m.points.as_str()), ("1 h 30 min", "45 min", "2.5"));
+    assert!(act(Do::Estimate { text: "mucho".into() }).is_err() && act(Do::Start { day: Some("ayer".into()) }).is_err());
+    act(Do::Estimate { text: String::new() }).unwrap();
+    assert_eq!(look().estimate, "");
+
+    for s in ["Lijar", "Imprimar", "Pintar"] {
+        act(Do::AddStep { title: s.into() }).unwrap();
+    }
+    let steps = || look().steps.into_iter().map(|s| s.title).collect::<Vec<_>>();
+    act(Do::MoveStep { n: 2, title: "Pintar".into(), up: true }).unwrap();
+    assert_eq!(steps(), ["Lijar", "Pintar", "Imprimar"]);
+    act(Do::MoveStep { n: 0, title: "Lijar".into(), up: true }).unwrap();
+    assert_eq!(steps(), ["Lijar", "Pintar", "Imprimar"]);
+    act(Do::StepDue { n: 1, title: "Pintar".into(), day: Some("2026-12-30".into()) }).unwrap();
+    act(Do::StepPriority { n: 1, title: "Pintar".into(), to: Some("highest".into()) }).unwrap();
+    let s = look().steps.remove(1);
+    assert_eq!((s.due.as_deref(), s.priority.as_deref()), (Some("2026-12-30"), Some("highest")));
+
+    // As on the desktop: how the page was before it was touched, and how it is when the notebook is shut.
+    assert_eq!(nb.versions(t.page.clone()).unwrap().len(), 1);
+    folio.close_notebook();
+    let nb = folio.open_last().unwrap().unwrap();
+    assert_eq!(nb.versions(t.page.clone()).unwrap().len(), 2);
+}
+
+/// The tree: folders, order, and sections that go one by one until there are none.
+#[test]
+fn the_tree_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    for p in nb.tree().unwrap() {
+        nb.trash_page(p.id).unwrap();
+    }
+    let page = |t: &str, on: Option<&String>| nb.create_page(on.cloned(), t.into()).unwrap();
+    let (a, b, c) = (page("A", None), page("B", None), page("C", None));
+    let look = || nb.tree().unwrap().into_iter().map(|p| format!("{}{}", "-".repeat(p.depth as usize), p.title)).collect::<Vec<_>>().join(" ");
+    nb.step_page(c.clone(), true).unwrap();
+    nb.step_page(a.clone(), true).unwrap();
+    assert_eq!(look(), "A C B");
+    nb.step_page(a.clone(), false).unwrap();
+    nb.step_page(b.clone(), false).unwrap();
+    assert_eq!(look(), "C A B");
+    let f = nb.create_folder(None, "F".into()).unwrap();
+    assert!(nb.tree().unwrap().iter().any(|p| p.id == f && p.folder));
+    nb.move_page_to(a.clone(), Some(f.clone())).unwrap();
+    nb.move_page_to(c.clone(), Some(f.clone())).unwrap();
+    assert_eq!(look(), "B F -A -C");
+    assert!(nb.move_page_to(f.clone(), Some(a.clone())).is_err());
+    nb.empty_folder(f).unwrap();
+    assert_eq!(look(), "B A C");
+    let s = nb.create_section("S".into()).unwrap();
+    nb.move_page_to(b.clone(), Some(s.clone())).unwrap();
+    assert_eq!(look(), "Páginas -A -C S -B");
+    let first = nb.tree().unwrap().remove(0).id;
+    assert!(nb.loose_section(s.clone()).is_err());
+    nb.delete_section(first, Some(s.clone())).unwrap();
+    assert_eq!(look(), "S -B -A -C");
+    nb.loose_section(s).unwrap();
+    assert_eq!(look(), "B A C");
+}
+
+/// The properties of a page, its description and how a block is painted.
+#[test]
+fn a_page_has_properties() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Viaje".into()).unwrap();
+    for kind in ["date", "status", "number", "checkbox"] {
+        nb.prop_act(page.clone(), PropAct::Add { kind: kind.into() }).unwrap();
+    }
+    let props = || nb.page(page.clone()).unwrap().props;
+    let id: Vec<String> = props().into_iter().map(|p| p.id).collect();
+    let act = |a| nb.prop_act(page.clone(), a);
+    act(PropAct::Day { id: id[0].clone(), day: Some("2026-12-30".into()) }).unwrap();
+    let first = props()[1].options[0].clone();
+    act(PropAct::Choose { id: id[1].clone(), option: first.clone() }).unwrap();
+    act(PropAct::Write { id: id[2].clone(), text: "3,5".into() }).unwrap();
+    assert!(act(PropAct::Write { id: id[2].clone(), text: "tres".into() }).is_err());
+    let p = props();
+    assert_eq!((p[0].day.as_deref(), p[1].said.as_deref(), p[2].text.as_str(), p[3].shown), (Some("2026-12-30"), Some(first.as_str()), "3,5", false));
+    act(PropAct::Kind { id: id[1].clone(), kind: "multi_select".into() }).unwrap();
+    act(PropAct::Choose { id: id[1].clone(), option: "Nueva".into() }).unwrap();
+    assert_eq!(props()[1].chosen, [first, "Nueva".into()]);
+    act(PropAct::Step { id: id[3].clone(), up: true }).unwrap();
+    act(PropAct::Seen { id: id[0].clone(), seen: "hidden".into() }).unwrap();
+    act(PropAct::Delete { id: id[2].clone() }).unwrap();
+    assert_eq!(props().iter().map(|p| (p.id.as_str(), p.shown)).collect::<Vec<_>>(), [(id[0].as_str(), false), (id[1].as_str(), true), (id[3].as_str(), false)]);
+
+    nb.describe(page.clone(), " A pie ".into()).unwrap();
+    assert_eq!(nb.page(page.clone()).unwrap().description.as_deref(), Some("A pie"));
+    nb.describe(page.clone(), "  ".into()).unwrap();
+    assert_eq!(nb.page(page.clone()).unwrap().description, None);
+
+    let b = nb.page(page.clone()).unwrap().rows[0].id.clone();
+    nb.block_look(page.clone(), b.clone(), Some("error".into()), None, 1.3).unwrap();
+    let r = nb.page(page.clone()).unwrap().rows.remove(0);
+    assert_eq!((r.tint.as_deref(), r.ground, r.scale), (Some("error"), None, 1.3));
+    nb.undo(page.clone()).unwrap();
+    assert_eq!(nb.page(page.clone()).unwrap().rows[0].tint, None);
+}
+
+/// A locked page is only read, two blocks say the same, and a link from outside is only an address.
+#[test]
+fn locked_synced_and_linked() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = |t: &str| nb.create_page(None, t.into()).unwrap();
+    let (a, b) = (page("Una"), page("Otra"));
+    let id = || folio_cloud_proto::Uuid::new_v4().to_string();
+    let (one, two) = (id(), id());
+    nb.add(a.clone(), None, "paragraph".into(), "igual".into(), None, one.clone()).unwrap();
+    nb.sync_block(a.clone(), one.clone(), b.clone(), two.clone()).unwrap();
+    nb.write_text(b.clone(), two.clone(), "igual".into(), "lo mismo".into()).unwrap();
+    let row = |p: &str, b: &str| nb.page(p.into()).unwrap().rows.into_iter().find(|r| r.id == b).unwrap();
+    assert_eq!((row(&a, &one).text.as_str(), row(&a, &one).twins), ("lo mismo", 2));
+    nb.unsync_block(b.clone(), two.clone()).unwrap();
+    nb.write_text(b.clone(), two.clone(), "lo mismo".into(), "aparte".into()).unwrap();
+    assert_eq!((row(&a, &one).text.as_str(), row(&b, &two).twins), ("lo mismo", 0));
+
+    nb.lock_page(a.clone(), true).unwrap();
+    let v = nb.page(a.clone()).unwrap();
+    assert!(v.locked && !v.writable && v.may_lock);
+    nb.lock_page(a.clone(), false).unwrap();
+    assert!(nb.page(a.clone()).unwrap().writable);
+
+    let to = |l: &str| folio_mobile::link_target(l.into());
+    let l = nb.outside(a.clone(), Some(one.clone()));
+    let t = to(&l).unwrap();
+    assert_eq!((t.page, t.notebook, t.block), (a, Some(nb.id()), Some(one)));
+    for bad in ["https://folio.com.es", "folio://delete/x", "folio://open/", "folio://open/../x", "folio://open/a b", "folio://open/a#b/c"] {
+        assert!(to(bad).is_none(), "{bad}");
+    }
 }
 
 /// A board of a page: its cards are the tasks, which are not seen one after another too.
@@ -137,8 +295,8 @@ fn a_board_and_all_a_task_has() {
     let b = id();
     nb.add(page.clone(), None, "kanban".into(), String::new(), None, b.clone()).unwrap();
     let today = "2026-12-24".to_string();
-    let look = || nb.kanban(page.clone(), b.clone(), today.clone()).unwrap();
-    let act = |a: Do| nb.kanban_act(page.clone(), b.clone(), today.clone(), a).unwrap();
+    let look = || nb.kanban(page.clone(), b.clone(), today.clone(), None).unwrap();
+    let act = |a: Do| nb.kanban_act(page.clone(), b.clone(), today.clone(), a, None).unwrap();
     let titles = |lane: &str| look().lanes.into_iter().find(|l| l.key == lane).unwrap().cards.into_iter().map(|c| c.title).collect::<Vec<_>>();
     assert_eq!(look().lanes.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(), ["todo", "in_progress", "done"]);
     for t in ["Pintar", "**Medir**", "Lijar"] {
@@ -223,7 +381,7 @@ fn the_graph() {
     assert!(all(true).spots.iter().any(|s| s.page == alone));
     // The same places each time.
     assert_eq!(all(true), all(true));
-    assert_eq!(nb.links(c).unwrap().len(), 1);
+    assert_eq!(nb.ties(c).unwrap().here.len(), 1);
 }
 
 /// Columns and the button that puts what it has.
@@ -274,4 +432,244 @@ fn blocks_that_hold_blocks() {
     assert_eq!(rows.iter().map(|r| &r.id).collect::<std::collections::HashSet<_>>().len(), rows.len());
     assert!(nb.undo(page.clone()).unwrap());
     assert_eq!(nb.page(page).unwrap().rows.len(), rows.len() - 2, "all of it is one step");
+}
+
+/// Webs, other pages and the way to them, inside a page.
+#[test]
+fn what_is_put_in_a_page() {
+    use std::io::{Read, Write};
+    // A web of this computer, asked for once: its page, its icon and its picture.
+    let web = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", web.local_addr().unwrap());
+    let said = format!("<html><head><title>Riego por goteo</title><meta property=\"og:description\" content=\"Cómo se monta\"><meta property=\"og:image\" content=\"{at}/foto.png\"></head></html>");
+    std::thread::spawn(move || {
+        for c in web.incoming() {
+            let mut c = c.unwrap();
+            let mut b = [0; 2048];
+            let n = c.read(&mut b).unwrap();
+            let ask = String::from_utf8_lossy(&b[..n]).to_string();
+            let (kind, body): (_, &[u8]) = if ask.starts_with("GET / ") { ("text/html", said.as_bytes()) } else { ("image/png", b"\x89PNG\r\n\x1a\nuno") };
+            write!(c, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            c.write_all(body).unwrap();
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Huerto".into()).unwrap();
+    let rows = || nb.page(page.clone()).unwrap().rows;
+    let id = || folio_cloud_proto::Uuid::new_v4().to_string();
+
+    let card = id();
+    let empty = rows()[0].id.clone();
+    nb.add_web(page.clone(), Some(empty), "bookmark".into(), format!("{at}/"), card.clone()).unwrap();
+    assert_eq!(rows().len(), 1, "it takes the place of the empty paragraph");
+    nb.keep_web(page.clone(), card.clone()).unwrap();
+    let r = rows()[0].clone();
+    assert_eq!((r.label.as_str(), r.detail.as_deref(), r.way.as_deref()), ("Marcador web · Riego por goteo", Some("Cómo se monta"), Some(&*format!("{at}/"))));
+    assert!(nb.picture(r.picture.unwrap()).unwrap().is_some() && r.badge.is_some());
+    assert!(nb.add_web(page.clone(), None, "embed".into(), "file:///etc/passwd".into(), id()).is_err());
+
+    // Another page, seen in this one.
+    let other = nb.create_page(None, "Semillas".into()).unwrap();
+    let first = nb.page(other.clone()).unwrap().rows[0].clone();
+    nb.write_text(other.clone(), first.id, first.text, "Tomate y albahaca".into()).unwrap();
+    let inside = id();
+    nb.add_page_embed(page.clone(), Some(card), other.clone(), inside.clone()).unwrap();
+    let e = nb.embedded(page.clone(), inside.clone()).unwrap().unwrap();
+    assert_eq!((e.title.as_str(), e.rows[0].text.as_str(), e.rows[0].writable, e.expanded), ("Semillas", "Tomate y albahaca", false, false));
+    nb.expand_embed(page.clone(), inside.clone(), true).unwrap();
+    assert!(nb.embedded(page.clone(), inside.clone()).unwrap().unwrap().expanded);
+    nb.trash_page(other).unwrap();
+    assert!(nb.embedded(page.clone(), inside.clone()).unwrap().is_none());
+
+    // One below, and what is drawn from the page itself.
+    let child = nb.add_child(page.clone(), Some(inside), id()).unwrap();
+    assert_eq!(nb.tree().unwrap().iter().find(|p| p.id == child).unwrap().parent.as_deref(), Some(&*page));
+    assert_eq!(rows().last().unwrap().way.as_deref(), Some(&*format!("folio://open/{child}")));
+    nb.add(page.clone(), None, "toc".into(), String::new(), None, id()).unwrap();
+    nb.add(page.clone(), None, "breadcrumb".into(), String::new(), None, id()).unwrap();
+    assert_eq!(rows().iter().map(|r| r.kind.as_str()).collect::<Vec<_>>(), ["bookmark", "pageEmbed", "child_page", "toc", "breadcrumb"]);
+}
+
+#[test]
+fn code_pictures_and_markdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Huerto".into()).unwrap();
+    let rows = || nb.page(page.clone()).unwrap().rows;
+    let id = || folio_cloud_proto::Uuid::new_v4().to_string();
+
+    // Markdown takes the place of the empty paragraph, and goes out as it came in.
+    let md = "## Riego\n\n- Tomates\n    - Cada día\n- [ ] Comprar\n\n```rust\nfn agua() {}\n```\n\n| Qué | Cuándo |\n| --- | --- |\n| Agua | Lunes |";
+    let last = nb.paste_markdown(page.clone(), Some(rows()[0].id.clone()), md.into()).unwrap();
+    let all = rows();
+    assert_eq!(all.iter().map(|r| r.kind.as_str()).collect::<Vec<_>>(), ["h2", "bullet", "bullet", "todo", "code", "table"]);
+    assert_eq!((last.as_ref(), all[2].depth, all[4].language.as_deref()), (Some(&all[5].id), 1, Some("rust")));
+    let out = nb.as_markdown(page.clone(), vec![]).unwrap();
+    for part in ["## Riego", "- Tomates", "fn agua() {}", "| Agua | Lunes |"] {
+        assert!(out.contains(part), "{part} in {out}");
+    }
+    assert_eq!(nb.as_markdown(page.clone(), vec![all[0].id.clone()]).unwrap(), "## Riego");
+
+    nb.set_language(page.clone(), all[4].id.clone(), "python".into()).unwrap();
+    assert_eq!(rows()[4].language.as_deref(), Some("python"));
+    assert!(nb.set_language(page.clone(), all[0].id.clone(), "python".into()).is_err());
+
+    // A table is text, and a table again.
+    nb.set_kind(page.clone(), all[5].id.clone(), "paragraph".into()).unwrap();
+    assert!(rows()[5].text.starts_with("| Qué"), "{}", rows()[5].text);
+    nb.set_kind(page.clone(), all[5].id.clone(), "table".into()).unwrap();
+    assert!(rows()[5].kind == "table" && nb.as_markdown(page.clone(), vec![all[5].id.clone()]).unwrap().contains("| Agua | Lunes |"));
+
+    let png = b"\x89PNG\r\n\x1a\nuno".to_vec();
+    let pic = id();
+    nb.add_picture(page.clone(), last, png.clone(), "foto.png".into(), pic.clone()).unwrap();
+    assert_eq!(rows()[6].wide, 1.);
+    nb.set_picture_width(page.clone(), pic.clone(), 0.5).unwrap();
+    assert_eq!(rows()[6].wide, 0.5);
+    nb.set_picture_width(page.clone(), pic, 1.).unwrap();
+    assert_eq!(rows()[6].wide, 1.);
+
+    // A picture is an icon too, of the page and of a callout.
+    let icon = nb.keep_icon(png).unwrap();
+    assert!(nb.keep_icon(b"nada".to_vec()).is_err());
+    nb.set_icon(page.clone(), Some(icon.clone())).unwrap();
+    assert_eq!(nb.page(page.clone()).unwrap().icon.as_ref(), Some(&icon));
+    nb.set_kind(page.clone(), all[0].id.clone(), "callout".into()).unwrap();
+    nb.set_block_icon(page.clone(), all[0].id.clone(), Some("🌱".into())).unwrap();
+    assert_eq!(rows()[0].icon.as_deref(), Some("🌱"));
+    assert_eq!(nb.picture_icons().unwrap(), [icon]);
+}
+
+#[test]
+fn backups_and_what_is_left_of_a_damaged_one() {
+    use std::io::{Seek, SeekFrom, Write};
+    let (dir, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let password = random();
+    let nb = folio.create_locked("Diario".into(), password.clone()).unwrap().notebook;
+    let id = nb.id();
+    let page = nb.create_page(None, "Hoja".into()).unwrap();
+    nb.set_copies(true, 60, 2);
+    nb.copy_if_due();
+    let plans = nb.copy_plans().unwrap();
+    assert!(plans.on && plans.last_ms.is_some() && plans.error.is_none() && plans.server.is_none(), "{plans:?}");
+    // Not again until there is something new, unless it is asked for; and only two are kept.
+    nb.copy_if_due();
+    assert_eq!(nb.copies(CopyAt::Here).unwrap().len(), 1);
+    for _ in 0..2 {
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        nb.copy_now(CopyAt::Here, Carrying::new()).unwrap();
+    }
+    let all = nb.copies(CopyAt::Here).unwrap();
+    assert_eq!((all.len(), all[0].notebook.as_deref()), (2, Some("Diario")));
+    let look = folio.look_copy(all[0].id.clone(), Carrying::new()).unwrap();
+    assert!(look.locked && look.notebook == "Diario");
+    nb.delete_copy(CopyAt::Here, all[1].id.clone()).unwrap();
+    assert!(nb.delete_copy(CopyAt::Here, dir.path().join("x").to_string_lossy().into()).is_err());
+    let other = folio.restore_copy(all[0].id.clone(), Carrying::new()).unwrap();
+    assert_ne!(other, id);
+    assert!(matches!(folio.open(other.clone(), None), Err(Problem::NeedsPassword { .. })));
+    assert!(folio.open(other, Some(password.clone())).unwrap().page(page.clone()).is_ok());
+    drop(nb);
+    folio.close_notebook();
+
+    // A file that is not one.
+    let no = scratch.path().join("no.foliobackup");
+    std::fs::write(&no, b"nothing").unwrap();
+    assert!(folio.look_copy(no.to_string_lossy().into(), Carrying::new()).is_err());
+
+    // A page of the file is lost.
+    let db = dir.path().join("notebooks").join(&id).join("notebook.db");
+    let mut f = std::fs::OpenOptions::new().write(true).open(&db).unwrap();
+    let whole = f.metadata().unwrap().len();
+    f.seek(SeekFrom::Start(whole / 2 / 4096 * 4096)).unwrap();
+    f.write_all(&[7u8; 4096]).unwrap();
+    drop(f);
+    let r = folio.open(id.clone(), Some(password.clone()));
+    assert!(matches!(r, Err(Problem::Damaged { .. })) || r.is_ok(), "{:?}", r.err());
+    drop(r);
+    folio.close_notebook();
+    assert_eq!(folio.last_copy(id.clone()).unwrap().id, all[0].id);
+    assert!(folio.rescue(id.clone(), None).is_err() && folio.rescue(id.clone(), Some(random())).is_err());
+    let saved = folio.rescue(id, Some(password.clone())).unwrap();
+    assert!(folio.open(saved.notebook, Some(password)).is_ok());
+}
+
+#[test]
+fn out_and_in_again() {
+    let (dir, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Hoja".into()).unwrap();
+    nb.create_page(Some(page.clone()), "Dentro".into()).unwrap();
+    let out = scratch.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    for format in ["markdown", "html", "pdf", "text"] {
+        let r = nb.export_pages(Some(page.clone()), true, format.into(), out.to_string_lossy().into(), None, Carrying::new()).unwrap();
+        assert!(std::path::Path::new(&r.file.unwrap()).exists(), "{format}");
+    }
+    let md = scratch.path().join("Notas.md");
+    std::fs::write(&md, "# Notas\n\n- [ ] uno\n").unwrap();
+    let files = vec![md.to_string_lossy().to_string()];
+    assert!(loose_pages(files.clone()));
+    let r = nb.import_pages(files.clone(), None, scratch.path().to_string_lossy().into(), Carrying::new()).unwrap();
+    assert!(nb.page(r.page.unwrap()).is_ok());
+    let new = folio.import_notebook(files, "Otra".into(), scratch.path().to_string_lossy().into(), Carrying::new()).unwrap();
+    assert!(folio.open(new.notebook, None).is_ok());
+}
+
+#[test]
+fn files_in_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Papeles".into()).unwrap();
+    let put = |name: &str| {
+        let f = dir.path().join(name);
+        std::fs::write(&f, format!("what {name} says")).unwrap();
+        f.to_str().unwrap().to_string()
+    };
+    nb.add_file(page.clone(), None, put("suelto.txt"), "f".into()).unwrap();
+    nb.add(page.clone(), Some("f".into()), "drive".into(), String::new(), None, "d".into()).unwrap();
+    let look = |at: Option<&str>, find: &str| nb.drive(page.clone(), "d".into(), at.map(Into::into), find.into()).unwrap();
+    let act = |a: DriveAct| nb.drive_act(page.clone(), "d".into(), a).unwrap();
+    assert_eq!(look(None, "").total, 0);
+
+    act(DriveAct::Folder { parent: None, name: "Facturas".into() });
+    let bills = look(None, "").folders[0].id.clone();
+    act(DriveAct::Folder { parent: Some(bills.clone()), name: "2026".into() });
+    act(DriveAct::Paint { id: bills.clone(), color: Some("#4CAF50".into()) });
+    nb.drive_add(page.clone(), "d".into(), Some(bills.clone()), put("luz.pdf")).unwrap();
+    let root = look(None, "");
+    assert_eq!((root.folders[0].color.as_deref(), root.folders[0].files, root.folders[0].folders, root.total), (Some("#4CAF50"), 1, 1, 1));
+    let inside = look(Some(&bills), "");
+    let light = inside.files[0].clone();
+    assert_eq!((light.name.as_str(), light.kind.as_str(), light.bytes, inside.path.len()), ("luz.pdf", "file", Some(17), 1));
+    let out = dir.path().join("out");
+    nb.file_out(light.hash.clone().unwrap(), out.to_str().unwrap().into()).unwrap();
+    assert_eq!(std::fs::read(&out).unwrap(), b"what luz.pdf says");
+
+    // What is found says where it is; a folder does not go inside of itself.
+    assert_eq!(look(None, "LUZ").files[0].inside, "Facturas");
+    assert!(nb.drive_places(page.clone(), "d".into(), bills.clone()).unwrap().is_empty());
+    let year = nb.drive_places(page.clone(), "d".into(), light.id.clone()).unwrap()[1].id.clone();
+    act(DriveAct::Move { id: light.id.clone(), to: Some(year.clone()) });
+    act(DriveAct::Rename { id: light.id.clone(), name: "luz de enero.pdf".into() });
+    assert_eq!(look(Some(&year), "").files[0].name, "luz de enero.pdf");
+
+    // Those of the pages, once.
+    let found = nb.drive_found(page.clone(), "d".into()).unwrap();
+    assert_eq!(found.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["suelto.txt"]);
+    act(DriveAct::Bring { blocks: found, to: None });
+    assert!(nb.drive_found(page.clone(), "d".into()).unwrap().is_empty());
+
+    // A folder that goes leaves its files, and everything comes back.
+    act(DriveAct::Drop { id: bills });
+    let root = look(None, "");
+    assert_eq!((root.folders.len(), root.files.len()), (0, 2));
+    nb.undo(page.clone()).unwrap();
+    assert_eq!(look(None, "").folders.len(), 1);
 }

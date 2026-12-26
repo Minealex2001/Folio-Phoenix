@@ -40,34 +40,28 @@ impl Onboarding {
         }));
         let accents = Accent::ALL.map(|a| {
             let on = s.accent == a;
-            parts::control(t, SharedString::from(format!("onb-accent-{}", a.label())))
-                .flex_1()
+            parts::control(t, SharedString::from(format!("onb-accent-{}", a.key())))
                 .flex()
-                .flex_col()
                 .items_center()
-                .gap(t.space_1)
-                .rounded(t.radius_md)
-                .text_size(t.text_xs)
-                .text_color(if on { t.text_strong } else { t.text_muted })
-                .hover(|st| st.text_color(t.text_strong))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(43.))
-                        .rounded(t.radius_full)
-                        .border_2()
-                        .border_color(if on { a.color(t) } else { gpui::transparent_black() })
-                        .child(div().size(px(32.)).rounded(t.radius_full).bg(a.color(t))),
-                )
-                .child(a.label())
+                .justify_center()
+                .size(px(32.))
+                .rounded(t.radius_full)
+                .border_2()
+                .border_color(if on { a.color(t) } else { gpui::transparent_black() })
+                .child(div().size(px(22.)).rounded(t.radius_full).bg(a.color(t)))
+                .tooltip(folio_ui::primitives::Tooltip::text(a.label()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.change(|s| s.accent = a, cx);
                     this.say(lines::accent(a), None, cx);
                 }))
                 .into_any_element()
         });
+        let accents = div()
+            .flex()
+            .flex_col()
+            .gap(t.space_1)
+            .child(div().flex().flex_wrap().justify_between().gap_y(t.space_1).children(accents))
+            .child(div().text_size(t.text_xs).text_color(t.text_muted).child(s.accent.label()));
         let font = |id: &'static str, font: TitleFont, name: &'static str| {
             let family = if font == TitleFont::Serif { t.serif.clone() } else { t.sans.clone() };
             let art = div().font_family(family).text_size(px(26.)).text_color(t.text_strong).child("Aa");
@@ -82,7 +76,7 @@ impl Onboarding {
             .flex_col()
             .gap(t.space_4)
             .child(parts::field(t, folio_i18n::tr_static!("onb-look-theme"), theme).child(div().text_size(t.text_2xs).text_color(t.text_faint).child(system_theme_note())))
-            .child(parts::field(t, folio_i18n::tr_static!("onb-look-accent"), div().flex().gap(t.space_2).children(accents)))
+            .child(parts::field(t, folio_i18n::tr_static!("onb-look-accent"), accents))
             .child(parts::field(t, folio_i18n::tr_static!("onb-look-titles"), parts::pairs(t, vec![font("onb-serif", TitleFont::Serif, folio_i18n::tr_static!("onb-font-serif")), font("onb-sans", TitleFont::Sans, folio_i18n::tr_static!("onb-font-sans"))])))
             .into_any_element()
     }

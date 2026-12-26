@@ -1,6 +1,6 @@
 {
   "_comment": "Everything Folio ships or downloads that is not a Rust crate. Read by tools/licenses (./x.ps1 licenses). Every licence must be in about.toml `accepted` or in `accepted_assets` below. `with_crate` ties an entry to the crate that vendors or downloads it: if that crate's version changes, the generator fails until this entry is checked again. Texts: {file} (relative to this repository), or {crate, path, lines?} (a file inside that crate's source, lines inclusive).",
-  "accepted_assets": ["OFL-1.1", "blessing", "Unicode-DFS-2015"],
+  "accepted_assets": ["OFL-1.1", "blessing", "Unicode-DFS-2015", "CC-BY-4.0"],
   "components": [
     {
       "name": "SQLCipher", "version": "4.21.0 community", "kind": "c", "license": "BSD-3-Clause",
@@ -173,6 +173,18 @@
       "url": "https://github.com/lucide-icons/lucide", "bins": ["folio"], "os": ["windows", "macos", "linux", "web"],
       "note": "Iconos SVG. Parte de ellos proceden de Feather (MIT, Cole Bemis).",
       "texts": [{ "file": "crates/ui/assets/LUCIDE_LICENSE" }]
+    },
+    {
+      "name": "GeoNames", "version": "2026-12-26", "kind": "data", "license": "CC-BY-4.0",
+      "url": "https://www.geonames.org", "bins": ["folio"], "os": ["windows", "macos", "linux", "web"],
+      "note": "Lista de ciudades de «El tiempo» (crates/weather/data), un extracto de cities5000 hecho con tools/weather/cities.py.",
+      "texts": [{ "file": "licenses/texts/geonames.txt" }]
+    },
+    {
+      "name": "MET Norway", "version": "locationforecast 2.0", "kind": "data", "license": "CC-BY-4.0",
+      "url": "https://api.met.no/doc/License", "bins": ["folio"], "os": ["windows", "macos", "linux", "web"],
+      "note": "El tiempo que se ve en Inicio se pide a su servicio; no va dentro de Folio.",
+      "texts": [{ "file": "licenses/texts/met-norway.txt" }]
     },
     {
       "name": "Whisper Tiny (ggml-tiny.bin)", "version": "ggml", "kind": "model", "license": "MIT",

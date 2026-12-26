@@ -42,7 +42,8 @@ pub const PROTO_MAJOR: u8 = 1;
 /// 13: published pages ([`crate::page`], `/pages`), asked only of servers that say at least [`MINOR_PAGES`].
 /// 14: the settings the account's devices share ([`crate::settings`], `/account/settings`); `SettingsChanged` is sent
 /// only to clients that say at least [`MINOR_SETTINGS`].
-pub const PROTO_MINOR: u16 = 14;
+/// 15: batches of a reader ([`crate::Kind::Talk`]), sent only to servers that say at least [`MINOR_TALK`].
+pub const PROTO_MINOR: u16 = 15;
 pub const MINOR_ACCOUNT: u16 = 1;
 pub const MINOR_UNSUBSCRIBE: u16 = 2;
 pub const MINOR_USED: u16 = 6;
@@ -54,6 +55,7 @@ pub const MINOR_SHARE: u16 = 11;
 pub const MINOR_PAGES: u16 = 13;
 pub const MINOR_SETTINGS: u16 = 14;
 pub const MINOR_TEAMS: u16 = 12;
+pub const MINOR_TALK: u16 = 15;
 
 /// The snapshot document key that covers the whole notebook. Only a snapshot under this key lets
 /// the server drop the batches it covers (see `folio-cloud`'s compaction).

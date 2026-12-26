@@ -1,0 +1,14 @@
+meet-engine-start-failed = Ezin izan da audio-motorra abiarazi ({ $error }).
+meet-engine-crashed-repeatedly = Audio-motorra hainbat aldiz jarraian itxi da. { $time } arte grabatutako audioa gorde da: Foliok berreskuratzea eskainiko dizu.
+meet-engine-progress-chunks = { $total } zatitik { $done }
+meet-engine-separating-voices = Deiko ahotsak bereizten
+meet-engine-lanes = Zu eta Besteak, ahots bakoitzaren pistaren arabera
+meet-engine-saving-audio = Audioa gordetzen
+meet-engine-cannot-mute = Instalatutako bilera-motorrak ezin du pista bat isilarazi: grabatzen jarraitzen du. Eguneratu Folio.
+meet-engine-checking = Ordenagailua egiaztatzen…
+meet-engine-hardware-cpu = Prozesadorea · { $threads } hari transkribatzeko
+meet-engine-already-recording = Bada jada bilera bat grabatzen.
+meet-engine-closed-at-start = Audio-motorra hastean itxi da.
+meet-engine-untitled = Izenbururik gabeko bilera
+meet-engine-another-running = Beste bilera bat dago martxan.
+meet-engine-read-recording = Ezin da grabazioa irakurri: { $error }

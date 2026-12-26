@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,8 +58,10 @@ import app.folio.said
 
 @Composable
 fun SettingsScreen(phone: Phone) {
-    var proving by remember { mutableStateOf(false) }
-    if (proving) Prove(phone) { proving = false }
+    var importing by remember { mutableStateOf(false) }
+    if (importing) ImportSheet(phone) { importing = false }
+    var exporting by remember { mutableStateOf(false) }
+    if (exporting) ExportSheet(phone, null) { exporting = false }
     var leaving by remember { mutableStateOf(false) }
     if (leaving) Leave(phone) { leaving = false }
     val likes = phone.likes
@@ -69,7 +72,8 @@ fun SettingsScreen(phone: Phone) {
             val who = phone.email
             if (who == null) Item(tr("mobile-welcome-in"), onClick = { phone.go(Place.SignIn) }, lead = { Lead("log-in") })
             else {
-                Item(who, phone.sync.text.ifEmpty { null }, lead = { Lead("user") })
+                Item(who, phone.sync.text.ifEmpty { null }, { phone.go(Place.Cloud) }, lead = { Lead("user") }) { more() }
+                for (x in phone.clashes) { Divide(); Item(x.title, x.pageTitle, { phone.seek = x.block; phone.go(Place.Page(x.page)) }, lead = { Lead("triangle-alert") }) { more() } }
                 var code by remember { mutableStateOf<String?>(null) }
                 code?.let { MyCode(it) { code = null } }
                 Divide()
@@ -96,11 +100,11 @@ fun SettingsScreen(phone: Phone) {
         Heading(tr("mobile-look"))
         Card {
             Column(Modifier.padding(14.dp, 0.dp, 14.dp, 16.dp)) {
-                val themes = listOf("auto", "light", "dark")
+                val themes = listOf("auto", "light", "dark", "oled")
                 Label(tr("mobile-theme"))
                 Choose(themes.map { tr("mobile-theme-$it") }, themes.indexOf(likes.theme)) { likes.theme(themes[it]) }
                 Label(tr("mobile-accent"))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((id, c) in Colors.accents(colors.content.red < .5f)) {
                         val say = tr("data-prefs-accent-$id")
                         Box(Modifier.size(40.dp).clip(CircleShape).border(2.dp, if (likes.accent == id) c else c.copy(alpha = 0f), CircleShape).clickable(role = Role.RadioButton) { likes.accent(id) }.semantics { contentDescription = say }, Alignment.Center) { Box(Modifier.size(28.dp).clip(CircleShape).background(c)) }
@@ -108,9 +112,9 @@ fun SettingsScreen(phone: Phone) {
                 }
                 Label(tr("mobile-titles"))
                 Choose(listOf(tr("mobile-titles-serif"), tr("mobile-titles-sans")), if (likes.serif) 0 else 1) { likes.serif(it == 0) }
-                val tongues = listOf("", "es", "en")
+                val tongues = listOf("") + LANGUAGES.map { it.first }
                 Label(tr("mobile-language"))
-                Choose(listOf(tr("mobile-language-phone"), "Español", "English"), tongues.indexOf(likes.language)) { phone.language(tongues[it]) }
+                PickOne(listOf(tr("mobile-language-phone")) + LANGUAGES.map { it.second }, tongues.indexOf(likes.language)) { phone.language(tongues[it]) }
             }
         }
         Heading(tr("mobile-use"))
@@ -139,11 +143,20 @@ fun SettingsScreen(phone: Phone) {
                 if (phone.out) Item(tr("mobile-share-up"), tr("mobile-share-up-sub"), { phone.putUp() }, lead = { Lead("cloud") })
                 else Item(tr("cloud-share-menu"), onClick = { phone.people.show() }, lead = { Lead("users") }) { more() }
             }
-            if (phone.secret && phone.finger.can) {
+            if (phone.notebook != null) {
                 Divide()
-                Item(tr("mobile-finger"), lead = { Lead("fingerprint") }) { Toggle(phone.quick != null, tr("mobile-finger")) { if (it) proving = true else phone.fingerOff() } }
+                Item(tr("mobile-notebook-password"), if (phone.secret) null else tr("mobile-lock-none"), { phone.go(Place.Lockup) }, lead = { Lead("lock") }) { more() }
             }
-            if (phone.notebook != null) { Divide(); Item(tr("mobile-trash"), onClick = { phone.go(Place.Trash) }, lead = { Lead("trash-2") }) { more() } }
+            Divide()
+            Item(tr("data-backup-section"), onClick = { phone.go(Place.Copies) }, lead = { Lead("history") }) { more() }
+            Divide()
+            Item(tr("data-impex-import-title-plain"), onClick = { importing = true }, lead = { Lead("download") }) { more() }
+            if (phone.notebook != null) {
+                Divide()
+                Item(tr("data-impex-export-title"), onClick = { exporting = true }, lead = { Lead("upload") }) { more() }
+                Divide()
+                Item(tr("mobile-trash"), onClick = { phone.go(Place.Trash) }, lead = { Lead("trash-2") }) { more() }
+            }
         }
         FolioVersion(phone.renew)
     }
@@ -188,7 +201,7 @@ private fun Leave(phone: Phone, onClose: () -> Unit) {
 
 /** The password, before a finger opens the notebook in its place. */
 @Composable
-private fun Prove(phone: Phone, onClose: () -> Unit) {
+fun Prove(phone: Phone, onClose: () -> Unit) {
     val screen = LocalActivity.current
     val n = phone.notebook
     if (screen == null || n == null) return onClose()

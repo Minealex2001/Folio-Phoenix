@@ -22,12 +22,11 @@ use folio_ui::forms::StrengthMeter;
 use folio_ui::tokens;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FontWeight, Render, SharedString, Subscription, Task,
+    AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, Render, SharedString, Subscription, Task,
     Window, actions, div, px,
 };
 use zeroize::Zeroizing;
 
-use crate::app::ROOT_CONTEXT;
 use crate::field::{FieldEvent, TextField};
 use crate::keys;
 use crate::notebooks::NotebookInfo;
@@ -35,14 +34,6 @@ use crate::opener::{self, NeedsPassword, NoNotebooks, OpenedNotebook, Startup};
 use crate::strength::{requirements, strength};
 
 actions!(folio_security, [OpenSettings, LockNow]);
-
-/// Key bindings of this module (root context).
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        gpui::KeyBinding::new(crate::keys::cmd!(","), OpenSettings, Some(ROOT_CONTEXT)),
-        gpui::KeyBinding::new(crate::keys::cmd!("l"), LockNow, Some(ROOT_CONTEXT)),
-    ]);
-}
 
 // ---------------------------------------------------------------------------------------------
 // Idle policy (pure)
@@ -148,6 +139,8 @@ mod idle_tests {
 
 /// What opening a notebook came to.
 pub enum OpenOutcome {
+    /// The file of the notebook is damaged.
+    Damaged,
     /// The notebook is encrypted and locked.
     NeedsPassword(NotebookInfo),
     /// First run: there is nothing to open.
@@ -183,6 +176,9 @@ pub fn open_guarded(startup: &Startup) -> Result<OpenedNotebook, OpenOutcome> {
             } else if keys::needs_password(&e) {
                 // Should not happen (the opener checks first), but never show it as a failure.
                 Err(OpenOutcome::Failed(folio_i18n::tr!("data-security-lock-locked").into()))
+            } else if folio_store::rescue::is_damage(&e) {
+                crate::diag::error("notebook: damaged, could not open", &[("error", crate::diag::err(&e))]);
+                Err(OpenOutcome::Damaged)
             } else {
                 crate::diag::error("notebook: could not open", &[("error", crate::diag::err(&e))]);
                 Err(OpenOutcome::Failed(format!("{e:#}")))

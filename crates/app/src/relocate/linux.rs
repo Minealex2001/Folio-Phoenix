@@ -9,7 +9,7 @@
 //!   What the person downloaded is never touched.
 //! - `$XDG_DATA_HOME/applications/<id>.desktop` (default `~/.local/share`): the launcher. `Name`, `Comment`
 //!   (English) and `Comment[es]` (Desktop Entry Specification 1.5, «Localized values for keys»), `Exec` quoted as
-//!   the specification asks and `%f` for one file, `MimeType` for `.foliobackup`, and `X-Folio-Version` (the
+//!   the specification asks and `%u` for one file or `folio://` address, `MimeType` for `.foliobackup`, and `X-Folio-Version` (the
 //!   specification allows `X-` keys «for application-specific extensions»): how a later run tells whether the
 //!   installed copy is older. The id is the one `file_assoc.rs` uses, so the file association and this entry are
 //!   one file.
@@ -56,9 +56,10 @@ pub fn icon_name() -> String {
 /// The `.desktop` text. `exec` is already quoted (`file_assoc::linux::exec`).
 pub fn desktop_text(title: &str, exec: &str, mime: &str, version: &str, icon: &str) -> String {
     let en = folio_i18n::tr_in(folio_i18n::Lang::En, "relocate-desktop-comment", None);
-    let es = folio_i18n::tr_in(folio_i18n::Lang::Es, "relocate-desktop-comment", None);
+    let rest: String = folio_i18n::Lang::ALL.iter().filter(|l| **l != folio_i18n::Lang::En).map(|l| format!("Comment[{}]={}\n", l.code(), folio_i18n::tr_in(*l, "relocate-desktop-comment", None))).collect();
     format!(
-        "[Desktop Entry]\nType=Application\nName={title}\nComment={en}\nComment[es]={es}\nExec={exec}\nIcon={icon}\nTerminal=false\nCategories=Office;\nMimeType={mime};\nStartupWMClass=folio\nX-Folio-Version={version}\n"
+        "[Desktop Entry]\nType=Application\nName={title}\nComment={en}\n{rest}Exec={exec}\nIcon={icon}\nTerminal=false\nCategories=Office;\nMimeType={mime};{};\nStartupWMClass=folio\nX-Folio-Version={version}\n",
+        super::super::file_assoc::linux::scheme_type(mime)
     )
 }
 
@@ -236,8 +237,8 @@ mod tests {
         assert!(t.starts_with("[Desktop Entry]\nType=Application\nName=Folio\n"));
         assert!(t.contains("\nComment=Notes, tasks, calendar and meetings\n"));
         assert!(t.contains("\nComment[es]=Notas, tareas, calendario y reuniones\n"));
-        assert!(t.contains("\nExec=\"/home/ana/My Apps/Folio.AppImage\" %f\n"));
-        assert!(t.contains("\nMimeType=application/x-foliobackup;\n") && t.contains("\nIcon=folio\n"));
+        assert!(t.contains("\nExec=\"/home/ana/My Apps/Folio.AppImage\" %u\n"));
+        assert!(t.contains("\nMimeType=application/x-foliobackup;x-scheme-handler/folio;\n") && t.contains("\nIcon=folio\n"));
         assert_eq!(desktop_version(&t).as_deref(), Some("0.2.0"));
         assert_eq!(desktop_version("[Desktop Entry]\nName=x\n"), None);
         // The localized key comes right after the key it translates, as the specification's examples do.
@@ -279,6 +280,7 @@ mod tests {
 
     #[test]
     fn the_integration_writes_the_launcher_icons_and_file_type() {
+        let _env = super::super::super::file_assoc::tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp("write");
         let dest = root.join("Apps").join("Folio.AppImage");
         write_integration(&root.join("share"), &dest, "0.2.0").unwrap();

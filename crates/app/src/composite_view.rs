@@ -551,7 +551,7 @@ impl CompositeView {
             }
             EditorEvent::OpenLink { url } => crate::kinds::open_url(cx, url),
             // (Quill's Space hook is the page's own: never asked for inside columns)
-            EditorEvent::QuillSpace => {}
+            EditorEvent::QuillSpace | EditorEvent::PasteCells { .. } => {}
             EditorEvent::SelectAllBlocks => {
                 let len = self.editor.read(cx).text().len();
                 let uid = self.lists[l].blocks[ix].uid;
@@ -1028,7 +1028,7 @@ impl CompositeView {
                 .into_any_element(),
             "callout" => {
                 let icon = match &b.kind {
-                    Kind::Callout { icon: Some(e) } => div().child(SharedString::from(e.clone())).into_any_element(),
+                    Kind::Callout { icon: Some(e) } => folio_ui::Glyph::new(e.clone()).size(theme.icon_size).into_any_element(),
                     _ => div().h(line_h).flex().items_center().child(Icon::new(IconName::Info).size(theme.icon_size).color(theme.accent)).into_any_element(),
                 };
                 div()

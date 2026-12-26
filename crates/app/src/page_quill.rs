@@ -27,7 +27,7 @@ use folio_ui::primitives::{Button, Kbd};
 use folio_ui::{Icon, IconName, tokens};
 use futures::StreamExt as _;
 use gpui::{
-    Anchor, AnimationExt as _, AnyElement, App, Context, Edges, Entity, KeyBinding, MouseButton, Pixels, Point, Subscription,
+    Anchor, AnimationExt as _, AnyElement, App, Context, Edges, Entity, MouseButton, Pixels, Point, Subscription,
     Task, Window, actions, anchored, deferred, div, point, prelude::*, px,
 };
 use serde_json::Value;
@@ -38,25 +38,18 @@ use crate::field::{FieldEvent, TextField};
 use crate::history::{Caret, Class};
 use crate::model::{DocBlock, Kind, prepare_blocks};
 use crate::page::PageView;
-use crate::quill::inline::{self, Action, Finished, Mode, Msg, Request};
+use crate::quill::inline::{self, Action, Finished, Mode, Msg, Request, answer_blocks, is_inline};
 use crate::quill::inline_view::{self as iv, Blocked, SentWith, Status};
 
+// (Ctrl+J, ⌘J on macOS: Quill on the selection or the line)
 actions!(folio_page_quill, [QuillInline]);
-
-/// Ctrl+J (⌘J on macOS): Quill on the selection or the line.
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new(crate::keys::cmd!("j"), QuillInline, Some("FolioPage"))]);
-}
 
 /// The hint of an empty text block while Quill is on.
 pub fn hint() -> String {
     folio_i18n::tr!("quillui-inline-hint")
 }
 
-/// The fields of a block Quill wrote (the first one is the old app's).
-pub const MARK: &str = "aiGenerated";
-pub const MARK_MODEL: &str = "aiModel";
-pub const MARK_AT: &str = "aiGeneratedAt";
+pub use crate::quill::inline::{MARK, MARK_AT, MARK_MODEL};
 
 // ---------------------------------------------------------------- state
 
@@ -244,74 +237,13 @@ fn block_line(b: &DocBlock) -> Option<String> {
 
 /// The page as text (at most `budget` characters, around block `around`), with `<here/>` at block `here`.
 pub(crate) fn page_text(blocks: &[DocBlock], around: Option<usize>, here: Option<usize>, budget: usize) -> String {
-    let lines: Vec<(usize, String)> = blocks
-        .iter()
-        .enumerate()
-        .filter_map(|(i, b)| if Some(i) == here { Some((i, inline::HERE.to_string())) } else { block_line(b).map(|l| (i, l.replace(inline::HERE, ""))) })
-        .collect();
-    let total: usize = lines.iter().map(|(_, l)| l.len() + 1).sum();
-    if total <= budget {
-        return lines.into_iter().map(|(_, l)| l).collect::<Vec<_>>().join("\n");
-    }
-    // too long: the lines nearest the block it is about
-    let centre = around.and_then(|a| lines.iter().position(|(i, _)| *i >= a)).unwrap_or(0);
-    let (mut lo, mut hi, mut used) = (centre, centre, 0usize);
-    while used < budget && (lo > 0 || hi < lines.len()) {
-        if hi < lines.len() {
-            used += lines[hi].1.len() + 1;
-            hi += 1;
-        }
-        if lo > 0 && used < budget {
-            lo -= 1;
-            used += lines[lo].1.len() + 1;
-        }
-    }
-    let mut out = String::new();
-    if lo > 0 {
-        out.push_str("[…]\n");
-    }
-    out.push_str(&lines[lo..hi].iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n"));
-    if hi < lines.len() {
-        out.push_str("\n[…]");
-    }
-    out
+    inline::page_text(blocks.iter().map(block_line).enumerate(), around, here, budget)
 }
 
 /// Chips of the prompt bar, from what the page has (no model, no notebook read).
 pub fn chips(blocks: &[DocBlock], title: &str) -> Vec<String> {
     let text: String = blocks.iter().filter(|b| b.kind.is_text()).map(|b| b.source.as_str()).collect::<Vec<_>>().join(" ");
-    let words = text.split_whitespace().count();
-    let f = crate::slash::fold(&format!("{title} {text}"));
-    let mut out = Vec::new();
-    let actiony = [
-        "pendiente", "hay que", "revisar", "tarea", "quedo", "falta", "hacer", "enviar", "llamar", "preparar", "todo", "to do", "need to", "review", "task", "send", "call", "prepare", "follow up",
-    ]
-    .iter()
-    .any(|w| f.contains(w));
-    if words >= 8 && actiony {
-        out.push(tr!("quillui-inline-chip-tasks"));
-    }
-    if words >= 3 {
-        out.push(tr!("quillui-inline-chip-continue"));
-    }
-    if words >= 40 {
-        out.push(tr!("quillui-inline-chip-summarize"));
-    }
-    if f.contains("reunion") || f.contains("meeting") {
-        out.push(tr!("quillui-inline-chip-agenda"));
-    }
-    if words < 3 {
-        let t = title.trim();
-        if !t.is_empty() {
-            out.push(tr!("quillui-inline-chip-draft", title = inline::short(t, 40)));
-        }
-        out.push(tr!("quillui-inline-chip-outline"));
-    }
-    if words >= 8 && !actiony {
-        out.push(tr!("quillui-inline-chip-tasks"));
-    }
-    out.truncate(4);
-    out
+    inline::chips(&text, title)
 }
 
 /// Fresh copies (new ids and uids, marked as Quill's) of `blocks`, the first at `depth`.
@@ -343,16 +275,6 @@ fn mark_block(b: &mut DocBlock, mark: &Value) {
         b.extra.insert(MARK_AT.into(), Value::from(at));
     }
     b.refresh();
-}
-
-/// The answer as blocks (Markdown → Folio, the same converter as Quill's `anadir_bloques`).
-fn answer_blocks(text: &str) -> Vec<Block> {
-    folio_quill::actions::markdown_blocks(text).into_iter().filter(|b| !(b.kind == "paragraph" && b.text.trim().is_empty())).collect()
-}
-
-/// Is `blocks` just text that fits in a line of the block it replaces (no list, no second paragraph)?
-fn is_inline(blocks: &[Block]) -> bool {
-    blocks.len() <= 1 && blocks.first().is_none_or(|b| b.kind == "paragraph")
 }
 
 // ---------------------------------------------------------------- the page
@@ -687,7 +609,7 @@ impl PageView {
                 }
             }
         }
-        let budget = if matches!(target, Target::Page) { 2000 } else { 12_000 };
+        let budget = inline::page_budget(if matches!(target, Target::Page) { Mode::Bilingual } else { action.mode() });
         let req = Request {
             action: Some(action.clone()),
             page,
@@ -1632,7 +1554,7 @@ impl PageView {
                     .child(Icon::new(IconName::Quill).size(t.icon_xs).color(t.text_faint))
                     .child(foot)
                     .child(div().flex_1())
-                    .child(Kbd::new(crate::wording::shortcut("Mod+J"))),
+                    .child(Kbd::new(crate::keymap::text("quill"))),
             );
         let wrapper = div()
             .occlude()
@@ -1696,8 +1618,8 @@ fn lang_from(s: &str) -> String {
     inline::LANGS
         .iter()
         .find(|(id, name)| {
-            let en = folio_i18n::tr_in(folio_i18n::Lang::En, &format!("quillui-inline-lang-{id}"), None);
-            *id == f || [*name, en.as_str()].iter().any(|n| crate::slash::fold(n) == f || crate::slash::fold(n).starts_with(&f))
+            let said = folio_i18n::Lang::ALL.iter().map(|l| folio_i18n::tr_in(*l, &format!("quillui-inline-lang-{id}"), None));
+            *id == f || std::iter::once(name.to_string()).chain(said).any(|n| crate::slash::fold(&n).starts_with(&f))
         })
         .map(|(id, _)| id.to_string())
         .unwrap_or_else(|| s.trim().to_string())

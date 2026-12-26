@@ -174,8 +174,11 @@ impl CalendarScreen {
             (Some(_), None) => self.data.as_ref().map(|d| d.calendars.clone()).unwrap_or_default(),
             (None, _) => self.target_calendars(),
         };
-        let repeat_note = (id.is_some() && account.as_ref().is_some_and(|s| s.provider == "microsoft"))
-            .then_some(folio_i18n::tr_static!("cal-edit-repeat-note"));
+        let repeat_note = match account.as_ref().filter(|_| id.is_some()).map(|s| s.provider.as_str()) {
+            Some("microsoft") => Some(folio_i18n::tr_static!("cal-edit-repeat-note")),
+            Some("google") => Some(folio_i18n::tr_static!("cal-edit-repeat-note-google")),
+            _ => None,
+        };
         let one_alarm = self.data.as_ref().map(|d| d.sources.iter().filter(|s| s.provider == "microsoft").map(|s| s.id.clone()).collect()).unwrap_or_default();
         let services = self.data.as_ref().map(|d| d.sources.iter().filter(|s| crate::cal_accounts::writable(s)).map(|s| (s.id.clone(), service_of(&s.provider).to_string())).collect()).unwrap_or_default();
         self.edit.account = if id.is_some() { account.map(|s| s.id) } else { None };
@@ -403,14 +406,14 @@ impl CalendarScreen {
     }
 
     /// An event (or occurrence of a series) was dragged or stretched to `start`..`end`. A series asks
-    /// «Solo este / Este y los siguientes / Todos» first (cancelling changes nothing); Microsoft changes one
+    /// «Solo este / Este y los siguientes / Todos» first (cancelling changes nothing); Microsoft and Google change one
     /// occurrence on its own, without asking. `title` heads the question and `message` is what «Deshacer» offers.
     pub(super) fn commit_drag(&mut self, it: CalItem, start: Wall, end: Wall, keep_open: bool, title: String, message: String, cx: &mut Context<Self>) {
         let account = (it.origin == Origin::External).then(|| self.account_source(&it.group)).flatten();
         if it.origin == Origin::External && account.is_none() {
             return;
         }
-        let one_by_one = account.as_ref().is_some_and(|s| s.provider == "microsoft");
+        let one_by_one = account.as_ref().is_some_and(|s| crate::cal_accounts::is_oauth(&s.provider));
         if !it.recurring || one_by_one {
             self.change_one(&it, account.map(|s| s.id), start, end, keep_open, message, cx);
             return;

@@ -376,7 +376,7 @@ fn verify_copy(src: &Connection, dst: &Connection) -> Result<()> {
         bail!("verification failed: row counts of the copy differ from the original");
     }
     let names = table_names(dst)?;
-    for t in ["blocks_fts", "pages_fts"].into_iter().filter(|t| names.iter().any(|n| n == t)) {
+    for t in crate::search::INDEXES.into_iter().filter(|t| names.iter().any(|n| n == t)) {
         dst.execute(&format!("INSERT INTO {t}({t}, rank) VALUES('integrity-check', 1)"), [])
             .map_err(|e| anyhow!("verification failed: {t} index check: {e}"))?;
     }
@@ -652,6 +652,16 @@ impl Store {
         let path = path.as_ref();
         let dek = Self::unlock(path, |h, raw| h.unlock_recovery(recovery_key, raw))?;
         Self::open_unlocked(path, opts, &dek)
+    }
+
+    /// The data key, from the password, without opening the database (it may be too damaged for that).
+    pub fn key_with_password(path: impl AsRef<Path>, password: &str) -> Result<Dek> {
+        Self::unlock(path.as_ref(), |h, raw| h.unlock_password(password, raw))
+    }
+
+    /// [`Store::key_with_password`], from the recovery key.
+    pub fn key_with_recovery_key(path: impl AsRef<Path>, recovery_key: &str) -> Result<Dek> {
+        Self::unlock(path.as_ref(), |h, raw| h.unlock_recovery(recovery_key, raw))
     }
 
     /// Open with the raw data key: the quick-unlock path (the app keeps the key in

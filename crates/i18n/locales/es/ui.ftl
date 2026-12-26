@@ -67,6 +67,7 @@ ui-emoji-frequent = Frecuentes
 ui-emoji-results = Resultados
 ui-emoji-no-results = Sin resultados
 ui-emoji-try-another = Prueba con otra palabra
+ui-emoji-as-text = Usar «{ $text }» como icono
 ui-emoji-cat-smileys = Caras y emociones
 ui-emoji-cat-people = Personas
 ui-emoji-cat-animals = Animales y naturaleza

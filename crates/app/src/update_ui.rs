@@ -38,6 +38,13 @@ impl SettingsView {
                 ))
                 .into_any_element();
         };
+        // From the Microsoft Store: it is Windows who looks for what is new and installs it.
+        if folio_update::store::packaged() {
+            let open = Button::new("set-upd-store", folio_i18n::tr!("data-update-open-store")).icon(IconName::ArrowUpRight).on_click(|_, _, cx| cx.open_url(folio_update::store::UPDATES_URL));
+            return SettingsSection::new(folio_i18n::tr!("data-update-section"))
+                .child(SettingsGroup::new().row(SettingsRow::new(folio_i18n::tr!("data-update-by-store")).control(open)))
+                .into_any_element();
+        }
         let red = |s: String| div().pt(t.space_1).text_size(t.text_sm).text_color(t.danger).child(s);
         let mut col = div().flex().flex_col().gap(t.space_6);
 
@@ -299,8 +306,12 @@ impl FolioApp {
     /// Quiet when up to date: downloading (with %), ready (opens Ajustes › Actualizaciones), installing,
     /// or an error.
     pub(crate) fn update_status_items(&self, t: &Tokens, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Some(kind) = self.update_status(cx) else { return Vec::new() };
         let open = cx.listener(|this, _, _, cx| this.open_update_settings(cx));
+        let Some(kind) = self.update_status(cx) else {
+            // a copy that is not the final one says so
+            let early = env!("CARGO_PKG_VERSION").contains('-') && folio_update::channel::identity().edition == folio_update::channel::Edition::Main;
+            return early.then(|| StatusItem::new(folio_update::Channel::Beta.label()).on_click(open).into_any_element()).into_iter().collect();
+        };
         let (item, key) = match kind {
             StatusKind::Downloading(pct) => (StatusItem::new(folio_i18n::tr!("data-update-status-downloading", pct = pct as i64)).icon(IconName::LoaderCircle).spin(true), 0),
             StatusKind::Ready => (StatusItem::new(folio_i18n::tr!("data-update-status-ready")).icon(IconName::Rocket).color(t.accent_text), 1),

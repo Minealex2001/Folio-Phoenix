@@ -3,7 +3,6 @@
 //! editor. Only what is inside the view is drawn (culling), so hundreds of nodes and strokes stay
 //! smooth; text too small to read is not shaped.
 
-use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use web_time::Instant;

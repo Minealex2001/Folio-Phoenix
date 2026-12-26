@@ -11,10 +11,9 @@ use std::sync::Arc;
 use web_time::Duration;
 
 use anyhow::{Result, anyhow};
-use folio_core::calendar::ics::{ExportEvent, write_calendar};
 use folio_core::calendar::{
     Calendar, ExternalItem, FetchError, FetchErrorKind, HttpGet, IcsProvider, ItemData, OwnEvent, Registry, Source, When,
-    date::{iso, parse_iso},
+    date::iso,
 };
 use folio_store::{TaskFilter, TaskItem, TaskKind};
 use serde_json::Value;
@@ -417,65 +416,7 @@ fn field(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("").to_string()
 }
 
-/// The tasks with a date as an `.ics` calendar, as the old app's `FolioIcsExport.exportTasks` writes
-/// it: one all-day `VEVENT` per `task` block that has a start or due date (to-dos do not count),
-/// `UID folio-<page>-<block>@folio.local`, the end an exclusive day after the due date, the rule
-/// of `recurringRule`, a `-PT9H` alarm when `reminderEnabled`, and `STATUS` COMPLETED / TENTATIVE
-/// (blocked) / CONFIRMED. Unlike the old file, long lines are folded at 75 octets.
-pub fn export_tasks(tasks: &[TaskItem], now_ms: i64) -> String {
-    let mut events = Vec::new();
-    for t in tasks.iter().filter(|t| t.kind == TaskKind::Task) {
-        let Some(v) = t.raw.as_deref().and_then(|r| serde_json::from_str::<Value>(r).ok()) else { continue };
-        let (start, due) = (field(&v, "startDate"), field(&v, "dueDate"));
-        let first = if !start.is_empty() { &start } else { &due };
-        let Some(day) = parse_iso(first) else { continue };
-        let end = if !due.is_empty() && !start.is_empty() { parse_iso(&due).unwrap_or(day) + 1 } else { day + 1 };
-        let status = if t.done || field(&v, "status") == "done" {
-            "COMPLETED"
-        } else if v.get("blocked").and_then(Value::as_bool) == Some(true) {
-            "TENTATIVE"
-        } else {
-            "CONFIRMED"
-        };
-        let rule = field(&v, "recurringRule");
-        events.push(ExportEvent {
-            uid: format!("folio-{}-{}@folio.local", t.page_id, t.block_id),
-            title: t.text.clone(),
-            notes: field(&v, "description"),
-            location: String::new(),
-            start: When::Date(day),
-            end: Some(When::Date(end)),
-            rrule: (!rule.is_empty()).then_some(rule),
-            status: Some(status),
-            alarm: v.get("reminderEnabled").and_then(Value::as_bool) == Some(true),
-            alarms: Vec::new(),
-        });
-    }
-    write_calendar("-//Folio//Task Export//EN", &events, now_ms)
-}
-
-/// The own events as an `.ics` calendar (floating times stay floating).
-pub fn export_events(events: &[OwnEvent], calendars: &[Calendar], now_ms: i64) -> String {
-    let list: Vec<ExportEvent> = events
-        .iter()
-        .map(|e| {
-            let _cal = calendars.iter().find(|c| c.id == e.calendar_id);
-            ExportEvent {
-                uid: format!("folio-event-{}@folio.local", e.id),
-                title: e.data.title.clone(),
-                notes: e.data.notes.clone(),
-                location: e.data.location.clone(),
-                start: e.data.start,
-                end: e.data.end,
-                rrule: e.data.rrule.clone(),
-                status: Some("CONFIRMED"),
-                alarm: false,
-                alarms: e.data.alarms.clone(),
-            }
-        })
-        .collect();
-    write_calendar("-//Folio//Calendar Export//EN", &list, now_ms)
-}
+pub use folio_interop::cal::{export_events, export_tasks};
 
 // ------------------------------------------------------------------ network
 

@@ -115,7 +115,7 @@ pub(crate) fn load(conn: &Connection, cache: &mut Cache, id: &str, peer: u64) ->
             d
         }
     };
-    doc.set_peer_id(peer)?;
+    write_as(conn, id, &doc, peer)?;
     let vv_before = doc.oplog_vv();
     Ok(Some(Loaded { id: id.to_string(), doc, generation, new: false, vv_before }))
 }
@@ -248,6 +248,45 @@ pub(crate) fn drop_doc(conn: &Connection, id: &str) -> Result<()> {
     conn.prepare_cached("DELETE FROM crdt_heads WHERE doc_id = ?1")?.execute([id])?;
     conn.prepare_cached("DELETE FROM sync_outbox WHERE doc_id = ?1")?.execute([id])?;
     Ok(())
+}
+
+/// The peer id this device (`peer`) writes document `id` with. A document dropped here may come back from a device that
+/// never had all we wrote in it: going on from what it brings would use again the operation numbers of what is missing,
+/// for other operations, and whoever has the old ones could no longer merge ours. Then it is written with another peer id.
+pub(crate) fn write_as(conn: &Connection, id: &str, doc: &LoroDoc, peer: u64) -> Result<()> {
+    let has = doc.oplog_vv();
+    let mut p = peer;
+    if let Some(dropped) = dropped_version(conn, id)? {
+        let had = |v: &VersionVector, p: u64| v.get(&p).copied().unwrap_or(0);
+        for n in 1u64.. {
+            if had(&has, p) >= had(&dropped, p) {
+                break;
+            }
+            p = peer_after(id, peer, n);
+        }
+        if p != peer {
+            if let Some((member, device)) = peer_member(conn, peer)? {
+                record_peer(conn, p, &member, &device)?;
+            }
+        }
+    }
+    doc.set_peer_id(p)?;
+    Ok(())
+}
+
+/// The peer ids this device (`peer`) may have written document `id` with ([`write_as`]).
+pub(crate) fn own_peers(conn: &Connection, id: &str, peer: u64) -> Result<Vec<u64>> {
+    let mut out = vec![peer];
+    if let Some(dropped) = dropped_version(conn, id)? {
+        while out.last().is_some_and(|p| dropped.get(p).is_some_and(|n| *n > 0)) {
+            out.push(peer_after(id, peer, out.len() as u64));
+        }
+    }
+    Ok(out)
+}
+
+fn peer_after(id: &str, peer: u64, n: u64) -> u64 {
+    h64(&[b"folio-peer-again-1", id.as_bytes(), &peer.to_le_bytes(), &n.to_le_bytes()])
 }
 
 /// The version a dropped document had (see `crdt_dropped`).

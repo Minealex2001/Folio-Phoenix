@@ -54,6 +54,9 @@ pub enum Applied {
 
 /// Detect how this process was installed.
 pub fn detect_install() -> InstallKind {
+    if crate::store::packaged() {
+        return InstallKind::Unsupported(tr!("store-update-why-store"));
+    }
     let Ok(exe) = std::env::current_exe() else { return InstallKind::Unsupported(tr!("store-update-why-unknown-exe")) };
     detect_install_from(&exe, std::env::var_os("APPIMAGE").map(PathBuf::from))
 }

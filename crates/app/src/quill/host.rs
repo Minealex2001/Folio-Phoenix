@@ -143,6 +143,8 @@ pub enum HostMsg {
     ExternalRule { server_id: String, tool: String, rule: Rule },
     /// An external server was called (the «salió del equipo» line names it).
     ExternalUsed { server: String, remote: bool },
+    /// A step of the plan is finished (counted from 0).
+    StepDone(usize),
     /// The model proposes a picture (`draw.rs`).
     Picture(String, folio_cloud_proto::ink::DrawShape),
     /// A web search was sent or a page downloaded (the «salió del equipo» line says it).
@@ -212,6 +214,7 @@ pub struct ChatHost {
     pub external: super::ext_mcp::TurnTools,
     /// The web tools of this question (off unless Ajustes › Quill › Web is on; never through the Copilot bridge).
     pub web: super::web_tools::WebTurn,
+    pub plan: super::plan_view::PlanTurn,
 }
 
 impl ChatHost {
@@ -278,7 +281,11 @@ impl ChatHost {
             }
         };
         let rule = self.rules.get(&action).copied().unwrap_or_default();
+        // «Hacerlo» on a plan is a «Permitir una vez» for each of its steps; what always asks still does, and so does
+        // what comes after reading something that cannot give orders
+        let granted = self.plan.carries() && rule != Rule::Never && action.can_always() && !taint.any();
         let permission = match gate(rule, action, taint) {
+            Gate::Ask { .. } if granted => "once",
             Gate::Refuse(m) => {
                 crate::diag::info("quill: action denied by rule", &[("action", action.id().into()), ("rule", "never".into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into()), ("after_web", taint.web.into())]);
                 self.send(HostMsg::Refused { call_id: call.id.clone(), action });
@@ -505,6 +512,15 @@ impl ToolHost for ChatHost {
     fn call_later<'a>(&'a mut self, call: &'a ToolCall, taint: Taint) -> std::pin::Pin<Box<dyn Future<Output = ToolOutcome> + 'a>> {
         Box::pin(async move {
             let started = web_time::Instant::now();
+            if call.name == folio_quill::plan::T_STEP_DONE {
+                return match folio_quill::plan::step_of(call) {
+                    Some(i) => {
+                        self.send(HostMsg::StepDone(i));
+                        ToolOutcome::ok("Noted.")
+                    }
+                    None => ToolOutcome::error("Say the number of the step."),
+                };
+            }
             if folio_quill::pictures::is_picture(&call.name) {
                 return match folio_quill::pictures::asked(call) {
                     Ok((what, shape)) => {
@@ -530,6 +546,9 @@ impl ToolHost for ChatHost {
                 "quill: tool requested by the model",
                 &[("tool", crate::diag::text(&call.name)), ("kind", kind.into()), ("args_bytes", call.arguments.to_string().len().into()), ("valid_json", call.valid_json.into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into()), ("after_web", taint.web.into())],
             );
+            if self.plan.proposes() && matches!(kind, "external" | "memory" | "change") {
+                return ToolOutcome::error("Plan mode: nothing can be changed yet. Answer with the numbered steps of the plan.");
+            }
             let out = if kind == "external" {
                 self.external_call(call, taint).await
             } else if kind == "web" {
@@ -668,7 +687,7 @@ mod tests {
             cancel: CancelToken::new(),
             tx,
             external: Default::default(),
-            web: Default::default(),
+            web: Default::default(), plan: Default::default(),
         };
         let call = |name: &str, args: serde_json::Value| ToolCall { id: format!("c-{name}"), name: name.into(), arguments: args, raw: String::new(), valid_json: true };
         // the user answers from another thread, as the UI would
@@ -718,7 +737,7 @@ mod tests {
         let page = crate::opener::open_reader(&info.db).unwrap().page_tree().unwrap()[0].meta.id.clone();
         let (tx, _rx) = futures::channel::mpsc::unbounded::<HostMsg>();
         let cancel = CancelToken::new();
-        let mut host = ChatHost { db: info.db.clone(), writer, embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: cancel.clone(), tx, external: Default::default(), web: Default::default() };
+        let mut host = ChatHost { db: info.db.clone(), writer, embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: cancel.clone(), tx, external: Default::default(), web: Default::default(), plan: Default::default() };
         let c2 = cancel.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));

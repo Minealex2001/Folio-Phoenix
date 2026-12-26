@@ -217,6 +217,11 @@ pwsh -NoProfile -File ./x.ps1 run -p folio-sync --example signed_in -- http://12
 Crea la cuenta si no existe. La contraseña se lee del fichero; si no está, genera una y la escribe ahí. Con el mismo fichero y
 otra carpeta, entra como segundo dispositivo.
 
+### Otra persona que comparte una libreta
+
+`--example friend -- <servidor> marta@example.test ana@example.test editor|reader`: crea la cuenta de Marta, comparte «Viaje» con Ana y obedece lo que
+se le escribe: `say <texto>` (chat), `comment <palabras>|<texto>`, `answer <texto>`, `done` (resuelve) y `see` (enseña lo que ve ella). Ana la acepta en Folio.
+
 ### Dónde está en la app (`crates/app/src/cloud/`)
 
 - `mod.rs`: la cuenta, el motor y la libreta abierta. `live.rs`: los cambios de otros equipos en la ventana.

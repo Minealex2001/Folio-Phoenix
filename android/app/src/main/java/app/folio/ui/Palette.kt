@@ -58,6 +58,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import app.folio.Phone
 import app.folio.Place
+import app.folio.core.CalEvent
 import app.folio.core.Found
 import app.folio.core.tr
 import kotlinx.coroutines.delay
@@ -75,18 +76,20 @@ fun Palette(phone: Phone, pull: Pull) {
     var text by remember { mutableStateOf("") }
     var only by remember { mutableIntStateOf(0) }
     var found by remember { mutableStateOf<List<Found>>(emptyList()) }
+    var events by remember { mutableStateOf<List<CalEvent>>(emptyList()) }
     val ask = text.trim()
     val field = remember { FocusRequester() }
     LaunchedEffect(phone.palette) { if (phone.palette) runCatching { field.requestFocus() } else { focus.clearFocus(); phone.elsewhere = false } }
     LaunchedEffect(ask) {
-        if (ask.isEmpty()) { found = emptyList(); return@LaunchedEffect }
+        if (ask.isEmpty()) { found = emptyList(); events = emptyList(); return@LaunchedEffect }
         delay(140)
-        phone.notebook?.let { n -> phone.call(f = { n.search(ask) }, then = { if (ask == text.trim()) found = it }) }
+        phone.notebook?.let { n -> phone.call(f = { n.search(ask) }, then = { if (ask == text.trim()) found = it }); phone.call({}, { n.findEvents(ask) }) { if (ask == text.trim()) events = it } }
     }
     val dark = colors.content.red < .5f
     val commands = listOf(
         Command("file-plus", tr("mobile-cmd-page")) { phone.palette = false; phone.newPage(null) },
         Command("circle-check", tr("mobile-cmd-task")) { phone.palette = false; phone.catching = true },
+        Command("layout-grid", tr("tpl-from")) { phone.palette = false; phone.stencils = true },
         Command("mic", tr("mobile-record")) { phone.palette = false; phone.newMeeting() },
         Command("quill", tr("mobile-quill-ask")) { phone.palette = false; phone.quill.show() },
         Command("square-stack", tr("mobile-tabs")) { phone.go(Place.Tabs); phone.palette = false },
@@ -117,7 +120,7 @@ fun Palette(phone: Phone, pull: Pull) {
                 items(minOf(6, phone.recent.size)) { i -> phone.recent[i].let { r -> PageRow0(r.icon, AnnotatedString(r.title.ifBlank { tr("mobile-untitled") }), null, ago(r.atMs)) { phone.go(Place.Page(r.page)) } } }
             } else {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp)) {
-                    listOf("mobile-tasks-all", "mobile-pages", "mobile-tasks", "mobile-found-text", "mobile-commands").forEachIndexed { i, n -> Chip(tr(n), on = only == i) { only = i } }
+                    listOf("mobile-tasks-all", "mobile-pages", "mobile-tasks", "mobile-found-text", "shell-home-legend-events", "mobile-commands").forEachIndexed { i, n -> Chip(tr(n), on = only == i) { only = i } }
                 }
                 val pages = found.filter { it.block == null }
                 val tasks = (phone.open + phone.done).distinctBy { it.block }.filter { it.text.contains(ask, true) }.take(12)
@@ -137,12 +140,16 @@ fun Palette(phone: Phone, pull: Pull) {
                         item { Said(tr("mobile-found-text")) }
                         items(inside.size) { i -> inside[i].let { f -> PageRow0(f.icon, AnnotatedString(f.title.ifBlank { tr("mobile-untitled") }), marked(f.around, ask), null) { phone.go(Place.Page(f.page)) } } }
                     }
-                    if (shown(4) && does.isNotEmpty()) {
+                    if (shown(4) && events.isNotEmpty()) {
+                        item { Said(tr("shell-home-legend-events")) }
+                        items(minOf(events.size, if (only == 4) 30 else 6)) { i -> events[i].let { e -> Row0("calendar", marked(e.title.ifBlank { tr("cal-alarms-event-untitled") }, ask), dayText(e.day) + if (e.allDay) "" else " " + timeText(e.minute)) { phone.palette = false; phone.home(); phone.section = 2; phone.see(java.time.LocalDate.parse(e.day)) } } }
+                    }
+                    if (shown(5) && does.isNotEmpty()) {
                         item { Said(tr("mobile-commands")) }
                         items(does.size) { Row0(does[it].icon, marked(does[it].name, ask)) { does[it].does() } }
                     }
                     if (only == 0 && phone.notebook != null) item { Row0("quill", AnnotatedString(trOf("mobile-quill-ask-about", "what" to ask))) { phone.palette = false; phone.quill.show(ask, true) } }
-                    if (pages.isEmpty() && tasks.isEmpty() && inside.isEmpty() && does.isEmpty()) item { Text(tr("mobile-search-none"), Modifier.padding(6.dp, 18.dp), colors.faint) }
+                    if (pages.isEmpty() && tasks.isEmpty() && inside.isEmpty() && events.isEmpty() && does.isEmpty()) item { Text(tr("mobile-search-none"), Modifier.padding(6.dp, 18.dp), colors.faint) }
                 }
             }
             // Pushed up, it goes.

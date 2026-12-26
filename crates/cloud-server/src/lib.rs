@@ -465,7 +465,8 @@ pub(crate) fn check_sealed(
     let nb = db.notebook(notebook).map_err(internal)?.ok_or(Reject::UnknownNotebook)?;
     match db.role(notebook, who.account).map_err(internal)? {
         None => return Err(Reject::NotMember),
-        Some(r) if !r.may_write() => return Err(Reject::ReadOnly),
+        // (what a reader says goes in batches of its own kind)
+        Some(r) if !r.may_write() && kind != folio_cloud_proto::Kind::Talk => return Err(Reject::ReadOnly),
         Some(_) => {}
     }
     if h.epoch != nb.epoch {
@@ -474,6 +475,9 @@ pub(crate) fn check_sealed(
     p.verify(&who.device_key).map_err(|_| Reject::BadSignature)?;
     Ok((p.header.clone(), nb))
 }
+
+/// What a reader says fits in this ([`folio_cloud_proto::Kind::Talk`]).
+pub(crate) const MAX_TALK: u64 = 256 * 1024;
 
 /// A batch this small may go a little past the quota: [`batch_margin`].
 const SMALL_BATCH: u64 = 64 * 1024;

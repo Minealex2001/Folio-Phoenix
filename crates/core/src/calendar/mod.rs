@@ -5,6 +5,7 @@ pub mod alarm;
 pub mod caldav;
 pub mod date;
 pub mod expand;
+pub mod google;
 pub mod graph;
 pub mod ics;
 pub mod join;
@@ -19,6 +20,7 @@ pub use expand::{Occurrence, expand};
 pub use join::{JoinKind, JoinLink, find_join};
 pub use model::{Calendar, ExternalItem, ItemData, ItemKind, OwnEvent, Source, SyncStatus, Wall, When};
 pub use caldav::CalDavProvider;
+pub use google::GoogleProvider;
 pub use graph::GraphProvider;
 pub use provider::{
     Account, AccountStatus, CalendarProvider, Caps, Change, Credentials, Delta, FetchError, FetchErrorKind, Fetched, HttpClient, HttpGet, HttpRequest, HttpResponse, IcsProvider,

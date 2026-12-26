@@ -866,7 +866,7 @@ Plan acordado con el dueño, por fases:
       Sincroniza primero lo cambiado aquí; cuando el acceso deja de valer, pide volver a iniciar sesión.
     - **Ajustes › Integraciones** (`integrations_view.rs`, `cal_account_dialog.rs`): conectar, elegir
       calendarios, configurar (mostrar u ocultar, color, nombre, calendario para lo nuevo, cada cuánto
-      sincronizar) y desconectar con «Deshacer». Volver a iniciar sesión. Microsoft y Google, «Próximamente».
+      sincronizar) y desconectar con «Deshacer». Volver a iniciar sesión.
       El calendario tiene el selector «Conectar calendarios».
     - Eventos de cuenta: crear, editar, mover, cambiar de duración y borrar desde Folio, con «Deshacer», y
       se envían al momento. En series, las tres opciones: «Solo este» saca esa vez de la serie y crea un
@@ -883,7 +883,7 @@ Plan acordado con el dueño, por fases:
       las horas se escriben en la zona del equipo (`iana-time-zone` + la tabla de `tz.rs`; si la zona no
       está en la tabla, en UTC como antes).
   - Hecho (2026-12-12), Microsoft (Outlook.com, Microsoft 365, Exchange Online):
-    - Inicio de sesión en el navegador (`ms_oauth.rs`): OAuth 2.0 con PKCE, respuesta en `localhost` con un
+    - Inicio de sesión en el navegador (`cal_oauth.rs`): OAuth 2.0 con PKCE, respuesta en `localhost` con un
       puerto libre, ID de cliente del dueño (`docs/REGISTRO_MICROSOFT.md`), sin secreto. El token de
       renovación va donde las contraseñas de CalDAV (llavero o libreta cifrada) y se sustituye cada vez que
       Microsoft da otro; el de acceso solo vive en memoria.
@@ -1848,8 +1848,8 @@ idiomas con ARB; con Fluent añadir otro es añadir una carpeta `locales/<códig
 - Lo que solo lee el modelo de Quill (prompts, herramientas, sus resultados y errores) pasa a inglés siempre (dueño, mismo día).
 - Se quedan en español a propósito: el cuerpo del informe de fallo, la galería de `folio-ui` y los datos de prueba
   (`demo_seed`, motor y proveedor falsos).
-- No cambian en caliente (se ven en el idioma nuevo al reabrir): los marcadores de algunos campos de texto creados
-  con la pantalla (buscar en Ajustes, contraseñas, captura rápida…) y los mensajes ya mostrados.
+- Los marcadores de los campos de texto cambian también en caliente desde el 2026-12-26 (`folio_i18n::Kept`); los
+  mensajes ya mostrados, no.
 - Probado: `cargo test --workspace` en Linux (2.052 pruebas), Folio abierto en inglés bajo Xvfb (bienvenida,
   Inicio, Tareas, Reuniones, Ajustes, menú ≡) y cambio de idioma en caliente desde la bienvenida y desde Ajustes.
   Sin probar: Windows y macOS (solo CI), el resto de pantallas en inglés con datos reales, longitudes de texto en
@@ -1888,3 +1888,267 @@ De una crítica de fuera sobre la web: densidad alta, títulos cortados e iconos
   barra lateral y panel derecho que se ensanchan por el borde (doble clic: el ancho de Folio).
 - Menú con nombres y nombres bajo los iconos del panel derecho: opcionales; de serie solo en la web, para quien empieza.
 - Probado en Linux bajo Xvfb a 1280, 1100 y 412 px. Sin probar en Windows ni macOS.
+
+## Terminar la migración (dueño, 2026-12-25)
+
+El dueño pidió «terminar de migrar Folio Flutter a Folio Rust, al 100%» y aprobó este plan. El inventario fila a fila es la
+parte 3 de `docs/ROADMAP.md`.
+
+**Fuera:** el editor visual, los 11 paquetes de temas (en su lugar, más colores de acento), la tienda de extensiones (de
+momento) y iOS (de momento). La sincronización por red local se dejó fuera como propuesta: el dueño no la comentó.
+**Dentro:** el chat, para hablar mientras se comparte una libreta, «como Google Drive», y las integraciones completas, «como
+estaba ya antes», no solo por MCP.
+
+| Bloque | Qué | Estado |
+|---|---|---|
+| 1 | Editor y tareas | Hecho (2026-12-25) |
+| 2 | Solidez: búsqueda completa, libreta grande, integridad al abrir, pantalla de recuperación, imágenes remotas | Hecho (2026-12-25) |
+| 3 | Notas: plantillas, bloques sincronizados, importar HTML, exportar TXT, enlaces `folio://`, atajos globales y a medida | Hecho (2026-12-26) |
+| 4 | Medios: visor de PDF, vídeo y audio en la página, marcadores con título e icono | Hecho (2026-12-26) |
+| 5 | Inicio y aspecto: módulos que se ordenan y se ocultan, OLED, más acentos, iconos importados, ca, eu, gl y pt | Hecho (2026-12-26) |
+| 6 | Copias: WebDAV, carpeta de red, incrementales | Hecho (2026-12-25) |
+| 7 | Quill y reuniones: modo Plan, flujos, instrucciones propias, asistente en directo, métricas por hablante | Hecho (2026-12-26) |
+| 8 | Integraciones: Google Calendar, Jira, GitHub, GitLab, Trello, YouTrack, Slack, Teams, Discord | Hecho (2026-12-26), sin probar con cuentas de verdad (Google Calendar espera al registro del dueño) |
+| Música | Spotify y Spotify Soloist, con buscador, letra y cola; control de medios | Hecho (2026-12-26), sin probar con una cuenta de verdad |
+| 9 | Comentarios y chat al compartir, y repaso pantalla por pantalla | Hecho (2026-12-26); el repaso, en Linux |
+
+**Decidido por el dueño el 2026-12-26:** aprobadas las tres maquetas (`terminar/`, `quill-plan/` y `conectar/`). La música no se queda
+en los controles del sistema: conexión con **Spotify y Spotify Soloist**, con pantalla para elegir música, letra, etc., «como estaba
+en Folio, mínimo Spotify» (`docs/INVESTIGACION_MUSICA.md`; lleva su maqueta antes). Las órdenes `/folio` desde Slack y Teams, fuera
+de momento. «Hacerlo» en un plan de Quill da permiso para todos sus pasos; borrar para siempre sigue preguntando.
+
+### Música (hecho, 2026-12-26)
+
+Maqueta `crates/ui/mockup/musica/`, aprobada. Reglas de Spotify y fuentes, en `docs/INVESTIGACION_MUSICA.md`.
+
+- **Conectar**, en Ajustes › Integraciones › Spotify, en tres pasos: cada persona crea su aplicación en Spotify y pega su Client ID. El
+  permiso, en el llavero. «Desconectar» borra todo lo de la cuenta. Todo es de cada equipo, no viaja con «Ajustes».
+- **Pestaña «Música»** (Ctrl+K, o la portada del reproductor): Inicio, Buscar y Biblioteca; listas, álbumes y artistas por dentro; y el
+  reproductor grande, con letra que sigue la canción o la cola. El pequeño va al pie de la barra lateral, solo mientras hay algo.
+- **Sonar en este ordenador**: Spotify Soloist, que el usuario descarga y elige. Va con Folio y se cierra con él.
+- **En una página**: «Poner en la página» crea un bloque `spotify`, y esos bloques tienen «Reproducir» con la cuenta conectada.
+- **Modo zen**: pone la lista elegida al entrar y para al salir. **Otras aplicaciones**: ver y controlar lo que suene en el equipo.
+- **Quill no ve ni toca nada de esto**: Spotify prohíbe usar sus datos con una IA y mandarle por voz.
+- **La letra, de LRCLIB, viene encendida** (dueño, 2026-12-26) y se puede apagar. Ojo: desde el 7 de enero de 2027 las normas de Spotify no dejan enseñar sus canciones junto a contenido de otro
+  servicio, y nombra las letras.
+- **Dónde está:** `crates/music` (sin interfaz) y `crates/app/src/music/`; en la web, `music/none.rs`: no hay música. En Android, sin hacer.
+- **Probado** en Linux, en la app, contra un Spotify y un Soloist de mentira (claro, oscuro, «Grande» y 960×600). Sin probar: una cuenta y un
+  Soloist de verdad; Windows y macOS, con lo que diga la CI.
+
+### Bloque 1: editor y tareas (hecho)
+
+- **Tareas que se repiten**: al completarlas pasan a la fecha siguiente (`folio_interop::task_block::rolled`), en el escritorio, en
+  Android y con Quill. El selector es el del calendario (`task_repeat.rs`); ya no se escribe una RRULE a mano.
+- **Mover una tarea a otra página** (`task_move.rs`), desde el menú del bloque y desde su hoja, con «Deshacer».
+- El estado de una tarea, en una página con tablero, son las columnas del tablero. Las tarjetas bloqueadas no se mueven.
+- **Menú `/`**: Subpágina, Índice, Migas, Mencionar página y Convertir en. **Al escribir**: ` ``` ` con lenguaje, `- ` en una línea
+  nueva, y Enter tras la dirección de una imagen. Icono del aviso y, en cualquier icono, una o dos letras.
+- **Barra flotante**: enlazar con una página, fecha de hoy y apariencia. **Tablas**: pegar varias celdas (`folio_core::table::grid_of`).
+- **Ajustes**: «Enter crea un bloque nuevo» y «Avisar de las tareas que vencen». Ctrl +, Ctrl − y Ctrl 0 cambian el tamaño. El tema
+  cambia con un fundido (`Tokens::arriving`), salvo con «Reducir movimiento».
+- Un clic debajo del último bloque deja un párrafo donde seguir escribiendo.
+- **Fallos encontrados al recorrerlo**: sin páginas abiertas, el primer clic en el árbol abría la pestaña pero seguía en Inicio;
+  con el cursor en un bloque, Ctrl+N creaba la página sin dejar escribir el título y las teclas dejaban de responder.
+- Probado en Linux bajo Xvfb con `tools/ui-test/drive.sh` (nuevo: también prueba los atajos con Ctrl). Windows y macOS, solo en CI.
+  En Android, solo las pruebas del núcleo.
+
+### Bloque 2: solidez (hecho)
+
+- **La búsqueda lo encuentra todo**: celdas, notas y personas de las tareas, pies, enlaces, etiquetas, propiedades y resúmenes de
+  reuniones, además del texto (migración 21, índices que mantiene SQLite con disparadores: `schema.rs`, `SEARCH_EXTRAS`).
+- **Una libreta dañada se puede salvar** (`folio_store::rescue`, `crates/app/src/rescue.rs`): se copia a una libreta nueva lo que aún se
+  lee, tabla a tabla y saltando los huecos; la dañada no se toca. Una cifrada sigue cifrada con su contraseña. La nueva no
+  sigue unida a Folio Cloud. Si no se abre, la pantalla ofrece primero la última copia.
+- **Comprobación del archivo** una vez por semana, en segundo plano (`watch_health`); con daños, aviso con «Rescatar». El índice de
+  búsqueda se rehace solo. En la web no se hace.
+- **Exportar una libreta cifrada** pide antes su contraseña.
+- **Imágenes de internet**: nunca de este equipo ni de la red local, tampoco por una redirección (`folio_web::fetch::picture`); las
+  guardadas ocupan 256 MB como mucho y 90 días, y se vacían en Ajustes › Seguridad. Las de una libreta cifrada no se guardan.
+- **Libreta grande**: `docs/RENDIMIENTO.md`.
+- **Fallo encontrado en Android** (lo vio la CI a las 22:14): un evento creado de noche se guardaba, pero quedaba tapado por la barra
+  de abajo.
+- **Fallo encontrado al sincronizar** (2026-12-26, lo vio una prueba al azar de la CI; ya estaba en `master`): si un equipo borraba una
+  página para siempre y otro la conservaba, al volver podían faltarle cambios antiguos del primero, que numeraba los nuevos igual; la
+  página dejaba de fusionarse. Ahora sigue con otra identidad de escritura (`crdt/io.rs`, `write_as`).
+- **Un aviso que se podía perder al conectar** (2026-12-26, también de la CI): si Folio conectaba antes de que la ventana escuchara, no
+  se enteraba de las invitaciones pendientes. El motor guarda lo que pasa desde que arranca (`Engine::first_events`).
+- Para probarlo: `FOLIO_TEST_HEALTH=1` (debug) comprueba el archivo al segundo de abrir. Recorrido en Linux bajo Xvfb; Windows y macOS,
+  solo en CI.
+
+### Bloque 3: notas (hecho)
+
+- **Maqueta** de los bloques 3, 4 y 5, aprobada: `crates/ui/mockup/terminar/`.
+- **Importar HTML**: `crates/interop/src/htmlin.rs` (htmd, que ya usaba `folio-web`) lo pasa a Markdown y sigue el importador de
+  siempre. Título de la página, enlaces entre páginas, imágenes de al lado y de dentro del fichero, casillas y páginas antiguas que
+  no están en UTF-8. En una carpeta con notas, una página web es un archivo al que enlazan, no una nota.
+- **Exportar texto**: `txt.rs`, a partir del Markdown que ya se exporta. De imágenes y archivos, solo el nombre.
+- **Enlaces `folio://` desde fuera** (`crates/app/src/deep_link.rs`): entran como una copia de seguridad (argumento, segunda
+  instancia o aviso del sistema). Solo llevan a una página o a un bloque: nunca hacen nada más. «Copiar enlace», en el menú de una
+  página, añade la libreta (`?n=`), que se abre si está en el equipo; al pegarlo dentro de Folio se quita. El esquema se registra
+  en Windows (registro, y el desinstalador lo borra), macOS (`Info.plist`) y Linux (`.desktop`); si hay varias ediciones, con la
+  misma regla que las copias.
+- Probado en Linux bajo Xvfb (enlace desde fuera, página que no existe, importar y exportar). El registro en Windows y macOS, sin probar.
+- **Plantillas** (2026-12-26, `crates/app/src/templates/`, `crates/store/src/templates.rs`, migración 22): viven en la libreta y se
+  sincronizan (documento `tpl`). Ocho de Folio, guardar una página con sus subpáginas, exportar e importar `.folio-template`. Se usan en
+  la columna derecha. En Android todavía no salen.
+- **Bloques sincronizados** (`crates/store/src/synced.rs`, `page_synced.rs`): lo que se escribe en uno pasa a los demás en la misma
+  escritura del almacén, también si viene de Quill o de Android (allí se propaga, pero no hay menú para crearlos). El grupo es
+  `syncGroupId`, el mismo dato que en la app antigua. Un pegado normal no lo copia; «Copiar» de su barra, sí.
+- **Atajos a medida** (`keymap.rs`, `keys_view.rs`): 19 órdenes; se guardan con `mod` (Ctrl o ⌘) y van a los demás equipos. **En cualquier
+  aplicación** (`global_keys.rs`): apagados de serie y solo de este equipo; `global-hotkey` en Windows, macOS y X11, y en Wayland el
+  portal del escritorio, que puede dar otras teclas (se dice en la fila) o no tenerlo.
+- Recorrido en Linux bajo Xvfb (X11). Windows y macOS, solo compila. Wayland, sin probar.
+
+### Bloque 4: medios (hecho, 2026-12-26)
+
+- **PDF en la página** (`crates/pdf`, sobre `hayro`, sin procesos aparte; `pdf_view.rs`): al soltar o elegir un PDF pregunta si se
+  ve en la página o como archivo (campo `inPage`). Páginas seguidas, zoom del 50 al 400 %, buscar, seleccionar y copiar, pantalla
+  completa. «Traer» lleva a la página lo subrayado y las notas del PDF, como citas; «Traer todo el texto», en su menú.
+- **Vídeo y audio en la página** (`crates/media`, `movie_view.rs`): con el reproductor del sistema y sin empaquetar ninguno: GStreamer
+  en Linux, Media Foundation en Windows, AVFoundation en macOS y el navegador en la web. Suena uno a la vez. Si falta (Linux sin
+  GStreamer, Windows «N») o el formato no se entiende, lo dice y ofrece abrirlo con otra aplicación. El reproductor necesita un
+  fichero suyo: se copia (descifrado) en la caché y se borra al cerrar la página, al salir o, si Folio se cerró mal, al abrir la libreta.
+  Un vídeo se ve como mucho a 1920×1080.
+- **Marcadores**: al crearlos se pregunta una vez a la web por su título, descripción, imagen e icono, que se quedan en la libreta.
+- Las vistas viven en `media_host.rs` (`SeenEvent`), uno por bloque.
+- Probado en la app en Linux bajo Xvfb (con libretas sin contraseña y sin oír el sonido). Windows, macOS y web: solo compila; la CI
+  reproduce un vídeo de dos segundos en los tres sistemas (`crates/media/tests/play.rs`). En Android siguen como archivos.
+
+### Bloque 5: Inicio y aspecto (hecho, 2026-12-26)
+
+- **Más colores de acento** en lugar de los 11 temas, uno a medida, el del sistema (`sys_accent.rs`) y fondo negro puro (OLED).
+- **Inicio** (`home/parts.rs`): módulos que se encienden, se apagan y se ordenan, con las novedades de cada versión
+  (`shell-home-news-1..4`, que se cambian en cada una).
+- **Iconos propios** (`folio_core::icon`, `icon_pic.rs`): una imagen como icono de una página; también las que traía el Folio anterior.
+- En Android, los mismos acentos y el fondo negro. El color del sistema en Windows y macOS, solo compila.
+- Quedan catalán, gallego, euskera y portugués: al final, cuando los textos ya no cambien.
+
+### Bloque 6: copias en un servidor o NAS (hecho)
+
+- **Motor**: `crates/store/src/backup_far.rs`, sobre `Place` (listar, crear carpeta, enviar, traer, borrar). En el destino,
+  `Folio/<libreta>/<equipo>/files/<sha256>` y `copies/<ms>.json`: el manifiesto se escribe el último, así una copia a medias no existe.
+  Un adjunto se envía una sola vez; lo que ninguna copia usa se borra al podar. Al traerla se rehace un `.foliobackup` normal, que se
+  comprueba y se restaura por el camino de siempre.
+- **Destinos**: WebDAV (`crates/app/src/far/dav.rs`, direcciones y listado en `folio_core::webdav`) o una carpeta. Uno por equipo
+  (`backup-server.json`, sin la contraseña, que va al llavero: `backups/server`); cada libreta puede quedarse fuera. `http` solo en
+  la red de casa; no se siguen redirecciones. Sin llavero, la contraseña vale hasta cerrar Folio.
+- **Cuándo**: con la frecuencia y el número de las demás copias, y al cerrar o bloquear. Si el servidor no contesta, se reintenta cada
+  media hora y solo se avisa cuando lleva tres días así; una contraseña mala o un disco lleno, al momento.
+- **Interfaz**: Ajustes › Copias de seguridad › «Servidor o NAS», en su propia fila (`far/ui.rs`). No sale en la web.
+- Una libreta sin contraseña se copia sin cifrar, y su fila lo dice.
+- Probado en Linux bajo Xvfb contra un servidor WebDAV de prueba y una carpeta: contraseña mala, dirección sin https, enviar,
+  restaurar, servidor apagado y dejar de usarlo. Sin probar: un NAS de verdad, el llavero (allí no había) y una libreta con contraseña
+  en la app.
+
+### Bloque 7: Quill y reuniones (hecho, 2026-12-26)
+
+- **«Quién habló»** (`meeting_page_talk.rs`, `folio_core::meeting::talk`): tiempo, porcentaje, intervenciones, la más larga, preguntas y
+  palabras por minuto de cada voz, en la página de la reunión a partir de dos voces. Todos los porcentajes de Reuniones salen ahora de esa cuenta
+  (tiempo hablado, no palabras).
+- **Instrucciones propias** (Ajustes › Quill › General; `QuillPrefs::instructions`, `folio_quill::prompt::own_block`): hasta 2.000
+  caracteres, solo para el chat, en todos los equipos y también en Android (allí se siguen, no se escriben). No cambian las reglas de seguridad ni
+  los permisos.
+- **Plan** (2026-12-26, maqueta aprobada `crates/ui/mockup/quill-plan/`; `folio_quill::plan`, `quill/plan_view.rs`): con «Plan» en el
+  chat, Quill contesta con los pasos y no toca nada. Cada paso se edita o se quita, se pide un cambio, y «Hacerlo» da permiso para
+  todos (dueño, 2026-12-26); un borrado permanente pregunta igual. Los pasos se marcan solos (`plan_step_done`). Solo está hecho si se
+  dieron todos por hechos: si no, queda «a medias», con «Seguir». Un modelo que no puede actuar lo dice y no finge.
+- **Flujos** (`folio_quill::flows`, `quill/flows_view.rs`): preguntas guardadas, con palabras `{{así}}` que se piden al lanzarlas. Se
+  hacen a mano, de un ejemplo o de una pregunta ya hecha. Son de cada persona y de cada libreta (`settings.notebook`, un campo
+  `flow.<id>` por flujo) y llegan cifrados a los demás equipos.
+- **Ayuda en la reunión** (`folio_quill::meeting_ai::live`, `quill/live_help.rs`, `meeting_page_help.rs`, `page_agenda.rs`): al grabar,
+  «Transcripción | Ayuda» con sugerencias (solo al pedirlas), compromisos que pasan a tareas y el orden del día de la página. Usa el
+  modelo de «Preguntas de reunión»; si es de fuera, pide permiso antes.
+- Recorrido en Linux bajo Xvfb con el modelo falso y la reunión simulada. Sin probar con un modelo de verdad. En Android no están.
+
+### Bloque 8: integraciones (hecho, 2026-12-26)
+
+- **Tareas de Jira, GitHub, GitLab, Trello y YouTrack** (`crates/connect`, `crates/app/src/links/`): se conectan en Ajustes › Integraciones con la clave de
+  cada uno, en su propia tarjeta. En un tablero de una página, «Traer tareas de…» elige el sitio y qué es allí cada columna; desde entonces va en los
+  dos sentidos: al cambiar algo, cada pocos minutos y al pulsar la píldora de la cabecera. Título, texto, columna, prioridad y fecha se comparan campo a campo con lo
+  último que se vio (`folio_connect::linked`): si los dos lados cambian el mismo, la tarjeta dice «En conflicto» y se elige. Lo que se borra allí se queda
+  aquí suelto, nunca se borra. Solo sincroniza quien puso la clave: en una libreta compartida, los demás ven las tareas.
+- **La conexión** (`link.<id>`, ajustes de la libreta) viaja a los equipos de la persona; **la clave, nunca**: va al llavero, y cada equipo la pide.
+- **Avisos a Slack, Teams y Discord** (`folio_connect::notice`, `links/notices.rs`): una tarea vence, es nueva o está hecha, y si falla una copia o la
+  sincronización; de toda la libreta o de una página y sus subpáginas. Los manda un solo equipo, el que se conectó. Llevan el título de la tarea y de su página,
+  nada más. Teams, con Workflows (los conectores antiguos ya no existen).
+- **Google Calendar** (2026-12-26, `folio-core::calendar::google`, `cal_oauth.rs`): se conecta como Microsoft, en el navegador; lee y escribe, con Meet en los
+  eventos nuevos si se enciende. Cada vez de una serie se cambia por separado. Recorrido en la app (Linux) contra un Google de mentira: conectar, elegir
+  calendarios, mover, crear y un borrado hecho allí. **Sin probar con una cuenta real: falta que el dueño registre Folio** (`docs/REGISTRO_GOOGLE.md`);
+  hasta entonces sale «Próximamente».
+- **Apps de este equipo** (`folio_mcp::bridge`, `links/apps.rs`): «Dejar que otras apps envíen páginas», apagado de serie, con el contrato del Folio
+  anterior (`LOCAL_HTTP_API.md`: versiones 1 y 2, la segunda con el contenido cifrado) en `127.0.0.1:45831`, el mismo puerto que `/mcp`. Cada app pide permiso
+  la primera vez, solo cambia las páginas que creó y, si quiere tocar otra, se pregunta siempre y se guarda antes una versión. Frente al anterior: no se dice
+  el título de la página abierta, una página web no puede llamar y un `folio://import` no abre sesión por sí solo (se pide en `/session/start`). Sin hacer: el
+  catálogo de emojis por app (`/app/custom-emojis`).
+- Recorrido en Linux bajo Xvfb con un GitHub de mentira (conectar, traer, cambiar en los dos lados, conflicto, tarjeta nueva, servidor caído) y con una app
+  de mentira. **Sin probar con una cuenta de verdad de ningún servicio, ni un canal de verdad.** Windows y macOS, solo compila. En la web no están; en
+  Android las tareas se ven, pero no se sincronizan desde allí.
+- Fuera de momento: las órdenes `/folio` (dueño), el estado de los commits y las subtareas de Jira como subtareas (llegan como tarjetas; las listas de Trello sí son subtareas).
+
+### Bloque 9: comentarios y chat (hecho, 2026-12-26)
+
+- **Dónde:** panel derecho, «Comentarios y chat», solo en una libreta con más de una persona. Comentarios de la página abierta (de unas palabras,
+  con la barra que sale al seleccionar, o de la página entera), con respuestas, «Resuelto», volver a abrir y ver los resueltos; chat de la
+  libreta entera. Lo propio se edita y se borra, con «Deshacer». Las palabras comentadas se marcan en la página y, al poner el cursor en
+  ellas, se señala su comentario. Un punto en el icono dice que hay algo sin leer; también se avisa, sin decir qué se ha escrito.
+- **Quien solo lee también comenta y escribe en el chat**, y nada más: lo comprueban el almacén, el servidor y quien lo recibe
+  (`docs/FOLIO_CLOUD_CRIPTO.md`, «Comentarios y chat»).
+- **Dónde está:** `store/src/talk.rs` (migración 23), `Kind::Talk`, `sync/src/engine.rs`, `crates/app/src/cloud/talk.rs` y `remarks.rs`; en Android,
+  `crates/mobile/src/talk.rs`, `Talks.kt` y `ui/Talk.kt`. El aviso de comentarios a Slack, Teams y Discord (bloque 8) funciona desde ahora.
+- **Probado** en la app con dos cuentas contra un servidor de desarrollo (Linux, tema claro y oscuro, «Normal» y «Grande»). En el teléfono, sin probar: ahí las
+  palabras comentadas no se marcan en el texto (se ven en su comentario) y con Folio cerrado no hay aviso.
+- **De paso:** en Linux y en la web la negrita y los demás grosores no se veían (el motor de texto no mueve el eje de una fuente variable). Folio
+  lleva ahora los grosores de Inter como fuentes aparte (`tools/fonts/weights.py`), solo en esos sistemas.
+
+Maqueta `crates/ui/mockup/conectar/`, aprobada (2026-12-26). En sus notas está lo que ha cambiado fuera (Spotify, Jira y Teams, con las fuentes).
+Decidido por el dueño: Spotify y Spotify Soloist con pantalla propia (maqueta `crates/ui/mockup/musica/`, aprobada y hecha el 2026-12-26; `docs/INVESTIGACION_MUSICA.md`); las órdenes desde Slack
+o Teams, fuera de momento.
+
+### Repaso de pantallas y los cuatro idiomas que faltaban (hecho, 2026-12-26)
+
+**Repaso** (Linux, bajo Xvfb, también a 390×760): base de datos, lienzo, plantillas, libretas, menús, páginas, Inicio, «+» y árbol
+del teléfono, grafo. Dos arreglos: la última semana del calendario de una base de datos salía cortada (ahora se desliza) y las tarjetas de
+su tablero no llevan sombra en reposo.
+
+**Idiomas:** catalán, euskera, gallego y portugués (de Brasil, como en la app anterior). Folio, el instalador y Android.
+
+- `folio_i18n::Lang` tiene los seis; cada idioma se lee la primera vez que se usa. Lo que no es texto (coma decimal, comillas) se elige con
+  `pick(resto, inglés)`.
+- Se elige en una lista (`folio_ui::Dropdown`) en Ajustes › Apariencia, en la bienvenida, en el instalador y en «Mover a Aplicaciones»; en
+  Android, `PickOne`. También el idioma de la transcripción.
+- Las fechas escritas («demà», «etzi», «o venres», «sexta-feira às 17h») se entienden en los seis, siempre todos a la vez
+  (`dateparse::canon`). Los nombres que Folio escribe y vuelve a reconocer («Parlant 1», «Tu»…) se buscan en todos los idiomas.
+- Las traducciones las han hecho modelos, no personas: pasan las comprobaciones (mismos textos y variables, sin nombres de sistema a mano) y se han
+  mirado en la app Inicio, Tareas, Calendario, Reuniones, Ajustes y, en euskera, todo el primer uso. **No las ha leído un hablante nativo.**
+- Siguen solo en español e inglés: los correos y páginas del servidor (quien usa catalán, euskera o gallego los recibe en español;
+  en portugués, los correos van en los dos), las órdenes de voz del asistente del teléfono y las palabras de las fórmulas.
+
+### Los huecos del inventario (hecho, 2026-12-26)
+
+Repaso de todas las filas que quedaban «A medias» o «Falta» en `docs/ROADMAP.md`, parte 3: cada una está ahora hecha, o dice por qué no se migra, o espera una
+decisión. Lo añadido:
+
+- **Editor y páginas:** el ancho de la página se estira por el borde, vídeo desde una dirección, enlaces con título, tarjeta del bloque `systemMedia`
+  (`core/src/heard.rs`; se añade desde la barra de Música) y «Duplicar» en el árbol (`Store::duplicate_page`).
+- **Inicio:** nueve módulos más (el último, «Conexiones»), y «Libreta» cuenta también carpetas y tareas hechas.
+- **Quill:** pensamiento visible y plegado (`AgentEvent::Thinking`), interruptor general de herramientas, crear carpetas y duplicar páginas, panel de hasta
+  900 px y «Preparar con Quill» en la ficha de un evento.
+- **Folio Cloud:** nombre de la cuenta (`PUT /account/name`; lo ven quienes comparten contigo, siempre con el correo debajo), «Añadir todas», conflictos en Ajustes,
+  lo que falta por subir con su tiempo (`status_ui::Climb`) y los planes en el primer uso.
+- **Otros:** «Beta» en la barra de estado de una versión candidata, «Avisos que has enviado» y el modelo de reuniones según los núcleos del equipo.
+- **Android:** plantillas (las de Folio viven ahora en `folio_interop::builtin`), guardar una página como plantilla y duplicarla. Sin probar en un teléfono.
+- **Fallo encontrado por la CI:** quien se conectaba justo cuando cambiaba la lista de personas de una libreta podía quedarse con la anterior
+  (`cloud-server/src/hub.rs`).
+
+Decidido después (dueño, 2026-12-26): **el tiempo en Inicio** (hecho, abajo), **la letra encendida**, YouTube Music más adelante, el paquete de Microsoft Store
+(`docs/MICROSOFT_STORE.md`) y **Android igual que el escritorio** (`docs/PLAN_ANDROID.md`). Por decidir: Iconify. Sigue sin haber en Android: música, Plan, flujos, integraciones y reproducir
+vídeo o PDF dentro de la página. Después del lanzamiento: plan Familiar, permisos por página y verificación de dominios.
+
+### El tiempo en Inicio (hecho, 2026-12-26)
+
+Módulo «El tiempo» (`crates/app/src/home/weather.rs`): se escribe una ciudad y salen el tiempo de ahora, el de hoy y el de los cuatro días siguientes, en
+°C o °F. `crates/weather` lleva una lista propia de 64.814 ciudades (GeoNames, 1,2 MB, `tools/weather/cities.py`): lo que se escribe no sale del equipo. El
+tiempo lo da **MET Norway**, sin cuenta ni clave; solo recibe las coordenadas de la ciudad elegida, solo se le pregunta con Inicio a la vista y cuando lo que
+hay ya caducó (lo dice su respuesta), y se guarda en `weather.json`. Ciudad y grados van en `settings.json` (`homeWeather`) y a los demás equipos.
+Normas de MET Norway: nombrarlo (al pie del módulo) y menos de 20 peticiones por segundo entre todos los Folio; si algún día se acerca, un servidor en medio.
+Prueba con un servidor propio: `FOLIO_TEST_WEATHER=http://127.0.0.1:<puerto>` (debug).

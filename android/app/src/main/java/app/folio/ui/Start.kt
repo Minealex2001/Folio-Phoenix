@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -114,6 +115,8 @@ fun SignIn(phone: Phone) {
     var secret by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
     var byKey by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
+    if (asking) AskDevices(phone, { asking = false }) { asking = false; secret = ""; phone.signedIn() }
     var print by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -218,6 +221,7 @@ fun SignIn(phone: Phone) {
                         Spacer(Modifier.height(22.dp))
                         Btn(tr(if (going) "mobile-keep-account" else "mobile-continue"), Modifier.fillMaxWidth(), busy = busy, enabled = secret.isNotBlank()) { unlock(going) }
                         TextBtn(tr(if (byKey) "mobile-use-password" else "mobile-use-key"), Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)) { byKey = !byKey; secret = ""; failed = null }
+                        TextBtn(tr("cloud-acct-device"), Modifier.align(Alignment.CenterHorizontally)) { asking = true }
                     }
                     Step.PASSWORD -> {
                         Title(tr("mobile-create-title"), tr("mobile-create-sub"))
@@ -244,7 +248,7 @@ fun SignIn(phone: Phone) {
 
 /** A recovery key, to copy it or write it down. */
 @Composable
-private fun Key(key: String) {
+fun Key(key: String) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
     var copied by remember { mutableStateOf(false) }
@@ -281,9 +285,20 @@ fun Choose(options: List<String>, at: Int, modifier: Modifier = Modifier, onPick
     }
 }
 
+/** The languages of Folio (`folio_i18n::Lang`), each with its name in itself. */
+val LANGUAGES = listOf("es" to "Español", "en" to "English", "ca" to "Català", "eu" to "Euskara", "gl" to "Galego", "pt" to "Português")
+
+/** One of many: they go in as many lines as they need. */
+@Composable
+fun PickOne(options: List<String>, at: Int, onPick: (Int) -> Unit) = FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(7.dp), Arrangement.spacedBy(7.dp)) {
+    options.forEachIndexed { i, o -> Chip(o, on = i == at) { onPick(i) } }
+}
+
 @Composable
 fun Notebooks(phone: Phone) {
     var naming by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
+    var damaged by remember { mutableStateOf<NotebookRow?>(null) }
     var asking by remember { mutableStateOf<NotebookRow?>(null) }
     var bringing by remember { mutableStateOf<String?>(null) }
     val failed = remember { mutableStateOf<String?>(null) }
@@ -302,6 +317,7 @@ fun Notebooks(phone: Phone) {
             bringing = null
             if (it is Problem.NeedsPassword) asking = n
             else if (it is Problem.WrongSecret) { asking = n; failed.value = it.said }
+            else if (it is Problem.Damaged) damaged = n
             else phone.notice = it.said
         }, { if (n.here) open(n.id, password) else join(n.id, password) }) {
             bringing = null
@@ -348,6 +364,8 @@ fun Notebooks(phone: Phone) {
         }
         Spacer(Modifier.height(20.dp))
         Btn(tr("mobile-notebook-new"), Modifier.fillMaxWidth(), "plus", primary = phone.notebooks.isEmpty()) { naming = true }
+        Spacer(Modifier.height(10.dp))
+        Btn(tr("data-impex-import-title-plain"), Modifier.fillMaxWidth(), "download", primary = false) { importing = true }
         AnimatedVisibility(shelved.isNotEmpty(), Modifier.align(Alignment.CenterHorizontally)) { TextBtn(trOf("mobile-nb-trash", "count" to shelved.size)) { trash = true } }
         if (phone.email == null) {
             Spacer(Modifier.height(10.dp))
@@ -356,6 +374,8 @@ fun Notebooks(phone: Phone) {
         if (phone.email != null || phone.notebook != null) TextBtn(tr("cloud-share-paste"), Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)) { phone.people.wrong = null; phone.people.pasting = true }
     }
     if (naming) NewNotebook(phone) { naming = false }
+    if (importing) ImportSheet(phone) { importing = false }
+    damaged?.let { DamagedSheet(phone, it) { damaged = null; asking = null } }
     more?.let { NotebookMenu(phone, it) { more = null } }
     if (trash) NotebooksTrash(phone, shelved) { trash = false }
     asking?.let { n ->
@@ -363,22 +383,32 @@ fun Notebooks(phone: Phone) {
         val offer = remember { screen != null && phone.finger.can && !(n.quick?.let(phone.finger::has) ?: false) }
         var withFinger by remember { mutableStateOf(false) }
         var byKey by remember { mutableStateOf(false) }
+        // With the key, a new password: the one before was forgotten.
+        var new by remember { mutableStateOf("") }
+        var again by remember { mutableStateOf("") }
         fun go() {
             if (!byKey) return open(n, password, withFinger)
-            if (bringing != null) return
+            if (bringing != null || new.length < SHORTEST || new != again) return
             bringing = n.id
-            phone.call({ bringing = null; failed.value = it.said }, { openByKey(n.id, password) }) { bringing = null; phone.opened(it) }
+            phone.call({ bringing = null; if (it is Problem.Damaged) damaged = n else failed.value = it.said }, { recover(n.id, password, new) }) { bringing = null; phone.opened(it) }
         }
         Sheet({ asking = null; failed.value = null }) {
             Text(n.name, Modifier.padding(bottom = 14.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
             Field(password, tr(if (byKey) "mobile-key" else "mobile-notebook-password"), secret = !byKey, focus = true, error = failed.value != null, onDone = ::go) { password = it; failed.value = null }
+            if (byKey) {
+                Spacer(Modifier.height(12.dp))
+                Field(new, tr("data-security-dlg-new-pw"), secret = true, last = false) { new = it }
+                Spacer(Modifier.height(12.dp))
+                Field(again, tr("mobile-password-again"), secret = true, onDone = ::go) { again = it }
+                Failed(if (new.isNotEmpty() && new.length < SHORTEST) trWith("mobile-password-short", "count", SHORTEST.toString()) else if (again.isNotEmpty() && !new.startsWith(again)) tr("mobile-password-differ") else null)
+            }
             Failed(failed.value)
             if (offer && !byKey) Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("mobile-finger"), Modifier.weight(1f), colors.text, style = MaterialTheme.typography.bodyMedium)
                 Toggle(withFinger, tr("mobile-finger")) { withFinger = it }
             }
             Spacer(Modifier.height(18.dp))
-            Btn(tr("mobile-open"), Modifier.fillMaxWidth(), busy = bringing != null, enabled = password.isNotEmpty(), onClick = ::go)
+            Btn(tr("mobile-open"), Modifier.fillMaxWidth(), busy = bringing != null, enabled = password.isNotEmpty() && (!byKey || new.length >= SHORTEST && new == again), onClick = ::go)
             if (n.quick?.let(phone.finger::has) == true) TextBtn(tr("mobile-finger-use"), Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)) { asking = null; choose(n) }
             if (n.here) TextBtn(tr(if (byKey) "mobile-use-password" else "mobile-use-key"), Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)) { byKey = !byKey; password = ""; failed.value = null }
         }

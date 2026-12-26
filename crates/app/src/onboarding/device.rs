@@ -83,7 +83,7 @@ impl Onboarding {
         let keep = Slider::new("onb-keep", 1, MAX_KEEP, bk.keep).value_label(copies_label).on_change(parts::select(cx, |this, n, cx| this.change_copies(|b| b.keep = n, cx)));
         let folder = match (&bk.folder, std::env::var_os("FOLIO_BACKUP_DIR").is_some()) {
             (None, false) => folio_i18n::tr!("onb-bk-default-folder"),
-            _ => bk.folder_in_use().map(|p| p.display().to_string()).unwrap_or_else(|| folio_i18n::tr!("onb-bk-no-folder")),
+            _ => crate::backups::folder_in_use(&bk).map(|p| p.display().to_string()).unwrap_or_else(|| folio_i18n::tr!("onb-bk-no-folder")),
         };
         let rest = div()
             .flex()

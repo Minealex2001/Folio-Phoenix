@@ -174,6 +174,25 @@ impl FilterOp {
         }
     }
 
+    /// The one a new filter on a property of type `ty` starts with.
+    pub fn first_of(ty: PropType) -> FilterOp {
+        match ty {
+            PropType::Select | PropType::Checkbox => FilterOp::Equals,
+            PropType::Number | PropType::Date => FilterOp::IsNotEmpty,
+            _ => FilterOp::Contains,
+        }
+    }
+
+    /// Whether it is offered for a type.
+    pub fn fits(self, ty: PropType) -> bool {
+        match self {
+            FilterOp::InList => matches!(ty, PropType::Select | PropType::MultiSelect),
+            FilterOp::GreaterThan | FilterOp::LessThan => matches!(ty, PropType::Number | PropType::Date | PropType::Formula | PropType::Rollup | PropType::Text),
+            FilterOp::Contains | FilterOp::NotContains => ty != PropType::Checkbox,
+            _ => true,
+        }
+    }
+
     /// Operators that compare against a value.
     pub fn takes_value(self) -> bool {
         !matches!(self, FilterOp::IsEmpty | FilterOp::IsNotEmpty)
@@ -217,6 +236,19 @@ pub struct Group {
     pub conditions: Vec<Condition>,
     pub groups: Vec<Group>,
     pub extra: Map<String, Value>,
+}
+
+impl Condition {
+    /// Another operator: a list for "is one of", one value for the rest.
+    pub fn set_op(&mut self, op: FilterOp) {
+        use super::value;
+        if op == FilterOp::InList && !matches!(self.value, Some(Value::Array(_))) {
+            self.value = self.value.take().filter(|v| !value::is_empty_value(v)).map(|v| Value::Array(vec![Value::String(value::display(&v))])).or(Some(Value::Array(Vec::new())));
+        } else if op != FilterOp::InList && matches!(self.value, Some(Value::Array(_))) {
+            self.value = self.value.take().and_then(|v| value::list_of(&v).into_iter().next()).map(Value::String);
+        }
+        self.op = op;
+    }
 }
 
 impl Group {
@@ -369,6 +401,14 @@ impl View {
             column_widths: Vec::new(),
             locked: false,
             extra: Map::new(),
+        }
+    }
+
+    /// What its filter asks of a row, when it is simple: a new one gets it.
+    pub fn defaults(&self) -> Vec<(String, Value)> {
+        match &self.filter {
+            Some(f) if f.logical == Logic::And => f.conditions.iter().filter(|c| c.op == FilterOp::Equals).filter_map(|c| Some((c.property_id.clone(), c.value.clone()?))).collect(),
+            _ => Vec::new(),
         }
     }
 

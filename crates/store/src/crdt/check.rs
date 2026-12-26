@@ -81,11 +81,12 @@ impl Store {
             }
             live_in_nb = Some(alive);
         }
-        for id in [super::rec::CAL, super::rec::PREFS] {
+        for id in super::rec::DOCS {
             if let Some(doc) = io::load_plain(conn, id)? {
                 bad.extend(super::rec::plan(conn, &doc, id, &self.actor.member)?.iter().map(|c| format!("{id}: {} differs", c.name())));
             }
         }
+        bad.extend(crate::talk::differs(conn)?);
         let docs: Vec<String> = conn.prepare("SELECT doc_id FROM crdt_docs WHERE doc_id LIKE 'page:%'")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         for id in docs {
             let pid = &id["page:".len()..];

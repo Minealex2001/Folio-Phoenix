@@ -1,0 +1,22 @@
+cal-msoauth-cancelled = O login na Microsoft foi cancelado.
+cal-msoauth-admin = Sua organização precisa aprovar o Folio.
+cal-msoauth-stopped = Parou-se de esperar o navegador.
+cal-msoauth-incomplete = A Microsoft não concluiu o login ({ $err }).
+cal-msoauth-no-access = A Microsoft não devolveu um acesso
+cal-msoauth-signed-out = A Microsoft encerrou a sessão
+cal-msoauth-throttled = A Microsoft pede para esperar um pouco
+cal-msoauth-rejected = A Microsoft recusou o acesso (HTTP { $status }{ $sep }{ $code })
+cal-msoauth-page-ok = Você já pode voltar ao Folio. Esta aba pode ser fechada.
+cal-msoauth-page-ok-title = Sessão iniciada
+cal-msoauth-page-admin-title = Falta a aprovação da sua organização
+cal-msoauth-page-admin-text = Volte ao Folio: lá você verá o que fazer.
+cal-msoauth-page-fail-title = O login não foi feito
+cal-msoauth-page-fail-text = Volte ao Folio para tentar de novo.
+cal-msoauth-page-404 = Este endereço serve apenas para fazer login.
+
+cal-msoauth-google-cancelled = O login no Google foi cancelado.
+cal-msoauth-google-incomplete = O Google não concluiu o login ({ $err }).
+cal-msoauth-google-no-access = O Google não devolveu um acesso
+cal-msoauth-google-signed-out = O Google encerrou a sessão
+cal-msoauth-google-throttled = O Google pede para esperar um pouco
+cal-msoauth-google-rejected = O Google recusou o acesso (HTTP { $status }{ $sep }{ $code })

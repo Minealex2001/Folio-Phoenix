@@ -254,6 +254,8 @@ pub struct Links {
     /// The occurrence being recorded ([`EventRef::key`]), when the recording came from one.
     pub recording: Option<String>,
     pub calendars: Vec<CalChoice>,
+    /// Quill can be asked.
+    pub quill: bool,
 }
 
 impl Global for Links {}
@@ -780,6 +782,18 @@ impl FolioApp {
 
     /// «Unirse y grabar» (with `join`) or «Grabar reunión»: one gesture opens the link, makes (or takes)
     /// the note and records. Without a model or devices the sheet opens instead, already filled in.
+    /// «Preparar con Quill»: a question of a chat of its own, with what the event says.
+    pub(crate) fn cal_meet_prepare(&mut self, ev: &EventRef, cx: &mut Context<Self>) {
+        let when = if ev.all_day { crate::clock::long_date(ev.start.day) } else { format!("{}, {}", crate::clock::long_date(ev.start.day), hm(ev.start.min)) };
+        let people = self.db.as_ref().and_then(|db| crate::opener::open_reader(db).ok()).map(|s| attendees(&s, &ev.external())).unwrap_or_default();
+        let mut q = tr!("cal-meet-prepare-ask", title = ev.title_text().as_str(), when = when.as_str());
+        if !people.is_empty() {
+            q = format!("{q}\n{}", tr!("cal-meet-prepare-people", people = people.join(", ").as_str()));
+        }
+        self.quill.hub.update(cx, |h, cx| h.new_chat(cx));
+        self.quill_ask(q, cx);
+    }
+
     pub(crate) fn cal_meet_record(&mut self, ev: EventRef, join: bool, cx: &mut Context<Self>) {
         if self.meet.busy() {
             self.toast_info(tr!("cal-meet-busy"), cx);
@@ -1053,8 +1067,10 @@ impl FolioApp {
 
     /// Put the links where the calendar and Ajustes read them; repaint the calendar when they changed.
     fn cal_meet_publish(&mut self, cx: &mut Context<Self>) {
+        let quill = self.quill_available(cx);
         let c = &mut self.calmeet;
         c.shown.busy = self.meet.busy();
+        c.shown.quill = quill;
         c.shown.recording = c.rec.as_ref().filter(|_| c.shown.busy).map(EventRef::key);
         if cx.try_global::<Links>() == Some(&c.shown) {
             return;

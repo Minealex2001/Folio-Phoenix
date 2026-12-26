@@ -6,10 +6,15 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::wire::ServerMsg;
 use tokio::sync::{Notify, mpsc};
+
+/// A device reads who is in its notebooks before it subscribes to them. What changed this recently may have
+/// changed between the two: whoever subscribes is told.
+const RECENT: Duration = Duration::from_secs(600);
 
 /// Queue length per connection.
 pub const QUEUE: usize = 4096;
@@ -44,6 +49,8 @@ pub struct Hub {
     subs: Mutex<HashMap<Uuid, HashMap<u64, ConnTx>>>,
     accounts: Mutex<HashMap<Uuid, HashMap<u64, ConnTx>>>,
     devices: Mutex<HashMap<Uuid, HashMap<u64, ConnTx>>>,
+    /// When the members or the keys of a notebook last changed ([`RECENT`]).
+    changed: Mutex<HashMap<Uuid, Instant>>,
     next: AtomicU64,
 }
 
@@ -53,7 +60,12 @@ impl Hub {
     }
 
     pub fn subscribe(&self, notebook: Uuid, conn: u64, tx: ConnTx) {
-        self.subs.lock().unwrap_or_else(|e| e.into_inner()).entry(notebook).or_default().insert(conn, tx);
+        self.subs.lock().unwrap_or_else(|e| e.into_inner()).entry(notebook).or_default().insert(conn, tx.clone());
+        // (after listening, and `forward` notes it before sending: one of the two gets there)
+        let recent = self.changed.lock().unwrap_or_else(|e| e.into_inner()).get(&notebook).is_some_and(|t| t.elapsed() < RECENT);
+        if recent && tx.tx.try_send(Fwd::MemberChanged { notebook }).is_err() {
+            tx.overflow.notify_one();
+        }
     }
 
     pub fn leave(&self, conn: u64, notebooks: impl IntoIterator<Item = Uuid>) {
@@ -100,6 +112,11 @@ impl Hub {
 
     /// Send `fwd` to every connection of `notebook` except `except` (0: none).
     pub fn forward(&self, notebook: Uuid, except: u64, fwd: Fwd) {
+        if matches!(fwd, Fwd::MemberChanged { .. } | Fwd::KeysChanged { .. }) {
+            let mut c = self.changed.lock().unwrap_or_else(|e| e.into_inner());
+            c.retain(|_, t| t.elapsed() < RECENT);
+            c.insert(notebook, Instant::now());
+        }
         send(&self.subs, notebook, except, fwd);
     }
 
@@ -148,5 +165,26 @@ fn send(m: &Conns, key: Uuid, except: u64, fwd: Fwd) {
             folio_log::warn("cloud: connection queue full; closing it", &[("conn", (id as i64).into())]);
             t.overflow.notify_one();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_subscribes_just_after_a_change_hears_of_it() {
+        let hub = Hub::default();
+        let (nb, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let conn = || {
+            let (tx, rx) = mpsc::channel(4);
+            (ConnTx { tx, overflow: Arc::new(Notify::new()) }, rx)
+        };
+        hub.forward(nb, 0, Fwd::MemberChanged { notebook: nb });
+        let (tx, mut rx) = conn();
+        hub.subscribe(other, 1, tx.clone());
+        assert!(rx.try_recv().is_err());
+        hub.subscribe(nb, 1, tx);
+        assert!(matches!(rx.try_recv(), Ok(Fwd::MemberChanged { notebook }) if notebook == nb));
     }
 }

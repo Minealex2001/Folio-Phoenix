@@ -128,8 +128,13 @@ pub(crate) fn attempt<T>(db: &Path, f: impl FnOnce() -> Result<T>) -> Result<T> 
 /// Unlock with the password and remember the key. Throttled; `WrongPassword` counts as a failure.
 pub fn unlock_with_password(db: &Path, password: &str) -> Result<()> {
     attempt(db, || {
-        let s = Store::open_with_password(db, opts(), password)?;
-        remember(db, s.data_key()?);
+        let key = match Store::open_with_password(db, opts(), password) {
+            Ok(s) => s.data_key()?,
+            // The password is right: what can be done with a damaged notebook is on the next screen (`rescue.rs`).
+            Err(e) if folio_store::rescue::is_damage(&e) => Store::key_with_password(db, password)?,
+            Err(e) => return Err(e),
+        };
+        remember(db, key);
         Ok(())
     })?;
     crate::quick_unlock::after_password_unlock(db);
@@ -207,6 +212,11 @@ pub fn decrypt(db: &Path, password: &str) -> Result<()> {
     // The key header is gone: the system entries of quick unlock would only be litter.
     crate::quick_unlock::delete_entries(quick);
     Ok(())
+}
+
+/// Whether this is the password of the notebook (throttled like an unlock).
+pub fn verify_password(db: &Path, password: &str) -> Result<()> {
+    attempt(db, || open_store(db, opts())?.verify_password(password))
 }
 
 /// Create a new recovery key (replacing any older one) after checking the password.
@@ -447,7 +457,12 @@ mod tests {
         let first = st.load_blocks(&pid).unwrap().into_iter().next().map(|b| b.id);
         let mut last: Option<String> = None;
         for line in folio_store::fs::read_to_string(&file).unwrap().lines().filter(|l| !l.trim().is_empty()) {
-            let b: folio_core::Block = serde_json::from_str(line).unwrap();
+            let mut b: folio_core::Block = serde_json::from_str(line).unwrap();
+            // `"attach": "<file>"`: kept in the notebook, as one the user picks.
+            if let Some(f) = b.extra.remove("attach").and_then(|f| f.as_str().map(str::to_string)) {
+                let url = st.add_attachment_file(std::path::Path::new(&f)).unwrap().v1_relative_path();
+                b.extra.insert("url".into(), url.into());
+            }
             last = Some(st.insert_block(&pid, last.as_deref(), None, &b).unwrap().id);
         }
         if let (Some(f), Some(_)) = (first, last) {

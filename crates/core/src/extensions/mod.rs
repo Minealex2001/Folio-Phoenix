@@ -479,10 +479,9 @@ impl BlockTypeDesc {
 /// in the language in force when it is asked: it follows a language change). (When extensions can be
 /// installed, the app will keep its own [`Registry`] that starts from [`Registry::with_builtins`].)
 pub fn builtin() -> &'static Registry {
-    static REGS: [OnceLock<Registry>; 2] = [OnceLock::new(), OnceLock::new()];
+    static REGS: [OnceLock<Registry>; folio_i18n::Lang::ALL.len()] = [const { OnceLock::new() }; folio_i18n::Lang::ALL.len()];
     let lang = folio_i18n::lang();
-    let slot = if lang == folio_i18n::Lang::En { 1 } else { 0 };
-    REGS[slot].get_or_init(|| Registry::with_builtins_in(lang))
+    REGS[lang as usize].get_or_init(|| Registry::with_builtins_in(lang))
 }
 
 /// Ids of Folio's own contributions the app refers to by name.
@@ -490,6 +489,7 @@ pub mod ids {
     pub const EXPORT_MARKDOWN: &str = "folio.export.markdown";
     pub const EXPORT_HTML: &str = "folio.export.html";
     pub const EXPORT_PDF: &str = "folio.export.pdf";
+    pub const EXPORT_TEXT: &str = "folio.export.text";
     pub const IMPORT_MARKDOWN: &str = "folio.import.markdown";
     pub const IMPORT_FOLDER: &str = "folio.import.folder";
     pub const IMPORT_NOTION: &str = "folio.import.notion";

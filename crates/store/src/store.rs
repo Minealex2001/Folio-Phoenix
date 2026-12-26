@@ -114,6 +114,8 @@ pub struct Store {
     pub(crate) opts: StoreOptions,
     /// The CRDT documents' side of this handle (`crdt/mod.rs`).
     pub(crate) crdt: crate::crdt::CrdtState,
+    /// Pages changed through a synced block of another ([`Store::take_synced`]).
+    pub(crate) synced: std::collections::BTreeSet<String>,
 }
 
 type Hint = (String, String, Run);
@@ -462,6 +464,7 @@ impl Store {
         let crdt = crate::crdt::CrdtState::new(&opts.member, &device);
         Ok(Self {
             crdt,
+            synced: Default::default(),
             conn,
             path: path.to_path_buf(),
             actor: OpActor { app: opts.actor.clone(), member: opts.member.clone(), device },
@@ -605,6 +608,12 @@ impl Store {
         Some(total)
     }
 
+    /// Whether the file reads well from end to end (`quick_check`: everything but the order of the indexes).
+    pub fn is_sound(&self) -> Result<bool> {
+        let r: String = self.conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+        Ok(r == "ok")
+    }
+
     /// Cross-checks: SQLite integrity, FTS indexes against their content
     /// tables, orphan blocks, duplicate order keys. Returns problems found.
     pub fn check_consistency(&self) -> Result<Vec<String>> {
@@ -613,7 +622,7 @@ impl Store {
         if ic != "ok" {
             bad.push(format!("integrity_check: {ic}"));
         }
-        for t in ["blocks_fts", "pages_fts"] {
+        for t in crate::search::INDEXES {
             let r = self
                 .conn
                 .execute(&format!("INSERT INTO {t}({t}, rank) VALUES('integrity-check', 1)"), []);
@@ -853,8 +862,9 @@ impl Store {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(seq) = block_seq(&tx, page_id, block_id)? else { return Ok(false) };
-        update_text(&tx, &actor, seq, page_id, block_id, text)?;
+        let synced = update_text(&tx, &actor, seq, page_id, block_id, text)?;
         crate::crdt::commit(tx, &mut self.crdt)?;
+        self.synced.extend(synced);
         Ok(true)
     }
 
@@ -865,8 +875,9 @@ impl Store {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some((page, id)) = row_ident(&tx, row)? else { return Ok(false) };
-        update_text(&tx, &actor, row, &page, &id, text)?;
+        let synced = update_text(&tx, &actor, row, &page, &id, text)?;
         crate::crdt::commit(tx, &mut self.crdt)?;
+        self.synced.extend(synced);
         Ok(true)
     }
 
@@ -882,8 +893,9 @@ impl Store {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(seq) = block_seq(&tx, page_id, block_id)? else { return Ok(false) };
-        update_fields(&tx, &actor, seq, page_id, block_id, patch)?;
+        let synced = update_fields(&tx, &actor, seq, page_id, block_id, patch)?;
         crate::crdt::commit(tx, &mut self.crdt)?;
+        self.synced.extend(synced);
         Ok(true)
     }
 
@@ -896,8 +908,9 @@ impl Store {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some((page, id)) = row_ident(&tx, row)? else { return Ok(false) };
-        update_fields(&tx, &actor, row, &page, &id, patch)?;
+        let synced = update_fields(&tx, &actor, row, &page, &id, patch)?;
         crate::crdt::commit(tx, &mut self.crdt)?;
+        self.synced.extend(synced);
         Ok(true)
     }
 
@@ -1046,6 +1059,21 @@ impl Store {
         log_op(&tx, &actor, Some(page_id), None, "page.icon", Some(&serde_json::json!({ "icon": icon }).to_string()))?;
         crate::crdt::commit(tx, &mut self.crdt)?;
         Ok(true)
+    }
+
+    /// The pictures in use as icons of pages and callouts (`attachments/…`), each once.
+    pub fn picture_icons(&self) -> Result<Vec<String>> {
+        self.require(Action::Read)?;
+        let v = self
+            .conn
+            .prepare(
+                "SELECT emoji AS icon FROM pages WHERE emoji LIKE 'attachments/%'
+                 UNION SELECT json_extract(extra, '$.icon') FROM blocks WHERE kind = 'callout' AND json_extract(extra, '$.icon') LIKE 'attachments/%'
+                 ORDER BY icon LIMIT 40",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(v)
     }
 
     /// Give every block of the page with an empty id a fresh unique id. Since
@@ -1276,18 +1304,24 @@ pub(crate) fn fresh_block_id(page_id: &str) -> String {
     format!("{page_id}_r{}", uuid::Uuid::new_v4().simple())
 }
 
-pub(crate) fn update_text(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str, text: &str) -> Result<()> {
+/// The pages it reached through a synced block ([`crate::synced`]).
+pub(crate) fn update_text(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str, text: &str) -> Result<Vec<String>> {
     tx.prepare_cached("UPDATE blocks SET text = ?1 WHERE seq = ?2")?.execute(params![text, seq])?;
     crate::links::process_dirty(tx)?;
-    log_op(tx, actor, Some(page), Some(id), "block.text", Some(&serde_json::json!({ "text": text }).to_string()))
+    log_op(tx, actor, Some(page), Some(id), "block.text", Some(&serde_json::json!({ "text": text }).to_string()))?;
+    match crate::synced::group_of(tx, seq)? {
+        Some(g) => crate::synced::spread(tx, actor, seq, &g, &BlockPatch { text: Some(String::new()), ..Default::default() }),
+        None => Ok(Vec::new()),
+    }
 }
 
 pub(crate) fn patch_is_empty(p: &BlockPatch) -> bool {
     p.text.is_none() && p.kind.is_none() && p.depth.is_none() && p.checked.is_none() && p.extra.is_none()
 }
 
-pub(crate) fn update_fields(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str, patch: &BlockPatch) -> Result<()> {
+pub(crate) fn update_fields(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str, patch: &BlockPatch) -> Result<Vec<String>> {
     use rusqlite::types::Value as Sql;
+    let group = crate::synced::group_of(tx, seq)?;
     let mut sets: Vec<&str> = Vec::new();
     let mut vals: Vec<Sql> = Vec::new();
     if let Some(t) = &patch.text {
@@ -1319,7 +1353,12 @@ pub(crate) fn update_fields(tx: &Connection, actor: &OpActor, seq: i64, page: &s
         "checked": patch.checked, "extra": patch.extra,
     })
     .to_string();
-    log_op(tx, actor, Some(page), Some(id), "block.update", Some(&payload))
+    log_op(tx, actor, Some(page), Some(id), "block.update", Some(&payload))?;
+    // (a block that joins a group, or leaves it, changes nobody)
+    match group {
+        Some(g) if patch.extra.is_none() || crate::synced::group_of(tx, seq)?.as_ref() == Some(&g) => crate::synced::spread(tx, actor, seq, &g, patch),
+        _ => Ok(Vec::new()),
+    }
 }
 
 fn delete_row(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str) -> Result<()> {

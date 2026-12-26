@@ -38,6 +38,7 @@ pub(crate) mod publish_ui;
 pub mod settings_ui;
 pub mod share;
 pub mod share_dialog;
+pub mod talk;
 pub(crate) mod space_dialog;
 pub mod status_ui;
 pub mod sync_dialog;
@@ -253,6 +254,8 @@ pub struct Cloud {
     session: Session,
     engine: Option<Arc<Engine>>,
     status: SyncStatus,
+    /// How long what is on its way to the cloud may take.
+    pub(super) climb: status_ui::Climb,
     /// Space, address and recovery key, as the server last said ([`Cloud::refresh_info`]).
     pub info: Option<AccountInfo>,
     /// Why [`Cloud::info`] could not be read the last time (for the person).
@@ -453,7 +456,7 @@ impl Cloud {
         let server = Server::load(&data);
         notebooks::clear_unfinished(&data);
         let notes = Notes::load(&data);
-        let mut me = Self { data, wants_away: false, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, others: Default::default(), boxes: Default::default(), typed: None, sharing: Default::default(), password_waits: false, generation: 0, _watch: None, _task: None };
+        let mut me = Self { data, wants_away: false, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), climb: Default::default(), info: None, info_failed: None, open: None, held: None, others: Default::default(), boxes: Default::default(), typed: None, sharing: Default::default(), password_waits: false, generation: 0, _watch: None, _task: None };
         me.settings_watch(cx);
         match folio_sync::account::saved_account(&me.data) {
             Ok(Some((base, email))) => {
@@ -915,7 +918,7 @@ impl Cloud {
     /// Follow the engine's status and events until it stops.
     fn watch(&mut self, engine: &Engine, cx: &mut Context<Self>) {
         let mut status = engine.status();
-        let events = engine.events();
+        let events = engine.first_events();
         let pump = cx.spawn(async move |this, cx| live::pump(this, events, cx).await);
         self._watch = Some(cx.spawn(async move |this, cx| {
             let _pump = pump;
@@ -924,8 +927,15 @@ impl Cloud {
                 let ok = this.update(cx, |this, cx| {
                     // Its event is missed if the server said so before anyone listened.
                     let over = matches!(s.state, SyncState::Error { problem: folio_sync::SyncProblem::SessionEnded, .. });
+                    if matches!(s.state, SyncState::Error { .. })
+                        && let Some(l) = crate::links::links(cx)
+                    {
+                        l.update(cx, |l, cx| l.trouble(folio_i18n::tr!("connect-say-sync-failed"), cx));
+                    }
                     if this.status != s {
                         this.status = s;
+                        let left = this.open.as_ref().and_then(|o| this.status.notebooks.get(&o.cloud?)).map_or(0, |n| n.pending_changes);
+                        this.climb.now(left, web_time::Instant::now());
                         let p = this.open.as_ref().and_then(|o| this.status.notebooks.get(&o.cloud?)?.problem.clone());
                         if p == Some(folio_sync::SyncProblem::OpensAnotherWay) {
                             this.opens_another_way(cx);

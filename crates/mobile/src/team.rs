@@ -5,7 +5,7 @@
 use folio_i18n::tr;
 use folio_sync::{Account, TeamInvitation, TeamRole};
 
-use super::share::{person, uuid};
+use super::share::{called, person, uuid};
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -139,7 +139,7 @@ impl Folio {
                 people: t
                     .people
                     .into_iter()
-                    .map(|p| Mate { me: p.account == a.account, account: p.account.to_string(), name: person(p.email.as_deref()), email: p.email, duty: Duty::of(p.role), code: p.fingerprint })
+                    .map(|p| Mate { me: p.account == a.account, account: p.account.to_string(), name: called(p.name.as_deref(), p.email.as_deref()), email: p.email, duty: Duty::of(p.role), code: p.fingerprint })
                     .collect(),
                 sent: t.pending.into_iter().map(|p| CrewSent { id: p.id.to_string(), email: p.email, duty: Duty::of(p.role), link: p.link, accepted: p.accepted }).collect(),
                 books: t

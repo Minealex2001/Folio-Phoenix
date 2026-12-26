@@ -1,0 +1,34 @@
+# Informes de fallo: diálogo y Ajustes. El texto del informe va en español (es para quien lo lee en GitHub).
+
+data-crash-kind-panic = Folioren barne-errorea
+data-crash-kind-unclean = Folio ez zen ondo itxi azken aldian
+data-crash-kind-worker = Bileren motorra bere kabuz itxi da
+data-crash-kind-error = Foliok errore bat izan du eta irekita jarraitu du
+data-crash-copied = Kopiatuta. Itsatsi nahi duzun lekuan: Foliok ez du inora bidaltzen.
+data-crash-saved = Hemen gorde da: { $path }
+data-crash-save-failed = Ezin izan da gorde: { $error }
+data-crash-issue-opened = GitHub ireki da nabigatzailean. Txostena sartu nahi baduzu, kopiatu eta itsatsi abisuan.
+data-crash-title-closed = Folio barne-errore baten ondorioz itxi da
+data-crash-title-open = Foliok errore bat izan du, baina irekita dago
+data-crash-subtitle = Hau da txostena, zure ordenagailuan gordeta dagoen bezala. Foliok ez du bidaltzen: kopiatu, gorde edo GitHub-en abisu bat ireki eta han itsats dezakezu.
+data-crash-save-as = Gorde honela…
+data-crash-open-issue = Ireki abisu bat GitHub-en
+data-crash-dialog-failed = gordetzeko leihoa ez da ireki ({ $error })
+data-crash-no-data-dir = Exekuzio honek ez du datu-karpetarik; beraz, ez du erregistrorik gordetzen.
+data-crash-latest-copied = Azken txostena kopiatu da.
+data-crash-no-report = Ez dago txostenik.
+data-crash-cleared = Erregistroa eta txostenak ezabatu dira.
+data-crash-clear-failed = Ezin izan dira ezabatu: { $error }
+data-crash-clear = Ezabatu erregistroak
+data-crash-latest-desc = { $kind } · { $date }. Guztira: { $count }; azken 20ak gordetzen dira.
+data-crash-none-saved = Ez dago txostenik gordeta.
+data-crash-section = Erregistroa eta hutsegite-txostenak
+data-crash-intro = Foliok bere jardueraren erregistro bat gordetzen du zure ordenagailuan, zure oharren testurik, izenbururik, koadernoen izenik, pasahitzik, gakorik eta audiorik gabe. Ez du ezer bidaltzen: ez dago erabilera-estatistikarik.
+data-crash-reports-on = Foliok errore bat badu, txostena erakusten dizu, berehala edo, itxi bada, berriro irekitzean, partekatu ala ez erabaki dezazun.
+data-crash-log = Erregistroa
+data-crash-latest = Azken txostena
+data-crash-clear-detail = Erregistroa husten du eta gordetako txosten guztiak ezabatzen ditu.
+data-crash-reports = Hutsegite-txostenak
+data-crash-reports-off = Itzalita: txostenak zure ordenagailuan gordetzen dira hala ere, baina Foliok ez dizkizu eskaintzen.
+data-crash-mine = Bidali dituzun oharrak
+data-crash-mine-see = Ikusi GitHub-en

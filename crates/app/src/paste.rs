@@ -25,6 +25,8 @@ pub enum Plan {
 pub enum Choice {
     /// `[host](url)`.
     Link,
+    /// The same, with the name its web gives itself.
+    Titled,
     /// The block becomes a picture block with the URL.
     Image,
     /// The block becomes a bookmark card (address and host; no page is downloaded).
@@ -67,18 +69,7 @@ pub fn as_url(clip: &str) -> Option<&str> {
     (!host.is_empty() && !rest.starts_with('/') && host.contains(|c: char| c.is_alphanumeric())).then_some(u)
 }
 
-/// Host name of an http(s) URL, without port or credentials.
-pub fn host_of(url: &str) -> Option<&str> {
-    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let authority = authority.rsplit('@').next()?;
-    let host = if authority.starts_with('[') {
-        authority.split(']').next().map(|h| &authority[..h.len() + 1])?
-    } else {
-        authority.split(':').next()?
-    };
-    Some(host)
-}
+pub use folio_web::preview::host_of;
 
 /// The address ends in a picture extension (query and fragment ignored).
 pub fn looks_like_image(url: &str) -> bool {
@@ -100,7 +91,7 @@ pub fn block_link_markdown(clip: &str, last: Option<(&str, &str)>) -> Option<Str
         return None;
     }
     let label = last.filter(|(u, _)| *u == t).map_or_else(|| tr!("editor-blocks-link-to-block"), |(_, l)| l.to_string());
-    Some(link_markdown(&label, t))
+    Some(link_markdown(&label, &crate::deep_link::inside(t)))
 }
 
 /// How `Ctrl+V` of `clip` behaves: `content` is the edited text, `sel` the selection in it.
@@ -132,7 +123,7 @@ pub fn choices(url: &str) -> Vec<Choice> {
     if page_link(url).is_some() {
         return vec![Choice::Link, Choice::PageEmbed, Choice::Mention];
     }
-    let mut v = vec![Choice::Link];
+    let mut v = vec![Choice::Link, Choice::Titled];
     if looks_like_image(url) {
         v.push(Choice::Image);
     }
@@ -146,30 +137,13 @@ pub fn choices(url: &str) -> Vec<Choice> {
 /// The text a choice inserts (`Image` converts the block instead and has none).
 pub fn text_for(choice: Choice, url: &str) -> Option<String> {
     match choice {
-        Choice::Link => Some(link_markdown(host_of(url).unwrap_or(url), url)),
+        Choice::Link | Choice::Titled => Some(link_markdown(host_of(url).unwrap_or(url), url)),
         Choice::Text => Some(url.to_string()),
         Choice::Image | Choice::Bookmark | Choice::Embed | Choice::Page | Choice::PageEmbed | Choice::Mention => None,
     }
 }
 
-/// Multi-line text with Markdown block syntax (headings, lists, to-dos, quotes, fences, tables):
-/// Ctrl+V makes blocks of it (`FEATURES.md` section 19), like the old app's `_pasteMarkdownAsBlocks`.
-/// Plain prose over several lines stays text in the block.
-pub fn looks_like_markdown(clip: &str) -> bool {
-    let lines: Vec<&str> = clip.lines().map(str::trim_start).filter(|l| !l.is_empty()).collect();
-    if lines.len() < 2 {
-        return false;
-    }
-    lines.iter().any(|l| {
-        let ordered = l.find(['.', ')']).is_some_and(|i| i > 0 && l[..i].bytes().all(|b| b.is_ascii_digit()) && l[i + 1..].starts_with(' '));
-        ordered
-            || l.starts_with("```")
-            || l.starts_with("> ")
-            || (l.starts_with('|') && l.ends_with('|'))
-            || ["- ", "* ", "+ "].iter().any(|m| l.starts_with(m))
-            || (1..=6).contains(&(l.len() - l.trim_start_matches('#').len())) && l.trim_start_matches('#').starts_with(' ')
-    })
-}
+pub use folio_interop::looks_like_markdown;
 
 #[cfg(test)]
 mod tests {
@@ -265,8 +239,8 @@ mod tests {
 
     #[test]
     fn menu_offers_only_what_can_be_shown() {
-        assert_eq!(choices("https://e.com/page"), [Choice::Link, Choice::Bookmark, Choice::Embed, Choice::Page, Choice::Text]);
-        assert_eq!(choices("https://e.com/a.png"), [Choice::Link, Choice::Image, Choice::Bookmark, Choice::Embed, Choice::Page, Choice::Text]);
+        assert_eq!(choices("https://e.com/page"), [Choice::Link, Choice::Titled, Choice::Bookmark, Choice::Embed, Choice::Page, Choice::Text]);
+        assert_eq!(choices("https://e.com/a.png"), [Choice::Link, Choice::Titled, Choice::Image, Choice::Bookmark, Choice::Embed, Choice::Page, Choice::Text]);
         assert_eq!(text_for(Choice::Link, "https://www.e.com/page"), Some("[www.e.com](https://www.e.com/page)".into()));
         assert_eq!(text_for(Choice::Text, "https://e.com"), Some("https://e.com".into()));
         assert_eq!(text_for(Choice::Image, "https://e.com/a.png"), None);

@@ -203,6 +203,7 @@ impl FolioApp {
             Some(s) => Some(s.db.clone()),
             None => self.db.clone().filter(|_| !self.in_memory && !self.is_locked()),
         };
+        let alerts = self.settings.task_alerts;
         let now = Instant::now();
         // No notebook for a moment (locking, unlocking, switching): what was fired is kept, so the same
         // notebook coming back repeats nothing.
@@ -222,7 +223,9 @@ impl FolioApp {
             let today = clock.today();
             let off = &crate::cal_data::offset_at;
             let mut due = due_between(&snap.events, after, clock.now_ms, today, off, true);
-            due.extend(tasks_due_between(&snap.tasks, after, clock.now_ms, today, off, true));
+            if alerts {
+                due.extend(tasks_due_between(&snap.tasks, after, clock.now_ms, today, off, true));
+            }
             a.checked_ms = clock.now_ms;
             fire(a, due);
             return;
@@ -238,7 +241,9 @@ impl FolioApp {
                         let events: Vec<(String, ItemData)> = r.events.into_iter().map(|(id, d, _)| (id, d)).collect();
                         let off = &crate::cal_data::offset_at;
                         let mut due = due_between(&events, after, clock.now_ms, today, off, false);
-                        due.extend(tasks_due_between(&r.tasks, after, clock.now_ms, today, off, false));
+                        if alerts {
+                            due.extend(tasks_due_between(&r.tasks, after, clock.now_ms, today, off, false));
+                        }
                         due
                     })
                 })

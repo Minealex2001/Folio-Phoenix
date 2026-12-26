@@ -258,7 +258,7 @@ impl QuillHub {
             AfterConsent::Recording(_) => tr!("quillset-cloud-sent-audio"),
             AfterConsent::Picture(super::draw::DrawThen::Chat(..)) => tr!("quillset-cloud-sent-picture"),
             AfterConsent::Picture(_) => tr!("quillset-cloud-sent-picture-page"),
-            AfterConsent::Summarize { .. } => tr!("quillset-cloud-sent-meeting"),
+            AfterConsent::Summarize { .. } | AfterConsent::LiveHelp => tr!("quillset-cloud-sent-meeting"),
             _ => tr!("quillset-cloud-sent"),
         };
         let mut who = div().flex().flex_col().rounded(t.radius_md).bg(t.surface_sunken).border_1().border_color(t.border_subtle);

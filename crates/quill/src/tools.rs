@@ -193,16 +193,19 @@ impl ToolDef {
 pub enum ThemeChoice {
     Dark,
     Light,
+    /// Dark on pure black.
+    Oled,
     System,
 }
 
 impl ThemeChoice {
-    pub const ALL: [ThemeChoice; 3] = [ThemeChoice::Dark, ThemeChoice::Light, ThemeChoice::System];
+    pub const ALL: [ThemeChoice; 4] = [ThemeChoice::Dark, ThemeChoice::Light, ThemeChoice::Oled, ThemeChoice::System];
     /// The value the model writes.
     pub fn arg(self) -> &'static str {
         match self {
             Self::Dark => "dark",
             Self::Light => "light",
+            Self::Oled => "oled",
             Self::System => "system",
         }
     }
@@ -210,6 +213,7 @@ impl ThemeChoice {
         match self {
             Self::Dark => folio_i18n::tr_static!("quillcore-tools-theme-dark"),
             Self::Light => folio_i18n::tr_static!("quillcore-tools-theme-light"),
+            Self::Oled => folio_i18n::tr_static!("quillcore-tools-theme-oled"),
             Self::System => folio_i18n::tr_static!("quillcore-tools-theme-system"),
         }
     }
@@ -229,13 +233,36 @@ impl ThemeChoice {
 #[serde(rename_all = "snake_case")]
 pub enum AccentChoice {
     Green,
-    Amber,
+    Forest,
+    Sea,
     Blue,
+    Indigo,
     Violet,
+    Plum,
+    Rose,
+    Brick,
+    Amber,
+    Graphite,
+    System,
+    /// One of the user's (`0xRRGGBB`): only Folio says it, never the model.
+    Own(u32),
 }
 
 impl AccentChoice {
-    pub const ALL: [AccentChoice; 4] = [AccentChoice::Green, AccentChoice::Amber, AccentChoice::Blue, AccentChoice::Violet];
+    pub const ALL: [AccentChoice; 12] = [
+        AccentChoice::Green,
+        AccentChoice::Forest,
+        AccentChoice::Sea,
+        AccentChoice::Blue,
+        AccentChoice::Indigo,
+        AccentChoice::Violet,
+        AccentChoice::Plum,
+        AccentChoice::Rose,
+        AccentChoice::Brick,
+        AccentChoice::Amber,
+        AccentChoice::Graphite,
+        AccentChoice::System,
+    ];
     /// The value the model writes (the stored key).
     pub fn arg(self) -> &'static str {
         self.key()
@@ -247,6 +274,7 @@ impl AccentChoice {
             Self::Amber => "ambar",
             Self::Blue => "azul",
             Self::Violet => "violeta",
+            _ => "",
         }
     }
     pub fn label(self) -> &'static str {
@@ -255,6 +283,15 @@ impl AccentChoice {
             Self::Amber => folio_i18n::tr_static!("quillcore-tools-accent-amber"),
             Self::Blue => folio_i18n::tr_static!("quillcore-tools-accent-blue"),
             Self::Violet => folio_i18n::tr_static!("quillcore-tools-accent-violet"),
+            Self::Forest => folio_i18n::tr_static!("quillcore-tools-accent-forest"),
+            Self::Sea => folio_i18n::tr_static!("quillcore-tools-accent-sea"),
+            Self::Indigo => folio_i18n::tr_static!("quillcore-tools-accent-indigo"),
+            Self::Plum => folio_i18n::tr_static!("quillcore-tools-accent-plum"),
+            Self::Rose => folio_i18n::tr_static!("quillcore-tools-accent-rose"),
+            Self::Brick => folio_i18n::tr_static!("quillcore-tools-accent-brick"),
+            Self::Graphite => folio_i18n::tr_static!("quillcore-tools-accent-graphite"),
+            Self::System => folio_i18n::tr_static!("quillcore-tools-accent-system"),
+            Self::Own(_) => folio_i18n::tr_static!("quillcore-tools-accent-own"),
         }
     }
     /// The key the app stores (`green`, `amber`, `blue`, `violet`).
@@ -264,6 +301,15 @@ impl AccentChoice {
             Self::Amber => "amber",
             Self::Blue => "blue",
             Self::Violet => "violet",
+            Self::Forest => "forest",
+            Self::Sea => "sea",
+            Self::Indigo => "indigo",
+            Self::Plum => "plum",
+            Self::Rose => "rose",
+            Self::Brick => "brick",
+            Self::Graphite => "graphite",
+            Self::System => "system",
+            Self::Own(_) => "own",
         }
     }
     pub fn from_key(s: &str) -> Option<Self> {
@@ -271,7 +317,7 @@ impl AccentChoice {
     }
     pub fn from_arg(s: &str) -> Option<Self> {
         let s = fold_arg(s);
-        Self::ALL.into_iter().find(|a| a.old_arg() == s || a.key() == s || ((s == "verde" || s == "lime") && *a == Self::Green))
+        Self::ALL.into_iter().find(|a| (!s.is_empty() && a.old_arg() == s) || a.key() == s || ((s == "verde" || s == "lime") && *a == Self::Green))
     }
 }
 
@@ -365,6 +411,7 @@ pub const T_ADD_BLOCKS: &str = "add_blocks";
 pub const T_EDIT_BLOCK: &str = "edit_block";
 pub const T_DELETE_BLOCKS: &str = "delete_blocks";
 pub const T_CREATE_PAGE: &str = "create_page";
+pub const T_DUPLICATE_PAGE: &str = "duplicate_page";
 pub const T_RENAME_PAGE: &str = "rename_page";
 pub const T_MOVE_PAGE: &str = "move_page";
 pub const T_SET_ICON: &str = "set_icon";
@@ -574,9 +621,16 @@ memory, pass its id in «replaces» instead of saving a new one.",
                     "markdown": s("Initial content in simple Markdown (may be empty)."),
                     "parent": s("Id or title of the parent page. Empty: the root."),
                     "icon": s("An emoji for the page (optional)."),
+                    "folder": {"type": "boolean", "description": "Make it a folder: it holds pages and has no content."},
                 }),
                 &["title"],
             ),
+            action: Some(Action::CreatePage),
+        },
+        ToolDef {
+            name: T_DUPLICATE_PAGE,
+            description: "Makes a copy of a page (without its subpages) right after it.",
+            parameters: obj(json!({"page": s(PAGE_ARG), "title": s("Title of the copy. Empty: Folio chooses it.")}), &["page"]),
             action: Some(Action::CreatePage),
         },
         ToolDef {
@@ -659,8 +713,8 @@ memory, pass its id in «replaces» instead of saving a new one.",
             description: "Changes Folio's appearance: theme, accent colour or title font. Nothing else: no other setting can be changed.",
             parameters: obj(
                 json!({
-                    "theme": plain_enum(&["dark", "light", "system"]),
-                    "accent": plain_enum(&["green", "amber", "blue", "violet"]),
+                    "theme": plain_enum(&["dark", "light", "oled", "system"]),
+                    "accent": plain_enum(&AccentChoice::ALL.map(AccentChoice::key)),
                     "title_font": en("Font of page titles: serif or sans (sans-serif).", &["serif", "sans"]),
                 }),
                 &[],
@@ -1060,6 +1114,7 @@ pub fn describe_call(call: &ToolCall) -> String {
         T_EDIT_BLOCK => tr!("quillcore-tools-edit-block"),
         T_DELETE_BLOCKS => tr!("quillcore-tools-delete-blocks"),
         T_CREATE_PAGE => tr!("quillcore-tools-create-page", q = quoted(arg_str(call, "title")).as_str()),
+        T_DUPLICATE_PAGE => tr!("quillcore-tools-duplicate-page"),
         T_RENAME_PAGE => tr!("quillcore-tools-rename-page", q = quoted(arg_str(call, "title")).as_str()),
         T_MOVE_PAGE => tr!("quillcore-tools-move-page"),
         T_SET_ICON => tr!("quillcore-tools-change-icon"),
@@ -1124,7 +1179,7 @@ mod tests {
     #[test]
     fn registry_is_closed_and_well_formed() {
         let names: Vec<&str> = all().iter().map(|t| t.name).collect();
-        assert_eq!(names.len(), 33);
+        assert_eq!(names.len(), 34);
         let mut dedup = names.clone();
         dedup.sort();
         dedup.dedup();
@@ -1144,7 +1199,7 @@ mod tests {
         assert_eq!(specs_for_context(8192).len(), COMPACT_TOOLS.len());
         assert!(COMPACT_TOOLS.iter().all(|n| find(n).is_some()));
         assert_eq!(specs_for_context(FULL_TOOLS_MIN_CONTEXT).len(), all().len());
-        assert_eq!(specs().len(), 33);
+        assert_eq!(specs().len(), 34);
         assert_eq!(find(T_CREATE_EVENT).unwrap().action, Some(Action::Calendar));
         assert_eq!(Action::from_id("calendar"), Some(Action::Calendar));
         assert!(Action::Calendar.can_always());

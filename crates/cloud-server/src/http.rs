@@ -162,6 +162,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/link/{id}/done", post(link::done))
         .route("/link/{id}/cancel", post(link::cancel))
         .route("/account/info", get(acct::account_info))
+        .route("/account/name", put(acct::put_account_name))
         .route("/account/settings", get(settings::get).put(settings::put))
         .route("/account/space", get(space::report))
         .route("/account/email/start", post(own::email_start))
@@ -302,6 +303,7 @@ pub const ROUTES: &[(&str, &str, Access)] = {
         ("GET", "/account/passkeys", Proven),
         ("DELETE", "/account/passkeys/{cred}", Proven),
         ("GET", "/account/info", Proven),
+        ("PUT", "/account/name", Proven),
         ("GET", "/account/settings", Proven),
         ("PUT", "/account/settings", Proven),
         ("GET", "/account/space", Proven),

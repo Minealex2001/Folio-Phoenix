@@ -9,7 +9,7 @@ use folio_ui::primitives::{Button, ProgressBar, Switch};
 use folio_ui::surfaces::{CalloutTone, EmptyState};
 use folio_ui::{Tokens, tokens};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, px};
+use gpui::{AnyElement, Context, SharedString, div, px};
 
 use crate::app::FolioApp;
 use crate::backups::{self, BackupAction, BackupPane, RestoreStep, UNITS};
@@ -49,7 +49,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn emit_backup(cx: &Context<Self>, a: BackupAction) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    pub(crate) fn emit_backup(cx: &Context<Self>, a: BackupAction) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
         let f = Self::bind(cx, move |_: &mut Self, _: (), cx| cx.emit(SettingsEvent::Backup(a.clone())));
         move |_, w, cx| f((), w, cx)
     }
@@ -222,6 +222,7 @@ impl SettingsView {
         );
         col = col
             .child(SettingsSection::new(folio_i18n::tr!("data-backup-now-section")).child(SettingsGroup::new().row(now_row)))
+            .children(self.far_section(&b, t, cx))
             .children(cloud)
             .children(in_cloud)
             .child(SettingsSection::new(folio_i18n::tr!("data-backup-list-section")).child(fade_in(div().w_full().child(list), replay_id("set-bk-list", b.list.len()), t)));
@@ -280,6 +281,10 @@ impl FolioApp {
                 let item = StatusItem::new(folio_i18n::tr!("cloud-copy-status-failed")).icon(IconName::CloudOff).color(t.danger).on_click(open(cx));
                 out.push(fade_in(div().child(item), replay_id("bk-status-cloud", 0), t).into_any_element());
             }
+            if p.far && p.far_error.is_some() && self.far.is_set() && !self.far.running() {
+                let item = StatusItem::new(folio_i18n::tr!("data-backup-far-status")).icon(IconName::CloudOff).color(t.danger).on_click(open(cx));
+                out.push(fade_in(div().child(item), replay_id("bk-status-far", 0), t).into_any_element());
+            }
             if p.failed() && p.last_error.as_ref().is_some_and(|e| e.2) {
                 let item = StatusItem::new(folio_i18n::tr!("data-backup-status-failed")).icon(IconName::CircleAlert).color(t.danger).on_click(open(cx));
                 out.push(fade_in(div().child(item), replay_id("bk-status-fail", 0), t).into_any_element());
@@ -289,31 +294,6 @@ impl FolioApp {
             }
         }
         out
-    }
-
-    /// The notebook could not be opened: why, and what can be done.
-    pub(crate) fn render_open_error(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let err = self.bk.open_error.clone().filter(|_| self.notebook_id.is_none() && !self.is_locked())?;
-        let t = tokens(cx).clone();
-        let body = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(t.space_3)
-            .max_w(px(520.))
-            .child(Icon::new(IconName::TriangleAlert).size(t.icon_xl).color(t.danger))
-            .child(div().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(folio_i18n::tr!("data-backup-open-error")))
-            .child(div().text_size(t.text_sm).text_color(t.text_muted).text_center().child(err))
-            .child(
-                div()
-                    .flex()
-                    .gap(t.space_2)
-                    .pt(t.space_2)
-                    .child(Button::new("err-restore", folio_i18n::tr!("data-backup-err-restore")).primary().icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| this.pick_backup_file(cx))))
-                    .child(Button::new("err-trash", folio_i18n::tr!("data-backup-trash")).icon(IconName::Trash2).on_click(cx.listener(|this, _, _, cx| this.open_notebook_trash(cx))))
-                    .child(Button::new("err-new", folio_i18n::tr!("data-backup-err-new")).ghost().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| this.show_onboarding(false, cx)))),
-            );
-        Some(fade_in(div().flex_1().min_h_0().flex().items_center().justify_center().p(t.space_6).child(body), replay_id("open-error", 0), &t).into_any_element())
     }
 
     pub(crate) fn backup_overlays(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -381,6 +361,21 @@ impl FolioApp {
                         .action(Button::new("rs-fetch", folio_i18n::tr!("data-backup-restore-as-new")).primary().on_click(cx.listener(|this, _, _, cx| this.fetch_cloud_restore(cx)))),
                 )
             }
+            RestoreStep::FarConfirm(b) => {
+                let m = &b.manifest;
+                (
+                    5,
+                    Dialog::new(folio_i18n::tr!("data-backup-confirm-title"))
+                        .icon(IconName::Upload, false)
+                        .subtitle(folio_i18n::tr!("cloud-copy-restore-sub"))
+                        .child(fact(folio_i18n::tr!("data-backup-fact-notebook"), m.notebook_name.clone()))
+                        .child(fact(folio_i18n::tr!("data-backup-fact-date"), backups::date_time_label(m.created_ms, crate::clock::Clock::now().offset_ms)))
+                        .child(fact(folio_i18n::tr!("data-backup-fact-size"), backups::size_label(m.total_bytes())))
+                        .children(m.encrypted.then(|| fact(folio_i18n::tr!("data-backup-fact-encrypted"), folio_i18n::tr!("data-backup-fact-encrypted-yes"))))
+                        .action(Button::new("rs-no-far", folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.cancel_restore(cx))))
+                        .action(Button::new("rs-fetch-far", folio_i18n::tr!("data-backup-restore-as-new")).primary().on_click(cx.listener(|this, _, _, cx| this.fetch_far_restore(cx)))),
+                )
+            }
             RestoreStep::Fetching => (
                 6,
                 Dialog::new(folio_i18n::tr!("cloud-copy-fetching"))
@@ -426,6 +421,24 @@ impl FolioApp {
                     .children(encrypted.then(|| div().child(folio_i18n::tr!("data-backup-restored-encrypted"))))
                     .action(Button::new("rs-later", folio_i18n::tr!("data-backup-not-now")).on_click(cx.listener(|this, _, _, cx| this.close_restore(cx))))
                     .action(Button::new("rs-open", folio_i18n::tr!("data-backup-open-now")).primary().on_click(cx.listener(|this, _, _, cx| this.open_restored(cx)))),
+            ),
+            RestoreStep::Rescuing { name } => (
+                6,
+                Dialog::new(folio_i18n::tr!("data-rescue-running"))
+                    .icon(IconName::ShieldCheck, false)
+                    .subtitle(format!("“{name}”"))
+                    .child(div().flex().items_center().gap(t.space_2).child(Icon::new(IconName::LoaderCircle).size(t.icon_sm).color(t.text_muted).spin(true)).child(folio_i18n::tr!("data-rescue-running-detail"))),
+            ),
+            RestoreStep::Rescued { info, out } => (
+                7,
+                Dialog::new(folio_i18n::tr!("data-rescue-done"))
+                    .icon(IconName::CircleCheck, false)
+                    .subtitle(format!("“{}”", info.name))
+                    .child(fact(folio_i18n::tr!("data-rescue-pages"), folio_i18n::decimal(out.pages as f64, 0)))
+                    .children((out.untitled > 0).then(|| fact(folio_i18n::tr!("data-rescue-untitled"), folio_i18n::decimal(out.untitled as f64, 0))))
+                    .child(div().child(if out.damaged { folio_i18n::tr!("data-rescue-some-lost") } else { folio_i18n::tr!("data-rescue-all") }))
+                    .action(Button::new("rs-later2", folio_i18n::tr!("data-backup-not-now")).on_click(cx.listener(|this, _, _, cx| this.close_restore(cx))))
+                    .action(Button::new("rs-open2", folio_i18n::tr!("data-backup-open-now")).primary().on_click(cx.listener(|this, _, _, cx| this.open_restored(cx)))),
             ),
             RestoreStep::Failed(msg) => (
                 4,

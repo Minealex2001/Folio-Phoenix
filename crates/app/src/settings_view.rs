@@ -190,7 +190,11 @@ pub struct SettingsView {
     room: gpui::Pixels,
     /// On a phone or in a narrow window, where the list and the page do not fit together: the page is shown.
     in_page: bool,
+    /// The remembered remote pictures: where, and what they take.
+    pictures: Option<(std::path::PathBuf, u64)>,
     query: Entity<TextField>,
+    /// The code of the accent of one's own.
+    accent_code: Entity<TextField>,
     focus_request: bool,
     /// Has the keys when no field of Ajustes has them.
     focus: gpui::FocusHandle,
@@ -198,6 +202,10 @@ pub struct SettingsView {
     /// «Copias de seguridad»: what the app says, the interval field and its unit (see `backup_ui.rs`).
     pub(crate) bk: Option<crate::backups::BackupPane>,
     pub(crate) bk_every: Entity<TextField>,
+    /// The server or NAS being set up, in its row, and how the others' backups show.
+    pub(crate) far_form: Option<Entity<crate::far::ui::FarForm>>,
+    pub(crate) far_others: bool,
+    pub(crate) far_stop: bool,
     pub(crate) bk_unit: usize,
     pub(crate) bk_err: Option<&'static str>,
     pub(crate) bk_shown_every: u32,
@@ -214,12 +222,36 @@ pub struct SettingsView {
     cloud: Option<(Entity<crate::cloud::settings_ui::CloudSettings>, Subscription)>,
     /// Ajustes › Reuniones › Grabación: the open device dropdown (see `meeting_settings.rs`).
     pub(crate) dev_menu: crate::meeting_settings::DeviceMenu,
+    /// «Atajos»: the one being typed (see `keys_view.rs`).
+    pub(crate) typing: crate::keys_view::Typing,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
     /// Ajustes with the current preferences, opened on General, the first category.
+    /// Where remote pictures are remembered: what they take is counted now, off the UI thread.
+    pub fn set_pictures(&mut self, dir: std::path::PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let d = dir.clone();
+            let n = cx.background_spawn(async move { crate::attach::cache_size(&d) }).await;
+            this.update(cx, |this, cx| {
+                this.pictures = Some((dir, n));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn empty_pictures(&mut self, cx: &mut Context<Self>) {
+        let Some((dir, n)) = &mut self.pictures else { return };
+        *n = 0;
+        let dir = dir.clone();
+        cx.background_spawn(async move { crate::attach::empty_cache(&dir) }).detach();
+        cx.notify();
+    }
+
     pub fn new(settings: Settings, nb: NotebookSecurity, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| TextField::plain("set-search", folio_i18n::tr_static!("shell-settings-search"), cx));
         let sub = cx.subscribe(&query, |this, _, ev: &FieldEvent, cx| match ev {
@@ -241,7 +273,21 @@ impl SettingsView {
                 this.backup_interval_edited(cx);
             }
         });
+        let accent_code = cx.new(|cx| TextField::plain("set-accent-code", "#5E7A2E", cx).max_chars(7).compact());
+        let sub3 = cx.subscribe(&accent_code, |this, f, ev: &FieldEvent, cx| {
+            if !matches!(ev, FieldEvent::Changed | FieldEvent::Submit) {
+                return;
+            }
+            let typed = f.read(cx).value().trim().trim_start_matches('#').to_ascii_lowercase();
+            match Accent::from_key(&format!("#{typed}")) {
+                Some(a) if a != this.settings.accent && matches!(this.settings.accent, Accent::Own(_)) => this.change(|s| s.accent = a, cx),
+                Some(_) => {}
+                None if matches!(ev, FieldEvent::Submit) => f.update(cx, |f, cx| f.fail(cx)),
+                None => {}
+            }
+        });
         Self {
+            accent_code,
             settings,
             nb,
             autostart: false,
@@ -249,13 +295,17 @@ impl SettingsView {
             cat: Cat::General,
             cat_epoch: 0,
             in_page: false,
+            pictures: None,
             query,
             room: px(0.),
             focus: cx.focus_handle(),
             focus_request: true,
-            _subs: vec![sub, sub2],
+            _subs: vec![sub, sub2, sub3],
             bk: None,
             bk_every,
+            far_form: None,
+            far_others: false,
+            far_stop: false,
             bk_unit: 2,
             bk_err: None,
             bk_shown_every: 0,
@@ -266,6 +316,7 @@ impl SettingsView {
             integ_sub: None,
             cloud: None,
             dev_menu: Default::default(),
+            typing: Default::default(),
         }
     }
 
@@ -351,9 +402,14 @@ impl SettingsView {
         }
     }
 
+    pub(crate) fn show_integrations(&mut self, cx: &mut Context<Self>) {
+        self.select(Cat::Integrations, cx);
+    }
+
     fn select(&mut self, c: Cat, cx: &mut Context<Self>) {
         self.in_page = true;
         cx.notify();
+        self.stop_typing(cx);
         if self.cat != c {
             self.cat = c;
             self.about.sub = false;
@@ -500,40 +556,95 @@ impl SettingsView {
 
     // -- panes ---------------------------------------------------------------------------------
 
+    /// The accents: Folio's, one's own and the system's; under them, which one it is or how to choose one's own.
+    fn accents(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let now = self.settings.accent;
+        let own = match now {
+            Accent::Own(c) => c,
+            a => {
+                // as it is over light: what is shown over dark is already lightened, and one's own is lightened then
+                let c: gpui::Rgba = a.color(&Tokens::new(folio_ui::Appearance::Light, cx)).into();
+                (((c.r * 255.) as u32) << 16) | (((c.g * 255.) as u32) << 8) | (c.b * 255.) as u32
+            }
+        };
+        let dot = |id: String, on: bool, inside: gpui::Div| {
+            folio_ui::tap(SharedString::from(id))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(30.))
+                .rounded(t.radius_full)
+                .border_2()
+                .border_color(if on { t.text_strong } else { gpui::transparent_black() })
+                .cursor_pointer()
+                .child(inside.size(px(20.)).rounded(t.radius_full))
+        };
+        let mut row = div().flex().flex_wrap().items_center().gap(t.space_1_5).children(Accent::ALL.map(|a| {
+            dot(format!("set-accent-{}", a.key()), now == a, div().bg(a.color(t)))
+                .tooltip(folio_ui::primitives::Tooltip::text(a.label()))
+                .on_click(cx.listener(move |this, _, _, cx| this.change(|s| s.accent = a, cx)))
+        }));
+        let wheel = div().overflow_hidden().flex().children((0..4).map(|i| {
+            let hue = |i: u8| gpui::hsla(f32::from(i) / 4., 0.62, 0.55, 1.);
+            let d = div().flex_1().h_full();
+            // (a parent does not cut its children to its corners)
+            let d = if i == 0 { d.rounded_l(px(10.)) } else if i == 3 { d.rounded_r(px(10.)) } else { d };
+            d.bg(gpui::linear_gradient(90., gpui::linear_color_stop(hue(i), 0.), gpui::linear_color_stop(hue(i + 1), 1.)))
+        }));
+        row = row.child(
+            dot("set-accent-own".into(), matches!(now, Accent::Own(_)), wheel)
+                .tooltip(folio_ui::primitives::Tooltip::text(folio_i18n::tr_static!("data-prefs-accent-own")))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.accent_code.update(cx, |f, cx| f.set_value(&format!("#{own:06X}"), cx));
+                    this.change(|s| s.accent = Accent::Own(own), cx)
+                })),
+        );
+        if !cfg!(target_arch = "wasm32") {
+            let b = Button::new("set-accent-system", folio_i18n::tr_static!("data-prefs-accent-system")).sm();
+            // (the same ring as the colours')
+            let ring = div().p(px(2.)).rounded(t.radius_md).border_2().border_color(if now == Accent::System { t.text_strong } else { gpui::transparent_black() });
+            row = row.child(ring.child(b.outline().on_click(cx.listener(|this, _, _, cx| this.change(|s| s.accent = Accent::System, cx)))));
+        }
+        let under = if let Accent::Own(c) = now {
+            let hue = gpui::Hsla::from(gpui::rgb(c)).h;
+            let slider = folio_ui::forms::Slider::new("set-accent-hue", 0, 359, (hue * 360.) as u32 % 360).hues().value_label(|_| SharedString::default()).on_change(Self::bind(cx, |this: &mut Self, h: u32, cx| {
+                let c: gpui::Rgba = gpui::hsla(h as f32 / 360., 0.5, 0.4, 1.).into();
+                let b = |v: f32| (v * 255.).round() as u32;
+                let c = (b(c.r) << 16) | (b(c.g) << 8) | b(c.b);
+                this.change(|s| s.accent = Accent::Own(c), cx);
+                this.accent_code.update(cx, |f, cx| f.set_value(&format!("#{c:06X}"), cx));
+            }));
+            let line = div()
+                .flex()
+                .items_center()
+                .gap(t.space_4)
+                .child(div().w(px(110.)).flex_none().child(self.accent_code.clone()))
+                .child(div().flex_1().min_w_0().child(slider));
+            let el = div().flex().flex_col().gap(t.space_1_5).child(line).child(div().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("shell-settings-accent-own-hint")));
+            folio_ui::motion::slide_in(el, "set-accent-own-line", t, folio_ui::motion::Edge::Top, px(4.), t.motion_base).into_any_element()
+        } else {
+            div().text_size(t.text_xs).text_color(t.text_muted).child(now.label()).into_any_element()
+        };
+        div().flex().flex_col().gap(t.space_2).child(row).child(under).into_any_element()
+    }
+
     fn appearance_pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let s = &self.settings;
         let mode = match s.appearance {
             AppearancePref::System => 0,
-            AppearancePref::Dark => 1,
-            AppearancePref::Light => 2,
+            AppearancePref::Light => 1,
+            AppearancePref::Dark => 2,
+            AppearancePref::Oled => 3,
         };
         let theme = Segmented::new(
             "set-theme",
-            vec![(folio_i18n::tr_static!("shell-settings-theme-system").into(), Some(IconName::Monitor)), (folio_i18n::tr_static!("shell-settings-theme-dark").into(), Some(IconName::Moon)), (folio_i18n::tr_static!("shell-settings-theme-light").into(), Some(IconName::Sun))],
+            vec![(folio_i18n::tr_static!("shell-settings-theme-system").into(), Some(IconName::Monitor)), (folio_i18n::tr_static!("shell-settings-theme-light").into(), Some(IconName::Sun)), (folio_i18n::tr_static!("shell-settings-theme-dark").into(), Some(IconName::Moon)), (folio_i18n::tr_static!("shell-settings-theme-oled").into(), None)],
             mode,
         )
         .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
-            this.change(|s| s.appearance = [AppearancePref::System, AppearancePref::Dark, AppearancePref::Light][i], cx)
+            this.change(|s| s.appearance = [AppearancePref::System, AppearancePref::Light, AppearancePref::Dark, AppearancePref::Oled][i.min(3)], cx)
         }));
-        let mut swatches = div().flex().items_center().gap(t.space_2);
-        for a in Accent::ALL {
-            let on = s.accent == a;
-            let color = a.color(t);
-            swatches = swatches.child(
-                div()
-                    .id(SharedString::from(format!("set-accent-{}", a.label())))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(28.))
-                    .rounded(t.radius_full)
-                    .border_2()
-                    .border_color(if on { t.text_strong } else { gpui::transparent_black() })
-                    .cursor_pointer()
-                    .child(div().size(px(18.)).rounded(t.radius_full).bg(color))
-                    .on_click(cx.listener(move |this, _, _, cx| this.change(|s| s.accent = a, cx))),
-            );
-        }
+        let accents = self.accents(t, cx);
         let font = Segmented::new(
             "set-font",
             vec![("Serif".into(), None), ("Sans".into(), None)],
@@ -556,12 +667,11 @@ impl SettingsView {
         .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| this.change(|s| s.density = crate::prefs::DENSITIES[i.min(2)].0, cx)));
         let names = Switch::new("set-rail-names", s.rail_names).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.rail_names = v, cx)));
         // Interface language: the system's (named, so the user sees what it resolves to) or a fixed one.
-        let mut langs: Vec<(SharedString, Option<IconName>)> =
-            vec![(folio_i18n::tr!("language-system", name = folio_i18n::system_lang().native_name()).into(), Some(IconName::Monitor))];
-        langs.extend(folio_i18n::Lang::ALL.iter().map(|l| (SharedString::from(l.native_name()), None)));
+        let mut langs: Vec<SharedString> = vec![folio_i18n::tr!("language-system", name = folio_i18n::system_lang().native_name()).into()];
+        langs.extend(folio_i18n::Lang::ALL.iter().map(|l| SharedString::from(l.native_name())));
         let lang_now = s.language.as_deref().and_then(folio_i18n::Lang::from_code);
         let lang_sel = lang_now.and_then(|l| folio_i18n::Lang::ALL.iter().position(|x| *x == l)).map_or(0, |i| i + 1);
-        let language = Segmented::new("set-language", langs, lang_sel).on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
+        let language = folio_ui::Dropdown::new("set-language", langs, lang_sel).icon(IconName::Languages).width(px(220.)).on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
             this.change(|s| s.language = i.checked_sub(1).and_then(|i| folio_i18n::Lang::ALL.get(i)).map(|l| l.code().to_string()), cx)
         }));
         let motion = Switch::new("set-motion", s.reduce_motion)
@@ -578,7 +688,7 @@ impl SettingsView {
                     .row(SettingsRow::new(folio_i18n::tr!("language-title")).description(folio_i18n::tr!("language-detail")).control(language))
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-theme")).description(crate::wording::theme_setting_note()).control(theme))
                     .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(folio_i18n::tr_static!("shell-settings-density")).description(folio_i18n::tr_static!("shell-settings-density-detail")).control(density), cx))
-                    .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-accent")).description(folio_i18n::tr_static!("shell-settings-accent-detail")).control(swatches))
+                    .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-accent")).description(folio_i18n::tr_static!("shell-settings-accent-detail")).below(accents))
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-title-font")).description(folio_i18n::tr_static!("shell-settings-title-font-detail")).control(font))
                     .rows(nav)
                     .rows(names)
@@ -662,9 +772,14 @@ impl SettingsView {
         let calendar = SettingsSection::new(folio_i18n::tr_static!("shell-menu-calendar")).child(SettingsGroup::new().row(
             SettingsRow::new(folio_i18n::tr_static!("shell-settings-week-start")).description(folio_i18n::tr_static!("shell-settings-week-start-detail")).control(week),
         ));
+        let alerts = Switch::new("set-task-alerts", s.task_alerts).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.task_alerts = v, cx)));
+        let tasks = SettingsSection::new(folio_i18n::tr_static!("shell-menu-tasks")).child(SettingsGroup::new().row(crate::cloud::prefs_sync::only_here(
+            SettingsRow::new(folio_i18n::tr_static!("shell-settings-task-alerts")).description(folio_i18n::tr_static!("shell-settings-task-alerts-detail")).control(alerts),
+            cx,
+        )));
         let desktop = cfg!(not(target_arch = "wasm32"));
         let browser = crate::settings_browser_search::section(s.browser_search_server.clone(), cx);
-        div().flex().flex_col().gap(t.space_6).when(desktop, |d| d.child(bg)).child(calendar).when(desktop, |d| d.child(browser).child(self.crash_section(t, cx))).child(welcome).into_any_element()
+        div().flex().flex_col().gap(t.space_6).when(desktop, |d| d.child(bg)).child(calendar).when(desktop, |d| d.child(tasks).child(browser).child(self.crash_section(t, cx))).child(welcome).into_any_element()
     }
 
     fn editor_pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -684,6 +799,7 @@ impl SettingsView {
         }));
         let embeds = Segmented::new("set-page-embeds", vec![(folio_i18n::tr_static!("shell-settings-embed-inside").into(), None), (folio_i18n::tr_static!("shell-settings-embed-link").into(), None)], usize::from(self.settings.page_embeds_as_link))
             .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| this.change(|s| s.page_embeds_as_link = i == 1, cx)));
+        let enter = Switch::new("set-enter", self.settings.enter_new_block).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.enter_new_block = v, cx)));
         let drive = crate::drive_dialogs::delete_originals_section(self.settings.drive_delete_originals, Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.drive_delete_originals = v, cx)));
         div()
             .flex()
@@ -696,6 +812,11 @@ impl SettingsView {
                         SettingsRow::new(folio_i18n::tr_static!("shell-settings-format-bar"))
                             .description(folio_i18n::tr_static!("shell-settings-format-bar-detail"))
                             .control(bar),
+                    )
+                    .row(
+                        SettingsRow::new(folio_i18n::tr_static!("shell-settings-enter"))
+                            .description(folio_i18n::tr_static!("shell-settings-enter-detail"))
+                            .control(enter),
                     )
                     .row(
                         SettingsRow::new(folio_i18n::tr_static!("shell-settings-embeds"))
@@ -810,7 +931,7 @@ impl SettingsView {
                                 .below(div().w_full().pt(t.space_2).child(slider)),
                         )
                         .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-lock-minimize")).badge(crate::notebook_prefs::chip()).description(folio_i18n::tr_static!("shell-settings-lock-minimize-detail")).control(min_sw))
-                        .row(SettingsRow::new(folio_i18n::tr_static!("shell-tray-lock-now")).description(folio_i18n::tr!("shell-settings-shortcut", shortcut = crate::wording::shortcut("Mod+L"))).control(lock_now)),
+                        .row(SettingsRow::new(folio_i18n::tr_static!("shell-tray-lock-now")).description(folio_i18n::tr!("shell-settings-shortcut", shortcut = crate::keymap::text("lock"))).control(lock_now)),
                 ),
             );
             let rec = match nb.recovery_ms {
@@ -829,11 +950,21 @@ impl SettingsView {
         let remote = Switch::new("set-remote", s.remote_images)
             .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.remote_images = v, cx)));
         col = col.child(
-            SettingsSection::new(folio_i18n::tr_static!("shell-settings-privacy")).child(SettingsGroup::new().row(
-                SettingsRow::new(folio_i18n::tr_static!("shell-settings-remote-images"))
-                    .description(folio_i18n::tr_static!("shell-settings-remote-images-detail"))
-                    .control(remote),
-            )),
+            SettingsSection::new(folio_i18n::tr_static!("shell-settings-privacy")).child({
+                let g = SettingsGroup::new().row(
+                    SettingsRow::new(folio_i18n::tr_static!("shell-settings-remote-images"))
+                        .description(folio_i18n::tr_static!("shell-settings-remote-images-detail"))
+                        .control(remote),
+                );
+                match self.pictures.as_ref().map(|p| p.1).filter(|n| *n > 0) {
+                    Some(n) => g.row(
+                        SettingsRow::new(folio_i18n::tr_static!("shell-settings-pictures"))
+                            .description(folio_i18n::tr!("shell-settings-pictures-detail", size = crate::backups::size_label(n)))
+                            .control(Button::new("set-pictures", folio_i18n::tr_static!("shell-settings-pictures-empty")).sm().on_click(cx.listener(|this, _, _, cx| this.empty_pictures(cx)))),
+                    ),
+                    None => g,
+                }
+            }),
         );
 
         if nb.encrypted {
@@ -858,6 +989,7 @@ impl SettingsView {
             Cat::Editor => self.editor_pane(t, cx),
             Cat::Security => self.security_pane(t, cx),
             Cat::About => self.about_pane(t, cx),
+            Cat::Shortcuts => self.shortcuts_pane(t, cx),
             Cat::Backups => self.backups_pane(t, cx),
             Cat::Cloud => match &self.cloud {
                 Some((v, _)) => v.clone().into_any_element(),
@@ -880,10 +1012,6 @@ impl SettingsView {
                     .description(folio_i18n::tr_static!("shell-settings-accounts-per-notebook"))
                     .into_any_element(),
             },
-            other => {
-                let (_, icon) = CATS.iter().find(|c| c.0 == other).copied().unwrap();
-                EmptyState::new(icon, other.label()).description(folio_i18n::tr!("shell-settings-coming-soon")).into_any_element()
-            }
         }
     }
 }

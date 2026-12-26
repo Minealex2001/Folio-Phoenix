@@ -35,6 +35,9 @@ pub mod mascot;
 pub mod meeting;
 mod dictation;
 pub mod draw;
+pub mod plan_view;
+pub mod flows_view;
+pub mod live_help;
 // Several connections and models: the chip's menu, using and removing connections.
 mod cloud_ui;
 mod connections;
@@ -70,8 +73,7 @@ pub(crate) mod settings_usage;
 pub(crate) mod setup;
 mod setup_copilot;
 mod temporary;
-pub mod prices;
-pub mod usage;
+pub use folio_quill::usage;
 pub mod suggest;
 // Quill inside the editor (proposals on a selection, an empty line, `/quill`): logic and its hub glue.
 pub mod inline;

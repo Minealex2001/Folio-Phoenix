@@ -12,7 +12,7 @@ Android primero (C6 de `PLAN_FOLIO_CLOUD.md`); iOS después, con el mismo núcle
 | `tools/ci/android.sh` | Recorre la app entera en un emulador contra un Folio Cloud de verdad |
 
 - Todas las llamadas del núcleo bloquean: en la app van por `Phone.calls`, una detrás de otra, nunca en el hilo de la interfaz.
-- Un texto nuevo de la app va en `mobile.ftl`, en los dos idiomas, y se pide con `tr("mobile-…")`; la prueba de `folio-i18n` lee también los `.kt`.
+- Un texto nuevo de la app va en `mobile.ftl`, en los seis idiomas, y se pide con `tr("mobile-…")`; la prueba de `folio-i18n` lee también los `.kt`.
 - **Escribir:** lo que se escribe se guarda con el texto del que se partía (`write_text(base, text)`), y lo que llega de otro equipo en la misma
   línea se junta con lo que aún no se ha guardado (`merge`). Un bloque nuevo lleva el identificador que le da la app.
 - **Secretos:** cada uno en un fichero cifrado con una clave del Keystore del teléfono, que no sale de él. Nada va a las copias de Google.
@@ -46,7 +46,7 @@ Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y 
 pantalla se enseña con su nombre y no se puede cambiar.
 
 **Sin hacer:** iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
-los del resaltado: Folio no tiene color de bloque.
+los del resaltado. Color, fondo y tamaño del bloque: «Apariencia», en el menú del bloque.
 
 ## Compartir
 
@@ -290,3 +290,8 @@ Maqueta: `crates/ui/mockup/asistente/`. Quill se abre con el botón del asistent
 - **Libreta:** la que está abierta en Folio o la última; con contraseña y cerrada, pide abrir Folio.
 - **Probado** con capturas (`Pictures.assistant`) y pruebas del núcleo. **Sin probar en un teléfono:** el botón lateral de Samsung,
   la voz, el teléfono bloqueado y cada acción de verdad. No hay «Hey Quill».
+
+## Comentarios y chat (2026-12-26)
+
+`crates/mobile/src/talk.rs`, `Talks.kt` y `ui/Talk.kt`: los comentarios de la página y el chat, en el panel de la página, con el punto de lo no leído y
+«Comentar» en la barra del editor. Las palabras comentadas no se marcan en el texto y con Folio cerrado no hay aviso. Sin probar en un teléfono.

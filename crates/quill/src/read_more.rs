@@ -65,7 +65,7 @@ pub(crate) fn when_en(ms: i64, ctx: &ReadCtx) -> String {
 }
 
 fn icon(e: &Option<String>) -> String {
-    e.as_deref().map(str::trim).filter(|e| !e.is_empty()).map(|e| format!("{e} ")).unwrap_or_default()
+    folio_core::icon::text(e.as_deref()).map(|e| format!("{e} ")).unwrap_or_default()
 }
 
 fn title_or(t: &str) -> &str {

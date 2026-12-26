@@ -1,0 +1,34 @@
+# Informes de fallo: diálogo y Ajustes. El texto del informe va en español (es para quien lo lee en GitHub).
+
+data-crash-kind-panic = Erro interno do Folio
+data-crash-kind-unclean = O Folio não foi fechado corretamente da última vez
+data-crash-kind-worker = O motor de reuniões fechou sozinho
+data-crash-kind-error = O Folio teve um erro e continuou aberto
+data-crash-copied = Copiado. Cole onde quiser: o Folio não o envia a lugar nenhum.
+data-crash-saved = Salvo em { $path }
+data-crash-save-failed = Não foi possível salvar: { $error }
+data-crash-issue-opened = O GitHub foi aberto no navegador. Copie o relatório e cole no chamado se quiser incluí-lo.
+data-crash-title-closed = O Folio fechou por um erro interno
+data-crash-title-open = O Folio teve um erro, mas continua aberto
+data-crash-subtitle = Este é o relatório tal como está salvo no seu computador. O Folio não o envia: você pode copiá-lo, salvá-lo ou abrir um chamado no GitHub e colá-lo lá.
+data-crash-save-as = Salvar como…
+data-crash-open-issue = Abrir um chamado no GitHub
+data-crash-dialog-failed = a janela de salvamento não abriu ({ $error })
+data-crash-no-data-dir = Esta execução não tem pasta de dados, por isso não mantém registro.
+data-crash-latest-copied = Último relatório copiado.
+data-crash-no-report = Não há nenhum relatório.
+data-crash-cleared = Registro e relatórios apagados.
+data-crash-clear-failed = Não foi possível apagar: { $error }
+data-crash-clear = Apagar registros
+data-crash-latest-desc = { $kind } · { $date }. Há { $count } no total; os 20 últimos são mantidos.
+data-crash-none-saved = Não há nenhum relatório salvo.
+data-crash-section = Registro e relatórios de falha
+data-crash-intro = O Folio mantém no seu computador um registro do que faz, sem o texto das suas notas, seus títulos, os nomes dos cadernos, senhas, chaves nem áudio. Não envia nada: não há estatísticas de uso.
+data-crash-reports-on = Se o Folio tiver um erro, ele mostra o relatório, na hora ou ao reabrir se tiver fechado, para você decidir se compartilha.
+data-crash-log = Registro
+data-crash-latest = Último relatório
+data-crash-clear-detail = Esvazia o registro e apaga todos os relatórios salvos.
+data-crash-reports = Relatórios de falha
+data-crash-reports-off = Desativado: os relatórios continuam sendo salvos no seu computador, mas o Folio não os oferece.
+data-crash-mine = Avisos que você enviou
+data-crash-mine-see = Ver no GitHub

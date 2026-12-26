@@ -41,6 +41,8 @@ const KEEP_REPORTS: usize = 20;
 /// Log lines at the end of a report.
 const TAIL_LINES: usize = 150;
 /// The public repository where people open an issue.
+/// The user's own reports there (GitHub knows who asks).
+pub const MINE_URL: &str = "https://github.com/Minealex2001/Folio-Phoenix/issues?q=is%3Aissue+author%3A%40me";
 pub const ISSUES_URL: &str = "https://github.com/Minealex2001/Folio-Phoenix/issues/new";
 
 /// What kind of event a report tells about.

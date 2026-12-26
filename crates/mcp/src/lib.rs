@@ -47,6 +47,7 @@
 //! [`client`] is the other direction: Quill using other MCP servers (stdio and Streamable HTTP, both eras,
 //! OAuth). See its module docs.
 
+pub mod bridge;
 pub mod client;
 mod http;
 mod protocol;

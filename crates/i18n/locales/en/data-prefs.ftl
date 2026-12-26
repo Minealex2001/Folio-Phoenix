@@ -1,7 +1,16 @@
 data-prefs-bar-top = Top
 data-prefs-bar-float = Floating
 data-prefs-bar-both = Both
-data-prefs-accent-green = Lime
+data-prefs-accent-green = Moss
+data-prefs-accent-forest = Forest
+data-prefs-accent-sea = Sea
+data-prefs-accent-indigo = Indigo
+data-prefs-accent-plum = Plum
+data-prefs-accent-rose = Rose
+data-prefs-accent-brick = Brick
+data-prefs-accent-graphite = Graphite
+data-prefs-accent-system = System
+data-prefs-accent-own = Custom
 data-prefs-accent-amber = Amber
 data-prefs-accent-blue = Blue
 data-prefs-accent-violet = Violet

@@ -196,7 +196,7 @@ impl Updater {
 
     pub fn auto_check_due(&self, now_ms: i64) -> bool {
         let s = self.state.lock().unwrap();
-        s.auto_check && self.blocker().is_none() && s.last_check_ms.is_none_or(|t| now_ms - t >= AUTO_CHECK_EVERY_MS || now_ms < t)
+        s.auto_check && !crate::store::packaged() && self.blocker().is_none() && s.last_check_ms.is_none_or(|t| now_ms - t >= AUTO_CHECK_EVERY_MS || now_ms < t)
     }
 
     fn record<T>(&self, r: Result<T>) -> Result<T> {

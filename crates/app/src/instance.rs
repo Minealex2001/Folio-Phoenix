@@ -162,10 +162,16 @@ pub(crate) fn handle(msg: &str) {
 
 /// A file the system or a second launch asked this Folio to open: macOS's open-file event (through
 /// `shell::hooks`) or the socket message above. A backup goes to the restore queue the app drains
-/// (`file_assoc::take_pending`, read by `backups.rs`), the same queue the command line and Windows'
+/// (`file_assoc::take_pending`, read by `backups.rs`), and a `folio://` address to `deep_link`: the same queue the command line and Windows'
 /// `WM_COPYDATA` use; anything else is ignored. The window is asked to show.
 #[cfg_attr(windows, allow(dead_code))]
 pub fn push_open_request(p: std::path::PathBuf) -> bool {
+    if let Some(link) = p.to_str().filter(|s| crate::deep_link::is_link(s)) {
+        crate::deep_link::queue(link);
+        #[cfg(not(windows))]
+        crate::tray::post(crate::tray::Cmd::Show);
+        return true;
+    }
     let Some(b) = p.to_str().and_then(crate::file_assoc::backup_arg) else {
         crate::diag::warn("instance: asked to open something that is not a backup, ignored", &[("extension", p.extension().map(|e| crate::diag::text(e.to_string_lossy())).into())]);
         return false;

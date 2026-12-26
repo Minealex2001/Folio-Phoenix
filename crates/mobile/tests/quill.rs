@@ -33,6 +33,8 @@ impl Certificates for Quiet {
 impl Listener for Quiet {
     fn settings(&self, _: Vec<folio_mobile::Setting>) {}
     fn settings_state(&self) {}
+    fn asking(&self) {}
+    fn said(&self) {}
     fn changed(&self, _: Vec<String>, _: bool) {}
     fn files(&self) {}
     fn sync(&self, _: SyncNow) {}
@@ -321,10 +323,250 @@ fn a_photograph_goes_with_its_question() {
     p.model("fake");
     assert!(p.folio.quill_now().unwrap().sees);
     let c = p.chat(None, false);
-    assert!(c.clone().ask_with("¿Qué es esto?".into(), None, Some(b"\xff\xd8\xffjpeg".to_vec())).unwrap());
+    assert!(c.clone().ask_with("¿Qué es esto?".into(), None, Some(b"\xff\xd8\xffjpeg".to_vec()), false).unwrap());
     until("it answers", || !c.answering());
     assert_eq!((last(&c).pictures, last(&c).trouble.is_none()), (1, true));
     // It is kept with the chat, and only that question has it.
     ask(&c, "¿Y ahora?", None);
     assert_eq!(p.chat(c.id(), false).turns().iter().map(|t| t.pictures).collect::<Vec<_>>(), [1, 0]);
+}
+
+#[test]
+fn a_plan_comes_first_and_then_it_is_done() {
+    let p = phone();
+    let garage = p.page("Garaje", "La puerta azul");
+    let title = || p.nb.tree().unwrap().into_iter().any(|r| r.title == "Cochera");
+    // Nothing can be changed while it thinks of it.
+    p.model(&format!(r#"fake-tool:rename_page:{{"page":"{garage}","title":"Cochera"}}"#));
+    let c = p.chat(None, false);
+    assert!(c.clone().ask_with("Cámbiale el nombre".into(), None, None, true).unwrap());
+    until("it answers", || !c.answering());
+    assert!(last(&c).card.is_none() && last(&c).steps[0].look == StepLook::Failed && !title());
+
+    p.model("fake-say:Lo haría así:\\n1. Buscar la página\\n2. Cambiarle el nombre\\n3. Avisar");
+    assert!(c.clone().ask_with("Cámbiale el nombre".into(), Some(garage.clone()), None, true).unwrap());
+    until("it plans", || !c.answering());
+    let plan = last(&c).plan.expect("a plan");
+    assert_eq!((plan.steps.len(), plan.done, plan.look), (3, 0, PlanLook::Offered));
+    c.plan_drop(1, false).unwrap();
+    assert_eq!(c.turns()[1].plan.as_ref().unwrap().look, PlanLook::Dropped);
+    assert!(!c.clone().plan_go(1).unwrap());
+    c.plan_drop(1, true).unwrap();
+    c.plan_steps(1, vec!["Cambiarle el nombre".into(), " ".into(), "Avisar".into()]).unwrap();
+
+    // Said yes to the plan, a step does not ask again. What it did not tell is not done.
+    p.model(&format!(r#"fake-tool:rename_page:{{"page":"{garage}","title":"Cochera"}}|plan_step_done:{{"step":1}}"#));
+    assert!(c.clone().plan_go(1).unwrap());
+    until("it is done", || !c.answering());
+    assert!(title() && last(&c).trouble.is_none(), "{:?}", last(&c));
+    let half = c.turns()[1].plan.clone().unwrap();
+    assert_eq!((half.steps.len(), half.done, half.look), (2, 1, PlanLook::Halted));
+    assert_eq!(p.chat(c.id(), false).turns(), c.turns(), "kept as it is");
+    p.model(r#"fake-tool:plan_step_done:{"step":1}"#);
+    assert!(c.clone().plan_go(1).unwrap());
+    until("it goes on", || !c.answering());
+    assert_eq!(c.turns()[1].plan.as_ref().unwrap().look, PlanLook::Done);
+    assert!(!c.clone().plan_go(1).unwrap());
+
+    // Another one, with a change.
+    p.model("fake-say:1. Uno\\n2. Dos");
+    assert!(c.clone().ask_with("Otra cosa".into(), None, None, true).unwrap());
+    until("it plans", || !c.answering());
+    let at = c.turns().len() as u32 - 1;
+    assert!(c.clone().plan_change(at, "Con otro orden".into()).unwrap());
+    until("it plans again", || !c.answering());
+    assert_eq!((c.turns()[at as usize].plan.as_ref().unwrap().look, last(&c).plan.unwrap().look), (PlanLook::Dropped, PlanLook::Offered));
+}
+
+#[test]
+fn flows_are_of_the_notebook() {
+    let p = phone();
+    let l = p.nb.quill_flows().unwrap();
+    assert!(l.len() == 3 && l.iter().all(|f| f.id.is_none()));
+    let to = l.iter().find(|f| !f.words.is_empty()).unwrap();
+    let said = quill_flow_filled(to.prompt.clone(), to.words.clone(), vec!["Ana".into()]);
+    assert!(said.contains("Ana") && !said.contains("{{"));
+    p.nb.set_quill_flow(None, "Carta a {{quién}}".into(), "Escribe a {{quién}} sobre {{qué}}".into(), true).unwrap();
+    let f = p.nb.quill_flows().unwrap();
+    assert_eq!((f.len(), f[0].title.as_str(), f[0].words.len()), (1, "Carta a …", 2));
+    let id = f[0].id.clone().unwrap();
+    p.nb.set_quill_flow(Some(id.clone()), String::new(), "Resume el día".into(), false).unwrap();
+    let f = p.nb.quill_flows().unwrap();
+    assert_eq!((f.len(), f[0].name.as_str(), f[0].plan), (1, "Resume el día", false));
+    p.nb.delete_quill_flow(id).unwrap();
+    assert!(p.nb.quill_flows().unwrap().iter().all(|f| f.id.is_none()));
+}
+
+#[test]
+fn the_memory_is_seen_and_mended() {
+    let p = phone();
+    p.model(r#"fake-tool:save_memory:{"text":"Vive en Vigo","type":"fact","topic":"ciudad"}"#);
+    let c = p.chat(None, false);
+    ask(&c, "Recuerda que vivo en Vigo", None);
+    p.nb.quill_memory_add("Prefiere el té".into()).unwrap();
+    p.nb.quill_memory_add("  ".into()).unwrap();
+    let all = p.nb.quill_memory(String::new(), None).unwrap();
+    assert_eq!((all.total, all.facts.len(), all.kinds.len()), (2, 2, 2), "{all:?}");
+    let vigo = all.facts.iter().find(|f| f.text.contains("Vigo")).unwrap().clone();
+    assert_eq!(vigo.chat, c.id());
+    let tea = all.facts.iter().find(|f| f.chat.is_none()).unwrap().id;
+    p.nb.quill_memory_pin(vigo.id, true).unwrap();
+    p.nb.quill_memory_edit(tea, "Prefiere el café".into()).unwrap();
+    assert_eq!(p.nb.quill_memory("caf".into(), None).unwrap().facts.iter().map(|f| (f.id, f.edited)).collect::<Vec<_>>(), [(tea, true)]);
+    let pinned = p.nb.quill_memory(String::new(), Some("pinned".into())).unwrap();
+    assert_eq!((pinned.facts.len(), pinned.facts[0].group), (1, MemoryGroup::Pinned));
+    assert_eq!(p.nb.quill_memory(String::new(), Some("manual".into())).unwrap().facts.len(), 1);
+    p.nb.quill_memory_delete(vigo.id, false).unwrap();
+    assert_eq!(p.nb.quill_memory(String::new(), None).unwrap().total, 1);
+    p.nb.quill_memory_delete(vigo.id, true).unwrap();
+    assert_eq!(p.nb.quill_memory(String::new(), None).unwrap().total, 2);
+    assert_eq!(p.nb.quill_learns().unwrap(), QuillLearns { chats: true, pages: true, meetings: true });
+    p.nb.set_quill_learns(QuillLearns { chats: true, pages: false, meetings: true }).unwrap();
+    assert!(!p.nb.quill_learns().unwrap().pages);
+}
+
+#[test]
+fn the_web_is_off_until_it_is_chosen() {
+    let p = phone();
+    let w = p.folio.quill_web();
+    assert!(!w.on && w.engine.is_none() && w.engines[0].id.is_none() && w.engines.len() > 5);
+    // Off, it has nothing to look with.
+    p.model(r#"fake-tool:read_web:{"url":"http://127.0.0.1:9/"}"#);
+    let t = ask(&p.chat(None, false), "Lee eso", None);
+    assert!(t.steps.iter().all(|s| s.look != StepLook::Done) && !t.left, "{t:?}");
+    let brave = w.engines.iter().find(|e| e.needs_key).unwrap();
+    assert!(!brave.ready);
+    p.folio.set_quill_web(true, brave.id.clone(), String::new(), None).unwrap();
+    assert!(p.folio.quill_web_try().is_err(), "it has no key");
+    let key = format!("{:x}", std::process::id());
+    p.folio.set_quill_web(true, brave.id.clone(), String::new(), Some(key.clone())).unwrap();
+    let w = p.folio.quill_web();
+    assert!(w.on && w.engine == brave.id && w.engines.iter().find(|e| e.id == brave.id).unwrap().ready);
+    let kept = std::fs::read_to_string(p.dir.path().join("quill.json")).unwrap();
+    assert!(!kept.contains(&format!("\"{key}\"")), "the key goes only to the Keystore");
+    // On, an address of the house is not read.
+    let t = ask(&p.chat(None, false), "Lee eso", None);
+    assert_eq!(t.steps[0].look, StepLook::Failed, "{t:?}");
+}
+
+#[test]
+fn pages_go_with_a_chat() {
+    let p = phone();
+    let garage = p.page("Garaje", "La puerta del garaje se abre con el mando azul");
+    p.model("fake");
+    let c = p.chat(None, false);
+    c.attach(garage.clone()).unwrap();
+    c.attach(garage.clone()).unwrap();
+    assert_eq!(c.pages().len(), 1);
+    assert!(ask(&c, "¿Qué color?", None).trouble.is_none());
+    let again = p.chat(c.id(), false);
+    assert_eq!(again.pages()[0].title, "Garaje");
+    again.detach(garage).unwrap();
+    assert!(p.chat(c.id(), false).pages().is_empty());
+}
+
+/// Inside a page it proposes, and writes only what is accepted.
+#[test]
+fn it_writes_in_a_page_what_is_accepted() {
+    struct Ink(Mutex<Option<WriterLook>>);
+    impl WriterInk for Ink {
+        fn look(&self, now: WriterLook) {
+            *self.0.lock().unwrap() = Some(now);
+        }
+    }
+    let w = phone();
+    w.model("fake");
+    let page = w.nb.create_page(None, "Huerto".into()).unwrap();
+    let id = |n: u8| format!("00000000-0000-4000-8000-0000000000{n:02}");
+    w.nb.add(page.clone(), None, "paragraph".into(), "hola  las tomateras de abril".into(), None, id(1)).unwrap();
+    w.nb.add(page.clone(), Some(id(1)), "paragraph".into(), "".into(), None, id(2)).unwrap();
+    let texts = || w.nb.page(page.clone()).unwrap().rows.into_iter().map(|b| b.text).filter(|t| !t.is_empty()).collect::<Vec<_>>();
+    let ask = |blocks: &[u8], from, to, what| {
+        let ink = Arc::new(Ink(Mutex::new(None)));
+        let q = w.nb.clone().quill_write(page.clone(), blocks.iter().map(|n| id(*n)).collect(), from, to, what, ink.clone()).unwrap().expect("it is allowed");
+        let wait = move || {
+            for _ in 0..400 {
+                if let Some(l) = ink.0.lock().unwrap().clone().filter(|l| l.state != WriterState::Working) {
+                    return l;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("it never ended");
+        };
+        (q, wait)
+    };
+    // Some words of a block.
+    let (q, wait) = ask(&[1], 6, 19, WriterWhat::Translate { to: "en".into() });
+    let l = wait();
+    assert_eq!((l.state, l.old.as_deref(), l.local), (WriterState::Done, Some("las tomateras"), true), "{l:?}");
+    assert_eq!(texts(), ["hola  las tomateras de abril"], "nothing yet");
+    assert!(q.accept(false).unwrap());
+    assert_eq!(texts(), ["hola  [EN] las tomateras de abril"]);
+    // Something new, in the empty line, and changed before it is taken.
+    let (q, wait) = ask(&[2], 0, 0, WriterWhat::Write { ask: "Saca las tareas".into() });
+    assert!(wait().text.starts_with("- [ ] "));
+    q.clone().adjust("en inglés".into()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(wait().text.starts_with("[EN]"));
+    q.clone().again().unwrap();
+    wait();
+    // It changed meanwhile: nothing is put.
+    let (q, wait) = ask(&[1], 0, 0, WriterWhat::Improve);
+    wait();
+    w.nb.write_text(page.clone(), id(1), "hola  [EN] las tomateras de abril".into(), "otra cosa".into()).unwrap();
+    assert!(!q.accept(false).unwrap());
+    // Under it, and then the whole page, which can be undone.
+    let (q, wait) = ask(&[1], 0, 0, WriterWhat::Explain);
+    wait();
+    assert!(q.accept(false).unwrap());
+    let (q, wait) = ask(&[], 0, 0, WriterWhat::TranslatePage { to: "fr".into() });
+    wait();
+    assert!(q.accept(false).unwrap());
+    let now = texts();
+    assert_eq!((now.len(), now[1].as_str()), (3, "[FR] otra cosa"), "{now:?}");
+    w.nb.undo(page.clone()).unwrap();
+    assert_eq!(texts().len(), 2);
+    assert!(w.nb.versions(page.clone()).unwrap().len() >= 3);
+    assert!(!w.nb.writer_ideas(page).unwrap().is_empty());
+}
+
+#[test]
+fn each_thing_may_have_its_model_and_what_it_uses_is_counted() {
+    use folio_mobile::TaskPick;
+    let w = phone();
+    w.model("fake");
+    let of = |id: &str| w.folio.quill_tasks().into_iter().find(|t| t.id == id).unwrap();
+    assert_eq!((of("editor").pick, of("editor").now), (TaskPick::Same, of("chat").now));
+    let page = w.nb.create_page(None, "Huerto".into()).unwrap();
+    let ask = || w.nb.clone().quill_write(page.clone(), Vec::new(), 0, 0, WriterWhat::Write { ask: "hola".into() }, Arc::new(NoInk));
+    self::ask(&w.chat(None, false), "hola", None);
+    let used = w.folio.quill_usage();
+    assert!(used.len() == 1 && used[0].local && used[0].today > 0 && used[0].today == used[0].month, "{used:?}");
+    // Off: it says so, and the chat goes on.
+    w.folio.set_quill_task("editor".into(), TaskPick::Off).unwrap();
+    assert_eq!((of("editor").pick, of("editor").now), (TaskPick::Off, None));
+    assert_eq!(ask().err().unwrap().to_string(), "Desactivado en Ajustes › Quill");
+    assert!(w.folio.quill_now().is_some() && w.folio.quill_now_for("editor".into()).is_none());
+    // Another one: this notebook has not said yes to it.
+    w.folio.quill_use("mistral".into(), None, "grande".into(), Some("no-es-una-clave".into())).unwrap();
+    w.folio.quill_use("fake".into(), None, "fake".into(), None).unwrap();
+    assert!(w.folio.quill_options().iter().any(|o| o.provider == "mistral" && o.model == "grande"));
+    w.folio.set_quill_task("editor".into(), TaskPick::Use { provider: "mistral".into(), model: "grande".into() }).unwrap();
+    assert_eq!(w.folio.quill_now_for("editor".into()).unwrap().provider, "mistral");
+    assert_eq!(w.folio.quill_now().unwrap().provider, "fake");
+    assert!(ask().unwrap().is_none() && !w.nb.quill_allowed_for("editor".into()).unwrap());
+    w.nb.quill_allow_for("editor".into()).unwrap();
+    assert!(w.nb.quill_allowed_for("editor".into()).unwrap());
+    // Its key is forgotten: the chat's again.
+    let id = w.folio.quill_usage().into_iter().find(|u| u.name.starts_with("Mistral")).unwrap().id;
+    w.folio.set_quill_limit(id, Some(2_000_000)).unwrap();
+    assert_eq!(w.folio.quill_usage().into_iter().find_map(|u| u.limit), Some(2_000_000));
+    w.folio.quill_drop("mistral".into()).unwrap();
+    assert_eq!(of("editor").pick, TaskPick::Same);
+    assert!(w.folio.quill_usage().iter().all(|u| u.limit.is_none()));
+}
+
+struct NoInk;
+impl folio_mobile::WriterInk for NoInk {
+    fn look(&self, _: folio_mobile::WriterLook) {}
 }

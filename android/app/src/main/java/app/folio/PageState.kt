@@ -2,6 +2,7 @@ package app.folio
 
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -12,8 +13,11 @@ import app.folio.core.BlockRow
 import app.folio.core.Cover
 import app.folio.core.Notebook
 import app.folio.core.PageView
+import app.folio.core.PropRow
 import app.folio.core.Problem
 import app.folio.core.UndoLook
+import app.folio.core.tr
+import app.folio.core.isMarkdown
 import app.folio.core.merge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,14 +65,22 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         private set
     var writable by mutableStateOf(false)
         private set
+    var locked by mutableStateOf(false)
+        private set
+    var mayLock by mutableStateOf(false)
+        private set
     var gone by mutableStateOf(false)
         private set
     var cover: Cover? by mutableStateOf(null)
         private set
-    var tags: List<String> by mutableStateOf(emptyList())
+    var description: String? by mutableStateOf(null)
         private set
-    var properties: List<String> by mutableStateOf(emptyList())
+    /** Its description is about to be written. */
+    var describing by mutableStateOf(false)
+    var props: List<PropRow> by mutableStateOf(emptyList())
         private set
+    /** The property that is open over the page; empty: all of them. */
+    var asking: String? by mutableStateOf(null)
     var edited: Long? by mutableStateOf(null)
         private set
     var favorite by mutableStateOf(false)
@@ -79,14 +91,46 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     var can by mutableStateOf(UndoLook(false, false))
         private set
     val lines = mutableStateListOf<Line>()
+    /** The toggles that are shut, while the page is open. */
+    var folded: Set<String> by mutableStateOf(emptySet())
+        private set
+    /** Those that are seen: not what is inside a toggle that is shut. */
+    val seen by derivedStateOf { val h = hidden(lines); lines.filter { it.id !in h } }
+
+    private fun hidden(all: List<Line>): Set<String> {
+        if (folded.isEmpty()) return emptySet()
+        val h = HashSet<String>()
+        var under = Int.MAX_VALUE
+        for (l in all) {
+            val d = l.row.depth.toInt()
+            if (d > under) h += l.id else under = if (l.row.kind == "toggle" && l.id in folded) d else Int.MAX_VALUE
+        }
+        return h
+    }
+
+    fun fold(l: Line) { folded = if (l.id in folded) folded - l.id else folded + l.id }
+
+    /** Opens what hides the block [id]. */
+    fun unfold(id: String) {
+        while (true) {
+            if (id !in hidden(lines)) return
+            val i = lines.indexOfFirst { it.id == id }
+            folded = folded - (lines.take(i).lastOrNull { it.id in folded && it.row.depth < lines[i].row.depth }?.id ?: return)
+        }
+    }
+
     /** The block with the cursor. */
     var focus by mutableStateOf<String?>(null)
     /** The blocks chosen, to do something to all of them. */
     var chosen: Set<String> by mutableStateOf(emptySet())
     /** Something is being written or chosen: the bar of the app goes. */
-    val busy get() = focus != null || chosen.isNotEmpty() || panel || inside
+    val busy get() = focus != null || chosen.isNotEmpty() || panel || past != null || inside
+    /** The version of it that is over it. */
+    var past by mutableStateOf<Long?>(null)
     /** What is at its other side is open. */
     var panel by mutableStateOf(false)
+    /** Its comments were asked for: the panel opens there. */
+    var talk by mutableStateOf(false)
     /** Something of its own is written in a block: a cell of a table. */
     var inside by mutableStateOf(false)
     /** The drawing just made, whose source is asked for. */
@@ -126,9 +170,11 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         titleBase = v.title
         icon = v.icon
         writable = v.writable
+        locked = v.locked
+        mayLock = v.mayLock
         cover = v.cover
-        tags = v.tags
-        properties = v.properties
+        description = v.description
+        props = v.props
         edited = v.editedMs
         favorite = v.favorite
         if (!entered) { entered = true; whole = v.whole }
@@ -226,8 +272,16 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         val old = l.text
         val all = b.asCharSequence().toString()
         if (l.row.kind != "code") {
-            val enter = all.indexOf('\n')
-            if (enter >= 0) {
+            // Only what comes in now: a text may have lines of its own.
+            val head = old.commonPrefixWith(all).length
+            val tail = old.substring(head).commonSuffixWith(all.substring(head)).length
+            val came = all.substring(head, all.length - tail)
+            if (came.trimEnd().contains('\n') && isMarkdown(came)) {
+                b.replace(0, b.length, old)
+                return after { paste(l, came) }
+            }
+            if (came.indexOf('\n').let { it >= 0 && it == came.length - 1 }) {
+                val enter = head + came.length - 1
                 val (before, rest) = all.substring(0, enter) to all.substring(enter + 1)
                 b.replace(0, b.length, rest)
                 b.selection = TextRange(0)
@@ -313,6 +367,21 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         act { nb.setKind(id, l.id, kind) }
     }
 
+    /** Several blocks written as Markdown, after [l]. */
+    private fun paste(l: Line, text: String) {
+        write(l)
+        again = true
+        var last: String? = null
+        act({ focus = last ?: focus }) { last = nb.pasteMarkdown(id, l.id, text) }
+    }
+
+    /** What [ids] say as Markdown, or the whole page. */
+    fun markdown(ids: Set<String>, then: (String) -> Unit) {
+        flush()
+        var said = ""
+        act({ then(said) }) { said = nb.asMarkdown(id, ids.toList()) }
+    }
+
     fun tick(l: Line) {
         l.row = l.row.copy(done = !l.row.done)
         val now = l.row.done
@@ -368,13 +437,22 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         act { f(l) }
     }
 
+    /** The order before something was taken with the finger. */
+    var was: List<String>? = null
+
     /** Dropped where it is now in [lines]. */
     fun placed(l: Line) {
         val i = lines.indexOf(l)
-        val after = lines.getOrNull(i - 1)?.id
+        // Below what is shut goes after what it has inside, and what is shut takes its own along.
+        val own = if (l.id in folded) lines.toList().let { all -> val at = was?.indexOf(l.id) ?: -1; was.orEmpty().drop(at + 1).takeWhile { w -> all.firstOrNull { it.id == w }?.let { it.row.depth > l.row.depth } == true } } else emptyList()
+        val rest = lines.filter { it.id != l.id && it.id !in own }
+        val h = hidden(rest)
+        var j = lines.take(i).count { it.id != l.id && it.id !in own } - 1
+        while (j >= 0 && j + 1 < rest.size && rest[j + 1].id in h) j++
+        val after = rest.getOrNull(j)?.id
         flush()
         again = true
-        act { nb.place(id, l.id, after) }
+        act { nb.place(id, l.id, after, own) }
     }
 
     /** The whole text marked with a colour, or without it if it was that one. */
@@ -409,23 +487,78 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         save(l)
     }
 
-    fun picture(bytes: ByteArray, name: String) {
-        val at = current
-        at?.let(::write)
-        val after = at?.id ?: lines.lastOrNull()?.id
+    /** Where something is put, when what asks for it takes the cursor meanwhile. */
+    var into: String? = null
+
+    /** [f] puts a block called `next` after the one with the cursor, or at the end. */
+    private fun put(then: (String) -> Unit = {}, stay: Boolean = false, f: (after: String?, next: String) -> Unit) {
+        val at = lines.firstOrNull { it.id == into } ?: current
+        into = null
         val next = UUID.randomUUID().toString()
+        val after = at?.id ?: lines.lastOrNull()?.id
+        at?.let(::write)
+        focus = if (stay) next else null
         again = true
-        act { nb.addPicture(id, after, bytes, name, next) }
+        act({ then(next) }) { f(after, next) }
     }
 
+    fun picture(bytes: ByteArray, name: String) = put { after, next -> nb.addPicture(id, after, bytes, name, next) }
+
     /** [file], a copy of ours that goes afterwards. */
-    fun file(file: File) {
-        val at = current
-        at?.let(::write)
-        val after = at?.id ?: lines.lastOrNull()?.id
-        val next = UUID.randomUUID().toString()
-        again = true
-        act { try { nb.addFile(id, after, file.path, next) } finally { file.delete() } }
+    fun file(file: File) = put { after, next -> try { nb.addFile(id, after, file.path, next) } finally { file.delete() } }
+
+    /** A web, a card or shown. What a card says of it is asked once, and comes when it comes. */
+    fun web(kind: String, url: String) = put({ next ->
+        if (kind == "bookmark") scope.launch { withContext(Dispatchers.IO) { runCatching { nb.keepWeb(id, next) } }; reload() }
+    }) { after, next -> nb.addWeb(id, after, kind, url, next) }
+
+    /** The picture at an address: it is kept in the notebook, like any other. */
+    fun webPicture(url: String) {
+        scope.launch {
+            try {
+                val p = withContext(Dispatchers.IO) { app.folio.core.webPicture(url) }
+                picture(p.bytes, p.name)
+            } catch (e: Problem) { phone.notice = e.said }
+        }
+    }
+
+    /** The article at an address, as a page under this one. */
+    fun webPage(url: String) {
+        phone.notice = tr("editor-blocks-web-saving")
+        scope.launch {
+            try {
+                val made = withContext(Dispatchers.IO) { nb.saveWeb(url, id) }
+                phone.notice = null
+                phone.look()
+                phone.go(Place.Page(made))
+            } catch (e: Problem) { phone.notice = e.said }
+        }
+    }
+
+    fun inside(of: String) = put { after, next -> nb.addPageEmbed(id, after, of, next) }
+
+    /** A page under this one, which is opened to name it. */
+    fun child() {
+        var made: String? = null
+        put({ phone.look(); made?.let { phone.go(Place.Page(it)) } }) { after, next -> made = nb.addChild(id, after, next) }
+    }
+
+    /** What is being looked for after a `/` or an `@`, from [from] to the cursor. */
+    class Seek(val mark: Char, val from: Int, val ask: String)
+
+    val seek: Seek? get() {
+        val l = current?.takeIf { it.row.writable && it.row.kind != "code" && it.state.selection.collapsed } ?: return null
+        val t = l.text.take(l.cursor)
+        val i = t.lastIndexOfAny(charArrayOf('/', '@'))
+        if (i < 0 || i > 0 && !t[i - 1].isWhitespace()) return null
+        return Seek(t[i], i, t.substring(i + 1)).takeIf { s -> s.ask.none { it.isWhitespace() } }
+    }
+
+    /** The `/word` goes: it was only to look for something. */
+    fun drop(s: Seek) {
+        val l = current ?: return
+        l.put(l.text.removeRange(s.from, l.cursor), s.from)
+        save(l)
     }
 
     /** The source of a drawing. */
@@ -442,15 +575,7 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     }
 
     /** A block of [kind] after the one with the cursor, or at the end. */
-    fun add(kind: String, then: (String) -> Unit = {}) {
-        val at = current
-        val next = UUID.randomUUID().toString()
-        focus = if (kind in THINGS) null else next
-        again = true
-        val after = at?.id ?: lines.lastOrNull()?.id
-        at?.let(::write)
-        act({ then(next) }) { nb.add(id, after, kind, "", null, next) }
-    }
+    fun add(kind: String, then: (String) -> Unit = {}) = put(then, kind !in THINGS) { after, next -> nb.add(id, after, kind, "", null, next) }
 
     /** Below the last block: an empty paragraph to write in. */
     fun tail() {
@@ -458,21 +583,29 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         val l = lines.lastOrNull()
         if (l != null && l.row.writable && l.row.task == null && l.text.isEmpty()) focus = l.id else {
             focus = null
+            into = null
             add("paragraph")
         }
     }
 
+    /** What is selected leads to [to]; with nothing selected, the address itself is written. */
+    fun link(l: Line, to: String) {
+        val way = to.trim().let { if (it.isEmpty() || ':' in it.substringBefore('/')) it else "https://$it" }.replace(" ", "%20").replace(")", "%29")
+        val (a, b) = l.field.selection.min to l.field.selection.max
+        if (way.isNotEmpty()) insert(l, "[${l.field.text.substring(a, b).ifEmpty { to.trim() }}]($way)")
+    }
+
     /** [mark] around what is selected, or around the cursor. */
-    fun wrap(l: Line, mark: String) {
+    fun wrap(l: Line, mark: String, end: String = mark) {
         val (a, b) = l.field.selection.min to l.field.selection.max
         val t = l.field.text
-        l.field = TextFieldValue(t.substring(0, a) + mark + t.substring(a, b) + mark + t.substring(b), TextRange(a + mark.length, b + mark.length))
+        l.field = TextFieldValue(t.substring(0, a) + mark + t.substring(a, b) + end + t.substring(b), TextRange(a + mark.length, b + mark.length))
         save(l)
     }
 
     companion object {
         val HIGHLIGHT = Regex("==(?:\\{([a-z]+)\\})?(.+)==")
-        val THINGS = setOf("divider", "canvas", "column_list", "template_button", "table", "kanban", "database", "equation", "mermaid")
+        val THINGS = setOf("divider", "toc", "breadcrumb", "canvas", "column_list", "template_button", "table", "kanban", "database", "drive", "equation", "mermaid")
         val LISTS = setOf("bullet", "numbered", "todo")
         val SHORTCUTS = listOf("### " to "h3", "## " to "h2", "# " to "h1", "- " to "bullet", "* " to "bullet", "1. " to "numbered", "[] " to "todo", "[ ] " to "todo", "> " to "quote")
     }

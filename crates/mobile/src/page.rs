@@ -2,12 +2,14 @@
 
 use anyhow::{Context as _, Result, ensure};
 use folio_core::{Block, Highlight};
+use folio_quill::writer;
+use folio_store::attachments::attachment_hash_from_path;
 use folio_store::merge::{map_offset, merge_block_text, text_edits};
 use folio_store::{BlockPatch, Store};
 use serde_json::{Map, Value};
 
 /// What can be written on the phone; the rest is only shown.
-const TEXTS: &[&str] = &["paragraph", "h1", "h2", "h3", "bullet", "numbered", "todo", "quote", "callout", "toggle", "code"];
+pub(crate) const TEXTS: &[&str] = &["paragraph", "h1", "h2", "h3", "bullet", "numbered", "todo", "quote", "callout", "toggle", "code"];
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct BlockRow {
@@ -25,12 +27,25 @@ pub struct BlockRow {
     pub task: Option<TaskLook>,
     /// The attachment of a picture.
     pub picture: Option<String>,
+    /// The attachment of the icon of a web, and what it says of itself.
+    pub badge: Option<String>,
+    pub detail: Option<String>,
     /// That of a file, a sound or a film.
     pub file: Option<String>,
     /// Where it goes when it is touched: a page of Folio's or an address.
     pub way: Option<String>,
     /// Of what is only shown: its kind and what can be read in it.
     pub label: String,
+    /// It is a synced block: in how many pages it is. 0: it is not one.
+    pub twins: u32,
+    /// How its text is painted (`folio_interop::look`): the colour of the words, what is behind them, and how big.
+    pub tint: Option<String>,
+    pub ground: Option<String>,
+    pub scale: f32,
+    /// The language of a block of code.
+    pub language: Option<String>,
+    /// How much of the width a picture takes, of 1.
+    pub wide: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -89,6 +104,8 @@ pub struct Piece {
     pub bold: bool,
     pub italic: bool,
     pub code: bool,
+    /// An equation: its source.
+    pub math: bool,
     pub strike: bool,
     pub underline: bool,
     /// `yellow`, `green`…
@@ -103,7 +120,8 @@ pub fn pieces(text: &str) -> Vec<Piece> {
             text: s.text,
             bold: s.marks.bold,
             italic: s.marks.italic,
-            code: s.marks.code || s.marks.math,
+            code: s.marks.code,
+            math: s.marks.math,
             strike: s.marks.strike,
             underline: s.marks.underline,
             highlight: s.marks.highlight.map(|h: Highlight| h.id().to_string()),
@@ -134,7 +152,9 @@ fn label(b: &Block) -> String {
     let kind = if folio_i18n::has(&id) { folio_i18n::tr(&id) } else { folio_i18n::tr!("editor-blocks-kind-other") };
     let words = match b.kind.as_str() {
         "database" | "canvas" => folio_store::readable::readable_text(&b.kind, &b.text).and_then(|t| t.lines().next().map(str::to_string)),
-        "bookmark" | "embed" | "drive" | "file" | "audio" | "video" => Some(b.text.clone()).filter(|t| !t.trim().is_empty() && !t.starts_with("attachments/")).or_else(|| ["title", "name", "url"].iter().find_map(|k| str_of(&b.extra, k))),
+        "systemMedia" => Some(folio_core::heard::read(&b.text)).map(|(t, by)| [t, by].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")).filter(|t| !t.is_empty()),
+        "drive" => folio_interop::drive_data::DriveData::parse(&b.text).map(|d| d.summary()),
+        "bookmark" | "embed" | "spotify" | "file" | "audio" | "video" => Some(b.text.clone()).filter(|t| !t.trim().is_empty() && !t.starts_with("attachments/")).or_else(|| ["title", "name", "url"].iter().find_map(|k| str_of(&b.extra, k))),
         _ => json(&b.text).and_then(|m| str_of(&m, "title")),
     };
     match words.filter(|w| !w.trim().is_empty()) {
@@ -164,7 +184,9 @@ pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
             };
             let done = b.checked == Some(true) || task.as_ref().is_some_and(|m| m.get("status").and_then(Value::as_str) == Some("done"));
             let known = task.is_some() || TEXTS.contains(&b.kind.as_str());
+            let look = if known && task.is_none() { folio_interop::look::read(&b.extra) } else { Default::default() };
             BlockRow {
+                twins: 0,
                 id: b.id.clone(),
                 kind: b.kind.clone(),
                 text,
@@ -172,15 +194,39 @@ pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
                 done,
                 writable: writes && known,
                 number,
-                icon: (b.kind == "callout").then(|| str_of(&b.extra, "icon")).flatten(),
+                icon: (b.kind == "callout").then(|| crate::more::icon(str_of(&b.extra, "icon"))).flatten(),
                 task: task.as_ref().map(|m| TaskLook { due: str_of(m, "dueDate"), status: status_of(m), priority: str_of(m, "priority") }),
-                picture: (b.kind == "image").then(|| str_of(&b.extra, "src").or_else(|| Some(b.text.clone())).and_then(|s| folio_store::attachments::attachment_hash_from_path(&s))).flatten(),
+                picture: match b.kind.as_str() {
+                    "image" => str_of(&b.extra, "src").or_else(|| Some(b.text.clone())),
+                    "bookmark" => str_of(&b.extra, "image"),
+                    _ => None,
+                }
+                .and_then(|s| attachment_hash_from_path(&s)),
+                badge: (b.kind == "bookmark").then(|| str_of(&b.extra, "icon")).flatten().and_then(|s| attachment_hash_from_path(&s)),
+                detail: (b.kind == "bookmark").then(|| str_of(&b.extra, "description")).flatten(),
                 file: crate::rich::file_of(b),
                 way: crate::rich::way_of(b),
+                tint: look.text.as_deref().and_then(folio_interop::look::canon).map(Into::into),
+                ground: look.bg.as_deref().and_then(folio_interop::look::canon).map(Into::into),
+                scale: look.scale,
+                language: (b.kind == "code").then(|| folio_interop::code::effective_language(b.extra.get("codeLanguage").and_then(Value::as_str)).to_string()),
+                wide: b.extra.get("imageWidth").and_then(Value::as_f64).map_or(1., |w| w as f32).clamp(crate::put::NARROW, 1.),
                 label: if known || b.kind == "divider" { String::new() } else { label(b) },
             }
         })
         .collect()
+}
+
+/// [`rows`], and in how many pages is each of the synced blocks.
+pub fn rows_of(s: &Store, blocks: &[Block], writes: bool) -> Result<Vec<BlockRow>> {
+    let mut rows = rows(blocks, writes);
+    for b in blocks {
+        let Some(g) = str_of(&b.extra, folio_store::SYNC_GROUP).filter(|g| !g.is_empty()) else { continue };
+        if let Some(r) = rows.iter_mut().find(|r| r.id == b.id) {
+            r.twins = s.synced_pages(&g)? as u32;
+        }
+    }
+    Ok(rows)
 }
 
 fn find(s: &Store, page: &str, block: &str) -> Result<Block> {
@@ -191,7 +237,9 @@ fn find(s: &Store, page: &str, block: &str) -> Result<Block> {
 fn edit_task(s: &mut Store, page: &str, b: &Block, f: impl FnOnce(&mut Map<String, Value>)) -> Result<()> {
     let mut m = json(&b.text).context("the task cannot be read")?;
     f(&mut m);
-    s.edit_block_text(page, &b.id, &b.text, &serde_json::to_string(&m)?)?;
+    // A repeating task that is completed moves on to its next date.
+    let text = folio_interop::task_block::or_rolled(&b.text, serde_json::to_string(&m)?, crate::calendar::today());
+    s.edit_block_text(page, &b.id, &b.text, &text)?;
     Ok(())
 }
 
@@ -205,6 +253,14 @@ pub fn write(s: &mut Store, page: &str, block: &str, base: &str, text: &str) -> 
         });
     }
     s.edit_block_text(page, block, base, text)?;
+    // Once somebody writes in it, it is not only Quill's.
+    if base != text && b.extra.contains_key(writer::MARK) {
+        let mut extra = b.extra;
+        for k in [writer::MARK, writer::MARK_MODEL, writer::MARK_AT] {
+            extra.remove(k);
+        }
+        s.update_block_fields(page, block, &BlockPatch { extra: Some(extra), ..Default::default() })?;
+    }
     Ok(())
 }
 
@@ -287,18 +343,23 @@ pub fn put_with(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text
 
 /// The file a block shows is used by it.
 pub fn refer(s: &mut Store, page: &str, b: &Block) -> Result<()> {
-    let shown = if b.kind == "image" { folio_store::attachments::attachment_hash_from_path(&b.text) } else { crate::rich::file_of(b) };
+    let shown = if b.kind == "image" { attachment_hash_from_path(&b.text) } else { crate::rich::file_of(b) };
     if let Some(h) = shown {
         s.add_attachment_ref(&h, page, &b.id)?;
     }
     Ok(())
 }
 
+/// What turns into something else and back besides the text: what is written in it stays.
+const TURNS: &[&str] = &["table", "equation", "mermaid"];
+
 pub fn set_kind(s: &mut Store, page: &str, block: &str, kind: &str) -> Result<()> {
-    ensure!(TEXTS.contains(&kind), "not a kind of text");
+    let turns = |k: &str| TEXTS.contains(&k) || TURNS.contains(&k);
+    ensure!(turns(kind), "it does not turn into that");
     let b = find(s, page, block)?;
-    ensure!(TEXTS.contains(&b.kind.as_str()), "not a block of text");
-    s.update_block_fields(page, block, &BlockPatch { kind: Some(kind.into()), checked: Some((kind == "todo").then_some(b.checked == Some(true))), ..Default::default() })?;
+    ensure!(turns(&b.kind), "it does not turn into anything");
+    let text = folio_core::table::Table::converted(&b.text, b.kind == "table", kind == "table");
+    s.update_block_fields(page, block, &BlockPatch { kind: Some(kind.into()), text: (text != b.text).then_some(text), checked: Some((kind == "todo").then_some(b.checked == Some(true))), ..Default::default() })?;
     Ok(())
 }
 
@@ -395,12 +456,13 @@ pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &st
             }
             b.text = serde_json::to_string(&m)?;
         }
-        "divider" => {}
+        "divider" | "toc" | "breadcrumb" => {}
         "canvas" => b.text = folio_core::canvas::CanvasData::default().encode(),
         "table" => b.text = folio_core::table::Table::empty(3, 2).encode(),
         // Its columns are the usual ones.
         "kanban" => {}
         "database" => b.text = folio_core::database::Database::empty().encode(),
+        "drive" => b.text = folio_interop::drive_data::DriveData::default().encode(),
         "equation" | "mermaid" => {}
         "column_list" => b.text = folio_interop::composite::Columns::empty(&mut || folio_interop::composite::new_inner_id("m")).encode(),
         "template_button" => b.text = folio_interop::composite::Template::default_new().encode(),
@@ -408,6 +470,9 @@ pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &st
     }
     let last = s.load_blocks(page)?.last().map(|b| b.id.clone());
     s.insert_block_between(page, after.or(last.as_deref()), None, &b)?;
+    if !TEXTS.contains(&kind) && kind != "task" {
+        crate::put::drop_empty(s, page, after)?;
+    }
     Ok(())
 }
 
@@ -426,6 +491,10 @@ pub struct Task {
     /// Minutes since midnight, if it is due at a time.
     pub minute: Option<u32>,
     pub priority: Option<String>,
+    #[uniffi(default)]
+    pub tags: Vec<String>,
+    #[uniffi(default)]
+    pub assignee: Option<String>,
 }
 
 impl Task {
@@ -441,6 +510,8 @@ impl Task {
             done: t.done,
             due: t.due,
             priority: t.priority.map(|p| format!("{p:?}").to_lowercase()),
+            tags: t.tags,
+            assignee: t.assignee,
         }
     }
 }

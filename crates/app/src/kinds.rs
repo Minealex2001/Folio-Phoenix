@@ -57,13 +57,15 @@ pub struct KindsState {
     pub drive: crate::drive_glue::DriveState,
     /// Canvas blocks (`canvas_host.rs`).
     pub cv: crate::canvas_host::CanvasState,
+    /// Files seen in the page (`media_host.rs`).
+    pub media: crate::media_host::MediaState,
     /// «Página incrustada» blocks (`page_embed_glue.rs`).
     pub embeds: crate::page_embed_glue::EmbedState,
 }
 
 impl KindsState {
     pub fn new() -> Self {
-        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()), boards: HashMap::new(), boards_dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default(), drive: crate::drive_glue::DriveState::new(), cv: Default::default(), embeds: Default::default() }
+        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()), boards: HashMap::new(), boards_dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default(), drive: crate::drive_glue::DriveState::new(), cv: Default::default(), media: Default::default(), embeds: Default::default() }
     }
 }
 
@@ -72,6 +74,8 @@ impl KindsState {
 pub struct KindUi {
     pub file: Option<FileState>,
     pub image: Option<ImgState>,
+    /// Bookmarks: the web's own icon.
+    pub icon: Option<ImgState>,
     /// Breadcrumb blocks: the page's ancestors (page id, title).
     pub crumbs: Vec<(String, gpui::SharedString)>,
     /// Table of contents blocks: level 1-3, block id and text of every heading.
@@ -89,6 +93,10 @@ pub struct KindUi {
     pub database_full: bool,
     /// Canvas blocks: the canvas and whether it is shown full screen.
     pub canvas: Option<(gpui::Entity<crate::canvas_view::CanvasView>, bool)>,
+    /// A file seen in the page, and whether it is shown full screen.
+    pub media: Option<(gpui::AnyView, bool)>,
+    /// It has just been put in the page: how is it seen?
+    pub media_ask: bool,
     /// «Página incrustada» blocks: the live page view (`page_embed.rs`).
     pub embed: Option<gpui::AnyView>,
 }
@@ -158,19 +166,28 @@ pub fn row_ui(page: &PageView, block: &DocBlock) -> Option<KindUi> {
         _ => {}
     }
     if &**name == "bookmark" {
-        if let Some(img) = crate::bookmark::read(block).image.filter(|u| crate::attach::is_http_url(u)) {
-            // Only when the setting allows remote pictures (or the user asked for this one).
-            if page.remote_ok(&img) {
-                let mut map = page.ext.images.borrow_mut();
-                let st = map.entry(img.clone()).or_insert_with(|| {
-                    page.ext.pending_images.borrow_mut().push((img.clone(), Source::Remote(img.clone())));
-                    ImgState::Loading
-                });
-                ui.image = Some(st.clone());
+        let bm = crate::bookmark::read(block);
+        let picture = |address: Option<String>| {
+            let address = address?;
+            let src = image::classify(&address);
+            // From the web only when the setting allows remote pictures (or the user asked for this one).
+            if matches!(src, Source::Remote(_)) && !page.remote_ok(&address) {
+                return None;
             }
-        }
+            let key = crate::page_ext::image_key(&src)?;
+            let mut map = page.ext.images.borrow_mut();
+            let st = map.entry(key.clone()).or_insert_with(|| {
+                page.ext.pending_images.borrow_mut().push((key, src));
+                ImgState::Loading
+            });
+            Some(st.clone())
+        };
+        ui.image = picture(bm.image);
+        ui.icon = picture(bm.icon);
         return Some(ui);
     }
+    ui.media = crate::media_host::row(page, block.uid);
+    ui.media_ask = page.ext.k.media.asking.contains(&block.uid);
     let url = block.extra.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let src = image::classify(&url);
     if src == Source::Empty {
@@ -410,7 +427,9 @@ impl PageView {
                     *sink.borrow_mut() = doc.blocks[j].id.clone();
                     Some(trailing_paragraph(doc, j, now))
                 });
-                attach::record_ref(&writer, stored.hash, page, new_id.borrow().clone());
+                let id = new_id.borrow().clone();
+                p.ask_how_seen(cx, std::slice::from_ref(&id));
+                attach::record_ref(&writer, stored.hash, page, id);
             })
             .ok();
         })
@@ -445,6 +464,8 @@ impl PageView {
             SlashAction::Audio => KindSpec { name: "audio", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Video => KindSpec { name: "video", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Embed => KindSpec { name: "embed", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Toc => KindSpec { name: "toc", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Breadcrumb => KindSpec { name: "breadcrumb", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::PageEmbed => KindSpec { name: crate::page_embed_data::KIND, text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Drive => KindSpec { name: "drive", text: crate::drive_data::DriveData::default().encode(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Columns => KindSpec { name: "column_list", text: crate::composite_view::new_columns_text(), extra: Vec::new(), pick: false, edit_title: false },
@@ -514,11 +535,35 @@ impl PageView {
         true
     }
 
+    /// A song of the player (`kind`: Spotify's, or of another application), after the block being edited (in it, if it is empty) or at the end.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn add_music(&mut self, kind: &'static str, title: String, url: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hdr.locked {
+            return;
+        }
+        let at = self.editing_ix().or(self.doc.blocks.len().checked_sub(1));
+        self.structural(window, cx, move |doc, now| {
+            let spec = move |extra: &mut Map<String, Value>| {
+                if let Some(u) = &url {
+                    extra.insert("url".into(), Value::from(u.clone()));
+                }
+            };
+            let blank = at.filter(|i| doc.blocks.get(*i).is_some_and(|b| b.kind.is_text() && text::is_blank(&b.source)));
+            let j = match blank {
+                Some(i) => replace_with(doc, i, kind, title, &spec, now)?,
+                None => insert_kind(doc, at, kind, title, &spec, now)?,
+            };
+            Some(trailing_paragraph(doc, j, now))
+        });
+    }
+
     /// The pasted URL becomes a bookmark (this empty block is converted).
     pub(crate) fn url_to_bookmark(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.editing_ix() else { return };
         self.close_slash(cx);
         let host = crate::paste::host_of(&url).unwrap_or(&url).to_string();
+        let (uid, address) = (Rc::new(std::cell::Cell::new(None)), url.clone());
+        let made = uid.clone();
         self.structural(window, cx, move |doc, now| {
             let u = url.clone();
             let j = replace_with(
@@ -531,17 +576,81 @@ impl PageView {
                 },
                 now,
             )?;
+            made.set(Some(doc.blocks[j].uid));
             Some(trailing_paragraph(doc, j, now))
         });
+        if let Some(uid) = uid.get() {
+            self.keep_web(uid, address, cx);
+        }
+    }
+
+    /// A bookmark just made asks its web, once, for its title, what it is about, its icon and its picture, and keeps
+    /// them in the notebook. What the user has written meanwhile stays.
+    fn keep_web(&mut self, uid: u64, url: String, cx: &mut Context<Self>) {
+        let (Some(writer), Some(page)) = (self.writer.clone(), self.page_id.clone()) else { return };
+        cx.spawn(async move |this, cx| {
+            let (w, asked) = (writer.clone(), url.clone());
+            let got = cx
+                .background_spawn(async move {
+                    let k = crate::embed_preview::keep(&asked).ok()?;
+                    let store = |bytes: Option<Vec<u8>>| bytes.and_then(|b| attach::store_incoming(&w, attach::Incoming::Bytes { bytes: b, name: None }).ok()).map(|s| s.0);
+                    let (image, icon) = (store(k.image), store(k.icon));
+                    Some((k.preview, image, icon))
+                })
+                .await;
+            let Some((preview, image, icon)) = got else { return };
+            this.update(cx, |p, cx| {
+                if p.page_id.as_deref() != Some(page.as_str()) || p.hdr.locked {
+                    return;
+                }
+                let Some(ix) = p.doc.index_of(uid) else { return };
+                let mut nb = p.doc.blocks[ix].clone();
+                // Changed to another one meanwhile.
+                if nb.extra.get("url").and_then(Value::as_str) != Some(url.as_str()) {
+                    return;
+                }
+                let untitled = nb.source.trim().is_empty() || Some(nb.source.as_str()) == crate::paste::host_of(&url);
+                if let Some(t) = preview.title.filter(|_| untitled) {
+                    nb.source = t;
+                }
+                let mut put = |key: &str, v: Option<String>| match v {
+                    Some(v) => drop(nb.extra.insert(key.into(), Value::from(v))),
+                    None => drop(nb.extra.remove(key)),
+                };
+                put("description", preview.detail);
+                put("image", image.as_ref().map(|s| s.path.clone()));
+                put("icon", icon.as_ref().map(|s| s.path.clone()));
+                nb.refresh();
+                let id = nb.id.clone();
+                let caret = Caret { uid, sel: 0..0 };
+                let now = p.now_ms();
+                p.doc.history.seal();
+                p.doc.splice(ix, 1, vec![nb], caret.clone(), caret, Class::Discrete, now);
+                p.doc.history.seal();
+                p.rows_dirty = true;
+                p.remeasure_block(ix);
+                p.content_changed(cx);
+                for s in [image, icon].into_iter().flatten() {
+                    attach::record_ref(&writer, s.hash, page.clone(), id.clone());
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The pasted URL becomes an embed card with a preview (this empty block is converted).
     pub(crate) fn url_to_embed(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.editing_ix() else { return };
         self.close_slash(cx);
+        // The address of a video or a sound is played here.
+        let kind = match crate::file_block::kind_for_name(&crate::file_block::name_of(&url)) {
+            "file" => "embed",
+            k => k,
+        };
         self.structural(window, cx, move |doc, now| {
             let u = url.clone();
-            let j = replace_with(doc, ix, "embed", String::new(), &move |extra: &mut Map<String, Value>| {
+            let j = replace_with(doc, ix, kind, String::new(), &move |extra: &mut Map<String, Value>| {
                 extra.insert("url".into(), Value::from(u.clone()));
             }, now)?;
             Some(trailing_paragraph(doc, j, now))
@@ -589,6 +698,7 @@ impl PageView {
         let now = self.now_ms();
         let mut nb = self.doc.blocks[ix].clone();
         let is_bookmark = matches!(&nb.kind, Kind::Other(n) if &**n == "bookmark");
+        let before = nb.extra.get("url").and_then(Value::as_str).map(str::to_string);
         let old_host = nb.extra.get("url").and_then(|v| v.as_str()).and_then(|u| crate::paste::host_of(u)).map(str::to_string);
         nb.extra.insert("url".into(), Value::from(url.clone()));
         if is_bookmark && (nb.source.trim().is_empty() || Some(nb.source.as_str()) == old_host.as_deref()) {
@@ -602,6 +712,9 @@ impl PageView {
         self.rows_dirty = true;
         self.remeasure_block(ix);
         self.content_changed(cx);
+        if is_bookmark && before.as_deref() != Some(url.as_str()) {
+            self.keep_web(uid, url, cx);
+        }
     }
 
     pub(crate) fn render_address_popover(&self, uid: u64, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -635,6 +748,7 @@ impl PageView {
 
     /// The "Apariencia" popover: colour swatches, background swatches, size steps and reset.
     pub(crate) fn render_appearance_menu(&self, uid: u64, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // It stays open while colours are tried: the block itself is the preview.
         let ix = self.doc.index_of(uid)?;
         let cur = appearance::of(&self.doc.blocks[ix]);
         let tk = tokens(cx).clone();
@@ -661,7 +775,6 @@ impl PageView {
             let cur = cur.clone();
             move |this, _, _, cx| {
                 this.set_appearance(uid, &cur.clone().with_text(None), cx);
-                this.close_block_menu(cx);
             }
         }));
         texts = texts.child(no_color);
@@ -675,7 +788,6 @@ impl PageView {
                     .font_weight(gpui::FontWeight::BOLD)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_appearance(uid, &cur.clone().with_text(Some(role)), cx);
-                        this.close_block_menu(cx);
                     })),
             );
         }
@@ -684,7 +796,6 @@ impl PageView {
             let cur = cur.clone();
             move |this, _, _, cx| {
                 this.set_appearance(uid, &cur.clone().with_bg(None), cx);
-                this.close_block_menu(cx);
             }
         }));
         bgs = bgs.child(none);
@@ -694,7 +805,6 @@ impl PageView {
             let cur = cur.clone();
             bgs = bgs.child(swatch(("ap-b", n), fill, border, selected, label, None).on_click(cx.listener(move |this, _, _, cx| {
                 this.set_appearance(uid, &cur.clone().with_bg(Some(role)), cx);
-                this.close_block_menu(cx);
             })));
         }
         let mut sizes = div().flex().gap(tk.space_1);
@@ -717,14 +827,12 @@ impl PageView {
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_appearance(uid, &cur.clone().with_scale(f), cx);
-                        this.close_block_menu(cx);
                     })),
             );
         }
         let reset = MenuItem::new(tr!("editor-blocks-reset")).id(("ap-reset", 0usize)).icon(IconName::Undo2).disabled(cur.is_default()).on_click(cx.listener(
             move |this, _, _, cx| {
                 this.set_appearance(uid, &Appearance::default(), cx);
-                this.close_block_menu(cx);
             },
         ));
         let pop = Popover::new()
@@ -846,6 +954,20 @@ impl PageView {
                     .entry(MenuLabel::new(tr!("editor-blocks-file")))
                     .entry(item(&tr!("editor-blocks-open"), IconName::ExternalLink, |p, u, cx| p.open_file_block(u, cx), cx))
                     .entry(item(&tr!("editor-blocks-save-as"), IconName::Download, |p, u, cx| p.save_file_block(u, cx), cx));
+                if crate::media_host::can(b) {
+                    let seen = crate::media_host::in_page(b);
+                    let (label, icon) = if seen { (tr!("media-as-file"), IconName::File) } else { (tr!("media-in-page"), IconName::FileText) };
+                    menu = menu.entry(MenuItem::new(label).icon(icon).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_block_menu(cx);
+                        this.set_in_page(uid, !seen, cx);
+                    })));
+                    if seen && crate::media_host::is_pdf(b) {
+                        menu = menu.entry(MenuItem::new(tr!("media-pdf-bring-text")).icon(IconName::FileText).on_click(cx.listener(move |this, _, window, cx| {
+                            this.close_block_menu(cx);
+                            this.bring_pdf_text(uid, window, cx);
+                        })));
+                    }
+                }
             }
             _ => return None,
         }
@@ -879,6 +1001,7 @@ impl PageView {
     /// Forget the copies of attachments made for the default application (a notebook was opened).
     pub(crate) fn purge_open_copies(&self) {
         attach::purge_temp(&open_dir(self.ext.cache_dir.as_deref()), Duration::ZERO);
+        attach::purge_temp(&open_dir(self.ext.cache_dir.as_deref()).with_file_name("play"), Duration::ZERO);
     }
 }
 
@@ -897,15 +1020,7 @@ pub struct KindSpec {
     pub edit_title: bool,
 }
 
-/// An address typed by the user: `http(s)` as is, a bare `host.tld/path` gets `https://`.
-pub fn normalize_address(s: &str) -> Option<String> {
-    let s = s.trim();
-    if crate::attach::is_http_url(s) {
-        return Some(s.to_string());
-    }
-    let bare = !s.is_empty() && !s.contains("://") && !s.chars().any(char::is_whitespace) && s.split('/').next().is_some_and(|h| h.contains('.') && !h.starts_with('.') && !h.ends_with('.'));
-    bare.then(|| format!("https://{s}"))
-}
+pub use folio_web::preview::typed_address as normalize_address;
 
 /// Replace block `ix` (kept id) by a block of kind `name` with `text` and the extras `spec` sets.
 /// Returns the index of the block.
@@ -1071,7 +1186,7 @@ pub(crate) fn highlight_button(
 ) -> AnyElement {
     let t = tokens(cx).clone();
     let colour = crate::theme::mark(&cx.global::<crate::theme::Theme>().marks, crate::editor::last_highlight());
-    let tip = format!("Resaltar ({})", crate::wording::shortcut("Mod+Mayús+H"));
+    let tip = format!("Resaltar ({})", crate::keymap::text("highlight"));
     let part = |sub: &'static str| {
         folio_ui::tap((id, if sub == "m" { 0usize } else { 1 }))
             .h(px(28.))

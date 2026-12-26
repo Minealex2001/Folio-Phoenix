@@ -43,7 +43,7 @@ on:
         options: [nightly, beta, stable]
         default: nightly
       sistemas:
-        description: "Sistemas: windows macos linux android web cloud, o «todo»"
+        description: "Sistemas: windows macos linux android web cloud store, o «todo»"
         type: string
         default: "todo"
 
@@ -61,6 +61,9 @@ env:
   # Baked into the binaries (crates/update/src/channel.rs): nightly is a separate app with its own data.
   # Schedule and cloud/** pushes have no input, so they are nightly.
   FOLIO_CHANNEL: ${{ inputs.channel || 'nightly' }}
+  # Signing in to Google Calendar (docs/REGISTRO_GOOGLE.md). Empty until the owner registers Folio: then it is «Próximamente».
+  FOLIO_GOOGLE_CLIENT_ID: ${{ vars.FOLIO_GOOGLE_CLIENT_ID }}
+  FOLIO_GOOGLE_CLIENT_SECRET: ${{ secrets.FOLIO_GOOGLE_CLIENT_SECRET }}
   # Which systems this run builds (schedule and pushes: all of them); tools/ci/publish.sh reads it. The jobs'
   # `if` cannot read `env` (https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability).
   SISTEMAS: ${{ (!inputs.sistemas || inputs.sistemas == 'todo') && 'windows macos linux android web cloud' || inputs.sistemas }}
@@ -112,7 +115,7 @@ jobs:
 
   windows:
     needs: meta
-    if: (!inputs.sistemas || inputs.sistemas == 'todo' || contains(inputs.sistemas, 'windows'))
+    if: (!inputs.sistemas || inputs.sistemas == 'todo' || contains(inputs.sistemas, 'windows') || contains(inputs.sistemas, 'store'))
     runs-on: windows-latest
     env:
       FOLIO_VERSION: ${{ needs.meta.outputs.version }}
@@ -376,6 +379,28 @@ jobs:
         with:
           name: windows
           path: dist/${{ needs.meta.outputs.base }}-windows-x64-setup.exe
+      # The Microsoft Store package (docs/MICROSOFT_STORE.md), never published here: the owner uploads it to Partner Center.
+      # It is always «Folio», not Folio Nightly: from a Nightly its folio.exe is built again.
+      - name: Build Folio for the Microsoft Store
+        if: contains(inputs.sistemas, 'store') && env.FOLIO_CHANNEL == 'nightly'
+        env:
+          FOLIO_CHANNEL: beta
+          FOLIO_VERSION: ""
+        run: cargo build --release -p folio-app
+      - name: Microsoft Store package
+        if: contains(inputs.sistemas, 'store') || env.FOLIO_CHANNEL != 'nightly'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Copy-Item target\release\folio.exe dist\stage\folio.exe
+          $v = (Get-Item dist\stage\folio.exe).VersionInfo.ProductVersion
+          ./tools/windows/msix.ps1 -Stage dist\stage -Version $v
+          ./tools/ci/store-package.ps1 (Get-Item dist\store\*.msix).FullName
+      - uses: actions/upload-artifact@v7
+        if: contains(inputs.sistemas, 'store') || env.FOLIO_CHANNEL != 'nightly'
+        with:
+          name: microsoft-store
+          path: dist/store/*
 
   macos:
     needs: meta

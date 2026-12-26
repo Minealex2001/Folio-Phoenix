@@ -1,0 +1,24 @@
+cal-accounts-http-only = Só são aceitos endereços http e https
+cal-accounts-bad-url = O endereço não é válido
+cal-accounts-timeout = O servidor não respondeu a tempo
+cal-accounts-no-host = Servidor não encontrado
+cal-accounts-offline = Sem conexão com o servidor
+cal-accounts-cut-off = A resposta do servidor foi cortada ou é grande demais
+cal-accounts-apple-password = A Apple não aceita essa senha. Use uma senha específica de app, não a do seu Apple ID.
+cal-accounts-ms-denied = A Microsoft não deu acesso aos calendários desta conta.
+cal-accounts-server-denied = O servidor não aceita esse usuário ou essa senha.
+cal-accounts-connect-failed = Não foi possível conectar: { $detail }
+cal-accounts-no-calendars = Nenhum calendário encontrado nesse endereço: { $detail }
+cal-accounts-no-account-type = Este tipo de conta não está disponível
+cal-accounts-ms-no-session = A Microsoft não permitiu manter a sessão iniciada
+cal-accounts-other-account = Você entrou como { $now }. Esta conta é { $was }: tente de novo com ela.
+cal-accounts-no-answer = o caderno não respondeu
+cal-accounts-read-secret-failed = Não foi possível ler o acesso salvo: { $detail }
+cal-accounts-save-secret-failed = Não foi possível salvar o acesso: { $detail }
+cal-accounts-no-source-account = Este calendário não é de nenhuma conta
+cal-accounts-account-gone = A conta não existe mais
+cal-accounts-sign-in-again = É preciso fazer login de novo
+cal-accounts-no-stored-access = não há acesso salvo
+
+cal-accounts-google-denied = O Google não deu acesso aos calendários desta conta.
+cal-accounts-google-no-session = O Google não permitiu manter a sessão iniciada

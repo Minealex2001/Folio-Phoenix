@@ -506,7 +506,7 @@ impl Db {
         let (plan_id, plan) = self.plan_of(account)?;
         let recovery_ms =
             self.conn.query_row("SELECT updated_at FROM account_slots WHERE account_id = ?1 AND kind = ?2", params![account.to_string(), SlotKind::Recovery.text()], |r| r.get(0)).optional()?;
-        Ok(Some(AccountSpace { email, used_bytes: self.used_bytes(account)?, quota_bytes: self.quota_of(account, default_quota)?, recovery_ms, plan: Some(plan.info(&plan_id)), plans_at: None, paid: self.paid_plan(account)? }))
+        Ok(Some(AccountSpace { email, name: Some(self.name_of(account)?.unwrap_or_default()), used_bytes: self.used_bytes(account)?, quota_bytes: self.quota_of(account, default_quota)?, recovery_ms, plan: Some(plan.info(&plan_id)), plans_at: None, paid: self.paid_plan(account)? }))
     }
 
     // ------------------------------------------------------------ email codes
@@ -657,6 +657,16 @@ impl Db {
     }
 
     // ------------------------------------------------------------ passkeys
+
+    /// How the person wants to be called.
+    pub fn name_of(&self, account: Uuid) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT display_name FROM accounts WHERE id = ?1", [account.to_string()], |r| r.get(0)).optional()?.flatten())
+    }
+
+    pub fn set_name(&self, account: Uuid, name: &str) -> Result<()> {
+        self.conn.execute("UPDATE accounts SET display_name = ?2 WHERE id = ?1", params![account.to_string(), (!name.is_empty()).then_some(name)])?;
+        Ok(())
+    }
 
     pub fn email_of(&self, account: Uuid) -> Result<Option<String>> {
         Ok(self.conn.query_row("SELECT email FROM accounts WHERE id = ?1", [account.to_string()], |r| r.get(0)).optional()?)

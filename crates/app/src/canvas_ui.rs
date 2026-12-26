@@ -2,7 +2,6 @@
 //! folio_i18n::tr_static!("views-canvas-fullscreen")) and, full screen, the top bar, the tool palette, the bar for the
 //! selection, zoom, undo, search, popovers and the text editor placed over a node.
 
-use folio_i18n::tr;
 use folio_core::canvas::{self as cv, ColorChoice, EdgeStyle, NodeType, ShapeType, Template};
 use folio_ui::motion::{Edge, anim, pop_in, replay_id, slide_in};
 use folio_ui::primitives::{IconButton, Tooltip};
@@ -796,7 +795,7 @@ impl CanvasView {
                         .when(i == 0, |d| d.bg(t.surface_hover))
                         .hover(|d| d.bg(t.surface_hover))
                         .child(match &h.emoji {
-                            Some(e) => div().w(px(16.)).child(SharedString::from(e.clone())).into_any_element(),
+                            Some(e) => div().w(px(16.)).child(folio_ui::Glyph::new(e.clone()).size(px(16.))).into_any_element(),
                             None => Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_faint).into_any_element(),
                         })
                         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(title)))

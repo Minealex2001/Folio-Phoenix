@@ -3,6 +3,7 @@ package app.folio.ui
 import kotlinx.coroutines.withContext
 import app.folio.core.trOf
 import app.folio.core.TaskMore
+import app.folio.core.TaskStep
 import app.folio.core.TaskAct
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.ImeAction
@@ -188,24 +189,33 @@ private fun Act(icon: String, text: String, back: Color, front: Color, onClick: 
 @Composable
 fun Tasks(phone: Phone) {
     var look by rememberSaveable { mutableIntStateOf(0) }
+    var text by rememberSaveable { mutableStateOf("") }
+    var byPage by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Choose(listOf(tr("mobile-today"), tr("mobile-later"), tr("mobile-tasks-all"), tr("mobile-tasks-board")), look, Modifier.padding(16.dp, 12.dp, 16.dp, 2.dp)) { look = it }
-        if (look == 3) Board(phone) else TaskList(phone, look)
+        if (phone.open.isNotEmpty() || phone.done.isNotEmpty()) Row(Modifier.padding(16.dp, 8.dp, 16.dp, 0.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Seek(text, tr("mobile-tasks-search"), Modifier.weight(1f)) { text = it }
+            if (look != 3) IconBtn(if (byPage) "file-text" else "calendar", tr(if (byPage) "views-tasks-by-page" else "views-tasks-by-date"), on = byPage) { byPage = !byPage }
+        }
+        val words = text.trim().lowercase()
+        val fits = { t: Task -> words.isEmpty() || t.text.lowercase().contains(words) || t.pageTitle.lowercase().contains(words) || t.tags.any { it.lowercase().contains(words) } || t.assignee?.lowercase()?.contains(words) == true }
+        if (look == 3) Board(phone, fits) else TaskList(phone, look, byPage, words.isNotEmpty(), fits)
     }
 }
 
 @Composable
-private fun TaskList(phone: Phone, look: Int) {
+private fun TaskList(phone: Phone, look: Int, byPage: Boolean, seeking: Boolean, fits: (Task) -> Boolean) {
+    val (open, done) = phone.open.filter(fits) to phone.done.filter(fits)
     val today = LocalDate.now().toString()
-    val (late, now) = phone.open.filter { it.due != null && it.due!!.take(10) <= today }.partition { it.due!!.take(10) < today }
-    val next = phone.open.filter { it.due != null && it.due!!.take(10) > today }
+    val (late, now) = open.filter { it.due != null && it.due!!.take(10) <= today }.partition { it.due!!.take(10) < today }
+    val next = open.filter { it.due != null && it.due!!.take(10) > today }
     val groups: List<Pair<String, List<Task>>> = when (look) {
-        0 -> listOf(tr("mobile-late") to late, tr("mobile-today") to now + phone.done.filter { d -> d.due?.take(10) == today && now.none { it.block == d.block } })
+        0 -> listOf(tr("mobile-late") to late, tr("mobile-today") to now + done.filter { d -> d.due?.take(10) == today && now.none { it.block == d.block } })
         1 -> next.groupBy { it.due!!.take(10) }.toSortedMap().map { (d, l) -> dayText(d) to l }
-        else -> listOf(tr("mobile-late") to late, tr("mobile-today") to now, tr("mobile-later") to next, tr("mobile-task-no-date") to phone.open.filter { it.due == null }, tr("mobile-done-tasks") to phone.done.filter { d -> phone.open.none { it.block == d.block } })
-    }
+        else -> listOf(tr("mobile-late") to late, tr("mobile-today") to now, tr("mobile-later") to next, tr("mobile-task-no-date") to open.filter { it.due == null }, tr("mobile-done-tasks") to done.filter { d -> open.none { it.block == d.block } })
+    }.let { all -> if (!byPage) all else all.flatMap { it.second }.distinctBy { it.block }.groupBy { it.page to it.pageTitle }.map { (p, l) -> p.second.ifBlank { tr("mobile-untitled") } to l } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 24.dp)) {
-        if (groups.all { it.second.isEmpty() }) item { Box(Modifier.fillMaxWidth().padding(top = 70.dp), Alignment.Center) { Text(tr(if (look == 0) "mobile-today-none" else "mobile-tasks-none"), color = colors.faint) } }
+        if (groups.all { it.second.isEmpty() }) item { Box(Modifier.fillMaxWidth().padding(top = 70.dp), Alignment.Center) { Text(tr(if (seeking) "views-tasks-no-match" else if (look == 0) "mobile-today-none" else "mobile-tasks-none"), color = colors.faint) } }
         for ((name, list) in groups) {
             if (list.isEmpty()) continue
             item("- $name") { Text(name, Modifier.padding(top = 18.dp, bottom = 8.dp, start = 2.dp), colors.muted, style = MaterialTheme.typography.labelMedium) }
@@ -224,7 +234,7 @@ private val COLUMNS = listOf("todo" to "mobile-status-todo", "in_progress" to "m
 
 /** The tasks by how they are. A card held down goes where it is dropped; near the side, the board moves on its own. */
 @Composable
-private fun Board(phone: Phone) {
+private fun Board(phone: Phone, fits: (Task) -> Boolean) {
     val scroll = rememberScrollState()
     val view = LocalView.current
     var held by remember { mutableStateOf<Task?>(null) }
@@ -248,7 +258,7 @@ private fun Board(phone: Phone) {
     Box(Modifier.fillMaxSize().onGloballyPositioned { whole = it }) {
         Row(Modifier.fillMaxSize().horizontalScroll(scroll).padding(16.dp, 12.dp), Arrangement.spacedBy(10.dp)) {
             for ((status, name) in COLUMNS) {
-                val list = (if (status == "done") phone.done.filter { d -> phone.open.none { it.block == d.block } } else phone.open + phone.done).filter { it.status == status }.distinctBy { it.block }.let { if (status == "done") it.take(40) else it }
+                val list = (if (status == "done") phone.done.filter { d -> phone.open.none { it.block == d.block } } else phone.open + phone.done).filter { it.status == status && fits(it) }.distinctBy { it.block }.let { if (status == "done") it.take(40) else it }
                 val back by animateColorAsState(if (over == status) colors.accentSoft else colors.sunken, label = "over")
                 Column(Modifier.width(250.dp).onGloballyPositioned { columns[status] = it.boundsInParent() }.clip(RoundedCornerShape(16.dp)).background(back).padding(horizontal = 7.dp).padding(bottom = 7.dp)) {
                     Row(Modifier.fillMaxWidth().padding(8.dp, 11.dp)) {
@@ -294,9 +304,11 @@ private fun BoardCard(t: Task, modifier: Modifier, up: Boolean = false, onClick:
 }
 
 fun priorityName(p: String?): String? = when (p) {
-    "highest", "high" -> tr("mobile-priority-high")
+    "highest" -> tr("views-tasks-prio-highest")
+    "high" -> tr("mobile-priority-high")
     "medium" -> tr("mobile-priority-medium")
-    "low", "lowest" -> tr("mobile-priority-low")
+    "low" -> tr("mobile-priority-low")
+    "lowest" -> tr("views-tasks-prio-lowest")
     else -> null
 }
 
@@ -307,6 +319,7 @@ fun TaskSheet(phone: Phone, seen: Task, onClose: () -> Unit) {
     val t = (phone.open + phone.done).firstOrNull { it.block == seen.block } ?: seen
     var picking by remember { mutableStateOf(false) }
     var timing by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf(false) }
     val clock = t.minute?.let { "T%02d:%02d".format(it.toInt() / 60, it.toInt() % 60) }.orEmpty()
     var read by remember { mutableIntStateOf(0) }
     val more by produceState<TaskMore?>(null, t.block, read, phone.edits) { value = withContext(phone.calls) { runCatching { phone.notebook?.taskMore(t.page, t.block) }.getOrNull() } ?: value }
@@ -347,16 +360,17 @@ fun TaskSheet(phone: Phone, seen: Task, onClose: () -> Unit) {
             }
         }
         Label(tr("mobile-priority"))
-        val levels = listOf(null, "low", "medium", "high")
-        Choose(levels.map { priorityName(it) ?: tr("mobile-priority-none") }, levels.indexOf(when (t.priority) { "highest" -> "high"; "lowest" -> "low"; else -> t.priority })) { i -> phone.change { setPriority(t.page, t.block, levels[i]) } }
+        Levels(t.priority) { p -> phone.change { setPriority(t.page, t.block, p) } }
         Label(tr("mobile-status"))
         Choose(COLUMNS.map { tr(it.second) }, COLUMNS.indexOfFirst { it.first == t.status }) { phone.status(t, COLUMNS[it].first) }
         more?.let { TaskAll(it) { a -> act(a) } }
         Spacer(Modifier.height(14.dp))
+        Item(tr("mobile-move-to"), onClick = { moving = true }, lead = { Lead("arrow-right") })
         Item(tr("mobile-open-page"), t.pageTitle.ifBlank { tr("mobile-untitled") }, { onClose(); phone.go(Place.Page(t.page)) }, lead = { Lead("file-text") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
         Item(tr("mobile-task-delete"), onClick = { onClose(); phone.change { deleteBlocks(t.page, listOf(t.block)) } }, danger = true, lead = { Lead("trash-2") })
         }
     }
+    if (moving) PagePick(phone, tr("mobile-move-to"), t.page, { moving = false }) { to -> phone.change { moveBlocks(t.page, listOf(t.block), to.id) }; onClose() }
     if (picking) DayPicker(dateOf(t.due) ?: LocalDate.now(), { picking = false }) { picking = false; phone.plan(t, "$it$clock") }
 }
 
@@ -381,6 +395,13 @@ fun Kept(now: String, save: (String) -> Unit, field: @Composable (String, () -> 
     field(text, ::keep) { text = it }
 }
 
+private val LEVELS = listOf(null, "lowest", "low", "medium", "high", "highest")
+
+@Composable
+private fun Levels(now: String?, onPick: (String?) -> Unit) = Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(7.dp)) {
+    for (p in LEVELS) Chip(priorityName(p) ?: tr("mobile-priority-none"), null, p == now) { onPick(p) }
+}
+
 /** What a task has besides its day and how it goes. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -392,14 +413,30 @@ private fun TaskAll(m: TaskMore, act: (TaskAct) -> Unit) {
     } else Kept(m.description, { act(TaskAct.Describe(it)) }) { text, _, change -> Field(text, tr("mobile-task-about"), lines = 3, onChange = change) }
 
     Label(if (m.steps.isEmpty()) tr("views-kanban-subtasks") else trOf("views-kanban-subtasks-n", "n" to m.steps.count { it.done }, "total" to m.steps.size))
+    var open by remember { mutableIntStateOf(-1) }
     m.steps.forEachIndexed { i, s ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Tick(s.done, s.title) { act(TaskAct.TickStep(i.toUInt(), s.title)) }
-            Text(s.title, Modifier.weight(1f).padding(start = 3.dp), if (s.done) colors.faint else colors.text, style = MaterialTheme.typography.bodyMedium.copy(textDecoration = if (s.done) TextDecoration.LineThrough else null))
-            IconBtn("x", tr("mobile-remove") + " " + s.title, size = 40.dp) { act(TaskAct.DropStep(i.toUInt(), s.title)) }
+        Step(s, i.toUInt(), m.steps.size, open == i, { open = if (open == i) -1 else i }) { a ->
+            if (a is TaskAct.MoveStep) open = if (a.up) i - 1 else i + 1
+            if (a is TaskAct.DropStep) open = -1
+            act(a)
         }
     }
     New(tr("views-kanban-subtask-ph")) { act(TaskAct.AddStep(it)) }
+
+    Label(tr("views-kanban-sheet-repeat"))
+    Repeats(m.ruleDay, m.rule) { act(TaskAct.Repeat(it)) }
+    Row(Modifier.padding(top = 14.dp, start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(tr("views-kanban-sheet-reminder"), Modifier.weight(1f), colors.text, style = MaterialTheme.typography.bodyLarge)
+        Toggle(m.remind, tr("views-kanban-sheet-reminder")) { act(TaskAct.Remind(it)) }
+    }
+    Label(tr("views-kanban-sheet-start"))
+    DayChip(m.start) { act(TaskAct.Start(it)) }
+    Row(Modifier.padding(top = 14.dp), Arrangement.spacedBy(8.dp)) {
+        val each = Modifier.weight(1f)
+        Kept(m.estimate, { act(TaskAct.Estimate(it)) }) { text, done, change -> Field(text, tr("views-kanban-sheet-estimate"), each, onDone = done, onChange = change) }
+        Kept(m.spent, { act(TaskAct.Spent(it)) }) { text, done, change -> Field(text, tr("views-kanban-sheet-spent"), each, onDone = done, onChange = change) }
+        Kept(m.points, { act(TaskAct.Points(it)) }) { text, done, change -> Field(text, tr("views-kanban-sheet-points"), each, onDone = done, onChange = change) }
+    }
 
     Label(tr("views-kanban-sheet-tags"))
     if (m.tags.isNotEmpty()) FlowRow(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) { for (g in m.tags) Chip("#$g", "x", true) { act(TaskAct.DropTag(g)) } }
@@ -413,6 +450,42 @@ private fun TaskAll(m: TaskMore, act: (TaskAct) -> Unit) {
         Toggle(m.blocked, tr("views-kanban-sheet-blocked")) { act(TaskAct.Blocked(it)) }
     }
     AnimatedVisibility(m.blocked) { Kept(m.blockedReason, { act(TaskAct.BlockedWhy(it)) }) { text, done, change -> Field(text, tr("views-kanban-reason-ph"), onDone = done, onChange = change) } }
+}
+
+/** A day, or none. */
+@Composable
+internal fun DayChip(day: String?, onPick: (String?) -> Unit) {
+    var picking by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Chip(day?.let(::dayText) ?: tr("mobile-task-other"), "calendar", day != null) { picking = true }
+        if (day != null) Chip(tr("mobile-task-no-date"), "x") { onPick(null) }
+    }
+    if (picking) DayPicker(dateOf(day) ?: LocalDate.now(), { picking = false }) { picking = false; onPick("$it") }
+}
+
+/** One of the steps. Its name opens the rest of it. */
+@Composable
+private fun Step(s: TaskStep, n: UInt, of: Int, open: Boolean, onOpen: () -> Unit, act: (TaskAct) -> Unit) = Column {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Tick(s.done, s.title) { act(TaskAct.TickStep(n, s.title)) }
+        Column(Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClick = onOpen).padding(start = 3.dp), Arrangement.Center) {
+            Text(s.title, color = if (s.done) colors.faint else colors.text, style = MaterialTheme.typography.bodyMedium.copy(textDecoration = if (s.done) TextDecoration.LineThrough else null))
+            val about = listOfNotNull(s.due?.let(::dayText), priorityName(s.priority)).joinToString(" · ")
+            if (about.isNotEmpty() && !open) Text(about, color = colors.muted, style = MaterialTheme.typography.bodySmall)
+        }
+        IconBtn("x", tr("mobile-remove") + " " + s.title, size = 40.dp) { act(TaskAct.DropStep(n, s.title)) }
+    }
+    AnimatedVisibility(open) {
+        Column(Modifier.padding(start = 8.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Kept(s.title, { if (it.isNotBlank()) act(TaskAct.RenameStep(n, s.title, it)) }) { text, done, change -> Field(text, tr("mobile-name"), Modifier.weight(1f), onDone = done, onChange = change) }
+                IconBtn("arrow-up", tr("mobile-block-up"), size = 40.dp, enabled = n > 0u) { act(TaskAct.MoveStep(n, s.title, true)) }
+                IconBtn("arrow-down", tr("mobile-block-down"), size = 40.dp, enabled = n.toInt() < of - 1) { act(TaskAct.MoveStep(n, s.title, false)) }
+            }
+            DayChip(s.due) { act(TaskAct.StepDue(n, s.title, it)) }
+            Levels(s.priority) { act(TaskAct.StepPriority(n, s.title, it)) }
+        }
+    }
 }
 
 /** A field that empties when what it says is added. */

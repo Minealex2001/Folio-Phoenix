@@ -15,7 +15,7 @@ use rusqlite::{TransactionBehavior, params};
 use serde_json::{Map, Value};
 
 use crate::order;
-use crate::schema::{DROP_FTS_TRIGGERS, FTS_TRIGGERS};
+use crate::schema::{DROP_EXTRAS_TRIGGERS, DROP_FTS_TRIGGERS, EXTRAS_FILL, EXTRAS_TRIGGERS, FTS_TRIGGERS};
 use crate::store::{Store, extra_to_sql, fresh_block_id, log_op, now_ms};
 
 #[derive(Debug, Clone)]
@@ -42,6 +42,8 @@ pub struct ImportReport {
     pub attachments: Option<crate::V1AttachmentReport>,
     /// What the vault holds that the import does not carry over (label, count), e.g. comments.
     pub left_behind: Vec<(&'static str, usize)>,
+    /// Page templates brought.
+    pub templates: usize,
     pub elapsed: Duration,
 }
 
@@ -188,9 +190,28 @@ impl Store {
         let src = RepoSource { repo, vault: Vault::open(repo)? };
         let mut rep = self.import_from(&src, progress)?;
         rep.left_behind = left_behind_in_repo(repo);
+        let templates: Vec<Value> = fs::read_dir(repo.join("vault").join("templates"))
+            .map(|rd| rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).filter_map(|e| serde_json::from_slice(strip_bom(&fs::read(e.path()).ok()?)).ok()).collect())
+            .unwrap_or_default();
+        self.bring_templates(&templates, &mut rep);
         self.finish_v1_attachments(repo, &mut rep);
         rep.elapsed = t0.elapsed();
         Ok(rep)
+    }
+
+    /// Best effort, as the attachments: the pages are already there. Those that cannot come are said.
+    pub(crate) fn bring_templates(&mut self, found: &[Value], rep: &mut ImportReport) {
+        let n = self.import_old_templates(found).unwrap_or_else(|e| {
+            folio_log::warn("import: old-app templates failed", &[("found", found.len().into()), ("error", folio_log::err(&e))]);
+            0
+        });
+        rep.templates = n;
+        for (what, left) in &mut rep.left_behind {
+            if *what == left_templates() {
+                *left = left.saturating_sub(n);
+            }
+        }
+        rep.left_behind.retain(|(_, n)| *n > 0);
     }
 
     /// Attachments of a v1 vault (`<vault>/attachments`, see `attachments::v1_source_dirs`),
@@ -233,6 +254,7 @@ impl Store {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(DROP_FTS_TRIGGERS)?;
+        tx.execute_batch(DROP_EXTRAS_TRIGGERS)?;
 
         let mut blocks_total = 0usize;
         let mut failed = 0usize;
@@ -326,6 +348,8 @@ impl Store {
         tx.execute("INSERT INTO pages_fts(pages_fts) VALUES('rebuild')", [])?;
         tx.execute("INSERT INTO blocks_fts(blocks_fts) VALUES('rebuild')", [])?;
         tx.execute_batch(FTS_TRIGGERS)?;
+        tx.execute_batch(EXTRAS_FILL)?;
+        tx.execute_batch(EXTRAS_TRIGGERS)?;
         // Quill's dirty triggers are not dropped above, but mark everything anyway: an import that
         // bypassed them (now or in a later change) must still leave the whole notebook to index.
         crate::quill::mark_all_dirty(&tx)?;
@@ -342,6 +366,7 @@ impl Store {
             tree_json_unreadable: !tree_ok,
             attachments: None,
             left_behind: Vec::new(),
+            templates: 0,
             elapsed: t0.elapsed(),
         })
     }

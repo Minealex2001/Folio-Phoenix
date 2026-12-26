@@ -22,3 +22,4 @@ shell-misc-quit-recording = A meeting is being recorded.
 shell-misc-quit-processing = Folio is still processing a meeting.
     
     Quit when it has finished saving it?
+shell-misc-link-missing = The linked page is not in this notebook

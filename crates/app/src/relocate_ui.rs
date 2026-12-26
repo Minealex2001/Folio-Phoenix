@@ -221,12 +221,8 @@ impl RelocateView {
         self.go(screen, cx);
     }
 
-    /// The language button: the other language, at once, and Quill says so.
-    fn toggle_language(&mut self, cx: &mut Context<Self>) {
-        let next = match folio_i18n::lang() {
-            folio_i18n::Lang::Es => folio_i18n::Lang::En,
-            folio_i18n::Lang::En => folio_i18n::Lang::Es,
-        };
+    /// Another language, at once, and Quill says so.
+    fn set_language(&mut self, next: folio_i18n::Lang, cx: &mut Context<Self>) {
         folio_i18n::set_lang(next);
         self.guide.update(cx, |g, cx| g.say(folio_i18n::tr!("relocate-q-language"), Mode::Idle, Some(Gesture::Happy), cx));
         cx.emit(RelocateEvent::Language(next.code().to_string()));
@@ -281,14 +277,13 @@ impl RelocateView {
     }
 
     fn lang_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let other = match folio_i18n::lang() {
-            folio_i18n::Lang::Es => folio_i18n::Lang::En,
-            folio_i18n::Lang::En => folio_i18n::Lang::Es,
-        };
+        let me = cx.entity();
+        let all = folio_i18n::Lang::ALL;
+        let now = all.iter().position(|l| *l == folio_i18n::lang()).unwrap_or(0);
         div()
             .flex()
             .justify_end()
-            .child(Button::new("relocate-lang", other.native_name()).ghost().sm().icon(IconName::Languages).on_click(cx.listener(|this, _, _, cx| this.toggle_language(cx))))
+            .child(folio_ui::Dropdown::new("relocate-lang", all.iter().map(|l| l.native_name().into()).collect(), now).quiet().icon(IconName::Languages).on_select(move |i, _, cx| me.update(cx, |this, cx| this.set_language(all[i], cx))))
             .into_any_element()
     }
 

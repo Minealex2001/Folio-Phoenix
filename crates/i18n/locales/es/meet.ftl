@@ -108,6 +108,4 @@ meet-ret-90-explain = Se borra el audio de más de 90 días y se conserva la tra
 meet-ret-30-explain = Se borra el audio de más de 30 días y se conserva la transcripción.
 meet-ret-after-summary-explain = Se borra el audio cuando Quill escribe el resumen. La transcripción se conserva.
 meet-lang-auto = Automático
-meet-lang-es = Español
-meet-lang-en = English
 meet-pop-note-placeholder = Qué quieres apuntar

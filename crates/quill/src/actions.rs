@@ -79,7 +79,9 @@ pub enum Op {
     AddBlocks { page_id: String, after: Option<String>, blocks: Vec<Block> },
     EditBlock { page_id: String, before: Block, after: Block },
     DeleteBlocks { page_id: String, blocks: Vec<PlacedBlock> },
-    CreatePage { parent: Option<String>, title: String, icon: Option<String>, blocks: Vec<Block> },
+    CreatePage { parent: Option<String>, title: String, icon: Option<String>, blocks: Vec<Block>, folder: bool },
+    /// A copy of a page, without those under it.
+    Duplicate { page_id: String, title: String },
     Rename { page_id: String, before: String, after: String },
     Move { page_id: String, from_parent: Option<String>, from_after: Option<String>, to_parent: Option<String>, to_after: Option<String> },
     Icon { page_id: String, before: Option<String>, after: Option<String> },
@@ -548,10 +550,23 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
                 p => Some(resolve_page(store, p, false)?.id),
             };
             let icon = Some(arg(m, "icon").to_string()).filter(|i| !i.is_empty());
-            let blocks = markdown_blocks(m.get("markdown").and_then(Value::as_str).unwrap_or(""));
+            let folder = m.get("folder").and_then(Value::as_bool).unwrap_or(false);
+            let blocks = if folder { Vec::new() } else { markdown_blocks(m.get("markdown").and_then(Value::as_str).unwrap_or("")) };
             let path = parent_path(store, parent.as_deref())?;
             let preview = Preview::NewPage { title: title.to_string(), icon: icon.clone(), parent_path: path, blocks: blocks.iter().map(added).collect() };
-            Ok(mk(folio_i18n::tr!("quillcore-actions-create-page", page = short(title).as_str()), preview, None, Op::CreatePage { parent, title: title.to_string(), icon, blocks }))
+            let summary = if folder { folio_i18n::tr!("quillcore-actions-create-folder", page = short(title).as_str()) } else { folio_i18n::tr!("quillcore-actions-create-page", page = short(title).as_str()) };
+            Ok(mk(summary, preview, None, Op::CreatePage { parent, title: title.to_string(), icon, blocks, folder }))
+        }
+        tools::T_DUPLICATE_PAGE => {
+            let page = resolve_page(store, arg(m, "page"), false)?;
+            let title = match arg(m, "title") {
+                "" => folio_i18n::tr!("common-copy-of", name = page.title.as_str()),
+                t => t.to_string(),
+            };
+            let blocks = store.load_blocks(&page.id).map_err(db_err)?;
+            let preview = Preview::NewPage { title: title.clone(), icon: None, parent_path: parent_path(store, page.parent_id.as_deref())?, blocks: blocks.iter().map(added).collect() };
+            let summary = folio_i18n::tr!("quillcore-actions-duplicate-page", page = short(&page.title).as_str());
+            Ok(mk(summary, preview, None, Op::Duplicate { page_id: page.id, title }))
         }
         tools::T_RENAME_PAGE => {
             let page = resolve_page(store, arg(m, "page"), false)?;
@@ -716,7 +731,10 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
                             }
                         }
                     }
-                    after.text = Value::Object(t).to_string();
+                    // A repeating task that is completed moves on to its next date.
+                    let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+                    let today = (now + local_offset(now)).div_euclid(86_400_000);
+                    after.text = folio_interop::task_block::or_rolled(&f.block.text, Value::Object(t).to_string(), today);
                 }
                 "todo" | "checkbox" => {
                     match (estado, hecha) {
@@ -813,10 +831,10 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
         tools::T_SET_APPEARANCE => {
             let mut ch = AppearanceChange::default();
             if has(m, "theme") {
-                ch.theme = Some(ThemeChoice::from_arg(arg(m, "theme")).ok_or_else(|| String::from("Unknown theme: dark, light or system."))?);
+                ch.theme = Some(ThemeChoice::from_arg(arg(m, "theme")).ok_or_else(|| String::from("Unknown theme: dark, light, oled or system."))?);
             }
             if has(m, "accent") {
-                ch.accent = Some(AccentChoice::from_arg(arg(m, "accent")).ok_or_else(|| String::from("Unknown accent: green, amber, blue or violet."))?);
+                ch.accent = Some(AccentChoice::from_arg(arg(m, "accent")).ok_or_else(|| String::from("Unknown accent."))?);
             }
             if has(m, "title_font") {
                 ch.title_font = Some(TitleFontChoice::from_arg(arg(m, "title_font")).ok_or_else(|| String::from("Unknown font: serif or sans."))?);
@@ -1007,7 +1025,13 @@ pub fn apply(store: &mut Store, plan: &Plan) -> Result<Applied, String> {
             }
             Ok(applied(plan, Undo::DeletedBlocks { page_id: page_id.clone(), blocks: blocks.clone() }, snap, Some(page_id.clone()), json!({"removed_blocks": blocks.len()})))
         }
-        Op::CreatePage { parent, title, icon, blocks } => {
+        Op::Duplicate { page_id, title } => {
+            live_page_title(store, page_id)?;
+            let id = store.duplicate_page(page_id, false, title).map_err(db_err)?;
+            let blocks = store.load_blocks(&id).map_err(db_err)?;
+            Ok(applied(plan, Undo::CreatedPage { page_id: id.clone(), title: title.clone(), blocks }, None, Some(id), json!({})))
+        }
+        Op::CreatePage { parent, title, icon, blocks, folder } => {
             if let Some(p) = parent {
                 live_page_title(store, p)?;
             }
@@ -1016,6 +1040,9 @@ pub fn apply(store: &mut Store, plan: &Plan) -> Result<Applied, String> {
             let result = (|| -> Result<Vec<Block>, String> {
                 if let Some(i) = icon {
                     store.set_page_icon(&page.id, Some(i)).map_err(db_err)?;
+                }
+                if *folder {
+                    store.set_page_field(&page.id, "isFolder", Some(Value::Bool(true))).map_err(db_err)?;
                 }
                 let mut written = Vec::new();
                 if let Some((b0, rest)) = blocks.split_first() {

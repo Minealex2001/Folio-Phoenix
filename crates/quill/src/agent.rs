@@ -52,6 +52,8 @@ pub enum AgentEvent {
     Changed { change_id: i64, action: Action, summary: String },
     /// A new round of the model starts (the text streamed before belongs to the previous round).
     Round(usize),
+    /// A piece of what a thinking model says to itself. Never kept, never sent back.
+    Thinking(String),
 }
 
 /// The result of one tool call, as the model will read it.
@@ -227,9 +229,12 @@ pub async fn run_turn_later(
         let done = loop {
             let before = text.len();
             let r = provider.chat_later(&req, cancel, &mut |ev| {
-                if let ChatEvent::Token(t) = ev {
-                    text.push_str(&t);
-                    on_text(&t);
+                match ev {
+                    ChatEvent::Token(t) => {
+                        text.push_str(&t);
+                        on_text(&t);
+                    }
+                    ChatEvent::Reasoning(t) => on_event(AgentEvent::Thinking(t)),
                 }
             })
             .await;

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result as Res};
 use folio_cloud_proto::Uuid;
+use folio_store::maintenance::{MaintenanceConfig, Runner};
 use folio_store::notebooks::NotebookInfo;
 use folio_store::{Dek, Store, StoreOptions, Synchronous};
 use folio_sync::{Engine, account};
@@ -15,6 +16,10 @@ use zeroize::Zeroizing;
 
 use crate::page::{self, BlockRow, Reminder, Spot, Task};
 use crate::{Inner, Problem, Result, lock};
+
+pub(crate) fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
 
 pub(crate) fn opts(actor: &str) -> StoreOptions {
     StoreOptions { synchronous: Synchronous::Normal, actor: actor.into(), cache_kib: 8 * 1024, ..Default::default() }
@@ -43,6 +48,8 @@ pub struct PageRow {
     pub parent: Option<String>,
     pub depth: u32,
     pub section: bool,
+    /// It holds pages and has nothing to write in.
+    pub folder: bool,
     pub children: bool,
 }
 
@@ -70,10 +77,12 @@ pub struct PageView {
     pub icon: Option<String>,
     /// It can be written in: it is not locked, and this person may.
     pub writable: bool,
+    pub locked: bool,
+    /// This person may lock it, or open it again.
+    pub may_lock: bool,
     pub cover: Option<crate::more::Cover>,
-    pub tags: Vec<String>,
-    /// Its properties with a value, in words.
-    pub properties: Vec<String>,
+    pub description: Option<String>,
+    pub props: Vec<crate::props::PropRow>,
     pub edited_ms: Option<i64>,
     pub favorite: bool,
     /// The canvas that is the whole page when it opens.
@@ -94,11 +103,15 @@ pub struct Notebook {
     store: Mutex<Store>,
     key: Option<Dek>,
     /// The password just given: the cloud's keys of this notebook may need it once.
-    typed: Mutex<Option<Zeroizing<String>>>,
+    pub(crate) typed: Mutex<Option<Zeroizing<String>>>,
+    /// A recovery key just made, until it opens the notebook in the cloud too.
+    pub(crate) fresh: Mutex<Option<folio_cloud_proto::recovery::RecoveryKey>>,
     cloud: Mutex<Option<Uuid>>,
     trouble: Mutex<Option<Problem>>,
     going: Mutex<Option<Going>>,
     pub(crate) steps: Mutex<crate::undo::Steps>,
+    /// Its versions, what is thrown away for good after a while and the files of nobody.
+    pub(crate) keeper: Mutex<Runner>,
 }
 
 /// In the folder of a notebook that is not in the cloud any more, until it is opened.
@@ -133,10 +146,12 @@ impl Notebook {
             store: Mutex::new(store),
             key,
             typed: Mutex::new(password),
+            fresh: Mutex::new(None),
             cloud: Mutex::new(cloud),
             trouble: Mutex::new(None),
             going: Mutex::new(None),
             steps: Mutex::default(),
+            keeper: Mutex::new(Runner::new(MaintenanceConfig::default(), now_ms())),
         });
         if left {
             n.see_role();
@@ -166,6 +181,14 @@ impl Notebook {
 
     fn engine_store(&self) -> Res<Store> {
         self.open_store("folio-sync")
+    }
+
+    pub(crate) fn typed(&self) -> Option<Zeroizing<String>> {
+        lock(&self.typed).clone()
+    }
+
+    pub(crate) fn key(&self) -> Option<&folio_store::Dek> {
+        self.key.as_ref()
     }
 
     pub(crate) fn open_store(&self, by: &str) -> Res<Store> {
@@ -294,7 +317,13 @@ impl Notebook {
             *lock(&self.cloud) = Some(id);
             account.name_notebook(id, &self.info.name).await?;
         }
-        match account.attach_as(engine, t, store.clone(), None).await {
+        if let Err(e) = self.settle_password(account, store).await {
+            if e.is::<folio_sync::Unreachable>() {
+                return Err(e);
+            }
+            folio_log::warn("phone: the notebook keeps its old password in the cloud", &[("error", folio_log::err(&e))]);
+        }
+        match account.attach_boxed(engine, t, store.clone(), None, Some(&self.info.dir)).await {
             // The keys of this one were never opened on this phone.
             Err(e) if matches!(e.downcast_ref(), Some(folio_sync::AccountError::NeedsNotebookPassword | folio_sync::AccountError::OpensAnotherWay)) => {
                 let typed = lock(&self.typed).clone().ok_or(e)?;
@@ -304,12 +333,61 @@ impl Notebook {
         }
     }
 
+    /// The engine has it.
+    pub(crate) fn syncing(&self) -> bool {
+        lock(&self.going).is_some()
+    }
+
     /// When it returns, the engine does not have the notebook.
     pub(crate) async fn let_go(&self, engine: &Engine) {
         let Some(g) = lock(&self.going).take() else { return };
         let _ = g.stop.send(());
         let _ = g.done.await;
         engine.set_open(None);
+    }
+
+    /// It locks: what goes on arriving and leaving does it sealed, in a mailbox ([`folio_sync::mailbox`]). The engine
+    /// does not have it by now.
+    pub(crate) async fn box_up(&self, account: &folio_sync::Account, engine: &Engine) {
+        let done = async {
+            anyhow::ensure!(!account::is_of_another(&*lock(&self.store), account.account)?, "it is of another account");
+            let store = Arc::new(Mutex::new(self.engine_store()?));
+            let r = account.box_up(engine, store.clone(), &self.info.dir).await;
+            while Arc::strong_count(&store) > 1 {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            r
+        };
+        match tokio::time::timeout(Duration::from_secs(4), done).await {
+            Ok(Ok(())) => folio_log::info("phone: a notebook locks and goes on syncing", &[]),
+            Ok(Err(e)) => folio_log::warn("phone: no mailbox for a notebook that locks", &[("error", folio_log::err(&e))]),
+            Err(_) => folio_log::warn("phone: leaving a mailbox took too long", &[]),
+        }
+    }
+
+    /// Every so often, what is due: a version of what was written, the trash of a month ago.
+    pub(crate) fn tidy(self: &Arc<Self>) {
+        let Some(folio) = self.folio.upgrade() else { return };
+        let me = Arc::downgrade(self);
+        folio.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                let Some(n) = me.upgrade() else { return };
+                let done = tokio::task::spawn_blocking(move || {
+                    let mut s = lock(&n.store);
+                    lock(&n.keeper).poll(&mut s, now_ms(), true, &|_| false);
+                });
+                if done.await.is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// It is being closed: what was written since the last version is one more.
+    pub(crate) fn last_versions(&self) {
+        let mut s = lock(&self.store);
+        lock(&self.keeper).on_stop(&mut s, now_ms());
     }
 
     pub(crate) fn read<T>(&self, f: impl FnOnce(&Store) -> Res<T>) -> Result<T> {
@@ -350,10 +428,11 @@ impl Notebook {
                 .map(|(i, e)| PageRow {
                     id: e.meta.id.clone(),
                     title: page::plain(&e.meta.title),
-                    icon: e.meta.emoji.clone().filter(|i| !i.is_empty()),
+                    icon: crate::more::icon(e.meta.emoji.clone()),
                     parent: e.meta.parent_id.clone(),
                     depth: e.depth,
                     section: e.meta.extra.get("isSection").and_then(serde_json::Value::as_bool) == Some(true),
+                    folder: e.meta.extra.get("isFolder").and_then(serde_json::Value::as_bool) == Some(true),
                     children: t.get(i + 1).is_some_and(|n| n.depth > e.depth),
                 })
                 .collect())
@@ -363,15 +442,17 @@ impl Notebook {
     pub fn page(&self, id: String) -> Result<PageView> {
         self.read(|s| {
             let m = s.page_tree()?.into_iter().find(|p| p.meta.id == id).context("the page is gone")?.meta;
-            let writable = s.may(folio_store::roles::Action::Edit) && m.extra.get("locked").and_then(serde_json::Value::as_bool) != Some(true);
+            let may_lock = s.may(folio_store::roles::Action::Edit);
+            let locked = m.extra.get("locked").and_then(serde_json::Value::as_bool) == Some(true);
+            let writable = may_lock && !locked;
             let favorite = crate::more::favorites(s)?.contains(&id);
             let blocks = s.load_blocks(&id)?;
-            Ok(PageView { whole: blocks.iter().find(|b| crate::draw::whole(b)).map(|b| b.id.clone()), cover: crate::more::cover(&m.extra), tags: crate::more::tags(&m.extra), properties: crate::more::properties(&m.extra), edited_ms: s.page_last_edit_ms(&id)?, favorite, title: m.title, icon: m.emoji.filter(|i| !i.is_empty()), writable, rows: page::rows(&blocks, writable) })
+            Ok(PageView { whole: blocks.iter().find(|b| crate::draw::whole(b)).map(|b| b.id.clone()), cover: crate::more::cover(&m.extra), description: m.extra.get("description").and_then(serde_json::Value::as_str).filter(|d| !d.trim().is_empty()).map(Into::into), props: crate::props::rows(&m.extra), edited_ms: s.page_last_edit_ms(&id)?, favorite, title: m.title, icon: crate::more::icon(m.emoji), writable, locked, may_lock, rows: page::rows_of(s, &blocks, writable)? })
         })
     }
 
     pub fn recent(&self, limit: u32) -> Result<Vec<Recent>> {
-        self.read(|s| Ok(s.recent_pages(limit as usize)?.into_iter().map(|r| Recent { page: r.page_id, title: page::plain(&r.title), icon: r.emoji.filter(|i| !i.is_empty()), at_ms: r.last_edit_ms }).collect()))
+        self.read(|s| Ok(s.recent_pages(limit as usize)?.into_iter().map(|r| Recent { page: r.page_id, title: page::plain(&r.title), icon: crate::more::icon(r.emoji), at_ms: r.last_edit_ms }).collect()))
     }
 
     /// Tasks still to do (or done), those with a date first. `today`: `YYYY-MM-DD`.
@@ -404,7 +485,7 @@ impl Notebook {
                 .filter_map(|h| {
                     let p = tree.iter().find(|p| p.meta.id == h.page_id)?;
                     let around = if h.block_id.is_some() { page::plain(&folio_store::search::split_hits(&h.snippet).0) } else { String::new() };
-                    Some(Found { page: h.page_id, title: page::plain(&p.meta.title), icon: p.meta.emoji.clone().filter(|i| !i.is_empty()), block: h.block_id, around })
+                    Some(Found { page: h.page_id, title: page::plain(&p.meta.title), icon: crate::more::icon(p.meta.emoji.clone()), block: h.block_id, around })
                 })
                 .collect())
         })

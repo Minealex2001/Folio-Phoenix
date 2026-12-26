@@ -402,7 +402,7 @@ impl QuillHub {
         let reserve = folio_quill::ask::AskOptions::for_context(context).max_tokens as usize;
         // as the question's thread decides (`tools_fit`): without the tools in a small context
         let instr = if with_tools + reserve + TOOLS_MIN_FREE <= context { with_tools } else { without };
-        let instructions = instr + if self.chat.temporary { 0 } else { self.ctx.profile };
+        let instructions = instr + if self.chat.temporary { 0 } else { self.ctx.profile } + budget::tokens(&folio_quill::prompt::own_block(&self.prefs.instructions));
         let text = self.input(surface).read(cx).value().to_string();
         let question = budget::tokens(&text) + budget::tokens(&format!("<sources>\n</sources>\n\n{}: ", folio_quill::prompt::QUESTION_LABEL)) + budget::MESSAGE_OVERHEAD;
         let images = self.compose.images.len();
@@ -1027,7 +1027,7 @@ pub fn compacting() -> String {
     tr!("quillui-ctx-compacting")
 }
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
@@ -1107,15 +1107,7 @@ pub(crate) struct CtxTip {
 
 /// «12.400».
 pub fn thousands(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(folio_i18n::pick('.', ','));
-        }
-        out.push(c);
-    }
-    out
+    folio_quill::usage::thousands(n as u64)
 }
 
 /// The sentence at the foot of the card.

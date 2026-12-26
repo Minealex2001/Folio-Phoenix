@@ -145,3 +145,12 @@ cal-acct-pick-none = Choose at least one calendar
 cal-acct-pick-count = { $n } of { $total }
 cal-acct-ok = Done
 cal-acct-done = Done
+
+cal-acct-google-reauth = Google signed this account out (for example, because you changed your password or removed the permission). Your events are still here and you will not have to choose the calendars again.
+cal-acct-google-intro = Sign in with your Google account. A Google page opens in your browser: Folio never sees your password.
+cal-acct-google-go-reauth = Sign in with Google again
+cal-acct-google-go = Sign in with Google
+cal-acct-google-browser = We opened the Google page. Come back here when you are done.
+cal-acct-google-sub = Google Calendar and Google Workspace
+cal-acct-google-meet = Create a Meet call in new events
+cal-acct-google-meet-desc = Off by default. Adds a Google Meet link to every event you create in Folio.

@@ -93,9 +93,10 @@ fn knows(k: &str, kept: &Kept) -> bool {
     let one = LOOKS.contains(&k)
         || k.starts_with("phone/")
         || k == "quill/active"
+        || k == "quill/instructions"
         || k.starts_with("quill/connections/")
-        || k.starts_with("quill/permissions/")
-        || k.strip_prefix(SECRET).is_some_and(|e| e.starts_with("quill/connection/"));
+        || ["quill/permissions/", "quill/tasks/", "quill/usageLimits/", "quill/web/", "quill/cloud/"].iter().any(|p| k.starts_with(p))
+        || k.strip_prefix(SECRET).is_some_and(|e| e.starts_with("quill/connection/") || e.starts_with("quill/web/"));
     let g = group(k);
     one && !kept.off.contains(g) && (g != KEYS || !kept.off.contains(AI))
 }
@@ -274,8 +275,9 @@ fn value_of(k: &str, v: &str) -> Option<String> {
     match (k, t.as_deref()) {
         ("app/appearance", Some("dark")) => Some(tr!("shell-settings-theme-dark")),
         ("app/appearance", Some("light")) => Some(tr!("shell-settings-theme-light")),
+        ("app/appearance", Some("oled")) => Some(tr!("shell-settings-theme-oled")),
         ("app/appearance", _) => Some(tr!("shell-settings-theme-system")),
-        ("app/accent", t) => Some(folio_i18n::tr(&format!("data-prefs-accent-{}", t.unwrap_or("green")))),
+        ("app/accent", t) => Some(folio_i18n::tr(&format!("data-prefs-accent-{}", t.map_or("green", |t| if t.starts_with('#') { "own" } else { t })))),
         ("app/titleFont", t) => Some(if t == Some("sans") { "Sans" } else { "Serif" }.into()),
         ("app/language", t) => Some(t.and_then(folio_i18n::Lang::from_code).map_or_else(|| tr!("shell-settings-theme-system"), |l| l.native_name().to_string())),
         ("quill/active", _) => Some(serde_json::from_str::<Value>(v).ok()?["model"].as_str()?.to_string()),
@@ -292,7 +294,11 @@ fn name_of(k: &str, v: &str) -> String {
         "app/accent" => tr!("shell-settings-accent"),
         "app/titleFont" => tr!("shell-settings-title-font"),
         "app/language" => tr!("language-title"),
+        "quill/instructions" => tr!("quillset-set-own"),
         "quill/active" => tr!("cloud-prefs-model"),
+        "quill/cloud/eu" => tr!("quillset-cloud-eu"),
+        _ if k.starts_with("quill/tasks/") => tr!("cloud-prefs-model"),
+        _ if k.starts_with("quill/web/") => tr!("cloud-prefs-web"),
         "phone/tools" => tr!("cloud-prefs-phone-bar"),
         "phone/pull" => tr!("shell-phone-pull"),
         _ if k.starts_with("quill/permissions/") => k.rsplit('/').next().and_then(folio_quill::tools::Action::from_id).map_or_else(|| tr!("cloud-prefs-permission"), |a| a.label().to_string()),

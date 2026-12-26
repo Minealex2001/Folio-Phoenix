@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android reads these itself, for its list of widgets: their names and the examples (w_s_). -->
+    <string name="w_today">Tarefas</string>
+    <string name="w_today_what">As suas: por caderno, por dias ou de um quadro</string>
+    <string name="w_quill">Quill</string>
+    <string name="w_quill_what">Pergunte escrevendo, com uma foto ou falando</string>
+    <string name="w_make">Criar</string>
+    <string name="w_make_what">Página, tarefa, ditado, reunião ou foto</string>
+    <string name="w_agenda">Agenda</string>
+    <string name="w_agenda_what">Eventos e tarefas dos próximos dias</string>
+    <string name="w_page">Página</string>
+    <string name="w_page_what">Uma das suas, sempre à vista, com suas caixas</string>
+    <string name="w_full">Folio</string>
+    <string name="w_full_what">O seu dia em uma tela inteira</string>
+    <string name="w_s_today">Hoje</string>
+    <string name="w_s_home">Casa</string>
+    <string name="w_s_ask">Pergunte ao Quill…</string>
+    <string name="w_s_new_page">Página</string>
+    <string name="w_s_new_task">Tarefa</string>
+    <string name="w_s_dictate">Ditar</string>
+    <string name="w_s_meeting">Reunião</string>
+    <string name="w_s_photo">Foto</string>
+    <string name="w_s_day">Sexta 25</string>
+    <string name="w_s_count">2 eventos · 1 tarefa</string>
+    <string name="w_s_t1">Regar as plantas</string>
+    <string name="w_s_t2">Ligar para o dentista</string>
+    <string name="w_s_t3">Comprar as passagens</string>
+    <string name="w_s_e1">Almoço em família</string>
+    <string name="w_s_e2">Ligação com Leo</string>
+    <string name="w_s_page">Lista de compras</string>
+    <string name="w_s_p1">Tomates</string>
+    <string name="w_s_p2">Pão</string>
+    <string name="w_s_p3">Café</string>
+    <string name="w_s_hello">Bom dia</string>
+    <string name="w_s_hello2">Hoje você tem 3 tarefas e 2 eventos</string>
+</resources>

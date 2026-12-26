@@ -1,0 +1,10 @@
+cal-model-day-of = { $n }. eguna / { $total }
+cal-model-busy = Lanpetuta
+cal-model-join-place = { $kind } bilera
+cal-model-next-14 = Hurrengo 14 egunak
+cal-model-week-month = { $month } { $d1 } – { $d2 }
+cal-model-range-short = { $m1 } { $d1 } – { $m2 } { $d2 }
+cal-model-age-now = oraintxe
+cal-model-age-min = duela { $n } min
+cal-model-age-hours = duela { $n } h
+cal-model-age-days = duela { $n } egun

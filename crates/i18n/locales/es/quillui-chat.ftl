@@ -164,3 +164,47 @@ quillui-chat-pages-none = Ninguna página se llama así
 quillui-chat-pick-open-path = { $path } · abierta
 quillui-chat-key-enter = Intro
 quillui-chat-viewer-hint = { $label } · { $w }×{ $h } · clic o Esc para cerrar
+
+# Plan (quill/plan_view.rs)
+quillui-chat-plan = Plan
+quillui-chat-plan-tip = Quill propone los pasos antes de tocar nada
+quillui-chat-plan-done = Plan hecho
+quillui-chat-plan-dropped = Plan descartado
+quillui-chat-plan-halted = Plan a medias
+quillui-chat-plan-steps = { $count ->
+    [one] 1 paso
+   *[other] { $count } pasos
+}
+quillui-chat-plan-at = { $at } de { $count }
+quillui-chat-plan-change = Pide un cambio…
+quillui-chat-plan-go = Hacerlo
+quillui-chat-plan-resume = Seguir
+quillui-chat-plan-back = Recuperar
+quillui-chat-plan-go-question = Haz el plan
+quillui-chat-plan-small = Este modelo no puede cambiar la libreta. Elige otro para hacer el plan.
+quillui-chat-plan-drop = Descartar
+
+# Flujos (quill/flows_view.rs)
+quillui-chat-flows = Flujos
+quillui-chat-flows-none = Peticiones guardadas que se lanzan con un clic.
+quillui-chat-flow-new = Nuevo
+quillui-chat-flow-name = Nombre
+quillui-chat-flow-prompt = Qué tiene que hacer. Escribe entre llaves, {"{{"}así{"}}"}, lo que cambia cada vez.
+quillui-chat-flow-plan = Enseñar el plan antes
+quillui-chat-flow-deleted = «{ $name }» eliminado
+quillui-chat-flow-add = Añadir
+quillui-chat-flow-edit = Editar
+quillui-chat-flow-go = Lanzar
+quillui-chat-flow-start = Empezar
+quillui-chat-flow-from = Guardar como flujo
+quillui-chat-flow-word-person = persona
+quillui-chat-flow-word-language = idioma
+quillui-chat-flow-week = Resumen de la semana
+quillui-chat-flow-week-prompt = Repasa mis tareas y páginas de los últimos siete días y crea una página con lo hecho y lo pendiente.
+quillui-chat-flow-minutes = Acta para
+quillui-chat-flow-minutes-prompt = Escribe el acta de la reunión abierta para { $person }: decisiones, tareas y fechas.
+quillui-chat-flow-translate = Traducir la página
+quillui-chat-flow-translate-prompt = Traduce la página abierta al { $language } en una página nueva, con el mismo formato.
+quillui-chat-thinking = Pensando…
+quillui-chat-thought = Pensamiento
+quillui-chat-plan-tools-off = Las herramientas de Quill están apagadas. Enciéndelas en Ajustes › Quill para hacer el plan.

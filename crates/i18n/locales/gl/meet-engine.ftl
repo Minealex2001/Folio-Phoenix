@@ -1,0 +1,14 @@
+meet-engine-start-failed = Non se puido iniciar o motor de audio ({ $error }).
+meet-engine-crashed-repeatedly = O motor de audio pechouse varias veces seguidas. O audio gravado ata { $time } conservouse: Folio ofrecerache recuperalo.
+meet-engine-progress-chunks = { $done } de { $total } fragmentos
+meet-engine-separating-voices = Separando as voces da chamada
+meet-engine-lanes = Ti e Outros, pola pista de cada voz
+meet-engine-saving-audio = Gardando o audio
+meet-engine-cannot-mute = O motor de reunións instalado non pode silenciar unha pista: séguese gravando. Actualiza Folio.
+meet-engine-checking = Comprobando o equipo…
+meet-engine-hardware-cpu = Procesador · { $threads } fíos para transcribir
+meet-engine-already-recording = Xa hai unha reunión gravándose.
+meet-engine-closed-at-start = O motor de audio pechouse ao comezar.
+meet-engine-untitled = Reunión sen título
+meet-engine-another-running = Hai outra reunión en curso.
+meet-engine-read-recording = Non se pode ler a gravación: { $error }

@@ -178,9 +178,9 @@ pub fn no_access() -> String {
     tr!("cal-syscal-no-access")
 }
 
-/// Whether a stored error message is the «no permission» one, in either interface language.
+/// Whether a stored error message is the «no permission» one, in any interface language.
 pub fn is_no_access(msg: &str) -> bool {
-    [folio_i18n::Lang::Es, folio_i18n::Lang::En].iter().any(|l| folio_i18n::tr_in(*l, "cal-syscal-no-access", None) == msg)
+    folio_i18n::Lang::ALL.iter().any(|l| folio_i18n::tr_in(*l, "cal-syscal-no-access", None) == msg)
 }
 
 pub fn fetch_error(e: SysError) -> FetchError {

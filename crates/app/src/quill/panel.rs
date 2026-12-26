@@ -94,6 +94,7 @@ impl QuillHub {
         }
         // memory: the brain opens Quill › Memoria
         if self.nb.is_some() && !self.locked {
+            line = line.child(IconButton::new("quill-p-flows", IconName::Zap).sm().tooltip(folio_i18n::tr_static!("quillui-chat-flows")).on_click(cx.listener(|this, _, _, cx| this.open_flows(cx))));
             line = line.child(IconButton::new("quill-p-mem", IconName::Brain).sm().tooltip(folio_i18n::tr_static!("quillui-misc-tip-mem")).on_click(cx.listener(|this, _, _, cx| this.open_memory(None, cx))));
         }
         div().flex_none().flex().flex_col().border_b_1().border_color(t.border_subtle).child(top).child(line).into_any_element()
@@ -113,7 +114,7 @@ impl QuillHub {
             rows = rows.child(div().px(t.space_2).py(t.space_3).text_size(t.text_sm).text_color(t.text_faint).child(folio_i18n::tr!("quillui-misc-conv-no-match")));
         }
         for (i, c) in list.into_iter().enumerate() {
-            let on = self.chat.conv_id.as_deref() == Some(c.id.as_str());
+            let on = (compact || !(self.mem.shown || self.flows.shown)) && self.chat.conv_id.as_deref() == Some(c.id.as_str());
             if self.renaming.as_deref() == Some(c.id.as_str()) {
                 let id = c.id.clone();
                 rows = rows.child(

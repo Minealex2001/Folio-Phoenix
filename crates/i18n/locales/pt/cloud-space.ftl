@@ -1,0 +1,21 @@
+# «Espacio»
+cloud-space-pages = Páginas
+cloud-space-files = Anexos
+cloud-space-audio = Áudio de reuniões
+cloud-space-history = Histórico
+cloud-space-copies = Backups
+cloud-space-unused = { $size } · { $unused } não estão mais em nenhuma página
+cloud-space-free = Liberar { $size }
+cloud-space-audio-remove = Remover da nuvem…
+cloud-space-audio-open-first = { $size } · Abra antes o caderno neste computador
+cloud-space-audio-title = Remover o áudio da nuvem?
+cloud-space-audio-sub = Continua nos computadores que já o têm.
+cloud-space-empty = Esvaziar…
+cloud-space-empty-go = Esvaziar
+cloud-space-history-title = Esvaziar o histórico da nuvem?
+cloud-space-history-sub = O deste computador continua.
+cloud-space-see = Ver…
+cloud-space-copies-of = Backups de “{ $name }”
+cloud-space-kept = { $size } reservados para sincronizar
+cloud-space-kept-sub = Os backups não usam o espaço reservado: assim suas notas nunca deixam de sincronizar.
+cloud-space-published = Páginas publicadas

@@ -224,13 +224,14 @@ pub struct SidePanel {
     header: Option<AnyElement>,
     footer: Option<AnyElement>,
     slide: Option<(ElementId, bool)>,
+    scroll: Option<gpui::ScrollHandle>,
     children: Vec<AnyElement>,
 }
 
 impl SidePanel {
     /// An empty panel.
     pub fn new() -> Self {
-        Self { id: "side-panel".into(), header: None, footer: None, slide: None, children: Vec::new() }
+        Self { id: "side-panel".into(), header: None, footer: None, slide: None, scroll: None, children: Vec::new() }
     }
     /// Slide the column open (`true`) or closed (`false`) by animating its outer width. The
     /// content keeps its full `side_panel` (anchored to the right edge, clipped) so it
@@ -242,6 +243,11 @@ impl SidePanel {
     /// Element id of the scrolling body; set it when two panels share a window.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
+        self
+    }
+    /// Follow, and move, how far its body is scrolled.
+    pub fn track_scroll(mut self, handle: &gpui::ScrollHandle) -> Self {
+        self.scroll = Some(handle.clone());
         self
     }
     /// The header, normally [`PanelHeader`].
@@ -279,6 +285,7 @@ impl RenderOnce for SidePanel {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .when_some(self.scroll, |d, s| d.track_scroll(&s))
                     .px(t.space_3_5)
                     .py(t.space_4)
                     .flex()
@@ -1085,8 +1092,8 @@ impl RenderOnce for Menu {
             .children(mark)
             .children(rows)
             .id(key("menu"))
-            // Its taller rows may not fit in a phone: then it scrolls.
-            .when(t.phone.is_some(), |d| {
+            // Its taller rows may not fit in a phone, nor a long list in any window: then it scrolls.
+            .when(t.phone.is_some() || px(places.last().map_or(0., |p| p.0 + p.1)) > window.viewport_size().height - t.space_8, |d| {
                 let covered = crate::touch::covered(window);
                 d.max_h(window.viewport_size().height - covered.top - covered.bottom - t.space_4).overflow_y_scroll()
             });
@@ -2014,7 +2021,7 @@ impl RenderOnce for CommandPalette {
                         .flex()
                         .justify_center()
                         .text_size(t.text_md)
-                        .child(e)
+                        .child(crate::Glyph::new(e).size(t.icon_md))
                         .into_any_element(),
                     None => Icon::new(item.icon)
                         .size(t.icon_md)
