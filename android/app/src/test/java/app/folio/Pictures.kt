@@ -67,6 +67,9 @@ import app.folio.core.Part
 import app.folio.core.Person
 import app.folio.core.Sent as Pending
 import app.folio.core.Shared
+import app.folio.core.Spoken
+import app.folio.core.Remark
+import app.folio.core.Talk
 import app.folio.core.trWith
 import app.folio.core.tr
 import app.folio.core.trOf
@@ -426,10 +429,10 @@ class Pictures {
             snap("people-home")
             // What is said of the page, and the chat.
             val now = System.currentTimeMillis()
-            fun word(id: String, who: String, text: String, min: Int, color: UInt = 1u, edited: Boolean = false) = app.folio.core.Spoken(id, who, color, text, now - min * 60_000L, edited)
-            val talk = app.folio.core.Talk(
+            fun word(id: String, who: String, text: String, min: Int, color: UInt = 1u, edited: Boolean = false) = Spoken(id, who, color, text, now - min * 60_000L, edited)
+            val talk = Talk(
                 true,
-                listOf(app.folio.core.Remark(word("1", "Leo", "¿No era a las 9:35?", 20), "x", "El tren es a las 9:05.", listOf(word("2", "", "Lo han adelantado", 12, 0u, true)), false), app.folio.core.Remark(word("3", "Eva", "Falta el presupuesto", 5, 2u), "", "", emptyList(), false), app.folio.core.Remark(word("4", "Leo", "Hecho", 90), "", "", emptyList(), true)),
+                listOf(Remark(word("1", "Leo", "¿No era a las 9:35?", 20), "x", "El tren es a las 9:05.", listOf(word("2", "", "Lo han adelantado", 12, 0u, true)), false), Remark(word("3", "Eva", "Falta el presupuesto", 5, 2u), "", "", emptyList(), false), Remark(word("4", "Leo", "Hecho", 90), "", "", emptyList(), true)),
                 listOf(word("5", "Leo", "He cambiado la hora del tren, mirad arriba", 9), word("6", "Leo", "Y llevo toallas", 8), word("7", "", "Visto. ¿Quién lleva las sábanas?", 3, 0u), word("8", "Eva", "Yo", 1, 2u)),
                 1u, 0u, 0u, now, null,
             )
