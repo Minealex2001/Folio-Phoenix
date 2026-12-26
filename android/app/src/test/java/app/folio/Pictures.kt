@@ -437,13 +437,13 @@ class Pictures {
                 1u, 0u, 0u, now, null,
             )
             ui { phone.go(Place.Page(page)) }
-            ui { phone.talks.now = talk; phone.page!!.panel = true }
+            ui { phone.talks.show(false); phone.talks.now = talk; phone.page!!.panel = true }
             screen.onNodeWithContentDescription(tr("cloud-talk-title")).performClick()
             rest(1200)
-            ui { phone.talks.now = talk }
             snap("talk-comments")
+            // (read: showing what is not makes Folio ask its notebook, where nobody said anything)
+            ui { phone.talks.now = talk.copy(newChat = 0u) }
             tap(tr("cloud-talk-chat"))
-            ui { phone.talks.now = talk }
             snap("talk-chat")
             ui { phone.page!!.panel = false }
             ui { phone.home() }
