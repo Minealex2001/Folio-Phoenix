@@ -73,6 +73,11 @@ pub struct Player {
     /// Where the pictures are put, and its size.
     bitmap: Option<(IWICBitmap, u32, u32)>,
     speed: f64,
+    url: BSTR,
+    /// Where to go once it is loaded again ([`Player::again`]).
+    then: Option<i64>,
+    /// The last length known, in milliseconds.
+    length: std::cell::Cell<i64>,
 }
 
 impl Player {
@@ -99,14 +104,18 @@ impl Player {
             }
         };
         let (engine, wic) = built().map_err(|_| Problem::NoPlayer)?;
-        unsafe { engine.SetSource(&BSTR::from(path.to_string_lossy().as_ref())) }.map_err(|_| Problem::Unknown)?;
-        Ok(Self { engine, heard, wic, bitmap: None, speed: 1. })
+        let url = BSTR::from(path.to_string_lossy().as_ref());
+        unsafe { engine.SetSource(&url) }.map_err(|_| Problem::Unknown)?;
+        Ok(Self { engine, heard, wic, bitmap: None, speed: 1., url, then: None, length: Default::default() })
     }
 
     pub fn state(&mut self) -> State {
         if self.heard.failed.load(Ordering::Relaxed) {
             State::Failed(Problem::Unknown)
         } else if self.heard.loaded.load(Ordering::Relaxed) {
+            if let Some(ms) = self.then.take().filter(|ms| *ms > 0) {
+                let _ = unsafe { self.engine.SetCurrentTime(ms as f64 / 1000.) };
+            }
             State::Ready
         } else {
             State::Loading
@@ -137,15 +146,36 @@ impl Player {
 
     pub fn duration_ms(&self) -> i64 {
         let s = unsafe { self.engine.GetDuration() };
-        if s.is_finite() { (s * 1000.) as i64 } else { 0 }
+        if s.is_finite() && s > 0. {
+            self.length.set((s * 1000.) as i64);
+        }
+        self.length.get()
     }
 
     pub fn position_ms(&self) -> i64 {
+        if let Some(ms) = self.then {
+            return ms;
+        }
         (unsafe { self.engine.GetCurrentTime() } * 1000.) as i64
     }
 
     pub fn seek_ms(&mut self, ms: i64) {
+        if self.then.is_some() || (self.duration_ms() > 0 && self.position_ms() + 20 >= self.duration_ms()) {
+            return self.again(ms);
+        }
         let _ = unsafe { self.engine.SetCurrentTime(ms as f64 / 1000.) };
+    }
+
+    /// Back from the end. There the engine takes a new place and never gets to it (its clock went past the end without
+    /// ending, seen at double speed), so the file is loaded again.
+    fn again(&mut self, ms: i64) {
+        self.then = Some(ms);
+        self.heard.loaded.store(false, Ordering::Relaxed);
+        unsafe {
+            let _ = self.engine.SetDefaultPlaybackRate(self.speed);
+            let _ = self.engine.SetSource(&self.url);
+            let _ = self.engine.Load();
+        }
     }
 
     pub fn set_speed(&mut self, speed: f32) {
