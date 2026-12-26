@@ -26,6 +26,23 @@ etc., como en el Folio antiguo; como mínimo, Spotify. Maqueta propuesta (2026-1
 - Cada versión caduca a los 90 días (código de salida 10). **No se puede redistribuir**: Folio lleva a la descarga oficial y pide
   dónde está. No consta que otra aplicación pueda descargarlo sola.
 
+## Rutas y campos (leído el 2026-12-26, `/personal/documentation/…`)
+
+«Development mode» se llama ahora **Personal**. Lo que usa Folio:
+
+- **Vuelta:** el panel no admite `http://127.0.0.1/…` sin puerto; con uno cualquiera registrado, la petición puede usar otro si la ruta es la
+  misma. El permiso dura 180 días desde que se entra (renovar no lo alarga). `invalid_grant`: volver a entrar.
+- **`/me`** ya no dice si hay Premium. Sin Premium, las órdenes contestan 403; sin dónde sonar, 404. `429` con `reason: QUOTA_EXCEEDED`: no reintentar.
+- **`/search`**: `limit` 10 como mucho (`type=track,artist,album,playlist`); en listas puede haber huecos (`null`).
+- **Listas:** `/me/playlists` (50, `items.total`), `/playlists/{id}/items` (100, `items[].item`; no lo dan las editoriales de Spotify). Guardado: `/me/tracks`
+  (`items[].track`), `/me/albums` (`items[].album`), `/me/following?type=artist` (`artists.cursors.after`). `/albums/{id}/tracks` (50),
+  `/artists/{id}/albums` (10), `/me/player/recently-played` (50).
+- **Me gusta:** `PUT`/`DELETE /me/library?uris=…` y `GET /me/library/contains?uris=…` (40), en la dirección, sin cuerpo.
+- **Reproductor:** `GET /me/player`, `/devices`, `/queue`; `PUT /me/player` (`{"device_ids":[…],"play":true}`), `play` (`context_uri`, `offset`, `uris`), `pause`,
+  `seek?position_ms`, `volume?volume_percent`, `repeat?state`, `shuffle?state`; `POST next`, `previous`, `queue?uri`.
+- **Soloist:** hay `deactivate`; `get_queue` con `limit`; `error` y `command_result` no llevan identificador. Que salga en `/me/player/devices`, y con qué
+  nombre, **no consta**: Folio lo maneja siempre por su puerto local.
+
 ## Letras y normas
 
 - El Folio antiguo las pedía a LRCLIB (`GET https://lrclib.net/api/get`: título, artista, álbum y duración; con tiempos o sin ellos).

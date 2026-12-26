@@ -1,6 +1,6 @@
 # Música: Spotify y Spotify Soloist (2026-12-26)
 
-**Propuesta, sin validar por el dueño.** Sobre capturas de la app de ese día. Canciones, artistas y letra son inventados.
+**Aprobada por el dueño el 2026-12-26** (falta que decida las letras). Sobre capturas de la app de ese día. Canciones, artistas y letra son inventados.
 
 | Pantalla | Qué hacía la app antigua | Qué cambia |
 |---|---|---|
