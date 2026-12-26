@@ -116,3 +116,4 @@ common-pages = { $count ->
 
 common-file = Fitxategia
 common-copy-link = Kopiatu esteka
+common-copy-of = { $name } (kopia)

@@ -126,3 +126,4 @@ common-pages = { $count ->
 
 common-file = Fitxer
 common-copy-link = Copia l'enllaç
+common-copy-of = { $name } (còpia)

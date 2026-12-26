@@ -64,3 +64,4 @@ quillcore-tools-accent-blue = Blau
 quillcore-tools-accent-violet = Violeta
 quillcore-tools-font-serif = Amb serifa
 quillcore-tools-font-sans = Sense serifa
+quillcore-tools-duplicate-page = Duplicar una pàgina

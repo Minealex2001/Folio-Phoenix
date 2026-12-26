@@ -299,8 +299,12 @@ impl FolioApp {
     /// Quiet when up to date: downloading (with %), ready (opens Ajustes › Actualizaciones), installing,
     /// or an error.
     pub(crate) fn update_status_items(&self, t: &Tokens, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Some(kind) = self.update_status(cx) else { return Vec::new() };
         let open = cx.listener(|this, _, _, cx| this.open_update_settings(cx));
+        let Some(kind) = self.update_status(cx) else {
+            // a copy that is not the final one says so
+            let early = env!("CARGO_PKG_VERSION").contains('-') && folio_update::channel::identity().edition == folio_update::channel::Edition::Main;
+            return early.then(|| StatusItem::new(folio_update::Channel::Beta.label()).on_click(open).into_any_element()).into_iter().collect();
+        };
         let (item, key) = match kind {
             StatusKind::Downloading(pct) => (StatusItem::new(folio_i18n::tr!("data-update-status-downloading", pct = pct as i64)).icon(IconName::LoaderCircle).spin(true), 0),
             StatusKind::Ready => (StatusItem::new(folio_i18n::tr!("data-update-status-ready")).icon(IconName::Rocket).color(t.accent_text), 1),

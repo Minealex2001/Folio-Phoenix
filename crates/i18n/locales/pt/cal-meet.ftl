@@ -27,3 +27,6 @@ cal-meet-dismiss-tip = Dispensar o aviso
 cal-meet-auto-failed = Não foi possível gravar sem perguntar: falta o modelo de transcrição ou um dispositivo de áudio.
 cal-meet-snooze = Mais 15 min
 cal-meet-keep = Continuar
+cal-meet-prepare = Preparar com o Quill
+cal-meet-prepare-ask = Prepare-me para a reunião “{ $title }” ({ $when }): o que há nas minhas notas, o que ficou pendente e uma sugestão de pauta.
+cal-meet-prepare-people = Participantes: { $people }.

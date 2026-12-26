@@ -87,6 +87,7 @@ fun Palette(phone: Phone, pull: Pull) {
     val commands = listOf(
         Command("file-plus", tr("mobile-cmd-page")) { phone.palette = false; phone.newPage(null) },
         Command("circle-check", tr("mobile-cmd-task")) { phone.palette = false; phone.catching = true },
+        Command("layout-grid", tr("tpl-from")) { phone.palette = false; phone.stencils = true },
         Command("mic", tr("mobile-record")) { phone.palette = false; phone.newMeeting() },
         Command("quill", tr("mobile-quill-ask")) { phone.palette = false; phone.quill.show() },
         Command("square-stack", tr("mobile-tabs")) { phone.go(Place.Tabs); phone.palette = false },

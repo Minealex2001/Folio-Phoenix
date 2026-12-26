@@ -417,6 +417,8 @@ impl NotebooksPage {
             let row = self.local_row(l, c, open.as_deref(), t, cx);
             groups[place(c)].push(row);
         }
+        // Those of the account that are not here, and can come without being asked for anything.
+        let away: Vec<CloudNotebook> = clouds.iter().filter(|c| !c.own_password && !here.iter().any(|(id, local)| *id == c.id && self.local.iter().any(|l| l.info.id == *local))).cloned().collect();
         for c in clouds.iter().filter(|c| !here.iter().any(|(id, local)| *id == c.id && self.local.iter().any(|l| l.info.id == *local))) {
             let row = self.cloud_row(c, t, cx);
             groups[place(Some(c))].push(row);
@@ -433,6 +435,16 @@ impl NotebooksPage {
                 let at = gpui::point(ev.position().x - px(24.), ev.position().y + px(18.));
                 this.tell(move |a, cx| a.open_menu(MenuKind::NotebookImport, at, cx), cx);
             })))
+            .when(away.len() > 1, |d| {
+                d.child(Button::new("nbs-every", tr!("shell-notebooks-add-all", count = away.len() as i64)).outline().icon(IconName::Cloud).on_click(cx.listener(move |this, _, _, cx| {
+                    let away = away.clone();
+                    this.list.update(cx, |l, cx| {
+                        for nb in away {
+                            l.add(nb, cx);
+                        }
+                    });
+                })))
+            })
             .when(bin > 0, |d| {
                 d.child(Button::new("nbs-bin", tr!("shell-notebooks-trash", count = bin)).ghost().icon(IconName::Trash2).on_click(cx.listener(|this, _, _, cx| this.turn(true, cx))))
             });

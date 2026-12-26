@@ -228,6 +228,27 @@ impl Store {
         self.insert_pages(&pages, &|| false)?;
         Ok(pages[0].id.clone())
     }
+
+    /// A copy of a page right after it, `with_children` also of the pages under it, called `title`. What a template
+    /// leaves out, it leaves out too: recordings of meetings, and following the other copies of a synced block.
+    /// Returns the new page's id.
+    pub fn duplicate_page(&mut self, page: &str, with_children: bool, title: &str) -> Result<String> {
+        self.require(Action::Edit)?;
+        let body = self.template_from_page(page, with_children)?;
+        let tree = self.page_tree()?;
+        let folders: std::collections::HashSet<&str> = tree.iter().filter(|e| e.meta.extra.get("isFolder") == Some(&Value::Bool(true))).map(|e| e.meta.id.as_str()).collect();
+        let parent = tree.iter().find(|e| e.meta.id == page).and_then(|e| e.meta.parent_id.clone());
+        let mut pages = body.new_pages(parent.as_deref(), Some(title));
+        for (new, old) in pages.iter_mut().zip(&body.pages) {
+            if folders.contains(old.id.as_str()) {
+                new.extra.insert("isFolder".into(), Value::Bool(true));
+            }
+        }
+        self.insert_pages(&pages, &|| false)?;
+        let id = pages.swap_remove(0).id;
+        self.move_page(&id, parent.as_deref(), Some(page))?;
+        Ok(id)
+    }
 }
 
 /// A template of the previous Folio (`vault/templates/*.json`, `pageTemplates`, or a `.folio-template` file).
@@ -320,6 +341,22 @@ mod tests {
     fn para(text: &str, extra: Value) -> Block {
         let Value::Object(extra) = extra else { unreachable!() };
         Block { id: String::new(), kind: "paragraph".into(), text: text.into(), depth: 0, checked: None, extra }
+    }
+
+    #[test]
+    fn a_page_is_duplicated_right_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = store(&dir, "a");
+        let f = s.create_folder(None, "Casa").unwrap().id;
+        let kid = s.create_page(Some(&f), "Plano").unwrap().id;
+        s.insert_block(&kid, None, None, &Block { id: "k".into(), ..para(&format!("[yo](folio://open/{kid})"), json!({})) }).unwrap();
+        s.create_page(None, "Fin").unwrap();
+        let new = s.duplicate_page(&f, true, "Casa (copia)").unwrap();
+        let tree = s.page_tree().unwrap();
+        assert_eq!(tree.iter().map(|e| e.meta.title.as_str()).collect::<Vec<_>>(), ["Casa", "Plano", "Casa (copia)", "Plano", "Fin"]);
+        assert_eq!((tree[2].meta.id.as_str(), tree[2].meta.extra.get("isFolder")), (new.as_str(), Some(&json!(true))));
+        let own = tree[3].meta.id.clone();
+        assert!(s.load_blocks(&own).unwrap().iter().any(|b| b.text == format!("[yo](folio://open/{own})")), "a link to itself leads to the copy");
     }
 
     #[test]

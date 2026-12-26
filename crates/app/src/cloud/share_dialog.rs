@@ -18,7 +18,7 @@ use web_time::Duration;
 use zeroize::Zeroizing;
 
 use super::notebooks_dialog::{Load, tile};
-use super::share::person;
+use super::share::{called, person};
 use super::sync_dialog::{error_line, error_text, label, modal, space_label};
 use super::Cloud;
 use crate::app::FolioApp;
@@ -614,7 +614,7 @@ impl SharePanel {
 }
 
 fn name_of(p: &SharedWith) -> String {
-    p.email.as_deref().map(person).unwrap_or_else(|| tr!("cloud-share-somebody"))
+    called(p.name.as_deref(), p.email.as_deref())
 }
 
 impl Render for SharePanel {

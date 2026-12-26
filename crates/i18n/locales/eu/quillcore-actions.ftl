@@ -82,3 +82,5 @@ quillcore-actions-kind-callout = Oharra
 quillcore-actions-kind-toggle = Zabalgarria
 quillcore-actions-kind-code = Kodea
 quillcore-actions-kind-block = Blokea
+quillcore-actions-duplicate-page = Bikoiztu orria: { $page }
+quillcore-actions-create-folder = Sortu karpeta: { $page }

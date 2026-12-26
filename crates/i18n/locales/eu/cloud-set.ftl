@@ -175,3 +175,9 @@ cloud-set-err-wait = { $minutes ->
 }
 cloud-set-err-sync = Ezin izan da sinkronizatu
 cloud-set-err-other = Zerbaitek huts egin du. Saiatu berriro.
+cloud-set-settle = Erabaki
+cloud-set-left-little = Minutu bat baino gutxiago falta da
+cloud-set-left-minutes = { $count } min inguru falta dira
+cloud-set-name = Izena
+cloud-set-name-sub = Partekatzen duzun jendeak ikusten du.
+cloud-set-name-hint = Zure izena

@@ -17,3 +17,4 @@ shell-notebooks-open = Irekita
 shell-notebooks-trashed = «{ $name }» zakarrontzian dago
 shell-notebooks-purge = «{ $name }» betiko ezabatu?
 shell-notebooks-purge-sub = Ezin da desegin.
+shell-notebooks-add-all = Gehitu guztiak ({ $count })

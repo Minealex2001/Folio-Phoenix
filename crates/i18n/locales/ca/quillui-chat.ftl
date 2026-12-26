@@ -205,3 +205,6 @@ quillui-chat-flow-minutes = Acta per a
 quillui-chat-flow-minutes-prompt = Escriu l'acta de la reunió oberta per a { $person }: decisions, tasques i dates.
 quillui-chat-flow-translate = Tradueix la pàgina
 quillui-chat-flow-translate-prompt = Tradueix la pàgina oberta a l'idioma { $language } en una pàgina nova, amb el mateix format.
+quillui-chat-thinking = Pensant…
+quillui-chat-thought = Pensament
+quillui-chat-plan-tools-off = Les eines de Quill estan apagades. Encén-les a Configuració › Quill per fer el pla.

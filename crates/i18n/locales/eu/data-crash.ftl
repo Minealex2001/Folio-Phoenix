@@ -30,3 +30,5 @@ data-crash-latest = Azken txostena
 data-crash-clear-detail = Erregistroa husten du eta gordetako txosten guztiak ezabatzen ditu.
 data-crash-reports = Hutsegite-txostenak
 data-crash-reports-off = Itzalita: txostenak zure ordenagailuan gordetzen dira hala ere, baina Foliok ez dizkizu eskaintzen.
+data-crash-mine = Bidali dituzun oharrak
+data-crash-mine-see = Ikusi GitHub-en

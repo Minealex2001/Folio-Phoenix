@@ -114,6 +114,11 @@ pub(crate) fn person(email: Option<&str>) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_else(|| tr!("cloud-share-somebody"))
 }
 
+/// As they asked to be called, or by their address.
+pub(crate) fn called(name: Option<&str>, email: Option<&str>) -> String {
+    name.map_or_else(|| person(email), str::to_string)
+}
+
 fn invited(i: &Invitation) -> Invited {
     Invited {
         id: i.id.to_string(),
@@ -174,7 +179,7 @@ impl Inner {
             let people = a.sharing(nb.id, None).await.map(|s| s.people).unwrap_or_default();
             let name = nb.name.clone().unwrap_or_else(|| tr!("data-notebooks-synced-name"));
             for who in came {
-                let who = person(people.iter().find(|p| p.account == who).and_then(|p| p.email.as_deref()));
+                let who = people.iter().find(|p| p.account == who).map_or_else(|| person(None), |p| called(p.name.as_deref(), p.email.as_deref()));
                 said.push(tr!("cloud-share-came", who = who.as_str(), name = name.as_str()));
             }
         }
@@ -215,7 +220,7 @@ impl Inner {
                         folio_log::warn("phone: could not note who decides on the notebook", &[("error", folio_log::text(&format!("{e:?}")))]);
                     }
                 }
-                *lock(&self.sharing.people) = (Some(notebook), s.people.iter().map(|p| (p.account, person(p.email.as_deref()))).collect());
+                *lock(&self.sharing.people) = (Some(notebook), s.people.iter().map(|p| (p.account, called(p.name.as_deref(), p.email.as_deref()))).collect());
                 self.listener.people();
             }
             Err(e) => folio_log::info("phone: could not read who is in the notebook", &[("error", folio_log::err(&e))]),
@@ -280,7 +285,7 @@ impl Folio {
             people: s
                 .people
                 .into_iter()
-                .map(|p| Person { me: p.account == a.account, account: p.account.to_string(), name: person(p.email.as_deref()), email: p.email, part: Part::of(p.role), code: p.fingerprint })
+                .map(|p| Person { me: p.account == a.account, account: p.account.to_string(), name: called(p.name.as_deref(), p.email.as_deref()), email: p.email, part: Part::of(p.role), code: p.fingerprint })
                 .collect(),
             sent: s.pending.into_iter().map(|p| Sent { id: p.id.to_string(), email: p.email, part: Part::of(p.role), link: p.link, accepted: p.accepted }).collect(),
             owned: s.owned,

@@ -553,6 +553,7 @@ impl FolioApp {
             CalEvent::DesktopOnly => self.desktop_only(crate::desktop_only::DesktopOnly::Calendars, cx),
             CalEvent::Info(m) => self.toast_info(m.clone(), cx),
             CalEvent::Error(m) => self.toast_error(m.clone(), cx),
+            CalEvent::PrepareMeeting { event } => self.cal_meet_prepare(event, cx),
             CalEvent::RecordMeeting { event, join } => self.cal_meet_record(event.clone(), *join, cx),
             CalEvent::MeetingNotes(ev) => self.cal_meet_make_note(ev.clone(), true, cx),
             CalEvent::OpenMeetingNotes { page_id } => self.cal_meet_open_note(&page_id.clone(), cx),

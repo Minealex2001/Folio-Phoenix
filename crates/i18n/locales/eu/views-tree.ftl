@@ -19,3 +19,4 @@ views-tree-moved-to-section = Lehendik zegoena «{ $name }» atalean dago orain.
 views-tree-new-section = Atal berria
 views-tree-section-deleted = «{ $title }» atala ezabatuta; haren orriak «{ $to }» atalean daude.
 views-tree-section-deleted-none = «{ $title }» atala ezabatuta; koadernoak ez du jada atalik.
+views-tree-err-duplicate = Ezin izan da bikoiztu: { $error }

@@ -116,3 +116,4 @@ common-pages = { $count ->
 
 common-file = Ficheiro
 common-copy-link = Copiar ligazón
+common-copy-of = { $name } (copia)

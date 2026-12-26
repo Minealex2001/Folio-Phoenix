@@ -175,3 +175,9 @@ cloud-set-err-wait = { $minutes ->
 }
 cloud-set-err-sync = Não foi possível sincronizar
 cloud-set-err-other = Algo falhou. Tente de novo.
+cloud-set-settle = Decidir
+cloud-set-left-little = Falta menos de um minuto
+cloud-set-left-minutes = Faltam cerca de { $count } min
+cloud-set-name = Nome
+cloud-set-name-sub = As pessoas com quem você compartilha veem.
+cloud-set-name-hint = Seu nome

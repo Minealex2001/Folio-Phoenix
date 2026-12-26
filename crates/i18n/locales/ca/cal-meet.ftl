@@ -27,3 +27,6 @@ cal-meet-dismiss-tip = Descarta l'avís
 cal-meet-auto-failed = No s'ha pogut gravar sense preguntar: falta el model de transcripció o un dispositiu d'àudio.
 cal-meet-snooze = Continua 15 min
 cal-meet-keep = Continua
+cal-meet-prepare = Prepara amb Quill
+cal-meet-prepare-ask = Prepara’m la reunió «{ $title }» ({ $when }): què hi ha a les meves notes, què va quedar pendent i una proposta d’ordre del dia.
+cal-meet-prepare-people = Hi assisteixen: { $people }.

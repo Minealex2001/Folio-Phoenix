@@ -137,6 +137,7 @@ fun Frame(phone: Phone) {
         }
     }
     if (phone.catching) CatchSheet(phone)
+    if (phone.stencils) StencilSheet(phone)
     phone.meeting?.let { MeetingSheet(phone, it) }
 }
 

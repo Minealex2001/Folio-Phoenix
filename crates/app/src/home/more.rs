@@ -27,6 +27,7 @@ pub enum HomeGo {
     Quill(Option<String>),
     Music,
     MusicSettings,
+    Links,
 }
 
 /// How Home is laid out and what its clock says.
@@ -348,6 +349,22 @@ impl HomeView {
                     })
                     .collect();
                 self.entries(p, tr!("shell-home-activity-none"), rows, t)
+            }
+            // the accounts of Jira, GitHub… in this notebook (all of them kept here: nothing is asked)
+            HomePart::Links => {
+                let rows = crate::links::conns()
+                    .into_iter()
+                    .take(MOST)
+                    .map(|c| {
+                        let sub = if c.name.trim().is_empty() { c.user.clone() } else { c.name.clone() };
+                        self.entry(SharedString::from(format!("home-link-{}", c.id)), IconName::Link, c.service.name().into(), sub, t).on_click(Self::go(HomeGo::Links, cx)).into_any_element()
+                    })
+                    .collect::<Vec<_>>();
+                if rows.is_empty() {
+                    col().child(self.heading(p.label(), t)).child(div().flex().child(chip("home-link-add", tr!("shell-home-links-connect"), IconName::Link, HomeGo::Links, cx))).into_any_element()
+                } else {
+                    self.entries(p, String::new(), rows, t)
+                }
             }
             _ => return None,
         })

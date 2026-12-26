@@ -205,3 +205,6 @@ quillui-chat-flow-minutes = Akta:
 quillui-chat-flow-minutes-prompt = Idatzi irekitako bileraren akta (hartzailea: { $person }): erabakiak, zereginak eta datak.
 quillui-chat-flow-translate = Itzuli orria
 quillui-chat-flow-translate-prompt = Itzuli irekitako orria hizkuntza honetara ({ $language }), orri berri batean, formatu berarekin.
+quillui-chat-thinking = Pentsatzen…
+quillui-chat-thought = Pentsamendua
+quillui-chat-plan-tools-off = Quillen tresnak itzalita daude. Piztu itzazu Ezarpenak › Quill atalean plana egiteko.

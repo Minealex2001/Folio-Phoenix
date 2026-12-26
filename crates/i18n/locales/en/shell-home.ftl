@@ -172,3 +172,13 @@ shell-home-database-rows = { $count ->
         [one] { $count } row
        *[other] { $count } rows
     }
+shell-home-part-links = Connections
+shell-home-links-connect = Connect Jira, GitHub…
+shell-home-notebook-folders = { $count ->
+    [one] { $count } folder
+   *[other] { $count } folders
+}
+shell-home-notebook-done = { $count ->
+    [one] { $count } task done
+   *[other] { $count } tasks done
+}

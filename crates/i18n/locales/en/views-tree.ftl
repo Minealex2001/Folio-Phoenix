@@ -19,3 +19,4 @@ views-tree-moved-to-section = Everything that was already here is now in the “
 views-tree-new-section = New section
 views-tree-section-deleted = Section “{ $title }” deleted; its pages are in “{ $to }”.
 views-tree-section-deleted-none = Section “{ $title }” deleted; the notebook no longer has sections.
+views-tree-err-duplicate = Could not duplicate: { $error }

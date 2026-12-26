@@ -535,21 +535,23 @@ impl PageView {
         true
     }
 
-    /// A song of the player, after the block being edited (in it, if it is empty) or at the end.
+    /// A song of the player (`kind`: Spotify's, or of another application), after the block being edited (in it, if it is empty) or at the end.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub(crate) fn add_music(&mut self, title: String, url: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn add_music(&mut self, kind: &'static str, title: String, url: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if self.hdr.locked {
             return;
         }
         let at = self.editing_ix().or(self.doc.blocks.len().checked_sub(1));
         self.structural(window, cx, move |doc, now| {
             let spec = move |extra: &mut Map<String, Value>| {
-                extra.insert("url".into(), Value::from(url.clone()));
+                if let Some(u) = &url {
+                    extra.insert("url".into(), Value::from(u.clone()));
+                }
             };
             let blank = at.filter(|i| doc.blocks.get(*i).is_some_and(|b| b.kind.is_text() && text::is_blank(&b.source)));
             let j = match blank {
-                Some(i) => replace_with(doc, i, "spotify", title, &spec, now)?,
-                None => insert_kind(doc, at, "spotify", title, &spec, now)?,
+                Some(i) => replace_with(doc, i, kind, title, &spec, now)?,
+                None => insert_kind(doc, at, kind, title, &spec, now)?,
             };
             Some(trailing_paragraph(doc, j, now))
         });

@@ -537,7 +537,7 @@ impl FolioApp {
             this.update(cx, |this, cx| match r {
                 Ok(Ok(Some(b))) => this.quill_meeting_apply(&page_id, b, &out, &by, part, cx),
                 Ok(Ok(None)) => {}
-                _ => this.toast_error("No se pudo guardar el resumen de la reunión.", cx),
+                _ => this.toast_error(tr!("quillset-meet-save-failed"), cx),
             })
             .ok();
         })
@@ -555,7 +555,7 @@ impl FolioApp {
         }
         if part == MeetPart::Names {
             if Meeting::from_block(&b).is_some_and(|m| m.live_hints().is_empty()) {
-                self.toast_info("Quill no supo quién es cada hablante.", cx);
+                self.toast_info(tr!("quillset-meet-who-unknown"), cx);
             }
             cx.notify();
             return;
@@ -565,9 +565,9 @@ impl FolioApp {
         let recording_it = self.meet.live.as_ref().is_some_and(|l| l.page_id == page_id && (l.is_active() || l.is_processing()));
         let here = |url: String| self.db.as_ref().is_some_and(|db| crate::opener::open_reader(db).is_ok_and(|s| crate::meetings_glue::audio_here(&s, &url)));
         if after && !recording_it && Meeting::from_block(&b).and_then(|m| m.audio).is_some_and(here) && self.meet_remove_audio(page_id, b, cx).is_some() {
-            self.toast_info("Se borró el audio: ya está el resumen.", cx);
+            self.toast_info(tr!("quillset-meet-audio-gone"), cx);
         } else if !(shown && self.screens.main == MainView::Meeting) {
-            self.toast_info("Quill escribió el resumen de la reunión.", cx);
+            self.toast_info(tr!("quillset-meet-summary-done"), cx);
         }
         cx.notify();
     }
@@ -590,7 +590,7 @@ impl FolioApp {
                 return;
             }
             if h.task_off(QTask::MeetingQuestions) {
-                self.toast_info("Las preguntas sobre una reunión están desactivadas en Ajustes › Quill.", cx);
+                self.toast_info(tr!("quillset-meet-questions-off"), cx);
                 return;
             }
         }

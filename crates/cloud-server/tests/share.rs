@@ -99,6 +99,17 @@ async fn three_accounts_an_editor_by_address_and_a_reader_by_link() {
     assert_eq!(who, [("ana@example.test", Role::Owner), ("bea@example.test", Role::Editor), ("carlos@example.test", Role::Reader)]);
     assert!(!s.owned && s.pending.is_empty());
 
+    // Somebody says how they want to be called: the others see it, in one line and without what is not seen.
+    assert_eq!(b.acct.info().await.unwrap().name.as_deref(), Some(""));
+    assert!(s.people.iter().all(|p| p.name.is_none()));
+    b.acct.set_name("  Bea\n\u{202e}López ").await.unwrap();
+    assert_eq!(b.acct.info().await.unwrap().name.as_deref(), Some("Bea López"));
+    let s = c.acct.sharing(nb, None).await.unwrap();
+    assert_eq!(s.people.iter().map(|p| p.name.as_deref()).collect::<Vec<_>>(), [None, Some("Bea López"), None]);
+    assert!(b.acct.set_name(&"a".repeat(61)).await.is_err());
+    b.acct.set_name(" ").await.unwrap();
+    assert_eq!(b.acct.info().await.unwrap().name.as_deref(), Some(""));
+
     // The reader: its own Folio refuses; the server refuses a modified one; and if a server took it, the others would not.
     assert!(c.store().lock().unwrap().insert_block(&page, None, None, &block("c1", "paragraph", "from C")).is_err());
     let (reason, sealed, counter) = push_by_hand(&c, nb, 1).await;

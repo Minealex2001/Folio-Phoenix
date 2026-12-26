@@ -16,7 +16,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, Render, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, div, px};
 use web_time::Duration;
 
-use super::share::person;
+use super::share::called;
 use super::share_dialog::person_color;
 use crate::app::{Dest, FolioApp};
 use crate::clock::{Clock, relative};
@@ -516,7 +516,8 @@ impl TalkPanel {
         let people = app.as_ref().map(|a| a.read(cx).cloud_people()).unwrap_or_default();
         let at = people.iter().position(|p| p.account.to_string() == member);
         let name = at
-            .and_then(|i| people[i].email.as_deref().map(person))
+            .filter(|i| people[*i].name.is_some() || people[*i].email.is_some())
+            .map(|i| called(people[i].name.as_deref(), people[i].email.as_deref()))
             .or_else(|| self.data.names.get(member).cloned())
             .unwrap_or_else(|| tr!("cloud-share-somebody"));
         // Somebody who left keeps a colour of their own.

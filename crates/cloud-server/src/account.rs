@@ -666,6 +666,16 @@ pub async fn account_info(State(app): State<Arc<App>>, headers: HeaderMap) -> Re
     Ok(cbor(wire::encode(&space)))
 }
 
+pub async fn put_account_name(State(app): State<Arc<App>>, headers: HeaderMap, b: Bytes) -> Res {
+    let who = ready(&app, &headers).await?;
+    let name = folio_cloud_proto::api::tidy_name(&body::<folio_cloud_proto::api::AccountName>(&b)?.name).ok_or_else(|| plain(StatusCode::BAD_REQUEST, "the name is too long"))?;
+    if !under_limit(&app, format!("name:{}", who.account), 30) {
+        return Err(plain(StatusCode::TOO_MANY_REQUESTS, "too many changes"));
+    }
+    app.db(move |db| db.set_name(who.account, &name)).await?;
+    Ok(StatusCode::OK.into_response())
+}
+
 pub async fn lookup(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<EmailQuery>) -> Res {
     ready(&app, &headers).await?;
     let email = normalize_email(&q.email).ok_or_else(|| plain(StatusCode::BAD_REQUEST, "invalid email"))?;

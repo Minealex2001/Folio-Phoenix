@@ -481,6 +481,9 @@ pub struct AcceptInvite {
 pub struct Person {
     pub account: Uuid,
     pub email: String,
+    /// How they want to be called ([`AccountName`]).
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// `GET /notebooks/{id}/people`: the addresses of its members (what they are is in the roster). `invites` and
@@ -703,6 +706,9 @@ pub fn kept_for_sync(quota: u64) -> u64 {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountSpace {
     pub email: String,
+    /// How the person wants to be called; empty: they did not say. `None`: a server from before there were names.
+    #[serde(default)]
+    pub name: Option<String>,
     /// What the notebooks it owns take, as stored (sealed).
     pub used_bytes: u64,
     pub quota_bytes: u64,
@@ -717,6 +723,24 @@ pub struct AccountSpace {
     /// The plan is one that is paid.
     #[serde(default)]
     pub paid: Option<PaidPlan>,
+}
+
+/// `PUT /account/name`: how the person wants to be called by those they share with. Empty: by their address.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountName {
+    pub name: String,
+}
+
+/// The longest [`AccountName`], in characters.
+pub const MAX_NAME: usize = 60;
+
+/// `name` in one line and with nothing in it that is not seen; `None`: too long.
+pub fn tidy_name(name: &str) -> Option<String> {
+    // (what turns the text around could make one name look like another)
+    let hidden = |c: char| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    let clean: String = name.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !hidden(*c)).collect();
+    let one = clean.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    (one.chars().count() <= MAX_NAME).then_some(one)
 }
 
 /// How the payments of a plan go.

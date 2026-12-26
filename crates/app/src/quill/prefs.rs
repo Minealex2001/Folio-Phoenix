@@ -232,6 +232,8 @@ pub struct QuillPrefs {
     pub cloud_eu: bool,
     /// «Instrucciones propias»: what the user wants in every answer of the chat, in their words.
     pub instructions: String,
+    /// Quill may look for things by itself and change them. Off: it only answers with what goes with the question.
+    pub tools: bool,
 }
 
 /// «Quill en la esquina»: on by default; «Ocultar siempre» turns it off, «Ocultar en esta página» lists the page.
@@ -294,6 +296,7 @@ impl Default for QuillPrefs {
             web: Default::default(),
             cloud_eu: true,
             instructions: String::new(),
+            tools: true,
         }
     }
 }
@@ -489,6 +492,7 @@ impl QuillPrefs {
             copilot_tools: b("copilotTools", false),
             web: super::web_tools::WebPrefs::from_json(v.get("web")),
             instructions: v.get("instructions").and_then(Value::as_str).unwrap_or_default().to_string(),
+            tools: b("tools", d.tools),
             cloud_eu: v.pointer("/cloud/eu").and_then(Value::as_bool).unwrap_or(d.cloud_eu),
         }
     }
@@ -518,6 +522,7 @@ impl QuillPrefs {
             "web": self.web.to_json(),
             "cloud": { "eu": self.cloud_eu },
             "instructions": self.instructions,
+            "tools": self.tools,
         })
     }
 

@@ -95,6 +95,7 @@ fun Tree(phone: Phone) {
             }
             Item(tr("mobile-open-tab"), onClick = { asked = null; phone.go(Place.Page(p.id), true) }, lead = { Lead("square-stack") })
             Item(tr("mobile-page-below"), onClick = { asked = null; phone.newPage(p.id) }, lead = { Lead("file-plus") })
+            Item(tr("mobile-duplicate"), onClick = { asked = null; phone.duplicatePage(p.id) }, lead = { Lead("copy") })
             Item(tr(if (fav) "mobile-favorite-remove" else "mobile-favorite-add"), onClick = { asked = null; phone.favorite(p.id, !fav) }, lead = { Lead("star") })
             Item(tr("mobile-delete-page"), onClick = { asked = null; phone.trashPage(p.id) }, danger = true, lead = { Lead("trash-2") })
         }

@@ -74,6 +74,8 @@ pub struct HomeData {
     pub today_is_dated: bool,
     pub edited_today: i64,
     pub pages: i64,
+    pub folders: i64,
+    pub done_tasks: i64,
     /// Bytes of the notebook's file.
     pub size: u64,
     /// Meetings of the notebook (the "Reuniones" tile).
@@ -117,7 +119,9 @@ pub fn load_with(s: &Store, req: &Request) -> Result<Overview> {
         }
         let (a, b) = req.clock.day_bounds(req.clock.today());
         d.edited_today = s.count_pages_edited_between(a, b)?;
-        d.pages = s.count_live_pages()?;
+        d.folders = s.count_live_folders()?;
+        d.pages = s.count_live_pages()? - d.folders;
+        d.done_tasks = s.count_tasks(TaskFilter::Done, &today)?;
         d.meetings = s.count_meetings()?;
         // A calendar that cannot be read must not take the rest of Home down: the card just stays empty.
         if let Ok(c) = crate::cal_home::load(s, &req.clock, h.year, h.month) {

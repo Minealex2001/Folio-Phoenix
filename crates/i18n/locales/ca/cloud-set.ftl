@@ -175,3 +175,9 @@ cloud-set-err-wait = { $minutes ->
 }
 cloud-set-err-sync = No s'ha pogut sincronitzar
 cloud-set-err-other = Alguna cosa ha fallat. Torna-ho a provar.
+cloud-set-settle = Decideix
+cloud-set-left-little = Queda menys d’un minut
+cloud-set-left-minutes = Queden uns { $count } min
+cloud-set-name = Nom
+cloud-set-name-sub = El veuen les persones amb qui comparteixes.
+cloud-set-name-hint = El teu nom

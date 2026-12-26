@@ -545,6 +545,11 @@ impl Store {
         Ok(self.conn.query_row("SELECT COUNT(*) FROM pages WHERE trashed_at IS NULL", [], |r| r.get(0))?)
     }
 
+    /// How many of them are folders.
+    pub fn count_live_folders(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM pages WHERE trashed_at IS NULL AND IFNULL(json_extract(extra, '$.isFolder'), 0) = 1", [], |r| r.get(0))?)
+    }
+
     // ------------------------------------------------------------ lookups
 
     /// The first live page with exactly this title at the top: with no parent, or right in a section.

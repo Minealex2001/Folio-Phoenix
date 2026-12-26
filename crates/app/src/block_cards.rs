@@ -29,7 +29,7 @@ pub fn kind_label(name: &str) -> &str {
 
 /// Kinds drawn by this module (everything else gets the placeholder).
 fn is_card(name: &str) -> bool {
-    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "child_page" | "equation" | "breadcrumb" | "toc" | "task" | "kanban" | "meeting_note" | "drive" | "column_list" | "template_button" | "database" | "canvas" | "mermaid" | "pageEmbed")
+    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "systemMedia" | "child_page" | "equation" | "breadcrumb" | "toc" | "task" | "kanban" | "meeting_note" | "drive" | "column_list" | "template_button" | "database" | "canvas" | "mermaid" | "pageEmbed")
 }
 
 /// Height model shape of a `Kind::Other` block (`gap2`: the vertical block gap, twice).
@@ -55,7 +55,7 @@ pub fn shape(b: &DocBlock, m: &Metrics, gap2: f32) -> Shape {
         }
         "embed" | "spotify" => Shape::Fixed(gap2 + 8. + crate::embed_preview::height(&crate::embed_preview::block_url(b))),
         "file" | "audio" | "video" if crate::media_host::in_page(b) => Shape::Fixed(gap2 + 8. + crate::media_host::height(b)),
-        "file" | "audio" | "video" => Shape::Fixed(gap2 + 8. + CARD_H),
+        "file" | "audio" | "video" | "systemMedia" => Shape::Fixed(gap2 + 8. + CARD_H),
         "child_page" => Shape::Fixed(gap2 + 8. + 40.),
         "equation" | "mermaid" => crate::formula_view::shape(b, m, gap2),
         "breadcrumb" => Shape::Fixed(gap2 + 8. + 28.),
@@ -114,6 +114,7 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
             None => file_card(name, block, rc, theme, ui),
         },
         "embed" | "spotify" => embed_card(name, block, rc, theme),
+        "systemMedia" => heard(block, rc, theme),
         "child_page" => child_page(block, rc, theme),
         "breadcrumb" => breadcrumb(rc, theme, ui),
         _ => toc(rc, theme, ui),
@@ -663,6 +664,32 @@ fn play_music(url: &str, ix: usize, theme: &Theme) -> Option<AnyElement> {
 
 // ------------------------------------------------------------------ child page, breadcrumb, toc
 
+/// What was playing in another application, as the old app kept it: its words, and its address if it had one.
+fn heard(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
+    let (title, by) = folio_core::heard::read(&block.source);
+    let url = crate::embed_preview::block_url(block);
+    let opens = crate::attach::is_http_url(&url);
+    let (page, uid) = (rc.page.clone(), block.uid);
+    shell(theme, ("heard", rc.block_ix))
+        .h(px(CARD_H))
+        .on_mouse_down(MouseButton::Right, menu_handler(rc, uid))
+        .when(opens, |d| {
+            d.cursor_pointer().hover(|s| s.bg(theme.chip)).on_click(move |_, _, cx| {
+                page.update(cx, |p, cx| p.open_card_url(uid, cx)).ok();
+            })
+        })
+        .child(icon_tile(IconName::Music, theme))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().text_size(theme.body_size).text_color(theme.text_strong).child(SharedString::from(if title.is_empty() { kind_label("systemMedia").to_string() } else { title })))
+                .when(!by.is_empty(), |d| d.child(div().truncate().child(SharedString::from(by)))),
+        )
+        .when(opens, |d| d.child(Icon::new(IconName::ExternalLink).size(theme.icon_size).color(theme.text_faint)))
+        .into_any_element()
+}
+
 fn child_page(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
     let ix = rc.block_ix;
     let id = block.source.trim().to_string();
@@ -840,7 +867,7 @@ mod tests {
         assert_eq!(kind_label("systemMedia"), "Pista del sistema");
         assert_eq!(kind_label("com.ejemplo.github.issue"), "com.ejemplo.github.issue");
         // Every kind drawn here is a registered type.
-        for n in ["bookmark", "file", "audio", "video", "embed", "spotify", "child_page", "equation", "breadcrumb", "toc", "task", "kanban", "meeting_note", "drive", "column_list", "template_button", "database", "canvas", "mermaid", "pageEmbed"] {
+        for n in ["bookmark", "file", "audio", "video", "embed", "spotify", "systemMedia", "child_page", "equation", "breadcrumb", "toc", "task", "kanban", "meeting_note", "drive", "column_list", "template_button", "database", "canvas", "mermaid", "pageEmbed"] {
             assert!(is_card(n));
             assert!(crate::slash::registry().block_type(n).is_some(), "{n}");
         }

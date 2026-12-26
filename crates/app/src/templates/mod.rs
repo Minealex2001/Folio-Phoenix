@@ -2,7 +2,6 @@
 //! column before a page is made with it, and «Guardar como plantilla» uses that column too. What is kept, and how it
 //! travels, is `folio_store::templates`.
 
-mod builtin;
 
 use std::path::PathBuf;
 
@@ -17,6 +16,8 @@ use folio_ui::{Tokens, tap, tokens};
 use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Context, Entity, FontWeight, PathPromptOptions, Render, SharedString, Subscription, Task, WeakEntity, Window, div, px};
 
+use folio_interop::builtin::{self, CATEGORIES};
+
 use crate::app::{Dest, FolioApp, MenuKind, OpenAfter};
 use crate::field::{FieldEvent, TextField};
 use crate::model::{DocBlock, prepare_blocks};
@@ -24,7 +25,6 @@ use crate::screens::MainView;
 
 /// The file of a template, also the previous Folio's.
 const EXT: &str = "folio-template";
-pub(crate) const CATEGORIES: [&str; 4] = ["personal", "work", "study", "home"];
 /// Blocks of a template drawn in its preview.
 const SHOWN: usize = 200;
 
@@ -582,7 +582,8 @@ impl Render for TemplatesPage {
                 Self::card(format!("tpl-folio-{}", b.id), Some(b.emoji), b.name(), b.description(), None, &t)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let today = crate::clock::Clock::now().today();
-                        this.tell(move |a, cx| a.tpl_preview(b.name(), Some(b.emoji.into()), b.category.into(), b.body(today), cx), cx);
+                        let day = crate::clock::short_date(today, i64::from(folio_store::queries::civil_from_days(today).0));
+                        this.tell(move |a, cx| a.tpl_preview(b.name(), Some(b.emoji.into()), b.category.into(), b.body(&day), cx), cx);
                     }))
                     .into_any_element()
             })

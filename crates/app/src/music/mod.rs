@@ -1204,18 +1204,30 @@ impl FolioApp {
 
     /// The song in the page that is open.
     pub(crate) fn music_into_page(&mut self, t: &Track, cx: &mut Context<Self>) {
-        let Some(url) = folio_music::open_url(&t.uri) else { return };
+        if let Some(url) = folio_music::open_url(&t.uri) {
+            self.heard_into_page("spotify", format!("{} · {}", t.name, t.artist), Some(url), cx);
+        }
+    }
+
+    /// What plays in another application, in the page that is open.
+    pub(crate) fn other_into_page(&mut self, cx: &mut Context<Self>) {
+        let Some(o) = music(cx).and_then(|m| m.read(cx).other.as_ref().map(|s| s.what.clone())) else { return };
+        let text = folio_core::heard::text(&o.title, &o.artist, &o.app, &o.id, crate::clock::Clock::now().now_ms);
+        self.heard_into_page("systemMedia", text, None, cx);
+    }
+
+    fn heard_into_page(&mut self, kind: &'static str, text: String, url: Option<String>, cx: &mut Context<Self>) {
         if self.current_page_id().is_none() || self.cloud_read_only(cx) {
             return self.toast_info(tr!("music-no-page"), cx);
         }
-        let (title, page) = (format!("{} · {}", t.name, t.artist), self.page.clone());
+        let page = self.page.clone();
         let back = self.screens.main != MainView::Page;
         if back {
             self.show_main(MainView::Page, cx);
         }
         cx.defer(move |cx| {
             if let Some(w) = crate::shell::main_window(cx) {
-                w.update(cx, |_, window, cx| page.update(cx, |p, cx| p.add_music(title, url, window, cx))).ok();
+                w.update(cx, |_, window, cx| page.update(cx, |p, cx| p.add_music(kind, text, url, window, cx))).ok();
             }
         });
     }

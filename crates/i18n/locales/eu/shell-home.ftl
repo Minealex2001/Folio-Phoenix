@@ -172,3 +172,13 @@ shell-home-database-rows = { $count ->
         [one] { $count } errenkada
        *[other] { $count } errenkada
     }
+shell-home-part-links = Konexioak
+shell-home-links-connect = Konektatu Jira, GitHub…
+shell-home-notebook-folders = { $count ->
+    [one] { $count } karpeta
+   *[other] { $count } karpeta
+}
+shell-home-notebook-done = { $count ->
+    [one] { $count } zeregin eginda
+   *[other] { $count } zeregin eginda
+}

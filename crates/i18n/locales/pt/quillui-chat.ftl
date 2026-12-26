@@ -205,3 +205,6 @@ quillui-chat-flow-minutes = Ata para
 quillui-chat-flow-minutes-prompt = Escreva a ata da reunião aberta para { $person }: decisões, tarefas e datas.
 quillui-chat-flow-translate = Traduzir a página
 quillui-chat-flow-translate-prompt = Traduza a página aberta para { $language } em uma nova página, com a mesma formatação.
+quillui-chat-thinking = Pensando…
+quillui-chat-thought = Pensamento
+quillui-chat-plan-tools-off = As ferramentas do Quill estão desativadas. Ative-as em Configurações › Quill para executar o plano.

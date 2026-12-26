@@ -74,3 +74,26 @@ fn another_notebook_is_read_and_ticked_without_opening_it() {
     assert_eq!(names(), was);
     assert_eq!(folio.open_last().unwrap().unwrap().name(), "Casa");
 }
+
+#[test]
+fn pages_from_a_template_and_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let ours = nb.templates().unwrap();
+    assert!(ours.len() >= 8 && ours.iter().all(|t| !t.mine && !t.name.is_empty()));
+    let title = |id: &str| nb.page(id.to_string()).unwrap().title;
+    let made = nb.use_template("journal".into(), false, None, "26 dic".into()).unwrap();
+    assert_eq!(title(&made), "Diario · 26 dic");
+    assert!(nb.use_template("ninguna".into(), true, None, "26 dic".into()).is_err());
+
+    nb.save_template(made.clone(), "Mi diario".into()).unwrap();
+    let mine = nb.templates().unwrap().remove(0);
+    assert_eq!((mine.name.as_str(), mine.mine), ("Mi diario", true));
+    let again = nb.use_template(mine.id.clone(), true, None, "26 dic".into()).unwrap();
+    assert_eq!(title(&again), "Mi diario");
+    let copy = nb.duplicate_page(again).unwrap();
+    assert_eq!(title(&copy), folio_i18n::tr!("common-copy-of", name = "Mi diario"));
+    nb.delete_template(mine.id).unwrap();
+    assert!(nb.templates().unwrap().iter().all(|t| !t.mine));
+}

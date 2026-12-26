@@ -72,6 +72,8 @@ pub enum CalEvent {
     Undoable { message: String, undo: CalUndo },
     /// «Unirse y grabar» (`join`) or «Grabar reunión» on an event (`cal_meet.rs`).
     RecordMeeting { event: crate::cal_meet::EventRef, join: bool },
+    /// «Preparar con Quill».
+    PrepareMeeting { event: crate::cal_meet::EventRef },
     /// «Crear reunión desde este evento»: its note, opened.
     MeetingNotes(crate::cal_meet::EventRef),
     /// «Abrir notas de la reunión».
@@ -2412,6 +2414,12 @@ impl CalendarScreen {
                         this.close_detail(cx);
                         cx.emit(CalEvent::RecordMeeting { event: ev2.clone(), join });
                     })));
+                    if links.quill && { let c = crate::clock::Clock::now(); ev.start > Wall::from_ms(c.now_ms + c.offset_ms) } {
+                        actions = actions.child(Button::new("cd-prep", tr!("cal-meet-prepare")).outline().sm().icon(IconName::Quill).on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_detail(cx);
+                            cx.emit(CalEvent::PrepareMeeting { event: ev.clone() });
+                        })));
+                    }
                     // prepared before it starts: its notes too
                     if let Some(n) = note {
                         notes_row = Some(open_notes("cd-notes", n.page_id, cx));

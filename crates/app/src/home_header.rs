@@ -803,6 +803,7 @@ impl FolioApp {
             G::Conflict(id) => self.cloud_open_conflict(id, cx),
             G::Quill(q) => self.quill_ask(q.unwrap_or_default(), cx),
             G::Music => self.show_music(cx),
+            G::Links => self.open_integrations(cx),
             G::MusicSettings => self.show_music_settings(cx),
         }
     }

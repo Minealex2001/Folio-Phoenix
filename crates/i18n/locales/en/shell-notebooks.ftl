@@ -17,3 +17,4 @@ shell-notebooks-open = Open now
 shell-notebooks-trashed = “{ $name }” is in the trash
 shell-notebooks-purge = Delete “{ $name }” forever?
 shell-notebooks-purge-sub = This cannot be undone.
+shell-notebooks-add-all = Add all ({ $count })

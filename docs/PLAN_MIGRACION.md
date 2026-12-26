@@ -2122,3 +2122,23 @@ su tablero no llevan sombra en reposo.
   mirado en la app Inicio, Tareas, Calendario, Reuniones, Ajustes y, en euskera, todo el primer uso. **No las ha leído un hablante nativo.**
 - Siguen solo en español e inglés: los correos y páginas del servidor (quien usa catalán, euskera o gallego los recibe en español;
   en portugués, los correos van en los dos), las órdenes de voz del asistente del teléfono y las palabras de las fórmulas.
+
+### Los huecos del inventario (hecho, 2026-12-26)
+
+Repaso de todas las filas que quedaban «A medias» o «Falta» en `docs/ROADMAP.md`, parte 3: cada una está ahora hecha, o dice por qué no se migra, o espera una
+decisión. Lo añadido:
+
+- **Editor y páginas:** el ancho de la página se estira por el borde, vídeo desde una dirección, enlaces con título, tarjeta del bloque `systemMedia`
+  (`core/src/heard.rs`; se añade desde la barra de Música) y «Duplicar» en el árbol (`Store::duplicate_page`).
+- **Inicio:** nueve módulos más (el último, «Conexiones»), y «Libreta» cuenta también carpetas y tareas hechas.
+- **Quill:** pensamiento visible y plegado (`AgentEvent::Thinking`), interruptor general de herramientas, crear carpetas y duplicar páginas, panel de hasta
+  900 px y «Preparar con Quill» en la ficha de un evento.
+- **Folio Cloud:** nombre de la cuenta (`PUT /account/name`; lo ven quienes comparten contigo, siempre con el correo debajo), «Añadir todas», conflictos en Ajustes,
+  lo que falta por subir con su tiempo (`status_ui::Climb`) y los planes en el primer uso.
+- **Otros:** «Beta» en la barra de estado de una versión candidata, «Avisos que has enviado» y el modelo de reuniones según los núcleos del equipo.
+- **Android:** plantillas (las de Folio viven ahora en `folio_interop::builtin`), guardar una página como plantilla y duplicarla. Sin probar en un teléfono.
+- **Fallo encontrado por la CI:** quien se conectaba justo cuando cambiaba la lista de personas de una libreta podía quedarse con la anterior
+  (`cloud-server/src/hub.rs`).
+
+Por decidir: YouTube Music, el tiempo en Inicio, Iconify y la Microsoft Store. Sigue sin haber en Android: música, Plan, flujos, integraciones y reproducir
+vídeo o PDF dentro de la página. Después del lanzamiento: plan Familiar, permisos por página y verificación de dominios.

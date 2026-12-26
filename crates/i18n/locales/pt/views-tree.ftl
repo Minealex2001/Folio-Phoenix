@@ -19,3 +19,4 @@ views-tree-moved-to-section = O que já existia agora está na seção “{ $nam
 views-tree-new-section = Nova seção
 views-tree-section-deleted = Seção “{ $title }” excluída; as páginas estão em “{ $to }”.
 views-tree-section-deleted-none = Seção “{ $title }” excluída; o caderno não tem mais seções.
+views-tree-err-duplicate = Não foi possível duplicar: { $error }

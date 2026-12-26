@@ -245,7 +245,7 @@ impl Density {
 /// How narrow and how wide the user can make the sidebar.
 pub const SIDEBAR_RANGE: (f32, f32) = (200., 480.);
 /// The same for the side panel.
-pub const PANEL_RANGE: (f32, f32) = (280., 640.);
+pub const PANEL_RANGE: (f32, f32) = (280., 900.);
 
 const SERIF: &[&str] = &["Source Serif 4", "Source Serif 4 Variable", "Literata", "Newsreader", "Charter", "Georgia", "Cambria"];
 const SANS: &[&str] = &["Inter Variable Text", "Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Helvetica Neue", "Arial"];

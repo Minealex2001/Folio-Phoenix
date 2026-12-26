@@ -27,3 +27,6 @@ cal-meet-dismiss-tip = Baztertu jakinarazpena
 cal-meet-auto-failed = Ezin izan da galdetu gabe grabatu: transkripzio-eredua edo audio-gailu bat falta da.
 cal-meet-snooze = Jarraitu 15 min
 cal-meet-keep = Jarraitu
+cal-meet-prepare = Prestatu Quillekin
+cal-meet-prepare-ask = Prestatu bilera hau: «{ $title }» ({ $when }). Zer dagoen nire oharretan, zer geratu zen egiteke eta gai-zerrendaren proposamen bat.
+cal-meet-prepare-people = Bertaratuko direnak: { $people }.

@@ -366,7 +366,7 @@ pub fn way_of(b: &Block) -> Option<String> {
         let v: Value = serde_json::from_str(&b.text).ok()?;
         return v.get("pageId")?.as_str().filter(|p| !p.trim().is_empty()).map(|p| format!("folio://open/{p}"));
     }
-    if !matches!(b.kind.as_str(), "bookmark" | "embed" | "drive" | "spotify" | "file" | "audio" | "video") {
+    if !matches!(b.kind.as_str(), "bookmark" | "embed" | "drive" | "spotify" | "systemMedia" | "file" | "audio" | "video") {
         return None;
     }
     b.extra.get("url").and_then(Value::as_str).filter(|u| u.starts_with("https://") || u.starts_with("http://")).map(str::to_string)

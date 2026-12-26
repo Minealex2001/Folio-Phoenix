@@ -79,7 +79,12 @@ impl ShareUi {
     }
 }
 
-/// What to call somebody: the server knows no names, only addresses.
+/// What to call somebody: as they asked, or by their address.
+pub(super) fn called(name: Option<&str>, email: Option<&str>) -> String {
+    name.map(str::to_string).or_else(|| email.map(person)).unwrap_or_else(|| tr!("cloud-share-somebody"))
+}
+
+/// By their address alone.
 pub(super) fn person(email: &str) -> String {
     let n = email.split('@').next().unwrap_or(email);
     let mut c = n.chars();
@@ -391,7 +396,7 @@ impl FolioApp {
 
     /// The people of the open notebook, by account.
     pub(crate) fn cloud_people_names(&self) -> HashMap<String, String> {
-        self.cloud_ui.share.people.iter().filter_map(|p| Some((p.account.to_string(), person(p.email.as_deref()?)))).collect()
+        self.cloud_ui.share.people.iter().filter(|p| p.name.is_some() || p.email.is_some()).map(|p| (p.account.to_string(), called(p.name.as_deref(), p.email.as_deref()))).collect()
     }
 
     pub(super) fn cloud_people(&self) -> Vec<SharedWith> {

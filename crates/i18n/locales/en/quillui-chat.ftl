@@ -205,3 +205,6 @@ quillui-chat-flow-minutes = Minutes for
 quillui-chat-flow-minutes-prompt = Write the minutes of the open meeting for { $person }: decisions, tasks and dates.
 quillui-chat-flow-translate = Translate the page
 quillui-chat-flow-translate-prompt = Translate the open page into { $language } in a new page, with the same format.
+quillui-chat-thinking = Thinking…
+quillui-chat-thought = Thinking
+quillui-chat-plan-tools-off = Quill’s tools are off. Turn them on in Settings › Quill to carry out the plan.

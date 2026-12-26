@@ -176,7 +176,12 @@ impl FolioApp {
             .items_center()
             .justify_end()
             .gap(t.space_1)
-            .children(track.filter(|_| into_page).map(|tr| IconButton::new("player-into", IconName::Plus).sm().tooltip(tr!("music-into-page")).on_click(cx.listener(move |this, _, _, cx| this.music_into_page(&tr, cx)))))
+            .when(into_page, |d| {
+                d.child(IconButton::new("player-into", IconName::Plus).sm().tooltip(tr!("music-into-page")).on_click(cx.listener(move |this, _, _, cx| match &track {
+                    Some(tr) => this.music_into_page(tr, cx),
+                    None => this.other_into_page(cx),
+                })))
+            })
             .child(IconButton::new("player-fold", IconName::ChevronDown).sm().tooltip(tr!("music-fold")).on_click(to(&m, |m, cx| {
                 m.unfolded = false;
                 cx.notify();

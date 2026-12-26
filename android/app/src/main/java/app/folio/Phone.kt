@@ -26,6 +26,7 @@ import app.folio.core.Problem
 import app.folio.core.Recent
 import app.folio.core.SyncLook
 import app.folio.core.SyncNow
+import app.folio.core.Stencil
 import app.folio.core.Task
 import app.folio.core.tr
 import app.folio.core.trOf
@@ -148,6 +149,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
     var elsewhere = false
     /** A task is being caught in a line. */
     var catching by mutableStateOf(false)
+    /** The templates are being looked at. */
+    var stencils by mutableStateOf(false)
     /** A meeting about to be recorded. */
     var meeting: Starting? by mutableStateOf(null)
     /** Shared from another app: it is asked where it goes as soon as there is a notebook open. */
@@ -769,6 +772,17 @@ class Phone(app: Application) : AndroidViewModel(app) {
             go(Place.Page(it))
             page?.fresh = true
         })
+    }
+
+    fun fromTemplate(t: Stencil, day: String) {
+        val n = notebook ?: return
+        stencils = false
+        call(f = { n.useTemplate(t.id, t.mine, null, day) }, then = { look(); go(Place.Page(it)) })
+    }
+
+    fun duplicatePage(id: String) {
+        val n = notebook ?: return
+        call(f = { n.duplicatePage(id) }, then = { look(); go(Place.Page(it)) })
     }
 
     fun trashPage(id: String) {

@@ -397,6 +397,8 @@ pub struct HostSetup {
     pub web: super::web_tools::WebPrefs,
     /// Somebody can draw: `create_image` is offered.
     pub pictures: bool,
+    /// Ajustes › Quill › Permisos › «Usar herramientas».
+    pub tools: bool,
     pub plan: super::plan_view::PlanTurn,
     /// Steps of the plan it carries out.
     pub plan_steps: usize,

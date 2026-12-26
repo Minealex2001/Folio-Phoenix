@@ -209,7 +209,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken) -> Result<Answ
                     (s.look, s.why) = if ok { (StepLook::Done, None) } else { (StepLook::Failed, Some(summary)) };
                 }
             }
-            AgentEvent::Round(_) | AgentEvent::Changed { .. } => {}
+            AgentEvent::Round(_) | AgentEvent::Changed { .. } | AgentEvent::Thinking(_) => {}
         });
     };
     let r = ask::answer_with_tools(set.provider.as_ref(), &question, &past.history, &sources, today, &opts, &specs, &mut host, cancel, &mut on_token, &mut on_event);

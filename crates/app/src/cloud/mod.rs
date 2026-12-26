@@ -254,6 +254,8 @@ pub struct Cloud {
     session: Session,
     engine: Option<Arc<Engine>>,
     status: SyncStatus,
+    /// How long what is on its way to the cloud may take.
+    pub(super) climb: status_ui::Climb,
     /// Space, address and recovery key, as the server last said ([`Cloud::refresh_info`]).
     pub info: Option<AccountInfo>,
     /// Why [`Cloud::info`] could not be read the last time (for the person).
@@ -454,7 +456,7 @@ impl Cloud {
         let server = Server::load(&data);
         notebooks::clear_unfinished(&data);
         let notes = Notes::load(&data);
-        let mut me = Self { data, wants_away: false, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), info: None, info_failed: None, open: None, held: None, others: Default::default(), boxes: Default::default(), typed: None, sharing: Default::default(), password_waits: false, generation: 0, _watch: None, _task: None };
+        let mut me = Self { data, wants_away: false, notes, deleting: None, rt: None, server, session: Session::None, engine: None, status: no_status(), climb: Default::default(), info: None, info_failed: None, open: None, held: None, others: Default::default(), boxes: Default::default(), typed: None, sharing: Default::default(), password_waits: false, generation: 0, _watch: None, _task: None };
         me.settings_watch(cx);
         match folio_sync::account::saved_account(&me.data) {
             Ok(Some((base, email))) => {
@@ -932,6 +934,8 @@ impl Cloud {
                     }
                     if this.status != s {
                         this.status = s;
+                        let left = this.open.as_ref().and_then(|o| this.status.notebooks.get(&o.cloud?)).map_or(0, |n| n.pending_changes);
+                        this.climb.now(left, web_time::Instant::now());
                         let p = this.open.as_ref().and_then(|o| this.status.notebooks.get(&o.cloud?)?.problem.clone());
                         if p == Some(folio_sync::SyncProblem::OpensAnotherWay) {
                             this.opens_another_way(cx);

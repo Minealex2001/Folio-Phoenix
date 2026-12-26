@@ -216,7 +216,7 @@ private fun History(phone: Phone, page: PageState, onClose: () -> Unit) {
     }
 }
 
-private enum class Part { All, Icon, Cover, Tags }
+private enum class Part { All, Icon, Cover, Tags, Template }
 
 /** What can be done with a page. */
 @Composable
@@ -235,6 +235,10 @@ fun PageMenu(phone: Phone, page: PageState, onClose: () -> Unit) {
                     Item(tr("mobile-page-tags"), onClick = { part = Part.Tags }, lead = { Lead("tag") })
                 }
                 Item(tr("mobile-page-below"), onClick = { onClose(); phone.newPage(page.id) }, lead = { Lead("file-plus") })
+                if (page.writable) {
+                    Item(tr("mobile-duplicate"), onClick = { onClose(); phone.duplicatePage(page.id) }, lead = { Lead("copy") })
+                    Item(tr("tpl-save"), onClick = { part = Part.Template }, lead = { Lead("layout-grid") })
+                }
                 Item(tr("mobile-copy-link"), onClick = {
                     onClose()
                     c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", "folio://open/${page.id}"))
@@ -245,6 +249,7 @@ fun PageMenu(phone: Phone, page: PageState, onClose: () -> Unit) {
             Part.Icon -> Icons(page) { page.set { setIcon(page.id, it) }; onClose() }
             Part.Cover -> Covers(page, photo) { page.set { setCover(page.id, it) }; onClose() }
             Part.Tags -> Tags(page)
+            Part.Template -> KeepStencil(phone, page, onClose)
         }
     }
 }

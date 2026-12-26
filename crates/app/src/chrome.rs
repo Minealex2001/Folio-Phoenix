@@ -1077,6 +1077,7 @@ impl FolioApp {
                             this.new_page(Some(c.clone()), Dest::Current, cx);
                         })));
                 }
+                let dup = id();
                 let (r, i, m, f, e, d, u, k) = (id(), id(), id(), id(), id(), id(), id(), id());
                 let s = id();
                 let starred = crate::notebook_prefs::favorites().contains(&s);
@@ -1112,6 +1113,10 @@ impl FolioApp {
                                 this.set_folder(&f, !folder, cx);
                             })),
                     )
+                    .entry(MenuItem::new(folio_i18n::tr_static!("common-duplicate")).icon(IconName::Copy).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.duplicate_page(&dup, cx);
+                    })))
                     .entry(MenuItem::new(folio_i18n::tr_static!("tpl-save")).icon(IconName::LayoutGrid).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
                         this.tpl_save_page(&k, cx);

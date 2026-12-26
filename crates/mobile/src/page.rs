@@ -134,7 +134,8 @@ fn label(b: &Block) -> String {
     let kind = if folio_i18n::has(&id) { folio_i18n::tr(&id) } else { folio_i18n::tr!("editor-blocks-kind-other") };
     let words = match b.kind.as_str() {
         "database" | "canvas" => folio_store::readable::readable_text(&b.kind, &b.text).and_then(|t| t.lines().next().map(str::to_string)),
-        "bookmark" | "embed" | "drive" | "file" | "audio" | "video" => Some(b.text.clone()).filter(|t| !t.trim().is_empty() && !t.starts_with("attachments/")).or_else(|| ["title", "name", "url"].iter().find_map(|k| str_of(&b.extra, k))),
+        "systemMedia" => Some(folio_core::heard::read(&b.text)).map(|(t, by)| [t, by].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")).filter(|t| !t.is_empty()),
+        "bookmark" | "embed" | "drive" | "spotify" | "file" | "audio" | "video" => Some(b.text.clone()).filter(|t| !t.trim().is_empty() && !t.starts_with("attachments/")).or_else(|| ["title", "name", "url"].iter().find_map(|k| str_of(&b.extra, k))),
         _ => json(&b.text).and_then(|m| str_of(&m, "title")),
     };
     match words.filter(|w| !w.trim().is_empty()) {

@@ -24,6 +24,7 @@ mod rich;
 mod settings;
 mod share;
 mod talk;
+mod templates;
 mod team;
 mod shelf;
 mod undo;

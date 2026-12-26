@@ -411,6 +411,7 @@ pub const T_ADD_BLOCKS: &str = "add_blocks";
 pub const T_EDIT_BLOCK: &str = "edit_block";
 pub const T_DELETE_BLOCKS: &str = "delete_blocks";
 pub const T_CREATE_PAGE: &str = "create_page";
+pub const T_DUPLICATE_PAGE: &str = "duplicate_page";
 pub const T_RENAME_PAGE: &str = "rename_page";
 pub const T_MOVE_PAGE: &str = "move_page";
 pub const T_SET_ICON: &str = "set_icon";
@@ -620,9 +621,16 @@ memory, pass its id in «replaces» instead of saving a new one.",
                     "markdown": s("Initial content in simple Markdown (may be empty)."),
                     "parent": s("Id or title of the parent page. Empty: the root."),
                     "icon": s("An emoji for the page (optional)."),
+                    "folder": {"type": "boolean", "description": "Make it a folder: it holds pages and has no content."},
                 }),
                 &["title"],
             ),
+            action: Some(Action::CreatePage),
+        },
+        ToolDef {
+            name: T_DUPLICATE_PAGE,
+            description: "Makes a copy of a page (without its subpages) right after it.",
+            parameters: obj(json!({"page": s(PAGE_ARG), "title": s("Title of the copy. Empty: Folio chooses it.")}), &["page"]),
             action: Some(Action::CreatePage),
         },
         ToolDef {
@@ -1106,6 +1114,7 @@ pub fn describe_call(call: &ToolCall) -> String {
         T_EDIT_BLOCK => tr!("quillcore-tools-edit-block"),
         T_DELETE_BLOCKS => tr!("quillcore-tools-delete-blocks"),
         T_CREATE_PAGE => tr!("quillcore-tools-create-page", q = quoted(arg_str(call, "title")).as_str()),
+        T_DUPLICATE_PAGE => tr!("quillcore-tools-duplicate-page"),
         T_RENAME_PAGE => tr!("quillcore-tools-rename-page", q = quoted(arg_str(call, "title")).as_str()),
         T_MOVE_PAGE => tr!("quillcore-tools-move-page"),
         T_SET_ICON => tr!("quillcore-tools-change-icon"),
@@ -1170,7 +1179,7 @@ mod tests {
     #[test]
     fn registry_is_closed_and_well_formed() {
         let names: Vec<&str> = all().iter().map(|t| t.name).collect();
-        assert_eq!(names.len(), 33);
+        assert_eq!(names.len(), 34);
         let mut dedup = names.clone();
         dedup.sort();
         dedup.dedup();
@@ -1190,7 +1199,7 @@ mod tests {
         assert_eq!(specs_for_context(8192).len(), COMPACT_TOOLS.len());
         assert!(COMPACT_TOOLS.iter().all(|n| find(n).is_some()));
         assert_eq!(specs_for_context(FULL_TOOLS_MIN_CONTEXT).len(), all().len());
-        assert_eq!(specs().len(), 33);
+        assert_eq!(specs().len(), 34);
         assert_eq!(find(T_CREATE_EVENT).unwrap().action, Some(Action::Calendar));
         assert_eq!(Action::from_id("calendar"), Some(Action::Calendar));
         assert!(Action::Calendar.can_always());

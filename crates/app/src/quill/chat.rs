@@ -181,6 +181,7 @@ impl QuillHub {
         let att = self.render_question_attachments(turn, t, cx);
         let q = slide_in(div().flex().flex_col().gap(t.space_1_5).children(att).child(self.question_row(turn, t, cx)), replay_id("quill-q", turn.id as usize), t, Edge::Bottom, px(if last { 14. } else { 6. }), t.motion_slow);
         let mut answer = div().flex().flex_col().gap(t.space_2_5);
+        answer = answer.children(self.render_thought(turn, t, cx));
         // actions: what Quill read and wants to change, with its permission cards
         if let Some(steps) = self.render_steps(turn, t, cx) {
             answer = answer.child(steps);

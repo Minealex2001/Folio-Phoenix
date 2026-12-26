@@ -160,6 +160,42 @@ impl OpenState {
     }
 }
 
+/// The way up of what is waiting: how much there was at most, and since when.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Climb {
+    run: Option<(web_time::Instant, usize)>,
+    left: usize,
+}
+
+impl Climb {
+    /// Few changes are up before anybody looks.
+    const WORTH: usize = 20;
+    const SETTLED: web_time::Duration = web_time::Duration::from_secs(5);
+
+    pub fn now(&mut self, left: usize, at: web_time::Instant) {
+        self.run = match self.run {
+            _ if left == 0 => None,
+            Some((since, most)) if left <= most => Some((since, most)),
+            // more came: what is done of it starts here
+            _ => Some((at, left)),
+        };
+        self.left = left;
+    }
+
+    /// How much is done (0 to 1) and, once it can be told, the seconds left.
+    pub fn seen(&self, at: web_time::Instant) -> Option<(f32, Option<u64>)> {
+        let (since, most) = self.run.filter(|(_, most)| *most >= Self::WORTH)?;
+        let done = most - self.left;
+        let took = at.saturating_duration_since(since);
+        let secs = (done > 0 && took >= Self::SETTLED).then(|| (took.as_secs_f64() * self.left as f64 / done as f64).ceil() as u64);
+        Some((done as f32 / most as f32, secs))
+    }
+}
+
+fn time_left(secs: u64) -> String {
+    if secs < 60 { tr!("cloud-set-left-little") } else { tr!("cloud-set-left-minutes", count = secs.div_ceil(60) as i64) }
+}
+
 #[derive(Default)]
 pub struct StatusUi {
     pop: Option<(Entity<StatusPopover>, Subscription)>,
@@ -377,6 +413,18 @@ impl StatusPopover {
                 .child(Icon::new(s.icon()).size(t.icon_md).color(color.unwrap_or(t.accent_text)).spin(matches!(s, OpenState::Working(_))))
                 .child(div().flex_1().min_w_0().text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(s.title())),
         );
+        if matches!(s, OpenState::Working(_))
+            && let Some((done, left)) = self.cloud.read(cx).climb.seen(web_time::Instant::now())
+        {
+            p = p.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_1)
+                    .child(folio_ui::primitives::ProgressBar::new(done).animated("cst-climb"))
+                    .children(left.map(|s| div().text_size(t.text_xs).text_color(t.text_muted).child(time_left(s)))),
+            );
+        }
         let open_line = match s {
             // Said in full under the title: the row stays short.
             OpenState::Failed(e) => {
@@ -477,5 +525,25 @@ impl Render for StatusPopover {
         }
         // A click anywhere else closes it (and only that).
         layer.occlude().on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close(cx))).on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.close(cx))).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod climb_tests {
+    use super::*;
+
+    #[test]
+    fn what_is_left_is_told_by_what_went() {
+        let t0 = web_time::Instant::now();
+        let at = |s| t0 + web_time::Duration::from_secs(s);
+        let mut c = Climb::default();
+        c.now(3, at(0));
+        assert_eq!(c.seen(at(60)), None, "so few are not worth a bar");
+        c.now(100, at(10));
+        assert_eq!(c.seen(at(11)), Some((0., None)));
+        c.now(75, at(20));
+        assert_eq!(c.seen(at(20)), Some((0.25, Some(30))));
+        c.now(0, at(30));
+        assert_eq!(c.seen(at(30)), None);
     }
 }

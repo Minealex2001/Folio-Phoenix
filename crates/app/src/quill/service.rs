@@ -1012,9 +1012,10 @@ impl QuillHub {
             rules: folio_quill::tools::Action::ALL.into_iter().map(|a| (a, self.prefs.rule(a))).collect(),
             appearance: super::host::appearance_now(cx),
             external: self.prefs.external.clone(),
-            copilot_tools: setup.kind == ProviderKind::Copilot && self.prefs.copilot_tools,
+            copilot_tools: setup.kind == ProviderKind::Copilot && self.prefs.copilot_tools && self.prefs.tools,
             web: self.prefs.web.clone(),
             pictures: self.painter().is_some(),
+            tools: self.prefs.tools,
             plan,
             plan_steps: carried.as_ref().map_or(0, Vec::len),
         };
@@ -2064,7 +2065,10 @@ async fn ask_thread(
     let mut need = super::context::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &history, true);
     let own = folio_quill::budget::tokens(&folio_quill::prompt::own_block(&host.own));
     need.fixed += own;
-    let tools = super::context::tools_fit(&need);
+    let tools = host.tools && super::context::tools_fit(&need);
+    if !host.tools && host.plan.carries() {
+        return fail("plan", LlmError::new(ErrorKind::ToolsUnsupported, tr!("quillui-chat-plan-tools-off")));
+    }
     if !tools && host.plan.carries() {
         return fail("plan", LlmError::new(ErrorKind::ToolsUnsupported, tr!("quillui-chat-plan-small")));
     }

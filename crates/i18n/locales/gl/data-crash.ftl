@@ -30,3 +30,5 @@ data-crash-latest = Último informe
 data-crash-clear-detail = Baleira o rexistro e borra todos os informes gardados.
 data-crash-reports = Informes de fallo
 data-crash-reports-off = Apagado: os informes gárdanse igual no teu equipo, pero Folio non chos ofrece.
+data-crash-mine = Avisos que enviaches
+data-crash-mine-see = Ver en GitHub

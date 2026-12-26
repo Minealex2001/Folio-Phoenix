@@ -64,3 +64,4 @@ quillcore-tools-accent-blue = Urdina
 quillcore-tools-accent-violet = Bioleta
 quillcore-tools-font-serif = Serifarekin
 quillcore-tools-font-sans = Serifarik gabe
+quillcore-tools-duplicate-page = Bikoiztu orri bat

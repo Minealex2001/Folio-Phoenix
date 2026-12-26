@@ -66,6 +66,8 @@ pub struct TeamPerson {
     pub account: Uuid,
     /// `None`: the server does not say (an account being deleted).
     pub email: Option<String>,
+    /// How they want to be called.
+    pub name: Option<String>,
     pub role: TeamRole,
     /// To compare with what that person's Folio shows of itself.
     pub fingerprint: String,
@@ -297,7 +299,7 @@ impl Account {
             .members
             .iter()
             .filter(|m| h.is_active(&m.account))
-            .map(|m| TeamPerson { account: m.account, email: h.row.people.iter().find(|p| p.account == m.account).map(|p| p.email.clone()), role: m.role, fingerprint: m.identity.fingerprint() })
+            .map(|m| TeamPerson { account: m.account, email: h.row.people.iter().find(|p| p.account == m.account).map(|p| p.email.clone()), name: h.row.people.iter().find(|p| p.account == m.account).and_then(crate::share::named), role: m.role, fingerprint: m.identity.fingerprint() })
             .collect();
         people.sort_by(|a, b| (a.role != TeamRole::Admin, &a.email).cmp(&(b.role != TeamRole::Admin, &b.email)));
         let pending = match &h.secrets {

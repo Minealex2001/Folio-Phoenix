@@ -127,7 +127,13 @@ pub struct TurnActs {
     pub grounded: bool,
     /// The steps this answer proposes (plan mode).
     pub plan: Option<folio_quill::plan::PlanCard>,
+    /// What a thinking model said to itself: seen here, never kept.
+    pub thought: String,
+    pub thought_open: bool,
 }
+
+/// What of the thinking stays in memory (letters).
+const THOUGHT_MAX: usize = 40_000;
 
 impl TurnActs {
     pub fn is_empty(&self) -> bool {
@@ -151,7 +157,19 @@ impl TurnActs {
                     s.state = if *ok { StepState::Done } else { StepState::Failed(summary.clone()) };
                 }
             }
-            AgentEvent::Changed { .. } | AgentEvent::Round(_) => {}
+            AgentEvent::Thinking(t) => {
+                if self.thought.len() < THOUGHT_MAX {
+                    self.thought.push_str(t);
+                }
+            }
+            // a new round thinks again
+            AgentEvent::Round(n) => {
+                if *n > 1 && !self.thought.trim_end().is_empty() {
+                    self.thought.truncate(self.thought.trim_end().len());
+                    self.thought.push_str("\n\n");
+                }
+            }
+            AgentEvent::Changed { .. } => {}
         }
     }
 
@@ -639,6 +657,42 @@ impl QuillHub {
         if let Some((p, _)) = &self.browser_picker {
             p.update(cx, |p, cx| p.open(at, None, window, cx));
         }
+    }
+
+    /// «Pensando…» / «Pensamiento»: folded, one press shows it.
+    pub(crate) fn render_thought(&mut self, turn: &UiTurn, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let thought = turn.acts.thought.trim();
+        if thought.is_empty() {
+            return None;
+        }
+        let (id, open) = (turn.id, turn.acts.thought_open);
+        let going = matches!(turn.state, super::service::TurnState::Working(_)) && !turn.acts.waiting();
+        let head = folio_ui::tap(("quill-thought", id as usize))
+            .flex()
+            .items_center()
+            .gap(t.space_1_5)
+            .cursor_pointer()
+            .text_size(t.text_sm)
+            .text_color(t.text_faint)
+            .hover(|s| s.text_color(t.text_secondary))
+            .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size(t.icon_xs).color(t.text_faint))
+            .child(if going { tr!("quillui-chat-thinking") } else { tr!("quillui-chat-thought") })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(a) = this.acts_of(id) {
+                    a.thought_open = !a.thought_open;
+                }
+                cx.notify();
+            }));
+        let body = open.then(|| {
+            // while it goes on, the end is what matters
+            let shown = if going { thought.char_indices().rev().nth(1_200).map_or(thought, |(i, _)| &thought[i..]) } else { thought };
+            fade_in(
+                div().ml(t.space_1_5).pl(t.space_3).border_l_1().border_color(t.border).text_size(t.text_sm).line_height(relative(t.line_relaxed)).text_color(t.text_muted).child(shown.to_string()),
+                replay_id("quill-thought-body", id as usize),
+                t,
+            )
+        });
+        Some(div().flex().flex_col().gap(t.space_1_5).child(head).children(body).into_any_element())
     }
 
     pub(crate) fn render_steps(&mut self, turn: &UiTurn, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {

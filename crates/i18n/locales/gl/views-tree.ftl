@@ -19,3 +19,4 @@ views-tree-moved-to-section = O que xa había está agora na sección «{ $name 
 views-tree-new-section = Nova sección
 views-tree-section-deleted = Sección «{ $title }» borrada; as súas páxinas están en «{ $to }».
 views-tree-section-deleted-none = Sección «{ $title }» borrada; a libreta xa non ten seccións.
+views-tree-err-duplicate = Non se puido duplicar: { $error }

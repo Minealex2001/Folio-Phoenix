@@ -38,12 +38,13 @@ pub enum HomePart {
     Bookmarks,
     Databases,
     Activity,
+    Links,
 }
 
 impl HomePart {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Today, Self::Next, Self::Calendar, Self::Capture, Self::Writing, Self::Favorites, Self::Roots, Self::Search, Self::Clock, Self::Notebook, Self::News, Self::Tip,
-        Self::Shortcuts, Self::Quill, Self::Music, Self::Cloud, Self::Repeats, Self::Bookmarks, Self::Databases, Self::Activity,
+        Self::Shortcuts, Self::Quill, Self::Music, Self::Cloud, Self::Repeats, Self::Bookmarks, Self::Databases, Self::Activity, Self::Links,
     ];
 
     pub fn key(self) -> &'static str {
@@ -68,6 +69,7 @@ impl HomePart {
             Self::Bookmarks => "bookmarks",
             Self::Databases => "databases",
             Self::Activity => "activity",
+            Self::Links => "links",
         }
     }
 
@@ -93,6 +95,7 @@ impl HomePart {
             Self::Bookmarks => folio_i18n::tr_static!("shell-home-part-bookmarks"),
             Self::Databases => folio_i18n::tr_static!("shell-home-part-databases"),
             Self::Activity => folio_i18n::tr_static!("shell-home-part-activity"),
+            Self::Links => folio_i18n::tr_static!("shell-home-part-links"),
         }
     }
 
@@ -428,7 +431,9 @@ impl HomeView {
                     .gap(t.space_1_5)
                     .child(self.heading(s.name.clone(), t))
                     .child(line(IconName::FileText, folio_i18n::tr!("shell-home-notebook-pages", count = d.pages)))
+                    .children((d.folders > 0).then(|| line(IconName::Folder, folio_i18n::tr!("shell-home-notebook-folders", count = d.folders))))
                     .child(line(IconName::CircleCheck, folio_i18n::tr!("shell-home-notebook-tasks", count = self.open_tasks)))
+                    .children((d.done_tasks > 0).then(|| line(IconName::Check, folio_i18n::tr!("shell-home-notebook-done", count = d.done_tasks))))
                     .children((d.size > 0).then(|| line(IconName::BookOpen, crate::backups::size_label(d.size))))
                     .child(line(IconName::Lock, if s.encrypted { folio_i18n::tr!("shell-home-notebook-locked") } else { folio_i18n::tr!("shell-home-notebook-plain") }))
                     .children(s.synced.then(|| line(IconName::Cloud, folio_i18n::tr!("shell-home-notebook-cloud"))))

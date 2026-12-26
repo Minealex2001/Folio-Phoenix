@@ -82,3 +82,5 @@ quillcore-actions-kind-callout = Aviso
 quillcore-actions-kind-toggle = Despregable
 quillcore-actions-kind-code = Código
 quillcore-actions-kind-block = Bloque
+quillcore-actions-duplicate-page = Duplicar a páxina { $page }
+quillcore-actions-create-folder = Crear o cartafol { $page }

@@ -82,3 +82,5 @@ quillcore-actions-kind-callout = Destaque
 quillcore-actions-kind-toggle = Alternância
 quillcore-actions-kind-code = Código
 quillcore-actions-kind-block = Bloco
+quillcore-actions-duplicate-page = Duplicar a página { $page }
+quillcore-actions-create-folder = Criar a pasta { $page }
