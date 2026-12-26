@@ -5,7 +5,6 @@
 //! title edits it in place (the editor sits where the text is, like table cells), and any chip of
 //! the meta row opens a small popover to change the date, priority and status.
 
-use folio_i18n::tr;
 use folio_store::TaskPriority;
 use folio_ui::overlays::{Popover, floating_presence};
 use folio_ui::primitives::{Checkbox, SectionLabel};

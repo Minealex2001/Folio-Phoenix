@@ -14,6 +14,7 @@ pub mod crypto;
 pub mod dateparse;
 pub mod fs;
 pub mod history;
+pub mod history_diff;
 pub mod graph_layout;
 pub mod graph_model;
 pub mod hlc;
@@ -75,7 +76,7 @@ pub use quill::{
 pub use history_share::{CloudVersion, CloudVersionChange, KV_VERSION_DAYS};
 pub use quill_share::{INDEX_HOLD_MS, IndexPage};
 pub use quill_memory::{
-    CHANGE_APPLIED, CHANGE_CONFLICT, CHANGE_UNDONE, MEMORY_DELETED_KEEP_MS, MEMORY_SRC_CHAT, MEMORY_SRC_MANUAL, MEMORY_SRC_MEETING, MEMORY_SRC_PAGE, QuillChange,
+    CHANGE_APPLIED, CHANGE_CONFLICT, CHANGE_UNDONE, MEMORY_DELETED_KEEP_MS, MEMORY_SRC_CHAT, MEMORY_SRC_IMPORT, MEMORY_SRC_MANUAL, MEMORY_SRC_MEETING, MEMORY_SRC_PAGE, QuillChange,
     QuillMemory, QuillMemoryFilter, QuillNewChange, QuillNewMemory, QuillPageInfo,
 };
 pub use voices::{LEARNING_MEETINGS, MeetingVoice, NameAs, Named, NewMeetingVoice, VOICE_KNOWN, VOICE_NAMED, VOICE_NEW, VOICE_PROPOSED, VOICE_SHORT, Voice, VoicesUndo};

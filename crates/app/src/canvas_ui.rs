@@ -2,7 +2,6 @@
 //! folio_i18n::tr_static!("views-canvas-fullscreen")) and, full screen, the top bar, the tool palette, the bar for the
 //! selection, zoom, undo, search, popovers and the text editor placed over a node.
 
-use folio_i18n::tr;
 use folio_core::canvas::{self as cv, ColorChoice, EdgeStyle, NodeType, ShapeType, Template};
 use folio_ui::motion::{Edge, anim, pop_in, replay_id, slide_in};
 use folio_ui::primitives::{IconButton, Tooltip};

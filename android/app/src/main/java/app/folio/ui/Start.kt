@@ -115,6 +115,8 @@ fun SignIn(phone: Phone) {
     var secret by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
     var byKey by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
+    if (asking) AskDevices(phone, { asking = false }) { asking = false; secret = ""; phone.signedIn() }
     var print by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -219,6 +221,7 @@ fun SignIn(phone: Phone) {
                         Spacer(Modifier.height(22.dp))
                         Btn(tr(if (going) "mobile-keep-account" else "mobile-continue"), Modifier.fillMaxWidth(), busy = busy, enabled = secret.isNotBlank()) { unlock(going) }
                         TextBtn(tr(if (byKey) "mobile-use-password" else "mobile-use-key"), Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)) { byKey = !byKey; secret = ""; failed = null }
+                        TextBtn(tr("cloud-acct-device"), Modifier.align(Alignment.CenterHorizontally)) { asking = true }
                     }
                     Step.PASSWORD -> {
                         Title(tr("mobile-create-title"), tr("mobile-create-sub"))

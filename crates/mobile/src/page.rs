@@ -2,6 +2,7 @@
 
 use anyhow::{Context as _, Result, ensure};
 use folio_core::{Block, Highlight};
+use folio_quill::writer;
 use folio_store::attachments::attachment_hash_from_path;
 use folio_store::merge::{map_offset, merge_block_text, text_edits};
 use folio_store::{BlockPatch, Store};
@@ -252,6 +253,14 @@ pub fn write(s: &mut Store, page: &str, block: &str, base: &str, text: &str) -> 
         });
     }
     s.edit_block_text(page, block, base, text)?;
+    // Once somebody writes in it, it is not only Quill's.
+    if base != text && b.extra.contains_key(writer::MARK) {
+        let mut extra = b.extra;
+        for k in [writer::MARK, writer::MARK_MODEL, writer::MARK_AT] {
+            extra.remove(k);
+        }
+        s.update_block_fields(page, block, &BlockPatch { extra: Some(extra), ..Default::default() })?;
+    }
     Ok(())
 }
 

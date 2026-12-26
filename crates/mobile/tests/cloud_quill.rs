@@ -40,6 +40,7 @@ impl Listener for Phone {
     fn people(&self) {}
     fn settings(&self, _: Vec<Setting>) {}
     fn settings_state(&self) {}
+    fn asking(&self) {}
     fn said(&self) {}
 }
 

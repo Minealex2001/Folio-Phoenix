@@ -4,15 +4,15 @@
 //! provider says it (GitHub Copilot's ACP `usage_update`, e.g. «créditos»). It is not the provider's bill: no API
 //! gives the balance or the spend with a normal key. Kept in `quill-usage.json` next to `quill.json` (numbers only:
 //! never a question, an answer or a model's reply). Every chat request of the app goes through [`Counting`]
-//! (answers, summaries, memory, meetings), built in `backend::make_provider`; an answer also adds its own total to
+//! (answers, summaries, memory, meetings), built by each app; an answer also adds its own total to
 //! the turn ([`TurnTally`]), stored with the conversation, for the chat's corner.
 //!
 //! When a provider does not report its tokens (a local server without usage in its stream), they are estimated from
-//! the characters (`folio_quill::budget`), and the day says so. Copilot reports no tokens: only its cost, if any.
+//! the characters (`crate::budget`), and the day says so. Copilot reports no tokens: only its cost, if any.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use folio_i18n::tr;
 use folio_llm::{CancelToken, ChatDone, ChatEvent, ChatProvider, ChatRequest, Egress, LlmError, ProviderKind};
@@ -101,13 +101,13 @@ fn money(a: f64) -> String {
 /// A cost said the way people read it: «3 créditos», «0,45 USD»; an estimate in dollars also in euros with the
 /// day's ECB rate, «≈ 0,45 US$ · 0,42 €».
 pub fn cost_text(t: &Tally) -> Option<String> {
-    cost_label_with(&t.cost, t.cost_estimated, super::prices::usd_per_eur())
+    cost_label_with(&t.cost, t.cost_estimated, crate::prices::usd_per_eur())
 }
 
 /// [`cost_text`] in one currency, for the chat's corner: an estimate only in euros («≈ 0,42 €»), or in dollars
 /// while the day's rate is not known.
 pub fn cost_short(t: &Tally) -> Option<String> {
-    match (t.cost_estimated, t.cost.get("USD"), super::prices::usd_per_eur().filter(|r| *r > 0.)) {
+    match (t.cost_estimated, t.cost.get("USD"), crate::prices::usd_per_eur().filter(|r| *r > 0.)) {
         (true, Some(usd), Some(r)) => Some(tr!("quillset-usage-approx-eur", eur = money(usd / r))),
         _ => cost_text(t),
     }
@@ -150,8 +150,17 @@ fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> R {
     f(g.get_or_insert_with(Store::default))
 }
 
-/// Where the counts live (the data folder, next to `quill.json`). Called once when the preferences load.
-pub fn init(dir: &Path) {
+static TODAY: OnceLock<fn() -> i64> = OnceLock::new();
+
+/// The day it is where the person is (days since 1970).
+fn today_here() -> i64 {
+    TODAY.get().map_or_else(|| (web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) / 86_400) as i64, |f| f())
+}
+
+/// Where the counts live (the data folder, next to `quill.json`). Called once when the preferences load. `today`: the
+/// day it is where the person is.
+pub fn init(dir: &Path, today: fn() -> i64) {
+    let _ = TODAY.set(today);
     with_store(|s| {
         s.dir = Some(dir.to_path_buf());
         (s.days, s.warned) = read(dir);
@@ -164,7 +173,7 @@ type Days = BTreeMap<String, BTreeMap<i64, Tally>>;
 fn read(dir: &Path) -> (Days, BTreeMap<String, i64>) {
     let Ok(bytes) = folio_store::fs::read(dir.join(FILE)) else { return Default::default() };
     let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
-        crate::diag::warn("quill: usage file unreadable", &[("bytes", bytes.len().into())]);
+        folio_log::warn("quill: usage file unreadable", &[("bytes", bytes.len().into())]);
         return Default::default();
     };
     let warned = v.get("warned").and_then(Value::as_object).map(|m| m.iter().filter_map(|(k, d)| Some((k.clone(), d.as_i64()?))).collect()).unwrap_or_default();
@@ -189,7 +198,7 @@ fn write(s: &Store) {
     let tmp = dir.join(format!("{FILE}.tmp"));
     let res = folio_store::fs::create_dir_all(dir).and_then(|_| folio_store::fs::write(&tmp, serde_json::to_vec(&v).unwrap_or_default())).and_then(|_| folio_store::fs::rename(&tmp, dir.join(FILE)));
     if let Err(e) = res {
-        crate::diag::warn("quill: usage file not written", &[("why", crate::diag::err(&e))]);
+        folio_log::warn("quill: usage file not written", &[("why", folio_log::err(&e))]);
     }
 }
 
@@ -222,13 +231,13 @@ pub fn between(connection: &str, from: i64, to: i64) -> Tally {
 
 /// Today's tally of a connection.
 pub fn today(connection: &str) -> Tally {
-    let d = crate::clock::Clock::now().today();
+    let d = today_here();
     between(connection, d, d)
 }
 
 /// This calendar month's tally of a connection (local dates).
 pub fn this_month(connection: &str) -> Tally {
-    let d = crate::clock::Clock::now().today();
+    let d = today_here();
     between(connection, month_start(d), d)
 }
 
@@ -244,7 +253,7 @@ pub fn limit_passed(connection: &str, limit: u64) -> Option<u64> {
     if limit == 0 {
         return None;
     }
-    let today = crate::clock::Clock::now().today();
+    let today = today_here();
     let month = month_start(today);
     let used = between(connection, month, today).tokens();
     with_store(|s| {
@@ -272,11 +281,11 @@ fn tally_of(kind: ProviderKind, model: &str, req: &ChatRequest, done: &ChatDone,
         Some(u) => Tally { sent: u.prompt_tokens as u64, received: u.completion_tokens as u64, ..Default::default() },
         None => {
             let sent_chars: usize = req.messages.iter().map(|m| m.content.chars().count()).sum();
-            Tally { sent: folio_quill::budget::tokens_chars(sent_chars) as u64, received: folio_quill::budget::tokens_chars(answer_chars) as u64, estimated: true, ..Default::default() }
+            Tally { sent: crate::budget::tokens_chars(sent_chars) as u64, received: crate::budget::tokens_chars(answer_chars) as u64, estimated: true, ..Default::default() }
         }
     };
-    if super::prices::priced(kind) {
-        match super::prices::estimate(kind, model, t.sent, t.received) {
+    if crate::prices::priced(kind) {
+        match crate::prices::estimate(kind, model, t.sent, t.received) {
             Some(usd) => {
                 t.cost.insert("USD".into(), usd);
                 t.cost_estimated = true;
@@ -334,7 +343,7 @@ impl ChatProvider for Counting {
         Box::pin(async move {
             let mut chars = 0usize;
             // the price page is read while the answer comes
-            super::prices::warm(self.inner.kind(), self.inner.model(), &self.base_url);
+            crate::prices::warm(self.inner.kind(), self.inner.model(), &self.base_url);
             let r = self.inner.chat_later(req, cancel, &mut |ev| {
                 if let ChatEvent::Token(t) = &ev {
                     chars += t.chars().count();
@@ -344,7 +353,7 @@ impl ChatProvider for Counting {
             if let Ok(done) = &r {
                 let chars = chars + done.tool_calls.iter().map(|c| c.raw.chars().count()).sum::<usize>();
                 let t = tally_of(self.inner.kind(), self.inner.model(), req, done, chars);
-                record(&self.connection, crate::clock::Clock::now().today(), &t);
+                record(&self.connection, today_here(), &t);
                 if let Some(acc) = &self.turn {
                     acc.lock().unwrap_or_else(|e| e.into_inner()).add(&t);
                 }
@@ -398,6 +407,76 @@ pub fn console_url(kind: ProviderKind) -> Option<&'static str> {
     })
 }
 
+/// «1.200.000», as numbers are written here.
+pub fn thousands(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(folio_i18n::pick('.', ','));
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The provider as the «Ver gasto en …» button says it.
+pub fn provider_short(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::OpenAi => "OpenAI",
+        ProviderKind::Anthropic => "Claude",
+        ProviderKind::Gemini => "Gemini",
+        ProviderKind::Mistral => "Mistral",
+        ProviderKind::Meta => "Meta",
+        ProviderKind::DeepSeek => "DeepSeek",
+        ProviderKind::Copilot => "GitHub",
+        k => k.label(),
+    }
+}
+
+/// Whose bill Folio's count is not: «Anthropic», «Google»…
+fn bill_of(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::OpenAi => "OpenAI",
+        ProviderKind::Anthropic => "Anthropic",
+        ProviderKind::Gemini => "Google",
+        ProviderKind::Mistral => "Mistral AI",
+        ProviderKind::Meta => "Meta",
+        ProviderKind::DeepSeek => "DeepSeek",
+        ProviderKind::Copilot => "GitHub",
+        _ => "",
+    }
+}
+
+/// How the estimated cost was made, or why there is none, for a connection with the user's key.
+pub fn price_note(t: &Tally, kind: ProviderKind) -> Option<String> {
+    let who = match kind {
+        ProviderKind::Anthropic => "Anthropic",
+        ProviderKind::Gemini => "Google",
+        k => provider_short(k),
+    };
+    if t.cost_estimated {
+        let eur = if crate::prices::usd_per_eur().is_some() { tr!("quillset-usageset-price-eur") } else { String::new() };
+        let short = if t.unpriced { tr!("quillset-usageset-price-short") } else { String::new() };
+        Some(tr!("quillset-usageset-price-note", who = who, eur = eur.as_str(), short = short.as_str()))
+    } else if t.unpriced && t.tokens() > 0 {
+        Some(tr!("quillset-usageset-no-estimate", who = who))
+    } else {
+        None
+    }
+}
+
+/// «Cuenta de Folio en este equipo; no es la factura de Anthropic.»
+pub fn bill_note(kind: ProviderKind) -> String {
+    if !kind.is_cloud() {
+        return tr!("quillset-usageset-bill-nobody");
+    }
+    match bill_of(kind) {
+        "" => tr!("quillset-usageset-bill-provider"),
+        who => tr!("quillset-usageset-bill-who", who = who),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -421,7 +500,7 @@ mod tests {
     fn days_are_kept_per_connection_and_month() {
         let dir = std::env::temp_dir().join(format!("folio-usage-{}", std::process::id()));
         let _ = folio_store::fs::remove_dir_all(&dir);
-        init(&dir);
+        init(&dir, || 20_437);
         let d = 20_437; // 2025-12-15
         assert_eq!(month_start(d), 20_423);
         record("a", d, &Tally { sent: 100, received: 10, ..Default::default() });
@@ -432,9 +511,9 @@ mod tests {
         assert_eq!(between("a", month_start(d), d).tokens(), 112);
         assert_eq!(between("b", d, d).sent, 7);
         // read back from the file
-        init(&dir);
+        init(&dir, || 20_437);
         assert_eq!(between("a", d - 30, d).tokens(), 1112);
-        let today = crate::clock::Clock::now().today();
+        let today = today_here();
         record("c", today, &Tally { sent: 150, ..Default::default() });
         assert_eq!(limit_passed("c", 200), None);
         assert_eq!(limit_passed("c", 100), Some(150));

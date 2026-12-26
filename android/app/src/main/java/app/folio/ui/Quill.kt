@@ -1,5 +1,6 @@
 package app.folio.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -9,16 +10,11 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,15 +34,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
@@ -65,8 +60,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -79,16 +79,17 @@ import app.folio.Phone
 import app.folio.Place
 import app.folio.QuillState
 import app.folio.Within
+import app.folio.core.DrawLook
 import app.folio.core.QuillAnswer
 import app.folio.core.QuillCard
 import app.folio.core.QuillChange
 import app.folio.core.QuillChatRow
 import app.folio.core.QuillCite
-import app.folio.core.DrawLook
 import app.folio.core.QuillDraw
 import app.folio.core.QuillMark
 import app.folio.core.QuillMay
 import app.folio.core.QuillModels
+import app.folio.core.QuillNow
 import app.folio.core.QuillProvider
 import app.folio.core.QuillRule
 import app.folio.core.QuillTurn
@@ -97,24 +98,25 @@ import app.folio.core.tr
 import app.folio.said
 import app.folio.smaller
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuillSheet(phone: Phone) {
     val q = phone.quill
-    var chats by remember { mutableStateOf(false) }
+    var view by remember { mutableStateOf(QuillView.Chat) }
     ModalBottomSheet(q::hide, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.raised, contentColor = colors.text) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(.94f).padding(horizontal = 16.dp).navigationBarsPadding().imePadding()) {
-            Head(phone, q, chats) { chats = it }
-            AnimatedContent(chats, Modifier.weight(1f), label = "quill") { list ->
-                if (list) Chats(q) { chats = false }
+            Head(phone, q, view) { view = it }
+            AnimatedContent(view, Modifier.weight(1f), label = "quill") { v ->
+                if (v == QuillView.Chats) Chats(q) { view = QuillView.Chat }
+                else if (v == QuillView.Flows) FlowsView(phone, q) { view = QuillView.Chat }
                 else Column(Modifier.fillMaxSize()) {
                     if (q.now == null) Pick(phone, Modifier.weight(1f)) else {
                         Turns(phone, q, Modifier.weight(1f))
-                        Composer(phone, q)
+                        Composer(phone, q) { view = QuillView.Flows }
                     }
                 }
             }
@@ -122,21 +124,25 @@ fun QuillSheet(phone: Phone) {
     }
 }
 
+private enum class QuillView { Chat, Chats, Flows }
+
 @Composable
-private fun Head(phone: Phone, q: QuillState, chats: Boolean, onChats: (Boolean) -> Unit) {
+private fun Head(phone: Phone, q: QuillState, view: QuillView, onView: (QuillView) -> Unit) {
     var more by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (chats) IconBtn("chevron-left", tr("mobile-back"), size = 40.dp) { onChats(false) }
+        if (view != QuillView.Chat) IconBtn("chevron-left", tr("mobile-back"), size = 40.dp) { onView(QuillView.Chat) }
         else Mascot(34.dp, thinks = q.talk.busy)
-        Text(tr(if (chats) "mobile-quill-chats" else if (q.talk.temporary) "mobile-quill-temporary" else "mobile-quill"), Modifier.weight(1f).padding(start = 10.dp), colors.strong, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-        if (!chats) {
-            IconBtn("history", tr("mobile-quill-chats"), size = 42.dp) { onChats(true) }
+        Text(tr(if (view == QuillView.Chats) "mobile-quill-chats" else if (view == QuillView.Flows) "quillui-chat-flows" else if (q.talk.temporary) "mobile-quill-temporary" else "mobile-quill"), Modifier.weight(1f).padding(start = 10.dp), colors.strong, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+        if (view == QuillView.Chat) {
+            IconBtn("history", tr("mobile-quill-chats"), size = 42.dp) { onView(QuillView.Chats) }
             IconBtn("plus", tr("mobile-quill-fresh"), size = 42.dp) { q.fresh(false) }
             Box {
                 IconBtn("ellipsis", tr("mobile-more"), size = 42.dp) { more = true }
                 DropdownMenu(more, { more = false }, shape = RoundedCornerShape(16.dp), containerColor = colors.raised, border = androidx.compose.foundation.BorderStroke(1.dp, colors.lineStrong)) {
                     Column(Modifier.widthIn(max = 260.dp)) {
                         Item(tr("mobile-quill-temporary"), tr("mobile-quill-temporary-sub"), { more = false; q.fresh(true) }, lead = { Lead("eye-off") })
+                        Item(tr("quillui-chat-flows"), null, { more = false; onView(QuillView.Flows) }, lead = { Lead("zap") })
+                        Item(tr("quillui-memory-crumb"), null, { more = false; q.hide(); phone.go(Place.QuillMemory) }, lead = { Lead("brain") })
                         Item(tr("mobile-quill-settings"), q.now?.place, { more = false; q.hide(); phone.go(Place.Quill) }, lead = { Lead("settings") })
                     }
                 }
@@ -177,7 +183,7 @@ private fun Turns(phone: Phone, q: QuillState, modifier: Modifier) {
         }
     }
     LazyColumn(modifier.fillMaxWidth(), list) {
-        itemsIndexed(t.turns) { i, turn -> One(phone, q, turn, i == t.turns.lastIndex) }
+        itemsIndexed(t.turns) { i, turn -> One(phone, q, turn, i, i == t.turns.lastIndex) }
         item { if (q.waiting != null && !q.allowed) Consent(phone, q) else Spacer(Modifier.size(8.dp)) }
     }
 }
@@ -185,11 +191,13 @@ private fun Turns(phone: Phone, q: QuillState, modifier: Modifier) {
 /** A question and its answer. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun One(phone: Phone, q: QuillState, t: QuillTurn, last: Boolean) {
+private fun One(phone: Phone, q: QuillState, t: QuillTurn, at: Int, last: Boolean) {
     var cited by remember { mutableStateOf<QuillCite?>(null) }
     fun to(c: QuillCite) {
         val p = c.page
-        if (p == null) cited = if (cited == c) null else c else { q.hide(); phone.go(Place.Page(p)) }
+        val url = c.url
+        if (url != null) open(phone, url)
+        else if (p == null) cited = if (cited == c) null else c else { q.hide(); phone.go(Place.Page(p)) }
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         if (t.pictures > 0u) Box(Modifier.align(Alignment.End).padding(bottom = 5.dp)) { Chip(tr("mobile-widget-photo"), "image") }
@@ -210,7 +218,7 @@ private fun One(phone: Phone, q: QuillState, t: QuillTurn, last: Boolean) {
                 s.verdict?.let { Text(it, color = colors.faint, style = MaterialTheme.typography.bodySmall) }
             }
         }
-        if (t.text.isNotEmpty()) SelectionContainer { Answer(t) { link ->
+        if (t.text.isNotEmpty() && t.plan == null) SelectionContainer { Answer(t) { link ->
             val n = link.removePrefix("cite:")
             if (n != link) t.cites.firstOrNull { "${it.n}" == n }?.let(::to) else { if (link.startsWith("folio:")) q.hide(); open(phone, link) }
         } }
@@ -222,6 +230,7 @@ private fun One(phone: Phone, q: QuillState, t: QuillTurn, last: Boolean) {
         }
         for (d in t.draws) androidx.compose.runtime.key(d.key) { Drawn(phone, q, d) }
         if (t.text.isEmpty() && t.draws.isEmpty() && t.working == null && t.trouble == null && !t.stopped) Text(tr("quillui-draw-none"), color = colors.faint, style = MaterialTheme.typography.bodySmall)
+        t.plan?.let { PlanCard(q, it, at, last) }
         t.card?.let { Permission(q::decide, it) }
         for (c in t.changes) Change(phone, q, c)
         t.trouble?.let { e ->
@@ -239,7 +248,10 @@ private fun One(phone: Phone, q: QuillState, t: QuillTurn, last: Boolean) {
             if (last && t.changes.isEmpty()) TextBtn(tr("mobile-retry")) { q.again() }
         }
         if (t.cites.isNotEmpty()) FlowRow(Modifier.padding(top = 8.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
-            for (c in t.cites) Chip("${c.n}  ${c.title}", on = cited == c) { to(c) }
+            for (c in t.cites) Chip("${c.n}  ${c.title}", if (c.url != null) "globe" else null, on = cited == c) { to(c) }
+        }
+        if (t.hints.isNotEmpty()) FlowRow(Modifier.padding(top = 8.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
+            for (h in t.hints) Chip(h.text, "search") { open(phone, h.url) }
         }
         AnimatedVisibility(cited != null) { cited?.let { Text(it.text, Modifier.padding(top = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.surface).padding(12.dp), colors.second, style = MaterialTheme.typography.labelMedium) } }
         t.went?.let { w ->
@@ -257,7 +269,7 @@ private fun One(phone: Phone, q: QuillState, t: QuillTurn, last: Boolean) {
 
 /** Something is being done. Without animations, it is only there. */
 @Composable
-private fun Beat() {
+internal fun Beat() {
     val still = still()
     val a = if (still) 1f else rememberInfiniteTransition(label = "beat").animateFloat(.25f, 1f, infiniteRepeatable(tween(650, easing = LinearEasing), RepeatMode.Reverse), label = "beat").value
     Box(Modifier.size(8.dp).graphicsLayer { alpha = a }.clip(CircleShape).background(colors.accent))
@@ -269,14 +281,17 @@ private val CITE = Regex("""\[(\d{1,2})](?!\()""")
 
 /** The Markdown of an answer: paragraphs, headings, lists, quotes and code. */
 @Composable
-internal fun Answer(t: QuillTurn, onLink: (String) -> Unit) {
-    val known = t.cites.map { it.n.toString() }.toSet()
+internal fun Answer(t: QuillTurn, onLink: (String) -> Unit) = Marked(t.text, t.cites.map { it.n.toString() }.toSet(), onLink)
+
+/** Markdown, as Quill writes it. [known]: the numbers that lead somewhere. */
+@Composable
+internal fun Marked(text: String, known: Set<String>, onLink: (String) -> Unit) {
     fun cited(s: String) = CITE.replace(s) { m -> if (m.groupValues[1] in known) "[${m.groupValues[1]}](cite:${m.groupValues[1]})" else m.value }
     val body = MaterialTheme.typography.bodyMedium
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(5.dp)) {
         var code: StringBuilder? = null
         @Composable fun block(s: String) = Text(s, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.sunken).horizontalScroll(rememberScrollState()).padding(12.dp), colors.text, style = body.copy(fontFamily = mono))
-        for (l in t.text.lines()) {
+        for (l in text.lines()) {
             val c = code
             if (l.trimStart().startsWith("```")) { if (c != null) { block(c.toString().trimEnd()); code = null } else code = StringBuilder(); continue }
             if (c != null) { c.append(l).append('\n'); continue }
@@ -399,8 +414,8 @@ private fun Change(phone: Phone, q: QuillState, c: QuillChange) {
 
 /** Before anything of this notebook leaves the phone. */
 @Composable
-private fun Consent(phone: Phone, q: QuillState) {
-    val now = q.now ?: return
+internal fun Consent(phone: Phone, q: QuillState, onOther: () -> Unit = { q.waiting = null; q.hide() }, by: QuillNow? = q.now, onYes: () -> Unit = { q.allow() }) {
+    val now = by ?: return
     val shape = RoundedCornerShape(16.dp)
     Column(Modifier.padding(vertical = 8.dp).fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, colors.accent, shape).padding(16.dp)) {
         if (now.provider == CLOUD) {
@@ -415,19 +430,29 @@ private fun Consent(phone: Phone, q: QuillState) {
             Text(trOf("quillset-consent-title-ask", "name" to now.name), color = colors.strong, style = MaterialTheme.typography.titleSmall)
             Text(trOf("mobile-quill-consent", "to" to now.place), Modifier.padding(top = 6.dp), colors.second, style = MaterialTheme.typography.labelMedium)
         }
-        Btn(tr("quillset-consent-then-ask"), Modifier.padding(top = 14.dp).fillMaxWidth()) { q.allow() }
-        TextBtn(tr("mobile-quill-other"), Modifier.align(Alignment.CenterHorizontally)) { q.waiting = null; q.hide(); phone.go(Place.Quill) }
+        Btn(tr("quillset-consent-then-ask"), Modifier.padding(top = 14.dp).fillMaxWidth(), onClick = onYes)
+        TextBtn(tr("mobile-quill-other"), Modifier.align(Alignment.CenterHorizontally)) { onOther(); phone.go(Place.Quill) }
     }
 }
 
 @Composable
-private fun Composer(phone: Phone, q: QuillState) {
+private fun Composer(phone: Phone, q: QuillState, onFlows: () -> Unit) {
     val t = q.talk
     val take = camera(phone) { b, _ -> q.photo = smaller(b) }
     val focus = remember { FocusRequester() }
     val keys = LocalSoftwareKeyboardController.current
     LaunchedEffect(q.typing) { if (q.typing) { q.typing = false; focus.requestFocus(); keys?.show() } }
     val page = q.page
+    var plus by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    if (picking) PagePick(phone, tr("mobile-quill-attach"), null, { picking = false }) { q.attach(it.id) }
+    if (plus) Sheet({ plus = false }) {
+        Item(tr("mobile-quill-attach"), null, { plus = false; picking = true }, lead = { Lead("file-text") })
+        if (q.now?.sees == true) Item(tr("mobile-take-photo"), null, { plus = false; take() }, lead = { Lead("camera") })
+        if (q.painter != null) Item(tr("quillui-draw-menu"), null, { plus = false; q.photo = null; q.planning = false; q.drawing = true; q.typing = true }, lead = { Lead("image") })
+        Item(tr("quillui-chat-plan"), tr("quillui-chat-plan-tip"), { plus = false; q.drawing = false; q.planning = !q.planning }, lead = { Lead("list-ordered") }) { if (q.planning) Glyph("check", null, size = 18.dp, tint = colors.accent) }
+        Item(tr("quillui-chat-flows"), tr("quillui-chat-flows-none"), { plus = false; onFlows() }, lead = { Lead("zap") })
+    }
     Column(Modifier.padding(bottom = 10.dp)) {
         AnimatedVisibility(q.drawing) { Row(Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(14.dp)).background(colors.accentSoft).padding(start = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Glyph("image", null, size = 14.dp, tint = colors.accentText)
@@ -435,10 +460,10 @@ private fun Composer(phone: Phone, q: QuillState) {
             Text(q.painter?.cost.orEmpty(), Modifier.padding(start = 8.dp), colors.muted, style = MaterialTheme.typography.labelSmall)
             IconBtn("x", tr("common-close"), size = 32.dp) { q.drawing = false }
         } }
-        if (page != null && !q.drawing) Row(Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(14.dp)).background(colors.accentSoft).padding(start = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-            Glyph("file-text", null, size = 14.dp, tint = colors.accentText)
-            Text(page.title.orEmpty().ifBlank { tr("mobile-untitled") }, Modifier.widthIn(max = 220.dp).padding(start = 6.dp), colors.accentText, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-            IconBtn("x", tr("mobile-quill-page-off"), size = 32.dp) { q.withPage = false }
+        if (!q.drawing && (page != null || q.pages.isNotEmpty() || q.planning)) @OptIn(ExperimentalLayoutApi::class) FlowRow(Modifier.padding(bottom = 6.dp).animateContentSize(), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
+            if (q.planning) With("list-ordered", tr("quillui-chat-plan"), tr("common-remove")) { q.planning = false }
+            if (page != null) With("file-text", page.title.orEmpty(), tr("mobile-quill-page-off")) { q.withPage = false }
+            for (p in q.pages) if (p.id != page?.id) With("file-text", p.title, tr("mobile-quill-page-off")) { q.detach(p.id) }
         }
         AnimatedVisibility(q.photo != null) {
             var last by remember { mutableStateOf(q.photo) }
@@ -451,11 +476,15 @@ private fun Composer(phone: Phone, q: QuillState) {
             }
         }
         Row(verticalAlignment = Alignment.Bottom) {
-            if (q.painter != null && !q.drawing) IconBtn("image", tr("quillui-draw-menu"), size = 46.dp) { q.photo = null; q.drawing = true; focus.requestFocus() }
-            if (q.now?.sees == true && !q.drawing) IconBtn("camera", tr("mobile-take-photo"), size = 46.dp, onClick = take)
+            if (!q.drawing) IconBtn("plus", tr("mobile-quill-plus"), size = 46.dp) { plus = true }
             val say = tr(if (q.drawing) "quillui-draw-what" else "mobile-quill-hint")
             val style = MaterialTheme.typography.bodyLarge.copy(color = colors.strong)
-            BasicTextField(q.draft, { q.draft = it }, Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = say }, textStyle = style, maxLines = 6, cursorBrush = SolidColor(colors.accent)) { inner ->
+            BasicTextField(q.draft, { new ->
+                // «@» brings a page, wherever a word may start.
+                val was = q.draft
+                val put = if (new.length == was.length + 1) new.indices.first { it >= was.length || new[it] != was[it] } else -1
+                if (!q.drawing && put >= 0 && new[put] == '@' && (put == 0 || new[put - 1].isWhitespace())) picking = true else q.draft = new
+            }, Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = say }, textStyle = style, maxLines = 6, cursorBrush = SolidColor(colors.accent)) { inner ->
                 Box(Modifier.heightIn(min = 46.dp).clip(RoundedCornerShape(23.dp)).background(colors.content).border(1.dp, colors.lineStrong, RoundedCornerShape(23.dp)).padding(horizontal = 16.dp, vertical = 10.dp), Alignment.CenterStart) {
                     if (q.draft.isEmpty()) Text(say, style = style.copy(color = colors.faint), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     inner()
@@ -468,6 +497,14 @@ private fun Composer(phone: Phone, q: QuillState) {
             }
         }
     }
+}
+
+/** Something that goes with the question. */
+@Composable
+private fun With(icon: String, name: String, off: String, onOff: () -> Unit) = Row(Modifier.clip(RoundedCornerShape(14.dp)).background(colors.accentSoft).padding(start = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+    Glyph(icon, null, size = 14.dp, tint = colors.accentText)
+    Text(name.ifBlank { tr("mobile-untitled") }, Modifier.widthIn(max = 220.dp).padding(start = 6.dp), colors.accentText, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+    IconBtn("x", off, size = 32.dp, onClick = onOff)
 }
 
 // -- the chats
@@ -587,6 +624,16 @@ fun QuillSettings(phone: Phone) {
                 val now = q.now?.takeIf { it.provider == p.id }
                 Item(p.name, now?.model?.ifEmpty { null } ?: if (p.recommended) tr("mobile-quill-recommended") + " · " + p.note else p.note, { asked = p }, lead = { Lead(if (p.ready) "key-round" else "cloud") }) { if (now != null) Glyph("check", tr("mobile-quill-in-use"), size = 18.dp, tint = colors.accent) }
             }
+        }
+        Spacer(Modifier.size(22.dp))
+        Card {
+            Item(tr("quillset-tasks-section"), null, { phone.go(Place.QuillTasks) }, lead = { Lead("sliders-horizontal") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
+            Divide()
+            Item(tr("mobile-quill-usage"), null, { phone.go(Place.QuillUsage) }, lead = { Lead("activity") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
+            Divide()
+            Item(tr("quillui-memory-title"), null, { phone.go(Place.QuillMemory) }, lead = { Lead("brain") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
+            Divide()
+            Item(tr("quillui-misc-page-web"), null, { phone.go(Place.QuillWeb) }, lead = { Lead("globe") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
         }
         Heading(tr("quillset-set-own"))
         Card {

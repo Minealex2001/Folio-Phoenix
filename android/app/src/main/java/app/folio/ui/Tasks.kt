@@ -4,7 +4,6 @@ import kotlinx.coroutines.withContext
 import app.folio.core.trOf
 import app.folio.core.TaskMore
 import app.folio.core.TaskStep
-import app.folio.core.repeatChoices
 import app.folio.core.TaskAct
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.ImeAction
@@ -425,10 +424,7 @@ private fun TaskAll(m: TaskMore, act: (TaskAct) -> Unit) {
     New(tr("views-kanban-subtask-ph")) { act(TaskAct.AddStep(it)) }
 
     Label(tr("views-kanban-sheet-repeat"))
-    val choices = remember(m.rule, m.ruleDay) { repeatChoices(m.ruleDay, m.rule) }
-    var repeating by remember { mutableStateOf(false) }
-    Chip(choices.firstOrNull { it.rule == m.rule }?.name ?: tr("cal-sheet-rep-none"), "refresh-cw", m.rule != null) { repeating = !repeating }
-    AnimatedVisibility(repeating) { Column { for (c in choices) Item(c.name, onClick = { repeating = false; act(TaskAct.Repeat(c.rule)) }) { if (c.rule == m.rule) Glyph("check", null, size = 17.dp, tint = colors.accent) } } }
+    Repeats(m.ruleDay, m.rule) { act(TaskAct.Repeat(it)) }
     Row(Modifier.padding(top = 14.dp, start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(tr("views-kanban-sheet-reminder"), Modifier.weight(1f), colors.text, style = MaterialTheme.typography.bodyLarge)
         Toggle(m.remind, tr("views-kanban-sheet-reminder")) { act(TaskAct.Remind(it)) }

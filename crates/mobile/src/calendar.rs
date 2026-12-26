@@ -5,11 +5,13 @@ use std::collections::HashMap;
 
 use anyhow::{Context as _, Result as Res, bail, ensure};
 use folio_core::calendar::alarm::{ALL_DAY_AT, body_of, locked_text, utc_of};
-use folio_core::calendar::date::{iso, parse_iso};
+use folio_core::calendar::date::{iso, parse_iso, weekday};
 use folio_core::calendar::model::{DAY_MIN, PALETTE, palette_key};
 use folio_core::calendar::repeat::{Preset, Repeat};
 use folio_core::calendar::series::{delete_occurrence, edit_occurrence};
-use folio_core::calendar::{Calendar, ItemData, OwnEvent, SeriesScope, Wall, When, expand, find_join};
+use folio_core::calendar::recur::Freq;
+use folio_core::calendar::{Calendar, Delta, ExternalItem, Fetched, ItemData, ItemKind, OwnEvent, SeriesScope, SyncStatus, Wall, When, expand, find_join};
+use folio_interop::cal;
 use folio_store::Store;
 use folio_store::roles::Action;
 
@@ -171,6 +173,157 @@ pub fn repeat_choices(on: String, now: Option<String>) -> Vec<RepeatChoice> {
         }
     }
     all
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Every {
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+/// A repetition, to be changed piece by piece.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Repeating {
+    pub every: Every,
+    pub interval: u32,
+    /// Of a weekly one, Monday 0.
+    pub weekdays: Vec<u32>,
+    /// Of a monthly one: the second Thursday, not the 10th.
+    pub nth: bool,
+    /// The last day it may start on, or how many times.
+    pub until: Option<String>,
+    pub times: Option<u32>,
+}
+
+/// How a repetition reads for something that starts on a day.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Repeated {
+    pub rule: String,
+    pub words: String,
+    /// «día», «semanas»: with its number before.
+    pub unit: String,
+    /// «el día 10» and «el segundo jueves».
+    pub same_day: String,
+    pub nth_day: String,
+    /// When the first time is not that day.
+    pub first: Option<String>,
+}
+
+fn repeat_of(r: &Repeating, on: i64) -> Repeat {
+    use folio_core::calendar::repeat::{Ends, MonthDay};
+    let mut out = cal::default_custom(on);
+    cal::set_freq(&mut out, freq(r.every), on);
+    out.interval = r.interval.clamp(1, 99);
+    if !r.weekdays.is_empty() {
+        out.weekdays = r.weekdays.iter().copied().filter(|d| *d < 7).collect();
+        out.weekdays.sort_unstable();
+        out.weekdays.dedup();
+    }
+    if r.nth && r.every == Every::Month {
+        out.month_day = MonthDay::NthWeekday(cal::nth_of(on), weekday(on));
+    }
+    out.ends = match (r.until.as_deref().and_then(parse_iso), r.times) {
+        (Some(d), _) => Ends::Until(d.max(on)),
+        (None, Some(n)) => Ends::Count(n.clamp(1, 999)),
+        _ => Ends::Never,
+    };
+    out
+}
+
+fn freq(e: Every) -> Freq {
+    match e {
+        Every::Day => Freq::Daily,
+        Every::Week => Freq::Weekly,
+        Every::Month => Freq::Monthly,
+        Every::Year => Freq::Yearly,
+    }
+}
+
+/// The pieces of `rule`, or those of a new one: every week, that day.
+#[uniffi::export]
+pub fn repeat_pieces(on: String, rule: Option<String>) -> Repeating {
+    use folio_core::calendar::repeat::{Ends, MonthDay};
+    let d = parse_iso(&on).unwrap_or_default();
+    let r = rule.as_deref().and_then(|r| Repeat::from_rrule(r, d)).unwrap_or_else(|| cal::default_custom(d));
+    Repeating {
+        every: match r.freq {
+            Freq::Daily => Every::Day,
+            Freq::Weekly => Every::Week,
+            Freq::Monthly => Every::Month,
+            Freq::Yearly => Every::Year,
+        },
+        interval: r.interval,
+        weekdays: r.weekdays.clone(),
+        nth: matches!(r.month_day, MonthDay::NthWeekday(..)),
+        until: if let Ends::Until(d) = r.ends { Some(iso(d)) } else { None },
+        times: if let Ends::Count(n) = r.ends { Some(n) } else { None },
+    }
+}
+
+#[uniffi::export]
+pub fn repeat_words(on: String, pieces: Repeating) -> Repeated {
+    let d = parse_iso(&on).unwrap_or_default();
+    let r = repeat_of(&pieces, d);
+    let (same_day, nth_day) = cal::month_mode_labels(d);
+    Repeated { rule: r.to_rrule(), words: r.summary(d), unit: cal::unit_label(r.freq, r.interval).into(), same_day, nth_day, first: cal::first_time_hint(&r, d) }
+}
+
+/// A calendar the phone itself has, whoever put it there.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DeviceCalendar {
+    pub id: String,
+    pub name: String,
+    pub account: String,
+    /// `#RRGGBB`.
+    pub color: String,
+}
+
+/// One time of an event of the phone's.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DeviceEvent {
+    /// Different for each time of a series, and the same whenever it is read.
+    pub id: String,
+    pub title: String,
+    pub notes: String,
+    pub place: String,
+    /// Unix time in milliseconds; of a whole day, that day at midnight in UTC.
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool,
+    pub people: Vec<String>,
+}
+
+/// What of the phone's calendars is in this notebook.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DeviceShown {
+    /// Their ids in the phone.
+    pub calendars: Vec<String>,
+    /// Whether the person's other devices show them too.
+    pub far: bool,
+}
+
+/// The provider of the calendars of the system, as on a computer.
+const SYSTEM: &str = "system";
+
+fn device_item(e: &DeviceEvent) -> ExternalItem {
+    let (a, z) = if e.all_day {
+        let a = e.start.div_euclid(86_400_000);
+        (When::Date(a), When::Date(e.end.div_euclid(86_400_000).max(a + 1)))
+    } else {
+        (When::Instant(e.start), When::Instant(e.end.max(e.start)))
+    };
+    let mut data = ItemData::new(e.title.clone(), a, Some(z));
+    data.location = e.place.clone();
+    data.notes = e.notes.clone();
+    // Its reminders are the phone's to give: with them here it would ring twice.
+    data.attendees = e.people.clone();
+    ExternalItem { external_id: e.id.clone(), kind: ItemKind::Event, data, editable: false, sync: SyncStatus::Synced }
+}
+
+fn device_account(s: &Store) -> Res<Option<folio_core::calendar::Account>> {
+    Ok(s.cal_accounts()?.into_iter().map(|a| a.account).find(|a| a.provider == SYSTEM))
 }
 
 /// The colours a calendar may have.
@@ -423,6 +576,118 @@ impl Notebook {
             c.visible = on;
             s.cal_put_source(&c)
         })
+    }
+
+    /// Events that say this, the next time of each.
+    pub fn find_events(&self, text: String) -> Result<Vec<CalEvent>> {
+        self.read(|s| {
+            let names: HashMap<String, String> = s.cal_calendars()?.into_iter().map(|c| (c.id, c.name)).chain(s.cal_sources()?.into_iter().map(|c| (c.id, c.name))).collect();
+            Ok(cal::find(s, &text, today(), &offset_at, 30)?
+                .into_iter()
+                .filter_map(|f| {
+                    let name = names.get(&f.group).map_or("", String::as_str);
+                    let d = f.start.day;
+                    let on = iso(d);
+                    times(&f.data, Of { id: &f.id, calendar: &f.group, name, color: &f.color, own: f.own }, d, d + 1).into_iter().find(|e| e.day == on && e.minute == f.start.min)
+                })
+                .collect())
+        })
+    }
+
+    /// The notebook's events, or its tasks with a date, as an `.ics` file in `room`. Says where, or nothing if there was none.
+    pub fn calendar_file(&self, tasks: bool, room: String) -> Result<Option<String>> {
+        self.read(|s| {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+            let (n, text) = if tasks {
+                let all = s.tasks(folio_store::TaskFilter::All, &iso(today()), None)?;
+                (all.iter().filter(|t| t.raw.is_some()).count(), cal::export_tasks(&all, now))
+            } else {
+                let all = s.cal_all_events()?;
+                (all.len(), cal::export_events(&all, now))
+            };
+            if n == 0 {
+                return Ok(None);
+            }
+            let at = std::path::Path::new(&room).join(if tasks { "folio-tareas.ics" } else { "folio-calendario.ics" });
+            std::fs::write(&at, text)?;
+            Ok(Some(at.to_string_lossy().into_owned()))
+        })
+    }
+
+    /// The phone's calendars that are shown here.
+    pub fn device_shown(&self) -> Result<DeviceShown> {
+        self.read(|s| {
+            let Some(a) = device_account(s)? else { return Ok(DeviceShown { calendars: Vec::new(), far: false }) };
+            let far = a.config["share"].as_bool() == Some(true);
+            Ok(DeviceShown { calendars: s.cal_account_sources(&a.id)?.into_iter().map(|(_, l)| l.remote_id).collect(), far })
+        })
+    }
+
+    /// Show these calendars of the phone and no other of its. `name`: how the phone calls itself.
+    pub fn show_device(&self, name: String, calendars: Vec<DeviceCalendar>) -> Result<()> {
+        self.write(|s| {
+            let was = device_account(s)?;
+            if calendars.is_empty() {
+                return was.map_or(Ok(()), |a| s.cal_delete_account(&a.id));
+            }
+            let account = match was {
+                Some(a) => a,
+                None => {
+                    let a = folio_core::calendar::Account { id: format!("acc_{}", uuid()), provider: SYSTEM.into(), display: name, config: serde_json::json!({}) };
+                    s.cal_put_account(&a, s.cal_accounts()?.len() as i64)?;
+                    a
+                }
+            };
+            let have = s.cal_account_sources(&account.id)?;
+            for (c, l) in &have {
+                if !calendars.iter().any(|n| n.id == l.remote_id) {
+                    s.cal_delete_source(&c.id)?;
+                }
+            }
+            let sort = s.cal_sources()?.iter().map(|c| c.sort + 1).max().unwrap_or(0);
+            for (i, c) in calendars.iter().enumerate().filter(|(_, c)| !have.iter().any(|(_, l)| l.remote_id == c.id)) {
+                let name = if c.account.is_empty() || c.account == c.name { c.name.clone() } else { format!("{} · {}", c.name, c.account) };
+                let source = folio_core::calendar::Source {
+                    id: format!("src_{}", uuid()),
+                    provider: SYSTEM.into(),
+                    name,
+                    config: serde_json::json!({ "writable": false }),
+                    color: cal::palette_for(&c.color).unwrap_or("info").into(),
+                    visible: true,
+                    interval_min: 15,
+                    last_attempt_ms: None,
+                    last_ok_ms: None,
+                    last_error: None,
+                    sort: sort + i as i64,
+                };
+                s.cal_put_account_source(&source, &account.id, &c.id)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// What there is now in one of the phone's calendars. Says whether anything was different.
+    pub fn device_events(&self, calendar: String, events: Vec<DeviceEvent>) -> Result<bool> {
+        let items: Vec<ExternalItem> = events.iter().map(device_item).collect();
+        let source = self.read(|s| {
+            let Some(a) = device_account(s)? else { return Ok(None) };
+            let Some((c, _)) = s.cal_account_sources(&a.id)?.into_iter().find(|(_, l)| l.remote_id == calendar) else { return Ok(None) };
+            let was: HashMap<String, ItemData> = s.cal_source_items_all()?.into_iter().filter(|(of, _)| *of == c.id).map(|(_, i)| (i.external_id, i.data)).collect();
+            let same = c.last_ok_ms.is_some() && was.len() == items.len() && items.iter().all(|i| was.get(&i.external_id) == Some(&i.data));
+            Ok((!same).then_some(c.id))
+        })?;
+        let Some(source) = source else { return Ok(false) };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+        self.write(|s| {
+            s.cal_apply_delta(&source, &Delta::full_from(Fetched { name: None, items, warnings: Vec::new() }))?;
+            s.cal_set_source_status(&source, now, Some(now), None)
+        })?;
+        Ok(true)
+    }
+
+    /// Whether the person's other devices show the phone's calendars.
+    pub fn device_far(&self, on: bool) -> Result<()> {
+        self.write(|s| device_account(s)?.map_or(Ok(()), |a| s.cal_account_share(&a.id, on)))
     }
 
     /// Show one of this person's to the others in the notebook ([`CalendarRow::told`]), or stop.

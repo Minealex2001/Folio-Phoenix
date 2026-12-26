@@ -2143,7 +2143,7 @@ async fn ask_thread(
     // Other apps' tools, when the model takes tools and nothing else brings them (Copilot uses its own way).
     let external = if tools && !agent_tools { super::ext_mcp::turn_tools(&host.external) } else { Default::default() };
     // The web (Ajustes › Quill › Web), only for Quill's own loop: never to Copilot's bridge nor to MCP clients.
-    let web = if tools && !agent_tools { super::web_tools::WebTurn::resolve(&host.web, setup.kind) } else { Default::default() };
+    let web = if tools && !agent_tools { super::web_tools::WebTurn::resolve(&host.web, setup.kind, super::web_tools::load_key) } else { Default::default() };
     // «La búsqueda de tu proveedor»: Gemini can't search in a request with function tools, so its search is
     // `web_search`, run as a request of its own when the model asks for it; the others search inside the turn.
     let native_name = web.native.clone();

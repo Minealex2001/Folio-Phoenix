@@ -9,9 +9,11 @@ use anyhow::{Context as _, Result as Res, anyhow};
 use folio_i18n::tr;
 use folio_llm::{CancelToken, Egress, ErrorKind, ImagePart, LlmError, ProviderKind, Region};
 use folio_quill::actions::{self, BlockChangeKind, Plan, Preview, Undo, UndoCtx, UndoOutcome};
+use folio_quill::plan::{PlanCard, PlanState};
 use folio_quill::permits::{Resolution, TaintFrom, card_title, destination, res_from, res_id, taint_why, third_is_no, title_or};
 use folio_quill::providers::{error_from_word, error_word, title_from};
 use folio_quill::tools::{Action, Decision};
+use folio_quill::web_turn::WebUse;
 use folio_quill::{Citation, OpenPage, Source, SourceKind};
 use folio_store::{CHANGE_APPLIED, CHANGE_CONFLICT, CHANGE_UNDONE, QUILL_MSG_CANCELLED, QUILL_MSG_DONE, QUILL_MSG_FAILED, QUILL_MSG_STREAMING, QuillMessagePatch, QuillNewMessage, Store};
 use serde_json::{Map, Value, json};
@@ -23,6 +25,8 @@ use crate::{Notebook, Problem, Result, lock};
 pub(super) const KIND: &str = "chat";
 /// Lines of a change a card shows.
 const LINES: usize = 14;
+/// Pages that go with a chat.
+const PAGES: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct QuillChatRow {
@@ -39,6 +43,34 @@ pub struct QuillCite {
     pub text: String,
     pub page: Option<String>,
     pub block: Option<String>,
+    /// Of the web.
+    pub url: Option<String>,
+}
+
+/// The steps Quill would take, to be seen before it takes them.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct QuillPlan {
+    pub steps: Vec<String>,
+    /// The first ones that are done.
+    pub done: u32,
+    pub look: PlanLook,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum PlanLook {
+    Offered,
+    Running,
+    Done,
+    /// It stopped half way: it can go on.
+    Halted,
+    Dropped,
+}
+
+/// Another search the engine proposes (Google asks for them to be shown).
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct QuillHint {
+    pub text: String,
+    pub url: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -138,6 +170,8 @@ pub struct QuillTurn {
     pub trouble: Option<QuillTrouble>,
     /// Pictures asked for or drawn in it.
     pub draws: Vec<QuillDraw>,
+    pub plan: Option<QuillPlan>,
+    pub hints: Vec<QuillHint>,
 }
 
 /// Told, from another thread, each time a turn is not what it was.
@@ -181,6 +215,58 @@ pub(super) enum End {
     Failed(Option<LlmError>),
 }
 
+/// What a question has to do with a plan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Asks {
+    #[default]
+    Nothing,
+    /// The steps first, touching nothing.
+    Plan,
+    /// Do that of this turn, from where it was left.
+    Carry { of: usize, from: usize },
+}
+
+/// What a turn did with the web.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Webs {
+    pub engines: Vec<String>,
+    pub pages: usize,
+    pub grounded: bool,
+    pub hints: Vec<(String, String)>,
+}
+
+impl Webs {
+    pub fn used(&mut self, u: WebUse) {
+        match u {
+            WebUse::Search(e) if self.engines.contains(&e) => {}
+            WebUse::Search(e) => self.engines.push(e),
+            WebUse::Page => self.pages += 1,
+        }
+    }
+
+    pub fn native(&mut self, n: &folio_quill::NativeSearch) {
+        self.used(WebUse::Search(n.engine.clone()));
+        self.grounded |= n.google_grounded;
+        if let Some(h) = &n.entry_point_html {
+            self.hints = folio_quill::web::entry_point_links(h);
+        }
+    }
+
+    fn any(&self) -> bool {
+        !self.engines.is_empty() || self.pages > 0
+    }
+
+    fn of(v: Option<&Value>) -> Webs {
+        let Some(v) = v else { return Webs::default() };
+        Webs {
+            engines: v.get("engines").and_then(Value::as_array).map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+            pages: v.get("pages").and_then(Value::as_u64).unwrap_or(0) as usize,
+            grounded: v.get("grounded").and_then(Value::as_bool).unwrap_or(false),
+            hints: v.get("suggestions").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
+        }
+    }
+}
+
 pub(super) struct Turn {
     pub question: String,
     pub open: Option<OpenPage>,
@@ -198,6 +284,9 @@ pub(super) struct Turn {
     pub sent: Sent,
     pub unknown: bool,
     pub truncated: bool,
+    pub asks: Asks,
+    pub plan: Option<PlanCard>,
+    pub web: Webs,
     pub end: End,
     /// The answer in the notebook.
     pub msg: Option<i64>,
@@ -224,6 +313,9 @@ impl Turn {
             sent: Sent::default(),
             unknown: false,
             truncated: false,
+            asks: Asks::default(),
+            plan: None,
+            web: Webs::default(),
             end: End::Going(tr!("quillset-service-searching")),
             msg: None,
             extra: Map::new(),
@@ -260,6 +352,14 @@ impl Turn {
                 sent.push(tr!("quillui-chat-eg-open-page"));
             }
         }
+        if answered && self.web.any() {
+            if !self.web.engines.is_empty() {
+                sent.push(tr!("quillui-chat-eg-search", aside = if left { "yes" } else { "no" }, engines = self.web.engines.join(", ").as_str()));
+            }
+            if self.web.pages > 0 {
+                sent.push(tr!("quillui-chat-eg-web-pages", count = self.web.pages));
+            }
+        }
         if answered && !self.model.is_empty() {
             let model = if kind == Some(ProviderKind::Cloud) { folio_quill::cloud::name_of(&self.model) } else { self.model.clone() };
             sent.push(tr!("mobile-quill-model", model = model.as_str()));
@@ -281,6 +381,18 @@ impl Turn {
             sent,
             stopped: matches!(self.end, End::Stopped),
             draws: self.draws.iter().map(Drawn::view).collect(),
+            plan: self.plan.as_ref().filter(|_| ended).map(|p| QuillPlan {
+                steps: p.steps.clone(),
+                done: p.done as u32,
+                look: match p.state {
+                    PlanState::Offered => PlanLook::Offered,
+                    PlanState::Running => PlanLook::Running,
+                    PlanState::Done => PlanLook::Done,
+                    PlanState::Halted => PlanLook::Halted,
+                    PlanState::Dropped => PlanLook::Dropped,
+                },
+            }),
+            hints: self.web.hints.iter().map(|(text, url)| QuillHint { text: text.clone(), url: url.clone() }).collect(),
             trouble: match &self.end {
                 End::Failed(Some(e)) => {
                     let (title, body) = said(e, kind.unwrap_or(ProviderKind::Embedded), self.region);
@@ -297,7 +409,7 @@ fn cite(c: &Citation) -> QuillCite {
     let s: &Source = &c.source;
     // A memory and a web page keep in the block what is not a block.
     let block = (!matches!(s.kind, SourceKind::Memory | SourceKind::Web)).then(|| s.block_id.clone()).flatten();
-    QuillCite { n: c.n, title: title_or(&s.title), text: crate::page::plain(&s.text), page: s.page_id.clone(), block }
+    QuillCite { n: c.n, title: title_or(&s.title), text: crate::page::plain(&s.text), page: s.page_id.clone(), block, url: s.web_url().map(str::to_string) }
 }
 
 impl Step {
@@ -423,6 +535,16 @@ fn pages_from(v: Option<&Value>) -> Vec<OpenPage> {
     v.and_then(Value::as_array).map(|a| a.iter().filter_map(of).collect()).unwrap_or_default()
 }
 
+fn pages_json(l: &[OpenPage]) -> Value {
+    l.iter().map(|p| json!({ "id": p.page_id, "title": p.title })).collect()
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct QuillPage {
+    pub id: String,
+    pub title: String,
+}
+
 /// What was said before a question.
 pub(super) struct Past {
     pub history: Vec<folio_quill::Turn>,
@@ -444,7 +566,7 @@ pub struct QuillChat {
     next: AtomicU64,
     summary: Mutex<Option<Summary>>,
     /// The pages a computer attached to it.
-    pub(super) pages: Vec<OpenPage>,
+    pub(super) pages: Mutex<Vec<OpenPage>>,
     going: Mutex<Option<CancelToken>>,
     busy: AtomicBool,
 }
@@ -524,10 +646,14 @@ impl QuillChat {
         }
         let nb = self.notebook()?;
         let Some((question, open, images)) = self.quietly(at, |t| (t.question.clone(), t.open.clone(), t.images.clone())) else { return Ok(()) };
+        let mut about = Map::new();
+        if !lock(&self.pages).is_empty() {
+            about.insert("pages".into(), pages_json(&lock(&self.pages)));
+        }
         let (conv, msg) = nb.write(|s| {
             let conv = match self.conversation() {
                 Some(c) => c,
-                None => s.quill_create_conversation(&title_from(&question), KIND, open.as_ref().map(|p| p.page_id.as_str()), &Map::new())?.id,
+                None => s.quill_create_conversation(&title_from(&question), KIND, open.as_ref().map(|p| p.page_id.as_str()), &about)?.id,
             };
             let mut extra = Map::new();
             if let Some(o) = &open {
@@ -565,6 +691,66 @@ impl QuillChat {
                 Ok(())
             })
             .map_err(|e| anyhow!(e))
+    }
+
+    fn put(self: Arc<Self>, question: String, page: Option<String>, photo: Option<Vec<u8>>, asks: Asks) -> Result<bool> {
+        let images = photo.map(|p| ImagePart::new("image/jpeg", p)).into_iter().collect();
+        let question = question.trim().to_string();
+        if question.is_empty() || self.busy.swap(true, Ordering::SeqCst) {
+            return Ok(false);
+        }
+        let r = (|| {
+            let open = match page {
+                Some(p) => self.notebook()?.read(|s| Ok(s.quill_page_source(&p)?.filter(|p| !p.trashed).map(|p| OpenPage { page_id: p.id, title: p.title })))?,
+                None => None,
+            };
+            let at = {
+                let mut turns = lock(&self.turns);
+                turns.push(Turn { asks, ..Turn::new(question, open, images) });
+                turns.len() - 1
+            };
+            self.turn(at, |_| ());
+            self.begin(at).and_then(|()| self.start(at)).inspect_err(|_| {
+                lock(&self.turns).pop();
+            })
+        })();
+        if r.is_err() {
+            self.busy.store(false, Ordering::SeqCst);
+        }
+        r.map(|()| true)
+    }
+
+    fn change_plan(&self, at: usize, f: impl FnOnce(&mut PlanCard)) -> Result<()> {
+        self.turn(at, |t| {
+            if let Some(p) = &mut t.plan {
+                f(p);
+            }
+        });
+        self.keep_plan(at)
+    }
+
+    /// How far it went, or how it was changed, where the desktop keeps it.
+    pub(super) fn keep_plan(&self, at: usize) -> Result<()> {
+        let Some(Some((msg, plan))) = self.quietly(at, |t| Some((t.msg?, t.plan.as_ref()?.to_json()))) else { return Ok(()) };
+        self.notebook()?.write(|s| {
+            let Some(mut m) = s.quill_message(msg)? else { return Ok(()) };
+            if let Some(o) = m.extra.entry("acts").or_insert_with(|| json!({})).as_object_mut() {
+                o.insert("plan".into(), plan);
+            }
+            s.quill_update_message(msg, &QuillMessagePatch { extra: Some(m.extra), ..Default::default() })?;
+            Ok(())
+        })
+    }
+
+    fn keep_pages(&self) -> Result<()> {
+        let Some(id) = self.conversation() else { return Ok(()) };
+        let v = pages_json(&lock(&self.pages));
+        self.notebook()?.write(|s| {
+            let Some(c) = s.quill_conversation(&id)? else { return Ok(()) };
+            let mut extra = c.extra.clone();
+            extra.insert("pages".into(), v);
+            s.quill_update_conversation(&id, c.context_page_id.as_deref(), &extra).map(|_| ())
+        })
     }
 
     fn start(self: &Arc<Self>, at: usize) -> Result<()> {
@@ -609,9 +795,14 @@ impl Turn {
         if let Some(r) = self.region {
             extra.insert("region".into(), json!(r.id()));
         }
-        if !self.steps.is_empty() {
+        if !self.steps.is_empty() || self.plan.is_some() || self.web.any() {
             let steps: Vec<Value> = self.steps.iter().map(Step::to_json).collect();
-            extra.insert("acts".into(), json!({ "steps": steps, "external": [], "web": { "engines": [], "pages": 0, "grounded": false, "suggestions": [] } }));
+            let w = &self.web;
+            let mut acts = json!({ "steps": steps, "external": [], "web": { "engines": w.engines, "pages": w.pages, "grounded": w.grounded, "suggestions": w.hints } });
+            if let Some(p) = &self.plan {
+                acts["plan"] = p.to_json();
+            }
+            extra.insert("acts".into(), acts);
         }
         let status = match &self.end {
             End::Done => QUILL_MSG_DONE,
@@ -664,6 +855,12 @@ fn load(s: &Store, id: &str) -> Res<Vec<Turn>> {
         };
         t.cites = folio_quill::ask::citations_from_json(&m.citations);
         t.steps = m.extra.get("acts").and_then(|a| a.get("steps")).and_then(Value::as_array).map(|a| a.iter().enumerate().map(|(i, v)| Step::from_json(i, v)).collect()).unwrap_or_default();
+        t.web = Webs::of(m.extra.get("acts").and_then(|a| a.get("web")));
+        t.plan = m.extra.get("acts").and_then(|a| a.get("plan")).and_then(PlanCard::from_json);
+        // Whoever was doing it is not here any more.
+        if let Some(p) = t.plan.as_mut().filter(|p| p.state == PlanState::Running) {
+            p.ended(false);
+        }
         for c in s.quill_changes_of_message(m.id)? {
             t.changes.extend(change_of(s, &c));
         }
@@ -726,7 +923,7 @@ impl Notebook {
             next: AtomicU64::new(turns.iter().map(|t: &Turn| t.draws.len() as u64).sum()),
             turns: Mutex::new(turns),
             summary: Mutex::new(summary),
-            pages,
+            pages: Mutex::new(pages),
             going: Mutex::new(None),
             busy: AtomicBool::new(false),
         }))
@@ -750,35 +947,71 @@ impl QuillChat {
 
     /// Ask it. The answer comes to [`QuillEars`]. `page`: the one being looked at. `false`: it is still answering.
     pub fn ask(self: Arc<Self>, question: String, page: Option<String>) -> Result<bool> {
-        self.ask_with(question, page, None)
+        self.ask_with(question, page, None, false)
     }
 
-    /// The same with a photograph (JPEG), already as small as it is going to be sent.
-    pub fn ask_with(self: Arc<Self>, question: String, page: Option<String>, photo: Option<Vec<u8>>) -> Result<bool> {
-        let images = photo.map(|p| ImagePart::new("image/jpeg", p)).into_iter().collect();
-        let question = question.trim().to_string();
-        if question.is_empty() || self.busy.swap(true, Ordering::SeqCst) {
-            return Ok(false);
+    /// The same with a photograph (JPEG), already as small as it is going to be sent. `plan`: the steps first.
+    pub fn ask_with(self: Arc<Self>, question: String, page: Option<String>, photo: Option<Vec<u8>>, plan: bool) -> Result<bool> {
+        self.put(question, page, photo, if plan { Asks::Plan } else { Asks::Nothing })
+    }
+
+    /// «Hacerlo», or go on from where it was left.
+    pub fn plan_go(self: Arc<Self>, turn: u32) -> Result<bool> {
+        let of = turn as usize;
+        let Some(from) = self.quietly(of, |t| t.plan.as_ref().filter(|p| p.done < p.steps.len() && !matches!(p.state, PlanState::Running | PlanState::Dropped)).map(|p| p.done)).flatten() else { return Ok(false) };
+        let page = self.quietly(of, |t| t.open.as_ref().map(|o| o.page_id.clone())).flatten();
+        self.put(tr!("quillui-chat-plan-go-question"), page, None, Asks::Carry { of, from })
+    }
+
+    /// Its steps, as the person left them.
+    pub fn plan_steps(&self, turn: u32, steps: Vec<String>) -> Result<()> {
+        let steps: Vec<String> = steps.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        self.change_plan(turn as usize, |p| {
+            if p.state == PlanState::Offered && !steps.is_empty() {
+                p.steps = steps;
+            }
+        })
+    }
+
+    pub fn plan_drop(&self, turn: u32, back: bool) -> Result<()> {
+        self.change_plan(turn as usize, |p| match (p.state, back) {
+            (PlanState::Offered, false) => p.state = PlanState::Dropped,
+            (PlanState::Dropped, true) => p.state = PlanState::Offered,
+            _ => {}
+        })
+    }
+
+    /// Another one with a change: this one goes.
+    pub fn plan_change(self: Arc<Self>, turn: u32, what: String) -> Result<bool> {
+        let page = self.quietly(turn as usize, |t| t.open.as_ref().map(|o| o.page_id.clone())).flatten();
+        let went = self.clone().put(what, page, None, Asks::Plan)?;
+        if went {
+            self.plan_drop(turn, false)?;
         }
-        let r = (|| {
-            let open = match page {
-                Some(p) => self.notebook()?.read(|s| Ok(s.quill_page_source(&p)?.filter(|p| !p.trashed).map(|p| OpenPage { page_id: p.id, title: p.title })))?,
-                None => None,
-            };
-            let at = {
-                let mut turns = lock(&self.turns);
-                turns.push(Turn::new(question, open, images));
-                turns.len() - 1
-            };
-            self.turn(at, |_| ());
-            self.begin(at).and_then(|()| self.start(at)).inspect_err(|_| {
-                lock(&self.turns).pop();
-            })
-        })();
-        if r.is_err() {
-            self.busy.store(false, Ordering::SeqCst);
+        Ok(went)
+    }
+
+    /// The pages that go with every question of this chat.
+    pub fn pages(&self) -> Vec<QuillPage> {
+        lock(&self.pages).iter().map(|p| QuillPage { id: p.page_id.clone(), title: title_or(&p.title) }).collect()
+    }
+
+    pub fn attach(&self, page: String) -> Result<()> {
+        let found = self.notebook()?.read(|s| Ok(s.quill_page_source(&page)?.filter(|p| !p.trashed)))?;
+        let Some(p) = found else { return Ok(()) };
+        {
+            let mut l = lock(&self.pages);
+            if l.len() >= PAGES || l.iter().any(|x| x.page_id == p.id) {
+                return Ok(());
+            }
+            l.push(OpenPage { page_id: p.id, title: p.title });
         }
-        r.map(|()| true)
+        self.keep_pages()
+    }
+
+    pub fn detach(&self, page: String) -> Result<()> {
+        lock(&self.pages).retain(|p| p.page_id != page);
+        self.keep_pages()
     }
 
     /// Ask the last question again.
@@ -793,7 +1026,7 @@ impl QuillChat {
             match turns.last_mut().filter(|t| !matches!(t.end, End::Done) && t.changes.is_empty()) {
                 None => None,
                 Some(t) => {
-                    let new = Turn { msg: t.msg, ..Turn::new(t.question.clone(), t.open.clone(), t.images.clone()) };
+                    let new = Turn { msg: t.msg, asks: t.asks, ..Turn::new(t.question.clone(), t.open.clone(), t.images.clone()) };
                     *t = new;
                     Some(at)
                 }

@@ -25,6 +25,7 @@ impl Certificates for Quiet {
 impl Listener for Quiet {
     fn settings(&self, _: Vec<folio_mobile::Setting>) {}
     fn settings_state(&self) {}
+    fn asking(&self) {}
     fn said(&self) {}
     fn changed(&self, _: Vec<String>, _: bool) {}
     fn files(&self) {}
@@ -380,7 +381,7 @@ fn the_graph() {
     assert!(all(true).spots.iter().any(|s| s.page == alone));
     // The same places each time.
     assert_eq!(all(true), all(true));
-    assert_eq!(nb.links(c).unwrap().len(), 1);
+    assert_eq!(nb.ties(c).unwrap().here.len(), 1);
 }
 
 /// Columns and the button that puts what it has.

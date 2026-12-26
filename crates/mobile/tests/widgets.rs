@@ -25,6 +25,7 @@ impl Certificates for Quiet {
 impl Listener for Quiet {
     fn settings(&self, _: Vec<folio_mobile::Setting>) {}
     fn settings_state(&self) {}
+    fn asking(&self) {}
     fn said(&self) {}
     fn changed(&self, _: Vec<String>, _: bool) {}
     fn files(&self) {}
@@ -96,4 +97,62 @@ fn pages_from_a_template_and_copies() {
     assert_eq!(title(&copy), folio_i18n::tr!("common-copy-of", name = "Mi diario"));
     nb.delete_template(mine.id).unwrap();
     assert!(nb.templates().unwrap().iter().all(|t| !t.mine));
+}
+
+#[test]
+fn the_calendar_of_the_phone_and_looking_for_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let mine = nb.calendars().unwrap()[0].id.clone();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    const DAY: i64 = 86_400_000;
+    let midnight = (now.div_euclid(DAY) + 3) * DAY;
+
+    // Nothing of the phone is read until the person says which.
+    assert_eq!(nb.device_shown().unwrap(), DeviceShown { calendars: vec![], far: false });
+    let party = DeviceEvent { id: format!("7@{midnight}"), title: "Verbena".into(), notes: String::new(), place: "Plaza".into(), start: midnight, end: midnight + DAY, all_day: true, people: vec!["Ada".into()] };
+    assert!(!nb.device_events("1".into(), vec![party.clone()]).unwrap());
+    let one = |id: &str, name: &str| DeviceCalendar { id: id.into(), name: name.into(), account: "Personal".into(), color: "#FF2968".into() };
+    nb.show_device("Calendario de Android".into(), vec![one("1", "Pueblo"), one("2", "Personal")]).unwrap();
+    assert_eq!(nb.device_shown().unwrap().calendars, ["1", "2"]);
+    let far: Vec<_> = nb.calendars().unwrap().into_iter().filter(|c| !c.own).map(|c| (c.name, c.color)).collect();
+    assert_eq!(far, [("Pueblo · Personal".to_string(), "danger".to_string()), ("Personal".into(), "danger".into())]);
+
+    // It is written once: the same again changes nothing.
+    assert!(nb.device_events("1".into(), vec![party.clone()]).unwrap());
+    assert!(!nb.device_events("1".into(), vec![party.clone()]).unwrap());
+    let found = nb.find_events("verbena plaza".into()).unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(found[0].all_day && !found[0].own && found[0].day == found[0].last_day && found[0].calendar_name == "Pueblo · Personal");
+    // With an hour, and one that comes again: the next one.
+    let at = now + 3_600_000;
+    let dinner = |n: i64| DeviceEvent { id: format!("9@{}", at + n * 7 * DAY), title: "Cena de la peña".into(), start: at + n * 7 * DAY, end: at + n * 7 * DAY + 5_400_000, all_day: false, ..party.clone() };
+    nb.device_events("2".into(), vec![dinner(0), dinner(1)]).unwrap();
+    let found = nb.find_events("peña".into()).unwrap();
+    assert!(found.len() == 1 && found[0].minute == nb.events(found[0].day.clone(), "2100-01-01".into()).unwrap()[0].minute, "{found:?}");
+    // Gone from the phone, gone from here; and with its calendar.
+    assert!(nb.device_events("1".into(), vec![]).unwrap());
+    assert!(nb.find_events("verbena".into()).unwrap().is_empty());
+    nb.device_events("1".into(), vec![party]).unwrap();
+    nb.show_device("Calendario de Android".into(), vec![one("2", "Personal")]).unwrap();
+    assert!(nb.find_events("verbena".into()).unwrap().is_empty());
+    nb.show_device(String::new(), vec![]).unwrap();
+    assert!(nb.calendars().unwrap().iter().all(|c| c.own));
+
+    // One of the notebook, with a repetition made to measure.
+    let r = repeat_pieces("2026-12-10".into(), None);
+    assert_eq!((r.every, r.interval, r.weekdays.clone(), r.nth), (Every::Week, 1, vec![3], false));
+    let w = repeat_words("2026-12-10".into(), Repeating { every: Every::Month, nth: true, times: Some(4), ..r.clone() });
+    assert_eq!((w.rule.as_str(), w.nth_day.as_str()), ("FREQ=MONTHLY;BYDAY=2TH;COUNT=4", "el segundo jueves"));
+    assert_eq!(repeat_words("2026-12-10".into(), Repeating { weekdays: vec![0], ..r }).first.as_deref(), Some("La primera vez será el lun 14 dic."));
+    let back = repeat_pieces("2026-12-10".into(), Some(w.rule.clone()));
+    assert!(back.nth && back.times == Some(4) && back.every == Every::Month);
+
+    let room = dir.path().to_str().unwrap().to_string();
+    assert!(nb.calendar_file(false, room.clone()).unwrap().is_none());
+    let draft = EventDraft { calendar: mine, title: "Revisión".into(), place: String::new(), notes: String::new(), day: "2026-12-10".into(), minute: 600, last_day: "2026-12-10".into(), end_minute: 660, all_day: false, rule: Some(w.rule), alarms: vec![] };
+    nb.add_event(draft).unwrap();
+    let file = std::fs::read_to_string(nb.calendar_file(false, room).unwrap().unwrap()).unwrap();
+    assert!(file.contains("SUMMARY:Revisión") && file.contains("RRULE:FREQ=MONTHLY;BYDAY=2TH;COUNT=4"));
 }

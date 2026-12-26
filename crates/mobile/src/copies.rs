@@ -91,7 +91,7 @@ fn now() -> i64 {
     notebooks::now_ms() as i64
 }
 
-fn stamp(ms: i64) -> String {
+pub(crate) fn stamp(ms: i64) -> String {
     prefs::file_stamp(ms, crate::calendar::offset_at(ms))
 }
 

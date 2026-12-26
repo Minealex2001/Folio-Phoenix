@@ -95,8 +95,8 @@ fn knows(k: &str, kept: &Kept) -> bool {
         || k == "quill/active"
         || k == "quill/instructions"
         || k.starts_with("quill/connections/")
-        || k.starts_with("quill/permissions/")
-        || k.strip_prefix(SECRET).is_some_and(|e| e.starts_with("quill/connection/"));
+        || ["quill/permissions/", "quill/tasks/", "quill/usageLimits/", "quill/web/", "quill/cloud/"].iter().any(|p| k.starts_with(p))
+        || k.strip_prefix(SECRET).is_some_and(|e| e.starts_with("quill/connection/") || e.starts_with("quill/web/"));
     let g = group(k);
     one && !kept.off.contains(g) && (g != KEYS || !kept.off.contains(AI))
 }
@@ -296,6 +296,9 @@ fn name_of(k: &str, v: &str) -> String {
         "app/language" => tr!("language-title"),
         "quill/instructions" => tr!("quillset-set-own"),
         "quill/active" => tr!("cloud-prefs-model"),
+        "quill/cloud/eu" => tr!("quillset-cloud-eu"),
+        _ if k.starts_with("quill/tasks/") => tr!("cloud-prefs-model"),
+        _ if k.starts_with("quill/web/") => tr!("cloud-prefs-web"),
         "phone/tools" => tr!("cloud-prefs-phone-bar"),
         "phone/pull" => tr!("shell-phone-pull"),
         _ if k.starts_with("quill/permissions/") => k.rsplit('/').next().and_then(folio_quill::tools::Action::from_id).map_or_else(|| tr!("cloud-prefs-permission"), |a| a.label().to_string()),

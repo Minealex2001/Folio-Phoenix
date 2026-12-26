@@ -38,15 +38,6 @@ pub struct Flows {
     gone: Option<(String, Flow)>,
 }
 
-fn examples() -> [Flow; 3] {
-    let f = |name: String, prompt: String| Flow { name, prompt, plan: true, made: 0 };
-    [
-        f(tr!("quillui-chat-flow-week"), tr!("quillui-chat-flow-week-prompt")),
-        f(format!("{} {{{{{}}}}}", tr!("quillui-chat-flow-minutes"), tr!("quillui-chat-flow-word-person")), tr!("quillui-chat-flow-minutes-prompt", person = format!("{{{{{}}}}}", tr!("quillui-chat-flow-word-person")))),
-        f(tr!("quillui-chat-flow-translate"), tr!("quillui-chat-flow-translate-prompt", language = format!("{{{{{}}}}}", tr!("quillui-chat-flow-word-language")))),
-    ]
-}
-
 fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
@@ -217,7 +208,7 @@ impl QuillHub {
         if list.is_empty() {
             col = col.child(div().text_size(t.text_md).text_color(t.text_muted).child(tr_static!("quillui-chat-flows-none")));
             let mut card = card(&t);
-            for (i, f) in examples().into_iter().enumerate() {
+            for (i, f) in folio_quill::flows::examples().into_iter().enumerate() {
                 let (title, prompt) = (f.title(), f.prompt.clone());
                 card = card.child(
                     row(i, &t)

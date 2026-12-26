@@ -170,6 +170,7 @@ fun Calendar(phone: Phone) {
             }
             Spacer(Modifier.weight(1f))
             AnimatedVisibility(phone.day != LocalDate.now()) { Chip(tr("mobile-today")) { phone.see(LocalDate.now()) } }
+            IconBtn("list", tr("cal-view-agenda"), on = phone.likes.agenda) { phone.likes.agenda(!phone.likes.agenda) }
             IconBtn("sliders-horizontal", tr("mobile-calendars")) { list = true }
             if (writes) IconBtn("plus", tr("mobile-event-new")) { make(if (phone.day == LocalDate.now()) (LocalTime.now().hour + 1) * 60 else 10 * 60) }
         }
@@ -183,7 +184,9 @@ fun Calendar(phone: Phone) {
             if (month) Month(phone, first, marks) else Week(phone, first, marks)
         }
         HorizontalDivider(Modifier.padding(top = 6.dp), color = colors.line)
-        Day(phone, { make(it) }, { seen = it }, { task = it }, Modifier.weight(1f))
+        AnimatedContent(phone.likes.agenda, Modifier.weight(1f), transitionSpec = { fadeIn(if (still) snap() else tween(180)) togetherWith fadeOut(if (still) snap() else tween(120)) }, label = "agenda") { all ->
+            if (all) Agenda(phone, { seen = it }, { task = it }, Modifier.fillMaxSize()) else Day(phone, { make(it) }, { seen = it }, { task = it }, Modifier.fillMaxSize())
+        }
     }
     seen?.let { e -> EventSheet(phone, e, { seen = null; editing = Editing(e.draft(), e) }) { seen = null } }
     editing?.let { EditSheet(phone, it) { editing = null } }

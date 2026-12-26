@@ -33,11 +33,13 @@ Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla 
 ## C. El núcleo existe, falta la pantalla
 
 - [x] Bases de datos: vistas, filtros, orden, propiedades, calendario, galería, cronología, relaciones, ficheros y fórmulas.
-- [ ] Quill: memoria, Plan, flujos, web, adjuntos y `@`, dentro del editor, modelo por tarea, consumo, varias conexiones, herramientas externas.
-- [ ] Historial: ver, comparar, nombrar y borrar. Enlaces: salientes, sin enlazar y rotos. Grafo: buscar y filtrar.
-- [ ] Folio Cloud: espacio, tus datos, dispositivos, cambiar la contraseña, clave de recuperación, ayudar a otro equipo, buzón con la libreta
-      bloqueada, sincronizar ahora.
-- [ ] Calendario: repetición a medida, agenda, buscar, exportar `.ics`, el calendario del propio teléfono. Buscar eventos y reuniones.
+- [x] Quill: memoria, Plan, flujos, web, adjuntos y `@`, dentro del editor, modelo por tarea y consumo.
+- [ ] Quill: varias conexiones, herramientas externas y niveles de contexto.
+- [x] Historial: ver, comparar, nombrar y borrar. Enlaces: salientes, sin enlazar y rotos. Grafo: buscar y filtrar.
+- [x] Folio Cloud: espacio, tus datos, dispositivos, cambiar la contraseña y el correo, clave de recuperación, ayudar a otro equipo y entrar con su ayuda, buzón
+  con la libreta bloqueada y sincronizar ahora (`crates/mobile/src/cloud.rs`, `ui/Cloud.kt`; probado contra un servidor real en `two_phones.rs`, sin un teléfono).
+- [x] Calendario: repetición a medida (también en las tareas), agenda, buscar eventos, exportar `.ics` y los calendarios del propio teléfono, solo para leer
+  (`Diary.kt`, `ui/CalendarMore.kt`; lo común con el escritorio, en `folio_interop::cal`). Sin un teléfono: probado con un calendario de Android simulado.
 - [ ] Lienzo: tarjetas de enlace y fichero, portapapeles, exportar SVG y PNG. Columnas.
 - [ ] Reuniones: marcadores después, notas con hora, quién habló, exportar, preguntar, ayuda en directo, buscar, saltar silencios, cuánto se guarda.
 - [ ] Equipos: crear y pasar libretas. Cursores de los demás.
@@ -55,8 +57,18 @@ Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla 
 - [ ] Vídeo, audio y PDF dentro de la página.
 - [ ] Separar hablantes y voces conocidas (sherpa no se compila todavía para Android).
 
+## F. Tableta, plegables y ventanas (Samsung DeX, ChromeOS, pantalla dividida)
+
+Preguntado por el dueño el 2026-12-26. Hoy la pantalla es la del teléfono a cualquier ancho. La base está escrita en `PLAN_WEB_MOVIL.md`, § 6: decide el
+**ancho de la ventana**, no el aparato (menos de unos 700 px, el teléfono; por encima, la tableta). La maqueta `crates/ui/mockup/tableta/` está sin validar
+y no enseña una ventana de escritorio: antes de escribir, se completa con DeX y la aprueba el dueño.
+
+- [ ] Tableta en horizontal (barra lateral, pestañas, panel derecho) y en vertical (riel de iconos).
+- [ ] DeX y ventanas libres: cambiar de tamaño sin perder nada, varias ventanas, y que un plegable pase de una vista a otra al abrirse.
+- [ ] Ratón y teclado: botón derecho, pasar por encima, rueda, atajos del escritorio, y arrastrar texto, ficheros y páginas entre aplicaciones.
+
 ## No tiene sentido en un teléfono
 
 Bandeja, abrir al iniciar, barra de título y menú de la aplicación, atajos de teclado, barras que se ensanchan, instalador, servidor MCP
-local, Copilot CLI, Spotify Soloist, audio del sistema, ventana flotante, detección de llamadas y «Ordenador ajeno». Los planes no se
+local, Copilot CLI, Spotify Soloist, audio del sistema, ventana flotante, detección de llamadas y «Ordenador ajeno» (en DeX, los atajos de teclado sí: bloque F). Los planes no se
 compran en el móvil (decidido antes).

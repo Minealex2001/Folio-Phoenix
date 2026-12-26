@@ -24,6 +24,16 @@ pub struct GraphSpot {
     /// Its name is always seen.
     pub main: bool,
     pub links: u32,
+    /// Its place in [`GraphLook::sections`].
+    pub section: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct GraphSection {
+    pub name: String,
+    /// As [`GraphSpot::color`].
+    pub color: u8,
+    pub count: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -40,6 +50,11 @@ pub struct GraphLook {
     pub ties: Vec<GraphTie>,
     /// How many there are, seen or not.
     pub total: u32,
+    pub sections: Vec<GraphSection>,
+}
+
+fn sections(m: &GraphModel) -> Vec<GraphSection> {
+    m.sections.iter().map(|s| GraphSection { name: plain(&s.name), color: s.colour as u8, count: s.count as u32 }).collect()
 }
 
 /// At most around a page, as on the desktop.
@@ -80,7 +95,7 @@ fn whole(m: &GraphModel, folders: bool, alone: bool) -> GraphLook {
         .collect();
     let init = scatter(n, 7, 90. * scale, |k| of(k).map(|v| v * 0.55));
     let spots = settle(radius, &ties, init, (0..n).map(|k| Some(of(k))).collect(), vec![false; n], folders, Params::full(n));
-    GraphLook { spots: spots.into_iter().zip(&kept).map(|((r, p), &i)| spot(m, i, r, p, 0, m.nodes[i].depth == 0)).collect(), ties, total: m.nodes.len() as u32 }
+    GraphLook { spots: spots.into_iter().zip(&kept).map(|((r, p), &i)| spot(m, i, r, p, 0, m.nodes[i].depth == 0)).collect(), ties, total: m.nodes.len() as u32, sections: sections(m) }
 }
 
 fn around(m: &GraphModel, centre: usize, depth: u8, folders: bool, aspect: f32) -> GraphLook {
@@ -94,7 +109,7 @@ fn around(m: &GraphModel, centre: usize, depth: u8, folders: bool, aspect: f32) 
     fixed[0] = true;
     let spots = settle(radius, &ties, init, vec![None; n], fixed, folders, Params::local(aspect));
     let spots = spots.into_iter().enumerate().map(|(k, (r, p))| spot(m, near.nodes[k] as usize, r, p, near.hop[k], k == 0)).collect();
-    GraphLook { spots, ties, total: near.total as u32 }
+    GraphLook { spots, ties, total: near.total as u32, sections: sections(m) }
 }
 
 fn settle(radius: Vec<f32>, ties: &[GraphTie], init: Vec<[f32; 2]>, anchor: Vec<Option<[f32; 2]>>, fixed: Vec<bool>, hier_on: bool, p: Params) -> Vec<(f32, [f32; 2])> {
@@ -110,7 +125,7 @@ fn settle(radius: Vec<f32>, ties: &[GraphTie], init: Vec<[f32; 2]>, anchor: Vec<
 
 fn spot(m: &GraphModel, i: usize, radius: f32, p: [f32; 2], hop: u8, main: bool) -> GraphSpot {
     let x = &m.nodes[i];
-    GraphSpot { page: x.id.clone(), title: plain(x.display_title()), icon: icon(x.emoji.clone()), x: p[0], y: p[1], radius, color: m.sections[x.section].colour as u8, hop, main, links: x.degree() }
+    GraphSpot { page: x.id.clone(), title: plain(x.display_title()), icon: icon(x.emoji.clone()), x: p[0], y: p[1], radius, color: m.sections[x.section].colour as u8, hop, main, links: x.degree(), section: x.section as u32 }
 }
 
 #[uniffi::export]
@@ -127,7 +142,7 @@ impl Notebook {
             None => whole(&m, folders, alone),
             Some(p) => match m.index_of(&p) {
                 Some(i) => around(&m, i as usize, depth, folders, aspect),
-                None => GraphLook { spots: Vec::new(), ties: Vec::new(), total: 0 },
+                None => GraphLook { spots: Vec::new(), ties: Vec::new(), total: 0, sections: Vec::new() },
             },
         })
     }

@@ -323,7 +323,7 @@ impl Notebook {
             }
             folio_log::warn("phone: the notebook keeps its old password in the cloud", &[("error", folio_log::err(&e))]);
         }
-        match account.attach_as(engine, t, store.clone(), None).await {
+        match account.attach_boxed(engine, t, store.clone(), None, Some(&self.info.dir)).await {
             // The keys of this one were never opened on this phone.
             Err(e) if matches!(e.downcast_ref(), Some(folio_sync::AccountError::NeedsNotebookPassword | folio_sync::AccountError::OpensAnotherWay)) => {
                 let typed = lock(&self.typed).clone().ok_or(e)?;
@@ -333,12 +333,36 @@ impl Notebook {
         }
     }
 
+    /// The engine has it.
+    pub(crate) fn syncing(&self) -> bool {
+        lock(&self.going).is_some()
+    }
+
     /// When it returns, the engine does not have the notebook.
     pub(crate) async fn let_go(&self, engine: &Engine) {
         let Some(g) = lock(&self.going).take() else { return };
         let _ = g.stop.send(());
         let _ = g.done.await;
         engine.set_open(None);
+    }
+
+    /// It locks: what goes on arriving and leaving does it sealed, in a mailbox ([`folio_sync::mailbox`]). The engine
+    /// does not have it by now.
+    pub(crate) async fn box_up(&self, account: &folio_sync::Account, engine: &Engine) {
+        let done = async {
+            anyhow::ensure!(!account::is_of_another(&*lock(&self.store), account.account)?, "it is of another account");
+            let store = Arc::new(Mutex::new(self.engine_store()?));
+            let r = account.box_up(engine, store.clone(), &self.info.dir).await;
+            while Arc::strong_count(&store) > 1 {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            r
+        };
+        match tokio::time::timeout(Duration::from_secs(4), done).await {
+            Ok(Ok(())) => folio_log::info("phone: a notebook locks and goes on syncing", &[]),
+            Ok(Err(e)) => folio_log::warn("phone: no mailbox for a notebook that locks", &[("error", folio_log::err(&e))]),
+            Err(_) => folio_log::warn("phone: leaving a mailbox took too long", &[]),
+        }
     }
 
     /// Every so often, what is due: a version of what was written, the trash of a month ago.

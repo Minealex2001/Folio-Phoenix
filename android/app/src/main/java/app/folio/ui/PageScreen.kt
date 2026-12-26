@@ -192,6 +192,7 @@ fun PageScreen(phone: Phone, page: PageState) {
         }
         Panel(phone, page, page.panel, { page.panel = false }) { i -> page.panel = false; page.lines.getOrNull(i)?.let { l -> page.unfold(l.id); scope.launch { list.animateScrollToItem(page.seen.indexOf(l) + 1) } } }
     }
+    PastScreen(phone, page)
     val close = { over = null }
     PropsSheet(page)
     PutSheets(phone, page, put)

@@ -72,7 +72,7 @@ fun SettingsScreen(phone: Phone) {
             val who = phone.email
             if (who == null) Item(tr("mobile-welcome-in"), onClick = { phone.go(Place.SignIn) }, lead = { Lead("log-in") })
             else {
-                Item(who, phone.sync.text.ifEmpty { null }, lead = { Lead("user") })
+                Item(who, phone.sync.text.ifEmpty { null }, { phone.go(Place.Cloud) }, lead = { Lead("user") }) { more() }
                 for (x in phone.clashes) { Divide(); Item(x.title, x.pageTitle, { phone.seek = x.block; phone.go(Place.Page(x.page)) }, lead = { Lead("triangle-alert") }) { more() } }
                 var code by remember { mutableStateOf<String?>(null) }
                 code?.let { MyCode(it) { code = null } }

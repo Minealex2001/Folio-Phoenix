@@ -124,7 +124,9 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     /** The blocks chosen, to do something to all of them. */
     var chosen: Set<String> by mutableStateOf(emptySet())
     /** Something is being written or chosen: the bar of the app goes. */
-    val busy get() = focus != null || chosen.isNotEmpty() || panel || inside
+    val busy get() = focus != null || chosen.isNotEmpty() || panel || past != null || inside
+    /** The version of it that is over it. */
+    var past by mutableStateOf<Long?>(null)
     /** What is at its other side is open. */
     var panel by mutableStateOf(false)
     /** Its comments were asked for: the panel opens there. */

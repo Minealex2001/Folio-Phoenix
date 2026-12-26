@@ -684,7 +684,7 @@ pub struct Lost {
 }
 
 impl Notebook {
-    fn inner(&self) -> Res<Arc<Inner>> {
+    pub(crate) fn inner(&self) -> Res<Arc<Inner>> {
         self.folio().context("folio is closed")
     }
 

@@ -22,14 +22,6 @@ pub struct Cover {
     pub picture: Option<String>,
 }
 
-/// A page named somewhere else.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct Link {
-    pub page: String,
-    pub title: String,
-    pub icon: Option<String>,
-}
-
 /// A page small, as in the tabs.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Glance {
@@ -38,14 +30,6 @@ pub struct Glance {
     pub icon: Option<String>,
     pub cover: Option<Cover>,
     pub lines: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct Version {
-    pub id: i64,
-    pub at_ms: i64,
-    pub title: String,
-    pub blocks: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -155,14 +139,6 @@ fn task(s: &Store, page: &str, block: &str) -> Res<()> {
 #[uniffi::export]
 impl Notebook {
     // -- pages
-
-    /// The pages that name this one.
-    pub fn links(&self, id: String) -> Result<Vec<Link>> {
-        self.here(|s| {
-            crate::graph::index(s)?;
-            Ok(s.backlinks(&id, 100)?.into_iter().filter(|g| !g.trashed).map(|g| Link { page: g.page_id, title: plain(&g.title), icon: icon(g.emoji) }).collect())
-        })
-    }
 
     /// `None`: it is gone.
     pub fn glance(&self, id: String) -> Result<Option<Glance>> {
@@ -307,24 +283,6 @@ impl Notebook {
             p.insert(FAVORITES.into(), json!(f));
             set_prefs(s, &p)
         })
-    }
-
-    /// Those of this phone's notebook, the newest first.
-    pub fn versions(&self, id: String) -> Result<Vec<Version>> {
-        self.read(|s| Ok(s.list_snapshots(&id)?.into_iter().filter(|v| v.id > 0).map(|v| Version { id: v.id, at_ms: v.created_at_ms, title: plain(&v.title), blocks: v.n_blocks as u32 }).collect()))
-    }
-
-    /// The page as it was. How it is now is kept as another version.
-    pub fn restore_version(&self, version: i64) -> Result<()> {
-        self.write(|s| s.restore_snapshot(version).map(|_| ()))
-    }
-
-    /// A version of the page as it is, if a while has passed since the last (the desktop does the same as it is used).
-    pub fn keep_version(&self, id: String) -> Result<()> {
-        if !self.read(|s| Ok(s.may(folio_store::roles::Action::Edit)))? {
-            return Ok(());
-        }
-        self.write(|s| s.maybe_auto_snapshot(&id, std::time::Duration::from_secs(600)).map(|_| ()))
     }
 
     pub fn trash(&self) -> Result<Vec<Trashed>> {

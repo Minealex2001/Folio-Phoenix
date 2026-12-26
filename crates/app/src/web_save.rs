@@ -3,7 +3,6 @@
 //! `folio_interop::article`; the pictures are downloaded into the notebook's
 //! attachments (encrypted with it when it is). The log gets sizes and counts, never the address, title or text.
 
-use folio_i18n::tr;
 use std::collections::HashMap;
 use web_time::Duration;
 

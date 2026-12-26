@@ -27,6 +27,11 @@ pub mod read_tools;
 pub mod retrieve;
 pub mod tools;
 pub mod web;
+pub mod prices;
+pub mod tasks;
+pub mod usage;
+pub mod web_turn;
+pub mod writer;
 
 use folio_llm::{Egress, ProviderKind};
 

@@ -44,6 +44,8 @@ sealed interface Said {
     class Liked(val language: Boolean) : Said
     /** How sharing them goes. */
     data object Synced : Said
+    /** Another device wants the keys, or no longer does. */
+    data object Asking : Said
     class Ticked(val it: app.folio.Ticked) : Said
 }
 
@@ -119,6 +121,7 @@ private class Ears(private val said: MutableSharedFlow<Said>, private val liked:
     override fun said() { said.tryEmit(Said.Talked) }
     override fun settings(came: List<app.folio.core.Setting>) = liked(came)
     override fun settingsState() { said.tryEmit(Said.Synced) }
+    override fun asking() { said.tryEmit(Said.Asking) }
 }
 
 /** Android's own answer about a server's certificates, those the person added included. Its name is looked at by the core. */

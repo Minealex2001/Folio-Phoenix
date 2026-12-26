@@ -120,62 +120,7 @@ pub fn common_scale(months: impl IntoIterator<Item = u64>) -> u64 {
     max + max / 7
 }
 
-/// The provider as the «Ver gasto en …» button says it.
-pub fn provider_short(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::OpenAi => "OpenAI",
-        ProviderKind::Anthropic => "Claude",
-        ProviderKind::Gemini => "Gemini",
-        ProviderKind::Mistral => "Mistral",
-        ProviderKind::Meta => "Meta",
-        ProviderKind::DeepSeek => "DeepSeek",
-        ProviderKind::Copilot => "GitHub",
-        k => k.label(),
-    }
-}
-
-/// Whose bill Folio's count is not: «Anthropic», «Google»…
-fn bill_of(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::OpenAi => "OpenAI",
-        ProviderKind::Anthropic => "Anthropic",
-        ProviderKind::Gemini => "Google",
-        ProviderKind::Mistral => "Mistral AI",
-        ProviderKind::Meta => "Meta",
-        ProviderKind::DeepSeek => "DeepSeek",
-        ProviderKind::Copilot => "GitHub",
-        _ => "",
-    }
-}
-
-/// How the estimated cost was made, or why there is none, for a connection with the user's key.
-pub(crate) fn price_note(t: &Tally, kind: ProviderKind) -> Option<String> {
-    let who = match kind {
-        ProviderKind::Anthropic => "Anthropic",
-        ProviderKind::Gemini => "Google",
-        k => provider_short(k),
-    };
-    if t.cost_estimated {
-        let eur = if super::prices::usd_per_eur().is_some() { tr!("quillset-usageset-price-eur") } else { String::new() };
-        let short = if t.unpriced { tr!("quillset-usageset-price-short") } else { String::new() };
-        Some(tr!("quillset-usageset-price-note", who = who, eur = eur.as_str(), short = short.as_str()))
-    } else if t.unpriced && t.tokens() > 0 {
-        Some(tr!("quillset-usageset-no-estimate", who = who))
-    } else {
-        None
-    }
-}
-
-/// «Cuenta de Folio en este equipo; no es la factura de Anthropic.»
-pub fn bill_note(kind: ProviderKind) -> String {
-    if !kind.is_cloud() {
-        return tr!("quillset-usageset-bill-nobody");
-    }
-    match bill_of(kind) {
-        "" => tr!("quillset-usageset-bill-provider"),
-        who => tr!("quillset-usageset-bill-who", who = who),
-    }
-}
+pub use folio_quill::usage::{bill_note, price_note, provider_short};
 
 /// The provider a connection really talks to (the fake provider may play another one in debug tests).
 pub fn shown_kind(kind: ProviderKind) -> ProviderKind {

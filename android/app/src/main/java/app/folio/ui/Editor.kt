@@ -196,6 +196,7 @@ fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: 
         AnimatedContent(picked || (words && !code), Modifier.background(colors.raised).navigationBarsPadding(), label = "tools") { marks ->
             Row(Modifier.fillMaxWidth().height(48.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (marks) {
+                    if (picked) IconBtn("quill", tr("mobile-quill-block")) { l.field.selection.let { s -> phone.quill.pen(page, listOf(l.id), s.min, s.max) } }
                     if (!picked) { IconBtn("chevron-left", tr("mobile-back")) { words = false }; Between() }
                     else if (phone.talks.can) IconBtn("message-square", tr("cloud-talk-comment")) { onComment(l.id, l.field.selection.let { s -> l.field.text.substring(s.min, s.max) }) }
                     IconBtn("bold", tr("mobile-block-bold")) { page.wrap(l, "**") }
@@ -207,6 +208,7 @@ fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: 
                     IconBtn("link", tr("editor-blocks-link"), onClick = onLink)
                 } else {
                     IconBtn("plus", tr("mobile-insert"), onClick = onInsert)
+                    IconBtn("quill", tr("mobile-quill-block")) { phone.quill.pen(page, listOf(l.id), blank = l.text.isBlank()) }
                     if (!code) IconBtn("type", tr("mobile-format")) { words = true }
                     if (l.row.task == null) IconBtn("refresh-cw", tr("mobile-turn-into"), onClick = onKind)
                     Between()
@@ -402,7 +404,7 @@ fun BlockMenu(phone: Phone, page: PageState, l: Line, onClose: () -> Unit) {
                 onClose()
                 c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", phone.notebook?.outside(page.id, l.id)))
             }
-            if (l.text.isNotBlank()) Ask(tr("mobile-quill-block"), "quill") { onClose(); phone.quill.show("«${l.text.trim()}»\n") }
+            if (l.text.isNotBlank()) Ask(tr("mobile-quill-block"), "quill") { onClose(); if (page.writable) phone.quill.pen(page, listOf(l.id)) else phone.quill.show("«${l.text.trim()}»\n") }
             Ask(tr("mobile-choose"), "square-check") { onClose(); page.choose(l.id) }
             if (words && l.row.kind != "code") Row(Modifier.padding(12.dp, 8.dp), Arrangement.spacedBy(6.dp)) {
                 for ((id, tint) in MARKER) {
@@ -441,6 +443,7 @@ fun Chosen(phone: Phone, page: PageState, onMove: () -> Unit, onKind: () -> Unit
         }
         act("move", "mobile-move", f = onMove)
         act("refresh-cw", "mobile-turn", f = onKind)
+        act("quill", "mobile-quill") { phone.quill.pen(page, page.lines.filter { it.id in page.chosen }.map { it.id }); page.chosen = emptySet() }
         act("copy", "mobile-duplicate") { page.duplicate(page.chosen); page.chosen = emptySet() }
         act("clipboard-paste", "mobile-copy") { page.markdown(page.chosen) { c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", it)); phone.notice = copied }; page.chosen = emptySet() }
         act("trash-2", "mobile-delete", true) { page.deleteAll(page.chosen) }

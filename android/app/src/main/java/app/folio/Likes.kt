@@ -107,6 +107,11 @@ class Likes(c: Context) {
         private set
     fun calendar(v: String) { calendar = v; keep("calendar", v) }
 
+    /** The calendar as a list of what comes. */
+    var agenda by mutableStateOf(kept.getBoolean("agenda", false))
+        private set
+    fun agenda(v: Boolean) { agenda = v; keep("agenda", v) }
+
     /** The page where the last task went, in a notebook. Empty: the inbox. */
     fun into(notebook: String): String = kept.getString("into $notebook", "")!!
     fun into(notebook: String, page: String) = keep("into $notebook", page)

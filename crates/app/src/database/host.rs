@@ -2,7 +2,6 @@
 //! document; every change the view asks for is written into the block's text as ONE undo step
 //! (the page's own Ctrl+Z takes it back), and the full-screen mode grows out of the block.
 
-use folio_i18n::tr;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;

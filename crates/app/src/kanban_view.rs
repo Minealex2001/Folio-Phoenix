@@ -2,7 +2,6 @@
 //! cards are the page's `task` blocks, so the host reads them from the document, and writes every
 //! change the board asks for back into it as ONE undo step (see `kanban_board.rs`).
 
-use folio_i18n::tr;
 use gpui::{AnimationExt, AppContext, Context, Window};
 
 use crate::clock::Clock;

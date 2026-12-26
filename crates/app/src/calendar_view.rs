@@ -817,8 +817,7 @@ impl CalendarScreen {
                         (cal_data::export_tasks(&all, now.now_ms), n)
                     } else {
                         let ev = store.cal_all_events().map_err(|e| format!("{e:#}"))?;
-                        let cals = store.cal_calendars().map_err(|e| format!("{e:#}"))?;
-                        (cal_data::export_events(&ev, &cals, now.now_ms), ev.len())
+                        (cal_data::export_events(&ev, now.now_ms), ev.len())
                     };
                     folio_store::fs::write(&target, text).map_err(|e| format!("{e}"))?;
                     Ok(n)

@@ -14,7 +14,6 @@ use web_time::{Duration, Instant};
 use folio_store::{BacklinkGroup, LinkIndexStatus, LinkKind, OutgoingLink, TargetState, UnlinkedMention};
 use folio_ui::motion::{Edge, fade_in, replay_id, slide_in};
 use folio_ui::prelude::*;
-use folio_ui::surfaces::EmptyState;
 use folio_ui::tokens;
 use gpui::{
     AnyElement, ClickEvent, Context, EventEmitter, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled, Task,

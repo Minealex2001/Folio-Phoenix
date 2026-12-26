@@ -1107,15 +1107,7 @@ pub(crate) struct CtxTip {
 
 /// «12.400».
 pub fn thousands(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(folio_i18n::pick('.', ','));
-        }
-        out.push(c);
-    }
-    out
+    folio_quill::usage::thousands(n as u64)
 }
 
 /// The sentence at the foot of the card.

@@ -1,6 +1,7 @@
 //! «Flujos»: requests kept to be made again, with `{{word}}` for what changes each time. They are of each person in a
 //! notebook (`settings.notebook`, a field each: `flow.<id>`).
 
+use folio_i18n::tr;
 use serde_json::{Map, Value, json};
 
 /// The field of the notebook's settings a flow is in.
@@ -48,6 +49,16 @@ impl Flow {
     pub fn title(&self) -> String {
         fill(&self.name, |_| "…".into())
     }
+}
+
+/// Those to start from, while there are none.
+pub fn examples() -> [Flow; 3] {
+    let f = |name: String, prompt: String| Flow { name, prompt, plan: true, made: 0 };
+    [
+        f(tr!("quillui-chat-flow-week"), tr!("quillui-chat-flow-week-prompt")),
+        f(format!("{} {{{{{}}}}}", tr!("quillui-chat-flow-minutes"), tr!("quillui-chat-flow-word-person")), tr!("quillui-chat-flow-minutes-prompt", person = format!("{{{{{}}}}}", tr!("quillui-chat-flow-word-person")))),
+        f(tr!("quillui-chat-flow-translate"), tr!("quillui-chat-flow-translate-prompt", language = format!("{{{{{}}}}}", tr!("quillui-chat-flow-word-language")))),
+    ]
 }
 
 /// Every `{{word}}` of `s`: where it is, and the word.

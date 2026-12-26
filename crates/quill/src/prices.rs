@@ -44,6 +44,11 @@ pub fn priced(kind: ProviderKind) -> bool {
     cfg!(not(target_arch = "wasm32")) && matches!(kind, ProviderKind::OpenAi | ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Mistral | ProviderKind::DeepSeek)
 }
 
+/// A test variable: nothing in a release build.
+fn debug_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| cfg!(debug_assertions) && !v.trim().is_empty())
+}
+
 fn now_unix() -> i64 {
     web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
@@ -53,13 +58,13 @@ pub fn warm(kind: ProviderKind, model: &str, base_url: &str) {
     if !priced(kind) {
         return;
     }
-    if super::service::fake_mode() {
+    if debug_env("FOLIO_QUILL_FAKE").is_some_and(|v| v.trim() != "0") {
         // debug: `FOLIO_QUILL_FAKE_PRICE=<input>,<output>` (USD per million) and `FOLIO_QUILL_FAKE_EUR=<USD per EUR>`
-        let p = super::service::debug_env("FOLIO_QUILL_FAKE_PRICE").and_then(|v| {
+        let p = debug_env("FOLIO_QUILL_FAKE_PRICE").and_then(|v| {
             let (i, o) = v.split_once(',')?;
             Some(Price { input: i.trim().parse().ok()?, output: o.trim().parse().ok()?, long: None, currency: "USD".into(), source: "test" })
         });
-        let eur = super::service::debug_env("FOLIO_QUILL_FAKE_EUR").and_then(|v| v.parse().ok());
+        let eur = debug_env("FOLIO_QUILL_FAKE_EUR").and_then(|v| v.parse().ok());
         with(|c| {
             c.prices.insert((kind, model.to_string()), Entry::Got(Instant::now(), p));
             c.eur = Some((Instant::now(), eur));
@@ -80,17 +85,17 @@ pub fn warm(kind: ProviderKind, model: &str, base_url: &str) {
     });
     if start {
         let base = base_url.to_string();
-        crate::threads::Builder::new()
+        std::thread::Builder::new()
             .name("quill-price".into())
             .spawn(move || {
                 let p = match folio_llm::pricing::price_for(key.0, &key.1, &base, now_unix()) {
                     Ok(p) => p,
                     Err(e) => {
-                        crate::diag::info("quill: price not read", &[("provider", key.0.id().into()), ("why", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]);
+                        folio_log::info("quill: price not read", &[("provider", key.0.id().into()), ("why", folio_log::text(e.detail.as_deref().unwrap_or(&e.message)))]);
                         None
                     }
                 };
-                crate::diag::debug("quill: price", &[("provider", key.0.id().into()), ("found", p.is_some().into())]);
+                folio_log::debug("quill: price", &[("provider", key.0.id().into()), ("found", p.is_some().into())]);
                 with(|c| c.prices.insert(key, Entry::Got(Instant::now(), p)));
                 READ.1.notify_all();
             })
@@ -102,11 +107,11 @@ pub fn warm(kind: ProviderKind, model: &str, base_url: &str) {
     });
     if eur_stale {
         with(|c| c.eur = Some((Instant::now(), c.eur.and_then(|e| e.1))));
-        crate::threads::Builder::new()
+        std::thread::Builder::new()
             .name("quill-eur".into())
             .spawn(|| {
                 let r = folio_llm::pricing::usd_per_eur().ok().flatten();
-                crate::diag::debug("quill: euro rate", &[("found", r.is_some().into())]);
+                folio_log::debug("quill: euro rate", &[("found", r.is_some().into())]);
                 with(|c| c.eur = Some((Instant::now(), r)));
             })
             .ok();
@@ -140,13 +145,4 @@ pub fn estimate(kind: ProviderKind, model: &str, sent: u64, received: u64) -> Op
 /// US dollars per euro (ECB reference rate), when read today.
 pub fn usd_per_eur() -> Option<f64> {
     with(|c| c.eur.and_then(|e| e.1))
-}
-
-/// For tests: a known price without reading any page.
-#[cfg(test)]
-pub fn set_for_test(kind: ProviderKind, model: &str, p: Option<Price>, eur: Option<f64>) {
-    with(|c| {
-        c.prices.insert((kind, model.to_string()), Entry::Got(Instant::now(), p));
-        c.eur = Some((Instant::now(), eur));
-    });
 }

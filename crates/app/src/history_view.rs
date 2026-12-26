@@ -21,7 +21,7 @@ use gpui::{
 
 use crate::editor::{EditorEvent, TextEditor};
 use crate::history_model::{
-    DiffCounts, RowMark, change_rows, clock_label, group_by_day, local_offset_ms, merged_rows, moment_label, older_counts,
+    DiffCounts, RowMark, change_rows, clock_label, group_by_day, label_said, local_offset_ms, merged_rows, moment_label, older_counts,
     reason_label, size_hint, step_change,
 };
 use crate::model::{DocBlock, Kind, prepare_blocks};
@@ -477,7 +477,7 @@ impl HistoryPanel {
                 cx.notify();
             }))
             .child(line1);
-        if let Some(label) = r.info.label.as_deref().filter(|l| !l.trim().is_empty()).map(display_label) {
+        if let Some(label) = r.info.label.as_deref().filter(|l| !l.trim().is_empty()).map(label_said) {
             body = body.child(
                 div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.accent_text).child(label),
             );
@@ -810,7 +810,7 @@ impl PreviewView {
     fn banner(&self, d: &PreviewData, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let when = moment_label(d.info.created_at_ms, now_ms(), &off);
         let mut text = tr!("views-history-viewing", when = when.as_str());
-        if let Some(l) = d.info.label.as_deref().filter(|l| !l.trim().is_empty()).map(display_label) {
+        if let Some(l) = d.info.label.as_deref().filter(|l| !l.trim().is_empty()).map(label_said) {
             text.push_str(&format!(" · “{l}”"));
         }
         let snap = d.info.id;
@@ -956,14 +956,6 @@ impl ChipClick for Chip {
 }
 
 /// The label to show: the store writes English labels for the snapshots it takes itself.
-fn display_label(label: &str) -> String {
-    match label {
-        "before restore" => folio_i18n::tr!("views-history-label-before-restore").into(),
-        "before undo" => folio_i18n::tr!("views-history-label-before-undo").into(),
-        other => other.to_string(),
-    }
-}
-
 /// Short tag shown on changed rows.
 fn mark_tag(m: &RowMark) -> Option<&'static str> {
     match m {

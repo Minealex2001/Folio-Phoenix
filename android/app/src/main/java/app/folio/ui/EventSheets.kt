@@ -52,7 +52,6 @@ import app.folio.core.CalendarRow
 import app.folio.core.EventDraft
 import app.folio.core.Reach
 import app.folio.core.calendarColors
-import app.folio.core.repeatChoices
 import app.folio.core.tr
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -136,7 +135,6 @@ fun EditSheet(phone: Phone, e: Editing, onClose: () -> Unit) {
     /** Which day is being chosen, and which time: 1 the start, 2 the end. */
     var picking by remember { mutableIntStateOf(0) }
     var timing by remember { mutableIntStateOf(0) }
-    var repeating by remember { mutableStateOf(false) }
     var reach by remember { mutableStateOf(false) }
     fun at(x: EventDraft) = LocalDate.parse(x.day).toEpochDay() * 1440 + if (x.allDay) 0 else x.minute.toLong()
     fun end(x: EventDraft) = LocalDate.parse(x.lastDay).toEpochDay() * 1440 + if (x.allDay) 0 else x.endMinute.toLong()
@@ -185,9 +183,7 @@ fun EditSheet(phone: Phone, e: Editing, onClose: () -> Unit) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(7.dp)) { for (c in own) Pick(c, c.id == d.calendar) { d = d.copy(calendar = c.id) } }
             }
             Label(tr("cal-sheet-row-repeat"))
-            val choices = remember(d.day, d.rule) { repeatChoices(d.day, d.rule) }
-            Chip(choices.firstOrNull { it.rule == d.rule }?.name ?: tr("cal-sheet-rep-none"), "refresh-cw", d.rule != null) { repeating = !repeating }
-            AnimatedVisibility(repeating) { Column { for (c in choices) Item(c.name, onClick = { d = d.copy(rule = c.rule); repeating = false }) { if (c.rule == d.rule) Glyph("check", null, size = 17.dp, tint = colors.accent) } } }
+            Repeats(d.day, d.rule) { d = d.copy(rule = it) }
             Label(tr("cal-sheet-row-alarms"))
             val usual = if (d.allDay) listOf(0, 1440, 2880, 10080) else listOf(0, 10, 30, 60, 1440)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -248,6 +244,7 @@ fun CalendarsSheet(phone: Phone, onClose: () -> Unit) {
             if (others.isNotEmpty()) Text(tr("cal-joint-title"), Modifier.padding(top = 16.dp, bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
             for (c in others) Item(c.name, names[c.of], lead = { Box(Modifier.width(26.dp)) { Dot(c.color, 12) } }) { Toggle(c.shown, c.name) { phone.change { showCalendar(c.id, it) } } }
             if (phone.writes) Item(tr("mobile-calendar-new"), onClick = { editing = CalendarRow("", "", calendarColors().firstOrNull { k -> phone.calendars.none { it.color == k } } ?: "accent", true, true, null, null) }, lead = { Box(Modifier.width(26.dp)) { Glyph("plus", null, size = 17.dp, tint = colors.muted) } })
+            CalendarsMore(phone)
         }
     }
     editing?.let { was ->

@@ -70,8 +70,6 @@ import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
 import app.folio.core.Cover
-import app.folio.core.Link
-import app.folio.core.Version
 import app.folio.core.tr
 import kotlinx.coroutines.withContext
 
@@ -160,9 +158,9 @@ fun Panel(phone: Phone, page: PageState, open: Boolean, onClose: () -> Unit, onL
                     if (i == TALK) return@AnimatedContent TalkPart(phone) { b -> page.lines.indexOfFirst { it.id == b }.let { if (it >= 0) onLine(it) } }
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 24.dp)) {
                         when (i) {
-                            0 -> { Outline(page, onLine); Links(phone, page) }
-                            1 -> History(phone, page, onClose)
-                            else -> Links(phone, page)
+                            0 -> { Outline(page, onLine); Links(phone, page, false) }
+                            1 -> History(phone, page)
+                            else -> Links(phone, page, true)
                         }
                     }
                 }
@@ -182,40 +180,6 @@ private fun Outline(page: PageState, onLine: (Int) -> Unit) {
 
 @Composable
 private fun None(text: String) = Text(text, Modifier.padding(2.dp, 6.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
-
-@Composable
-private fun Links(phone: Phone, page: PageState) {
-    val nb = phone.notebook
-    val l by produceState<List<Link>?>(null, page.id) { value = withContext(phone.calls) { runCatching { nb?.links(page.id) }.getOrNull() } }
-    val list = l ?: return
-    Label(trOf("mobile-links-count", "n" to list.size))
-    if (list.isEmpty()) return None(tr("mobile-links-none"))
-    for (k in list) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { phone.go(Place.Page(k.page)) }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-        PageIcon(k.icon, 18.dp)
-        Text(k.title.ifBlank { tr("mobile-untitled") }, Modifier.padding(start = 8.dp), colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-private fun History(phone: Phone, page: PageState, onClose: () -> Unit) {
-    val nb = phone.notebook
-    var asked by remember { mutableStateOf<Version?>(null) }
-    val l by produceState<List<Version>?>(null, page.id) { value = withContext(phone.calls) { runCatching { nb?.versions(page.id) }.getOrNull() } }
-    val list = l ?: return
-    Label(tr("mobile-history"))
-    if (list.isEmpty()) return None(tr("mobile-history-none"))
-    for (v in list) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { asked = v }.padding(2.dp, 9.dp)) {
-        Text(ago(v.atMs).replaceFirstChar(Char::uppercase), color = colors.text, style = MaterialTheme.typography.bodyMedium)
-        Text(trOf("mobile-blocks-count", "n" to v.blocks), color = colors.faint, style = MaterialTheme.typography.bodySmall)
-    }
-    asked?.let { v ->
-        Sheet({ asked = null }) {
-            Text(ago(v.atMs).replaceFirstChar(Char::uppercase), color = colors.strong, style = MaterialTheme.typography.titleMedium)
-            Text(tr("mobile-history-sub"), Modifier.padding(top = 4.dp, bottom = 18.dp), colors.muted, style = MaterialTheme.typography.bodyMedium)
-            Btn(tr("mobile-history-back"), Modifier.fillMaxWidth(), enabled = page.writable) { asked = null; onClose(); page.set { restoreVersion(v.id) } }
-        }
-    }
-}
 
 private enum class Part { All, Export, Icon, Cover, Template }
 
@@ -240,6 +204,7 @@ fun PageMenu(phone: Phone, page: PageState, onClose: () -> Unit) {
                 }
                 Item(tr("mobile-page-below"), onClick = { onClose(); phone.newPage(page.id) }, lead = { Lead("file-plus") })
                 if (page.writable) {
+                    Item(tr("mobile-quill-translate-page"), onClick = { onClose(); phone.quill.pen(page, emptyList()) }, lead = { Lead("languages") })
                     Item(tr("mobile-duplicate"), onClick = { onClose(); phone.duplicatePage(page.id) }, lead = { Lead("copy") })
                     Item(tr("tpl-save"), onClick = { part = Part.Template }, lead = { Lead("layout-grid") })
                 }

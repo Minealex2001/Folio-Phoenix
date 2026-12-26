@@ -13,6 +13,7 @@
 //! macOS and Linux. Imported content is untrusted: see `zipx` and `import` for the limits.
 
 pub mod article;
+pub mod cal;
 pub mod code;
 pub mod composite;
 pub mod conflicts;

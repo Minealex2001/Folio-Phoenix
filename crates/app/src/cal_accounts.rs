@@ -219,36 +219,7 @@ pub fn notebook_id(db: &Path) -> String {
     db.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "libreta".into())
 }
 
-/// The palette key closest to a server colour (`#RRGGBB` or `#RRGGBBAA`), by hue; grey-ish colours
-/// become "neutral". `None` (no colour): the next free one is chosen by the caller.
-pub fn palette_for(hex: &str) -> Option<&'static str> {
-    let h = hex.trim().trim_start_matches('#');
-    if h.len() < 6 || !h.is_char_boundary(6) {
-        return None;
-    }
-    let p = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok().map(|v| v as f32 / 255.0);
-    let (r, g, b) = (p(0)?, p(2)?, p(4)?);
-    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
-    if max - min < 0.12 {
-        return Some("neutral");
-    }
-    let d = max - min;
-    let hue = if max == r {
-        60.0 * ((g - b) / d).rem_euclid(6.0)
-    } else if max == g {
-        60.0 * ((b - r) / d + 2.0)
-    } else {
-        60.0 * ((r - g) / d + 4.0)
-    };
-    Some(match hue {
-        h if !(15.0..345.0).contains(&h) => "danger",
-        h if h < 65.0 => "warning",
-        h if h < 160.0 => "success",
-        h if h < 250.0 => "info",
-        h if h < 300.0 => "violet",
-        _ => "danger",
-    })
-}
+pub use folio_interop::cal::palette_for;
 
 /// A colour key for each calendar: the server's when it has one, otherwise the palette in order,
 /// skipping those already used.

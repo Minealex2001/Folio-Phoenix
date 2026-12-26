@@ -32,7 +32,7 @@ impl Certificates for Nobody {
 }
 
 #[derive(Default)]
-struct Ears(Mutex<Vec<String>>, Mutex<Vec<String>>, Mutex<HashMap<String, String>>);
+struct Ears(Mutex<Vec<String>>, Mutex<Vec<String>>, Mutex<HashMap<String, String>>, std::sync::atomic::AtomicBool);
 
 impl Listener for Ears {
     fn changed(&self, pages: Vec<String>, _: bool) {
@@ -49,6 +49,9 @@ impl Listener for Ears {
         self.2.lock().unwrap().extend(came.into_iter().map(|s| (s.key, s.value)));
     }
     fn settings_state(&self) {}
+    fn asking(&self) {
+        self.3.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     fn said(&self) {}
 }
 
@@ -317,7 +320,7 @@ fn what_a_page_has_and_undoing() {
     nb.move_blocks(page.clone(), vec![b.clone()], other.clone()).unwrap();
     assert!(texts(&nb, &other).contains(&"hola Ana".to_string()) && !texts(&nb, &page).contains(&"hola Ana".to_string()));
     nb.add(other.clone(), None, "paragraph".into(), format!("[Viaje](folio://open/{page})"), None, id()).unwrap();
-    assert_eq!(nb.links(page.clone()).unwrap()[0].page, other);
+    assert_eq!(nb.ties(page.clone()).unwrap().here[0].page.clone().unwrap(), other);
     assert!(nb.glance(other.clone()).unwrap().unwrap().lines.contains(&"Viaje".to_string()));
 
     // Caught in a line, always in the same page.
@@ -563,7 +566,7 @@ fn it_says_when_everything_is_up() {
     done("an event");
     nb.set_favorite(other.clone(), true).unwrap();
     done("a favourite");
-    nb.links(other.clone()).unwrap();
+    nb.ties(other.clone()).unwrap();
     std::thread::sleep(Duration::from_secs(3));
     done("the links");
     nb.trash_page(t.page).unwrap();
@@ -928,4 +931,136 @@ fn backups_in_the_cloud() {
     let file = one.folio.bring_copy(CopyAt::Cloud, all[0].id.clone(), scratch.path().to_str().unwrap().into(), Carrying::new()).unwrap();
     let new = one.folio.restore_copy(file, Carrying::new()).unwrap();
     assert!(one.folio.open(new, None).unwrap().page(page).is_ok());
+}
+
+/// Another device comes in with a code, the password and the key change, and it goes out again.
+#[test]
+fn looking_after_the_account() {
+    use folio_mobile::{Carrying, CloudClean};
+    let data = tempfile::tempdir().unwrap();
+    let srv = Server::start(data.path(), "127.0.0.1:0");
+    let base = srv.1.clone();
+    let one = with_account(&base, "Eva");
+    let nb = one.folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Compra".into()).unwrap();
+    wait("it goes up", || one.folio.state().look == SyncLook::Done);
+    one.folio.sync_now();
+
+    let home = one.folio.cloud_home().unwrap();
+    assert_eq!((home.email.as_str(), home.devices.len(), home.devices[0].this_one, home.devices[0].name.as_str()), ("eva@example.com", 1, true, "Eva"));
+    assert!(home.key_ms.is_some());
+    one.folio.set_cloud_name(" Eva R. ".into()).unwrap();
+    assert_eq!(one.folio.cloud_home().unwrap().name.as_deref(), Some("Eva R."));
+
+    // Another phone asks: it is said here, and lets itself in with the code.
+    let come = |mail: &str| {
+        let p = Phone::new("Otro");
+        p.folio.send_code(base.clone(), mail.into()).unwrap();
+        assert_eq!(p.folio.check_code(base.clone(), mail.into(), code(&base, mail)).unwrap(), Next::Unlock);
+        p
+    };
+    let two = come("eva@example.com");
+    let ask = two.folio.ask_devices().unwrap();
+    wait("it is heard", || one.ears.3.load(std::sync::atomic::Ordering::Relaxed) && one.folio.cloud_asking().len() == 1);
+    let g = one.folio.cloud_asking().remove(0);
+    assert_eq!(g.name, "Otro");
+    let help = one.folio.cloud_help(g.link).unwrap();
+    assert!(help.seconds() > 60);
+    ask.await_code().unwrap();
+    assert!(matches!(ask.enter("no".into()), Err(Problem::Other { .. } | Problem::WrongSecret { .. })));
+    let waiting = { let h = help.clone(); std::thread::spawn(move || h.await_device()) };
+    ask.enter(help.code()).unwrap();
+    assert!(waiting.join().unwrap().unwrap());
+    assert_eq!(two.folio.email().as_deref(), Some("eva@example.com"));
+    let there = two.folio.join(two.folio.notebooks()[0].id.clone(), None).unwrap();
+    wait("the page comes", || there.page(page.clone()).is_ok());
+
+    // Cancelled here, it is over there.
+    let three = come("eva@example.com");
+    let ask = three.folio.ask_devices().unwrap();
+    let help = one.folio.cloud_help(one.folio.cloud_asking().remove(0).link).unwrap();
+    let waiting = { let h = help.clone(); std::thread::spawn(move || h.await_device()) };
+    help.cancel();
+    assert!(!waiting.join().unwrap().unwrap());
+    assert!(ask.await_code().is_err() || ask.enter(help.code()).is_err());
+
+    // What it takes.
+    let takes = one.folio.cloud_space().unwrap();
+    assert_eq!((takes.len(), takes[0].name.as_str(), takes[0].open), (1, "Casa", true));
+    assert!(takes[0].pages.is_some() && takes[0].audio.is_none());
+    for w in [CloudClean::Unused, CloudClean::Audio, CloudClean::History] {
+        one.folio.cloud_clean(takes[0].id.clone(), w).unwrap();
+    }
+    assert!(one.folio.cloud_clean(id(), CloudClean::Audio).is_err());
+
+    // The data, in a ZIP.
+    let out = tempfile::tempdir().unwrap();
+    let taken = one.folio.cloud_take(out.path().to_string_lossy().into_owned(), Carrying::new()).unwrap();
+    assert!(taken.missing.is_empty() && std::fs::metadata(&taken.file).unwrap().len() > 1000);
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1);
+
+    // Its password and its key: with those of before nobody comes in.
+    let new = id();
+    assert!(one.folio.cloud_change_password("not it at all".into(), new.clone()).is_err());
+    one.folio.cloud_change_password(one.password.clone(), new.clone()).unwrap();
+    let key = one.folio.cloud_new_key(new.clone()).unwrap();
+    let three = come("eva@example.com");
+    assert!(three.folio.unlock(one.password.clone(), false).is_err());
+    three.folio.unlock(key, true).unwrap();
+
+    // Another address.
+    one.folio.cloud_new_email(new.clone(), "nueva@example.com".into()).unwrap();
+    one.folio.cloud_new_email_code("nueva@example.com".into(), code(&base, "nueva@example.com")).unwrap();
+    assert_eq!(one.folio.cloud_home().unwrap().email, "nueva@example.com");
+    assert_eq!(one.folio.email().as_deref(), Some("nueva@example.com"));
+
+    // One with a password is locked before what was written goes up: it goes all the same, and what others wrote comes.
+    let secret = id();
+    one.folio.set_cloud_locked_sync(true).unwrap();
+    let shut = one.folio.create_locked("Diario".into(), secret.clone()).unwrap().notebook;
+    let mine = shut.create_page(None, "Lunes".into()).unwrap();
+    wait("it goes up", || one.folio.state().look == SyncLook::Done);
+    let far = two.folio.notebooks().into_iter().find(|n| n.name == "Diario").unwrap().id;
+    // The third one says when something is in the server.
+    let seen = three.folio.join(far.clone(), Some(secret.clone())).unwrap();
+    let far = two.folio.join(far, Some(secret.clone())).unwrap();
+    wait("it comes", || far.page(mine.clone()).is_ok());
+    one.folio.online(false);
+    let last = shut.create_page(None, "Martes".into()).unwrap();
+    let shut_id = one.folio.notebooks().into_iter().find(|n| n.name == "Diario").unwrap().id;
+    one.folio.close_notebook();
+    drop(shut);
+    one.folio.online(true);
+    let theirs = far.create_page(None, "Jueves".into()).unwrap();
+    wait("theirs is up", || seen.page(theirs.clone()).is_ok());
+    wait("what was left goes up", || one.folio.deliver_locked() == 0);
+    wait("it is there", || far.page(last.clone()).is_ok());
+    one.folio.deliver_locked();
+    one.folio.online(false);
+    let shut = one.folio.open(shut_id, Some(secret)).unwrap();
+    assert!(shut.page(last).is_ok());
+    wait("it was here already", || shut.page(theirs.clone()).is_ok());
+    // The same with it open, while the app is out of sight; and back.
+    one.folio.online(true);
+    wait("up again", || one.folio.state().look == SyncLook::Done);
+    one.folio.out_of_sight(true);
+    let more = far.create_page(None, "Viernes".into()).unwrap();
+    wait("up there", || seen.page(more.clone()).is_ok());
+    one.folio.deliver_locked();
+    assert!(shut.page(more.clone()).is_err());
+    one.folio.out_of_sight(false);
+    wait("it comes in", || shut.page(more.clone()).is_ok());
+    one.folio.close_notebook();
+    one.folio.set_cloud_locked_sync(false).unwrap();
+    drop(nb);
+    let casa = one.folio.notebooks().into_iter().find(|n| n.name == "Casa").unwrap().id;
+    let nb = one.folio.open(casa, None).unwrap();
+
+    // One goes out, and still has its notebook.
+    let gone = one.folio.cloud_home().unwrap().devices.into_iter().find(|d| !d.this_one).unwrap();
+    assert!(one.folio.cloud_remove_device(gone.id.clone(), "not it at all".into()).is_err());
+    one.folio.cloud_remove_device(gone.id.clone(), new).unwrap();
+    assert!(one.folio.cloud_home().unwrap().devices.iter().all(|d| d.id != gone.id));
+    nb.create_page(None, "Otra".into()).unwrap();
+    wait("it still goes up", || one.folio.state().look == SyncLook::Done);
 }

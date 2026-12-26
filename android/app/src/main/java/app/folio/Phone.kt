@@ -53,11 +53,16 @@ sealed interface Place {
     data object Settings : Place
     data object Bars : Place
     data object Crews : Place
+    data object Cloud : Place
     data object Published : Place
     data object Synced : Place
     data object Copies : Place
     data object Lockup : Place
     data object Quill : Place
+    data object QuillWeb : Place
+    data object QuillTasks : Place
+    data object QuillUsage : Place
+    data object QuillMemory : Place
     data object Assistant : Place
     data object Trash : Place
     data object Graph : Place
@@ -227,9 +232,10 @@ class Phone(app: Application) : AndroidViewModel(app) {
                     Said.Talked -> talks.load()
                     is Said.Liked -> { synced.load(); quill.look(); if (it.language) respeak() }
                     Said.Synced -> synced.load()
+                    Said.Asking -> call({}, { cloudAsking() }) { l -> if (guest == null || l.none { it.link == guest?.link }) guest = l.firstOrNull() }
                     Said.SignedOut -> {
                         people.signedOut(); crews.signedOut()
-                        email = null
+                        email = null; cloudHome = null; cloudTakes = emptyList(); guest = null
                         notice = tr("mobile-signed-out")
                     }
                 }
@@ -266,8 +272,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         phone.reminders.asked()
     }
 
-    /** From a notice: the page of its task. */
-    /** To a [page], or if there is none to a [day] of the calendar. */
+    /** From a notice: the page of its task. To a [page], or if there is none to a [day] of the calendar. */
     fun goTo(notebook: String, page: String, day: String? = null) {
         wanted = Wanted(notebook, page, day)
         arrive()
@@ -481,6 +486,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         leftAt = SystemClock.elapsedRealtime()
         val n = notebook ?: return
         // The setting may have come from another device.
+        if (secret && meets.going == null) viewModelScope.launch(calls) { runCatching { phone.folio.outOfSight(true) } }
         if (secret) viewModelScope.launch { shutsAfter = withContext(calls) { runCatching { n.shutsAfter() }.getOrNull() } }
     }
 
@@ -671,8 +677,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
         shutsAfter = null
         if (after != null && meets.going == null && SystemClock.elapsedRealtime() - leftAt >= after.toLong() * 60_000) return shut()
         if (notebook != null) {
-            viewModelScope.launch(Dispatchers.IO) { phone.folio.online(true) }
+            viewModelScope.launch(calls) { phone.folio.outOfSight(false); phone.folio.online(true) }
             look()
+            readDiary()
         }
     }
 
@@ -686,6 +693,17 @@ class Phone(app: Application) : AndroidViewModel(app) {
             if (failed != null) failed(e) else notice = e.said
         }
     }
+
+    /** The account, and what takes its space, as they were last read. */
+    var cloudHome by mutableStateOf<app.folio.core.CloudHome?>(null)
+    var cloudTakes by mutableStateOf(emptyList<app.folio.core.CloudTakes>())
+
+    fun lockedSync() = phone.folio.cloudLockedSync()
+
+    /** The device that asks for the keys. */
+    var guest by mutableStateOf<app.folio.core.CloudGuest?>(null)
+
+    fun readEmail() = call({}, { email() }) { email = it }
 
     fun signedIn() {
         call(f = { email() }, then = { email = it; people.follow() })
@@ -702,7 +720,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         then()
     }
 
-    fun signOut() = call(f = { signOut() }, then = { email = null; people.signedOut(); crews.signedOut(); pages.leave() })
+    fun signOut() = call(f = { signOut() }, then = { email = null; cloudHome = null; cloudTakes = emptyList(); people.signedOut(); crews.signedOut(); pages.leave() })
 
     /** Read again the list, if it is on the screen. */
     fun relist() { if (place == Place.Notebooks) viewModelScope.launch { listNotebooks() } }
@@ -755,9 +773,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
         answer()
         viewModelScope.launch(calls) { phone.widgets.shortcuts() }
         look()
+        readDiary()
     }
 
-    /** Read again what the screens list. */
     /** For the pictures of the screens. */
     internal fun pretend(all: List<Clash>) { clashes = all }
 
@@ -767,6 +785,17 @@ class Phone(app: Application) : AndroidViewModel(app) {
         call(failed = { notice = tr("cloud-conflict-failed") }, f = { n.settle(c.id, how) }) { clashes = clashes.filter { it.id != c.id }; page?.reload(); look() }
     }
 
+    /** The phone's own calendars that are seen here, read again. */
+    fun readDiary() {
+        val n = notebook ?: return
+        if (!Diary.may(phone)) return
+        call(failed = { }, f = {
+            // A few months back and a year ahead, as on a computer.
+            n.deviceShown().calendars.count { id -> runCatching { n.deviceEvents(id, Diary.events(phone, id, 180, 400)) }.getOrDefault(false) }
+        }, then = { look() })
+    }
+
+    /** Read again what the screens list. */
     fun look() {
         val n = notebook ?: return
         looking?.cancel()

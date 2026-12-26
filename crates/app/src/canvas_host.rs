@@ -3,7 +3,6 @@
 //! undo step (the writer then coalesces it to disk). Full screen grows out of the block like the
 //! Kanban board and shrinks back into it.
 
-use folio_i18n::tr;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;

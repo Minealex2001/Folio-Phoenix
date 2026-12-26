@@ -82,11 +82,16 @@ private fun Everything(phone: Phone) {
                 Place.Bars -> BarsScreen(phone)
                 Place.Trash -> TrashScreen(phone)
                 Place.Crews -> CrewsScreen(phone)
+                Place.Cloud -> CloudScreen(phone)
                 Place.Published -> PagesScreen(phone)
                 Place.Copies -> CopiesScreen(phone)
                 Place.Lockup -> LockupScreen(phone)
                 Place.Synced -> SyncedScreen(phone)
                 Place.Quill -> QuillSettings(phone)
+                Place.QuillTasks -> QuillTasksScreen(phone)
+                Place.QuillUsage -> QuillUsageScreen(phone)
+                Place.QuillWeb -> QuillWebScreen(phone)
+                Place.QuillMemory -> MemoryScreen(phone)
                 Place.Assistant -> AssistantSettings(phone)
                 is Place.Canvas -> BoardScreen(phone, p)
                 Place.Recording -> RecordScreen(phone)
@@ -101,6 +106,9 @@ private fun Everything(phone: Phone) {
         }
         Going(phone, Modifier.align(Alignment.BottomCenter))
         if (phone.quill.open) QuillSheet(phone)
+        // What it used is counted by now, and the ink is less.
+        LaunchedEffect(phone.quill.talk.busy) { if (!phone.quill.talk.busy && phone.quill.talk.turns.isNotEmpty()) phone.quill.look() }
+        phone.quill.pen?.let { PenSheet(phone, it) }
         phone.quill.asked?.let { CloudAsk(phone, it) }
         SharedSheet(phone)
         Doors(phone)
@@ -109,6 +117,7 @@ private fun Everything(phone: Phone) {
         PagesSheets(phone)
         Here(phone)
         AskNotices(phone)
+        HelpSheet(phone)
         Notice(phone, Modifier.align(Alignment.BottomCenter))
     }
 }
