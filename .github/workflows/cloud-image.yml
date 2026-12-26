@@ -1,6 +1,6 @@
 # The image of the Folio Cloud server, for whoever wants one of their own: ghcr.io/minealex2001/folio-cloud, public
 # (decided by the owner on 2026-12-23). Tags: `latest` and the version from a stable release, `beta` from a beta,
-# `nightly` from master. Guide: docs/FOLIO_CLOUD_SERVIDOR.md.
+# `nightly` from master and from a nightly release. Guide: docs/FOLIO_CLOUD_SERVIDOR.md.
 name: Cloud image
 
 on:
@@ -12,7 +12,7 @@ on:
   # From release.yml: what GITHUB_TOKEN publishes starts no other workflow.
   workflow_call:
     inputs:
-      channel: { type: string, required: true } # beta or stable
+      channel: { type: string, required: true } # nightly, beta or stable
       version: { type: string, required: true }
   workflow_dispatch:
 
@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
       # What it says it is in Ajustes and in the panel, as tools/windows/cloud-image.ps1 does. Beta and stable: Cargo.toml's.
       - name: Version
-        if: inputs.channel == '' && github.event_name != 'release'
+        if: (inputs.channel || 'nightly') == 'nightly' && github.event_name != 'release'
         run: |
           ws=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           at=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M HEAD)
@@ -79,7 +79,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Version
-        if: inputs.channel == '' && github.event_name != 'release'
+        if: (inputs.channel || 'nightly') == 'nightly' && github.event_name != 'release'
         shell: bash
         run: |
           ws=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
@@ -120,7 +120,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if [ -n "$CHANNEL" ]; then TAG=$VERSION; [ "$CHANNEL" = stable ] || PRE=true; fi
+          if [ -n "$CHANNEL" ] && [ "$CHANNEL" != nightly ]; then TAG=$VERSION; [ "$CHANNEL" = stable ] || PRE=true; fi
           if [ -z "$TAG" ]; then tags=nightly; elif [ "$PRE" = true ]; then tags="beta ${TAG#v}"; else tags="latest beta ${TAG#v}"; fi
           for t in $tags; do
             docker buildx imagetools create -t "$IMAGE:$t" "$IMAGE:$GITHUB_SHA-amd64" "$IMAGE:$GITHUB_SHA-arm64"

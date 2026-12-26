@@ -736,3 +736,16 @@ mobile-far-stays = Ez da telefono honetatik ateratzen
 mobile-far-finish = Telefono honetan amaitu
 mobile-far-allow = Baimendu
 mobile-far-not-now = Orain ez
+
+# Folioren bertsio berri bat telefonoan
+mobile-update = Eguneraketak
+mobile-update-new = Bertsio berria
+mobile-update-open = Eguneratu
+mobile-update-look = Bilatu eguneraketak
+mobile-update-looking = Bilatzen…
+mobile-update-get = Deskargatu eta instalatu ({ $size } MB)
+mobile-update-stop = Gelditu
+mobile-update-other-key = Beste gako batekin sinatuta dago: Androidek ez du honen gainean instalatzen. Sinkronizatu, desinstalatu Folio eta instalatu deskargen orritik.
+mobile-update-busy = Amaitu lehenik grabatzen ari zaren bilera.
+mobile-update-no-asset = { $version } bertsioa oraindik ez dago Androiderako.
+mobile-update-cant = Androidek ez du instalatzailea ireki.

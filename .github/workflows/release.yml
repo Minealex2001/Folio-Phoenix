@@ -1,7 +1,9 @@
 name: Release
 
 # Builds the installers (Windows setup made by folio-setup, macOS dmg, Linux AppImage), checks that each one installs and
-# starts on its runner, and publishes them as a GitHub release. Run by hand: Actions > Release > Run
+# starts on its runner, and publishes them as a GitHub release, with the APK for Android and the server (folio-cloud).
+# It also updates the web (web.yml) and the Docker image of the server (cloud-image.yml), in every channel, nightly
+# included (the owner, 2026-12-26). Run by hand: Actions > Release > Run
 # workflow. "nightly" replaces the release tagged `nightly`; "beta" and "stable" create v<version> (beta as
 # a pre-release). Only master publishes: pushes to cloud/** and runs by hand on any other branch build and
 # check the installers as run artifacts, never published (a way to try a change to this file first).
@@ -41,7 +43,7 @@ on:
         options: [nightly, beta, stable]
         default: nightly
       sistemas:
-        description: "Sistemas: windows macos linux web, o «todo»"
+        description: "Sistemas: windows macos linux android web cloud, o «todo»"
         type: string
         default: "todo"
 
@@ -64,7 +66,9 @@ env:
   FOLIO_GOOGLE_CLIENT_SECRET: ${{ secrets.FOLIO_GOOGLE_CLIENT_SECRET }}
   # Which systems this run builds (schedule and pushes: all of them); tools/ci/publish.sh reads it. The jobs'
   # `if` cannot read `env` (https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability).
-  SISTEMAS: ${{ (!inputs.sistemas || inputs.sistemas == 'todo') && 'windows macos linux' || inputs.sistemas }}
+  SISTEMAS: ${{ (!inputs.sistemas || inputs.sistemas == 'todo') && 'windows macos linux android web cloud' || inputs.sistemas }}
+  # For the notes of the release and the update index (tools/ci/publish.sh, update-index.sh).
+  ANDROID_SIGNED: ${{ secrets.FOLIO_ANDROID_KEY != '' }}
 
 jobs:
   # Names and version shared by the three builds and the publish job, computed once.
@@ -619,6 +623,77 @@ jobs:
           name: linux
           path: dist/${{ needs.meta.outputs.base }}-linux-x86_64.AppImage
 
+  # Folio for Android (android/, docs/FOLIO_MOVIL.md), for a phone. A nightly is the debug build, Folio Nightly
+  # (app.folio.nightly); beta and stable, app.folio, which is only published signed with the owner's key.
+  # CI touches the whole app on an emulator with each push to master; here only the APK is checked.
+  android:
+    needs: meta
+    if: (github.event_name != 'push' && (!inputs.sistemas || inputs.sistemas == 'todo')) || contains(inputs.sistemas, 'android')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      FOLIO_VERSION: ${{ needs.meta.outputs.version }}
+      BASE: ${{ needs.meta.outputs.base }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: The NDK
+        run: |
+          m="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$m/sdkmanager" --licenses > /dev/null || true
+          "$m/sdkmanager" "ndk;28.2.13676358" "platforms;android-37.2" > /dev/null
+      - name: APK
+        working-directory: android
+        env:
+          KEY: ${{ secrets.FOLIO_ANDROID_KEY }}
+          FOLIO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.FOLIO_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEY" ]; then
+            printf %s "$KEY" | base64 -d > "$RUNNER_TEMP/folio.p12"
+            export FOLIO_ANDROID_KEYSTORE="$RUNNER_TEMP/folio.p12"
+          elif [ "$FOLIO_CHANNEL" = nightly ]; then
+            echo "::warning::No FOLIO_ANDROID_KEY: signed with a key of this machine, so the next nightly will not install over this one (docs/FOLIO_MOVIL.md, «Firma»)."
+          elif [ "$GITHUB_REF" = refs/heads/master ]; then
+            echo "::error::No FOLIO_ANDROID_KEY: a beta or a stable for Android cannot be published without it (docs/FOLIO_MOVIL.md, «Firma»)."
+            exit 1
+          fi
+          unset KEY
+          # It has to grow with every version: the minutes of the commit's own time.
+          export FOLIO_VERSION_CODE=$(( $(git show -s --format=%ct HEAD) / 60 ))
+          if [ "$FOLIO_CHANNEL" = nightly ]; then kind=debug; task=assembleDebug; else kind=release; task=assembleRelease; fi
+          ./gradlew --console=plain ":app:$task" -Pfolio.abis=arm64-v8a
+          rm -f "$RUNNER_TEMP/folio.p12"
+          mkdir -p ../dist
+          cp app/build/outputs/apk/$kind/*.apk "../dist/$BASE-android-arm64.apk"
+          echo "FOLIO_VERSION_CODE=$FOLIO_VERSION_CODE" >> "$GITHUB_ENV"
+      - name: Check the APK
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          A="dist/$BASE-android-arm64.apk"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$tools/aapt2" dump badging "$A" > "$RUNNER_TEMP/badging.txt"
+          grep "^package:\|^native-code:" "$RUNNER_TEMP/badging.txt"
+          id=app.folio; [ "$FOLIO_CHANNEL" != nightly ] || id=app.folio.nightly
+          grep -q "^package: name='$id' versionCode='$FOLIO_VERSION_CODE' versionName='${{ needs.meta.outputs.shown }}'" "$RUNNER_TEMP/badging.txt" || fail "the APK says another name or version"
+          unzip -l "$A" | grep -q "lib/arm64-v8a/libfolio_mobile.so" || fail "the APK has no core"
+          if "$tools/apksigner" verify --print-certs "$A"; then echo "ok: signed"
+          elif [ "$GITHUB_REF" = refs/heads/master ]; then fail "the APK is not signed"
+          else echo "::notice::The APK is not signed."; fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: dist/${{ needs.meta.outputs.base }}-android-arm64.apk
+
   # SHA256SUMS of the Windows and Linux installers, for every run (macOS has its own artifact and does not
   # hold this up; each publish job sums whatever the release holds).
   checksums:
@@ -628,6 +703,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
+          # Not the web nor the server, which may already be there.
+          pattern: "{windows,linux}"
           path: dist
           merge-multiple: true
       - name: SHA256SUMS
@@ -731,11 +808,42 @@ jobs:
           FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
         run: bash tools/ci/publish.sh
 
+  # The APK, next to the installers. After Windows and Linux: the first to publish replaces the nightly, and until
+  # the index has an installer the Folios already installed would be sent to files that are gone.
+  publish-android:
+    needs: [meta, android, windows, linux]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.android.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # One publish job at a time, the others wait in line (queue: max, since May 2026:
+    # https://github.blog/changelog/2026-05-07-github-actions-concurrency-groups-now-allow-larger-queues).
+    concurrency:
+      group: publish-${{ github.run_id }}
+      queue: max
+    steps:
+      # Full history and tags: the notes list the commits since the previous release of the channel.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v7
+        with:
+          name: android
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+          BASE: ${{ needs.meta.outputs.base }}
+          NIGHTLY_VERSION: ${{ needs.meta.outputs.version }}
+          FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
+        run: bash tools/ci/publish.sh
+
   # app.folio.com.es (web.yml). It is called from here because what GITHUB_TOKEN publishes starts no other workflow.
   web:
     needs: meta
-    # A nightly goes up with each push to master; here, only if it is asked for («Sistemas» with `web`), from any branch.
-    if: contains(inputs.sistemas, 'web') || (github.ref == 'refs/heads/master' && inputs.channel && inputs.channel != 'nightly' && inputs.sistemas == 'todo')
+    # From another branch, only if it is asked for («Sistemas» with `web`), and to the one to try it.
+    if: contains(inputs.sistemas, 'web') || (github.ref == 'refs/heads/master' && (!inputs.sistemas || inputs.sistemas == 'todo'))
     uses: ./.github/workflows/web.yml
     with:
       # Only master reaches app.folio.com.es.
@@ -745,18 +853,20 @@ jobs:
   # The image of the server for whoever wants one of their own (cloud-image.yml), with the same version.
   cloud-image:
     needs: meta
-    if: github.ref == 'refs/heads/master' && inputs.channel && inputs.channel != 'nightly' && inputs.sistemas == 'todo'
+    # From another branch, only if it is asked for («Sistemas» with `cloud`): it is built and checked, not published.
+    if: contains(inputs.sistemas, 'cloud') || (github.ref == 'refs/heads/master' && (!inputs.sistemas || inputs.sistemas == 'todo'))
     permissions:
       contents: read
       packages: write
     uses: ./.github/workflows/cloud-image.yml
     with:
-      channel: ${{ inputs.channel }}
+      channel: ${{ inputs.channel || 'nightly' }}
       version: ${{ needs.meta.outputs.shown }}
 
   # The server without Docker, for Linux and Windows (docs/FOLIO_CLOUD_PROPIO.md), next to the installers of Folio.
   publish-cloud:
-    needs: [meta, cloud-image]
+    # After Windows and Linux, for the same reason as publish-android.
+    needs: [meta, cloud-image, windows, linux]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.cloud-image.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:

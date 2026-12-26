@@ -4,7 +4,7 @@
 # are published, with every installer the release holds by then.
 # Without the secret the release is still published; installed apps just are not told about it.
 # Secrets in Actions: https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions
-# Inputs (environment): FOLIO_UPDATE_SIGNING_KEY, CHANNEL, BASE, NIGHTLY_VERSION, GH_TOKEN,
+# Inputs (environment): FOLIO_UPDATE_SIGNING_KEY, ANDROID_SIGNED, CHANNEL, BASE, NIGHTLY_VERSION, GH_TOKEN,
 # GITHUB_REPOSITORY, GITHUB_SHA.
 set -eu
 
@@ -30,6 +30,13 @@ add() { # platform file
 add windows-x86_64 "$BASE-windows-x64-setup.exe"
 add macos-aarch64 "$BASE-macos-arm64.app.zip"
 add linux-x86_64 "$BASE-linux-x86_64.AppImage"
+# Android installs a version only over one signed with the same key: without the owner's, phones are not told.
+if [ "${ANDROID_SIGNED:-}" = true ]; then add android-aarch64 "$BASE-android-arm64.apk"; fi
+if [ -z "$ASSETS" ]; then
+  # Only the server, or an APK phones are not told of: the index stays as it was.
+  echo "::notice::No installer of this version yet: the update index is not touched."
+  exit 0
+fi
 # shellcheck disable=SC2086
 "$SIGN" index --channel "$CHANNEL" --version "$VERSION" --notes-file "$NOTES" \
   --published-ms "$(date -u +%s)000" --date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" $ASSETS --out "$RUNNER_TEMP/index.json"

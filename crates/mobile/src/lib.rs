@@ -28,6 +28,7 @@ mod templates;
 mod team;
 mod shelf;
 mod undo;
+mod update;
 mod widgets;
 
 pub use passkey::{PasskeyDialog, PasskeyIn, PasskeyRow, PasskeySaid};
@@ -35,6 +36,7 @@ pub use publish::{PageOut, PageSeen, PageWant, PagesOut, address_of, is_address,
 pub use settings::{Setting, SettingClash, SettingSaid, SettingsNow, Whose};
 pub use shelf::Shelved;
 pub use talk::{Remark, Spoken, Talk};
+pub use update::{Checked, Fetching, NewVersion, Updates};
 pub use widgets::{BoardAt, NotebookHere};
 pub use share::{Face, Invited, Part, Person, Sent, Shared};
 

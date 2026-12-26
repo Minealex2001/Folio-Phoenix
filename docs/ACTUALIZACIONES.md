@@ -63,6 +63,21 @@ reemplaza en cuanto salga una Nightly más nueva.
 pwsh -NoProfile -File tools\windows\nightly.ps1 -Instalar
 ```
 
+## Android (2026-12-26)
+
+Mientras Folio no esté en una tienda, el teléfono se entera por el mismo índice firmado (plataforma `android-aarch64`).
+
+- Núcleo: `crates/mobile/src/update.rs` sobre `folio-update`. Interfaz: `Renew.kt` y `ui/Renew.kt`.
+- Mira al abrir Folio, cada seis horas con la app cerrada (`Meanwhile.kt`) y a mano en Ajustes › Actualizaciones. Lo dice en Inicio,
+  en Ajustes y con un aviso del sistema, uno por versión.
+- Descarga el APK, comprueba tamaño y SHA-256 y que esté firmado con la misma clave que la app instalada, y abre el instalador de Android.
+  La primera vez, Android pide permiso para instalar aplicaciones desde Folio. Con una reunión grabándose no se instala.
+- **Solo funciona con la clave de firma fija** (`FOLIO_ANDROID_KEY`, `docs/FOLIO_MOVIL.md`, «Firma»). Sin ella el APK se publica, pero el índice
+  no lo anuncia: Android no instalaría una Nightly encima de otra firmada con otra clave.
+- Una compilación hecha a mano (`0.1.0-nightly`, sin fecha) no se actualiza. Instalada desde Google Play, tampoco: el permiso
+  `REQUEST_INSTALL_PACKAGES` hay que quitarlo antes de subirla allí.
+- Falta: la copia de seguridad antes de un cambio de formato de la libreta, que en Android todavía no existe.
+
 ## La clave de firma (hecha el 2026-12-11)
 
 - La pareja de claves se generó el 2026-12-11 en el entorno del agente en la nube, a petición del dueño.

@@ -236,6 +236,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Android con el marco de la maqueta (2026-12-24): secciones, árbol, paleta, pestañas, panel, editor y gestos; ajustes del teléfono en `Likes.kt`. Las pantallas se ven sin
   emulador con `Pictures.kt` (`docs/FOLIO_MOVIL.md`). `dateparse` vive ahora en `folio-store`; las favoritas, en los ajustes de la libreta (`notebook_prefs::favorites`).
   Avisos de tareas y sincronizar en segundo plano: `Reminders.kt` y `Meanwhile.kt`.
+  Actualizador de Android (dueño, 2026-12-26; `crates/mobile/src/update.rs`, `Renew.kt`; `docs/ACTUALIZACIONES.md`, «Android»): el mismo índice firmado; no avisa hasta que exista
+  la clave de firma `FOLIO_ANDROID_KEY`. Sin probar en un teléfono.
   Lienzo con lápiz (2026-12-24, `BoardView.kt`, `crates/mobile/src/draw.rs`): presión, goma, botón del S Pen; el grosor sale de `Stroke::widths`. Desde el móvil también se
   añaden y cambian tarjetas (`CanvasAct`), con paletas y color a medida. Sin «Nota» en el «+»: solo Página y Tarea (dueño, 2026-12-24).
   En un campo de texto nada propio dentro de lo que se escribe: descoloca la escritura a mano de Samsung (`Pictures.handwriting`).
@@ -537,7 +539,8 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   commit dice `[instalador-mac]` (la CI sigue compilando y probando macOS). Un job atascado se relanza con
   `gh run rerun <id> --failed`.
   Release de solo algunos sistemas (dueño, 2026-12-20): Actions › Release › Run workflow con «Sistemas» (`windows`,
-  `macos linux`…). Sobre un commit nuevo, la Nightly conserva los instaladores de los otros sistemas de la anterior.
+  `macos linux`, `android`, `web`, `cloud`…). Con «todo», en cualquier canal (dueño, 2026-12-26): instaladores, APK, web e imagen
+  de Docker con los ficheros del servidor. Sobre un commit nuevo, la Nightly conserva los instaladores de los otros sistemas de la anterior.
 - Caché de GitHub (2026-12-14): 10 GB por repositorio y se borra lo más viejo. Solo `master` guarda caché
   (`save-if`); las demás ramas leen la suya. La CI compila con `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
   sherpa-onnx descarga sus librerías a `target/sherpa-onnx-prebuilt`, fuera de `target/worker`, y la caché no las

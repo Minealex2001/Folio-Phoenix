@@ -19,6 +19,7 @@ folio-quill = { path = "../quill" }
 folio-meeting = { path = "../meeting" }
 folio-interop = { path = "../interop" }
 folio-formula = { path = "../formula" }
+folio-update = { path = "../update" }
 folio-i18n.workspace = true
 folio-log.workspace = true
 serde_json.workspace = true

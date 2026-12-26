@@ -61,6 +61,7 @@ import app.folio.core.Notebook
 import app.folio.core.RecordLook
 import app.folio.core.Face
 import app.folio.core.Invited
+import app.folio.core.NewVersion
 import app.folio.core.NotebookRow
 import app.folio.core.Part
 import app.folio.core.Person
@@ -87,6 +88,16 @@ import java.util.UUID
 /** Here nobody starts what works in the background. */
 class PicturesPhone : FolioPhone(), androidx.work.Configuration.Provider {
     override val workManagerConfiguration get() = androidx.work.Configuration.Builder().build()
+
+    /**
+     * AndroidX keeps the first `Application` of the process for every `ViewModel`. A phone has only one, but here each
+     * test has its own: without this the screens of the second test are of the application of the first.
+     */
+    override fun onCreate() {
+        val factory = ViewModelProvider.AndroidViewModelFactory::class.java
+        factory.declaredFields.single { java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == factory }.apply { isAccessible = true }.set(null, null)
+        super.onCreate()
+    }
 }
 
 /** Every screen, drawn on this computer with the real core: to put beside the mockup. */
@@ -332,6 +343,39 @@ class Pictures {
 
     /** Publishing a page, as if the server had said it. */
     @Test
+    fun renew() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        ui { phone.opened(nb) }
+        val new = NewVersion("0.1.0-nightly.202612260400", "## Cambios desde la Nightly anterior\n- Android: avisa de que hay una versión nueva (e47b742)\n- Quill: crear imágenes en el chat (b60c83a)", 41_300_000uL)
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t); phone.renew.offer = null; phone.home() }
+            screen.onAllNodesWithText(tr("mobile-update-new")).assertCountEquals(0)
+            ui { phone.renew.offer = new }
+            snap("renew-home")
+            screen.onNodeWithText(tr("mobile-update-new")).performClick(); rest(1200)
+            screen.onAllNodesWithText("(e47b742)", substring = true).assertCountEquals(0)
+            snap("renew")
+            ui { phone.renew.fetching = true; phone.renew.part = .4f }
+            snap("renew-part")
+            ui { phone.renew.fetching = false; phone.renew.failed = tr("mobile-update-other-key") }
+            snap("renew-key")
+            ui { phone.renew.failed = null; phone.renew.open = false; phone.go(Place.Settings) }
+            screen.onNodeWithText(tr("mobile-update-new")).performScrollTo()
+            snap("renew-settings")
+            // This one is made by hand: it says that it does not look.
+            ui { phone.renew.offer = null }
+            screen.onNodeWithText(tr("mobile-update-look")).performScrollTo().performClick(); rest(1500)
+            snap("renew-looked")
+            ui { phone.goBack() }
+        }
+    }
+
+    @Test
     fun publish() {
         val app = screen.activity.application as FolioPhone
         val phone = ViewModelProvider(screen.activity)[Phone::class.java]
@@ -433,7 +477,8 @@ class Pictures {
         rest(2000)
         val nb = runBlocking {
             withContext(app.calls) {
-                app.folio.createNotebook("Vieja").id().let { app.folio.removeNotebook(it) }
+                // Let go of first: Windows does not move the folder of an open file.
+                app.folio.createNotebook("Vieja").use { it.id() }.let { app.folio.removeNotebook(it) }
                 app.folio.createNotebook("Casa").also { fill(it) }
             }
         }
@@ -473,6 +518,8 @@ class Pictures {
             ui { phone.email = null; phone.home() }
         }
         // For real: the open one goes to the trash too.
+        // Not on Windows, which does not move the folder of an open notebook. A phone does, and so does the CI.
+        if (System.getProperty("os.name").startsWith("Windows")) return
         ui { phone.go(Place.Notebooks) }
         more("Casa")
         tap(tr("mobile-nb-delete"))

@@ -736,3 +736,16 @@ mobile-far-stays = It does not leave this phone
 mobile-far-finish = Finish on this phone
 mobile-far-allow = Allow
 mobile-far-not-now = Not now
+
+# A newer Folio on the phone
+mobile-update = Updates
+mobile-update-new = New version
+mobile-update-open = Update
+mobile-update-look = Check for updates
+mobile-update-looking = Checking…
+mobile-update-get = Download and install ({ $size } MB)
+mobile-update-stop = Stop
+mobile-update-other-key = It is signed with another key: Android does not install it over this one. Sync, uninstall Folio and install it from the downloads page.
+mobile-update-busy = Finish the meeting you are recording first.
+mobile-update-no-asset = Version { $version } is not out for Android yet.
+mobile-update-cant = Android did not open the installer.

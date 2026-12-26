@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Publishes one system's installers as soon as its build finishes (release.yml: publish-windows,
-# publish-linux, publish-macos). The first one to arrive creates the channel's release for this commit
-# (a nightly replaces the previous one); the rest add their files to it. The jobs run one at a time
+# publish-linux, publish-macos; then publish-android and publish-cloud, the APK and the server).
+# The first one to arrive creates the channel's release for this commit (a nightly replaces
+# the previous one); the rest add their files to it. The jobs run one at a time
 # (a queued concurrency group), so two of them never create or index at once.
 # Each one sums and indexes every installer on the release, its own and those already there.
 # A run of only some systems (SISTEMAS, release.yml) that replaces a nightly of an older commit keeps the
@@ -30,10 +31,12 @@ if [ "$NOW" != "$GITHUB_SHA" ]; then
   fi
   KEPT=""
   if [ "$CHANNEL" = nightly ] && [ -n "$NOW" ]; then
-    for s in windows macos linux; do
-      case "${SISTEMAS:-windows macos linux}" in *"$s"*) continue ;; esac
+    for s in windows macos linux android cloud; do
+      case "${SISTEMAS:-windows macos linux android cloud}" in *"$s"*) continue ;; esac
+      # The server has files for Windows and Linux too: folio-cloud-windows-x64.zip.
+      if [ "$s" = cloud ]; then p="folio-cloud-*"; else p="Folio-*-$s-*"; fi
       # https://cli.github.com/manual/gh_release_download
-      if gh release download nightly -D dist -p "*-$s-*" 2>/dev/null; then KEPT="$KEPT $s"; fi
+      if gh release download nightly -D dist -p "$p" 2>/dev/null; then KEPT="$KEPT $s"; fi
     done
   fi
   N="$RUNNER_TEMP/notes.md"
@@ -41,6 +44,10 @@ if [ "$NOW" != "$GITHUB_SHA" ]; then
     echo "Sin firma de código: Windows avisa de editor desconocido; en macOS, ver docs/INSTALAR_EN_MAC.md."
     echo "Comprueba las descargas con \`SHA256SUMS\`."
     echo "Cada sistema se añade a esta versión cuando termina de compilarse: si falta el tuyo, aún no ha terminado."
+    echo "\`folio-cloud-*\` es el servidor, no la aplicación."
+    if [ "$CHANNEL" = nightly ] && [ "${ANDROID_SIGNED:-}" != true ]; then
+      echo "Android: para instalar esta Nightly hay que desinstalar antes la anterior, y se pierde lo que no esté sincronizado."
+    fi
     [ -z "$KEPT" ] || echo "Sin compilar en esta versión, se quedan los de la Nightly anterior:$KEPT."
     echo
     if [ -n "$PREV" ] && [ "$CHANNEL" = nightly ]; then

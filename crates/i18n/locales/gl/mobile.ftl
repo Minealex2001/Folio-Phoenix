@@ -736,3 +736,16 @@ mobile-far-stays = Non sae deste teléfono
 mobile-far-finish = Rematar neste teléfono
 mobile-far-allow = Permitir
 mobile-far-not-now = Agora non
+
+# Unha versión nova de Folio no teléfono
+mobile-update = Actualizacións
+mobile-update-new = Versión nova
+mobile-update-open = Actualizar
+mobile-update-look = Buscar actualizacións
+mobile-update-looking = Buscando…
+mobile-update-get = Descargar e instalar ({ $size } MB)
+mobile-update-stop = Parar
+mobile-update-other-key = Está asinada con outra clave: Android non a instala enriba desta. Sincroniza, desinstala Folio e instálaa desde a páxina de descargas.
+mobile-update-busy = Remata antes a reunión que estás a gravar.
+mobile-update-no-asset = A versión { $version } aínda non está para Android.
+mobile-update-cant = Android non abriu o instalador.

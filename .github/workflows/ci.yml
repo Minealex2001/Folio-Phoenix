@@ -474,6 +474,44 @@ jobs:
           name: folio-android
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
+  # Every screen of Folio for Android with the real core, without a phone (Pictures.kt, docs/FOLIO_MOVIL.md, «Ver las
+  # pantallas sin teléfono»). The core is the one of this computer: nothing is built for Android, so no NDK (`-x core`).
+  android-screens:
+    needs: scope
+    if: needs.scope.outputs.android == 'true' && (needs.scope.outputs.all == 'true' || contains(needs.scope.outputs.cargo_args, 'folio-mobile'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ needs.scope.outputs.all == 'true' && github.ref == 'refs/heads/master' }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: What the core and the app are built with
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev libasound2-dev libpipewire-0.3-dev libdbus-1-dev
+          m="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$m/sdkmanager" --licenses > /dev/null || true
+          "$m/sdkmanager" "platforms;android-37.2" > /dev/null
+      - name: The core, and what Kotlin calls it with
+        run: |
+          cargo build --locked --lib -p folio-mobile
+          mkdir -p android/app/build/core/libs
+          cargo run --locked -q -p folio-calls -- generate --language kotlin --no-format --out-dir android/app/build/core/kotlin target/debug/libfolio_mobile.so
+      - name: The screens
+        working-directory: android
+        run: ./gradlew --console=plain :app:testDebugUnitTest -x core "-Pfolio.host=$GITHUB_WORKSPACE/target/debug" "-Pfolio.pictures=$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: android-screens
+          path: ${{ runner.temp }}/screens
+
   worker-macos:
     needs: scope
     if: github.event_name == 'workflow_dispatch' && inputs.worker && needs.scope.outputs.macos == 'true'
