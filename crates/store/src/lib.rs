@@ -17,6 +17,7 @@ pub mod graph_layout;
 pub mod graph_model;
 pub mod hlc;
 pub mod links;
+pub mod maintenance;
 pub mod order;
 pub mod queries;
 pub mod schema;

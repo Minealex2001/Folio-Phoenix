@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result as Res};
 use folio_cloud_proto::Uuid;
+use folio_store::maintenance::{MaintenanceConfig, Runner};
 use folio_store::notebooks::NotebookInfo;
 use folio_store::{Dek, Store, StoreOptions, Synchronous};
 use folio_sync::{Engine, account};
@@ -15,6 +16,10 @@ use zeroize::Zeroizing;
 
 use crate::page::{self, BlockRow, Reminder, Spot, Task};
 use crate::{Inner, Problem, Result, lock};
+
+pub(crate) fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
 
 pub(crate) fn opts(actor: &str) -> StoreOptions {
     StoreOptions { synchronous: Synchronous::Normal, actor: actor.into(), cache_kib: 8 * 1024, ..Default::default() }
@@ -43,6 +48,8 @@ pub struct PageRow {
     pub parent: Option<String>,
     pub depth: u32,
     pub section: bool,
+    /// It holds pages and has nothing to write in.
+    pub folder: bool,
     pub children: bool,
 }
 
@@ -70,10 +77,12 @@ pub struct PageView {
     pub icon: Option<String>,
     /// It can be written in: it is not locked, and this person may.
     pub writable: bool,
+    pub locked: bool,
+    /// This person may lock it, or open it again.
+    pub may_lock: bool,
     pub cover: Option<crate::more::Cover>,
-    pub tags: Vec<String>,
-    /// Its properties with a value, in words.
-    pub properties: Vec<String>,
+    pub description: Option<String>,
+    pub props: Vec<crate::props::PropRow>,
     pub edited_ms: Option<i64>,
     pub favorite: bool,
     /// The canvas that is the whole page when it opens.
@@ -99,6 +108,8 @@ pub struct Notebook {
     trouble: Mutex<Option<Problem>>,
     going: Mutex<Option<Going>>,
     pub(crate) steps: Mutex<crate::undo::Steps>,
+    /// Its versions, what is thrown away for good after a while and the files of nobody.
+    pub(crate) keeper: Mutex<Runner>,
 }
 
 /// In the folder of a notebook that is not in the cloud any more, until it is opened.
@@ -137,6 +148,7 @@ impl Notebook {
             trouble: Mutex::new(None),
             going: Mutex::new(None),
             steps: Mutex::default(),
+            keeper: Mutex::new(Runner::new(MaintenanceConfig::default(), now_ms())),
         });
         if left {
             n.see_role();
@@ -312,6 +324,31 @@ impl Notebook {
         engine.set_open(None);
     }
 
+    /// Every so often, what is due: a version of what was written, the trash of a month ago.
+    pub(crate) fn tidy(self: &Arc<Self>) {
+        let Some(folio) = self.folio.upgrade() else { return };
+        let me = Arc::downgrade(self);
+        folio.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                let Some(n) = me.upgrade() else { return };
+                let done = tokio::task::spawn_blocking(move || {
+                    let mut s = lock(&n.store);
+                    lock(&n.keeper).poll(&mut s, now_ms(), true, &|_| false);
+                });
+                if done.await.is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// It is being closed: what was written since the last version is one more.
+    pub(crate) fn last_versions(&self) {
+        let mut s = lock(&self.store);
+        lock(&self.keeper).on_stop(&mut s, now_ms());
+    }
+
     pub(crate) fn read<T>(&self, f: impl FnOnce(&Store) -> Res<T>) -> Result<T> {
         Ok(f(&lock(&self.store))?)
     }
@@ -354,6 +391,7 @@ impl Notebook {
                     parent: e.meta.parent_id.clone(),
                     depth: e.depth,
                     section: e.meta.extra.get("isSection").and_then(serde_json::Value::as_bool) == Some(true),
+                    folder: e.meta.extra.get("isFolder").and_then(serde_json::Value::as_bool) == Some(true),
                     children: t.get(i + 1).is_some_and(|n| n.depth > e.depth),
                 })
                 .collect())
@@ -363,10 +401,12 @@ impl Notebook {
     pub fn page(&self, id: String) -> Result<PageView> {
         self.read(|s| {
             let m = s.page_tree()?.into_iter().find(|p| p.meta.id == id).context("the page is gone")?.meta;
-            let writable = s.may(folio_store::roles::Action::Edit) && m.extra.get("locked").and_then(serde_json::Value::as_bool) != Some(true);
+            let may_lock = s.may(folio_store::roles::Action::Edit);
+            let locked = m.extra.get("locked").and_then(serde_json::Value::as_bool) == Some(true);
+            let writable = may_lock && !locked;
             let favorite = crate::more::favorites(s)?.contains(&id);
             let blocks = s.load_blocks(&id)?;
-            Ok(PageView { whole: blocks.iter().find(|b| crate::draw::whole(b)).map(|b| b.id.clone()), cover: crate::more::cover(&m.extra), tags: crate::more::tags(&m.extra), properties: crate::more::properties(&m.extra), edited_ms: s.page_last_edit_ms(&id)?, favorite, title: m.title, icon: crate::more::icon(m.emoji), writable, rows: page::rows(&blocks, writable) })
+            Ok(PageView { whole: blocks.iter().find(|b| crate::draw::whole(b)).map(|b| b.id.clone()), cover: crate::more::cover(&m.extra), description: m.extra.get("description").and_then(serde_json::Value::as_str).filter(|d| !d.trim().is_empty()).map(Into::into), props: crate::props::rows(&m.extra), edited_ms: s.page_last_edit_ms(&id)?, favorite, title: m.title, icon: crate::more::icon(m.emoji), writable, locked, may_lock, rows: page::rows_of(s, &blocks, writable)? })
         })
     }
 

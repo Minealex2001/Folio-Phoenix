@@ -2,6 +2,7 @@ package app.folio
 
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +13,7 @@ import app.folio.core.BlockRow
 import app.folio.core.Cover
 import app.folio.core.Notebook
 import app.folio.core.PageView
+import app.folio.core.PropRow
 import app.folio.core.Problem
 import app.folio.core.UndoLook
 import app.folio.core.merge
@@ -61,14 +63,22 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         private set
     var writable by mutableStateOf(false)
         private set
+    var locked by mutableStateOf(false)
+        private set
+    var mayLock by mutableStateOf(false)
+        private set
     var gone by mutableStateOf(false)
         private set
     var cover: Cover? by mutableStateOf(null)
         private set
-    var tags: List<String> by mutableStateOf(emptyList())
+    var description: String? by mutableStateOf(null)
         private set
-    var properties: List<String> by mutableStateOf(emptyList())
+    /** Its description is about to be written. */
+    var describing by mutableStateOf(false)
+    var props: List<PropRow> by mutableStateOf(emptyList())
         private set
+    /** The property that is open over the page; empty: all of them. */
+    var asking: String? by mutableStateOf(null)
     var edited: Long? by mutableStateOf(null)
         private set
     var favorite by mutableStateOf(false)
@@ -79,6 +89,34 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     var can by mutableStateOf(UndoLook(false, false))
         private set
     val lines = mutableStateListOf<Line>()
+    /** The toggles that are shut, while the page is open. */
+    var folded: Set<String> by mutableStateOf(emptySet())
+        private set
+    /** Those that are seen: not what is inside a toggle that is shut. */
+    val seen by derivedStateOf { val h = hidden(lines); lines.filter { it.id !in h } }
+
+    private fun hidden(all: List<Line>): Set<String> {
+        if (folded.isEmpty()) return emptySet()
+        val h = HashSet<String>()
+        var under = Int.MAX_VALUE
+        for (l in all) {
+            val d = l.row.depth.toInt()
+            if (d > under) h += l.id else under = if (l.row.kind == "toggle" && l.id in folded) d else Int.MAX_VALUE
+        }
+        return h
+    }
+
+    fun fold(l: Line) { folded = if (l.id in folded) folded - l.id else folded + l.id }
+
+    /** Opens what hides the block [id]. */
+    fun unfold(id: String) {
+        while (true) {
+            if (id !in hidden(lines)) return
+            val i = lines.indexOfFirst { it.id == id }
+            folded = folded - (lines.take(i).lastOrNull { it.id in folded && it.row.depth < lines[i].row.depth }?.id ?: return)
+        }
+    }
+
     /** The block with the cursor. */
     var focus by mutableStateOf<String?>(null)
     /** The blocks chosen, to do something to all of them. */
@@ -87,6 +125,8 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     val busy get() = focus != null || chosen.isNotEmpty() || panel || inside
     /** What is at its other side is open. */
     var panel by mutableStateOf(false)
+    /** Its comments were asked for: the panel opens there. */
+    var talk by mutableStateOf(false)
     /** Something of its own is written in a block: a cell of a table. */
     var inside by mutableStateOf(false)
     /** The drawing just made, whose source is asked for. */
@@ -126,9 +166,11 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         titleBase = v.title
         icon = v.icon
         writable = v.writable
+        locked = v.locked
+        mayLock = v.mayLock
         cover = v.cover
-        tags = v.tags
-        properties = v.properties
+        description = v.description
+        props = v.props
         edited = v.editedMs
         favorite = v.favorite
         if (!entered) { entered = true; whole = v.whole }
@@ -368,13 +410,22 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         act { f(l) }
     }
 
+    /** The order before something was taken with the finger. */
+    var was: List<String>? = null
+
     /** Dropped where it is now in [lines]. */
     fun placed(l: Line) {
         val i = lines.indexOf(l)
-        val after = lines.getOrNull(i - 1)?.id
+        // Below what is shut goes after what it has inside, and what is shut takes its own along.
+        val own = if (l.id in folded) lines.toList().let { all -> val at = was?.indexOf(l.id) ?: -1; was.orEmpty().drop(at + 1).takeWhile { w -> all.firstOrNull { it.id == w }?.let { it.row.depth > l.row.depth } == true } } else emptyList()
+        val rest = lines.filter { it.id != l.id && it.id !in own }
+        val h = hidden(rest)
+        var j = lines.take(i).count { it.id != l.id && it.id !in own } - 1
+        while (j >= 0 && j + 1 < rest.size && rest[j + 1].id in h) j++
+        val after = rest.getOrNull(j)?.id
         flush()
         again = true
-        act { nb.place(id, l.id, after) }
+        act { nb.place(id, l.id, after, own) }
     }
 
     /** The whole text marked with a colour, or without it if it was that one. */
@@ -462,11 +513,18 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         }
     }
 
+    /** What is selected leads to [to]; with nothing selected, the address itself is written. */
+    fun link(l: Line, to: String) {
+        val way = to.trim().let { if (it.isEmpty() || ':' in it.substringBefore('/')) it else "https://$it" }.replace(" ", "%20").replace(")", "%29")
+        val (a, b) = l.field.selection.min to l.field.selection.max
+        if (way.isNotEmpty()) insert(l, "[${l.field.text.substring(a, b).ifEmpty { to.trim() }}]($way)")
+    }
+
     /** [mark] around what is selected, or around the cursor. */
-    fun wrap(l: Line, mark: String) {
+    fun wrap(l: Line, mark: String, end: String = mark) {
         val (a, b) = l.field.selection.min to l.field.selection.max
         val t = l.field.text
-        l.field = TextFieldValue(t.substring(0, a) + mark + t.substring(a, b) + mark + t.substring(b), TextRange(a + mark.length, b + mark.length))
+        l.field = TextFieldValue(t.substring(0, a) + mark + t.substring(a, b) + end + t.substring(b), TextRange(a + mark.length, b + mark.length))
         save(l)
     }
 

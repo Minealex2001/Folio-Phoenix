@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -53,18 +54,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import app.folio.Lent
 import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
-import androidx.core.content.FileProvider
-import app.folio.Lent
+import app.folio.core.PageRow
+import app.folio.core.tr
 import app.folio.readPicture
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import app.folio.core.PageRow
-import app.folio.core.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -157,7 +158,7 @@ private val LISTS = setOf("bullet", "numbered", "todo", "toggle")
 
 /** The bar over the keyboard: what it has first is what the block being written asks for. */
 @Composable
-fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: () -> Unit, onComment: (String, String) -> Unit, onMention: () -> Unit) {
+fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: () -> Unit, onComment: (String, String) -> Unit, onLink: () -> Unit, onMention: () -> Unit) {
     val picture = photo(page::picture)
     var words by remember { mutableStateOf(false) }
     val code = l.row.kind == "code"
@@ -178,9 +179,11 @@ fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: 
                     else if (phone.talks.can) IconBtn("message-square", tr("cloud-talk-comment")) { onComment(l.id, l.field.selection.let { s -> l.field.text.substring(s.min, s.max) }) }
                     IconBtn("bold", tr("mobile-block-bold")) { page.wrap(l, "**") }
                     IconBtn("italic", tr("mobile-block-italic")) { page.wrap(l, "*") }
+                    IconBtn("underline", tr("mobile-block-underline")) { page.wrap(l, "<u>", "</u>") }
                     IconBtn("strikethrough", tr("mobile-block-strike")) { page.wrap(l, "~~") }
                     IconBtn("highlighter", tr("mobile-highlight")) { page.wrap(l, "==") }
                     IconBtn("code", tr("mobile-block-code")) { page.wrap(l, "`") }
+                    IconBtn("link", tr("editor-blocks-link"), onClick = onLink)
                 } else {
                     IconBtn("plus", tr("mobile-insert"), onClick = onInsert)
                     if (!code) IconBtn("type", tr("mobile-format")) { words = true }
@@ -246,23 +249,65 @@ fun InsertSheet(phone: Phone, page: PageState, onClose: () -> Unit) {
     }
 }
 
+/** What can say the same in two places, besides the text (`sync_block` in `crates/mobile/src/more.rs`). */
+private val TWINS = setOf("image", "table", "divider", "equation", "mermaid", "bookmark", "file", "audio", "video", "embed")
+
+/** Where the words chosen lead. */
+@Composable
+fun LinkSheet(onClose: () -> Unit, onDone: (String) -> Unit) = Sheet(onClose) {
+    var to by remember { mutableStateOf("") }
+    val go = { if (to.isNotBlank()) { onDone(to); onClose() } }
+    Field(to, tr("editor-blocks-address"), hint = "https://", url = true, focus = true, onDone = go) { to = it }
+    Btn(tr("mobile-canvas-add"), Modifier.fillMaxWidth().padding(top = 14.dp), enabled = to.isNotBlank(), onClick = go)
+}
+
+/** The colour of the words of a block, what is behind them and how big they are. It stays open: the block shows it. */
+@Composable
+private fun LookOf(page: PageState, l: Line, onClose: () -> Unit) = Sheet(onClose) {
+    val r = l.row
+    fun put(tint: String? = r.tint, ground: String? = r.ground, scale: Float = r.scale) = page.within { blockLook(page.id, l.id, tint, ground, scale) }
+    @Composable fun dot(on: Boolean, name: String, fill: Color, words: Color, onClick: () -> Unit) {
+        val say = tr("editor-blocks-$name")
+        Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = say }, Alignment.Center) {
+            Box(Modifier.size(34.dp).clip(CircleShape).background(fill).border(2.dp, if (on) colors.accent else colors.lineStrong, CircleShape), Alignment.Center) { Text("A", color = words, style = MaterialTheme.typography.labelMedium) }
+        }
+    }
+    Label(tr("editor-blocks-text-color"))
+    Row { dot(r.tint == null, "default", colors.surface, colors.text) { put(tint = null) }; for (k in listOf("subtle", "primary", "secondary", "tertiary", "error")) dot(r.tint == k, "role-$k", colors.surface, tintOf(k) ?: colors.text) { put(tint = k) } }
+    Label(tr("editor-blocks-background"))
+    Row { dot(r.ground == null, "no-background", colors.content, colors.text) { put(ground = null) }; for (k in listOf("surface", "primary", "secondary", "tertiary", "error")) dot(r.ground == k, if (k == "surface") "role-neutral" else "role-$k", groundOf(k) ?: colors.chip, colors.text) { put(ground = k) } }
+    Label(tr("editor-blocks-size"))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((n, f) in listOf("S" to .85f, "M" to 1f, "L" to 1.15f, "XL" to 1.3f)) Chip(n, on = kotlin.math.abs(r.scale - f) < .005f) { put(scale = f) } }
+    if (r.tint != null || r.ground != null || r.scale != 1f) TextBtn(tr("editor-blocks-reset")) { put(null, null, 1f) }
+}
+
 /** What a block held down can be asked for. */
 @Composable
 fun BlockMenu(phone: Phone, page: PageState, l: Line, onClose: () -> Unit) {
     var into by remember { mutableStateOf(false) }
     var away by remember { mutableStateOf(false) }
+    var twin by remember { mutableStateOf(false) }
+    var look by remember { mutableStateOf(false) }
     val c = LocalContext.current
     val words = l.row.writable && l.row.task == null
+    if (twin) return PagePick(phone, tr("editor-synced-make"), page.id, onClose) { to -> page.flush(); page.within { syncBlock(page.id, l.id, to.id, java.util.UUID.randomUUID().toString()) } }
+    if (look) return LookOf(page, l, onClose)
     if (into) return Kinds(l.row.kind, onClose) { page.kind(l, it) }
     if (away) return PagePick(phone, tr("mobile-move-to"), page.id, onClose) { page.moveTo(setOf(l.id), it.id) }
     DropdownMenu(true, onClose, offset = DpOffset(20.dp, 4.dp), shape = RoundedCornerShape(16.dp), containerColor = colors.raised, border = androidx.compose.foundation.BorderStroke(1.dp, colors.lineStrong)) {
         Column(Modifier.width(236.dp)) {
             if (words) Ask(tr("mobile-turn-into"), "refresh-cw") { into = true }
+            if (words && page.writable && l.row.kind != "code") Ask(tr("editor-blocks-menu-appearance"), "palette") { look = true }
             Ask(tr("mobile-move-to"), "move") { away = true }
             Ask(tr("mobile-duplicate"), "copy") { onClose(); page.duplicate(setOf(l.id)) }
+            if (l.row.twins == 0u && page.writable && (words || l.row.kind in TWINS)) Ask(tr("editor-synced-make"), "refresh-cw") { twin = true }
+            if (l.row.twins > 0u && page.writable) {
+                Ask(tr("editor-synced-copy"), "copy") { twin = true }
+                Ask(tr("editor-synced-unlink"), "unlink") { onClose(); page.within { unsyncBlock(page.id, l.id) } }
+            }
             Ask(tr("mobile-copy-link"), "link") {
                 onClose()
-                c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", "folio://open/${page.id}#${l.id}"))
+                c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", phone.notebook?.outside(page.id, l.id)))
             }
             if (l.text.isNotBlank()) Ask(tr("mobile-quill-block"), "quill") { onClose(); phone.quill.show("«${l.text.trim()}»\n") }
             Ask(tr("mobile-choose"), "square-check") { onClose(); page.choose(l.id) }
@@ -308,15 +353,18 @@ fun Chosen(page: PageState, onMove: () -> Unit, onKind: () -> Unit) {
 
 /** A page of the notebook, to go or to name. */
 @Composable
-fun PagePick(phone: Phone, title: String, but: String?, onClose: () -> Unit, onPick: (PageRow) -> Unit) {
+fun PagePick(phone: Phone, title: String, but: String?, onClose: () -> Unit, holds: Boolean = false, onPick: (PageRow) -> Unit) {
+    // What holds pages, for another page: not itself nor what hangs from it. For a block or a mention, only pages.
+    val out = HashSet<String>()
+    if (holds) for (p in phone.tree) if (p.id == but || p.parent in out) out += p.id
     var ask by remember { mutableStateOf("") }
     Sheet(onClose) {
         Field(ask, title, hint = tr("mobile-search"), focus = true) { ask = it }
         Spacer(Modifier.height(8.dp))
-        val seen = phone.tree.filter { !it.section && it.id != but && it.title.contains(ask.trim(), true) }
+        val seen = phone.tree.filter { it.id != but && (if (holds) it.id !in out else !it.section && !it.folder) && it.title.contains(ask.trim(), true) }
         LazyColumn(Modifier.heightIn(max = 420.dp)) {
             if (seen.isEmpty()) item { Text(tr("mobile-search-none"), Modifier.padding(8.dp, 16.dp), colors.faint) }
-            items(seen, { it.id }) { p -> Item(p.title.ifBlank { tr("mobile-untitled") }, phone.tree.firstOrNull { it.id == p.parent }?.title, { onClose(); onPick(p) }, lead = { PageIcon(p.icon); Spacer(Modifier.width(10.dp)) }) }
+            items(seen, { it.id }) { p -> Item(p.title.ifBlank { tr("mobile-untitled") }, phone.tree.firstOrNull { it.id == p.parent }?.title, { onClose(); onPick(p) }, lead = { PageIcon(p.icon, folder = p.folder); Spacer(Modifier.width(10.dp)) }) }
         }
     }
 }

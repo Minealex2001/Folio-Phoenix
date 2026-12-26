@@ -273,7 +273,7 @@ fn what_a_page_has_and_undoing() {
     let list = id();
     nb.add(page.clone(), None, "bullet".into(), "tren".into(), None, list.clone()).unwrap();
     assert_eq!(texts(&nb, &page), ["hola", "Día 1", "tren"]);
-    nb.place(page.clone(), list.clone(), None).unwrap();
+    nb.place(page.clone(), list.clone(), None, vec![]).unwrap();
     assert_eq!(texts(&nb, &page), ["tren", "hola", "Día 1"]);
     nb.duplicate(page.clone(), vec![first.clone()]).unwrap();
     nb.delete_blocks(page.clone(), vec![list.clone(), first.clone()]).unwrap();
@@ -298,10 +298,12 @@ fn what_a_page_has_and_undoing() {
 
     nb.set_cover(page.clone(), Some("aurora".into())).unwrap();
     nb.set_icon(page.clone(), Some("🧭".into())).unwrap();
-    nb.set_tags(page.clone(), vec!["Viajes".into()]).unwrap();
+    nb.prop_act(page.clone(), folio_mobile::PropAct::Add { kind: "multi_select".into() }).unwrap();
+    let of = nb.page(page.clone()).unwrap().props[0].id.clone();
+    nb.prop_act(page.clone(), folio_mobile::PropAct::Choose { id: of, option: "Viajes".into() }).unwrap();
     nb.set_favorite(page.clone(), true).unwrap();
     let v = nb.page(page.clone()).unwrap();
-    assert_eq!((v.cover.unwrap().color.as_deref(), v.icon.as_deref(), v.tags, v.favorite), (Some("aurora"), Some("🧭"), vec!["Viajes".to_string()], true));
+    assert_eq!((v.cover.unwrap().color.as_deref(), v.icon.as_deref(), v.props[0].said.as_deref(), v.favorite), (Some("aurora"), Some("🧭"), Some("Viajes"), true));
     assert_eq!(nb.favorites().unwrap()[0].id, page);
 
     // A picture, small and as it is stored.

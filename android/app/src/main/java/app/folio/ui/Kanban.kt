@@ -135,17 +135,18 @@ fun KanbanScreen(phone: Phone, at: Place.Kanban) {
     var lane by rememberSaveable { mutableStateOf<String?>(null) }
     var into by rememberSaveable { mutableStateOf<String?>(null) }
     var look by rememberSaveable { mutableStateOf(false) }
+    var only by rememberSaveable { mutableStateOf<String?>(null) }
     val today = LocalDate.now().toString()
     val page = phone.tree.firstOrNull { it.id == at.page }
-    LaunchedEffect(at, read, phone.edits, phone.open, phone.done, today) {
+    LaunchedEffect(at, read, only, phone.edits, phone.open, phone.done, today) {
         try {
-            board = withContext(phone.calls) { nb.kanban(at.page, at.block, today) }
+            board = withContext(phone.calls) { nb.kanban(at.page, at.block, today, only) }
         } catch (e: Problem) {
             phone.notice = e.said
             phone.goBack()
         }
     }
-    fun act(what: KanbanAct) = phone.call(f = { nb.kanbanAct(at.page, at.block, today, what) }, then = { read++; phone.look(); phone.page?.reload() })
+    fun act(what: KanbanAct) = phone.call(f = { nb.kanbanAct(at.page, at.block, today, what, only) }, then = { read++; phone.look(); phone.page?.reload() })
     val b = board
 
     // Where the card would go: the lane under the finger, and before how many of its cards.
@@ -169,8 +170,9 @@ fun KanbanScreen(phone: Phone, at: Place.Kanban) {
         Row(Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn("chevron-left", tr("mobile-back")) { phone.goBack() }
             Text(page?.title?.ifBlank { null } ?: tr("views-kanban-board"), Modifier.weight(1f).padding(start = 4.dp), colors.second, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-            if (at.writable) IconBtn("sliders-horizontal", tr("mobile-kanban-look")) { look = true }
+            IconBtn("sliders-horizontal", tr("mobile-kanban-look"), on = only != null) { look = true }
         }
+        AnimatedVisibility(only != null) { Row(Modifier.padding(16.dp, 2.dp, 16.dp, 6.dp)) { var last by remember { mutableStateOf(only) }; if (only != null) last = only; Chip(tr(ONLY.first { it.first == last }.second), "x", true) { only = null } } }
         if (b == null) return@Column
         Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { whole = it }) {
             Row(Modifier.fillMaxSize().horizontalScroll(scroll).padding(16.dp, 6.dp, 16.dp, 0.dp), Arrangement.spacedBy(10.dp)) {
@@ -249,7 +251,7 @@ fun KanbanScreen(phone: Phone, at: Place.Kanban) {
             Btn(tr("mobile-canvas-add"), Modifier.fillMaxWidth().padding(top = 14.dp), enabled = name.isNotBlank(), onClick = ::make)
         }
     }
-    if (look) LookSheet(b, { look = false }, ::act)
+    if (look) LookSheet(b, at.writable, only, { only = it }, { look = false }, ::act)
 }
 
 /** Where a card would fall. */
@@ -301,11 +303,13 @@ private fun LaneSheet(n: KanbanLane, b: Kanban, onClose: () -> Unit, act: (Kanba
 /** How the board is seen. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LookSheet(b: Kanban, onClose: () -> Unit, act: (KanbanAct) -> Unit) = Sheet(onClose) {
+private fun LookSheet(b: Kanban, writable: Boolean, only: String?, onOnly: (String?) -> Unit, onClose: () -> Unit, act: (KanbanAct) -> Unit) = Sheet(onClose) {
     @Composable fun pick(title: String, all: List<Pair<String, String>>, on: String, f: (String) -> Unit) {
         Label(title)
         FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(7.dp), Arrangement.spacedBy(7.dp)) { for ((k, name) in all) Chip(tr(name), on = k == on) { f(k) } }
     }
+    pick(tr("views-kanban-menu-show"), ONLY, only ?: "all") { k -> onOnly(k.takeIf { it != "all" }) }
+    if (!writable) return@Sheet
     pick(tr("views-kanban-menu-group-by"), listOf("status", "priority", "assignee", "tag").map { it to "views-kanban-group-$it" }, b.group) { act(KanbanAct.Group(it)) }
     pick(tr("views-kanban-menu-sort-by"), listOf("manual" to "views-kanban-sort-manual", "due" to "views-kanban-group-due", "priority" to "views-kanban-group-priority", "title" to "views-kanban-sort-title"), b.sort) { act(KanbanAct.Sort(it)) }
     Row(Modifier.padding(top = 14.dp, start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -317,5 +321,7 @@ private fun LookSheet(b: Kanban, onClose: () -> Unit, act: (KanbanAct) -> Unit) 
         for (n in b.hidden) Item(trWith("views-kanban-menu-show-col", "name", n.name), onClick = { act(KanbanAct.HideColumn(n.key, false)) }, lead = { Lead("eye") })
     }
 }
+
+private val ONLY = listOf("all" to "all", "open" to "open", "done" to "done", "today" to "due-today", "week" to "this-week", "overdue" to "overdue").map { it.first to "views-kanban-preset-${it.second}" }
 
 private val COLORS = listOf("#90A4AE", "#42A5F5", "#66BB6A", "#FFA726", "#AB47BC", "#EF5350", "#26A69A", "#8D6E63")

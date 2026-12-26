@@ -588,6 +588,15 @@ fun QuillSettings(phone: Phone) {
                 Item(p.name, now?.model?.ifEmpty { null } ?: if (p.recommended) tr("mobile-quill-recommended") + " · " + p.note else p.note, { asked = p }, lead = { Lead(if (p.ready) "key-round" else "cloud") }) { if (now != null) Glyph("check", tr("mobile-quill-in-use"), size = 18.dp, tint = colors.accent) }
             }
         }
+        Heading(tr("quillset-set-own"))
+        Card {
+            Column(Modifier.padding(14.dp)) {
+                var own by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(phone.synced.now) { phone.call({}, { quillOwn() }) { own = it } }
+                own?.let { now -> Kept(now, { t -> phone.call({}, { setQuillOwn(t); quillOwn() }) { own = it } }) { text, done, change -> Field(text, tr("quillset-set-own"), hint = tr("quillset-set-own-hint"), lines = 4, onDone = done, onChange = change) } }
+                Text(tr("quillset-set-own-desc"), Modifier.padding(2.dp, 8.dp, 2.dp, 0.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+            }
+        }
         Heading(tr("mobile-quill-may"))
         Card {
             rules.forEachIndexed { i, r ->

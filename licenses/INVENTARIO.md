@@ -10,10 +10,10 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 
 | Binario | Windows | macOS | Linux | Web |
 |---|---|---|---|---|
-| folio | 591 | 618 | 723 | 560 |
+| folio | 592 | 619 | 724 | 561 |
 | folio-meeting-worker | 85 | 85 | 82 | — |
 | folio-llm-worker | 29 | 27 | 27 | — |
-| total (sin repetir) | | | 821 crates |
+| total (sin repetir) | | | 822 crates |
 
 ## Licencias elegidas (crates)
 
@@ -33,7 +33,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ISC | 4 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 683 |
+| MIT | 684 |
 | MIT OR Apache-2.0 | 26 |
 | MPL-2.0 | 10 |
 | Unicode-3.0 | 25 |
@@ -353,6 +353,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | http | 1.6.0 | MIT OR Apache-2.0 | todos | folio, folio-llm-worker, folio-meeting-worker | https://github.com/hyperium/http |
 | http-body | 1.1.0 | MIT | todos | folio | https://github.com/hyperium/http-body |
 | httparse | 1.10.1 | MIT OR Apache-2.0 | todos | folio, folio-llm-worker, folio-meeting-worker | https://github.com/seanmonstar/httparse |
+| httpdate | 1.0.4 | MIT OR Apache-2.0 | todos | folio | https://github.com/pyfisch/httpdate |
 | hybrid-array | 0.4.16 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/RustCrypto/hybrid-array |
 | iana-time-zone | 0.1.65 | MIT OR Apache-2.0 | todos | folio | https://github.com/strawlab/iana-time-zone |
 | icu_collections | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
@@ -898,6 +899,8 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | JetBrains Mono | 2.211 | tipografía | OFL-1.1 | folio | https://github.com/JetBrains/JetBrainsMono | Código en el navegador, donde no se pueden usar las tipografías del sistema (normal), sin modificar. |
 | KaTeX fonts | 1.1 | tipografía | OFL-1.1 | folio | https://github.com/KaTeX/KaTeX | Tipografías de las ecuaciones (KaTeX_*.ttf, sin modificar), dentro del crate ratex-katex-fonts (MIT). Los contornos de los glifos van en el SVG de cada ecuación y, como imagen, en los PDF exportados. |
 | Source Serif 4 | 4.005 | tipografía | OFL-1.1 | folio | https://github.com/adobe-fonts/source-serif | Títulos con serifa (variable, normal y cursiva), sin modificar. Nombre de fuente reservado: «Source». Un subconjunto va incrustado en el PDF de la clave de recuperación. |
+| GeoNames | 2026-12-26 | datos | CC-BY-4.0 | folio | https://www.geonames.org | Lista de ciudades de «El tiempo» (crates/weather/data), un extracto de cities5000 hecho con tools/weather/cities.py. |
+| MET Norway | locationforecast 2.0 | datos | CC-BY-4.0 | folio | https://api.met.no/doc/License | El tiempo que se ve en Inicio se pide a su servicio; no va dentro de Folio. |
 | Lucide | subconjunto | iconos | ISC AND MIT | folio | https://github.com/lucide-icons/lucide | Iconos SVG. Parte de ellos proceden de Feather (MIT, Cole Bemis). |
 | EmbeddingGemma 2 (embeddinggemma-2-Q8_0.gguf) | GGUF Q8_0 | modelo descargado | Apache-2.0 | descarga | https://huggingface.co/ggml-org/embeddinggemma-2-GGUF | Modelo de búsqueda por significado de Google (google/embeddinggemma-2, Apache-2.0) convertido a GGUF por ggml-org; se descarga para el índice de Quill. |
 | Gemma 4 12B (gemma-4-12B-it-Q4_0.gguf) | GGUF Q4_0 | modelo descargado | Apache-2.0 | descarga | https://huggingface.co/ggml-org/gemma-4-12B-it-GGUF | Modelo de Google (google/gemma-4-12B-it, Apache-2.0) convertido a GGUF por ggml-org; se descarga al elegirlo para Quill. |
@@ -1037,7 +1040,6 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | goblin | 0.8.2 | MIT | todos |
 | folio | group | 0.14.0 | MIT/Apache-2.0 | todos |
 | folio | http-body-util | 0.1.5 | MIT | todos |
-| folio | httpdate | 1.0.4 | MIT OR Apache-2.0 | todos |
 | folio | hyper | 1.13.1 | MIT | todos |
 | folio | hyper-util | 0.1.22 | MIT | todos |
 | folio | instant-acme | 0.8.6 | Apache-2.0 | todos |
@@ -1183,7 +1185,6 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | goblin | 0.8.2 | MIT | linux, macos, windows |
 | folio-llm-worker | group | 0.14.0 | MIT/Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | http-body-util | 0.1.5 | MIT | linux, macos, windows |
-| folio-llm-worker | httpdate | 1.0.4 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | hyper | 1.13.1 | MIT | linux, macos, windows |
 | folio-llm-worker | hyper-util | 0.1.22 | MIT | linux, macos, windows |
 | folio-llm-worker | instant-acme | 0.8.6 | Apache-2.0 | linux, macos, windows |

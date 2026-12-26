@@ -461,6 +461,18 @@ impl Folio {
         Action::ALL.into_iter().filter(|a| *a != Action::Appearance).map(|a| QuillRule { id: a.id().into(), name: a.label().into(), may: QuillMay::of(p.rule(a)), can_always: a.can_always() }).collect()
     }
 
+    /// The user's own instructions for the chat.
+    pub fn quill_own(&self) -> String {
+        Prefs::read(&self.0).own
+    }
+
+    pub fn set_quill_own(&self, text: String) -> Result<()> {
+        let text: String = text.trim().chars().take(folio_quill::prompt::OWN_MAX).collect();
+        keep(&self.0, |p| p.own = text)?;
+        self.0.settings_sync();
+        Ok(())
+    }
+
     pub fn set_quill_rule(&self, id: String, may: QuillMay) -> Result<()> {
         let Some(a) = Action::from_id(&id).filter(|a| a.can_always()) else { return Ok(()) };
         keep_rule(&self.0, a, match may { QuillMay::Ask => Rule::Ask, QuillMay::Always => Rule::Always, QuillMay::Never => Rule::Never })?;

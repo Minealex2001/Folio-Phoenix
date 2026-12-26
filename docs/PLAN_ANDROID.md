@@ -7,18 +7,18 @@ Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla 
 
 ## A. Seguridad y lo que ya sabe el núcleo
 
-- [ ] Versiones automáticas de las páginas, su poda y la papelera que caduca (`crates/app/src/maintenance.rs`, a un crate común).
-- [ ] Conflictos de sincronización.
+- [x] Versiones automáticas de las páginas, su poda y la papelera que caduca (`crates/app/src/maintenance.rs`, a un crate común).
+- [x] Conflictos de sincronización.
 - [ ] Tareas: repetición, recordatorio, inicio, estimación, hora y puntos; subtareas con nombre, orden, prioridad y fecha; prioridades
-      más alta y más baja; descripción con formato; mover de página.
-- [ ] Bloquear una página, plegar un desplegable, subrayado y enlace en la barra de formato.
-- [ ] Instrucciones propias de Quill, menú de los bloques sincronizados, palabras comentadas marcadas.
-- [ ] Enlaces `folio://` y `#bloque`. Filtros del tablero.
+      más alta y más baja; mover de página. Falta: descripción con formato.
+- [x] Bloquear una página, plegar un desplegable, subrayado y enlace en la barra de formato.
+- [x] Instrucciones propias de Quill, menú de los bloques sincronizados, palabras comentadas marcadas.
+- [x] Enlaces `folio://` y `#bloque`. Filtros del tablero.
 
 ## B. El día a día
 
-- [ ] Árbol: mover y ordenar, secciones, carpetas, renombrar la libreta, recordar lo desplegado.
-- [ ] Propiedades de la página y descripción. Color, fondo y tamaño de un bloque; resaltado en cinco colores.
+- [ ] Árbol: mover y ordenar, secciones, carpetas, recordar lo desplegado. Falta: renombrar la libreta.
+- [x] Propiedades de la página y descripción. Color, fondo y tamaño de un bloque; resaltado en cinco colores.
 - [ ] Insertar: marcador, vídeo o web incrustada, página incrustada, Drive, subpágina, sincronizado, índice, ruta, fecha, ecuación en línea.
 - [ ] Menú `/` y `@` al escribir. Código con lenguaje y colores. Tamaño de la imagen e imagen desde una dirección.
 - [ ] Pegar y copiar Markdown. Convertir en tabla. Icono de un aviso, iconos propios y todos los emojis.

@@ -208,10 +208,10 @@ fun Heading(text: String, end: String? = null) {
 
 /** The icon of a page: its emoji, or a sheet. */
 @Composable
-fun PageIcon(icon: String?, size: Dp = 20.dp) {
+fun PageIcon(icon: String?, size: Dp = 20.dp, folder: Boolean = false) {
     Box(Modifier.width(size + 6.dp), Alignment.Center) {
         // Anything that is not an emoji is a name of the desktop's own.
-        if (icon != null && icon.none { it in 'a'..'z' }) Text(icon, style = MaterialTheme.typography.bodyLarge, maxLines = 1) else Glyph("file-text", null, size = size - 2.dp, tint = colors.faint)
+        if (icon != null && icon.none { it in 'a'..'z' }) Text(icon, style = MaterialTheme.typography.bodyLarge, maxLines = 1) else Glyph(if (folder) "folder" else "file-text", null, size = size - 2.dp, tint = colors.faint)
     }
 }
 

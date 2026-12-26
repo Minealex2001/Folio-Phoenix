@@ -1,4 +1,4 @@
-//! Automatic maintenance that runs on the writer thread: version snapshots of the
+//! Automatic maintenance of a notebook, of every Folio (on a computer it runs on the writer thread): version snapshots of the
 //! pages being edited, snapshot pruning, trash purge and attachment GC.
 //!
 //! The *policy* (when something is due) is pure and takes the clock as an argument:
@@ -16,13 +16,13 @@
 //!   the store's retention, purge pages older than `trash_retention` from the trash, and
 //!   free unreferenced attachments. Only when nothing is queued.
 //!
-//! Everything is logged under `FOLIO_TRACE`; a failure is kept in [`Runner::last_error`]
+//! What was done is in the detailed log; a failure is kept in [`Runner::last_error`]
 //! (the status bar shows it) and never blocks editing.
 
 use std::collections::HashMap;
 use web_time::{Duration, Instant};
 
-use folio_store::{Retention, Store};
+use crate::{Retention, Store};
 
 #[derive(Clone, Debug)]
 pub struct MaintenanceConfig {
@@ -224,7 +224,7 @@ impl Runner {
             _ => folio_i18n::tr!("data-notebooks-maint-gc"),
         };
         let msg = format!("{ui}: {e}");
-        crate::diag::warn("maintenance: a notebook task failed", &[("task", crate::diag::text(what)), ("error", crate::diag::text(e.to_string()))]);
+        folio_log::warn("maintenance: a notebook task failed", &[("task", folio_log::text(what)), ("error", folio_log::text(e.to_string()))]);
         self.last_error = Some(msg);
     }
 
@@ -235,13 +235,9 @@ impl Runner {
             Ok(info) => {
                 self.tracker.note_snapshot(page, now_ms);
                 self.last_error = None;
-                crate::trace!(
-                    "maintenance: snapshot ({why}) page {page}: {} in {:.1} ms",
-                    match &info {
-                        Some(i) => format!("written, {} blocks", i.n_blocks),
-                        None => "nothing new".to_string(),
-                    },
-                    t0.elapsed().as_secs_f64() * 1e3
+                folio_log::debug(
+                    "maintenance: version of a page",
+                    &[("why", folio_log::text(why)), ("page", folio_log::text(page)), ("blocks", info.as_ref().map_or(0, |i| i.n_blocks as i64).into()), ("ms", folio_log::since(t0))],
                 );
                 info.is_some()
             }
@@ -285,14 +281,15 @@ impl Runner {
                     let rep = self.sweep(store, now_ms);
                     self.tracker.sweep_done(now_ms);
                     if let Some(r) = rep {
-                        crate::trace!(
-                            "maintenance: sweep in {:.1} ms: {} snapshots pruned ({} chunks, {} bytes), {} trashed pages purged, {} attachments removed",
-                            r.elapsed.as_secs_f64() * 1e3,
-                            r.snapshots_pruned,
-                            r.chunks_freed,
-                            r.bytes_freed,
-                            r.trash_pages_purged,
-                            r.attachments_removed
+                        folio_log::debug(
+                            "maintenance: sweep done",
+                            &[
+                                ("versions", (r.snapshots_pruned as i64).into()),
+                                ("bytes", r.bytes_freed.into()),
+                                ("trashed_pages", (r.trash_pages_purged as i64).into()),
+                                ("files", (r.attachments_removed as i64).into()),
+                                ("ms", (r.elapsed.as_millis() as i64).into()),
+                            ],
                         );
                     }
                 }
@@ -307,7 +304,7 @@ impl Runner {
         let cfg = self.tracker.config().clone();
         let mut rep = SweepReport::default();
         // A notebook that is only to read is tidied by those who write in it.
-        if !store.may(folio_store::roles::Action::DeleteForever) {
+        if !store.may(crate::roles::Action::DeleteForever) {
             return Some(rep);
         }
         let mut failed = false;
@@ -358,7 +355,7 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use folio_store::{SnapshotReason, StoreOptions};
+    use crate::{SnapshotReason, StoreOptions};
     use tempfile::TempDir;
 
     const MIN: i64 = 60_000;

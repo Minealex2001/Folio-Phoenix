@@ -69,18 +69,7 @@ pub fn as_url(clip: &str) -> Option<&str> {
     (!host.is_empty() && !rest.starts_with('/') && host.contains(|c: char| c.is_alphanumeric())).then_some(u)
 }
 
-/// Host name of an http(s) URL, without port or credentials.
-pub fn host_of(url: &str) -> Option<&str> {
-    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let authority = authority.rsplit('@').next()?;
-    let host = if authority.starts_with('[') {
-        authority.split(']').next().map(|h| &authority[..h.len() + 1])?
-    } else {
-        authority.split(':').next()?
-    };
-    Some(host)
-}
+pub use folio_web::preview::host_of;
 
 /// The address ends in a picture extension (query and fragment ignored).
 pub fn looks_like_image(url: &str) -> bool {

@@ -709,6 +709,16 @@ pub fn parse_date_input(input: &str, today: i64) -> Option<String> {
     build(false).or_else(|| build(true))
 }
 
+pub fn recurrence_label(r: &str) -> &'static str {
+    match r {
+        "daily" => folio_i18n::tr_static!("views-tasks-rec-daily"),
+        "weekly" => folio_i18n::tr_static!("views-tasks-rec-weekly"),
+        "monthly" => folio_i18n::tr_static!("views-tasks-rec-monthly"),
+        "yearly" => folio_i18n::tr_static!("views-tasks-rec-yearly"),
+        _ => folio_i18n::tr_static!("views-tasks-rec-repeats"),
+    }
+}
+
 /// Minutes typed by the user: `90`, `45m`, `1h`, `1h30`, `1h 30m`, `1:30`. `None` when not a duration.
 pub fn parse_minutes(input: &str) -> Option<i64> {
     let s = input.trim().to_lowercase().replace(' ', "");

@@ -1,35 +1,31 @@
 package app.folio
 
-import app.folio.ui.AssistantWindow
-import app.folio.ui.FolioTheme
-
-import java.time.Duration
-import org.robolectric.shadows.ShadowSystemClock
-import androidx.activity.compose.setContent
-import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.performTextClearance
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.MotionEvent
+import androidx.activity.compose.setContent
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.ViewRootForTest
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.assert
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
@@ -37,46 +33,55 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
-import app.folio.ui.BoardView
+import app.folio.core.CanvasAct
+import app.folio.core.Clash
+import app.folio.core.ClashChoice
+import app.folio.core.DataAct
+import app.folio.core.DrawLook
+import app.folio.core.EventDraft
+import app.folio.core.Face
+import app.folio.core.InnerAct
+import app.folio.core.Invited
+import app.folio.core.KanbanAct
+import app.folio.core.Lost
+import app.folio.core.MeetCloud
+import app.folio.core.MeetingLook
+import app.folio.core.NewVersion
+import app.folio.core.Notebook
+import app.folio.core.NotebookRow
+import app.folio.core.PageOut
+import app.folio.core.PageSeen
+import app.folio.core.PageWant
+import app.folio.core.PagesOut
+import app.folio.core.Part
+import app.folio.core.Person
+import app.folio.core.PropAct
 import app.folio.core.QuillChoice
 import app.folio.core.QuillCloud
 import app.folio.core.QuillNow
-import app.folio.core.QuillWho
 import app.folio.core.QuillPainter
-import app.folio.core.DrawLook
-import app.folio.core.MeetCloud
-import app.folio.core.Lost
-import app.folio.core.EventDraft
-import app.folio.core.PageSeen
-import app.folio.core.PagesOut
-import app.folio.core.PageOut
-import app.folio.core.PageWant
-import app.folio.core.MeetingLook
-import app.folio.core.CanvasAct
-import app.folio.core.DataAct
-import app.folio.core.InnerAct
-import app.folio.core.KanbanAct
-import app.folio.core.TaskAct
-import app.folio.core.Notebook
+import app.folio.core.QuillWho
 import app.folio.core.RecordLook
-import app.folio.core.Face
-import app.folio.core.Invited
-import app.folio.core.NewVersion
-import app.folio.core.NotebookRow
-import app.folio.core.Part
-import app.folio.core.Person
+import app.folio.core.Remark
 import app.folio.core.Sent as Pending
 import app.folio.core.Shared
 import app.folio.core.Spoken
-import app.folio.core.Remark
 import app.folio.core.Talk
-import app.folio.core.trWith
+import app.folio.core.TaskAct
 import app.folio.core.tr
 import app.folio.core.trOf
+import app.folio.core.trWith
+import app.folio.ui.AssistantWindow
+import app.folio.ui.BoardView
+import app.folio.ui.FolioTheme
+import java.io.File
+import java.time.Duration
+import java.time.LocalDate
+import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import androidx.compose.ui.semantics.getOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -84,9 +89,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.time.LocalDate
-import java.util.UUID
+import org.robolectric.shadows.ShadowSystemClock
 
 /** Here nobody starts what works in the background. */
 class PicturesPhone : FolioPhone(), androidx.work.Configuration.Provider {
@@ -145,7 +148,8 @@ class Pictures {
         val garden = nb.createPage(null, "Huerto")
         nb.setIcon(garden, "🪴")
         nb.setCover(garden, "colinas")
-        nb.setTags(garden, listOf("casa", "primavera"))
+        nb.propAct(garden, PropAct.Add("multi_select"))
+        for (t in listOf("casa", "primavera")) nb.propAct(garden, PropAct.Choose(nb.page(garden).props[0].id, t))
         for ((kind, text) in listOf(
             "paragraph" to "Este año las tomateras van **al fondo**, donde da el sol hasta las seis.", "h2" to "Qué plantar", "bullet" to "Tomates de *Barbastro*", "bullet" to "Calabacines", "bullet" to "Albahaca, al lado",
             "h2" to "Antes de abril", "todo" to "Limpiar los bancales", "todo" to "Comprar mantillo", "callout" to "La última helada suele ser a mediados de abril.", "quote" to "Quien tiene un huerto y una biblioteca lo tiene todo.", "code" to "riego: 2 L/día",
@@ -410,6 +414,122 @@ class Pictures {
     }
 
     /** A page from a template, one kept as a template, and a copy of a page. */
+    /** What the desktop had and the phone did not: a toggle shut, a page locked, a synced block, a link to a block, and a task with everything. */
+    @Test
+    fun levelled() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa") } }
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun id() = UUID.randomUUID().toString()
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        val (one, two) = with { nb.createPage(null, "Obra del salón") to nb.createPage(null, "Otra página") }
+        val (shut, inside, last) = Triple(id(), id(), id())
+        with {
+            nb.add(one, null, "toggle", "Presupuestos", null, shut)
+            nb.add(one, shut, "paragraph", "Pintura: 420 €", null, inside)
+            nb.indent(one, inside, 1)
+            nb.add(one, inside, "paragraph", "Lo que <u>no se puede olvidar</u>", null, last)
+            nb.deleteBlock(one, nb.page(one).rows.first().id)
+            nb.syncBlock(one, last, two, id())
+        }
+        ui { phone.opened(nb); phone.goTo(nb.id(), one) }
+        assertEquals(listOf(shut, inside, last), phone.page!!.seen.map { it.id })
+        assertEquals(2u, phone.page!!.lines.last().row.twins)
+        press("mobile-fold")
+        rest(900)
+        assertEquals(listOf(shut, last), phone.page!!.seen.map { it.id })
+        snap("nivel-1-plegado")
+        // What is shut goes with what it has inside.
+        ui { phone.page!!.run { was = lines.map { it.id }; lines.add(lines.removeAt(0)); placed(lines.last()) } }
+        assertEquals(listOf(last, shut, inside), with { nb.page(one).rows.map { it.id } })
+        assertEquals(listOf(0u, 0u, 1u), with { nb.page(one).rows.map { it.depth } })
+        // A link opens it.
+        ui { phone.go(Place.Page(two)) }
+        ui { phone.follow(with { nb.outside(one, inside) }) }
+        assertEquals(one, phone.page!!.id)
+        assertEquals(null, phone.seek)
+        ui { phone.page!!.set { lockPage(one, true) } }
+        assertTrue(phone.page!!.locked && !phone.page!!.writable)
+        snap("nivel-2-bloqueada")
+        ui { phone.page!!.set { lockPage(one, false) } }
+
+        // Somebody changed the same thing somewhere else.
+        val value = Clash(1, one, "Obra del salón", last, "Fecha de «Pintar»", "«Fecha» se cambió en dos sitios a la vez.", listOf(ClashChoice("Aquí", "mar 23 dic"), ClashChoice("Portátil", "sáb 27 dic")))
+        ui { phone.pretend(listOf(value, Clash(2, one, "Obra del salón", null, "Página borrada en Portátil", "Esta página se borró en Portátil.", emptyList()))) }
+        snap("nivel-3-conflictos")
+        ui { phone.pretend(emptyList()) }
+
+        with { nb.catchTask("Pintar mañana", "${LocalDate.now()}", null) }
+        val t = with { nb.tasks(false, "${LocalDate.now()}") }.first()
+        with {
+            for (a in listOf(TaskAct.AddStep("Lijar"), TaskAct.AddStep("Dar la imprimación"), TaskAct.StepDue(1u, "Dar la imprimación", "${LocalDate.now().plusDays(2)}"), TaskAct.StepPriority(1u, "Dar la imprimación", "highest"), TaskAct.Remind(true), TaskAct.Repeat("FREQ=WEEKLY"), TaskAct.Start("${LocalDate.now()}"), TaskAct.Estimate("1h30"), TaskAct.Points("3"))) nb.taskAct(t.page, t.block, a)
+        }
+        ui { phone.look(); phone.home(); phone.section = 1 }
+        // It is for tomorrow: it is not among those of today.
+        screen.onAllNodesWithText("Todas").onFirst().performClick()
+        rest(900)
+        screen.onAllNodesWithText("Pintar", substring = true).onFirst().performClick()
+        rest(1500)
+        snap("nivel-4-tarea")
+        screen.onAllNodesWithText("Dar la imprimación").onFirst().performScrollTo().performClick()
+        rest(1200)
+        snap("nivel-5-paso")
+        screen.onAllNodesWithText(tr("views-kanban-sheet-start")).onLast().performScrollTo()
+        rest(900)
+        snap("nivel-6-mas")
+    }
+
+    /** The day to day of a notebook: its tree, the properties of a page, and how a block is painted. */
+    @Test
+    fun everyday() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        fun tap(t: String) { screen.onAllNodesWithText(t).onLast().performClick(); rest(1200) }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with {
+            val p = fill(nb).first
+            for (k in listOf("date", "status", "checkbox")) nb.propAct(p, PropAct.Add(k))
+            val props = nb.page(p).props
+            nb.propAct(p, PropAct.Day(props[1].id, "${LocalDate.now().plusDays(9)}"))
+            nb.propAct(p, PropAct.Choose(props[2].id, props[2].options[1]))
+            nb.describe(p, "Lo que se planta y cuándo")
+            val rows = nb.page(p).rows
+            nb.blockLook(p, rows[1].id, "tertiary", null, 1.15f)
+            nb.blockLook(p, rows[3].id, null, "primary", 1f)
+            nb.createFolder(null, "Recetas").let { f -> nb.movePageTo(nb.createPage(null, "Gazpacho"), f) }
+            p
+        }
+        ui { phone.opened(nb); phone.goTo(nb.id(), page) }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t); phone.treeOpen = false }
+            snap("dia-1-pagina")
+            ui { phone.page!!.asking = "" }
+            snap("dia-2-propiedades")
+            tap("Selección múltiple")
+            snap("dia-3-una")
+            ui { phone.page!!.asking = null }
+            ui { phone.treeOpen = true }
+            snap("dia-4-arbol")
+            screen.onAllNodesWithText("Recetas").onLast().performTouchInput { longClick() }
+            rest(1200)
+            snap("dia-5-carpeta")
+            tap(tr("mobile-delete-page"))
+            snap("dia-6-quitar")
+            tap(tr("shell-chrome-delete-only-the-folder-its-contents-move"))
+            assertEquals(false, phone.tree.any { it.title == "Recetas" })
+            assertEquals(null, phone.tree.first { it.title == "Gazpacho" }.parent)
+            if (t == "dark") with { nb.createFolder(null, "Recetas").let { f -> nb.movePageTo(nb.tree().first { it.title == "Gazpacho" }.id, f) } }
+            ui { phone.look() }
+        }
+        theme = ""
+    }
+
     @Test
     fun stencils() {
         val app = screen.activity.application as FolioPhone

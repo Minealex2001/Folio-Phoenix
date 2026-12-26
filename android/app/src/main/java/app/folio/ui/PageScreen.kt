@@ -94,7 +94,7 @@ import kotlin.math.abs
 private val WIDE = setOf("column_list", "table", "kanban", "database", "equation", "mermaid")
 
 /** What is over a page. */
-private enum class Over { Menu, Insert, Kind, KindAll, MoveAll, Mention }
+private enum class Over { Menu, Insert, Kind, KindAll, MoveAll, Mention, Link }
 
 /** The block a finger took, and how far from its place it is. */
 class Dragged {
@@ -126,6 +126,15 @@ fun PageScreen(phone: Phone, page: PageState) {
     LaunchedEffect(page.id) { phone.talks.load() }
     LaunchedEffect(page.whole) { page.whole?.let { page.whole = null; phone.go(Place.Canvas(page.id, it, page.writable)) } }
     BackHandler(page.panel) { page.panel = false }
+    // A link to one of its blocks.
+    val seek = phone.seek
+    LaunchedEffect(seek, page.lines.isEmpty()) {
+        val l = page.lines.firstOrNull { it.id == seek } ?: return@LaunchedEffect
+        phone.seek = null
+        page.unfold(l.id)
+        delay(60)
+        list.animateScrollToItem(page.seen.indexOf(l) + 1)
+    }
     val choosing = page.chosen.isNotEmpty()
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
@@ -158,11 +167,11 @@ fun PageScreen(phone: Phone, page: PageState) {
                 }
             }
             LazyColumn(Modifier.weight(1f), list, PaddingValues(bottom = 40.dp)) {
-                item("title") { Top(phone, page, title) }
-                items(page.lines, { it.key }) { l ->
+                item("title") { Top(phone, page, title); Clashes(phone, page, null) }
+                items(page.seen, { it.key }) { l ->
                     val held = drag.id == l.key
                     Box((if (held) Modifier.zIndex(2f).graphicsLayer { translationY = drag.by } else Modifier.animateItem(fadeInSpec = null))) {
-                        Handled(phone, page, l, drag, list, { asked = l.id }) { Block(phone, page, l) }
+                        Handled(phone, page, l, drag, list, { asked = l.id }) { Column { Clashes(phone, page, l.id); Block(phone, page, l) } }
                         if (asked == l.id) BlockMenu(phone, page, l) { asked = null }
                     }
                 }
@@ -175,12 +184,13 @@ fun PageScreen(phone: Phone, page: PageState) {
             }
             AnimatedVisibility(choosing, enter = expandVertically(), exit = shrinkVertically()) { Chosen(page, { over = Over.MoveAll }) { over = Over.KindAll } }
             AnimatedVisibility(page.current != null, enter = expandVertically(), exit = shrinkVertically()) {
-                page.current?.let { l -> Tools(phone, page, l, { over = Over.Insert }, { over = Over.Kind }, { block, words -> rest(); phone.talks.write(Talks.Writing.New(block, words)); page.panel = true }) { over = Over.Mention } }
+                page.current?.let { l -> Tools(phone, page, l, { over = Over.Insert }, { over = Over.Kind }, { block, words -> rest(); phone.talks.write(Talks.Writing.New(block, words)); page.panel = true }, { over = Over.Link }) { over = Over.Mention } }
             }
         }
-        Panel(phone, page, page.panel, { page.panel = false }) { i -> page.panel = false; scope.launch { list.animateScrollToItem(i + 1) } }
+        Panel(phone, page, page.panel, { page.panel = false }) { i -> page.panel = false; page.lines.getOrNull(i)?.let { l -> page.unfold(l.id); scope.launch { list.animateScrollToItem(page.seen.indexOf(l) + 1) } } }
     }
     val close = { over = null }
+    PropsSheet(page)
     when (over) {
         Over.Menu -> PageMenu(phone, page, close)
         Over.Insert -> InsertSheet(phone, page, close)
@@ -188,6 +198,7 @@ fun PageScreen(phone: Phone, page: PageState) {
         Over.KindAll -> Kinds(null, close) { page.kindAll(page.chosen, it) }
         Over.MoveAll -> PagePick(phone, tr("mobile-move-to"), page.id, close) { page.moveTo(page.chosen, it.id) }
         Over.Mention -> PagePick(phone, tr("mobile-mention"), page.id, close) { p -> page.current?.let { page.insert(it, "[@${p.title.ifBlank { tr("mobile-untitled") }.replace("[", "").replace("]", "")}](folio://open/${p.id}) ") } }
+        Over.Link -> LinkSheet(close) { to -> page.current?.let { page.link(it, to) } }
         else -> {}
     }
 }
@@ -221,13 +232,34 @@ private fun Top(phone: Phone, page: PageState, title: String) {
             if (icon != null) Text(icon, Modifier.offset(y = if (page.cover != null) (-26).dp else 0.dp).height(if (page.cover != null) 30.dp else 56.dp), fontSize = 44.sp, lineHeight = 54.sp, softWrap = false, overflow = TextOverflow.Visible)
             Head(page, title)
             val edited = page.edited?.let { trOf("mobile-edited", "when" to ago(it)) }
-            if (page.tags.isNotEmpty() || page.properties.isNotEmpty() || edited != null) FlowRow(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
-                for (t in page.tags) Chip(t, on = true)
-                for (p in page.properties) Chip(p)
+            if (page.description != null || page.describing) Described(page)
+            val shown = page.props.filter { it.shown }
+            if (shown.isNotEmpty() || page.locked || edited != null) FlowRow(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                if (page.locked) Chip(tr("mobile-page-locked"), "lock") { if (page.mayLock) page.set { lockPage(page.id, false) } }
+                for (p in shown) {
+                    val open = { if (page.writable) page.asking = p.id }
+                    if (p.kind == "multi_select") for (v in p.chosen) Chip(v, on = true, onClick = open)
+                    else if (p.kind == "checkbox") Chip("✓ ${p.name}", onClick = open)
+                    else Chip("${p.name}: ${p.said}", onClick = open)
+                }
                 edited?.let { Chip(it) }
             }
         }
     }
+}
+
+/** What the page is about, under its title. */
+@Composable
+private fun Described(page: PageState) = Kept(page.description.orEmpty(), { v -> page.describing = false; page.set { describe(page.id, v) } }) { text, done, change ->
+    val style = MaterialTheme.typography.bodyMedium.copy(color = colors.muted)
+    val r = remember { FocusRequester() }
+    val say = tr("editor-header-add-description-hint")
+    LaunchedEffect(Unit) { if (page.describing) r.requestFocus() }
+    BasicTextField(
+        text, { change(it.replace('\n', ' ')) }, Modifier.fillMaxWidth().padding(bottom = 12.dp).focusRequester(r).semantics { contentDescription = say },
+        enabled = page.writable, textStyle = style, cursorBrush = SolidColor(colors.accent),
+        keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { done() }),
+    ) { inner -> Box { if (text.isEmpty()) Text(say, style = style.copy(color = colors.faint)); inner() } }
 }
 
 @Composable
@@ -333,7 +365,7 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
                             c.consume()
                             if (!c.pressed) break
                             far += by
-                            if (drag.id == null && abs(far) > 10.dp.toPx()) { page.focus = null; drag.by = 0f; drag.id = l.key }
+                            if (drag.id == null && abs(far) > 10.dp.toPx()) { page.focus = null; page.was = page.lines.map { it.id }; drag.by = 0f; drag.id = l.key }
                             if (drag.id != null) {
                                 drag.by += by
                                 drag.y += by

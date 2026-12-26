@@ -13,6 +13,11 @@
 //! macOS and Linux. Imported content is untrusted: see `zipx` and `import` for the limits.
 
 pub mod composite;
+pub mod conflicts;
+pub mod dates;
+pub mod look;
+pub mod page_embed;
+pub mod props;
 pub mod canvas;
 pub mod export;
 mod drive;

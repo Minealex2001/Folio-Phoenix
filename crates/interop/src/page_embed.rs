@@ -154,7 +154,7 @@ pub fn heading_level(kind: &str) -> Option<u8> {
 }
 
 fn same_heading(text: &str, wanted: &str) -> bool {
-    let norm = |s: &str| crate::slash::fold(crate::tasks::plain_text(s).trim());
+    let norm = |s: &str| folio_core::fold(crate::inline::plain(s).trim());
     norm(text) == norm(wanted)
 }
 

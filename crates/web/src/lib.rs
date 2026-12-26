@@ -13,6 +13,7 @@ pub mod article;
 pub mod engines;
 pub mod fetch;
 pub mod guard;
+pub mod preview;
 pub mod search;
 
 use web_time::Duration;

@@ -8231,6 +8231,32 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 
+- httpdate 1.0.4 (<https://github.com/pyfisch/httpdate>)
+
+```text
+Copyright (c) 2016 Pyfisch
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+Used by:
+
 - xkbcommon 0.8.0 (<https://github.com/rust-x-bindings/xkbcommon-rs>)
 
 ```text
@@ -26250,7 +26276,46 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## 6. ICONS
+## 6. DATA
+
+### GeoNames 2026-12-26
+
+- Licence: CC-BY-4.0
+- Source: <https://www.geonames.org>
+- In: folio
+
+**geonames.txt**
+
+```text
+This work contains data from GeoNames (https://www.geonames.org), licensed under the
+Creative Commons Attribution 4.0 International licence (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+Changes made by Folio: only the cities of 5,000 people or more, only some of their fields,
+and only their names in the languages Folio speaks.
+
+The data is provided "as is" without warranty or any representation of accuracy, timeliness
+or completeness.
+```
+
+### MET Norway locationforecast 2.0
+
+- Licence: CC-BY-4.0
+- Source: <https://api.met.no/doc/License>
+- In: folio
+
+**met-norway.txt**
+
+```text
+The weather that Folio shows in Home comes from MET Norway (https://www.met.no), the Norwegian
+Meteorological Institute, licensed under the Norwegian Licence for Open Government Data (NLOD) 2.0
+(https://data.norge.no/nlod/en/2.0) and the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0, https://creativecommons.org/licenses/by/4.0/).
+
+Folio rounds the values and sums them up by day.
+```
+
+## 7. ICONS
 
 ### Lucide subconjunto
 
@@ -26302,7 +26367,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 7. MODELS DOWNLOADED AT RUN TIME (NOT IN THE INSTALLER)
+## 8. MODELS DOWNLOADED AT RUN TIME (NOT IN THE INSTALLER)
 
 ### EmbeddingGemma 2 (embeddinggemma-2-Q8_0.gguf) GGUF Q8_0
 

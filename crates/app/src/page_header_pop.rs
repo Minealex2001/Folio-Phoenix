@@ -16,7 +16,7 @@ use crate::emoji_pop::EmojiPopEvent;
 use crate::field::{FieldEvent, TextField};
 use crate::page::PageView;
 use crate::page_header::{cover_presets, HeaderPop, cover_fill, option_color, status_tone};
-use crate::page_props::{Cover, PropType, Visibility, edited_label, new_prop, parse_input};
+use crate::page_props::{Cover, Drawn as _, PropType, Visibility, edited_label, new_prop, parse_input};
 
 impl PageView {
     /// Open a header popover at `at` (window coordinates).

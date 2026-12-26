@@ -29,15 +29,11 @@ use folio_store::attachments::{ReadSeek, attachment_hash_from_path};
 use folio_store::{BlockPatch, Store};
 use serde_json::{Value, json};
 
-use crate::notebook::Notebook;
+use crate::notebook::{Notebook, now_ms};
 use crate::{Folio, Inner, Problem, Result, lock, tr};
 
 /// The ones a phone can run (`models::CATALOG`).
 const MODELS: [&str; 3] = ["base-q8_0", "small-q5_1", "tiny"];
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
-}
 
 fn uuid() -> String {
     folio_cloud_proto::Uuid::new_v4().to_string()

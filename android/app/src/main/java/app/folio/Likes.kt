@@ -110,4 +110,8 @@ class Likes(c: Context) {
     /** The pages open in a notebook. */
     fun tabs(notebook: String): List<String> = kept.getString("tabs $notebook", "")!!.split(' ').filter { it.isNotEmpty() }
     fun tabs(notebook: String, v: List<String>) = keep("tabs $notebook", v.joinToString(" "))
+
+    /** What is shut in the tree of a notebook. */
+    fun shut(notebook: String): List<String> = kept.getString("shut $notebook", "")!!.split(' ').filter { it.isNotEmpty() }
+    fun shut(notebook: String, v: List<String>) = keep("shut $notebook", v.joinToString(" "))
 }

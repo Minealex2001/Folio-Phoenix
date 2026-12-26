@@ -126,6 +126,162 @@ fn files_tables_and_databases_are_written() {
     assert_eq!(row("e").text, "a^2");
 }
 
+/// All that the sheet of a task changes, and that what is written wrong changes nothing.
+#[test]
+fn all_a_task_has() {
+    use folio_mobile::TaskAct as Do;
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    nb.catch_task("Pintar mañana".into(), "2026-12-24".into(), None).unwrap();
+    let t = nb.tasks(false, "2026-12-24".into()).unwrap().remove(0);
+    let look = || nb.task_more(t.page.clone(), t.block.clone()).unwrap();
+    let act = |a: Do| nb.task_act(t.page.clone(), t.block.clone(), a);
+    act(Do::Start { day: Some("2026-12-24".into()) }).unwrap();
+    act(Do::Remind { on: true }).unwrap();
+    act(Do::Repeat { rule: Some("FREQ=WEEKLY".into()) }).unwrap();
+    act(Do::Estimate { text: "1h30".into() }).unwrap();
+    act(Do::Spent { text: "45".into() }).unwrap();
+    act(Do::Points { text: "2,5".into() }).unwrap();
+    let m = look();
+    assert_eq!((m.start.as_deref(), m.remind, m.rule.as_deref()), (Some("2026-12-24"), true, Some("FREQ=WEEKLY")));
+    assert_eq!((m.estimate.as_str(), m.spent.as_str(), m.points.as_str()), ("1 h 30 min", "45 min", "2.5"));
+    assert!(act(Do::Estimate { text: "mucho".into() }).is_err() && act(Do::Start { day: Some("ayer".into()) }).is_err());
+    act(Do::Estimate { text: String::new() }).unwrap();
+    assert_eq!(look().estimate, "");
+
+    for s in ["Lijar", "Imprimar", "Pintar"] {
+        act(Do::AddStep { title: s.into() }).unwrap();
+    }
+    let steps = || look().steps.into_iter().map(|s| s.title).collect::<Vec<_>>();
+    act(Do::MoveStep { n: 2, title: "Pintar".into(), up: true }).unwrap();
+    assert_eq!(steps(), ["Lijar", "Pintar", "Imprimar"]);
+    act(Do::MoveStep { n: 0, title: "Lijar".into(), up: true }).unwrap();
+    assert_eq!(steps(), ["Lijar", "Pintar", "Imprimar"]);
+    act(Do::StepDue { n: 1, title: "Pintar".into(), day: Some("2026-12-30".into()) }).unwrap();
+    act(Do::StepPriority { n: 1, title: "Pintar".into(), to: Some("highest".into()) }).unwrap();
+    let s = look().steps.remove(1);
+    assert_eq!((s.due.as_deref(), s.priority.as_deref()), (Some("2026-12-30"), Some("highest")));
+
+    // As on the desktop: how the page was before it was touched, and how it is when the notebook is shut.
+    assert_eq!(nb.versions(t.page.clone()).unwrap().len(), 1);
+    folio.close_notebook();
+    let nb = folio.open_last().unwrap().unwrap();
+    assert_eq!(nb.versions(t.page.clone()).unwrap().len(), 2);
+}
+
+/// The tree: folders, order, and sections that go one by one until there are none.
+#[test]
+fn the_tree_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    for p in nb.tree().unwrap() {
+        nb.trash_page(p.id).unwrap();
+    }
+    let page = |t: &str, on: Option<&String>| nb.create_page(on.cloned(), t.into()).unwrap();
+    let (a, b, c) = (page("A", None), page("B", None), page("C", None));
+    let look = || nb.tree().unwrap().into_iter().map(|p| format!("{}{}", "-".repeat(p.depth as usize), p.title)).collect::<Vec<_>>().join(" ");
+    nb.step_page(c.clone(), true).unwrap();
+    nb.step_page(a.clone(), true).unwrap();
+    assert_eq!(look(), "A C B");
+    nb.step_page(a.clone(), false).unwrap();
+    nb.step_page(b.clone(), false).unwrap();
+    assert_eq!(look(), "C A B");
+    let f = nb.create_folder(None, "F".into()).unwrap();
+    assert!(nb.tree().unwrap().iter().any(|p| p.id == f && p.folder));
+    nb.move_page_to(a.clone(), Some(f.clone())).unwrap();
+    nb.move_page_to(c.clone(), Some(f.clone())).unwrap();
+    assert_eq!(look(), "B F -A -C");
+    assert!(nb.move_page_to(f.clone(), Some(a.clone())).is_err());
+    nb.empty_folder(f).unwrap();
+    assert_eq!(look(), "B A C");
+    let s = nb.create_section("S".into()).unwrap();
+    nb.move_page_to(b.clone(), Some(s.clone())).unwrap();
+    assert_eq!(look(), "Páginas -A -C S -B");
+    let first = nb.tree().unwrap().remove(0).id;
+    assert!(nb.loose_section(s.clone()).is_err());
+    nb.delete_section(first, Some(s.clone())).unwrap();
+    assert_eq!(look(), "S -B -A -C");
+    nb.loose_section(s).unwrap();
+    assert_eq!(look(), "B A C");
+}
+
+/// The properties of a page, its description and how a block is painted.
+#[test]
+fn a_page_has_properties() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Viaje".into()).unwrap();
+    for kind in ["date", "status", "number", "checkbox"] {
+        nb.prop_act(page.clone(), PropAct::Add { kind: kind.into() }).unwrap();
+    }
+    let props = || nb.page(page.clone()).unwrap().props;
+    let id: Vec<String> = props().into_iter().map(|p| p.id).collect();
+    let act = |a| nb.prop_act(page.clone(), a);
+    act(PropAct::Day { id: id[0].clone(), day: Some("2026-12-30".into()) }).unwrap();
+    let first = props()[1].options[0].clone();
+    act(PropAct::Choose { id: id[1].clone(), option: first.clone() }).unwrap();
+    act(PropAct::Write { id: id[2].clone(), text: "3,5".into() }).unwrap();
+    assert!(act(PropAct::Write { id: id[2].clone(), text: "tres".into() }).is_err());
+    let p = props();
+    assert_eq!((p[0].day.as_deref(), p[1].said.as_deref(), p[2].text.as_str(), p[3].shown), (Some("2026-12-30"), Some(first.as_str()), "3,5", false));
+    act(PropAct::Kind { id: id[1].clone(), kind: "multi_select".into() }).unwrap();
+    act(PropAct::Choose { id: id[1].clone(), option: "Nueva".into() }).unwrap();
+    assert_eq!(props()[1].chosen, [first, "Nueva".into()]);
+    act(PropAct::Step { id: id[3].clone(), up: true }).unwrap();
+    act(PropAct::Seen { id: id[0].clone(), seen: "hidden".into() }).unwrap();
+    act(PropAct::Delete { id: id[2].clone() }).unwrap();
+    assert_eq!(props().iter().map(|p| (p.id.as_str(), p.shown)).collect::<Vec<_>>(), [(id[0].as_str(), false), (id[1].as_str(), true), (id[3].as_str(), false)]);
+
+    nb.describe(page.clone(), " A pie ".into()).unwrap();
+    assert_eq!(nb.page(page.clone()).unwrap().description.as_deref(), Some("A pie"));
+    nb.describe(page.clone(), "  ".into()).unwrap();
+    assert_eq!(nb.page(page.clone()).unwrap().description, None);
+
+    let b = nb.page(page.clone()).unwrap().rows[0].id.clone();
+    nb.block_look(page.clone(), b.clone(), Some("error".into()), None, 1.3).unwrap();
+    let r = nb.page(page.clone()).unwrap().rows.remove(0);
+    assert_eq!((r.tint.as_deref(), r.ground, r.scale), (Some("error"), None, 1.3));
+    nb.undo(page.clone()).unwrap();
+    assert_eq!(nb.page(page.clone()).unwrap().rows[0].tint, None);
+}
+
+/// A locked page is only read, two blocks say the same, and a link from outside is only an address.
+#[test]
+fn locked_synced_and_linked() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = |t: &str| nb.create_page(None, t.into()).unwrap();
+    let (a, b) = (page("Una"), page("Otra"));
+    let id = || folio_cloud_proto::Uuid::new_v4().to_string();
+    let (one, two) = (id(), id());
+    nb.add(a.clone(), None, "paragraph".into(), "igual".into(), None, one.clone()).unwrap();
+    nb.sync_block(a.clone(), one.clone(), b.clone(), two.clone()).unwrap();
+    nb.write_text(b.clone(), two.clone(), "igual".into(), "lo mismo".into()).unwrap();
+    let row = |p: &str, b: &str| nb.page(p.into()).unwrap().rows.into_iter().find(|r| r.id == b).unwrap();
+    assert_eq!((row(&a, &one).text.as_str(), row(&a, &one).twins), ("lo mismo", 2));
+    nb.unsync_block(b.clone(), two.clone()).unwrap();
+    nb.write_text(b.clone(), two.clone(), "lo mismo".into(), "aparte".into()).unwrap();
+    assert_eq!((row(&a, &one).text.as_str(), row(&b, &two).twins), ("lo mismo", 0));
+
+    nb.lock_page(a.clone(), true).unwrap();
+    let v = nb.page(a.clone()).unwrap();
+    assert!(v.locked && !v.writable && v.may_lock);
+    nb.lock_page(a.clone(), false).unwrap();
+    assert!(nb.page(a.clone()).unwrap().writable);
+
+    let to = |l: &str| folio_mobile::link_target(l.into());
+    let l = nb.outside(a.clone(), Some(one.clone()));
+    let t = to(&l).unwrap();
+    assert_eq!((t.page, t.notebook, t.block), (a, Some(nb.id()), Some(one)));
+    for bad in ["https://folio.com.es", "folio://delete/x", "folio://open/", "folio://open/../x", "folio://open/a b", "folio://open/a#b/c"] {
+        assert!(to(bad).is_none(), "{bad}");
+    }
+}
+
 /// A board of a page: its cards are the tasks, which are not seen one after another too.
 #[test]
 fn a_board_and_all_a_task_has() {
@@ -138,8 +294,8 @@ fn a_board_and_all_a_task_has() {
     let b = id();
     nb.add(page.clone(), None, "kanban".into(), String::new(), None, b.clone()).unwrap();
     let today = "2026-12-24".to_string();
-    let look = || nb.kanban(page.clone(), b.clone(), today.clone()).unwrap();
-    let act = |a: Do| nb.kanban_act(page.clone(), b.clone(), today.clone(), a).unwrap();
+    let look = || nb.kanban(page.clone(), b.clone(), today.clone(), None).unwrap();
+    let act = |a: Do| nb.kanban_act(page.clone(), b.clone(), today.clone(), a, None).unwrap();
     let titles = |lane: &str| look().lanes.into_iter().find(|l| l.key == lane).unwrap().cards.into_iter().map(|c| c.title).collect::<Vec<_>>();
     assert_eq!(look().lanes.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(), ["todo", "in_progress", "done"]);
     for t in ["Pintar", "**Medir**", "Lijar"] {

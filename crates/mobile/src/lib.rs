@@ -6,6 +6,7 @@
 //! theirs already.
 
 mod calendar;
+mod clash;
 mod draw;
 mod error;
 mod graph;
@@ -16,6 +17,7 @@ mod notebook;
 mod orders;
 mod page;
 mod passkey;
+mod props;
 mod publish;
 mod quick;
 mod quill;
@@ -32,6 +34,7 @@ mod update;
 mod widgets;
 
 pub use passkey::{PasskeyDialog, PasskeyIn, PasskeyRow, PasskeySaid};
+pub use props::{Named, PropAct, PropRow, prop_kinds, prop_seen};
 pub use publish::{PageOut, PageSeen, PageWant, PagesOut, address_of, is_address, is_page_link};
 pub use settings::{Setting, SettingClash, SettingSaid, SettingsNow, Whose};
 pub use shelf::Shelved;
@@ -55,7 +58,8 @@ use tokio::runtime::Runtime;
 use zeroize::Zeroizing;
 
 pub use error::Problem;
-pub use more::Told;
+pub use more::{LinkTarget, Told, link_target};
+pub use clash::{Clash, ClashAnswer, ClashChoice};
 pub use orders::{MediaKey, Order, order};
 pub use inner::{Within, InnerAct};
 pub use graph::{GraphLook, GraphSpot, GraphTie};
@@ -756,6 +760,7 @@ impl Inner {
         self.close();
         *lock(&self.open) = Some(n.clone());
         n.sync();
+        n.tidy();
         self.listener.sync(self.look());
         Ok(n)
     }
@@ -763,6 +768,7 @@ impl Inner {
     fn close(&self) {
         let Some(n) = lock(&self.open).take() else { return };
         self.nobody_here();
+        n.last_versions();
         let engine = lock(&self.signed).as_ref().map(|s| s.engine.clone());
         if let Some(e) = engine {
             self.rt.block_on(n.let_go(&e));

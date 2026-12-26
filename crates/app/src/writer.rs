@@ -40,7 +40,7 @@ use folio_store::{Store, StoreOptions, Synchronous};
 use crate::threads::{Receiver, channel};
 
 use crate::edit::{BlockOp, apply};
-use crate::maintenance::{MaintenanceConfig, Runner};
+use folio_store::maintenance::{MaintenanceConfig, Runner};
 
 #[derive(Clone, Debug)]
 pub struct WriterOptions {
@@ -52,7 +52,7 @@ pub struct WriterOptions {
     pub actor: String,
     pub retries: u32,
     pub retry_delay: Duration,
-    /// Automatic snapshots, pruning, trash purge and attachment GC (see `maintenance.rs`).
+    /// Automatic snapshots, pruning, trash purge and attachment GC (see `folio_store::maintenance`).
     pub maintenance: MaintenanceConfig,
 }
 

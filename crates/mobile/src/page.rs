@@ -7,7 +7,7 @@ use folio_store::{BlockPatch, Store};
 use serde_json::{Map, Value};
 
 /// What can be written on the phone; the rest is only shown.
-const TEXTS: &[&str] = &["paragraph", "h1", "h2", "h3", "bullet", "numbered", "todo", "quote", "callout", "toggle", "code"];
+pub(crate) const TEXTS: &[&str] = &["paragraph", "h1", "h2", "h3", "bullet", "numbered", "todo", "quote", "callout", "toggle", "code"];
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct BlockRow {
@@ -31,6 +31,12 @@ pub struct BlockRow {
     pub way: Option<String>,
     /// Of what is only shown: its kind and what can be read in it.
     pub label: String,
+    /// It is a synced block: in how many pages it is. 0: it is not one.
+    pub twins: u32,
+    /// How its text is painted (`folio_interop::look`): the colour of the words, what is behind them, and how big.
+    pub tint: Option<String>,
+    pub ground: Option<String>,
+    pub scale: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -165,7 +171,9 @@ pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
             };
             let done = b.checked == Some(true) || task.as_ref().is_some_and(|m| m.get("status").and_then(Value::as_str) == Some("done"));
             let known = task.is_some() || TEXTS.contains(&b.kind.as_str());
+            let look = if known && task.is_none() { folio_interop::look::read(&b.extra) } else { Default::default() };
             BlockRow {
+                twins: 0,
                 id: b.id.clone(),
                 kind: b.kind.clone(),
                 text,
@@ -178,10 +186,25 @@ pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
                 picture: (b.kind == "image").then(|| str_of(&b.extra, "src").or_else(|| Some(b.text.clone())).and_then(|s| folio_store::attachments::attachment_hash_from_path(&s))).flatten(),
                 file: crate::rich::file_of(b),
                 way: crate::rich::way_of(b),
+                tint: look.text.as_deref().and_then(folio_interop::look::canon).map(Into::into),
+                ground: look.bg.as_deref().and_then(folio_interop::look::canon).map(Into::into),
+                scale: look.scale,
                 label: if known || b.kind == "divider" { String::new() } else { label(b) },
             }
         })
         .collect()
+}
+
+/// [`rows`], and in how many pages is each of the synced blocks.
+pub fn rows_of(s: &Store, blocks: &[Block], writes: bool) -> Result<Vec<BlockRow>> {
+    let mut rows = rows(blocks, writes);
+    for b in blocks {
+        let Some(g) = str_of(&b.extra, folio_store::SYNC_GROUP).filter(|g| !g.is_empty()) else { continue };
+        if let Some(r) = rows.iter_mut().find(|r| r.id == b.id) {
+            r.twins = s.synced_pages(&g)? as u32;
+        }
+    }
+    Ok(rows)
 }
 
 fn find(s: &Store, page: &str, block: &str) -> Result<Block> {

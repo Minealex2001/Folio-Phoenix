@@ -1,8 +1,11 @@
 package app.folio.ui
 
 import android.graphics.BitmapFactory
+import android.view.inputmethod.InputConnectionWrapper
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
@@ -36,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,23 +47,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
-import android.view.inputmethod.InputConnectionWrapper
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.InterceptPlatformTextInput
-import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -68,9 +64,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -103,13 +107,21 @@ import kotlinx.coroutines.withContext
 fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
     val r = l.row
     val left by animateDpAsState((r.depth.toInt().coerceAtMost(8) * 22).dp, label = "depth")
-    Row(Modifier.fillMaxWidth().padding(start = left)) {
+    val ground = r.ground?.let { groundOf(it) }
+    val behind by animateColorAsState(ground ?: Color.Transparent, label = "ground")
+    Row(Modifier.fillMaxWidth().padding(start = left).then(if (ground != null) Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp)).background(behind).padding(horizontal = 10.dp, vertical = 3.dp) else Modifier)) {
         when (r.kind) {
             "divider" -> androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 14.dp), color = colors.lineStrong)
             "image" -> Picture(phone, r.picture, r.label)
             "bullet" -> { Mark { Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(colors.second)) }; Words(phone, page, l) }
             "numbered" -> { Mark { Text("${r.number}.", color = colors.second, style = MaterialTheme.typography.bodyMedium) }; Words(phone, page, l) }
-            "toggle" -> { Mark { Glyph("chevron-down", null, size = 16.dp, tint = colors.faint) }; Words(phone, page, l) }
+            "toggle" -> {
+                val shut = !still && l.id in page.folded
+                val turn by animateFloatAsState(if (shut) -90f else 0f, label = "fold")
+                val say = tr(if (shut) "mobile-unfold" else "mobile-fold")
+                Box(Modifier.offset(x = (-9).dp).size(35.dp, 40.dp).then(if (still) Modifier else Modifier.clickable(role = Role.Button) { page.fold(l) }.semantics { contentDescription = say }), Alignment.Center) { Glyph("chevron-down", null, Modifier.rotate(turn), size = 16.dp, tint = colors.faint) }
+                Box(Modifier.offset(x = (-9).dp)) { Words(phone, page, l) }
+            }
             "todo", "task" -> {
                 Tick(r.done, l.text, Modifier.offset(x = (-9).dp).padding(end = 0.dp), r.kind == "task", page.writable && !still) { page.tick(l) }
                 Column(Modifier.weight(1f).offset(x = (-9).dp).padding(top = 5.dp)) {
@@ -149,6 +161,27 @@ private fun Told(r: app.folio.core.BlockRow) = Row(
 @Composable
 private fun Mark(content: @Composable () -> Unit) = Box(Modifier.width(26.dp).height(34.dp), Alignment.CenterStart) { content() }
 
+/** The colour of the words of a block: the roles of the desktop (`crates/app/src/appearance.rs`). */
+@Composable
+internal fun tintOf(role: String): Color? = when (role) {
+    "subtle" -> colors.muted
+    "primary" -> colors.accentText
+    "secondary" -> colors.info
+    "tertiary" -> Colors.accents(colors.content.red < .5f).getValue("violet")
+    "error" -> colors.danger
+    "success" -> colors.accent
+    "warning" -> colors.warning
+    else -> null
+}
+
+/** And that of what is behind them. */
+@Composable
+internal fun groundOf(role: String): Color? = when (role) {
+    "surface", "subtle" -> colors.surface
+    "primary" -> colors.accentSoft
+    else -> tintOf(role)?.copy(alpha = .16f)
+}
+
 @Composable
 private fun style(l: Line): TextStyle {
     val t = MaterialTheme.typography
@@ -158,7 +191,7 @@ private fun style(l: Line): TextStyle {
         "h3" -> t.titleLarge.copy(fontSize = 18.sp, lineHeight = 25.sp, color = colors.strong)
         "code" -> t.bodyMedium.copy(fontFamily = mono, fontSize = 13.5.sp, color = colors.text)
         else -> t.bodyLarge.copy(color = colors.text)
-    }
+    }.let { b -> val f = l.row.scale; val c = l.row.tint?.let { tintOf(it) } ?: b.color; if (f == 1f) b.copy(color = c) else b.copy(color = c, fontSize = b.fontSize * f, lineHeight = b.lineHeight * f) }
     return if (l.row.done) base.copy(color = colors.faint, textDecoration = TextDecoration.LineThrough) else base
 }
 
@@ -187,7 +220,7 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
     val around = Modifier.fillMaxWidth().padding(top = top, bottom = 5.dp).heightIn(min = 24.dp)
     if (page.focus != l.id || !l.row.writable) {
         val code = l.row.kind == "code"
-        val shown = if (code) AnnotatedString(l.text) else rich(l.text) { link -> open(phone, link) }
+        val shown = if (code) AnnotatedString(l.text) else said(phone, l, rich(l.text) { link -> open(phone, link) })
         val laid = remember { arrayOfNulls<TextLayoutResult>(1) }
         val write = { at: Offset? ->
             if (l.row.writable) {
@@ -216,6 +249,24 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
     ) }
 }
 
+/** [text] with what somebody commented on marked: touching it opens the comments. */
+@Composable
+private fun said(phone: Phone, l: Line, text: AnnotatedString): AnnotatedString {
+    val quotes = phone.talks.now?.remarks.orEmpty().filter { it.block == l.id && !it.done && it.quote.isNotBlank() }.map { it.quote }
+    val c = colors
+    if (quotes.isEmpty()) return text
+    return remember(text, quotes, c) {
+        buildAnnotatedString {
+            append(text)
+            for (q in quotes) {
+                val words = pieces(q).joinToString("") { it.text }
+                val at = text.text.indexOf(words)
+                if (words.isNotEmpty() && at >= 0) addLink(LinkAnnotation.Clickable("comment", TextLinkStyles(SpanStyle(background = c.accentSoft, textDecoration = TextDecoration.Underline))) { phone.page?.talk = true }, at, at + words.length)
+            }
+        }
+    }
+}
+
 /** Where the [n]th letter of [shown] is in [raw], which has the marks too. */
 internal fun rawOffset(raw: String, shown: String, n: Int): Int {
     if (n >= shown.length) return raw.length
@@ -229,8 +280,7 @@ internal fun rawOffset(raw: String, shown: String, n: Int): Int {
 }
 
 internal fun open(phone: Phone, link: String) {
-    val page = link.removePrefix("folio://open/")
-    if (page != link) return phone.go(Place.Page(page.substringBefore('#')))
+    if (link.startsWith("folio:")) return phone.follow(link)
     // Only what a browser or the mail opens: a link in a note cannot start any other app.
     if (link.startsWith("https://") || link.startsWith("http://") || link.startsWith("mailto:")) runCatching {
         phone.getApplication<android.app.Application>().startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))

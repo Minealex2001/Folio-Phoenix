@@ -28,7 +28,7 @@ use serde_json::Value;
 use crate::editor::EditorEvent;
 use crate::page::{PageEvent, PageState, PageView, RowTarget};
 use crate::page_ext::ImgState;
-use crate::page_props::{Cover, HeaderMeta, Prop, PropType, Section, option_slot};
+use crate::page_props::{Cover, Drawn as _, HeaderMeta, Prop, PropType, Section, option_slot};
 use crate::theme::Theme;
 
 /// What the header's text editor is pointed at (the page's one `TextEditor`, as for the title).

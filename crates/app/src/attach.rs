@@ -367,12 +367,7 @@ fn trim_cache(dir: &Path, max: u64, age: Duration) {
     }
 }
 
-/// `http://` or `https://` and nothing else (no `file:`, `ftp:`, ...).
-pub fn is_http_url(url: &str) -> bool {
-    let u = url.trim();
-    let l = u.get(..8).unwrap_or(u).to_ascii_lowercase();
-    (l.starts_with("http://") || l.starts_with("https://")) && !u.chars().any(char::is_whitespace)
-}
+pub use folio_web::preview::is_http_url;
 
 /// File name of `url` in the cache: two independent 64-bit FNV-1a style hashes of the address.
 pub fn cache_name(url: &str) -> String {

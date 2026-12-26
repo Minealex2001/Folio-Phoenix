@@ -70,6 +70,15 @@
                     android:path="/i"
                     android:scheme="https" />
             </intent-filter>
+            <!-- A page or one of its blocks, from another app: `link_target` in crates/mobile/src/more.rs says what is one. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="open"
+                    android:scheme="folio" />
+            </intent-filter>
         </activity>
         <!-- The assistant of the phone. Android opens it for the button; its window is over whatever there is. -->
         <activity

@@ -271,6 +271,7 @@ pub fn step_anchor(view: View, anchor: i64, dir: i64) -> i64 {
     }
 }
 
+pub use folio_interop::dates::day_short;
 pub use crate::clock::{cap, month_names as months, month_names_short as months_short, weekday_names as weekdays, weekday_names_short as weekdays_short};
 
 /// The big title of a view and its small suffix ("Diciembre", "2026").
@@ -301,12 +302,6 @@ pub fn title(view: View, anchor: i64, first_wd: u32) -> (String, String) {
 pub fn day_title(day: i64) -> String {
     let (_, m, d) = civil_from_days(day);
     tr!("cal-clock-day-title", weekday = cap(weekdays()[weekday(day) as usize]), date = crate::clock::day_month(d as u32, m as u32))
-}
-
-/// "jue 10 dic".
-pub fn day_short(day: i64) -> String {
-    let (_, m, d) = civil_from_days(day);
-    tr!("cal-clock-day-short", weekday = weekdays_short()[weekday(day) as usize], day = d, month = months_short()[m as usize - 1])
 }
 
 // ------------------------------------------------------------------ per-day buckets

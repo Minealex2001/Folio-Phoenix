@@ -138,6 +138,7 @@ fun Panel(phone: Phone, page: PageState, open: Boolean, onClose: () -> Unit, onL
     var at by remember { mutableIntStateOf(0) }
     // Words of the page to comment on.
     LaunchedEffect(phone.talks.writing) { if (phone.talks.writing != null) at = TALK }
+    LaunchedEffect(page.talk) { if (page.talk) { page.talk = false; at = TALK; page.panel = true } }
     if (at == TALK && !phone.talks.can) at = 0
     AnimatedVisibility(open, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) { Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .55f)).pointerInput(Unit) { detectTapGestures { onClose() } }) }
     Box(Modifier.fillMaxSize(), Alignment.CenterEnd) {
@@ -216,7 +217,7 @@ private fun History(phone: Phone, page: PageState, onClose: () -> Unit) {
     }
 }
 
-private enum class Part { All, Icon, Cover, Tags, Template }
+private enum class Part { All, Icon, Cover, Template }
 
 /** What can be done with a page. */
 @Composable
@@ -232,7 +233,8 @@ fun PageMenu(phone: Phone, page: PageState, onClose: () -> Unit) {
                 if (page.writable) {
                     Item(tr("mobile-page-icon"), onClick = { part = Part.Icon }, lead = { Lead("smile") })
                     Item(tr("mobile-page-cover"), onClick = { part = Part.Cover }, lead = { Lead("image") })
-                    Item(tr("mobile-page-tags"), onClick = { part = Part.Tags }, lead = { Lead("tag") })
+                    if (page.description == null) Item(tr("editor-header-add-description"), onClick = { onClose(); page.describing = true }, lead = { Lead("align-left") })
+                    Item(tr("mobile-page-props"), onClick = { onClose(); page.asking = "" }, lead = { Lead("tag") })
                 }
                 Item(tr("mobile-page-below"), onClick = { onClose(); phone.newPage(page.id) }, lead = { Lead("file-plus") })
                 if (page.writable) {
@@ -241,14 +243,14 @@ fun PageMenu(phone: Phone, page: PageState, onClose: () -> Unit) {
                 }
                 Item(tr("mobile-copy-link"), onClick = {
                     onClose()
-                    c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", "folio://open/${page.id}"))
+                    c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", phone.notebook?.outside(page.id, null)))
                 }, lead = { Lead("link") })
+                if (page.mayLock) Item(tr(if (page.locked) "editor-header-unlock-page" else "editor-header-lock-page"), onClick = { onClose(); page.focus = null; page.flush(); page.set { lockPage(page.id, !page.locked) } }, lead = { Lead(if (page.locked) "lock-open" else "lock") })
                 if (phone.email != null && !phone.out) Item(tr("cloud-pub-menu"), onClick = { onClose(); phone.pages.show(page.id, page.title.orEmpty()) }, lead = { Lead("globe") })
                 if (page.writable) Item(tr("mobile-delete-page"), onClick = { onClose(); phone.trashPage(page.id) }, danger = true, lead = { Lead("trash-2") })
             }
             Part.Icon -> Icons(page) { page.set { setIcon(page.id, it) }; onClose() }
             Part.Cover -> Covers(page, photo) { page.set { setCover(page.id, it) }; onClose() }
-            Part.Tags -> Tags(page)
             Part.Template -> KeepStencil(phone, page, onClose)
         }
     }
@@ -285,13 +287,4 @@ private fun Covers(page: PageState, onPhoto: () -> Unit, onPick: (String?) -> Un
         Box(Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(12.dp)).background(colors.chip).clickable(role = Role.Button, onClick = onPhoto), Alignment.Center) { Glyph("image", tr("mobile-page-photo"), tint = colors.second) }
     }
     if (page.cover != null) TextBtn(tr("mobile-remove")) { onPick(null) }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Tags(page: PageState) {
-    var text by remember { mutableStateOf("") }
-    fun put(l: List<String>) = page.set { setTags(page.id, l) }
-    Field(text, tr("mobile-page-tags"), hint = tr("mobile-tag-hint"), focus = true, onDone = { if (text.isNotBlank()) { put(page.tags + text.trim()); text = "" } }) { text = it }
-    FlowRow(Modifier.fillMaxWidth().padding(vertical = 14.dp), Arrangement.spacedBy(7.dp), Arrangement.spacedBy(7.dp)) { for (t in page.tags) Chip(t, "x", true) { put(page.tags - t) } }
 }

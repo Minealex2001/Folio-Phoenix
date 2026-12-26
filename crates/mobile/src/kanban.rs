@@ -92,12 +92,24 @@ pub struct TaskMore {
     pub blocked: bool,
     pub blocked_reason: String,
     pub steps: Vec<TaskStep>,
+    /// `YYYY-MM-DD`.
+    pub start: Option<String>,
+    pub remind: bool,
+    /// How it repeats, an RRULE, and the day it counts from.
+    pub rule: Option<String>,
+    pub rule_day: String,
+    /// As it is read: «1 h 30 min».
+    pub estimate: String,
+    pub spent: String,
+    pub points: String,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct TaskStep {
     pub title: String,
     pub done: bool,
+    pub priority: Option<String>,
+    pub due: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
@@ -114,6 +126,35 @@ pub enum TaskAct {
     TickStep { n: u32, title: String },
     RenameStep { n: u32, title: String, to: String },
     DropStep { n: u32, title: String },
+    MoveStep { n: u32, title: String, up: bool },
+    StepPriority { n: u32, title: String, to: Option<String> },
+    /// `YYYY-MM-DD`.
+    StepDue { n: u32, title: String, day: Option<String> },
+    Start { day: Option<String> },
+    Remind { on: bool },
+    Repeat { rule: Option<String> },
+    /// As it is typed: «90», «1h30». Empty: none.
+    Estimate { text: String },
+    Spent { text: String },
+    Points { text: String },
+}
+
+fn minutes(text: &str) -> Res<Option<i64>> {
+    let t = text.trim();
+    if t.is_empty() { Ok(None) } else { tb::parse_minutes(t).map(Some).context("not a time") }
+}
+
+fn points(text: &str) -> Res<Option<f64>> {
+    let t = text.trim();
+    if t.is_empty() { Ok(None) } else { t.replace(',', ".").parse::<f64>().ok().filter(|p| p.is_finite() && *p >= 0.).map(Some).context("not a number") }
+}
+
+fn day_of(d: Option<String>) -> Res<Option<String>> {
+    d.map(|d| parse_iso(&d).map(iso).context("not a day")).transpose()
+}
+
+fn level(p: Option<String>) -> Option<&'static str> {
+    ["highest", "high", "medium", "low", "lowest"].into_iter().find(|k| Some(*k) == p.as_deref())
 }
 
 fn cards(all: &[Block]) -> Vec<Card> {
@@ -127,20 +168,33 @@ fn board(s: &Store, page: &str, block: &str) -> Res<(Vec<Block>, Block)> {
     Ok((all, b))
 }
 
+fn word(p: Preset) -> &'static str {
+    match p {
+        Preset::All => "all",
+        Preset::Open => "open",
+        Preset::Done => "done",
+        Preset::DueToday => "today",
+        Preset::ThisWeek => "week",
+        Preset::Overdue => "overdue",
+    }
+}
+
 struct Day {
     today: String,
     week_end: String,
     day: i64,
+    /// Only these: «today», «overdue»…
+    preset: Preset,
 }
 
 impl Day {
-    fn of(today: &str) -> Res<Day> {
+    fn of(today: &str, preset: Option<&str>) -> Res<Day> {
         let day = parse_iso(today).context("not a day")?;
-        Ok(Day { today: iso(day), week_end: iso(day + 6 - i64::from(weekday(day))), day })
+        Ok(Day { today: iso(day), week_end: iso(day + 6 - i64::from(weekday(day))), day, preset: Preset::ALL.into_iter().find(|p| Some(word(*p)) == preset).unwrap_or(Preset::All) })
     }
 
     fn view<'a>(&'a self, cfg: &'a Config) -> kb::View<'a> {
-        kb::View { cfg, group: cfg.group, sort: cfg.sort, preset: Preset::All, show_done: cfg.show_done, today: &self.today, week_end: &self.week_end, today_day: self.day }
+        kb::View { cfg, group: cfg.group, sort: cfg.sort, preset: self.preset, show_done: cfg.show_done, today: &self.today, week_end: &self.week_end, today_day: self.day }
     }
 }
 
@@ -305,22 +359,33 @@ fn task(s: &Store, page: &str, block: &str) -> Res<(Block, TaskData)> {
 
 #[uniffi::export]
 impl Notebook {
-    /// `today`: `YYYY-MM-DD`.
-    pub fn kanban(&self, page: String, block: String, today: String) -> Result<Kanban> {
+    /// `today`: `YYYY-MM-DD`. `only`: `open`, `done`, `today`, `week`, `overdue`, or everything.
+    #[uniffi::method(default(only = None))]
+    pub fn kanban(&self, page: String, block: String, today: String, only: Option<String>) -> Result<Kanban> {
         self.read(|s| {
             let (all, b) = board(s, &page, &block)?;
-            Ok(look(&b.text, &cards(&all), &Day::of(&today)?))
+            Ok(look(&b.text, &cards(&all), &Day::of(&today, only.as_deref())?))
         })
     }
 
-    pub fn kanban_act(&self, page: String, block: String, today: String, what: KanbanAct) -> Result<()> {
-        self.change(&page, None, |s| act(s, &page, &block, &Day::of(&today)?, what))
+    /// `only`: as it is being looked at, which says where a card is dropped.
+    #[uniffi::method(default(only = None))]
+    pub fn kanban_act(&self, page: String, block: String, today: String, what: KanbanAct, only: Option<String>) -> Result<()> {
+        self.change(&page, None, |s| act(s, &page, &block, &Day::of(&today, only.as_deref())?, what))
     }
 
     pub fn task_more(&self, page: String, block: String) -> Result<TaskMore> {
         self.read(|s| {
             let (_, d) = task(s, &page, &block)?;
+            let time = |m: Option<i64>| m.map(tb::fmt_minutes).unwrap_or_default();
             Ok(TaskMore {
+                start: d.start.as_deref().and_then(|s| s.get(..10)).map(String::from),
+                remind: d.reminder,
+                rule: d.repeat_rule(),
+                rule_day: iso(d.repeat_day(crate::calendar::today())),
+                estimate: time(d.estimate),
+                spent: time(d.time_spent),
+                points: d.story_points.map(|p| p.to_string()).unwrap_or_default(),
                 rich: d.description_doc().iter().any(|b| b.kind != "paragraph"),
                 title: d.title,
                 description: d.description,
@@ -328,7 +393,7 @@ impl Notebook {
                 assignee: d.assignee,
                 blocked: d.blocked,
                 blocked_reason: d.blocked_reason,
-                steps: d.subtasks.into_iter().map(|s| TaskStep { title: s.title, done: s.done }).collect(),
+                steps: d.subtasks.into_iter().map(|s| TaskStep { title: s.title, done: s.done, priority: s.priority.map(|p| kb::priority_key(p).to_string()), due: s.due.as_deref().and_then(|d| d.get(..10)).map(String::from) }).collect(),
             })
         })
     }
@@ -352,6 +417,20 @@ impl Notebook {
                 TaskAct::TickStep { n, title } => Edit::Subtask(step(n, &title)?),
                 TaskAct::RenameStep { n, title, to } => Edit::SubTitle(step(n, &title)?, to.trim().into()),
                 TaskAct::DropStep { n, title } => Edit::SubDelete(step(n, &title)?),
+                TaskAct::MoveStep { n, title, up } => {
+                    let from = step(n, &title)?;
+                    let to = if up { from.checked_sub(1) } else { Some(from + 1).filter(|t| *t < d.subtasks.len()) };
+                    let Some(to) = to else { return Ok(()) };
+                    Edit::SubMove { from, to }
+                }
+                TaskAct::StepPriority { n, title, to } => Edit::SubPriority(step(n, &title)?, level(to)),
+                TaskAct::StepDue { n, title, day } => Edit::SubDue(step(n, &title)?, day_of(day)?),
+                TaskAct::Start { day } => Edit::Start(day_of(day)?),
+                TaskAct::Remind { on } => Edit::Reminder(on),
+                TaskAct::Repeat { rule } => Edit::Repeat(rule.filter(|r| !r.trim().is_empty())),
+                TaskAct::Estimate { text } => Edit::Estimate(minutes(&text)?),
+                TaskAct::Spent { text } => Edit::TimeSpent(minutes(&text)?),
+                TaskAct::Points { text } => Edit::StoryPoints(points(&text)?),
             };
             edit(s, &page, &b, &[e])
         })

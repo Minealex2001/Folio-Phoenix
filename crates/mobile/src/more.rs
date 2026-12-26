@@ -75,7 +75,7 @@ pub struct UndoLook {
     pub redo: bool,
 }
 
-fn day(today: &str) -> i64 {
+pub(crate) fn day(today: &str) -> i64 {
     let n = |r: std::ops::Range<usize>| today.get(r).and_then(|s| s.parse::<i64>().ok());
     match (n(0..4), n(5..7), n(8..10)) {
         (Some(y), Some(m), Some(d)) => days_from_civil(y, m, d),
@@ -121,33 +121,6 @@ pub(crate) fn cover(extra: &Map<String, Value>) -> Option<Cover> {
         "color" => Cover { color: Some(v), picture: None },
         _ => Cover { color: None, picture: folio_store::attachments::attachment_hash_from_path(&v) },
     })
-}
-
-/// The properties with a value, in words, as the desktop's line under the title (`page_props.rs`).
-pub(crate) fn properties(extra: &Map<String, Value>) -> Vec<String> {
-    let of = |p: &Value| -> Option<String> {
-        if p.get("visibility").and_then(Value::as_str) == Some("hidden") {
-            return None;
-        }
-        let v = p.get("value").filter(|v| !v.is_null())?;
-        let name = p.get("name").and_then(Value::as_str).unwrap_or_default();
-        let words = match p.get("type").and_then(Value::as_str)? {
-            "checkbox" => return (v.as_bool() == Some(true)).then(|| format!("✓ {name}")),
-            "date" => {
-                let ms = v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))?;
-                // A day is kept as its midnight where it was written: the nearest one is that day.
-                iso_date((ms + 43_200_000).div_euclid(86_400_000))
-            }
-            "multi_select" => v.as_array()?.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
-            _ => v.as_str().map_or_else(|| v.to_string(), str::to_string),
-        };
-        (!words.trim().is_empty()).then(|| format!("{name}: {}", words.trim()))
-    };
-    extra.get("properties").and_then(Value::as_array).map(|a| a.iter().filter_map(of).collect()).unwrap_or_default()
-}
-
-pub(crate) fn tags(extra: &Map<String, Value>) -> Vec<String> {
-    extra.get("tags").and_then(Value::as_array).map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
 pub(crate) fn prefs(s: &Store) -> Res<Map<String, Value>> {
@@ -210,6 +183,100 @@ impl Notebook {
         self.write(|s| s.set_page_icon(&id, icon.as_deref().filter(|i| !i.trim().is_empty())).map(|_| ()))
     }
 
+    /// To the end of `parent`; without one, to the side of the others at the top.
+    pub fn move_page_to(&self, id: String, parent: Option<String>) -> Result<()> {
+        self.write(|s| {
+            let last = s.page_tree()?.into_iter().filter(|p| p.meta.parent_id == parent && p.meta.id != id).last().map(|p| p.meta.id);
+            s.move_page(&id, parent.as_deref(), last.as_deref())
+        })
+    }
+
+    /// One place up or down among its own.
+    pub fn step_page(&self, id: String, up: bool) -> Result<()> {
+        self.write(|s| {
+            let tree = s.page_tree()?;
+            let me = tree.iter().find(|p| p.meta.id == id).context("the page is gone")?;
+            let own: Vec<&str> = tree.iter().filter(|p| p.meta.parent_id == me.meta.parent_id).map(|p| p.meta.id.as_str()).collect();
+            let at = own.iter().position(|p| *p == id).context("the page is gone")?;
+            let after = match up {
+                true if at == 0 => return Ok(()),
+                true => at.checked_sub(2).map(|i| own[i]),
+                false => match own.get(at + 1) {
+                    Some(n) => Some(*n),
+                    None => return Ok(()),
+                },
+            };
+            s.move_page(&id, me.meta.parent_id.as_deref(), after)
+        })
+    }
+
+    pub fn create_folder(&self, parent: Option<String>, title: String) -> Result<String> {
+        self.write(|s| Ok(s.create_folder(parent.as_deref(), title.trim())?.id))
+    }
+
+    /// A page that is a folder keeps what it had written, for when it is a page again.
+    pub fn set_folder(&self, id: String, on: bool) -> Result<()> {
+        self.write(|s| s.set_page_field(&id, "isFolder", Some(Value::Bool(on))).map(|_| ()))
+    }
+
+    /// The folder goes to the trash and what it holds, one level up.
+    pub fn empty_folder(&self, id: String) -> Result<()> {
+        self.write(|s| s.dissolve_folder(&id).map(|_| ()))
+    }
+
+    /// The first one takes in all the pages there are.
+    pub fn create_section(&self, title: String) -> Result<String> {
+        self.write(|s| {
+            Ok(s.create_section(title.trim())?.id)
+        })
+    }
+
+    /// Its pages go to the end of `to`, or to the trash with it.
+    pub fn delete_section(&self, id: String, to: Option<String>) -> Result<()> {
+        self.write(|s| s.delete_section(&id, to.as_deref()))
+    }
+
+    /// The last section there is goes, and its pages are at the top as before there was any.
+    pub fn loose_section(&self, id: String) -> Result<()> {
+        self.write(|s| {
+            anyhow::ensure!(s.sections()?.iter().all(|x| x.id == id), "there are other sections");
+            s.set_page_field(&id, "isSection", None)?;
+            s.dissolve_folder(&id).map(|_| ())
+        })
+    }
+
+    /// Nobody writes in it until it is opened again.
+    pub fn lock_page(&self, id: String, on: bool) -> Result<()> {
+        self.write(|s| s.set_page_field(&id, "locked", on.then_some(json!(true))).map(|_| ()))
+    }
+
+    /// The block says the same as another one, called `id`, at the end of `to`: writing in one writes in both.
+    pub fn sync_block(&self, page: String, block: String, to: String, id: String) -> Result<()> {
+        ensure_synced(self, &page, &block)?;
+        self.change(&to, None, |s| {
+            let mut b = s.load_blocks(&page)?.into_iter().find(|b| b.id == block).context("the block is gone")?;
+            (b.id, b.depth) = (id, 0);
+            let last = s.load_blocks(&to)?.last().map(|b| b.id.clone());
+            s.insert_block_between(&to, last.as_deref(), None, &b)?;
+            page::refer(s, &to, &b)
+        })
+    }
+
+    /// It keeps what it says, and follows the others no longer.
+    pub fn unsync_block(&self, page: String, block: String) -> Result<()> {
+        self.change(&page, None, |s| {
+            let mut b = s.load_blocks(&page)?.into_iter().find(|b| b.id == block).context("the block is gone")?;
+            b.extra.remove(folio_store::SYNC_GROUP);
+            s.update_block_fields(&page, &block, &folio_store::BlockPatch { extra: Some(b.extra), ..Default::default() })?;
+            Ok(())
+        })
+    }
+
+    /// The address of a page, or of one of its blocks, for another app.
+    pub fn outside(&self, page: String, block: Option<String>) -> String {
+        format!("folio://open/{page}?n={}{}", self.id(), block.map(|b| format!("#{b}")).unwrap_or_default())
+    }
+
     /// One of the desktop's colours; `None` takes the cover away.
     pub fn set_cover(&self, id: String, color: Option<String>) -> Result<()> {
         self.write(|s| s.set_page_field(&id, "cover", color.map(|c| json!({ "kind": "color", "value": c }))).map(|_| ()))
@@ -220,10 +287,6 @@ impl Notebook {
             let path = store_picture(s, &bytes, &name)?;
             s.set_page_field(&id, "cover", Some(json!({ "kind": "image", "value": path }))).map(|_| ())
         })
-    }
-
-    pub fn set_tags(&self, id: String, tags: Vec<String>) -> Result<()> {
-        self.write(|s| s.set_page_field(&id, "tags", Some(json!(tags))).map(|_| ()))
     }
 
     /// The favourites there still are, in their order.
@@ -393,7 +456,8 @@ impl Notebook {
     }
 
     /// Dragged: right after `after`, or first.
-    pub fn place(&self, page: String, block: String, after: Option<String>) -> Result<()> {
+    /// `with`: those folded inside it, which go along.
+    pub fn place(&self, page: String, block: String, after: Option<String>, with: Vec<String>) -> Result<()> {
         self.change(&page, None, |s| {
             let all = s.load_blocks(&page)?;
             let others: Vec<&str> = all.iter().map(|b| b.id.as_str()).filter(|b| *b != block).collect();
@@ -406,6 +470,18 @@ impl Notebook {
             let most = at.checked_sub(1).and_then(|i| all.iter().find(|b| b.id == others[i])).map_or(0, |b| b.depth + 1);
             if let Some(b) = all.iter().find(|b| b.id == block).filter(|b| b.depth > most) {
                 s.update_block_fields(&page, &b.id, &BlockPatch { depth: Some(most), ..Default::default() })?;
+            }
+            let own = all.iter().find(|b| b.id == block).map_or(0, |b| b.depth);
+            let out = own.saturating_sub(most);
+            let mut last = block.clone();
+            for b in all.iter().filter(|b| with.contains(&b.id)) {
+                let now = s.load_blocks(&page)?;
+                let next = now.iter().skip_while(|x| x.id != last).skip(1).find(|x| x.id != b.id).map(|x| x.id.clone());
+                s.move_block(&page, &b.id, Some(&last), next.as_deref())?;
+                if out > 0 {
+                    s.update_block_fields(&page, &b.id, &BlockPatch { depth: Some(b.depth - out), ..Default::default() })?;
+                }
+                last = b.id.clone();
             }
             Ok(())
         })
@@ -441,12 +517,55 @@ impl Notebook {
     /// Something done to the blocks of `page`, that can be undone. `typed`: what was written in this block.
     pub(crate) fn change<T>(&self, page: &str, typed: Option<&str>, f: impl FnOnce(&mut Store) -> Res<T>) -> Result<T> {
         self.write(|s| {
+            let now = crate::notebook::now_ms();
+            if s.may(folio_store::roles::Action::Edit) {
+                lock(&self.keeper).before_first_edit(s, page, now);
+            }
             let before = s.load_blocks(page)?;
             let r = f(s)?;
+            lock(&self.keeper).tracker.note_edit(page, now);
             lock(&self.steps).note(page, before, s.load_blocks(page)?, typed);
             Ok(r)
         })
     }
+}
+
+fn ensure_synced(n: &Notebook, page: &str, block: &str) -> Result<()> {
+    n.change(page, None, |s| {
+        let mut b = s.load_blocks(page)?.into_iter().find(|b| b.id == block).context("the block is gone")?;
+        // As on the desktop: not what is one of a kind, nor what has a document of its own.
+        anyhow::ensure!(page::TEXTS.contains(&b.kind.as_str()) || matches!(b.kind.as_str(), "image" | "table" | "divider" | "equation" | "mermaid" | "bookmark" | "file" | "audio" | "video" | "embed"), "it cannot be in two places");
+        if b.extra.get(folio_store::SYNC_GROUP).and_then(Value::as_str).is_none_or(str::is_empty) {
+            b.extra.insert(folio_store::SYNC_GROUP.into(), folio_store::new_sync_group().into());
+            s.update_block_fields(page, block, &folio_store::BlockPatch { extra: Some(b.extra), ..Default::default() })?;
+        }
+        Ok(())
+    })
+}
+
+/// Where a `folio://` address goes.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LinkTarget {
+    pub page: String,
+    pub notebook: Option<String>,
+    pub block: Option<String>,
+}
+
+/// Anybody can write one, so it only ever navigates (on the desktop, `deep_link.rs`). `None`: it is not one of Folio's.
+#[uniffi::export]
+pub fn link_target(link: String) -> Option<LinkTarget> {
+    const HEAD: &str = "folio://open/";
+    let l = link.trim();
+    let ok = |s: &&str| !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_alphanumeric() || "-_.:".contains(c)) && !s.contains("..");
+    let rest = l.get(..HEAD.len()).filter(|h| h.eq_ignore_ascii_case(HEAD) && l.len() <= 512).map(|_| &l[HEAD.len()..])?;
+    let (rest, block) = rest.split_once('#').map_or((rest, None), |(r, b)| (r, Some(b)));
+    let (page, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let page = Some(page.trim_end_matches('/')).filter(ok)?;
+    if block.is_some_and(|b| !ok(&b)) {
+        return None;
+    }
+    let notebook = query.split('&').find_map(|p| p.strip_prefix("n=")).filter(ok);
+    Some(LinkTarget { page: page.into(), notebook: notebook.map(String::from), block: block.map(String::from) })
 }
 
 /// Where the blocks say it is.

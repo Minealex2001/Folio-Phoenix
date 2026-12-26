@@ -9,6 +9,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.folio.core.Clash
+import app.folio.core.ClashAnswer
+import app.folio.core.linkTarget
 import app.folio.core.Reach
 import app.folio.core.Moment
 import app.folio.core.Lost
@@ -103,6 +106,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
     var tree: List<PageRow> by mutableStateOf(emptyList())
         private set
     var recent: List<Recent> by mutableStateOf(emptyList())
+        private set
+    /** What was changed on two devices at once. */
+    var clashes: List<Clash> by mutableStateOf(emptyList())
         private set
     var open: List<Task> by mutableStateOf(emptyList())
         private set
@@ -261,6 +267,16 @@ class Phone(app: Application) : AndroidViewModel(app) {
         arrive()
     }
 
+    /** The block to go to once its page is there. */
+    var seek: String? by mutableStateOf(null)
+
+    /** A `folio://` address, from here or from another app: it only ever goes somewhere. */
+    fun follow(link: String) {
+        val t = linkTarget(link) ?: return
+        seek = t.block
+        if (t.notebook == null && notebook != null) go(Place.Page(t.page)) else goTo(t.notebook.orEmpty(), t.page)
+    }
+
     /** Asked for from the icon or the widget; it waits for the notebook. */
     private var asked: String? = null
     private var which: String? = null
@@ -311,7 +327,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
 
     private fun arrive() {
         val w = wanted ?: return
-        val nb = w.notebook
+        // Of the notebook that is open, whichever it is.
+        val nb = w.notebook.ifEmpty { if (place == Place.Opening) return; notebook?.id() ?: return run { wanted = null } }
         if (notebook?.id() == nb) {
             wanted = null
             if (w.only) return
@@ -706,6 +723,15 @@ class Phone(app: Application) : AndroidViewModel(app) {
     }
 
     /** Read again what the screens list. */
+    /** For the pictures of the screens. */
+    internal fun pretend(all: List<Clash>) { clashes = all }
+
+    fun settle(c: Clash, how: ClashAnswer) {
+        val n = notebook ?: return
+        page?.flush()
+        call(failed = { notice = tr("cloud-conflict-failed") }, f = { n.settle(c.id, how) }) { clashes = clashes.filter { it.id != c.id }; page?.reload(); look() }
+    }
+
     fun look() {
         val n = notebook ?: return
         looking?.cancel()
@@ -716,6 +742,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
             val met = withContext(calls) { runCatching { n.meetings() to n.meetingsLost() } }.getOrNull()
             if (met != null && notebook === n) { meetings = met.first; lost = met.second }
             readEvents(n)
+            withContext(calls) { runCatching { n.clashes() } }.getOrNull()?.let { if (notebook === n) clashes = it }
             r.getOrNull()?.let {
                 tree = it.tree
                 favorites = it.favorites

@@ -324,15 +324,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
         .into_any_element()
 }
 
-pub(crate) fn recurrence_label(r: &str) -> &'static str {
-    match r {
-        "daily" => folio_i18n::tr_static!("views-tasks-rec-daily"),
-        "weekly" => folio_i18n::tr_static!("views-tasks-rec-weekly"),
-        "monthly" => folio_i18n::tr_static!("views-tasks-rec-monthly"),
-        "yearly" => folio_i18n::tr_static!("views-tasks-rec-yearly"),
-        _ => folio_i18n::tr_static!("views-tasks-rec-repeats"),
-    }
-}
+pub(crate) use folio_interop::task_block::recurrence_label;
 
 // ------------------------------------------------------------------ the page side
 
