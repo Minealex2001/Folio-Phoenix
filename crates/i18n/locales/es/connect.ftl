@@ -143,3 +143,7 @@ connect-app-send-note = Podrá crear páginas en la libreta abierta y cambiar la
 connect-app-change = ¿Dejar que «{ $name }» cambie «{ $page }»?
 connect-app-change-note = Antes se guarda una versión en el historial.
 connect-add-channel = Añadir otro canal
+connect-say-comment = { $n ->
+    [one] Comentario nuevo en «{ $page }»
+   *[other] { $n } comentarios nuevos en «{ $page }»
+}

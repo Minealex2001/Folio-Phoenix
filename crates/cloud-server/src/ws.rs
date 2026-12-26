@@ -329,7 +329,8 @@ impl Conn {
 
     async fn push(&mut self, sink: &mut Sink, notebook: Uuid, batch: Vec<u8>) -> anyhow::Result<()> {
         // The counter, for the answer, even when the batch is refused.
-        let counter = folio_cloud_proto::seal::parse(&batch).map(|p| p.header.counter).unwrap_or(0);
+        let (counter, kind) = folio_cloud_proto::seal::parse(&batch).map_or((0, Kind::Batch), |p| (p.header.counter, p.header.kind));
+        let (kind, max) = if kind == Kind::Talk { (kind, crate::MAX_TALK.min(self.app.cfg.max_batch_bytes)) } else { (Kind::Batch, self.app.cfg.max_batch_bytes) };
         if let Err(reason) = self.app.rate_check(self.who.account) {
             self.app.metrics.refused();
             return send(sink, &ServerMsg::Rejected { notebook, counter, reason }).await;
@@ -340,7 +341,7 @@ impl Conn {
         let res = self
             .app
             .db(move |db| {
-                let (h, _) = match crate::check_sealed(db, &who, notebook, Kind::Batch, Some(&[]), &b2, app.cfg.max_batch_bytes) {
+                let (h, _) = match crate::check_sealed(db, &who, notebook, kind, Some(&[]), &b2, max) {
                     Ok(v) => v,
                     Err(r) => return Ok(Err((r, None))),
                 };

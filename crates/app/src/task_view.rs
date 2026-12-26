@@ -164,6 +164,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
     let mut meta = div().h(px(META_H)).mt(px(META_GAP)).flex().items_center().gap(px(2.)).min_w_0().overflow_hidden();
     // Date: always there (a faint folio_i18n::tr_static!("views-kanban-group-due") until hovered when none is set).
     let due = due_text(&t, today);
+    let dated = due.is_some();
     let due_color = if overdue {
         theme.danger_text
     } else if t.due_date().is_some_and(|d| d == clock.today_iso()) && !t.done() {
@@ -178,7 +179,9 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
         Some(d) => due_chip.text_color(due_color).child(SharedString::from(d)),
         None => due_chip.map(folio_ui::touch::hidden).group_hover(group.clone(), |s| s.visible()).child(folio_i18n::tr_static!("views-kanban-group-due")),
     };
-    meta = meta.child(due_chip);
+    // Those that only show under the pointer go last: before the others they would leave a hole.
+    let mut unset = Vec::new();
+    if dated { meta = meta.child(due_chip) } else { unset.push(due_chip) }
     match t.priority {
         Some(p) => {
             meta = meta.child(
@@ -189,7 +192,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
             )
         }
         None => {
-            meta = meta.child(
+            unset.push(
                 chip(("task-prio", ix), theme)
                     .on_click(open(rc))
                     .map(folio_ui::touch::hidden)
@@ -274,6 +277,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
                 .child(Icon::new(IconName::Bell).size(theme.icon_size * 0.8).color(theme.link)),
         );
     }
+    meta = meta.children(unset);
     if !t.subtasks.is_empty() {
         let done = t.subtasks.iter().filter(|s| s.done).count();
         meta = meta.child(div().flex_1()).child(

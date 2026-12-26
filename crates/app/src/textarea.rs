@@ -452,6 +452,11 @@ impl TextArea {
         self
     }
 
+    pub fn set_placeholder(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.placeholder = text.to_string().into();
+        cx.notify();
+    }
+
     pub fn value(&self) -> &str {
         &self.value
     }

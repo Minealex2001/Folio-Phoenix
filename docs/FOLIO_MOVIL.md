@@ -285,3 +285,8 @@ Maqueta: `crates/ui/mockup/asistente/`. Quill se abre con el botón del asistent
 - **Libreta:** la que está abierta en Folio o la última; con contraseña y cerrada, pide abrir Folio.
 - **Probado** con capturas (`Pictures.assistant`) y pruebas del núcleo. **Sin probar en un teléfono:** el botón lateral de Samsung,
   la voz, el teléfono bloqueado y cada acción de verdad. No hay «Hey Quill».
+
+## Comentarios y chat (2026-12-26)
+
+`crates/mobile/src/talk.rs`, `Talks.kt` y `ui/Talk.kt`: los comentarios de la página y el chat, en el panel de la página, con el punto de lo no leído y
+«Comentar» en la barra del editor. Las palabras comentadas no se marcan en el texto y con Folio cerrado no hay aviso. Sin probar en un teléfono.

@@ -23,6 +23,7 @@ mod kanban;
 mod rich;
 mod settings;
 mod share;
+mod talk;
 mod team;
 mod shelf;
 mod undo;
@@ -32,6 +33,7 @@ pub use passkey::{PasskeyDialog, PasskeyIn, PasskeyRow, PasskeySaid};
 pub use publish::{PageOut, PageSeen, PageWant, PagesOut, address_of, is_address, is_page_link};
 pub use settings::{Setting, SettingClash, SettingSaid, SettingsNow, Whose};
 pub use shelf::Shelved;
+pub use talk::{Remark, Spoken, Talk};
 pub use widgets::{BoardAt, NotebookHere};
 pub use share::{Face, Invited, Part, Person, Sent, Shared};
 
@@ -121,6 +123,8 @@ pub trait Listener: Send + Sync {
     fn invitations(&self, said: Vec<String>);
     /// Who is in the open notebook, or who has it open now, changed.
     fn people(&self);
+    /// Somebody said something in the open notebook.
+    fn said(&self);
     /// Another device changed these of the app's own: to be put here.
     fn settings(&self, came: Vec<settings::Setting>);
     /// What [`Folio::settings_now`] says changed.
@@ -590,7 +594,12 @@ impl Inner {
                 let Some(me) = me.upgrade() else { return };
                 let open = || lock(&me.open).as_ref().and_then(|n| n.cloud());
                 match ev {
-                    Ok(SyncEvent::Applied { notebook, pages, tree, .. }) if open() == Some(notebook) => me.listener.changed(pages.into_iter().collect(), tree),
+                    Ok(SyncEvent::Applied { notebook, pages, tree, talk, .. }) if open() == Some(notebook) => {
+                        me.listener.changed(pages.into_iter().collect(), tree);
+                        if talk {
+                            me.listener.said();
+                        }
+                    }
                     Ok(SyncEvent::Attachments { notebook }) if open() == Some(notebook) => me.listener.files(),
                     Ok(SyncEvent::SettingsChanged { .. }) => me.settings_sync(),
                     Ok(SyncEvent::InvitesChanged) => me.invites(),

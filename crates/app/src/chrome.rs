@@ -771,9 +771,9 @@ impl FolioApp {
         matches!(self.screens.main, MainView::Page | MainView::Preview)
     }
 
-    /// The side column can be seen: always over a page; on the other screens only Quill and «Compartir» use it.
+    /// The side column can be seen: always over a page; on the other screens only Quill, «Compartir» and the chat use it.
     pub(crate) fn side_panel_shown(&self) -> bool {
-        self.page_chrome() || self.panel_tab == crate::cloud::share::TAB_SHARE || (self.panel_tab == crate::quill::TAB_QUILL && self.screens.main != MainView::Quill)
+        self.page_chrome() || matches!(self.panel_tab, crate::cloud::share::TAB_SHARE | crate::cloud::talk::TAB_TALK) || (self.panel_tab == crate::quill::TAB_QUILL && self.screens.main != MainView::Quill)
     }
 
     // -- status bar ---------------------------------------------------------------------------------
@@ -865,12 +865,16 @@ impl FolioApp {
             return panel; // Quill beside another screen: just the column
         }
         let share = self.can_share(cx).then(|| RailItem::new(IconName::Users, folio_i18n::tr_static!("shell-chrome-share")));
+        let talk = self.can_talk(cx).then(|| RailItem::new(IconName::MessageSquare, folio_i18n::tr_static!("cloud-talk-title")).dot(self.talk_news()));
+        let mut tabs = vec![0, crate::side_screens::TAB_HISTORY];
+        tabs.extend(share.is_some().then_some(crate::cloud::share::TAB_SHARE));
+        tabs.extend(talk.is_some().then_some(crate::cloud::talk::TAB_TALK));
         let rail = PanelRail::new([
             RailItem::new(IconName::List, folio_i18n::tr_static!("shell-chrome-outline")),
             RailItem::new(IconName::History, folio_i18n::tr_static!("shell-chrome-history")),
-        ].into_iter().chain(share))
-        .active((open && !quill).then_some(self.panel_tab))
-        .on_select(move |ix, _, cx| me.update(cx, |this, cx| this.rail_select(ix, cx)));
+        ].into_iter().chain(share).chain(talk))
+        .active(tabs.iter().position(|t| open && !quill && *t == self.panel_tab))
+        .on_select(move |ix, _, cx| me.update(cx, |this, cx| this.rail_select(tabs[ix], cx)));
         div().h_full().flex_none().flex().child(panel).child(rail).into_any_element()
     }
 
@@ -883,6 +887,10 @@ impl FolioApp {
         if tab == crate::cloud::share::TAB_SHARE {
             // (one that is not in the cloud goes there first)
             self.cloud_share_open(cx);
+            return;
+        }
+        if tab == crate::cloud::talk::TAB_TALK {
+            self.talk_open(None, None, cx);
             return;
         }
         if !self.panel.is_open() {
@@ -904,6 +912,7 @@ impl FolioApp {
         let title = match self.panel_tab {
             crate::side_screens::TAB_HISTORY => folio_i18n::tr_static!("shell-chrome-history"),
             crate::cloud::share::TAB_SHARE => folio_i18n::tr_static!("shell-chrome-share"),
+            crate::cloud::talk::TAB_TALK => folio_i18n::tr_static!("cloud-talk-title"),
             crate::cloud::publish::TAB_PUBLISH => folio_i18n::tr_static!("cloud-pub-go"),
             _ => folio_i18n::tr_static!("shell-chrome-outline"),
         };
@@ -923,6 +932,12 @@ impl FolioApp {
             panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-history", self.panel_tab_epoch), t));
         } else if let (true, Some(body)) = (self.panel.mounted() && self.panel_tab == crate::cloud::share::TAB_SHARE, self.share_panel()) {
             panel = panel.child(folio_ui::motion::fade_in(div().w_full().child(body), folio_ui::motion::replay_id("panel-tab-share", self.panel_tab_epoch), t));
+        } else if let (true, Some(body)) = (self.panel.mounted() && self.panel_tab == crate::cloud::talk::TAB_TALK, self.talk_panel()) {
+            let (scroll, foot) = (body.read(cx).scroll.clone(), body.read(cx).foot(body.clone(), t, cx));
+            panel = panel.id("side-panel-talk").track_scroll(&scroll).child(folio_ui::motion::fade_in(div().w_full().child(body), folio_ui::motion::replay_id("panel-tab-talk", self.panel_tab_epoch), t));
+            if let Some(f) = foot {
+                panel = panel.footer(f);
+            }
         } else if let (true, Some(body)) = (self.panel.mounted() && self.panel_tab == crate::cloud::publish::TAB_PUBLISH, self.publish_panel()) {
             panel = panel.child(folio_ui::motion::fade_in(div().w_full().child(body), folio_ui::motion::replay_id("panel-tab-publish", self.panel_tab_epoch), t));
         } else if self.panel.mounted() {
@@ -1194,6 +1209,7 @@ impl FolioApp {
                         this.rail_select(tab, cx);
                     }))
                 };
+                let talk = self.can_talk(cx);
                 Menu::new()
                     .width(t.menu_width)
                     .entry(MenuItem::new(folio_i18n::tr_static!("common-undo")).icon(IconName::Undo2).shortcut(crate::wording::shortcut("Mod+Z")).disabled(!can_undo).on_click(cx.listener(|this, _, window, cx| {
@@ -1207,6 +1223,7 @@ impl FolioApp {
                     .entry(MenuSeparator)
                     .entry(section(folio_i18n::tr_static!("shell-chrome-outline"), IconName::List, 0, cx))
                     .entry(section(folio_i18n::tr_static!("shell-chrome-history"), IconName::History, crate::side_screens::TAB_HISTORY, cx))
+                    .map(|m| if talk { m.entry(section(folio_i18n::tr_static!("cloud-talk-title"), IconName::MessageSquare, crate::cloud::talk::TAB_TALK, cx)) } else { m })
                     .entry(MenuItem::new(folio_i18n::tr_static!("shell-search-graph-view")).icon(IconName::GitBranch).on_click(cx.listener(|this, _, _, cx| {
                         this.close_menu(cx);
                         this.open_graph(cx);
@@ -1446,6 +1463,7 @@ impl Render for FolioApp {
         crate::attach::set_synced(self.cloud.read(cx).syncs_open());
         let t = tokens(cx).clone();
         self.cloud_here(cx);
+        self.talk_follow(cx);
         // Nothing has had the keys yet (Folio just opened on Inicio): the shortcuts work from the start.
         if window.focused(cx).is_none() {
             window.focus(&self.keys_focus, cx);

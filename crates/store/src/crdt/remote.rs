@@ -23,7 +23,7 @@ use crate::store::{extra_to_sql, log_op, now_ms};
 
 const MAGIC: &[u8] = b"FOLIOCRDT1";
 /// A remote clock may be at most this far ahead of ours; later values are clamped (and logged).
-const MAX_CLOCK_AHEAD_MS: u64 = 10 * 60 * 1000;
+pub(crate) const MAX_CLOCK_AHEAD_MS: u64 = 10 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConflictKind {
@@ -124,6 +124,8 @@ pub struct CrdtImportReport {
     pub memory: bool,
     /// This person's known voices, or the speakers of their meetings, changed.
     pub voices: bool,
+    /// Somebody said something (`talk.rs`).
+    pub talk: bool,
     /// Calendar accounts deleted elsewhere, and where this device kept their password or token (`config.secret`): the
     /// app forgets it.
     pub accounts_gone: BTreeSet<(String, String)>,
@@ -219,6 +221,11 @@ pub enum ImportAuth<'a> {
     CurrentRoles,
     /// Exactly these members (ids as in the `members` table: account ids once synced).
     Writers(&'a std::collections::HashSet<String>),
+    /// These write the notebook, and those say something in it (`talk.rs`): the sender of a batch only, everyone in a
+    /// snapshot.
+    Shared { writers: &'a std::collections::HashSet<String>, speakers: &'a std::collections::HashSet<String> },
+    /// What this member says, and nothing else: the batches of a reader.
+    Talk(&'a str),
 }
 
 pub fn crdt_envelope_sender(bytes: &[u8]) -> Result<(String, String)> {
@@ -656,7 +663,7 @@ fn assign_sort_keys(kids: &[String], have: &HashMap<String, String>, plain: &Has
 // ------------------------------------------------------------------ Store API
 
 /// The envelope of `docs`, sent by `member` on `device`.
-pub(super) fn envelope(conn: &Connection, member: &str, device: &str, docs: Vec<(String, Vec<u8>)>) -> Result<Vec<u8>> {
+pub(crate) fn envelope(conn: &Connection, member: &str, device: &str, docs: Vec<(String, Vec<u8>)>) -> Result<Vec<u8>> {
         let mut peers: Vec<(u64, String, String)> = Vec::new();
         let wanted: HashSet<u64> = docs.iter().flat_map(|(_, b)| authors(b).unwrap_or_default()).collect();
         for (p, m, d) in io::all_peers(conn)? {
@@ -815,10 +822,10 @@ impl Store {
         }
         // Who wrote what: the peers we know keep their member; new ones are taken from the envelope.
         let mut claimed: HashMap<u64, (String, String)> = HashMap::new();
-        for (p, m, d) in &env.peers {
+        for (p, m, d) in env.peers.iter().filter(|(_, m, _)| !matches!(auth, ImportAuth::Talk(who) if m != who)) {
             claimed.insert(*p, (m.clone(), d.clone()));
         }
-        let may_write = |conn: &Connection, peer: u64| -> Result<bool> {
+        let may_write = |conn: &Connection, id: &str, peer: u64| -> Result<bool> {
             let member = match io::peer_member(conn, peer)? {
                 Some((m, _)) => m,
                 None => match claimed.get(&peer) {
@@ -826,9 +833,19 @@ impl Store {
                     None => return Ok(false),
                 },
             };
+            if let Some(whose) = crate::talk::member_of(id) {
+                return Ok(whose == member
+                    && match auth {
+                        ImportAuth::CurrentRoles => crate::members::role_of(conn, &member)?.is_some(),
+                        ImportAuth::Writers(w) => w.contains(&member),
+                        ImportAuth::Shared { speakers, .. } => speakers.contains(&member),
+                        ImportAuth::Talk(who) => who == member,
+                    });
+            }
             Ok(match auth {
+                ImportAuth::Talk(_) => false,
                 ImportAuth::CurrentRoles => matches!(crate::members::role_of(conn, &member)?, Some(Role::Owner | Role::Editor)),
-                ImportAuth::Writers(w) => w.contains(&member),
+                ImportAuth::Writers(w) | ImportAuth::Shared { writers: w, .. } => w.contains(&member),
             })
         };
         let mut docs: Vec<&(String, Vec<u8>)> = env.docs.iter().collect();
@@ -837,7 +854,8 @@ impl Store {
         let mut nb_created: Vec<String> = Vec::new();
         let mut ext_pages: Vec<String> = Vec::new();
         for (id, b) in docs {
-            if id.is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
+            let not_theirs = matches!(auth, ImportAuth::Talk(who) if crate::talk::member_of(id) != Some(who));
+            if not_theirs || id.is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
                 rep.rejected.push(id.clone());
                 continue;
             }
@@ -866,7 +884,7 @@ impl Store {
                     }
                     continue;
                 }
-                if !may_write(&tx, *p)? {
+                if !may_write(&tx, id, *p)? {
                     folio_log::warn("crdt: remote changes by a member without write rights refused", &[("doc", folio_log::text(id)), ("peer", folio_log::text(format!("{p:x}")))]);
                     ok = false;
                 }
@@ -948,6 +966,8 @@ impl Store {
                 }
             } else if id.starts_with("q:") {
                 super::own::materialize(&tx, st, &l.doc, id, &mut rep)?;
+            } else if let Some(m) = crate::talk::member_of(id) {
+                rep.talk |= crate::talk::materialize(&tx, &l.doc, m)?;
             } else if rec::is(id) {
                 let n = rec::materialize(&tx, &l.doc, id, &st.member)?;
                 rep.rows_changed += n;
@@ -1250,6 +1270,8 @@ impl Store {
             vv.sort();
             let body = if let Some((shape, _)) = ext::parse_id(&id) {
                 serde_json::to_string(&super::json::read_root(&doc.get_map("root"), shape).value)?
+            } else if crate::talk::member_of(&id).is_some() {
+                crate::talk::describe(&doc)
             } else if rec::is(&id) {
                 rec::describe(&doc)
             } else if id == nb::DOC {

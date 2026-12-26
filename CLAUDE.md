@@ -468,8 +468,9 @@ Bloque 7 hecho (2026-12-26): «Quién habló», instrucciones propias, Plan (`qu
 permanentes), flujos (`quill/flows_view.rs`, en `settings.notebook` como `flow.<id>`) y ayuda en la reunión (`quill/live_help.rs`). Bloque 8 hecho (2026-12-26): tareas de Jira, GitHub,
 GitLab, Trello y YouTrack en los dos sentidos (`crates/connect`, `crates/app/src/links/`), avisos a Slack, Teams y Discord (`links/notices.rs`) y páginas que envían otras apps
 (`folio_mcp::bridge`, `links/apps.rs`). La conexión va en la libreta (`link.<id>`, `chan.<id>`); la clave, solo en el llavero de cada equipo. Un servicio nuevo es otro `Tracker`.
-Sin probar con cuentas de verdad. Bloque 9 (comentarios y chat), maqueta aprobada: `crates/ui/mockup/conectar/`. **Música** (dueño, 2026-12-26): Spotify y Spotify Soloist con
-pantalla propia, letra, etc.; maqueta antes, y `docs/INVESTIGACION_MUSICA.md`. Las órdenes `/folio` de Slack y Teams, fuera de momento.
+Sin probar con cuentas de verdad. Bloque 9 (2026-12-26): comentarios y chat (`store/src/talk.rs`, `cloud/talk.rs`, `remarks.rs`; un documento por persona, `Kind::Talk` para quien solo lee);
+falta el repaso pantalla por pantalla. Un grosor de letra nuevo necesita su fuente en Linux y en la web (`tools/fonts/weights.py`). **Música** (dueño, 2026-12-26): Spotify y Spotify Soloist con
+pantalla propia, letra, etc.; maqueta aprobada (`crates/ui/mockup/musica/`), sin hacer; la letra, sin decidir (`docs/INVESTIGACION_MUSICA.md`). Las órdenes `/folio` de Slack y Teams, fuera de momento.
 
 ## Primer uso y acceso anticipado (decidido por el dueño el 2026-12-10)
 

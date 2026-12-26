@@ -962,6 +962,33 @@ CREATE TRIGGER templates_ad AFTER DELETE ON templates BEGIN
 END;
 ";
 
+/// Version 23: what the people of a shared notebook say (`talk.rs`). As in version 14, the history is read again.
+const TALK: &str = "
+DELETE FROM kv WHERE key IN ('local.sync.cursor', 'local.sync.counters');
+CREATE TABLE talk (
+  member TEXT NOT NULL,                    -- who said it
+  id     TEXT NOT NULL,
+  page   TEXT NOT NULL,                    -- '' = the chat, or an answer
+  block  TEXT NOT NULL,                    -- '' = the whole page
+  quote  TEXT NOT NULL,                    -- the text it is about
+  root   TEXT NOT NULL,                    -- the comment it answers, or ''
+  text   TEXT NOT NULL,
+  at     INTEGER NOT NULL,                 -- unix ms
+  edited INTEGER NOT NULL,
+  PRIMARY KEY (member, id)
+) WITHOUT ROWID;
+CREATE INDEX talk_page ON talk(page, root, at);
+CREATE INDEX talk_root ON talk(root) WHERE root <> '';
+CREATE INDEX talk_id ON talk(id);
+CREATE TABLE talk_done (
+  root   TEXT NOT NULL,
+  member TEXT NOT NULL,
+  done   INTEGER NOT NULL,
+  at     INTEGER NOT NULL,
+  PRIMARY KEY (root, member)
+) WITHOUT ROWID;
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -985,6 +1012,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "cal_joint", sql: CAL_JOINT },
     Migration { name: "search_extras", sql: SEARCH_EXTRAS },
     Migration { name: "templates", sql: TEMPLATES },
+    Migration { name: "talk", sql: TALK },
 ];
 
 pub fn latest_version() -> i64 {

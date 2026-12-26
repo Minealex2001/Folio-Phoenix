@@ -129,10 +129,16 @@ fun CoverBand(phone: Phone, cover: Cover, height: Dp, modifier: Modifier = Modif
     Box(whole.background(colors.sunken)) { b?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
 }
 
+/** What is said of the page, in the panel. */
+private const val TALK = 3
+
 /** At the other side: what the page has inside, how it was, and who names it. */
 @Composable
 fun Panel(phone: Phone, page: PageState, open: Boolean, onClose: () -> Unit, onLine: (Int) -> Unit) {
     var at by remember { mutableIntStateOf(0) }
+    // Words of the page to comment on.
+    LaunchedEffect(phone.talks.writing) { if (phone.talks.writing != null) at = TALK }
+    if (at == TALK && !phone.talks.can) at = 0
     AnimatedVisibility(open, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) { Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .55f)).pointerInput(Unit) { detectTapGestures { onClose() } }) }
     Box(Modifier.fillMaxSize(), Alignment.CenterEnd) {
         AnimatedVisibility(open, enter = slideInHorizontally(tween(280, easing = Ease)) { it }, exit = slideOutHorizontally(tween(220, easing = Ease)) { it }) {
@@ -144,11 +150,13 @@ fun Panel(phone: Phone, page: PageState, open: Boolean, onClose: () -> Unit, onL
                     IconBtn("align-left", tr("mobile-outline"), on = at == 0) { at = 0 }
                     IconBtn("history", tr("mobile-history"), on = at == 1) { at = 1 }
                     IconBtn("link", tr("mobile-links"), on = at == 2) { at = 2 }
+                    if (phone.talks.can) Dotted(phone.talks.news) { IconBtn("message-square", tr("cloud-talk-title"), on = at == TALK) { at = TALK } }
                     Spacer(Modifier.weight(1f))
                     IconBtn("x", tr("mobile-close"), onClick = onClose)
                 }
                 HorizontalDivider(color = colors.line)
                 AnimatedContent(at, label = "panel") { i ->
+                    if (i == TALK) return@AnimatedContent TalkPart(phone) { b -> page.lines.indexOfFirst { it.id == b }.let { if (it >= 0) onLine(it) } }
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 24.dp)) {
                         when (i) {
                             0 -> { Outline(page, onLine); Links(phone, page) }

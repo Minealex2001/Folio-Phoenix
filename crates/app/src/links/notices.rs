@@ -13,6 +13,8 @@ use crate::diag;
 
 /// What was already told, in the notebook and only on this device.
 const KV: &str = "local.links.told";
+/// The comments of the last days already told.
+const KV_SAID: &str = "local.links.said";
 /// A task without a time is told from this hour of its day.
 const MORNING: i64 = 9;
 /// More than these of the same kind at once are one message.
@@ -109,7 +111,8 @@ fn tell(ctx: &Ctx, chans: &[Chan]) -> anyhow::Result<Vec<(String, Option<String>
         let text = watch.write();
         super::job(ctx, "links: told", move |s| s.kv_set(KV, text.as_bytes())).map_err(|_| anyhow::anyhow!("not kept"))?;
     }
-    if happened.is_empty() {
+    let comments = new_comments(ctx, &s, clock.now_ms)?;
+    if happened.is_empty() && comments.is_empty() {
         return Ok(out);
     }
     for c in chans {
@@ -125,11 +128,36 @@ fn tell(ctx: &Ctx, chans: &[Chan]) -> anyhow::Result<Vec<(String, Option<String>
                 say.extend(lines(e, &list));
             }
         }
+        if c.events.contains(&Event::Comment) {
+            let mut pages: Vec<(&str, usize)> = Vec::new();
+            for (_, _, title) in comments.iter().filter(|(_, p, _)| under.as_ref().is_none_or(|u| u.contains(p))) {
+                match pages.iter_mut().find(|(t, _)| *t == title.trim()) {
+                    Some((_, n)) => *n += 1,
+                    None => pages.push((title.trim(), 1)),
+                }
+            }
+            say.extend(pages.into_iter().map(|(page, n)| tr!("connect-say-comment", n = n, page = page)));
+        }
         if !say.is_empty() {
             out.push((c.id.clone(), send(ctx, c, &say)));
         }
     }
     Ok(out)
+}
+
+/// What was said in the pages and not told yet. Some of it comes late, from a device that was not connected: it is known
+/// by what it is, not by when it was.
+fn new_comments(ctx: &Ctx, s: &folio_store::Store, now: i64) -> anyhow::Result<Vec<(String, String, String)>> {
+    const DAYS: i64 = 3 * 24 * 3_600_000;
+    let recent = s.talk_comments_since(now - DAYS)?;
+    let kept: Option<Vec<String>> = s.kv_get(KV_SAID)?.and_then(|b| serde_json::from_slice(&b).ok());
+    let ids: Vec<String> = recent.iter().map(|r| r.0.clone()).collect();
+    if kept.as_ref() != Some(&ids) {
+        let text = serde_json::to_vec(&ids)?;
+        super::job(ctx, "links: told", move |s| s.kv_set(KV_SAID, &text)).map_err(|_| anyhow::anyhow!("not kept"))?;
+    }
+    let Some(kept) = kept else { return Ok(Vec::new()) };
+    Ok(recent.into_iter().filter(|r| !kept.contains(&r.0)).collect())
 }
 
 /// Send some lines; why not, when it could not. Blocking.
@@ -153,7 +181,10 @@ pub fn send(ctx: &Ctx, c: &Chan, say: &[String]) -> Option<String> {
 /// A channel was connected: what happened until now is not news.
 pub fn forget_told(ctx: &Ctx) {
     if channels().iter().filter(|c| c.here()).count() <= 1 {
-        let _ = ctx.writer.run_job("links: told", |s| s.kv_delete(KV));
+        let _ = ctx.writer.run_job("links: told", |s| {
+            s.kv_delete(KV)?;
+            s.kv_delete(KV_SAID)
+        });
     }
 }
 

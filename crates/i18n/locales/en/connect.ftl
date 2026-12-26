@@ -143,3 +143,7 @@ connect-app-send-note = It will be able to create pages in the open notebook and
 connect-app-change = Let “{ $name }” change “{ $page }”?
 connect-app-change-note = A version is kept in the history first.
 connect-add-channel = Add another channel
+connect-say-comment = { $n ->
+    [one] New comment on “{ $page }”
+   *[other] { $n } new comments on “{ $page }”
+}

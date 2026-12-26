@@ -182,6 +182,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     val people = People(this)
     val crews = Crews(this)
     val pages = Pages(this)
+    val talks = Talks(this)
     /** The server of the account lets this app use its passkeys. */
     var passkeys by mutableStateOf(false)
     /** The open notebook is only of this phone because this person left it. */
@@ -207,7 +208,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
                     is Said.Sync -> { heard++; sync = it.now }
                     is Said.Ticked -> change { it.it.on(this) }
                     is Said.Invitations -> { people.heard(it.said); crews.heard() }
-                    Said.People -> people.changed()
+                    Said.People -> { people.changed(); talks.load() }
+                    Said.Talked -> talks.load()
                     is Said.Liked -> { synced.load(); quill.look(); if (it.language) respeak() }
                     Said.Synced -> synced.load()
                     Said.SignedOut -> {
@@ -462,6 +464,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         quill.leave()
         people.leave()
         pages.leave()
+        talks.leave()
         catching = false
         meeting = null
         treeOpen = false
@@ -686,6 +689,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         quill.leave()
         people.leave()
         pages.leave()
+        talks.leave()
         // What was written with no connection.
         pages.freshen(15_000)
         call(f = { staysOut() }, then = { out = it })

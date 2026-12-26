@@ -81,6 +81,8 @@
 //! **ManageMembers** (owner): `add_member`, `set_role`, `remove_member`, `transfer_ownership`
 //! (members.rs). **Leave** (editor, reader): `leave`.
 //!
+//! **Comment** (every member): `talk_say`, `talk_edit`, `talk_delete`, `talk_put_back`, `talk_settle` (talk.rs)
+//!
 //! **QuillData** (everyone: a reader may ask Quill; changes Quill makes to pages go through the
 //! page methods above and are checked there):
 //! - quill.rs: `quill_create_conversation`, `quill_rename_conversation`, `quill_update_conversation`,
@@ -163,7 +165,7 @@ impl fmt::Display for Role {
 pub enum Action {
     /// Read pages, search, export.
     Read,
-    /// Comment (when comments exist).
+    /// Comment and write in the chat.
     Comment,
     /// Create, edit, move and trash pages and blocks (and the rest of the notebook's content).
     Edit,

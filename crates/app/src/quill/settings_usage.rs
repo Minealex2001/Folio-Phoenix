@@ -429,13 +429,14 @@ impl QuillHub {
             .flex()
             .flex_col()
             .gap(px(2.))
+            .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(c.display_name()))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(t.space_1_5)
                     .min_w_0()
-                    .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(c.display_name()))
+                    .child(div().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(sub))
                     .when(local, |d| {
                         d.child(
                             div()
@@ -449,8 +450,7 @@ impl QuillHub {
                                 .child(tr!("quillset-usageset-free")),
                         )
                     }),
-            )
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(sub));
+            );
 
         // -- the numbers
         let counted = today.tokens() > 0 || month.tokens() > 0;

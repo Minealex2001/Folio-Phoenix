@@ -126,7 +126,7 @@ pub(crate) mod nb;
 pub(crate) mod own;
 pub(crate) mod page;
 pub(crate) mod rec;
-mod remote;
+pub(crate) mod remote;
 mod sync;
 pub(crate) mod text;
 pub(crate) mod values;
@@ -164,13 +164,13 @@ impl CrdtState {
         CrdtState { peer: io::device_peer(device), member: member.to_string(), device: device.to_string(), cache: Cache::default(), peer_recorded: false, own: None, parsed: fast::ParseCache::default(), last_flush: std::time::Duration::ZERO, place_hint: None }
     }
 
-    fn install(&mut self, docs: Vec<Loaded>) {
+    pub(crate) fn install(&mut self, docs: Vec<Loaded>) {
         for l in docs {
             self.cache.put(l.id, l.generation, l.doc);
         }
     }
 
-    fn record_peer(&mut self, conn: &Connection) -> Result<()> {
+    pub(crate) fn record_peer(&mut self, conn: &Connection) -> Result<()> {
         if !self.peer_recorded {
             io::record_peer(conn, self.peer, &self.member, &self.device)?;
             self.peer_recorded = true;

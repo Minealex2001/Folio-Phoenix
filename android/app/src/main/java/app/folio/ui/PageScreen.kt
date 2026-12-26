@@ -83,6 +83,7 @@ import androidx.compose.ui.zIndex
 import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
+import app.folio.Talks
 import app.folio.Place
 import app.folio.core.tr
 import kotlinx.coroutines.delay
@@ -122,6 +123,7 @@ fun PageScreen(phone: Phone, page: PageState) {
         seen = keyboard
     }
     BackHandler(page.chosen.isNotEmpty()) { page.chosen = emptySet() }
+    LaunchedEffect(page.id) { phone.talks.load() }
     LaunchedEffect(page.whole) { page.whole?.let { page.whole = null; phone.go(Place.Canvas(page.id, it, page.writable)) } }
     BackHandler(page.panel) { page.panel = false }
     val choosing = page.chosen.isNotEmpty()
@@ -138,7 +140,7 @@ fun PageScreen(phone: Phone, page: PageState) {
                     if (page.focus != null) IconBtn("check", tr("mobile-keyboard-hide"), on = true) { rest() }
                     else if (!page.gone) {
                         Faces(phone)
-                        IconBtn("panel-right", tr("mobile-panel")) { page.panel = true }
+                        Dotted(phone.talks.news) { IconBtn("panel-right", tr("mobile-panel")) { page.panel = true } }
                         IconBtn("ellipsis", tr("mobile-more")) { over = Over.Menu }
                     }
                 }
@@ -173,7 +175,7 @@ fun PageScreen(phone: Phone, page: PageState) {
             }
             AnimatedVisibility(choosing, enter = expandVertically(), exit = shrinkVertically()) { Chosen(page, { over = Over.MoveAll }) { over = Over.KindAll } }
             AnimatedVisibility(page.current != null, enter = expandVertically(), exit = shrinkVertically()) {
-                page.current?.let { l -> Tools(phone, page, l, { over = Over.Insert }, { over = Over.Kind }) { over = Over.Mention } }
+                page.current?.let { l -> Tools(phone, page, l, { over = Over.Insert }, { over = Over.Kind }, { block, words -> rest(); phone.talks.write(Talks.Writing.New(block, words)); page.panel = true }) { over = Over.Mention } }
             }
         }
         Panel(phone, page, page.panel, { page.panel = false }) { i -> page.panel = false; scope.launch { list.animateScrollToItem(i + 1) } }

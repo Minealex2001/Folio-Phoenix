@@ -38,6 +38,8 @@ sealed interface Said {
     data object SignedOut : Said
     data class Invitations(val said: List<String>) : Said
     data object People : Said
+    /** A comment, or something in the chat. */
+    data object Talked : Said
     /** Settings of the person's changed in another device, and are here already. */
     class Liked(val language: Boolean) : Said
     /** How sharing them goes. */
@@ -113,6 +115,7 @@ private class Ears(private val said: MutableSharedFlow<Said>, private val liked:
     override fun signedOut() { said.tryEmit(Said.SignedOut) }
     override fun invitations(said: List<String>) { this.said.tryEmit(Said.Invitations(said)) }
     override fun people() { said.tryEmit(Said.People) }
+    override fun said() { said.tryEmit(Said.Talked) }
     override fun settings(came: List<app.folio.core.Setting>) = liked(came)
     override fun settingsState() { said.tryEmit(Said.Synced) }
 }

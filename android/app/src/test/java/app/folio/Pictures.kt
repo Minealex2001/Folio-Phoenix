@@ -380,6 +380,26 @@ class Pictures {
             theme = "$t-"
             ui { phone.likes.theme(t); phone.people.invitations = listOf(invited); phone.people.faces = listOf(Face("Leo", 1u, page), Face("Eva", 2u, null)) }
             snap("people-home")
+            // What is said of the page, and the chat.
+            val now = System.currentTimeMillis()
+            fun word(id: String, who: String, text: String, min: Int, color: UInt = 1u, edited: Boolean = false) = app.folio.core.Spoken(id, who, color, text, now - min * 60_000L, edited)
+            val talk = app.folio.core.Talk(
+                true,
+                listOf(app.folio.core.Remark(word("1", "Leo", "¿No era a las 9:35?", 20), "x", "El tren es a las 9:05.", listOf(word("2", "", "Lo han adelantado", 12, 0u, true)), false), app.folio.core.Remark(word("3", "Eva", "Falta el presupuesto", 5, 2u), "", "", emptyList(), false), app.folio.core.Remark(word("4", "Leo", "Hecho", 90), "", "", emptyList(), true)),
+                listOf(word("5", "Leo", "He cambiado la hora del tren, mirad arriba", 9), word("6", "Leo", "Y llevo toallas", 8), word("7", "", "Visto. ¿Quién lleva las sábanas?", 3, 0u), word("8", "Eva", "Yo", 1, 2u)),
+                1u, 0u, 0u, now, null,
+            )
+            ui { phone.go(Place.Page(page)) }
+            ui { phone.talks.now = talk; phone.page!!.panel = true }
+            screen.onNodeWithContentDescription(tr("cloud-talk-title")).performClick()
+            rest(1200)
+            ui { phone.talks.now = talk }
+            snap("talk-comments")
+            tap(tr("cloud-talk-chat"))
+            ui { phone.talks.now = talk }
+            snap("talk-chat")
+            ui { phone.page!!.panel = false }
+            ui { phone.home() }
             ui { phone.people.show() }
             ui { phone.people.now = mine; phone.people.failed = null }
             snap("people-share")

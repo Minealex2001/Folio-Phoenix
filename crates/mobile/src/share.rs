@@ -102,7 +102,7 @@ pub(crate) struct Sharing {
     /// To teams.
     pub(crate) crews: Mutex<Vec<folio_sync::TeamInvitation>>,
     /// Who is in the open notebook, in the order of their colours.
-    people: Mutex<(Option<Uuid>, Vec<(Uuid, String)>)>,
+    pub(crate) people: Mutex<(Option<Uuid>, Vec<(Uuid, String)>)>,
     /// By device: whose it is and its page.
     here: Mutex<HashMap<Uuid, (Uuid, Option<String>)>>,
 }

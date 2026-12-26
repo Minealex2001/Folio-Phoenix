@@ -443,6 +443,7 @@ impl FolioApp {
             // an edit was tried on a locked page: say so, and offer to unlock it
             PageEvent::Locked if this.page.read(cx).is_reader() => this.toast_info(folio_i18n::tr!("cloud-share-read-only"), cx),
             PageEvent::Caret => this.cloud_here(cx),
+            PageEvent::Comment { block, quote } => this.talk_open(None, Some((block.clone(), quote.clone())), cx),
             PageEvent::Published => this.publish_page_open(cx),
             PageEvent::Locked => {
                 let unlock: crate::toasts::ToastFn = Rc::new(|this: &mut FolioApp, cx: &mut Context<FolioApp>| {

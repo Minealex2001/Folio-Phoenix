@@ -310,6 +310,7 @@ impl Store {
         tx.execute("DELETE FROM quill_shared", [])?;
         crate::history_share::forget(&tx)?;
         super::own::unlink(&tx)?;
+        crate::talk::unlink(&tx)?;
         tx.commit()?;
         self.crdt.own = None;
         self.crdt.cache.clear();

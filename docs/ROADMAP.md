@@ -525,7 +525,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 |---|---|---|---|---|
 | 21 | Salas de colaboración | A medias | En su lugar, libretas compartidas (C7): invitar, aceptar, papeles, quitar y abandonar funcionan por dentro; sin pantallas, la maqueta espera al dueño | Después (C7) |
 | 21 | Cifrado de extremo a extremo con código de unión | A medias | Invitación firmada, por enlace o correo, con un secreto que el servidor no ve; sin pantallas | Después (C7) |
-| 21 | Chat de sala cifrado | Falta | En la anterior no funcionaba con el backend Spring | Después |
+| 21 | Chat de sala cifrado | Hecho | Chat de la libreta compartida, de extremo a extremo; también en Android (sin probar en un teléfono) |  |
 | 21 | Contador de mensajes sin leer | Falta | | Después |
 | 21 | Subida de medios cifrados | Falta | | Después |
 | 21 | Descarga, descifrado y caché de medios | Falta | | Después |
@@ -1013,7 +1013,7 @@ No tienen sección propia, pero aparecen dentro de otras.
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
 | 15, 44 | Etiquetas y propiedades de página | Hecho | Propiedades de los 7 tipos de la app anterior; «Etiquetas» es una propiedad de selección múltiple (PR #40) | |
-| 37, 44 | Comentarios de página | Falta | Va con la colaboración | Después |
+| 37, 44 | Comentarios de página | Hecho | De unas palabras o de la página, con respuestas y «Resuelto» |  |
 | 44 | Permisos de página | Falta | Va con la colaboración | Después |
 | 37 | Panel de retroenlaces | Hecho | Pestaña «Enlaces», con menciones sin enlazar y enlaces rotos | |
 | 10, 42 | Galería de plantillas | Hecho | Solo escritorio y web |  |

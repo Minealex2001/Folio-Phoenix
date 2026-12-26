@@ -265,6 +265,11 @@ impl Roster {
         self.epochs.iter().filter(|e| e.epoch <= epoch).flat_map(|e| self.writers_at(e.epoch)).collect()
     }
 
+    /// Accounts that were members, readers included, at some epoch up to `epoch`: those who may have said something.
+    pub fn members_up_to(&self, epoch: u32) -> HashSet<Uuid> {
+        self.members.iter().filter(|m| self.epochs.iter().any(|e| e.epoch <= epoch && m.role_at(e.epoch).is_some())).map(|m| m.account).collect()
+    }
+
     /// Whether a batch sealed at `epoch` and stored as `seq` is in its epoch's window.
     pub fn in_window(&self, epoch: u32, seq: u64) -> bool {
         let Some(i) = self.epochs.iter().position(|e| e.epoch == epoch) else { return false };

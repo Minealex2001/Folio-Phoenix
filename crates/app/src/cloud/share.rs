@@ -32,6 +32,8 @@ pub struct ShareUi {
     invite: Option<(Entity<InviteDialog>, Subscription)>,
     /// To this account, not answered yet.
     invitations: Vec<Invitation>,
+    /// The notice of the one that has just come: opening it is an answer.
+    ready: Option<(Uuid, u64)>,
     /// The same, to a team.
     team_invitations: Vec<folio_sync::TeamInvitation>,
     /// The notice of each one on screen.
@@ -145,6 +147,7 @@ impl FolioApp {
     /// The window locks: nothing of a notebook stays on screen.
     pub(super) fn cloud_share_leave(&mut self, cx: &mut Context<Self>) {
         self.cloud_share_close(cx);
+        self.talk_leave(cx);
         self.cloud_ui.share.invite = None;
         self.cloud_ui.share.when_synced = false;
         self.cloud_people_leave(cx);
@@ -288,7 +291,8 @@ impl FolioApp {
         let (id, name) = (nb.id, name_of(nb));
         self.cloud.update(cx, |c, cx| c.with_account(move |a| async move { a.name_notebook(id, &name).await }, cx)).detach();
         let open: crate::toasts::ToastFn = Rc::new(move |this, cx| this.switch_notebook(&info.id, cx));
-        self.toast_until_pressed(tr!("cloud-share-ready", name = name_of(nb).as_str()), IconName::BookOpen, tr!("common-open"), open, NOTICE, cx);
+        let toast = self.toast_until_pressed(tr!("cloud-share-ready", name = name_of(nb).as_str()), IconName::BookOpen, tr!("common-open"), open, NOTICE, cx);
+        self.cloud_ui.share.ready = Some((id, toast));
         cx.notify();
     }
 
@@ -320,6 +324,9 @@ impl FolioApp {
     /// What the server says of the open notebook changed: who is in it, and what this person may do.
     fn cloud_people_follow(&mut self, cx: &mut Context<Self>) {
         let now = self.cloud.read(cx).open_status().map(|(id, s)| (id, s.map_or(0, |s| s.members), s.and_then(|s| s.role)));
+        if let Some((_, toast)) = self.cloud_ui.share.ready.take_if(|r| now.is_some_and(|n| n.0 == r.0)) {
+            self.dismiss_toast(toast, cx);
+        }
         let was = self.cloud_ui.share.of;
         if now == was {
             return;
@@ -371,6 +378,7 @@ impl FolioApp {
                         let names = this.cloud_people_names();
                         c.update(cx, |c, cx| c.set_people(names, cx));
                     }
+                    this.talk_people(cx);
                     this.cloud_here(cx);
                     this.cloud_peers(cx);
                     cx.notify();
@@ -384,6 +392,10 @@ impl FolioApp {
     /// The people of the open notebook, by account.
     pub(crate) fn cloud_people_names(&self) -> HashMap<String, String> {
         self.cloud_ui.share.people.iter().filter_map(|p| Some((p.account.to_string(), person(p.email.as_deref()?)))).collect()
+    }
+
+    pub(super) fn cloud_people(&self) -> Vec<SharedWith> {
+        self.cloud_ui.share.people.clone()
     }
 
     /// Whether people may show their calendars in the open notebook, or that they may.

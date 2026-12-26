@@ -168,6 +168,7 @@ mod emoji_pop;
 mod page_header;
 mod page_live;
 mod peers;
+mod remarks;
 mod page_header_pop;
 mod page_props;
 mod page_quill;

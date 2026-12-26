@@ -37,6 +37,7 @@ actions!(
         BackupNow,
         PanelOutline,
         PanelHistory,
+        PanelTalk,
         ThemeSystem,
         ThemeLight,
         ThemeDark,
@@ -184,6 +185,8 @@ pub struct State {
     pub tab: bool,
     /// The right panel's open section.
     pub panel: Option<usize>,
+    /// The notebook is shared: there is somebody to talk to.
+    pub talk: bool,
     pub theme: AppearancePref,
     pub zen: bool,
     pub back: bool,
@@ -218,6 +221,7 @@ impl State {
             notebook: unlocked && !app.in_memory,
             page,
             tab: app.tabs.active_index().is_some() || matches!(app.screens.main, crate::screens::MainView::Notebooks | crate::screens::MainView::Templates | crate::screens::MainView::Settings),
+            talk: app.talk_here(),
             panel: (app.panel.is_open() && app.page_chrome()).then_some(app.panel_tab),
             theme: app.settings.appearance,
             zen: app.zen.is_some(),
@@ -241,14 +245,15 @@ pub fn menus(s: &State) -> Vec<Top> {
     let panel = |label: &'static str, tab: usize, a: Box<dyn Action>| {
         Entry::Item(Item { label: label.into(), action: a, os: None, checked: s.panel == Some(tab), disabled: !s.page })
     };
+    let mut side = vec![
+        panel(folio_i18n::tr_static!("shell-menu-outline"), 0, Box::new(PanelOutline)),
+        panel(folio_i18n::tr_static!("shell-menu-history"), crate::side_screens::TAB_HISTORY, Box::new(PanelHistory)),
+    ];
+    if s.talk {
+        side.push(panel(folio_i18n::tr_static!("cloud-talk-title"), crate::cloud::talk::TAB_TALK, Box::new(PanelTalk)));
+    }
     let mut view = vec![
-        sub(
-            folio_i18n::tr_static!("shell-menu-right-panel"),
-            vec![
-                panel(folio_i18n::tr_static!("shell-menu-outline"), 0, Box::new(PanelOutline)),
-                panel(folio_i18n::tr_static!("shell-menu-history"), crate::side_screens::TAB_HISTORY, Box::new(PanelHistory)),
-            ],
-        ),
+        sub(folio_i18n::tr_static!("shell-menu-right-panel"), side),
         Entry::Sep,
         sub(
             folio_i18n::tr_static!("shell-menu-theme"),
@@ -687,6 +692,8 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
         panel(app, 0, cx);
     } else if on!(PanelHistory) {
         panel(app, crate::side_screens::TAB_HISTORY, cx);
+    } else if on!(PanelTalk) {
+        panel(app, crate::cloud::talk::TAB_TALK, cx);
     } else if on!(ThemeSystem) {
         theme(app, AppearancePref::System, window, cx);
     } else if on!(ThemeLight) {
@@ -795,7 +802,7 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
 macro_rules! window_actions {
     ($m:ident) => {
         $m!(SwitchNotebook, NewNotebook, ImportPages, ImportNotebook, RestoreBackup, ExportPage, BackupNow, PanelOutline,
-            PanelHistory, ThemeSystem, ThemeLight, ThemeDark, ThemeOled, ToggleFullScreen, SizeUp, SizeDown, SizeReset, GoHome, GoTasks,
+            PanelHistory, PanelTalk, ThemeSystem, ThemeLight, ThemeDark, ThemeOled, ToggleFullScreen, SizeUp, SizeDown, SizeReset, GoHome, GoTasks,
             GoCalendar, GoMeetings, RecordMeeting, PauseMeeting, ResumeMeeting, ToggleMicMute, ShowMeetingPopup,
             OpenMeetingPage, StopMeeting, ReleaseNotes, ReportBug, RequestFeature, OpenLogs, About, InstallWeb, CheckUpdates, Minimize,
             Zoom, ToggleAppMenu)
@@ -879,6 +886,7 @@ pub fn install(cx: &mut App) {
             page: false,
             tab: false,
             panel: None,
+            talk: false,
             theme: AppearancePref::System,
             zen: false,
             back: false,
@@ -939,6 +947,7 @@ mod tests {
             page: true,
             tab: true,
             panel: Some(0),
+            talk: true,
             theme: AppearancePref::Dark,
             zen: false,
             back: true,

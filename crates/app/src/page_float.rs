@@ -140,6 +140,12 @@ impl PageView {
         });
     }
 
+    fn comment_selection(&mut self, cx: &mut Context<Self>) {
+        let (Some((block, ..)), Some((text, sel))) = (self.caret(cx), self.editor_state(cx)) else { return };
+        let quote = crate::remarks::shown(&text, sel);
+        cx.emit(crate::page::PageEvent::Comment { block, quote });
+    }
+
     pub(crate) fn render_format_float(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !crate::prefs::FormatBar::current(cx).floating() {
             return None;
@@ -155,6 +161,43 @@ impl PageView {
         let sel = editor.selection_bounds()?;
         let t = tokens(cx).clone();
         let fmt = |what: Format| cx.listener(move |this: &mut Self, _, window, cx| this.format(what, window, cx));
+        let comment = self.commentable.then(|| {
+            folio_ui::tap("ff-comment")
+                .flex()
+                .items_center()
+                .gap(t.space_1_5)
+                .h(px(28.))
+                .px(t.space_2)
+                .rounded(t.radius_sm)
+                .text_size(t.text_sm)
+                .text_color(t.text)
+                .cursor_pointer()
+                .hover(|d| d.bg(t.surface_hover))
+                .child(Icon::new(IconName::MessageSquare).size(t.icon_md))
+                .child(tr!("cloud-talk-comment"))
+                .on_click(cx.listener(|this, _, _, cx| this.comment_selection(cx)))
+        });
+        // Who may only read can say something of it.
+        if editor.is_read_only() {
+            let bar = div()
+                .flex()
+                .p(t.space_1)
+                .bg(t.surface_raised)
+                .border_1()
+                .border_color(t.border)
+                .rounded(t.radius_md)
+                .shadow(t.shadow_raised())
+                .occlude()
+                .capture_any_mouse_down(|_, window, _| window.prevent_default())
+                .child(comment?);
+            let key = (f32::from(sel.origin.x) as i64) ^ ((f32::from(sel.origin.y) as i64) << 20);
+            let body = pop_in(bar, replay_id("comment-float", key as usize), &t);
+            return Some(
+                deferred(anchored().position(point(sel.left(), sel.top() - px(6.))).anchor(Anchor::BottomLeft).snap_to_window_with_margin(Edges::all(t.space_2)).child(body))
+                    .with_priority(1)
+                    .into_any_element(),
+            );
+        }
         let quill = crate::quill::inline_view::status(cx).on().then(|| {
             folio_ui::tap("ff-quill")
                 .flex()
@@ -188,7 +231,8 @@ impl PageView {
             // pressing the bar must not take the focus (and the selection) away from the block
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .children(quill)
-            .when(has_quill, |d| d.child(ToolbarSeparator))
+            .children(comment)
+            .when(has_quill || self.commentable, |d| d.child(ToolbarSeparator))
             .child(ToolbarButton::new("ff-bold", IconName::Bold).tooltip(tr!("editor-blocks-bold")).on_click(fmt(Format::Bold)))
             .child(ToolbarButton::new("ff-italic", IconName::Italic).tooltip(tr!("editor-blocks-italic")).on_click(fmt(Format::Italic)))
             .child(ToolbarButton::new("ff-code", IconName::Code).tooltip(tr!("editor-blocks-inline-code")).on_click(fmt(Format::Code)))

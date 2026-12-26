@@ -49,6 +49,7 @@ impl Listener for Ears {
         self.2.lock().unwrap().extend(came.into_iter().map(|s| (s.key, s.value)));
     }
     fn settings_state(&self) {}
+    fn said(&self) {}
 }
 
 struct Phone {
@@ -619,6 +620,18 @@ fn sharing_a_notebook() {
         leo.folio.here(true, Some(page.clone()), None, String::new(), 0);
         ana.folio.faces().iter().any(|f| f.name == "Leo" && f.page.as_ref() == Some(&page))
     });
+
+    // He cannot write in it, but he can talk of it.
+    there.comment(page.clone(), String::new(), "**Leche**".into(), "¿Cuánta?".into()).unwrap();
+    wait("she hears it", || nb.talk(Some(page.clone())).unwrap().new_here == 1);
+    let t = nb.talk(Some(page.clone())).unwrap();
+    assert!(t.can && t.news.unwrap().contains("Leo"));
+    assert_eq!((t.remarks[0].first.who.as_str(), t.remarks[0].quote.as_str()), ("Leo", "Leche"));
+    nb.talk_seen(Some(page.clone())).unwrap();
+    nb.answer_comment(t.remarks[0].first.id.clone(), "Dos".into()).unwrap();
+    nb.say_in_chat("Voy a las seis".into()).unwrap();
+    wait("he hears her", || there.talk(Some(page.clone())).unwrap().remarks[0].answers.len() == 1 && there.talk(None).unwrap().chat.len() == 1);
+    assert!(nb.talk(Some(page.clone())).unwrap().news.is_none());
 
     // Now he may write.
     let s = ana.folio.sharing().unwrap();

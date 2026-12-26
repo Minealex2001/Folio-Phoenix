@@ -157,7 +157,7 @@ private val LISTS = setOf("bullet", "numbered", "todo", "toggle")
 
 /** The bar over the keyboard: what it has first is what the block being written asks for. */
 @Composable
-fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: () -> Unit, onMention: () -> Unit) {
+fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: () -> Unit, onComment: (String, String) -> Unit, onMention: () -> Unit) {
     val picture = photo(page::picture)
     var words by remember { mutableStateOf(false) }
     val code = l.row.kind == "code"
@@ -175,6 +175,7 @@ fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: 
             Row(Modifier.fillMaxWidth().height(48.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (marks) {
                     if (!picked) { IconBtn("chevron-left", tr("mobile-back")) { words = false }; Between() }
+                    else if (phone.talks.can) IconBtn("message-square", tr("cloud-talk-comment")) { onComment(l.id, l.field.selection.let { s -> l.field.text.substring(s.min, s.max) }) }
                     IconBtn("bold", tr("mobile-block-bold")) { page.wrap(l, "**") }
                     IconBtn("italic", tr("mobile-block-italic")) { page.wrap(l, "*") }
                     IconBtn("strikethrough", tr("mobile-block-strike")) { page.wrap(l, "~~") }

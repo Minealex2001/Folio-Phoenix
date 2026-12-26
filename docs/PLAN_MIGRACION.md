@@ -1905,12 +1905,12 @@ estaba ya antes», no solo por MCP.
 | 2 | Solidez: búsqueda completa, libreta grande, integridad al abrir, pantalla de recuperación, imágenes remotas | Hecho (2026-12-25) |
 | 3 | Notas: plantillas, bloques sincronizados, importar HTML, exportar TXT, enlaces `folio://`, atajos globales y a medida | Hecho (2026-12-26) |
 | 4 | Medios: visor de PDF, vídeo y audio en la página, marcadores con título e icono | Hecho (2026-12-26) |
-| 5 | Inicio y aspecto: módulos que se ordenan y se ocultan, OLED, más acentos, iconos importados, ca, eu, gl y pt | Maqueta aprobada |
+| 5 | Inicio y aspecto: módulos que se ordenan y se ocultan, OLED, más acentos, iconos importados, ca, eu, gl y pt | Hecho (2026-12-26), menos los idiomas, que van al final |
 | 6 | Copias: WebDAV, carpeta de red, incrementales | Hecho (2026-12-25) |
-| 7 | Quill y reuniones: modo Plan, flujos, instrucciones propias, asistente en directo, métricas por hablante | A medias (2026-12-26): instrucciones y métricas hechas; lo demás, con la maqueta aprobada |
-| 8 | Integraciones: Google Calendar, Jira, GitHub, GitLab, Trello, YouTrack, Slack, Teams, Discord, control de medios | Maqueta aprobada |
-| Música | Spotify y Spotify Soloist, con buscador, letra y cola | Maqueta nueva antes |
-| 9 | Comentarios y chat al compartir, y repaso pantalla por pantalla | Maqueta aprobada |
+| 7 | Quill y reuniones: modo Plan, flujos, instrucciones propias, asistente en directo, métricas por hablante | Hecho (2026-12-26) |
+| 8 | Integraciones: Google Calendar, Jira, GitHub, GitLab, Trello, YouTrack, Slack, Teams, Discord | Hecho (2026-12-26), sin probar con cuentas de verdad |
+| Música | Spotify y Spotify Soloist, con buscador, letra y cola; control de medios | Maqueta aprobada (`musica/`, 2026-12-26); falta decidir la letra |
+| 9 | Comentarios y chat al compartir, y repaso pantalla por pantalla | Comentarios y chat, hechos (2026-12-26); falta el repaso |
 
 **Decidido por el dueño el 2026-12-26:** aprobadas las tres maquetas (`terminar/`, `quill-plan/` y `conectar/`). La música no se queda
 en los controles del sistema: conexión con **Spotify y Spotify Soloist**, con pantalla para elegir música, letra, etc., «como estaba
@@ -2063,8 +2063,21 @@ de momento. «Hacerlo» en un plan de Quill da permiso para todos sus pasos; bor
   Android las tareas se ven, pero no se sincronizan desde allí.
 - Fuera de momento: las órdenes `/folio` (dueño), el estado de los commits y las subtareas de Jira como subtareas (llegan como tarjetas; las listas de Trello sí son subtareas).
 
-### Bloque 9: comentarios y chat (sin hacer)
+### Bloque 9: comentarios y chat (hecho, 2026-12-26)
+
+- **Dónde:** panel derecho, «Comentarios y chat», solo en una libreta con más de una persona. Comentarios de la página abierta (de unas palabras,
+  con la barra que sale al seleccionar, o de la página entera), con respuestas, «Resuelto», volver a abrir y ver los resueltos; chat de la
+  libreta entera. Lo propio se edita y se borra, con «Deshacer». Las palabras comentadas se marcan en la página y, al poner el cursor en
+  ellas, se señala su comentario. Un punto en el icono dice que hay algo sin leer; también se avisa, sin decir qué se ha escrito.
+- **Quien solo lee también comenta y escribe en el chat**, y nada más: lo comprueban el almacén, el servidor y quien lo recibe
+  (`docs/FOLIO_CLOUD_CRIPTO.md`, «Comentarios y chat»).
+- **Dónde está:** `store/src/talk.rs` (migración 23), `Kind::Talk`, `sync/src/engine.rs`, `crates/app/src/cloud/talk.rs` y `remarks.rs`; en Android,
+  `crates/mobile/src/talk.rs`, `Talks.kt` y `ui/Talk.kt`. El aviso de comentarios a Slack, Teams y Discord (bloque 8) funciona desde ahora.
+- **Probado** en la app con dos cuentas contra un servidor de desarrollo (Linux, tema claro y oscuro, «Normal» y «Grande»). En el teléfono, sin probar: ahí las
+  palabras comentadas no se marcan en el texto (se ven en su comentario) y con Folio cerrado no hay aviso.
+- **De paso:** en Linux y en la web la negrita y los demás grosores no se veían (el motor de texto no mueve el eje de una fuente variable). Folio
+  lleva ahora los grosores de Inter como fuentes aparte (`tools/fonts/weights.py`), solo en esos sistemas.
 
 Maqueta `crates/ui/mockup/conectar/`, aprobada (2026-12-26). En sus notas está lo que ha cambiado fuera (Spotify, Jira y Teams, con las fuentes).
-Decidido por el dueño: Spotify y Spotify Soloist con pantalla propia (maqueta `crates/ui/mockup/musica/`, sin validar; `docs/INVESTIGACION_MUSICA.md`); las órdenes desde Slack
+Decidido por el dueño: Spotify y Spotify Soloist con pantalla propia (maqueta `crates/ui/mockup/musica/`, aprobada el 2026-12-26; la letra, sin decidir; `docs/INVESTIGACION_MUSICA.md`); las órdenes desde Slack
 o Teams, fuera de momento.

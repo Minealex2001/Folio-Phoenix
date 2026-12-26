@@ -312,3 +312,61 @@ async fn who_is_there_and_who_went() {
     assert_eq!(heard(&mut eb, da).await, None);
     b.engine.unwrap().stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_talks_and_a_reader_only_that() {
+    use folio_store::About;
+    let srv = Server::start(&[]);
+    let (mut a, page) = owner(&srv).await;
+    let mut b = Client::signup(&srv, "bea@example.test", "b").await;
+    let mut c = Client::signup(&srv, "carlos@example.test", "c").await;
+    let nb = a.publish().await;
+    a.add_member(nb, &b, Role::Editor).await;
+    a.add_member(nb, &c, Role::Reader).await;
+    a.start(nb).await;
+    for x in [&mut b, &mut c] {
+        x.join(nb).await;
+        x.start(nb).await;
+    }
+    let said = |x: &Client| x.read(|s| s.talk_chat(50).unwrap().into_iter().map(|m| m.text).collect::<Vec<_>>());
+    a.edit(|s| s.talk_say(About::Chat, "one").unwrap());
+    wait_until(T, "A's words at C", || said(&c) == ["one"]).await;
+    assert_eq!(c.read(|s| s.talk_unread().unwrap().chat), 1);
+    // The reader says something, and answers a comment.
+    let t = b.edit(|s| s.talk_say(About::Page { page: page.clone(), block: "b".into(), quote: "words".into() }, "Sure?").unwrap());
+    wait_until(T, "B's comment at C", || c.read(|s| s.talk_threads(&page).unwrap().len()) == 1).await;
+    c.edit(|s| s.talk_say(About::Chat, "two").unwrap());
+    c.edit(|s| s.talk_say(About::Answer { to: t.clone() }, "Yes").unwrap());
+    c.edit(|s| s.talk_settle(&t, true).unwrap());
+    for x in [&a, &b] {
+        wait_until(T, "C's words", || said(x) == ["one", "two"] && x.read(|s| s.talk_threads(&page).unwrap()[0].done)).await;
+    }
+    assert_eq!(a.read(|s| s.talk_threads(&page).unwrap()[0].answers[0].member.clone()), c.account.to_string());
+    // Sent once.
+    let n = srv.db().notebook(nb).unwrap().unwrap().head;
+    c.engine().nudge();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(srv.db().notebook(nb).unwrap().unwrap().head, n);
+
+    // A modified reader puts changes of the notebook in one: the server cannot tell, the others leave them out.
+    let keys = notebook_keys(&c, nb, 1).await;
+    let forged = c.store().lock().unwrap().crdt_export_all().unwrap();
+    let counter = c.device.next_counter().unwrap();
+    let sealed = seal::seal(Kind::Talk, &keys, c.device.signer(), counter, &[], &forged).unwrap();
+    srv.db().push(nb, c.device.id(), 1, counter, &sealed).unwrap();
+    let rows = a.read(|s| s.load_blocks(&page).unwrap().len());
+    a.edit(|s| s.talk_say(About::Chat, "three").unwrap());
+    wait_until(T, "A's words after it", || said(&b) == ["one", "two", "three"]).await;
+    assert_eq!(b.read(|s| s.load_blocks(&page).unwrap().len()), rows);
+
+    // Who comes later reads it all, and none of it is news.
+    let mut d = Client::signup(&srv, "dani@example.test", "d").await;
+    a.add_member(nb, &d, Role::Reader).await;
+    d.join(nb).await;
+    d.start(nb).await;
+    wait_until(T, "all of it at D", || said(&d) == ["one", "two", "three"] && d.read(|s| s.talk_threads(&page).unwrap().len()) == 1).await;
+    for x in [a, b, c, d] {
+        assert!(x.read(|s| s.check_crdt_consistency().unwrap()).is_empty());
+        x.engine.unwrap().stop().await;
+    }
+}

@@ -139,6 +139,8 @@ pub enum PageEvent {
     LinkBoard { block: String },
     /// «Mover a otra página» of a task block.
     MoveTask { block: String, title: String },
+    /// «Comentar» of the words selected: their block, and what they say.
+    Comment { block: String, quote: String },
     /// The mark of a published page was clicked.
     Published,
     /// Something that would change a locked page was tried: the window offers to unlock it.
@@ -325,6 +327,9 @@ pub struct PageView {
     pub(crate) editing: Option<u64>,
     /// Other people's cursors, by block.
     pub(crate) peers: std::collections::HashMap<String, Vec<crate::peers::Peer>>,
+    /// The words with a comment, by block; and whether there is somebody to comment for.
+    pub(crate) remarks: std::collections::HashMap<String, Vec<crate::remarks::Remark>>,
+    pub(crate) commentable: bool,
     pub(crate) editor: Option<(Entity<TextEditor>, Subscription)>,
     pub(crate) focus_handle: FocusHandle,
     /// Row heights (estimated / measured) behind the scrollbar thumb.
@@ -522,6 +527,8 @@ impl PageView {
             pending_first_frame: None,
             editing: None,
             peers: Default::default(),
+            remarks: Default::default(),
+            commentable: false,
             editor: None,
             focus_handle: cx.focus_handle(),
             heights,
@@ -1202,6 +1209,34 @@ impl PageView {
             self.peers = peers;
             cx.notify();
         }
+    }
+
+    pub(crate) fn set_remarks(&mut self, remarks: std::collections::HashMap<String, Vec<crate::remarks::Remark>>, cx: &mut Context<Self>) {
+        if self.remarks != remarks {
+            self.remarks = remarks;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_commentable(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.commentable != on {
+            self.commentable = on;
+            cx.notify();
+        }
+    }
+
+    /// The comment on the words where the cursor is.
+    pub(crate) fn remark_here(&self, cx: &App) -> Option<String> {
+        let (block, _, head) = self.caret(cx)?;
+        let (text, _) = self.editor_state(cx)?;
+        crate::remarks::at(&text, self.remarks.get(&block)?, head).map(|r| r.thread.clone())
+    }
+
+    /// Some of that block is on screen.
+    pub(crate) fn shows_block(&self, id: &str) -> bool {
+        let row = self.doc.blocks.iter().position(|b| b.id == id).and_then(|ix| self.row_for_block(ix));
+        let view = self.list_state.viewport_bounds();
+        row.and_then(|r| self.list_state.bounds_for_item(r)).is_some_and(|b| b.bottom() > view.top() && b.top() < view.bottom())
     }
 
     pub(crate) fn ensure_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextEditor> {
@@ -2011,12 +2046,19 @@ impl PageView {
         } else if let Some(&block_ix) = self.visible.get(row - HEADER_ROWS) {
             let block = &self.doc.blocks[block_ix];
             let peers = self.peers.get(&*block.id).cloned().unwrap_or_default();
+            let remarks = self.remarks.get(&*block.id).filter(|_| !matches!(block.kind, Kind::Code { .. } | Kind::Table)).cloned().unwrap_or_default();
             let editor = self
                 .editing
                 .filter(|&uid| uid == block.uid)
                 .and_then(|_| self.editor.as_ref())
                 .map(|(e, _)| {
                     let el = e.clone().into_any_element();
+                    let el = if remarks.is_empty() {
+                        el
+                    } else {
+                        let w = e.clone();
+                        crate::remarks::over(el, e.read(cx).text(), &remarks, move |head, cx| w.read(cx).bounds_at(head).map(|b| (b.origin, b.size.height)))
+                    };
                     if peers.is_empty() || matches!(block.kind, Kind::Code { .. } | Kind::Table) {
                         return el;
                     }
@@ -2073,6 +2115,7 @@ impl PageView {
                     kinds: crate::kinds::row_ui(self, block),
                     still: tk.reduce_motion,
                     peers,
+                    remarks,
                 },
             );
             let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);

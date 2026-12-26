@@ -187,6 +187,8 @@ pub struct RowCtx<'a> {
     pub still: bool,
     /// Other people's cursors in its text.
     pub peers: Vec<crate::peers::Peer>,
+    /// The words of it with a comment.
+    pub remarks: Vec<crate::remarks::Remark>,
 }
 
 /// What an image block needs to draw itself.
@@ -216,6 +218,12 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
             return div().flex_1().min_w_0().child(editor).into_any_element();
         }
         let (el, layout, spans) = rich_text_dir(block, theme, muted_strike, rc.dir.as_deref());
+        let el = if rc.remarks.is_empty() {
+            el
+        } else {
+            let (l, s, src, parsed) = (layout.clone(), spans.clone(), block.source.clone(), crate::markup::parse(&block.source));
+            crate::remarks::over(el, &block.source, &rc.remarks, move |head, _| crate::peers::in_layout(l.clone(), &src, &parsed, &s, head))
+        };
         let el = if rc.peers.is_empty() {
             el
         } else {

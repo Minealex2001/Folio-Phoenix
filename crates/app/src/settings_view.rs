@@ -601,8 +601,9 @@ impl SettingsView {
         );
         if !cfg!(target_arch = "wasm32") {
             let b = Button::new("set-accent-system", folio_i18n::tr_static!("data-prefs-accent-system")).sm();
-            let b = if now == Accent::System { b } else { b.outline() };
-            row = row.child(b.on_click(cx.listener(|this, _, _, cx| this.change(|s| s.accent = Accent::System, cx))));
+            // (the same ring as the colours')
+            let ring = div().p(px(2.)).rounded(t.radius_md).border_2().border_color(if now == Accent::System { t.text_strong } else { gpui::transparent_black() });
+            row = row.child(ring.child(b.outline().on_click(cx.listener(|this, _, _, cx| this.change(|s| s.accent = Accent::System, cx)))));
         }
         let under = if let Accent::Own(c) = now {
             let hue = gpui::Hsla::from(gpui::rgb(c)).h;

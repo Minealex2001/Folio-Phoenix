@@ -86,6 +86,7 @@ impl Store {
                 bad.extend(super::rec::plan(conn, &doc, id, &self.actor.member)?.iter().map(|c| format!("{id}: {} differs", c.name())));
             }
         }
+        bad.extend(crate::talk::differs(conn)?);
         let docs: Vec<String> = conn.prepare("SELECT doc_id FROM crdt_docs WHERE doc_id LIKE 'page:%'")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         for id in docs {
             let pid = &id["page:".len()..];

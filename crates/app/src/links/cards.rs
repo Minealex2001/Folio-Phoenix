@@ -658,7 +658,7 @@ impl LinkCards {
         }
         let mut events = SettingsGroup::new();
         // (comments are told when there are comments)
-        for e in Event::ALL.into_iter().filter(|e| *e != Event::Comment) {
+        for e in Event::ALL {
             let text = match e {
                 Event::Due => tr!("connect-event-due"),
                 Event::New => tr!("connect-event-new"),

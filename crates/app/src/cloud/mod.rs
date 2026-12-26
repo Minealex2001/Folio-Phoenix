@@ -38,6 +38,7 @@ pub(crate) mod publish_ui;
 pub mod settings_ui;
 pub mod share;
 pub mod share_dialog;
+pub mod talk;
 pub(crate) mod space_dialog;
 pub mod status_ui;
 pub mod sync_dialog;
