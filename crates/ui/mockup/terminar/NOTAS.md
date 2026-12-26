@@ -1,6 +1,6 @@
 # Notas, medios e Inicio: notas de la maqueta (2026-12-25)
 
-**Pendiente de que la valide el dueño.** Bloques 3, 4 y 5 de «Terminar la migración». Sobre capturas de la app de ese día.
+**Aprobada por el dueño (2026-12-26).** Bloques 3, 4 y 5 de «Terminar la migración». Sobre capturas de la app de ese día.
 
 | Pantalla | Qué hacía la app antigua | Qué cambia |
 |---|---|---|

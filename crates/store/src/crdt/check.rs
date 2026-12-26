@@ -81,7 +81,7 @@ impl Store {
             }
             live_in_nb = Some(alive);
         }
-        for id in [super::rec::CAL, super::rec::PREFS] {
+        for id in super::rec::DOCS {
             if let Some(doc) = io::load_plain(conn, id)? {
                 bad.extend(super::rec::plan(conn, &doc, id, &self.actor.member)?.iter().map(|c| format!("{id}: {} differs", c.name())));
             }

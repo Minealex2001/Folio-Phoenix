@@ -133,6 +133,8 @@ pub fn port(cx: &mut App) -> Rc<dyn ClipboardPort> {
 /// whose clipboard text is still that Markdown recreates the blocks (kinds, depth, extra, tables,
 /// pictures) instead of pasting the text.
 struct BlockClip {
+    /// One block of a synced group: a paste joins the group.
+    synced: bool,
     text: String,
     blocks: Vec<Block>,
 }
@@ -141,6 +143,12 @@ impl Global for BlockClip {}
 
 fn normalise(s: &str) -> String {
     s.replace("\r\n", "\n")
+}
+
+/// Put a synced block on the clipboard, with `text` for other apps.
+pub fn copy_synced_block(b: Block, text: String, cx: &mut App) {
+    port(cx).write(ClipboardItem::new_string(text.clone()), cx);
+    cx.set_global(BlockClip { synced: true, text: normalise(&text), blocks: vec![b] });
 }
 
 /// Whether `text` is what the last block copy wrote to the clipboard.
@@ -473,7 +481,7 @@ impl PageView {
 
     /// Run a document edit that keeps the selection mode (the page stays unfocused from the
     /// text): mirrors the change into the list like `structural`, but puts no caret anywhere.
-    fn structural_quiet<R>(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Doc, u64) -> Option<R>) -> Option<R> {
+    pub(crate) fn structural_quiet<R>(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Doc, u64) -> Option<R>) -> Option<R> {
         if self.hdr.locked {
             self.locked_notice(cx);
             return None;
@@ -573,7 +581,7 @@ impl PageView {
         let text = to_markdown(&blocks);
         let core: Vec<Block> = blocks.iter().map(|b| b.to_core()).collect();
         port(cx).write(ClipboardItem::new_string(text.clone()), cx);
-        cx.set_global(BlockClip { text: normalise(&text), blocks: core });
+        cx.set_global(BlockClip { synced: false, text: normalise(&text), blocks: core });
         true
     }
 
@@ -591,10 +599,15 @@ impl PageView {
     /// edited; an empty block is replaced). Returns false when the clipboard does not hold them.
     pub(crate) fn paste_blocks(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(text) = port(cx).read(cx).and_then(|i| i.text()) else { return false };
-        let items: Vec<Block> = match cx.try_global::<BlockClip>() {
-            Some(c) if c.text == normalise(&text) => c.blocks.clone(),
+        let (mut items, synced) = match cx.try_global::<BlockClip>() {
+            Some(c) if c.text == normalise(&text) => (c.blocks.clone(), c.synced),
             _ => return false,
         };
+        if synced {
+            self.synced_changed();
+        } else {
+            items.iter_mut().for_each(|b| drop(b.extra.remove(folio_store::SYNC_GROUP)));
+        }
         self.insert_blocks(items, window, cx)
     }
 

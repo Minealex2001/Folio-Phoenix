@@ -34,6 +34,8 @@ use crate::page::PageView;
 /// Download at most this much of a page (the tags we read sit in `<head>`).
 const HTML_MAX: usize = 512 * 1024;
 const JSON_MAX: usize = 256 * 1024;
+const PICTURE_MAX: usize = 6 * 1024 * 1024;
+const ICON_MAX: usize = 512 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(12);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -359,6 +361,62 @@ fn host_for_log(url: &str) -> String {
 pub fn load(url: &str, cache_dir: Option<&Path>) -> Result<Fetched> {
     let t0 = web_time::Instant::now();
     let url = url.trim();
+    let preview = ask(url)?.0;
+    let image = preview.thumbnail_url.as_deref().and_then(|t| attach::fetch_remote(t, cache_dir).ok()).map(|l| l.image);
+    crate::diag::debug(
+        "embed: preview loaded",
+        &[("host", crate::diag::text(host_for_log(url))), ("title", preview.title.is_some().into()), ("thumbnail", image.is_some().into()), ("ms", crate::diag::since(t0))],
+    );
+    Ok(Fetched { preview, image })
+}
+
+/// What a bookmark keeps of its web, asked once.
+pub struct Kept {
+    pub preview: Preview,
+    /// The bytes of its picture and of its icon.
+    pub image: Option<Vec<u8>>,
+    pub icon: Option<Vec<u8>>,
+}
+
+/// Blocking: run it off the UI thread.
+pub fn keep(url: &str) -> Result<Kept> {
+    let url = url.trim();
+    let (preview, icon) = ask(url)?;
+    let bytes = |u: Option<String>, max| u.and_then(|u| get(&u, "image/*", max).ok()).filter(|b| attach::loaded_from_bytes(b.clone()).is_ok());
+    let image = bytes(preview.thumbnail_url.clone(), PICTURE_MAX);
+    let icon = bytes(icon.or_else(|| resolve(url, "/favicon.ico")), ICON_MAX);
+    Ok(Kept { preview, image, icon })
+}
+
+/// The address of the icon a page says it has, the largest one.
+fn icon_of(html: &str, base: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let mut best: Option<(u32, String)> = None;
+    let mut from = 0;
+    while let Some(i) = lower[from..].find("<link") {
+        let start = from + i + 5;
+        let Some(len) = html[start..].find('>') else { break };
+        from = start + len;
+        let a = attrs(&html[start - 1..from]);
+        let get = |k: &str| a.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        let rel = get("rel").unwrap_or_default().to_ascii_lowercase();
+        if !rel.split_whitespace().any(|r| r == "icon" || r == "apple-touch-icon") {
+            continue;
+        }
+        let Some(href) = get("href").and_then(|v| resolve(base, &decode_entities(v))) else { continue };
+        let said = get("sizes").and_then(|s| s.split(['x', 'X']).next()?.trim().parse().ok());
+        let size = said.unwrap_or(if rel.contains("apple") { 180 } else { 16 });
+        if best.as_ref().is_none_or(|b| size > b.0) {
+            best = Some((size, href));
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// The preview of `url` and the address of its icon.
+fn ask(url: &str) -> Result<(Preview, Option<String>)> {
+    let t0 = web_time::Instant::now();
+    let mut icon = None;
     let svc = service(url);
     let from_oembed = oembed_endpoint(url, &svc).and_then(|ep| {
         get(&ep, "application/json", JSON_MAX)
@@ -373,7 +431,9 @@ pub fn load(url: &str, cache_dir: Option<&Path>) -> Result<Fetched> {
             let body = get(url, "text/html,application/xhtml+xml", HTML_MAX).inspect_err(|e| {
                 crate::diag::warn("embed: could not load a preview", &[("host", crate::diag::text(host_for_log(url))), ("error", crate::diag::err(e)), ("ms", crate::diag::since(t0))]);
             })?;
-            let mut p = parse_html(&String::from_utf8_lossy(&body), url);
+            let html = String::from_utf8_lossy(&body);
+            icon = icon_of(&html, url);
+            let mut p = parse_html(&html, url);
             match svc {
                 Service::Vimeo => p.kind = Media::Video,
                 Service::Spotify => p.kind = Media::Audio,
@@ -387,12 +447,7 @@ pub fn load(url: &str, cache_dir: Option<&Path>) -> Result<Fetched> {
     {
         preview.thumbnail_url = Some(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"));
     }
-    let image = preview.thumbnail_url.as_deref().and_then(|t| attach::fetch_remote(t, cache_dir).ok()).map(|l| l.image);
-    crate::diag::debug(
-        "embed: preview loaded",
-        &[("host", crate::diag::text(host_for_log(url))), ("title", preview.title.is_some().into()), ("thumbnail", image.is_some().into()), ("ms", crate::diag::since(t0))],
-    );
-    Ok(Fetched { preview, image })
+    Ok((preview, icon))
 }
 
 // ------------------------------------------------------------------ session state
@@ -532,6 +587,13 @@ impl PageView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_largest_icon_of_a_page() {
+        let html = r#"<head><link rel="stylesheet" href="a.css"><link rel="shortcut icon" href="/f.ico"><LINK REL='icon' sizes='96x96' href='img/f.png?a=1&amp;b=2'><link rel=icon sizes=32x32 href=/g.png></head>"#;
+        assert_eq!(icon_of(html, "https://a.example/b/c").as_deref(), Some("https://a.example/b/img/f.png?a=1&b=2"));
+        assert_eq!(icon_of("<link rel=preload href=x>", "https://a.example"), None);
+    }
     use std::io::Write;
     use std::net::TcpListener;
 

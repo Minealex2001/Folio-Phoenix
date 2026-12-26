@@ -410,23 +410,12 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
     } else {
         body
     };
-    // Blocks that share their content with others (`syncGroupId`) carry a small mark.
-    let synced = block.extra.get("syncGroupId").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty());
     div()
         .relative()
         .w_full()
         .py(theme.block_gap)
         .pl(theme.indent_per_depth * block.depth as f32)
         .child(body)
-        .when(synced, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .top(theme.block_gap + px(2.))
-                    .right(px(-22.))
-                    .child(Icon::new(IconName::RefreshCw).size(theme.icon_size * 0.75).color(theme.text_faint)),
-            )
-        })
         .into_any_element()
 }
 

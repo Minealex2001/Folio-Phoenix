@@ -71,7 +71,7 @@ shell-chrome-send-the-section-to-trash = Send the section to Trash
 shell-chrome-they-go-to-the-end-of-that-section = They go to the end of that section.
 shell-chrome-it-has-no-pages = It has no pages.
 shell-chrome-exit-zen-mode = Exit zen mode
-shell-chrome-exit-zen-mode-f11 = Exit zen mode (F11)
+shell-chrome-exit-zen-mode-f11 = Exit zen mode ({ $shortcut })
 shell-chrome-section-pages = { $count ->
         [one] It has 1 top-level page. What should we do with it?
        *[other] It has { $count } top-level pages. What should we do with them?

@@ -84,7 +84,6 @@ views-history-tab-version = Versión
 views-history-title-before = Antes el título era «{ $title }»
 views-history-title-now = Ahora el título es «{ $title }»
 views-history-total = { $count } en total
-views-history-unknown-block = Bloque «{ $name }»
 views-history-unpin = Quitar el fijado
 views-history-viewing = Estás viendo la versión del { $when }
 views-history-elsewhere = Otro equipo

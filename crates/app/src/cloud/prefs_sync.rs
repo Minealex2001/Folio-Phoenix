@@ -33,9 +33,9 @@ use crate::quill::keys::{self, KeyRef};
 use crate::quill::prefs::{CLOUD_ID, Connection, ENGINE_ID, QuillPrefs};
 
 /// Of `settings.json`.
-const APP: [&str; 21] = [
+const APP: [&str; 22] = [
     "appearance", "accent", "titleFont", "reduceMotion", "remoteImages", "linksOpen", "weekStart", "textBar", "enterNewBlock", "pageEmbeds", "phoneBar", "phonePull", "sidebarNav", "railNames",
-    "browserSearch", "browserSearchServer", "language", "driveDeleteOriginalsOnUpload", "homeHeader/scene", "homeHeader/tint", "homeHeader/motion",
+    "browserSearch", "browserSearchServer", "language", "shortcuts", "driveDeleteOriginalsOnUpload", "homeHeader/scene", "homeHeader/tint", "homeHeader/motion",
 ];
 /// Of `meetings.json`.
 const MEET: [&str; 17] = [
@@ -817,6 +817,7 @@ pub fn name_of(k: &str, v: &str, w: &str) -> String {
         "app/browserSearch" | "app/browserSearchServer" => tr!("cloud-prefs-search"),
         "app/enterNewBlock" => tr!("shell-settings-enter"),
         "app/language" => tr!("language-title"),
+        "app/shortcuts" => tr!("shell-settings-cat-shortcuts"),
         "app/driveDeleteOriginalsOnUpload" => tr!("cloud-prefs-drive"),
         "meet/retention" => tr!("meet-settings-keep-audio"),
         "meet/language" => tr!("meet-settings-language"),

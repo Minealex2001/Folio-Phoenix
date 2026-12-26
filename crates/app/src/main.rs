@@ -35,6 +35,8 @@ mod field;
 mod textarea;
 mod quill;
 mod pc_load;
+mod keymap;
+mod keys_view;
 mod keys;
 mod quick_unlock;
 mod lock;
@@ -65,6 +67,7 @@ mod notebook_prefs;
 mod overview;
 mod screens;
 mod tasks;
+mod templates;
 mod meeting;
 mod meet_far;
 mod engine;
@@ -136,6 +139,9 @@ mod canvas_view;
 mod canvas_paint;
 mod canvas_ui;
 mod canvas_host;
+mod media_host;
+mod movie_view;
+mod pdf_view;
 mod canvas_export;
 mod canvas_clip;
 mod canvas_raster;
@@ -161,6 +167,7 @@ mod peers;
 mod page_header_pop;
 mod page_props;
 mod page_quill;
+mod page_synced;
 mod page_float;
 mod registry;
 mod rescue;
@@ -187,6 +194,7 @@ mod heights;
 mod history;
 mod history_model;
 mod history_view;
+mod global_keys;
 mod graph_canvas;
 use folio_store::{graph_layout, graph_model};
 mod graph_preview;
@@ -558,10 +566,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
             let theme = cx.global::<theme::Theme>();
             diag::info("startup: fonts", &[("headings", diag::text(theme.heading.to_string())), ("text", diag::text(theme.sans.to_string())), ("mono", diag::text(theme.mono.to_string()))]);
         }
-        editor::bind_keys(cx);
-        page::bind_keys(cx);
-        canvas_view::bind_keys(cx);
-        app::bind_keys(cx);
+        keymap::bind_all(cx);
 
         crate::app_menu::install(cx);
 
@@ -681,6 +686,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
                     g.shutdown();
                 }
                 cloud::boxes::on_quit(cx);
+                movie_view::drop_copies();
                 crash::clean_exit();
                 cx.quit();
             }
@@ -693,6 +699,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
                 g.shutdown();
             }
             cloud::boxes::on_quit(cx);
+                movie_view::drop_copies();
             crash::clean_exit();
             async {}
         })

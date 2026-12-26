@@ -73,7 +73,7 @@ actions!(
     ]
 );
 
-const CONTEXT: &str = "FolioEditor";
+pub const CONTEXT: &str = "FolioEditor";
 
 /// The colour the «Resaltar» button and Ctrl+Shift+H use: the last one picked (yellow at first).
 static LAST_HIGHLIGHT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -116,15 +116,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Escape, Some(CONTEXT)),
         KeyBinding::new("tab", Indent, Some(CONTEXT)),
         KeyBinding::new("shift-tab", Outdent, Some(CONTEXT)),
-        KeyBinding::new(crate::keys::cmd!("b"), ToggleBold, Some(CONTEXT)),
-        KeyBinding::new(crate::keys::cmd!("i"), ToggleItalic, Some(CONTEXT)),
-        KeyBinding::new(crate::keys::cmd!("e"), ToggleCode, Some(CONTEXT)),
-        KeyBinding::new(crate::keys::cmd!("shift-s"), ToggleStrike, Some(CONTEXT)),
-        KeyBinding::new(crate::keys::cmd!("shift-h"), ToggleHighlight, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("c"), Copy, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("x"), Cut, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("v"), Paste, Some(CONTEXT)),
-        KeyBinding::new(crate::keys::cmd!("d"), DuplicateBlock, Some(CONTEXT)),
     ]);
     if crate::keys::mac() {
         cx.bind_keys([

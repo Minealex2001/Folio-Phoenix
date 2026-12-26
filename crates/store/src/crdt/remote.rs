@@ -112,7 +112,7 @@ pub struct CrdtImportReport {
     /// a database or canvas document counts for the page of its block): what a view showing one of
     /// them has to read again. Pages deleted for ever are in it too.
     pub pages: BTreeSet<String>,
-    /// The page tree changed (a page created, deleted, moved, renamed, re-iconed or trashed).
+    /// The page tree changed (a page created, deleted, moved, renamed, re-iconed or trashed), or the templates did.
     pub tree: bool,
     /// The own calendars or their events, the calendar accounts or the subscriptions changed.
     pub calendar: bool,
@@ -723,7 +723,7 @@ impl Store {
         let mut ids: Vec<String> = vec![nb::DOC.to_string()];
         let pages: Vec<String> = tx.prepare("SELECT id FROM pages ORDER BY id")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         ids.extend(pages.iter().map(|p| page::doc_id(p)));
-        ids.extend([rec::CAL.to_string(), rec::PREFS.to_string()]);
+        ids.extend(rec::DOCS.map(str::to_string));
         // Documents of a newer version (see the module comment of `mod.rs`).
         let known = |id: &String| id == nb::DOC || id.starts_with("page:") || ext::parse_id(id).is_some() || rec::is(id);
         ids.extend(tx.prepare("SELECT doc_id FROM crdt_docs ORDER BY doc_id")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?.into_iter().filter(|id| !known(id)));
@@ -953,6 +953,7 @@ impl Store {
                 rep.rows_changed += n;
                 rep.calendar |= n > 0 && id == rec::CAL;
                 rep.settings |= n > 0 && id == rec::PREFS;
+                rep.tree |= n > 0 && id == rec::TPL;
             } else if let Some((_, block)) = ext::parse_id(id) {
                 let page: Option<String> = tx.prepare_cached("SELECT page_id FROM blocks WHERE id = ?1")?.query_row([block], |r| r.get(0)).optional()?;
                 if let Some(p) = page {

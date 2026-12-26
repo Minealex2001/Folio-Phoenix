@@ -71,7 +71,7 @@ shell-chrome-send-the-section-to-trash = Mandar la sección a la papelera
 shell-chrome-they-go-to-the-end-of-that-section = Van al final de esa sección.
 shell-chrome-it-has-no-pages = No tiene páginas.
 shell-chrome-exit-zen-mode = Salir del modo zen
-shell-chrome-exit-zen-mode-f11 = Salir del modo zen (F11)
+shell-chrome-exit-zen-mode-f11 = Salir del modo zen ({ $shortcut })
 shell-chrome-section-pages = { $count ->
         [one] Tiene 1 página de primer nivel. ¿Qué hacemos con ella?
        *[other] Tiene { $count } páginas de primer nivel. ¿Qué hacemos con ellas?

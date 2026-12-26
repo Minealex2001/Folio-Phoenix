@@ -61,6 +61,8 @@ pub enum SlashAction {
     TemplateButton,
     /// A new page under this one, and the link to it here.
     ChildPage,
+    /// This block, the same on other pages (`page_synced.rs`).
+    Synced,
     /// The index of the page's headings.
     Toc,
     /// The pages above this one.
@@ -115,6 +117,7 @@ const NATIVE: &[(&str, SlashAction, IconName)] = &[
     ("folio.command.columns", SlashAction::Columns, IconName::PanelLeft),
     ("folio.command.template-button", SlashAction::TemplateButton, IconName::Layers),
     ("folio.command.child-page", SlashAction::ChildPage, IconName::FileText),
+    ("folio.command.synced", SlashAction::Synced, IconName::Layers),
     ("folio.command.toc", SlashAction::Toc, IconName::List),
     ("folio.command.breadcrumb", SlashAction::Breadcrumb, IconName::ChevronRight),
     ("folio.command.mention-page", SlashAction::MentionPage, IconName::AtSign),

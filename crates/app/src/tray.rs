@@ -19,6 +19,10 @@ pub enum Cmd {
     NewMeeting,
     Lock,
     StopRecording,
+    /// The shortcuts for any application (`global_keys.rs`).
+    Toggle,
+    QuickTask,
+    ToggleMeeting,
     Quit,
     /// `folio --quit-running` (the installer, or a copy that takes over): quit unless something that must
     /// not be cut is running (a meeting, a backup, an import or export). The answer goes to

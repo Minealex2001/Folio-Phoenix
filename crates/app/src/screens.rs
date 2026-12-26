@@ -64,6 +64,8 @@ pub enum MainView {
     Quill,
     /// «Libretas» (`cloud/notebooks_page.rs`): a tab until it is closed.
     Notebooks,
+    /// The templates (`templates/`), the same.
+    Templates,
     /// Ajustes (`settings_view.rs`), the same. Its view is `sec.settings`.
     Settings,
 }
@@ -79,6 +81,8 @@ pub struct Screens {
     graph_sub: Option<Subscription>,
     /// «Libretas», while its tab is open.
     pub notebooks: Option<Entity<crate::cloud::notebooks_page::NotebooksPage>>,
+    /// The templates, while their tab is open.
+    pub templates: Option<Entity<crate::templates::TemplatesPage>>,
     /// The calendar, alive only while it is shown.
     pub calendar: Option<Entity<CalendarScreen>>,
     calendar_sub: Option<Subscription>,
@@ -144,7 +148,7 @@ impl Screens {
                 }
             }),
         ];
-        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, notebooks: None, calendar: None, calendar_sub: None, cal_sync, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, before_quill: MainView::Home, before_settings: MainView::Home, closing: Vec::new(), _subs: subs }
+        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, notebooks: None, templates: None, calendar: None, calendar_sub: None, cal_sync, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, before_quill: MainView::Home, before_settings: MainView::Home, closing: Vec::new(), _subs: subs }
     }
 }
 
@@ -228,6 +232,9 @@ impl FolioApp {
         if view == MainView::Notebooks {
             self.open_notebooks_view(cx);
         }
+        if view == MainView::Templates {
+            self.open_templates_view(cx);
+        }
         if view == MainView::Meetings {
             self.meet_load(cx);
         }
@@ -285,6 +292,7 @@ impl FolioApp {
             MainView::Meeting => (self.meet.page.clone().into_any_element(), "meeting"),
             MainView::Quill => (self.quill.full.clone().into_any_element(), "quill"),
             MainView::Notebooks => (self.screens.notebooks.clone()?.into_any_element(), "notebooks"),
+            MainView::Templates => (self.screens.templates.clone()?.into_any_element(), "templates"),
             MainView::Settings => {
                 let v = self.sec.settings.clone()?;
                 let beside = if self.panel.is_open() && self.side_panel_shown() { t.side_panel } else { gpui::px(0.) };
@@ -342,6 +350,7 @@ impl FolioApp {
         self.screens.calendar = None;
         self.screens.calendar_sub = None;
         self.close_notebooks_tab(cx);
+        self.close_templates_tab(cx);
         self.cloud_share_close(cx);
         self.screens.cal_sync.update(cx, |s, cx| s.stop(cx));
         // Back and forward start again with the next notebook (or after unlocking).

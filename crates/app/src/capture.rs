@@ -11,7 +11,7 @@ use folio_ui::motion::{Edge, slide_in};
 use folio_ui::prelude::*;
 use folio_ui::tokens;
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, EventEmitter, IntoElement, KeyBinding, ParentElement, Render, SharedString, Styled, Subscription,
+    AnyElement, ClickEvent, Context, Entity, EventEmitter, IntoElement, ParentElement, Render, SharedString, Styled, Subscription,
     Window, actions, div, prelude::*, Focusable,
 };
 use folio_store::TaskPriority;
@@ -22,16 +22,8 @@ use crate::dateparse::{Parsed, Part, PartKind, parse};
 use crate::editor::{EditorEvent, TextEditor};
 use crate::screens::MainView;
 
+// (Ctrl+Shift+T, as in the old app: the quick-capture field of the Tasks screen)
 actions!(folio_capture, [QuickTask]);
-
-/// Ctrl+Shift+T, as in the old app: focus the quick-capture field of the Tasks screen.
-pub fn quick_task_key() -> &'static str {
-    crate::keys::cmd!("shift-t")
-}
-
-pub fn bind_keys(cx: &mut gpui::App) {
-    cx.bind_keys([KeyBinding::new(quick_task_key(), QuickTask, Some(ROOT_CONTEXT))]);
-}
 
 /// A block to append to the Inbox.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -343,16 +335,5 @@ mod tests {
         assert_eq!((d.start, d.end), (When::Date(today()), Some(When::Date(today() + 1))));
         assert_eq!(d.title, "Cumpleaños de Eva");
         assert!(event_from_line("   ", today(), &[]).is_none());
-    }
-
-    #[test]
-    fn ctrl_shift_t_is_bound_to_the_quick_task_action() {
-        let ks = Keystroke::parse(quick_task_key()).unwrap();
-        assert!((ks.modifiers.control || ks.modifiers.platform) && ks.modifiers.shift && !ks.modifiers.alt);
-        assert_eq!(ks.key, "t");
-        let b = KeyBinding::new(quick_task_key(), QuickTask, Some(ROOT_CONTEXT));
-        assert!(b.match_keystrokes(&[Keystroke::parse(crate::keys::cmd!("shift-t")).unwrap()]).is_some());
-        assert!(b.match_keystrokes(&[Keystroke::parse(crate::keys::cmd!("t")).unwrap()]).is_none());
-        assert_eq!(b.action().name(), "folio_capture::QuickTask");
     }
 }

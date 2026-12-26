@@ -107,7 +107,7 @@ impl FolioApp {
         // On a phone (`phone.rs`) the four sections are at the top of the screen, and there are no shortcuts to tell.
         let phone = t.phone.is_some();
         let search = SearchButton::new("search", folio_i18n::tr_static!("shell-chrome-search-or-create"));
-        let search = if phone { search } else { search.hint(crate::wording::shortcut("Mod+K")) };
+        let search = if phone { search } else { search.hint(crate::keymap::text("search")) };
         let shell = SidebarShell::new()
             .header(NotebookSwitcher::new("notebook", name).encrypted(self.current_is_encrypted()).on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                 let at = point(ev.position().x - px(24.), ev.position().y + px(16.));
@@ -550,6 +550,21 @@ impl FolioApp {
                     .on_close(cx.listener(|this, _, _, cx| this.close_notebooks_tab(cx))),
             );
         }
+        if self.screens.templates.is_some() {
+            strip = strip.tab(
+                Tab::new("tab-templates", folio_i18n::tr_static!("tpl-title"))
+                    .icon(IconName::LayoutGrid)
+                    .active(self.screens.main == MainView::Templates)
+                    .max_width(t.sidebar_width)
+                    .on_click(cx.listener(|this, _, _, cx| this.show_main(MainView::Templates, cx)))
+                    .on_aux_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        if ev.is_middle_click() {
+                            this.close_templates_tab(cx);
+                        }
+                    }))
+                    .on_close(cx.listener(|this, _, _, cx| this.close_templates_tab(cx))),
+            );
+        }
         // «Ajustes», the same.
         if self.sec.settings.is_some() {
             strip = strip.tab(
@@ -684,7 +699,7 @@ impl FolioApp {
         let quill = crate::quill::inline_view::status(cx);
         let toolbar = if quill.on() && top_format {
             let selecting = self.page.read(cx).selecting();
-            let tip = folio_i18n::tr!("shell-chrome-quill-selection-tip", shortcut = crate::wording::shortcut("Mod+J"));
+            let tip = folio_i18n::tr!("shell-chrome-quill-selection-tip", shortcut = crate::keymap::text("quill"));
             toolbar.child(ToolbarSeparator).child(
                 ToolbarButton::new("tb-quill", IconName::Quill)
                     .tooltip(tip)
@@ -994,6 +1009,7 @@ impl FolioApp {
             }
             MenuKind::NotebookRow { local, cloud } => self.notebook_row_menu(local, cloud, cx),
             MenuKind::NotebookImport => self.notebook_import_menu(cx),
+            MenuKind::Template(id) => self.template_menu(id, cx),
             MenuKind::Tree(page_id) => {
                 let folder = self.rows.iter().find(|r| r.id == page_id).is_some_and(|r| r.folder);
                 let id = move || page_id.clone();
@@ -1029,7 +1045,11 @@ impl FolioApp {
                             this.new_page(Some(c.clone()), Dest::Current, cx);
                         })));
                 }
-                let (r, i, m, f, e, d) = (id(), id(), id(), id(), id(), id());
+                let (r, i, m, f, e, d, u, k) = (id(), id(), id(), id(), id(), id(), id(), id());
+                menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("tpl-from")).icon(IconName::LayoutGrid).on_click(cx.listener(move |this, _, _, cx| {
+                    this.close_menu(cx);
+                    this.show_templates(Some(u.clone()), cx);
+                })));
                 menu = menu
                     .entry(MenuSeparator)
                     .entry(MenuItem::new(folio_i18n::tr_static!("common-rename")).icon(IconName::Pencil).on_click(cx.listener(move |this, _, window, cx| {
@@ -1053,6 +1073,10 @@ impl FolioApp {
                                 this.set_folder(&f, !folder, cx);
                             })),
                     )
+                    .entry(MenuItem::new(folio_i18n::tr_static!("tpl-save")).icon(IconName::LayoutGrid).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.tpl_save_page(&k, cx);
+                    })))
                     .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-export")).icon(IconName::Upload).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
                         this.open_export(Some(&e), cx);
@@ -1070,11 +1094,15 @@ impl FolioApp {
             }
             MenuKind::TreeNew => Menu::new()
                 .width(t.menu_width)
-                .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-page")).icon(IconName::FileText).shortcut(crate::wording::shortcut("Mod+N")).on_click(cx.listener(|this, _, _, cx| {
+                .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-page")).icon(IconName::FileText).shortcut(crate::keymap::text("new-page")).on_click(cx.listener(|this, _, _, cx| {
                     this.close_menu(cx);
                     this.new_page(None, Dest::NewTab, cx);
                 })))
-                .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-task")).icon(IconName::CircleCheck).shortcut(crate::wording::shortcut("Mod+Shift+T")).on_click(cx.listener(|this, _, window, cx| {
+                .entry(MenuItem::new(folio_i18n::tr_static!("tpl-from")).icon(IconName::LayoutGrid).on_click(cx.listener(|this, _, _, cx| {
+                    this.close_menu(cx);
+                    this.show_templates(None, cx);
+                })))
+                .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-new-task")).icon(IconName::CircleCheck).shortcut(crate::keymap::text("task")).on_click(cx.listener(|this, _, window, cx| {
                     this.close_menu(cx);
                     this.quick_task_action(window, cx);
                 })))
@@ -1185,7 +1213,13 @@ impl FolioApp {
                         this.close_menu(cx);
                         this.page.update(cx, |p, cx| p.set_locked(!locked, cx));
                     })))
-                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-zen-mode")).icon(IconName::Maximize2).shortcut("F11").checked(self.zen.is_some()).on_click(cx.listener(|this, _, window, cx| {
+                    .entry(MenuItem::new(folio_i18n::tr_static!("tpl-save")).icon(IconName::LayoutGrid).on_click(cx.listener(|this, _, _, cx| {
+                        this.close_menu(cx);
+                        if let Some(id) = this.current_page_id().map(str::to_string) {
+                            this.tpl_save_page(&id, cx);
+                        }
+                    })))
+                    .entry(MenuItem::new(folio_i18n::tr_static!("shell-chrome-zen-mode")).icon(IconName::Maximize2).shortcut(crate::keymap::text("zen")).checked(self.zen.is_some()).on_click(cx.listener(|this, _, window, cx| {
                         this.close_menu(cx);
                         this.zen_toggle(window, cx);
                     })))
@@ -1357,7 +1391,7 @@ impl FolioApp {
                     .ghost()
                     .sm()
                     .icon(IconName::Minimize2)
-                    .tooltip(folio_i18n::tr_static!("shell-chrome-exit-zen-mode-f11"))
+                    .tooltip(folio_i18n::tr!("shell-chrome-exit-zen-mode-f11", shortcut = crate::keymap::text("zen")))
                     .on_click(cx.listener(|this, _, window, cx| this.zen_leave(window, cx))),
             );
         let layer = div().absolute().top(t.space_3).right(t.space_4).child(button);
@@ -1510,6 +1544,8 @@ impl Render for FolioApp {
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
                 if this.screens.main == MainView::Notebooks {
                     this.close_notebooks_tab(cx);
+                } else if this.screens.main == MainView::Templates {
+                    this.close_templates_tab(cx);
                 } else if this.screens.main == MainView::Settings {
                     this.close_settings_tab(cx);
                 } else if let Some(i) = this.tabs.active_index() {

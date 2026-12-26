@@ -570,7 +570,11 @@ impl FolioApp {
         }
         self.sec.settings_sub = None;
         if self.screens.main == MainView::Settings {
-            let gone = self.screens.before_settings == MainView::Notebooks && self.screens.notebooks.is_none();
+            let gone = match self.screens.before_settings {
+                MainView::Notebooks => self.screens.notebooks.is_none(),
+                MainView::Templates => self.screens.templates.is_none(),
+                _ => false,
+            };
             self.show_main(if gone { MainView::Page } else { self.screens.before_settings }, cx);
         }
         cx.notify();
@@ -820,6 +824,7 @@ impl FolioApp {
         out.extend(self.cloud_overlays(cx));
         out.extend(self.backup_overlays(cx));
         out.extend(self.impex_overlay());
+        out.extend(self.tpl_overlay(cx));
         out.extend(self.desktop_only_overlay());
         if let Some(v) = &self.sec.lock {
             out.push(v.clone().into_any_element());

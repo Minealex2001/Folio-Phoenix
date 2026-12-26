@@ -937,6 +937,31 @@ CREATE VIRTUAL TABLE block_extras_fts USING fts5(text, tokenize='unicode61 remov
 CREATE VIRTUAL TABLE page_extras_fts USING fts5(text, tokenize='unicode61 remove_diacritics 2');
 ", extras_fill!(), extras_triggers!());
 
+/// Version 22: the index that finds the copies of a synced block (`synced.rs`), page templates (`templates.rs`), and the marks that take them to the other devices (`crdt/rec.rs`). As in
+/// version 14, the server's history is read again: the version before refused their document.
+const TEMPLATES: &str = "
+DELETE FROM kv WHERE key IN ('local.sync.cursor', 'local.sync.counters');
+CREATE INDEX blocks_synced ON blocks(json_extract(extra, '$.syncGroupId')) WHERE json_extract(extra, '$.syncGroupId') IS NOT NULL;
+CREATE TABLE templates (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  emoji       TEXT NOT NULL,               -- '' = none
+  category    TEXT NOT NULL,               -- '' = none
+  description TEXT NOT NULL,
+  created_at  INTEGER NOT NULL,            -- unix ms
+  body        TEXT NOT NULL                -- JSON of TemplateBody
+);
+CREATE TRIGGER templates_ai AFTER INSERT ON templates BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('template', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER templates_au AFTER UPDATE ON templates BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('template', new.id) ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER templates_ad AFTER DELETE ON templates BEGIN
+  INSERT INTO crdt_dirty_recs(kind, id) VALUES ('template', old.id) ON CONFLICT DO NOTHING;
+END;
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -959,6 +984,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "cal_shared", sql: CAL_SHARED },
     Migration { name: "cal_joint", sql: CAL_JOINT },
     Migration { name: "search_extras", sql: SEARCH_EXTRAS },
+    Migration { name: "templates", sql: TEMPLATES },
 ];
 
 pub fn latest_version() -> i64 {

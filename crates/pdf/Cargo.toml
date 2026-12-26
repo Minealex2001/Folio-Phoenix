@@ -1,0 +1,13 @@
+[package]
+name = "folio-pdf"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+# Reads a PDF without a web view: its pages as pictures, its text (to search in it) and the highlights and notes people
+# left on it. No GPUI and no files: the app gives it the bytes.
+
+[dependencies]
+# PDF renderer in pure Rust, also in a browser. MIT OR Apache-2.0. https://github.com/LaurenzV/hayro
+hayro = "0.10"
+

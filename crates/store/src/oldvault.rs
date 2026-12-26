@@ -365,6 +365,7 @@ struct PayloadSource {
     blocks: HashMap<String, Vec<Block>>,
     tree: HashMap<String, HashMap<String, usize>>,
     vault_meta: Vec<u8>,
+    templates: Vec<Value>,
     left_behind: Vec<(&'static str, usize)>,
 }
 
@@ -523,7 +524,8 @@ fn payload_source(json: &[u8]) -> Result<PayloadSource> {
     .into_iter()
     .filter(|(_, n)| *n > 0)
     .collect();
-    Ok(PayloadSource { metas, blocks, tree, vault_meta, left_behind })
+    let templates = root.get("pageTemplates").and_then(Value::as_array).cloned().unwrap_or_default();
+    Ok(PayloadSource { metas, blocks, tree, vault_meta, templates, left_behind })
 }
 
 // ---------------------------------------------------------------------------------- import
@@ -569,6 +571,7 @@ impl Store {
                 }
                 let mut rep = self.import_from(&src, &mut |d, n| progress(OldStage::Pages, d, n))?;
                 rep.left_behind = src.left_behind.clone();
+                self.bring_templates(&src.templates, &mut rep);
                 drop(src);
                 if !progress(OldStage::Attachments, 0, 0) {
                     return Err(Cancelled.into());

@@ -233,7 +233,7 @@ pub fn key_caps_for(os: Os, keys: &str) -> Vec<&'static str> {
         .collect()
 }
 
-fn intern(s: &str) -> &'static str {
+pub(crate) fn intern(s: &str) -> &'static str {
     use std::collections::HashSet;
     use std::sync::Mutex;
     static SEEN: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);

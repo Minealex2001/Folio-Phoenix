@@ -457,7 +457,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
                 .row(
                     SettingsRow::new(folio_i18n::tr!("meet-settings-add-marker"))
                         .description(folio_i18n::tr!("meet-settings-add-marker-desc"))
-                        .control(div().flex().gap(t.space_1).children(crate::wording::key_caps("Mod+Mayús+B").into_iter().map(Kbd::new))),
+                        .control(div().flex().gap(t.space_1).children(crate::keymap::caps(&crate::keymap::keys_of("meeting-mark")).into_iter().map(Kbd::new))),
                 ),
         ),
     );

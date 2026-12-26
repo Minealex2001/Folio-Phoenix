@@ -111,6 +111,10 @@ fn state(cx: &App) -> Option<State> {
     })
 }
 
+pub(crate) fn main_window(cx: &App) -> Option<WindowHandle<FolioApp>> {
+    cx.try_global::<Shell>().map(|s| s.main)
+}
+
 /// Show the main window (restoring it if minimised or hidden).
 pub fn show_main(cx: &mut App) {
     if let Some(s) = cx.try_global::<Shell>() {
@@ -137,14 +141,36 @@ pub fn show_if_hidden(cx: &mut App) {
     }
 }
 
-fn run(c: Cmd, cx: &mut App) {
+pub(crate) fn run(c: Cmd, cx: &mut App) {
     let Some(main) = cx.try_global::<Shell>().map(|s| s.main) else { return };
     crate::diag::info(
         "tray: menu or icon action",
-        &[("action", match c { Cmd::Show => "show", Cmd::Search => "search", Cmd::NewMeeting => "new meeting", Cmd::Lock => "lock", Cmd::StopRecording => "stop recording", Cmd::Quit => "quit", Cmd::QuitIfIdle => "quit if idle" }.into())],
+        &[("action", match c { Cmd::Show => "show", Cmd::Search => "search", Cmd::Toggle => "show or hide", Cmd::QuickTask => "quick task", Cmd::ToggleMeeting => "start or stop a meeting", Cmd::NewMeeting => "new meeting", Cmd::Lock => "lock", Cmd::StopRecording => "stop recording", Cmd::Quit => "quit", Cmd::QuitIfIdle => "quit if idle" }.into())],
     );
     match c {
         Cmd::Show => show_main(cx),
+        Cmd::Toggle => {
+            // In front of the person: put it away. Anywhere else (also behind another window): bring it.
+            let front = cx.active_window().is_some_and(|w| w == main.into());
+            if front { hide_main(cx) } else { show_main(cx) }
+        }
+        Cmd::QuickTask => {
+            show_main(cx);
+            main.update(cx, |app, window, cx| {
+                if app.db.is_some() && !app.is_locked() {
+                    app.quick_task_action(window, cx);
+                }
+            })
+            .ok();
+        }
+        Cmd::ToggleMeeting => {
+            let state = state(cx).unwrap_or_default();
+            if state.recording {
+                main.update(cx, |app, _, cx| app.meet_live_cmd(LiveCmd::Stop, cx)).ok();
+            } else if state.notebook {
+                run(Cmd::NewMeeting, cx);
+            }
+        }
         Cmd::Search => {
             show_main(cx);
             main.update(cx, |app, window, cx| app.open_search(window, cx)).ok();

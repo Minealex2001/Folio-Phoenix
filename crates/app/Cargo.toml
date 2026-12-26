@@ -51,6 +51,8 @@ printpdf = { version = "0.13", default-features = false, features = ["text_layou
 gpui = "0.3.0"
 # Equation (LaTeX) and Mermaid blocks drawn natively (see crates/formula).
 folio-formula = { path = "../formula" }
+folio-pdf = { path = "../pdf" }
+folio-media = { path = "../media" }
 # Frames of the drawings handed to GPUI as bitmaps (the image crate GPUI already uses), and Quill's pictures
 # (decoded, made smaller and encoded before they are sent: quill/attachments.rs). MIT OR Apache-2.0.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
@@ -114,6 +116,8 @@ sha2 = "0.11"
 # GPUI's Linux backend comes without a display server unless the app asks for one.
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { version = "0.3.0", features = ["x11", "wayland"] }
+# Shortcuts for any application under Wayland (global_keys.rs): the desktop's portal. Already in the tree (oo7). MIT.
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "global_shortcuts"] }
 # Hiding the main window for real under X11 (withdraw/map from a connection of Folio's own). The same
 # x11rb gpui already uses for X11; pure Rust (RustConnection). MIT OR Apache-2.0.
 # (`xinput`: the fingers, fingers.rs)
@@ -178,6 +182,8 @@ folio-icons = { path = "../../tools/folio-icons" }
 # In a browser there is no TLS of one's own nor these system pieces: what needs them says that it cannot.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 gpui_platform = "0.3.0"
+# Shortcuts for any application on Windows, macOS and X11 (global_keys.rs). MIT OR Apache-2.0.
+global-hotkey = "0.11"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 

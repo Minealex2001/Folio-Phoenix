@@ -22,12 +22,11 @@ use folio_ui::forms::StrengthMeter;
 use folio_ui::tokens;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FontWeight, Render, SharedString, Subscription, Task,
+    AnyElement, ClickEvent, Context, Entity, EventEmitter, FontWeight, Render, SharedString, Subscription, Task,
     Window, actions, div, px,
 };
 use zeroize::Zeroizing;
 
-use crate::app::ROOT_CONTEXT;
 use crate::field::{FieldEvent, TextField};
 use crate::keys;
 use crate::notebooks::NotebookInfo;
@@ -35,14 +34,6 @@ use crate::opener::{self, NeedsPassword, NoNotebooks, OpenedNotebook, Startup};
 use crate::strength::{requirements, strength};
 
 actions!(folio_security, [OpenSettings, LockNow]);
-
-/// Key bindings of this module (root context).
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        gpui::KeyBinding::new(crate::keys::cmd!(","), OpenSettings, Some(ROOT_CONTEXT)),
-        gpui::KeyBinding::new(crate::keys::cmd!("l"), LockNow, Some(ROOT_CONTEXT)),
-    ]);
-}
 
 // ---------------------------------------------------------------------------------------------
 // Idle policy (pure)

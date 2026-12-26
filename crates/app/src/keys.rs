@@ -457,7 +457,12 @@ mod tests {
         let first = st.load_blocks(&pid).unwrap().into_iter().next().map(|b| b.id);
         let mut last: Option<String> = None;
         for line in folio_store::fs::read_to_string(&file).unwrap().lines().filter(|l| !l.trim().is_empty()) {
-            let b: folio_core::Block = serde_json::from_str(line).unwrap();
+            let mut b: folio_core::Block = serde_json::from_str(line).unwrap();
+            // `"attach": "<file>"`: kept in the notebook, as one the user picks.
+            if let Some(f) = b.extra.remove("attach").and_then(|f| f.as_str().map(str::to_string)) {
+                let url = st.add_attachment_file(std::path::Path::new(&f)).unwrap().v1_relative_path();
+                b.extra.insert("url".into(), url.into());
+            }
             last = Some(st.insert_block(&pid, last.as_deref(), None, &b).unwrap().id);
         }
         if let (Some(f), Some(_)) = (first, last) {

@@ -54,6 +54,7 @@ pub fn shape(b: &DocBlock, m: &Metrics, gap2: f32) -> Shape {
             Shape::Fixed(gap2 + 8. + BOOKMARK_H + if bm.description.is_some() { BOOKMARK_DESC } else { 0. })
         }
         "embed" | "spotify" => Shape::Fixed(gap2 + 8. + crate::embed_preview::height(&crate::embed_preview::block_url(b))),
+        "file" | "audio" | "video" if crate::media_host::in_page(b) => Shape::Fixed(gap2 + 8. + crate::media_host::height(b)),
         "file" | "audio" | "video" => Shape::Fixed(gap2 + 8. + CARD_H),
         "child_page" => Shape::Fixed(gap2 + 8. + 40.),
         "equation" | "mermaid" => crate::formula_view::shape(b, m, gap2),
@@ -106,7 +107,11 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
         },
         "bookmark" => bookmark(block, rc, theme, ui),
         "meeting_note" => crate::meeting_card::render(block, rc, theme),
-        "file" | "audio" | "video" => file_card(name, block, rc, theme, ui),
+        "file" | "audio" | "video" => match ui.and_then(|u| u.media.clone()) {
+            Some((_, true)) => div().w_full().h(px(crate::media_host::height(block))).my(px(4.)).rounded(theme.radius).border_1().border_dashed().border_color(theme.border).into_any_element(),
+            Some((v, false)) => div().w_full().child(v).into_any_element(),
+            None => file_card(name, block, rc, theme, ui),
+        },
         "embed" | "spotify" => embed_card(name, block, rc, theme),
         "child_page" => child_page(block, rc, theme),
         "breadcrumb" => breadcrumb(rc, theme, ui),
@@ -241,11 +246,12 @@ fn bookmark(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: Option<&KindUi
     }
     let page = rc.page.clone();
     let openable = bm.openable();
+    let h = BOOKMARK_H + if bm.description.is_some() { BOOKMARK_DESC } else { 0. };
     let image = match ui.and_then(|u| u.image.as_ref()) {
         Some(ImgState::Ready { image, .. }) => Some(
             div()
-                .w(px(BOOKMARK_H - 12.))
-                .h(px(BOOKMARK_H - 12.))
+                .w(px(if theme.phone { BOOKMARK_H - 12. } else { 130. }))
+                .h(px(h - 12.))
                 .flex_none()
                 .rounded(theme.radius_small)
                 .overflow_hidden()
@@ -270,10 +276,12 @@ fn bookmark(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: Option<&KindUi
             .items_center()
             .gap(px(5.))
             .text_color(theme.text_faint)
-            .child(Icon::new(IconName::Link).size(theme.icon_size * 0.75).color(theme.text_faint))
+            .child(match ui.and_then(|u| u.icon.as_ref()) {
+                Some(ImgState::Ready { image, .. }) => gpui::img(image.clone()).flex_none().size(theme.icon_size).rounded(px(3.)).into_any_element(),
+                _ => Icon::new(IconName::Link).size(theme.icon_size * 0.75).color(theme.text_faint).into_any_element(),
+            })
             .child(div().truncate().child(SharedString::from(bm.host.clone().unwrap_or_else(|| bm.url.clone())))),
     );
-    let h = BOOKMARK_H + if bm.description.is_some() { BOOKMARK_DESC } else { 0. };
     shell(theme, ("bookmark", ix))
         .h(px(h))
         .when(openable, |d| d.cursor_pointer().hover(|s| s.bg(theme.chip)))
@@ -344,6 +352,13 @@ fn file_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: O
         _ => (folio_i18n::tr_static!("editor-blocks-open"), IconName::ExternalLink),
     };
     let (p1, p2, p3) = (rc.page.clone(), rc.page.clone(), rc.page.clone());
+    let asked = ui.is_some_and(|u| u.media_ask) && !missing;
+    let choice = |id: &'static str, label: &'static str, icon: IconName, on: bool| {
+        let page = rc.page.clone();
+        button((id, ix), label, icon, on, theme).on_click(move |_, _, cx| {
+            page.update(cx, |p, cx| p.set_in_page(uid, on, cx)).ok();
+        })
+    };
     shell(theme, ("file", ix))
         .h(px(CARD_H))
         .on_mouse_down(MouseButton::Right, menu_handler(rc, uid))
@@ -362,7 +377,8 @@ fn file_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: O
                         .child(SharedString::from(if detail.is_empty() { " ".to_string() } else { detail })),
                 ),
         )
-        .when(!missing, |d| {
+        .when(asked, |d| d.child(choice("file-in-page", folio_i18n::tr_static!("media-in-page"), IconName::FileText, true)).child(choice("file-as-is", folio_i18n::tr_static!("media-as-file"), IconName::File, false)))
+        .when(!missing && !asked, |d| {
             d.child(button(("file-open", ix), open_label, open_icon, true, theme).on_click(move |_, _, cx| {
                 p1.update(cx, |p, cx| p.open_file_block(uid, cx)).ok();
             }))

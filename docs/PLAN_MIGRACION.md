@@ -1903,13 +1903,19 @@ estaba ya antes», no solo por MCP.
 |---|---|---|
 | 1 | Editor y tareas | Hecho (2026-12-25) |
 | 2 | Solidez: búsqueda completa, libreta grande, integridad al abrir, pantalla de recuperación, imágenes remotas | Hecho (2026-12-25) |
-| 3 | Notas: plantillas, bloques sincronizados, importar HTML, exportar TXT, enlaces `folio://`, atajos globales y a medida | Maqueta antes |
-| 4 | Medios: visor de PDF, vídeo y audio en la página, marcadores con título e icono | Maqueta antes |
-| 5 | Inicio y aspecto: módulos que se ordenan y se ocultan, OLED, más acentos, iconos importados, ca, eu, gl y pt | Maqueta antes |
+| 3 | Notas: plantillas, bloques sincronizados, importar HTML, exportar TXT, enlaces `folio://`, atajos globales y a medida | Hecho (2026-12-26) |
+| 4 | Medios: visor de PDF, vídeo y audio en la página, marcadores con título e icono | Hecho (2026-12-26) |
+| 5 | Inicio y aspecto: módulos que se ordenan y se ocultan, OLED, más acentos, iconos importados, ca, eu, gl y pt | Maqueta aprobada |
 | 6 | Copias: WebDAV, carpeta de red, incrementales | Hecho (2026-12-25) |
-| 7 | Quill y reuniones: modo Plan, flujos, instrucciones propias, asistente en directo, métricas por hablante | A medias (2026-12-26): instrucciones y métricas hechas; lo demás, con la maqueta sin validar |
-| 8 | Integraciones: Google Calendar, Jira, GitHub, GitLab, Trello, YouTrack, Slack, Teams, Discord, Spotify, control de medios | |
-| 9 | Comentarios y chat al compartir, y repaso pantalla por pantalla | Maqueta antes |
+| 7 | Quill y reuniones: modo Plan, flujos, instrucciones propias, asistente en directo, métricas por hablante | A medias (2026-12-26): instrucciones y métricas hechas; lo demás, con la maqueta aprobada |
+| 8 | Integraciones: Google Calendar, Jira, GitHub, GitLab, Trello, YouTrack, Slack, Teams, Discord, control de medios | Maqueta aprobada |
+| Música | Spotify y Spotify Soloist, con buscador, letra y cola | Maqueta nueva antes |
+| 9 | Comentarios y chat al compartir, y repaso pantalla por pantalla | Maqueta aprobada |
+
+**Decidido por el dueño el 2026-12-26:** aprobadas las tres maquetas (`terminar/`, `quill-plan/` y `conectar/`). La música no se queda
+en los controles del sistema: conexión con **Spotify y Spotify Soloist**, con pantalla para elegir música, letra, etc., «como estaba
+en Folio, mínimo Spotify» (`docs/INVESTIGACION_MUSICA.md`; lleva su maqueta antes). Las órdenes `/folio` desde Slack y Teams, fuera
+de momento. «Hacerlo» en un plan de Quill da permiso para todos sus pasos; borrar para siempre sigue preguntando.
 
 ### Bloque 1: editor y tareas (hecho)
 
@@ -1951,9 +1957,9 @@ estaba ya antes», no solo por MCP.
 - Para probarlo: `FOLIO_TEST_HEALTH=1` (debug) comprueba el archivo al segundo de abrir. Recorrido en Linux bajo Xvfb; Windows y macOS,
   solo en CI.
 
-### Bloque 3: notas (en marcha)
+### Bloque 3: notas (hecho)
 
-- **Maqueta** de los bloques 3, 4 y 5 (2026-12-25), pendiente de que la valide el dueño: `crates/ui/mockup/terminar/`.
+- **Maqueta** de los bloques 3, 4 y 5, aprobada: `crates/ui/mockup/terminar/`.
 - **Importar HTML**: `crates/interop/src/htmlin.rs` (htmd, que ya usaba `folio-web`) lo pasa a Markdown y sigue el importador de
   siempre. Título de la página, enlaces entre páginas, imágenes de al lado y de dentro del fichero, casillas y páginas antiguas que
   no están en UTF-8. En una carpeta con notas, una página web es un archivo al que enlazan, no una nota.
@@ -1964,7 +1970,31 @@ estaba ya antes», no solo por MCP.
   en Windows (registro, y el desinstalador lo borra), macOS (`Info.plist`) y Linux (`.desktop`); si hay varias ediciones, con la
   misma regla que las copias.
 - Probado en Linux bajo Xvfb (enlace desde fuera, página que no existe, importar y exportar). El registro en Windows y macOS, sin probar.
-- Falta: plantillas, bloques sincronizados y atajos (remapear y globales).
+- **Plantillas** (2026-12-26, `crates/app/src/templates/`, `crates/store/src/templates.rs`, migración 22): viven en la libreta y se
+  sincronizan (documento `tpl`). Ocho de Folio, guardar una página con sus subpáginas, exportar e importar `.folio-template`. Se usan en
+  la columna derecha. En Android todavía no salen.
+- **Bloques sincronizados** (`crates/store/src/synced.rs`, `page_synced.rs`): lo que se escribe en uno pasa a los demás en la misma
+  escritura del almacén, también si viene de Quill o de Android (allí se propaga, pero no hay menú para crearlos). El grupo es
+  `syncGroupId`, el mismo dato que en la app antigua. Un pegado normal no lo copia; «Copiar» de su barra, sí.
+- **Atajos a medida** (`keymap.rs`, `keys_view.rs`): 19 órdenes; se guardan con `mod` (Ctrl o ⌘) y van a los demás equipos. **En cualquier
+  aplicación** (`global_keys.rs`): apagados de serie y solo de este equipo; `global-hotkey` en Windows, macOS y X11, y en Wayland el
+  portal del escritorio, que puede dar otras teclas (se dice en la fila) o no tenerlo.
+- Recorrido en Linux bajo Xvfb (X11). Windows y macOS, solo compila. Wayland, sin probar.
+
+### Bloque 4: medios (hecho, 2026-12-26)
+
+- **PDF en la página** (`crates/pdf`, sobre `hayro`, sin procesos aparte; `pdf_view.rs`): al soltar o elegir un PDF pregunta si se
+  ve en la página o como archivo (campo `inPage`). Páginas seguidas, zoom del 50 al 400 %, buscar, seleccionar y copiar, pantalla
+  completa. «Traer» lleva a la página lo subrayado y las notas del PDF, como citas; «Traer todo el texto», en su menú.
+- **Vídeo y audio en la página** (`crates/media`, `movie_view.rs`): con el reproductor del sistema y sin empaquetar ninguno: GStreamer
+  en Linux, Media Foundation en Windows, AVFoundation en macOS y el navegador en la web. Suena uno a la vez. Si falta (Linux sin
+  GStreamer, Windows «N») o el formato no se entiende, lo dice y ofrece abrirlo con otra aplicación. El reproductor necesita un
+  fichero suyo: se copia (descifrado) en la caché y se borra al cerrar la página, al salir o, si Folio se cerró mal, al abrir la libreta.
+  Un vídeo se ve como mucho a 1920×1080.
+- **Marcadores**: al crearlos se pregunta una vez a la web por su título, descripción, imagen e icono, que se quedan en la libreta.
+- Las vistas viven en `media_host.rs` (`SeenEvent`), uno por bloque.
+- Probado en la app en Linux bajo Xvfb (con libretas sin contraseña y sin oír el sonido). Windows, macOS y web: solo compila; la CI
+  reproduce un vídeo de dos segundos en los tres sistemas (`crates/media/tests/play.rs`). En Android siguen como archivos.
 
 ### Bloque 6: copias en un servidor o NAS (hecho)
 

@@ -454,12 +454,18 @@ acento), tienda de extensiones e iOS, estos dos de momento. **Dentro:** el chat 
 las integraciones completas «como estaba ya antes», no solo por MCP. Hechos los bloques 1 (editor y tareas) y 2 (solidez). Un dato nuevo que se
 lea en pantalla y no sea el texto del bloque tiene que entrar en `block_extras!` / `page_extras!` (`schema.rs`), con una migración que rehaga el
 índice, o la búsqueda no lo encuentra. Una libreta dañada se rescata con `folio_store::rescue`.
-Bloque 3 en marcha (2026-12-25): maqueta de los bloques 3 a 5 en `crates/ui/mockup/terminar/`, **sin validar**. Hechos importar HTML (`interop/src/htmlin.rs`),
-exportar texto (`txt.rs`) y los enlaces `folio://` desde fuera (`deep_link.rs`: solo navegan, nunca hacen nada más; lo que se copia fuera, con `deep_link::outside`).
+Bloque 3 hecho (2026-12-26; maqueta de los bloques 3 a 5, `crates/ui/mockup/terminar/`, aprobada): importar HTML (`interop/src/htmlin.rs`),
+exportar texto (`txt.rs`) y los enlaces `folio://` desde fuera (`deep_link.rs`: solo navegan, nunca hacen nada más; lo que se copia fuera, con `deep_link::outside`), plantillas
+(`crates/app/src/templates/`, tabla `templates`, documento `tpl`), bloques sincronizados (`store/src/synced.rs`, `page_synced.rs`) y atajos. **Un atajo nuevo que se pueda
+cambiar va en `keymap::COMMANDS`** y su texto sale de `keymap::text(id)`, nunca escrito; los de cualquier aplicación, en `global_keys.rs`.
+Bloque 4 hecho (2026-12-26): PDF (`crates/pdf`, `pdf_view.rs`), vídeo y audio (`crates/media`: el reproductor de cada sistema, `movie_view.rs`) y marcadores con su título, icono
+e imagen (`kinds.rs::keep_web`). Lo que se ve dentro de la página va en `media_host.rs` (`Seen`, `SeenEvent`, campo `inPage`). Windows y macOS, sin probar a mano.
 Bloque 6 hecho (2026-12-25): copias en un servidor WebDAV o una carpeta de red (`store/src/backup_far.rs`, `crates/app/src/far/`), solo lo nuevo. La contraseña, en
 el llavero; `http` solo en la red de casa. Un destino nuevo es otro `Place`. A ureq hay que darle siempre `Content-Length`: muchos servidores no admiten un cuerpo a trozos.
 Bloque 7 a medias (2026-12-26): «Quién habló» (`meeting_page_talk.rs`) e instrucciones propias de Quill (`QuillPrefs::instructions`). Modo Plan, flujos y ayuda en la
-reunión, solo maqueta: `crates/ui/mockup/quill-plan/`, **sin validar**. Bloques 8 y 9 (integraciones, comentarios y chat), igual: `crates/ui/mockup/conectar/`.
+reunión, maqueta aprobada: `crates/ui/mockup/quill-plan/` («Hacerlo» da permiso
+para todos los pasos del plan). Bloques 8 y 9 (integraciones, comentarios y chat), igual: `crates/ui/mockup/conectar/`. **Música** (dueño, 2026-12-26): Spotify y Spotify Soloist con
+pantalla propia, letra, etc.; maqueta antes, y `docs/INVESTIGACION_MUSICA.md`. Las órdenes `/folio` de Slack y Teams, fuera de momento.
 
 ## Primer uso y acceso anticipado (decidido por el dueño el 2026-12-10)
 
@@ -570,7 +576,7 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   se pausa; `pc_load.rs`), `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<puerto>` (proveedores reales contra un
   servidor de imitación), `FOLIO_TEST_NO_KEYRING=1`, `FOLIO_TEST_HEALTH=1` (debug: el archivo de la libreta se comprueba al segundo de abrir), `FOLIO_TEST_PASTE_TEXT=<fichero>`, `FOLIO_TEST_AREA_DRAFT`,
   `FOLIO_TEST_OEMBED=http://127.0.0.1:<puerto>` (solo debug: las consultas oEmbed de la vista previa de `embed`/`spotify` van a `/youtube`, `/vimeo` y `/spotify` de un servidor local; ver `embed_preview.rs`),
-  `FOLIO_TEST_ONENOTE_DIR=<carpeta>` (muestras públicas de OneNote para `onenote_samples_from_env`), `FOLIO_TEST_PICK_MODEL=<fichero>` («Importar desde un fichero» de modelos), `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
+  `FOLIO_TEST_ONENOTE_DIR=<carpeta>` (muestras públicas de OneNote para `onenote_samples_from_env`), `FOLIO_TEST_SAVE_TEMPLATE=<fichero>` y `FOLIO_TEST_PICK_TEMPLATE=<fichero>` (exportar e importar una plantilla), `FOLIO_TEST_PICK_MODEL=<fichero>` («Importar desde un fichero» de modelos), `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
   `FOLIO_LLM_WORKER` / `FOLIO_LLAMA_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
   `FOLIO_TEST_NO_CLIPBOARD=1`, `FOLIO_FAKE_SYSCAL=<json>` (calendario del sistema simulado; cada evento admite `attendees`), y el actualizador contra un servidor local (solo debug):
@@ -651,7 +657,7 @@ Sin verificar o verde:
   fin). Queda: grabar y transcribir con el motor real y con un dispositivo no predeterminado (solo lo puede
   probar el dueño); nivel del audio del sistema a cero en algunas pruebas con las dos fuentes; recuperar
   una grabación interrumpida con el motor real sin ver en la app; esquinas de la ventana flotante en
-  pantalla; precisión con voz real; sin atajo global; en libretas cifradas el audio se descifra entero en
+  pantalla; precisión con voz real; en libretas cifradas el audio se descifra entero en
   `E:\fmw` en la raíz del disco (las
   rutas largas rompen la compilación de Vulkan). «Al resumir» en la retención se queda visible por decisión
   del dueño aunque no borre hasta que exista Quill. «Sin página» del mockup no se hace: una reunión vive

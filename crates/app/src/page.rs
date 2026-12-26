@@ -97,7 +97,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::keys::cmd!("shift-z"), Redo, Some(crate::composite_view::DOCUMENT_CONTEXT)),
     ]);
     crate::selection::bind_keys(cx);
-    crate::page_quill::bind_keys(cx);
 }
 
 pub enum PageState {
@@ -647,6 +646,7 @@ impl PageView {
         cx: &mut Context<Self>,
     ) {
         self.flush_canvases(cx);
+        self.drop_media();
         self.quill_reset(cx);
         self.title = title;
         self.emoji = emoji;
@@ -2172,7 +2172,7 @@ impl PageView {
             .relative()
             .w_full()
             .px(theme.content_pad_x)
-            .group(group)
+            .group(group.clone())
             // A finger held on a block that is not being edited moves it: it has no grip to take it by.
             .when(lifts, |d| {
                 d.capture_any_mouse_down(move |ev, window, cx| {
@@ -2190,6 +2190,10 @@ impl PageView {
             .children(fill)
             .child(grip)
             .child(div().w_full().child(el))
+            .map(|d| match self.doc.blocks.get(block_ix) {
+                Some(b) => self.synced_marks(d, b, &group, weak, theme.content_pad_x, tk),
+                None => d,
+            })
             .when(dragging, |d| d.opacity(0.4));
         match self.ext.settled {
             // The block that was just dropped eases into place from a little above.
@@ -2267,6 +2271,7 @@ impl Render for PageView {
             self.refresh_drives(window, cx);
             self.refresh_composites(window, cx);
             self.refresh_canvases(window, cx);
+            self.refresh_media(window, cx);
             self.refresh_embeds(window, cx);
         }
         if (self.rows_dirty || self.ext.db.dirty) && matches!(self.state, PageState::Ready) {
@@ -2346,6 +2351,12 @@ impl Render for PageView {
                                 p.start_image_loads(reqs, cx);
                             })
                             .ok();
+                        });
+                    }
+                    if view.read(cx).ext.synced.wanted() {
+                        let w = weak.clone();
+                        cx.defer(move |cx| {
+                            w.update(cx, |p, cx| p.synced_count(cx)).ok();
                         });
                     }
                     if crate::embed_preview::has_pending() {
@@ -2431,6 +2442,7 @@ impl Render for PageView {
                     .children(self.render_drive_full(cx))
                     .children(self.render_db_full(cx))
                     .children(self.render_canvas_full(cx))
+                    .children(self.render_media_full(cx))
                     .children(self.render_formula_full(cx))
                     .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
                         let at = e.bounds.contains(&e.event.position).then_some(e.event.position);

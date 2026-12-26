@@ -110,7 +110,7 @@ impl FolioApp {
     }
 
     /// Apply what other devices changed to the window.
-    pub(super) fn cloud_apply(&mut self, p: Pending, cx: &mut Context<Self>) {
+    pub(crate) fn cloud_apply(&mut self, p: Pending, cx: &mut Context<Self>) {
         if self.db.is_none() {
             return;
         }

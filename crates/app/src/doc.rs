@@ -814,7 +814,7 @@ impl Doc {
 
     /// Insert copies of `items` (new ids; the first gets `depth`, the others keep their offset)
     /// at index `at`, replacing `replace` blocks there (an empty block the paste lands in). One
-    /// undo step. Returns the range of the new blocks.
+    /// undo step. A `syncGroupId` they bring is kept: only a synced block is pasted with it. Returns the range of the new blocks.
     pub fn insert_copies(
         &mut self,
         at: usize,
@@ -834,7 +834,6 @@ impl Doc {
             b.uid = fresh.uid;
             b.id = fresh.id;
             b.depth = (b.depth as i64 + depth as i64 - base as i64).clamp(0, ops::MAX_DEPTH as i64) as u32;
-            b.extra.remove("syncGroupId");
         }
         let n = new.len();
         let caret = Caret { uid: new[0].uid, sel: 0..0 };

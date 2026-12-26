@@ -27,19 +27,22 @@ const DEBOUNCE: Duration = Duration::from_millis(120);
 pub enum Command {
     /// The notebook graph.
     Graph,
+    /// The gallery of templates.
+    Templates,
 }
 
 /// Commands offered for what has been typed (all of them while it is empty).
 fn commands_for(query: &str) -> Vec<(Command, &'static str, IconName)> {
     let q = crate::graph_model::fold(query.trim());
-    let all = [(Command::Graph, folio_i18n::tr_static!("shell-search-graph-view"), IconName::GitBranch)];
+    let all = [(Command::Graph, "shell-search-graph-view", folio_i18n::tr_static!("shell-search-graph-view"), IconName::GitBranch), (Command::Templates, "tpl-title", folio_i18n::tr_static!("tpl-title"), IconName::LayoutGrid)];
     // Matches the name in both languages («grafo» finds it in English too).
     all.into_iter()
-        .filter(|(_, label, _)| {
+        .filter(|(_, id, label, _)| {
             q.is_empty()
                 || crate::graph_model::fold(label).contains(&q)
-                || folio_i18n::Lang::ALL.iter().any(|l| crate::graph_model::fold(&folio_i18n::tr_in(*l, "shell-search-graph-view", None)).contains(&q))
+                || folio_i18n::Lang::ALL.iter().any(|l| crate::graph_model::fold(&folio_i18n::tr_in(*l, id, None)).contains(&q))
         })
+        .map(|(c, _, label, icon)| (c, label, icon))
         .collect()
 }
 

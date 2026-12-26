@@ -160,7 +160,7 @@ Ya está hecho aunque no era requisito del acceso anticipado. En `master`, salvo
 - **Solo en la rama del PR #78:** Folio Cloud (cuenta, sincronización, copias, historial y panel de administración; fases C0 a C4), Folio
   en el navegador y la app de Android, estas dos a medias.
 
-Encargados y sin empezar (PR abiertos que solo llevan el encargo, comprobado el 2026-12-24): plantillas de página (#14), atajos globales (#15; los enlaces `folio://` ya están), visor de PDF (#16), imágenes
+Encargados y sin empezar (PR abiertos que solo llevan el encargo, comprobado el 2026-12-24): imágenes
 remotas (#9).
 
 Quill está en `master` y en Nightly, pero no es requisito del acceso anticipado: es lo más vistoso, pero nadie puede adoptar una
@@ -222,7 +222,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §7 Menciones `@` | 4 | 4 | 0 | 0 | 0 | 0 |
 | §8 Atajos del editor | 11 | 11 | 0 | 0 | 0 | 0 |
 | §9 Atajos Markdown al escribir | 8 | 7 | 0 | 0 | 1 | 0 |
-| §10 Atajos de la app e historial de navegación | 12 | 11 | 0 | 1 | 0 | 0 |
+| §10 Atajos de la app e historial de navegación | 12 | 12 | 0 | 0 | 0 | 0 |
 | §11 a §14 Selección, arrastre, duplicado y apariencia | 15 | 15 | 0 | 0 | 0 | 0 |
 | §15 y §16 Historial y deshacer | 11 | 11 | 0 | 0 | 0 | 0 |
 | §17 a §19 Medios y pegado | 15 | 9 | 4 | 2 | 0 | 0 |
@@ -238,7 +238,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §30 y §31 Búsqueda y captura rápida | 11 | 11 | 0 | 0 | 0 | 0 |
 | §32 y §33 Temas e iconos | 18 | 12 | 0 | 6 | 0 | 0 |
 | §34 a §36 Primer uso, actualizaciones y diagnóstico | 26 | 17 | 3 | 1 | 1 | 4 |
-| §37 a §41 Zen, bloques sincronizados, grafo, lienzo | 25 | 19 | 1 | 4 | 0 | 1 |
+| §37 a §41 Zen, bloques sincronizados, grafo, lienzo | 25 | 24 | 0 | 0 | 0 | 1 |
 | §42, §43 y §48 Inicio, tareas y widgets | 65 | 26 | 3 | 28 | 6 | 2 |
 | §44 Papelera de páginas | 12 | 10 | 0 | 1 | 1 | 0 |
 | §45 Servidor MCP local | 16 | 14 | 1 | 1 | 0 | 0 |
@@ -291,9 +291,9 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 3 | `todo` Casilla, anidable | Hecho | | |
 | 3 | `toggle` Sección plegable | Hecho | | |
 | 3 | `image` Imagen local, remota o URL | Hecho | | |
-| 3 | `bookmark` Marcador con título y favicon | A medias | Título y dominio; no descarga título, favicon ni imagen | Beta |
-| 3 | `video` Vídeo local o URL | A medias | Tarjeta que abre el reproductor del sistema | Beta |
-| 3 | `audio` Audio local | A medias | Tarjeta que abre el reproductor del sistema | Beta |
+| 3 | `bookmark` Marcador con título y favicon | Hecho | Título, descripción, icono e imagen, al crearlo | |
+| 3 | `video` Vídeo local o URL | Hecho | En la página, con el reproductor del sistema; el de una dirección, como tarjeta. Windows y macOS sin probar a mano | |
+| 3 | `audio` Audio local | Hecho | En la página, con velocidad. Windows y macOS sin probar a mano | |
 | 3 | `meeting_note` Nota de reunión | Hecho | Ver §20 | |
 | 3 | `code` Código con resaltado | Hecho | 32 lenguajes | |
 | 3 | `file` Archivo adjunto | Hecho | | |
@@ -423,7 +423,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 10 | Alt+] página siguiente | Hecho | Con Alt+→ (Cmd+] en macOS) y botón junto a las pestañas; lo prueba el dueño | |
 | 10 | Alt+[ página anterior | Hecho | Con Alt+← (Cmd+[ en macOS) y botón junto a las pestañas; lo prueba el dueño | |
 | 10 | Ctrl+W cerrar página | Hecho | Cierra la pestaña | |
-| 10 | Remapear los atajos | Falta | «Atajos» en Ajustes es un «Próximamente» | Beta |
+| 10 | Remapear los atajos | Hecho | También los de cualquier aplicación |  |
 | 10 | Botón 4 del ratón: atrás | Hecho | Lo prueba el dueño con un ratón real | |
 | 10 | Botón 5 del ratón: adelante | Hecho | Lo prueba el dueño con un ratón real | |
 | 10 | Historial de páginas visitadas, que se vacía al bloquear | Hecho | Páginas y pantallas, hasta 100 | |
@@ -471,7 +471,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 17 | Imagen desde el disco | Hecho | También pegando y arrastrando | |
 | 17 | Imagen desde una URL | Hecho | Con «Cargar imagen» | |
 | 17 | Un párrafo con una URL de imagen pasa a ser imagen | Hecho | Al pulsar Enter | |
-| 17 | Vídeo desde el disco | A medias | Queda como tarjeta | Beta |
+| 17 | Vídeo desde el disco | Hecho | | |
 | 17 | Vídeo desde una URL | A medias | Queda como tarjeta | Beta |
 | 17 | Audio desde el disco | A medias | Queda como tarjeta | Beta |
 | 17 | Archivo adjunto con nombre, tamaño y abrir | Hecho | | |
@@ -480,7 +480,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 18 | Menú «Más pequeño», «Más grande», 50, 75, 100 % | Hecho | | |
 | 19 | Pegar URL: como enlace | Hecho | | |
 | 19 | Pegar URL: como embed | Hecho | «Insertar con vista previa» | |
-| 19 | Pegar URL: como marcador, con el título de la web | A medias | Crea el marcador sin descargar el título | Beta |
+| 19 | Pegar URL: como marcador, con el título de la web | Hecho | | |
 | 19 | Pegar URL: como mención con el título; marca de YouTube | Falta | | Beta |
 | 19 | Pegar Markdown de varias líneas como bloques | Hecho | También en columnas; el Ctrl+V real lo prueba el dueño | |
 
@@ -715,8 +715,8 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 28 | Exportar HTML | Hecho | | |
 | 28 | Exportar texto plano | Hecho | Página, subárbol o libreta; de imágenes y archivos, solo el nombre | |
 | 28 | Exportar PDF | Hecho | Sin enlaces entre páginas | |
-| 40 | Importar PDF: solo anotaciones | Falta | | 1.0 |
-| 40 | Importar PDF: texto completo | Falta | | 1.0 |
+| 40 | Importar PDF: solo anotaciones | Hecho | «Traer», en el visor de la página | |
+| 40 | Importar PDF: texto completo | Hecho | «Traer todo el texto», en el menú del visor | |
 
 ### §29 Integraciones
 
@@ -820,11 +820,11 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 37 | Oculta barra, paneles y barra lateral | Hecho | | |
 | 37 | Ancho fijo de 740 px centrado | Hecho | | |
 | 37 | Pantalla completa del sistema, independiente del zen | Hecho | Mayús+F11 | |
-| 38 | Bloque sincronizado: crear grupo | Falta | | Beta |
-| 38 | Bloque sincronizado: insertar en otra página | Falta | | Beta |
-| 38 | Bloque sincronizado: desvincular | Falta | | Beta |
-| 38 | Bloque sincronizado: los cambios se propagan | Falta | | Beta |
-| 38 | Bloque sincronizado: icono y contador | A medias | El icono sale si viene de una libreta importada | Beta |
+| 38 | Bloque sincronizado: crear grupo | Hecho | |  |
+| 38 | Bloque sincronizado: insertar en otra página | Hecho | |  |
+| 38 | Bloque sincronizado: desvincular | Hecho | |  |
+| 38 | Bloque sincronizado: los cambios se propagan | Hecho | |  |
+| 38 | Bloque sincronizado: icono y contador | Hecho | Al pasar el ratón o escribir dentro |  |
 | 39 | Grafo: enlaces y menciones | Hecho | | |
 | 39 | Grafo: jerarquía de carpetas | Hecho | Con interruptor «Jerarquía de carpetas» | |
 | 39 | Grafo: disposición por fuerzas con grupos | Hecho | | |
@@ -925,7 +925,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 44 | Lo que está en la papelera no sale en árbol, búsqueda, grafo ni tareas | Hecho | Leído en el código; sin una prueba que cubra los cuatro sitios | |
 | 44 | Menú de la página: emoji | Hecho | Selector de emojis en la cabecera y en el árbol (PR #40) | |
 | 44 | Menú de la página: mover y renombrar | Hecho | Arrastrar en el árbol, «Mover a…» con búsqueda y renombrar con doble clic (PR #40) | |
-| 44 | Menú de la página: plantilla | Falta | PR #14 | Beta |
+| 44 | Menú de la página: plantilla | Hecho | |  |
 | 44 | Menú de la página: borrar con confirmación | Hecho | | |
 | 44 | Entrada «Papelera» en la barra lateral con contador | Hecho | | |
 
@@ -1016,8 +1016,8 @@ No tienen sección propia, pero aparecen dentro de otras.
 | 37, 44 | Comentarios de página | Falta | Va con la colaboración | Después |
 | 44 | Permisos de página | Falta | Va con la colaboración | Después |
 | 37 | Panel de retroenlaces | Hecho | Pestaña «Enlaces», con menciones sin enlazar y enlaces rotos | |
-| 10, 42 | Galería de plantillas | Falta | PR #14, solo el encargo | Beta |
-| 44 | Crear una página desde una plantilla | Falta | PR #14 | Beta |
+| 10, 42 | Galería de plantillas | Hecho | Solo escritorio y web |  |
+| 44 | Crear una página desde una plantilla | Hecho | |  |
 | 52 | Plantillas de la comunidad | Falta | | Después |
 | 3 | Bloque Spotify | A medias | Tarjeta con vista previa que abre fuera | 1.0 |
 | 29 | Bloque multimedia del sistema | Falta | Sale como tarjeta genérica | 1.0 |

@@ -1,13 +1,13 @@
 # Integraciones, comentarios y chat (2026-12-26)
 
-**Pendiente de que la valide el dueño.** Bloques 8 y 9 de «Terminar la migración». Sobre capturas de la app de ese día.
+**Aprobada por el dueño (2026-12-26).** Bloques 8 y 9 de «Terminar la migración». Sobre capturas de la app de ese día.
 
 | Pantalla | Qué hacía la app antigua | Qué cambia |
 |---|---|---|
 | Integraciones | Una pantalla de ajustes por servicio, con conexiones, fuentes y correspondencias | Tarjetas como las de los calendarios; las correspondencias, en el tablero |
 | Tablero conectado | Traer y enviar a mano, tarjeta «en conflicto» | Se sincroniza solo; el conflicto se resuelve en la tarjeta |
-| Avisos a un canal | Slack, Teams y Discord por webhook; órdenes `/folio` a través del servidor | Igual los avisos; las órdenes, a decidir |
-| Música | Spotify con cuenta, YouTube Music experimental o los controles del sistema | Solo los controles del sistema, que valen para todos |
+| Avisos a un canal | Slack, Teams y Discord por webhook; órdenes `/folio` a través del servidor | Igual los avisos; las órdenes, fuera de momento |
+| Música | Spotify con cuenta, YouTube Music experimental o los controles del sistema | **Cambiado por el dueño:** Spotify y Spotify Soloist, con pantalla propia (maqueta aparte), además de los controles del sistema |
 | Comentarios y chat | Chat de sala que no funcionaba con el último servidor; sin comentarios | Los dos, cifrados, en el panel derecho |
 
 ## Lo que ha cambiado fuera desde la app antigua (consultado el 2026-12-26)

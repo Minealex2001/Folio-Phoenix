@@ -27,7 +27,7 @@ use folio_ui::primitives::{Button, Kbd};
 use folio_ui::{Icon, IconName, tokens};
 use futures::StreamExt as _;
 use gpui::{
-    Anchor, AnimationExt as _, AnyElement, App, Context, Edges, Entity, KeyBinding, MouseButton, Pixels, Point, Subscription,
+    Anchor, AnimationExt as _, AnyElement, App, Context, Edges, Entity, MouseButton, Pixels, Point, Subscription,
     Task, Window, actions, anchored, deferred, div, point, prelude::*, px,
 };
 use serde_json::Value;
@@ -41,12 +41,8 @@ use crate::page::PageView;
 use crate::quill::inline::{self, Action, Finished, Mode, Msg, Request};
 use crate::quill::inline_view::{self as iv, Blocked, SentWith, Status};
 
+// (Ctrl+J, ⌘J on macOS: Quill on the selection or the line)
 actions!(folio_page_quill, [QuillInline]);
-
-/// Ctrl+J (⌘J on macOS): Quill on the selection or the line.
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new(crate::keys::cmd!("j"), QuillInline, Some("FolioPage"))]);
-}
 
 /// The hint of an empty text block while Quill is on.
 pub fn hint() -> String {
@@ -1632,7 +1628,7 @@ impl PageView {
                     .child(Icon::new(IconName::Quill).size(t.icon_xs).color(t.text_faint))
                     .child(foot)
                     .child(div().flex_1())
-                    .child(Kbd::new(crate::wording::shortcut("Mod+J"))),
+                    .child(Kbd::new(crate::keymap::text("quill"))),
             );
         let wrapper = div()
             .occlude()

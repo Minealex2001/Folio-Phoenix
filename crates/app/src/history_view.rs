@@ -1122,7 +1122,7 @@ pub(crate) fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> 
             .border_color(theme.border)
             .text_size(theme.small_size)
             .text_color(theme.text_muted)
-            .child(SharedString::from(tr!("views-history-unknown-block", name = name.to_string())))
+            .child(SharedString::from(crate::registry::registry().block_label(name).to_string()))
             .into_any_element(),
         Kind::Paragraph => text(),
     };

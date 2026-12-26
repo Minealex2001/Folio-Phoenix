@@ -85,7 +85,7 @@ impl PageView {
             .text_color(t.accent_text)
             .cursor_pointer()
             .hover(|d| d.bg(t.surface_hover))
-            .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-blocks-ask-quill", shortcut = crate::wording::shortcut("Mod+J"))))
+            .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-blocks-ask-quill", shortcut = crate::keymap::text("quill"))))
             .child(Icon::new(IconName::Quill).size(t.icon_md).color(t.accent_text))
             .child(if n == 1 { "Quill".to_string() } else { tr!("editor-blocks-quill-blocks", n = n as i64) })
             .on_click(cx.listener(|this, _, window, cx| this.quill_invoke(window, cx))));
@@ -167,7 +167,7 @@ impl PageView {
                 .text_color(t.accent_text)
                 .cursor_pointer()
                 .hover(|d| d.bg(t.surface_hover))
-                .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-blocks-ask-quill", shortcut = crate::wording::shortcut("Mod+J"))))
+                .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-blocks-ask-quill", shortcut = crate::keymap::text("quill"))))
                 .child(Icon::new(IconName::Quill).size(t.icon_md).color(t.accent_text))
                 .child("Quill")
                 .on_click(cx.listener(|this, _, window, cx| this.quill_invoke(window, cx)))

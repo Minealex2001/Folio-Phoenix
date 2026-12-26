@@ -21,7 +21,7 @@
 //! * **Errors never crash the app.** A failing change is retried a few times,
 //!   then dropped and reported through `state()`; later changes still run.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -105,6 +105,8 @@ struct Shared {
     misses: AtomicU64,
     /// Blocks (page, id) typed in after another device deleted them: the open page puts them back.
     lost: Mutex<Vec<(String, String)>>,
+    /// Pages changed because a synced block was written in another one.
+    synced: Mutex<BTreeSet<String>>,
     last_error: Mutex<Option<String>>,
     /// Latest failure of the automatic maintenance (shown in the status bar; never blocks saving).
     maint_error: Mutex<Option<String>>,
@@ -379,6 +381,11 @@ impl WriterHandle {
         mine.into_iter().map(|(_, id)| id).collect()
     }
 
+    /// The pages a synced block of another one changed, since the last call.
+    pub fn take_synced(&self) -> BTreeSet<String> {
+        std::mem::take(&mut *self.inner.shared.synced.lock().unwrap())
+    }
+
     /// Tell the writer that `page` is no longer shown (tab closed, another page opened).
     pub fn page_closed(&self, page: &str) {
         self.send(Cmd::PageClosed(page.to_string()), 0);
@@ -612,6 +619,13 @@ impl Work {
         while q.front().is_some_and(|h| h.deadline(opts, live) <= Instant::now()) {
             let it = q.pop_front().unwrap();
             execute(store, it, sh, opts);
+        }
+        let synced = store.take_synced();
+        if !synced.is_empty() {
+            for p in &synced {
+                runner.tracker.note_edit(p, wall_ms());
+            }
+            sh.synced.lock().unwrap().extend(synced);
         }
         // Snapshots, pruning, trash purge: only for pages with nothing queued, between saves.
         let pending = |p: &str| q.iter().any(|it| page_of(&it.kind) == Some(p));

@@ -158,6 +158,7 @@ fn commands(lang: Lang) -> Vec<CommandDesc> {
         command(lang, "columns", "columns columnas column_list layout lado", Advanced, insert("column_list")),
         command(lang, "template-button", "template button plantilla boton insertar repetir", Advanced, insert("template_button")),
         command(lang, "child-page", "page subpagina subpage pagina nueva hija", Advanced, insert("child_page")),
+        command(lang, "synced", "synced sync sincronizado sincronizar bloque block mismo varias paginas copia", Advanced, CommandTarget::Action),
         command(lang, "toc", "toc indice contents contenidos tabla titulos", Advanced, insert("toc")),
         command(lang, "breadcrumb", "breadcrumb migas ruta navegacion path", Advanced, insert("breadcrumb")),
         command(lang, "mention-page", "mention mencionar pagina page enlace link", Inline, CommandTarget::Action),

@@ -1,0 +1,40 @@
+[package]
+name = "folio-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Video and audio played by the system: Media Foundation, AVFoundation, GStreamer or the browser"
+
+[dependencies]
+
+# GStreamer is opened when something is played, never linked: a Linux without it still starts Folio. ISC.
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.8"
+
+# MIT OR Apache-2.0
+[target.'cfg(windows)'.dependencies]
+# What `#[implement]` writes names it.
+windows-core = "0.62"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Variant"] }
+
+# Zlib OR Apache-2.0 OR MIT
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDictionary", "NSError", "NSString", "NSThread", "NSURL", "NSValue"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-media", "objc2-core-video", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "CanvasRenderingContext2d", "Document", "HtmlCanvasElement", "HtmlMediaElement", "HtmlVideoElement", "ImageData", "MediaError", "Url", "Window"] }
+
+[[test]]
+name = "play"
+harness = false
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFRunLoop", "CFDate"] }

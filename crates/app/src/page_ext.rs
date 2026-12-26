@@ -178,6 +178,7 @@ pub struct PageExt {
     /// The attachments that came from other devices, seen so far.
     pub arrivals: attach::Arrivals,
     pub pending_images: RefCell<Vec<(String, Source)>>,
+    pub synced: crate::page_synced::Counts,
     pub slash: Option<SlashState>,
     pub slash_presence: Presence,
     pub slash_anchor: Point<Pixels>,
@@ -228,6 +229,7 @@ impl PageExt {
             images: RefCell::new(HashMap::new()),
             arrivals: attach::Arrivals::now(),
             pending_images: RefCell::new(Vec::new()),
+            synced: Default::default(),
             slash: None,
             slash_presence: Presence::new(false),
             slash_anchor: point(px(0.), px(0.)),
@@ -606,7 +608,7 @@ impl PageView {
                     (tr!("editor-blocks-menu-dup"), tr!("editor-blocks-menu-del"))
                 };
                 menu = menu.entry(MenuLabel::new(tr!("editor-blocks-menu-block"))).entry(
-                    folio_ui::overlays::MenuItem::new(dup).icon(IconName::Copy).shortcut(crate::wording::shortcut("Mod+D")).on_click(cx.listener(
+                    folio_ui::overlays::MenuItem::new(dup).icon(IconName::Copy).shortcut(crate::keymap::text("duplicate")).on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.close_block_menu(cx);
                             if group {
@@ -627,6 +629,9 @@ impl PageView {
                         },
                     )));
                 }
+                if n == 1 && !self.doc.blocks[ix].id.is_empty() {
+                    menu = self.synced_menu(menu, uid, cx);
+                }
                 if n == 1 && crate::task_view::is_task(&self.doc.blocks[ix].kind) {
                     menu = menu.entry(folio_ui::overlays::MenuItem::new(tr!("views-tasks-move")).icon(IconName::ArrowRight).on_click(cx.listener(
                         move |this, _, _, cx| {
@@ -643,7 +648,7 @@ impl PageView {
                     menu = menu.entry(
                         folio_ui::overlays::MenuItem::new(if n > 1 { tr!("editor-blocks-menu-quill-n", n = n as i64) } else { "Quill".to_string() })
                             .icon(IconName::Quill)
-                            .shortcut(crate::wording::shortcut("Mod+J"))
+                            .shortcut(crate::keymap::text("quill"))
                             .disabled(!quill_ok)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.close_block_menu(cx);
@@ -1042,6 +1047,7 @@ impl PageView {
             }
             Some(trailing_paragraph(doc, last?, now))
         });
+        self.ask_how_seen(cx, &refs.iter().map(|r| r.1.clone()).collect::<Vec<_>>());
         for (hash, id) in refs {
             attach::record_ref(writer, hash, page.clone(), id);
         }
@@ -1632,7 +1638,7 @@ impl PageView {
                 self.refresh_slash(cx);
                 return;
             }
-            SlashAction::Convert | SlashAction::ChildPage => {
+            SlashAction::Convert | SlashAction::ChildPage | SlashAction::Synced => {
                 let new = rest.clone();
                 self.structural(window, cx, move |doc, now| {
                     doc.edit_text(ix, &new, sel, start..start, false, now);
@@ -1641,6 +1647,8 @@ impl PageView {
                 if action == SlashAction::Convert {
                     let at = self.ext.slash_anchor;
                     self.open_block_menu(uid, MenuKind::Convert, at, cx);
+                } else if action == SlashAction::Synced {
+                    self.sync_block(uid, cx);
                 } else {
                     self.create_child_page(uid, window, cx);
                 }

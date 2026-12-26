@@ -598,7 +598,7 @@ impl HomeView {
             return None;
         }
         let (field, name, hint) = if self.adding {
-            let hint = folio_i18n::tr!("shell-home-task-hint", inbox = crate::capture_into::name(cx), shortcut = crate::wording::shortcut("Mod+Mayús+T"));
+            let hint = folio_i18n::tr!("shell-home-task-hint", inbox = crate::capture_into::name(cx), shortcut = crate::keymap::text("task"));
             (self.quick.clone()?, "home-line-task", hint)
         } else if self.adding_event {
             (self.quick_event.clone()?, "home-line-event", folio_i18n::tr!("shell-home-event-hint"))

@@ -72,20 +72,9 @@ const PANEL_KEY: &str = "ui.side_panel_open";
 
 pub fn bind_keys(cx: &mut App) {
     crate::tasks::bind_keys(cx);
-    crate::capture::bind_keys(cx);
-    crate::lock::bind_keys(cx);
     cx.bind_keys([
-        KeyBinding::new(crate::keys::cmd!("n"), NewPage, Some(ROOT_CONTEXT)),
-        KeyBinding::new(crate::keys::cmd!("shift-b"), crate::meetings_glue::AddMeetingBookmark, Some(ROOT_CONTEXT)),
-        KeyBinding::new(crate::keys::cmd!("k"), OpenSearch, Some(ROOT_CONTEXT)),
+        // (the ones a person can change are in keymap.rs)
         KeyBinding::new(crate::keys::cmd!("p"), OpenSearch, Some(ROOT_CONTEXT)),
-        KeyBinding::new(crate::keys::cmd!("j"), ToggleQuill, Some(ROOT_CONTEXT)),
-        KeyBinding::new(crate::keys::cmd!("w"), CloseTab, Some(ROOT_CONTEXT)),
-        KeyBinding::new("f11", ToggleZen, Some(ROOT_CONTEXT)),
-        KeyBinding::new(crate::nav_history::keys(crate::keys::mac()).0, NavBack, Some(ROOT_CONTEXT)),
-        KeyBinding::new(crate::nav_history::keys(crate::keys::mac()).1, NavForward, Some(ROOT_CONTEXT)),
-        KeyBinding::new("ctrl-tab", NextTab, Some(ROOT_CONTEXT)),
-        KeyBinding::new("ctrl-shift-tab", PrevTab, Some(ROOT_CONTEXT)),
         KeyBinding::new("delete", TrashSelected, Some(SIDEBAR_CONTEXT)),
         KeyBinding::new("up", SidebarUp, Some(SIDEBAR_CONTEXT)),
         KeyBinding::new("down", SidebarDown, Some(SIDEBAR_CONTEXT)),
@@ -178,6 +167,8 @@ pub enum MenuKind {
     NotebookRow { local: Option<String>, cloud: Option<folio_cloud_proto::Uuid> },
     /// «Importar» of «Libretas».
     NotebookImport,
+    /// The «…» of a template (its id).
+    Template(String),
     /// Context menu of a tree row (page id).
     Tree(String),
     /// The «+» of the «Notas» header: a page or a folder at the root, or a section.
@@ -218,6 +209,7 @@ pub struct FolioApp {
     /// The "Enlaces" tab of the right panel (see `links_view.rs`).
     pub(crate) links: Entity<LinksPanel>,
     /// Bringing a version from the cloud.
+    pub(crate) tpl: crate::templates::TplUi,
     pub(crate) version_task: Option<gpui::Task<()>>,
     pub(crate) preview: Option<Entity<PreviewView>>,
     pub(crate) preview_sub: Option<gpui::Subscription>,
@@ -515,6 +507,7 @@ impl FolioApp {
             history,
             links,
             version_task: None,
+            tpl: Default::default(),
             preview: None,
             preview_sub: None,
             trash_view: None,
@@ -696,6 +689,7 @@ impl FolioApp {
 
     fn poll_save_state(&mut self, cx: &mut Context<Self>) {
         let Some(w) = &self.writer else { return };
+        let synced = w.take_synced();
         let st = w.state();
         if st != self.save_state {
             if st == SaveState::Saved {
@@ -705,6 +699,9 @@ impl FolioApp {
             }
             self.save_state = st;
             cx.notify();
+        }
+        if !synced.is_empty() {
+            self.cloud_apply(crate::cloud::live::Pending { pages: synced, ..Default::default() }, cx);
         }
     }
 
@@ -789,7 +786,7 @@ impl FolioApp {
                 crate::capture_into::opened(n.tasks_into, n.writer.clone(), cx);
                 self.push_directory(cx);
                 self.sidebar_message =
-                    if self.rows.is_empty() { Some((folio_i18n::tr!("shell-app-no-pages", shortcut = crate::wording::shortcut("Mod+N")).into(), false)) } else { None };
+                    if self.rows.is_empty() { Some((folio_i18n::tr!("shell-app-no-pages", shortcut = crate::keymap::text("new-page")).into(), false)) } else { None };
                 self.db = Some(n.info.db.clone());
                 if let Ok(s) = n.reader.lock() {
                     crate::meetings_glue::set_this_device(s.actor().device);
@@ -1265,7 +1262,7 @@ impl FolioApp {
                         }
                         this.screens_dirty(cx);
                         this.sidebar_message = if this.rows.is_empty() {
-                            Some((folio_i18n::tr!("shell-app-no-pages", shortcut = crate::wording::shortcut("Mod+N")).into(), false))
+                            Some((folio_i18n::tr!("shell-app-no-pages", shortcut = crate::keymap::text("new-page")).into(), false))
                         } else {
                             None
                         };
@@ -1411,6 +1408,10 @@ impl FolioApp {
         let view = cx.new(|cx| SearchView::new(db, titles, window, cx).offer_quill(quill));
         cx.subscribe_in(&view, window, |this, _, ev: &SearchEvent, window, cx| match ev {
             SearchEvent::Close => this.close_search(window, cx),
+            SearchEvent::Command(crate::search::Command::Templates) => {
+                this.close_search(window, cx);
+                this.show_templates(None, cx);
+            }
             SearchEvent::Command(crate::search::Command::Graph) => {
                 this.close_search(window, cx);
                 this.open_graph(cx);

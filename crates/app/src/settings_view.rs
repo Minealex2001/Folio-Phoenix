@@ -220,6 +220,8 @@ pub struct SettingsView {
     cloud: Option<(Entity<crate::cloud::settings_ui::CloudSettings>, Subscription)>,
     /// Ajustes › Reuniones › Grabación: the open device dropdown (see `meeting_settings.rs`).
     pub(crate) dev_menu: crate::meeting_settings::DeviceMenu,
+    /// «Atajos»: the one being typed (see `keys_view.rs`).
+    pub(crate) typing: crate::keys_view::Typing,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -298,6 +300,7 @@ impl SettingsView {
             integ_sub: None,
             cloud: None,
             dev_menu: Default::default(),
+            typing: Default::default(),
         }
     }
 
@@ -386,6 +389,7 @@ impl SettingsView {
     fn select(&mut self, c: Cat, cx: &mut Context<Self>) {
         self.in_page = true;
         cx.notify();
+        self.stop_typing(cx);
         if self.cat != c {
             self.cat = c;
             self.about.sub = false;
@@ -853,7 +857,7 @@ impl SettingsView {
                                 .below(div().w_full().pt(t.space_2).child(slider)),
                         )
                         .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-lock-minimize")).badge(crate::notebook_prefs::chip()).description(folio_i18n::tr_static!("shell-settings-lock-minimize-detail")).control(min_sw))
-                        .row(SettingsRow::new(folio_i18n::tr_static!("shell-tray-lock-now")).description(folio_i18n::tr!("shell-settings-shortcut", shortcut = crate::wording::shortcut("Mod+L"))).control(lock_now)),
+                        .row(SettingsRow::new(folio_i18n::tr_static!("shell-tray-lock-now")).description(folio_i18n::tr!("shell-settings-shortcut", shortcut = crate::keymap::text("lock"))).control(lock_now)),
                 ),
             );
             let rec = match nb.recovery_ms {
@@ -911,6 +915,7 @@ impl SettingsView {
             Cat::Editor => self.editor_pane(t, cx),
             Cat::Security => self.security_pane(t, cx),
             Cat::About => self.about_pane(t, cx),
+            Cat::Shortcuts => self.shortcuts_pane(t, cx),
             Cat::Backups => self.backups_pane(t, cx),
             Cat::Cloud => match &self.cloud {
                 Some((v, _)) => v.clone().into_any_element(),
@@ -933,10 +938,6 @@ impl SettingsView {
                     .description(folio_i18n::tr_static!("shell-settings-accounts-per-notebook"))
                     .into_any_element(),
             },
-            other => {
-                let (_, icon) = CATS.iter().find(|c| c.0 == other).copied().unwrap();
-                EmptyState::new(icon, other.label()).description(folio_i18n::tr!("shell-settings-coming-soon")).into_any_element()
-            }
         }
     }
 }

@@ -291,6 +291,9 @@ pub struct Settings {
     pub browser_search: Option<String>,
     /// The user's SearXNG address, when that is the browser search engine.
     pub browser_search_server: Option<String>,
+    /// The shortcuts changed (`keymap.rs`), and the ones for any application (`global_keys.rs`).
+    pub shortcuts: crate::keymap::Keys,
+    pub global_shortcuts: crate::global_keys::Keys,
     /// Interface language chosen by the user (`"es"`, `"en"`); `None`: the system's (`folio_i18n::resolve`).
     pub language: Option<String>,
     /// «Ahora no» of the screen that offers to put Folio in Applications (macOS) or in the apps menu (Linux):
@@ -393,6 +396,8 @@ impl Default for Settings {
             home: Default::default(),
             browser_search: None,
             browser_search_server: None,
+            shortcuts: Default::default(),
+            global_shortcuts: Default::default(),
             language: None,
             relocate_declined: None,
             names_language: None,
@@ -439,6 +444,8 @@ impl Settings {
             "homeHeader": self.home.to_json(),
             "browserSearch": self.browser_search,
             "browserSearchServer": self.browser_search_server,
+            "shortcuts": self.shortcuts,
+            "globalShortcuts": crate::global_keys::to_json(&self.global_shortcuts),
             "language": self.language,
             "relocateDeclined": self.relocate_declined,
             "namesLanguage": self.names_language,
@@ -514,6 +521,8 @@ impl Settings {
         s.browser_search_server = v.get("browserSearchServer").and_then(Value::as_str).map(str::trim).filter(|u| !u.is_empty()).map(str::to_string);
         s.browser_search = v.get("browserSearch").and_then(Value::as_str).filter(|e| folio_web::engines::BrowserEngine::from_id(e).is_some()).map(str::to_string);
         s.first_run = v.get("onboarding").and_then(FirstRunMark::from_json);
+        s.shortcuts = crate::keymap::from_json(v.get("shortcuts"));
+        s.global_shortcuts = crate::global_keys::from_json(v.get("globalShortcuts"));
         s.language = v
             .get("language")
             .and_then(Value::as_str)
@@ -577,6 +586,8 @@ impl Settings {
         let accent = self.accent.color(&t);
         t.set_accent(accent);
         show(t, cx);
+        crate::keymap::set(&self.shortcuts, cx);
+        crate::global_keys::set(&self.global_shortcuts, cx);
     }
 }
 

@@ -166,3 +166,5 @@ shell-ext-export-pdf-label = PDF
 shell-ext-export-pdf-desc = One PDF per page, with selectable text, links and images.
 shell-ext-export-text-label = Text
 shell-ext-export-text-desc = Just the text, without formatting or attachments.
+shell-ext-cmd-synced-label = Synced block
+shell-ext-cmd-synced-hint = The same on several pages

@@ -216,7 +216,7 @@ impl State {
             current: app.notebook_id.clone(),
             notebook: unlocked && !app.in_memory,
             page,
-            tab: app.tabs.active_index().is_some() || matches!(app.screens.main, crate::screens::MainView::Notebooks | crate::screens::MainView::Settings),
+            tab: app.tabs.active_index().is_some() || matches!(app.screens.main, crate::screens::MainView::Notebooks | crate::screens::MainView::Templates | crate::screens::MainView::Settings),
             panel: (app.panel.is_open() && app.page_chrome()).then_some(app.panel_tab),
             theme: app.settings.appearance,
             zen: app.zen.is_some(),
@@ -439,7 +439,13 @@ pub fn shortcut_of(keymap: &Keymap, action: &dyn Action, mac: bool) -> Option<St
     }
 }
 
-fn keys_text(k: &Keystroke, mac: bool) -> String {
+pub(crate) fn keys_text(k: &Keystroke, mac: bool) -> String {
+    let os = if mac { crate::wording::Os::MacOs } else { crate::wording::Os::Windows };
+    crate::wording::shortcut_for(os, &key_names(k, mac))
+}
+
+/// `Mod+Mayús+T`, as `wording` reads it.
+pub(crate) fn key_names(k: &Keystroke, mac: bool) -> String {
     let m = &k.modifiers;
     let mut parts: Vec<String> = Vec::new();
     if m.control {
@@ -470,8 +476,19 @@ fn keys_text(k: &Keystroke, mac: bool) -> String {
         }
     };
     parts.push(key);
-    let os = if mac { crate::wording::Os::MacOs } else { crate::wording::Os::Windows };
-    crate::wording::shortcut_for(os, &parts.join("+"))
+    parts.join("+")
+}
+
+/// The shortcuts are others: the menus say them too.
+pub fn rebuild(cx: &mut App) {
+    cx.defer(|cx| {
+        let Some(main) = crate::shell::main_window(cx) else { return };
+        main.update(cx, |app, _, cx| {
+            app.app_menu.shown = None;
+            cx.notify();
+        })
+        .ok();
+    });
 }
 
 // -- the «≡» menu's state -------------------------------------------------------------------------
