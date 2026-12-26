@@ -487,6 +487,16 @@ impl Store {
         Ok(out)
     }
 
+    /// The boards that hold a `link` to another service, outside the trash: `(page, block, text)`.
+    pub fn linked_boards(&self) -> Result<Vec<(String, String, String)>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT b.page_id, b.id, b.text FROM blocks b JOIN pages p ON p.id = b.page_id
+              WHERE b.kind = 'kanban' AND b.text LIKE '%\"link\"%' AND p.trashed_at IS NULL ORDER BY b.seq",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
     /// The tasks of one page that pass `filter`, in block order.
     pub fn tasks_in_page(&self, page_id: &str, filter: TaskFilter, today: &str) -> Result<Vec<TaskItem>> {
         let mut st = self.conn.prepare_cached(

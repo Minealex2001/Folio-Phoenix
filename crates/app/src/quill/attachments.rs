@@ -271,6 +271,8 @@ pub struct Compose {
     next_key: u64,
     /// What is written is a picture to make (`draw.rs`).
     pub drawing: bool,
+    /// «Plan»: the questions ask for the steps first (`plan_view.rs`). It stays on until it is turned off.
+    pub plan: bool,
     /// The «+» menu, open on this surface.
     pub menu: Option<Surface>,
     pub picker: Option<Picker>,
@@ -291,7 +293,7 @@ pub struct Compose {
 
 impl Default for Compose {
     fn default() -> Self {
-        Self { images: Vec::new(), leaving_images: Vec::new(), leaving_pages: Vec::new(), next_key: 1, drawing: false, menu: None, picker: None, pages: None, pages_loading: false, notice: None, drag_over: false, viewing: None, viewer_focus: None, closed_at: None }
+        Self { images: Vec::new(), leaving_images: Vec::new(), leaving_pages: Vec::new(), next_key: 1, drawing: false, plan: false, menu: None, picker: None, pages: None, pages_loading: false, notice: None, drag_over: false, viewing: None, viewer_focus: None, closed_at: None }
     }
 }
 

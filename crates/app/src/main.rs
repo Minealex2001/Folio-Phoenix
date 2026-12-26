@@ -94,6 +94,8 @@ mod capture_into;
 mod acct_secrets;
 mod cal_account_dialog;
 mod cal_accounts;
+mod icon_pic;
+mod sys_accent;
 mod syscal;
 mod ms_oauth;
 mod cal_alarms;
@@ -102,6 +104,7 @@ mod cal_meet;
 mod call_detect;
 mod cal_snapshot;
 mod cal_sync;
+mod links;
 mod cal_composer;
 mod cal_connect;
 mod cal_data;
@@ -126,6 +129,7 @@ mod kanban_view;
 mod drive_data;
 mod drive_view;
 mod drive_glue;
+mod page_agenda;
 mod page_embed;
 mod page_embed_data;
 mod page_embed_glue;
@@ -559,6 +563,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
         // Tokens first (they register the bundled fonts); the Theme adapter follows them.
         let settings = settings_dir.as_deref().map(prefs::Settings::load).unwrap_or_default();
         folio_ui::init(cx, folio_ui::Appearance::Dark);
+        icon_pic::init(cx);
         settings.apply(folio_ui::Appearance::Dark, cx);
         theme::install(cx);
         cx.set_global(prefs::PrefsGlobal(settings));
@@ -605,6 +610,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
                 crash::set_gpu(window.gpu_specs());
                 let sys = prefs::system_appearance(window.appearance());
                 cx.global::<prefs::PrefsGlobal>().0.clone().apply(sys, cx);
+                prefs::follow_accent(cx);
                 window
                     .observe_window_appearance(|window, cx| {
                         let s = cx.global::<prefs::PrefsGlobal>().0.clone();
@@ -620,6 +626,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
                     cx.observe_window_activation(window, |_, window, cx| {
                         if window.is_window_active() {
                             shell::show_if_hidden(cx);
+                            prefs::follow_accent(cx);
                         }
                         // The title bar dims with the window.
                         cx.notify();

@@ -731,6 +731,7 @@ impl FolioApp {
         crate::diag::warn("backups: failed-backup notice recorded in the notebook", &[("automatic", auto.into()), ("chars", message.chars().count().into())]);
         let now = crate::keys::now_ms();
         self.record_backup(dir, |p| p.last_error = Some((now, message.clone(), auto)), cx);
+        self.connect.update(cx, |l, cx| l.trouble(folio_i18n::tr!("connect-say-copy-failed"), cx));
         if !auto {
             self.toast_error(folio_i18n::tr!("data-backup-failed", message = message.as_str()), cx);
         }

@@ -1350,10 +1350,7 @@ impl PageView {
                     .iter()
                     .map(|h| {
                         let t = if h.title.trim().is_empty() { tr!("common-untitled") } else { h.title.trim().to_string() };
-                        let label = match &h.emoji {
-                            Some(e) => format!("{e} {t}"),
-                            None => t.to_string(),
-                        };
+                        let label = folio_core::icon::named(h.emoji.as_deref(), &t);
                         PopItem { label, icon: IconName::FileText, act: PopAct::Mention { id: h.id.clone(), title: h.title.clone() } }
                     })
                     .collect();

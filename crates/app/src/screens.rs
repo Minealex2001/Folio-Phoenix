@@ -339,6 +339,7 @@ impl FolioApp {
     /// Something may have changed in the notebook: reload soon (debounced).
     pub(crate) fn screens_dirty(&mut self, cx: &mut Context<Self>) {
         self.refresh_screens(Duration::from_millis(350), cx);
+        self.connect.update(cx, |l, cx| l.changed(cx));
     }
 
     /// Forget everything (another notebook is opening).
@@ -353,6 +354,8 @@ impl FolioApp {
         self.close_templates_tab(cx);
         self.cloud_share_close(cx);
         self.screens.cal_sync.update(cx, |s, cx| s.stop(cx));
+        self.connect.update(cx, |l, cx| l.stop(cx));
+        self.link_panel = None;
         // Back and forward start again with the next notebook (or after unlocking).
         self.nav.clear();
     }
@@ -361,6 +364,9 @@ impl FolioApp {
     pub(crate) fn start_cal_sync(&mut self, cx: &mut Context<Self>) {
         let (Some(db), Some(writer)) = (self.db.clone(), self.writer.clone()) else { return };
         self.screens.cal_sync.update(cx, |s, cx| s.start(db, writer, cx));
+        if let Some(ctx) = self.links_ctx() {
+            self.connect.update(cx, |l, cx| l.start(ctx, cx));
+        }
     }
 
     /// Load what is on screen (always the counter) after `delay`. A newer request
@@ -408,7 +414,11 @@ impl FolioApp {
         let changed = self.screens.open_tasks != Some(o.open_tasks);
         self.screens.open_tasks = Some(o.open_tasks);
         if let Some(h) = o.home {
-            self.screens.home.update(cx, |v, cx| v.set_data(h, o.open_tasks, clock, cx));
+            let shelf = self.home_shelf(cx);
+            self.screens.home.update(cx, |v, cx| {
+                v.set_shelf(shelf, cx);
+                v.set_data(h, o.open_tasks, clock, cx)
+            });
         }
         if let Some(t) = o.tasks {
             self.screens.tasks.update(cx, |v, cx| {
@@ -640,6 +650,7 @@ impl FolioApp {
             HomeEvent::AddTask(task) => self.quick_add_task(task.clone(), cx),
             HomeEvent::Refresh => self.refresh_screens(Duration::ZERO, cx),
             HomeEvent::Header(h) => self.save_home_header(h.clone(), cx),
+            HomeEvent::Parts(p) => self.save_home_parts(p.clone(), cx),
             HomeEvent::HeaderFailed(message) => self.toast_error(*message, cx),
             HomeEvent::ShowTasks => self.show_main(MainView::Tasks, cx),
             HomeEvent::ShowMeetings => self.show_meetings(cx),

@@ -794,7 +794,7 @@ impl TasksView {
                 Some(crate::kanban::Card { key: t.block_id.clone(), data, page: Some((t.page_id.clone(), t.page_title.clone())) })
             })
             .collect();
-        BoardData { config: crate::kanban::parse_config(&self.board_cfg), cards, clock: self.clock, title: folio_i18n::tr_static!("views-kanban-board").into(), subtitle: None }
+        BoardData { config: crate::kanban::parse_config(&self.board_cfg), cards, clock: self.clock, title: folio_i18n::tr_static!("views-kanban-board").into(), subtitle: None, link: None }
     }
 
     fn sync_board(&mut self, cx: &mut Context<Self>) {

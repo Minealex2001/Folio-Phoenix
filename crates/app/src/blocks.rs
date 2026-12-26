@@ -338,7 +338,7 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .child(match icon.clone() {
-                        Some(emoji) => div().child(SharedString::from(emoji)).into_any_element(),
+                        Some(emoji) => folio_ui::Glyph::new(emoji).size(theme.icon_size * 1.2).into_any_element(),
                         None => Icon::new(IconName::Info).size(theme.icon_size).color(theme.accent).into_any_element(),
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

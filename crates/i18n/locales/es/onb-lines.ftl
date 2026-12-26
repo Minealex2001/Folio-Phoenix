@@ -99,3 +99,4 @@ onb-lines-095 = Lo que me cuentes, no se me olvida.
 onb-lines-096 = Te preguntaré cada vez.
 onb-lines-097 = Lo haré sin preguntar. Siempre podrás deshacerlo.
 onb-lines-098 = Eso, ni tocarlo.
+onb-lines-accent = Ese también me gusta.

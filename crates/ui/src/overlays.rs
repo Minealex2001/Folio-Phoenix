@@ -2014,7 +2014,7 @@ impl RenderOnce for CommandPalette {
                         .flex()
                         .justify_center()
                         .text_size(t.text_md)
-                        .child(e)
+                        .child(crate::Glyph::new(e).size(t.icon_md))
                         .into_any_element(),
                     None => Icon::new(item.icon)
                         .size(t.icon_md)

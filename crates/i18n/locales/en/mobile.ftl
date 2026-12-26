@@ -180,6 +180,7 @@ mobile-theme = Theme
 mobile-theme-auto = Automatic
 mobile-theme-light = Light
 mobile-theme-dark = Dark
+mobile-theme-oled = OLED
 mobile-accent = Accent colour
 mobile-titles = Titles
 mobile-titles-serif = Serif

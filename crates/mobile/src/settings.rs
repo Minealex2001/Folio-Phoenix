@@ -275,8 +275,9 @@ fn value_of(k: &str, v: &str) -> Option<String> {
     match (k, t.as_deref()) {
         ("app/appearance", Some("dark")) => Some(tr!("shell-settings-theme-dark")),
         ("app/appearance", Some("light")) => Some(tr!("shell-settings-theme-light")),
+        ("app/appearance", Some("oled")) => Some(tr!("shell-settings-theme-oled")),
         ("app/appearance", _) => Some(tr!("shell-settings-theme-system")),
-        ("app/accent", t) => Some(folio_i18n::tr(&format!("data-prefs-accent-{}", t.unwrap_or("green")))),
+        ("app/accent", t) => Some(folio_i18n::tr(&format!("data-prefs-accent-{}", t.map_or("green", |t| if t.starts_with('#') { "own" } else { t })))),
         ("app/titleFont", t) => Some(if t == Some("sans") { "Sans" } else { "Serif" }.into()),
         ("app/language", t) => Some(t.and_then(folio_i18n::Lang::from_code).map_or_else(|| tr!("shell-settings-theme-system"), |l| l.native_name().to_string())),
         ("quill/active", _) => Some(serde_json::from_str::<Value>(v).ok()?["model"].as_str()?.to_string()),

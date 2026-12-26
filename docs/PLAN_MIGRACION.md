@@ -1996,6 +1996,15 @@ de momento. «Hacerlo» en un plan de Quill da permiso para todos sus pasos; bor
 - Probado en la app en Linux bajo Xvfb (con libretas sin contraseña y sin oír el sonido). Windows, macOS y web: solo compila; la CI
   reproduce un vídeo de dos segundos en los tres sistemas (`crates/media/tests/play.rs`). En Android siguen como archivos.
 
+### Bloque 5: Inicio y aspecto (hecho, 2026-12-26)
+
+- **Más colores de acento** en lugar de los 11 temas, uno a medida, el del sistema (`sys_accent.rs`) y fondo negro puro (OLED).
+- **Inicio** (`home/parts.rs`): módulos que se encienden, se apagan y se ordenan, con las novedades de cada versión
+  (`shell-home-news-1..4`, que se cambian en cada una).
+- **Iconos propios** (`folio_core::icon`, `icon_pic.rs`): una imagen como icono de una página; también las que traía el Folio anterior.
+- En Android, los mismos acentos y el fondo negro. El color del sistema en Windows y macOS, solo compila.
+- Quedan catalán, gallego, euskera y portugués: al final, cuando los textos ya no cambien.
+
 ### Bloque 6: copias en un servidor o NAS (hecho)
 
 - **Motor**: `crates/store/src/backup_far.rs`, sobre `Place` (listar, crear carpeta, enviar, traer, borrar). En el destino,
@@ -2013,7 +2022,7 @@ de momento. «Hacerlo» en un plan de Quill da permiso para todos sus pasos; bor
   restaurar, servidor apagado y dejar de usarlo. Sin probar: un NAS de verdad, el llavero (allí no había) y una libreta con contraseña
   en la app.
 
-### Bloque 7: Quill y reuniones (a medias)
+### Bloque 7: Quill y reuniones (hecho, 2026-12-26)
 
 - **«Quién habló»** (`meeting_page_talk.rs`, `folio_core::meeting::talk`): tiempo, porcentaje, intervenciones, la más larga, preguntas y
   palabras por minuto de cada voz, en la página de la reunión a partir de dos voces. Todos los porcentajes de Reuniones salen ahora de esa cuenta
@@ -2021,9 +2030,41 @@ de momento. «Hacerlo» en un plan de Quill da permiso para todos sus pasos; bor
 - **Instrucciones propias** (Ajustes › Quill › General; `QuillPrefs::instructions`, `folio_quill::prompt::own_block`): hasta 2.000
   caracteres, solo para el chat, en todos los equipos y también en Android (allí se siguen, no se escriben). No cambian las reglas de seguridad ni
   los permisos.
-- **Plan, flujos y ayuda en la reunión:** maqueta `crates/ui/mockup/quill-plan/`, sin validar. Sin hacer.
+- **Plan** (2026-12-26, maqueta aprobada `crates/ui/mockup/quill-plan/`; `folio_quill::plan`, `quill/plan_view.rs`): con «Plan» en el
+  chat, Quill contesta con los pasos y no toca nada. Cada paso se edita o se quita, se pide un cambio, y «Hacerlo» da permiso para
+  todos (dueño, 2026-12-26); un borrado permanente pregunta igual. Los pasos se marcan solos (`plan_step_done`). Solo está hecho si se
+  dieron todos por hechos: si no, queda «a medias», con «Seguir». Un modelo que no puede actuar lo dice y no finge.
+- **Flujos** (`folio_quill::flows`, `quill/flows_view.rs`): preguntas guardadas, con palabras `{{así}}` que se piden al lanzarlas. Se
+  hacen a mano, de un ejemplo o de una pregunta ya hecha. Son de cada persona y de cada libreta (`settings.notebook`, un campo
+  `flow.<id>` por flujo) y llegan cifrados a los demás equipos.
+- **Ayuda en la reunión** (`folio_quill::meeting_ai::live`, `quill/live_help.rs`, `meeting_page_help.rs`, `page_agenda.rs`): al grabar,
+  «Transcripción | Ayuda» con sugerencias (solo al pedirlas), compromisos que pasan a tareas y el orden del día de la página. Usa el
+  modelo de «Preguntas de reunión»; si es de fuera, pide permiso antes.
+- Recorrido en Linux bajo Xvfb con el modelo falso y la reunión simulada. Sin probar con un modelo de verdad. En Android no están.
 
-### Bloques 8 y 9: integraciones, comentarios y chat (sin hacer)
+### Bloque 8: integraciones (hecho, 2026-12-26)
 
-Maqueta `crates/ui/mockup/conectar/`, sin validar. En sus notas está lo que ha cambiado fuera (Spotify, Jira y Teams, con las fuentes) y dos decisiones
-del dueño: Spotify más allá de los controles del sistema, y las órdenes desde Slack o Teams.
+- **Tareas de Jira, GitHub, GitLab, Trello y YouTrack** (`crates/connect`, `crates/app/src/links/`): se conectan en Ajustes › Integraciones con la clave de
+  cada uno, en su propia tarjeta. En un tablero de una página, «Traer tareas de…» elige el sitio y qué es allí cada columna; desde entonces va en los
+  dos sentidos: al cambiar algo, cada pocos minutos y al pulsar la píldora de la cabecera. Título, texto, columna, prioridad y fecha se comparan campo a campo con lo
+  último que se vio (`folio_connect::linked`): si los dos lados cambian el mismo, la tarjeta dice «En conflicto» y se elige. Lo que se borra allí se queda
+  aquí suelto, nunca se borra. Solo sincroniza quien puso la clave: en una libreta compartida, los demás ven las tareas.
+- **La conexión** (`link.<id>`, ajustes de la libreta) viaja a los equipos de la persona; **la clave, nunca**: va al llavero, y cada equipo la pide.
+- **Avisos a Slack, Teams y Discord** (`folio_connect::notice`, `links/notices.rs`): una tarea vence, es nueva o está hecha, y si falla una copia o la
+  sincronización; de toda la libreta o de una página y sus subpáginas. Los manda un solo equipo, el que se conectó. Llevan el título de la tarea y de su página,
+  nada más. Teams, con Workflows (los conectores antiguos ya no existen).
+- **Apps de este equipo** (`folio_mcp::bridge`, `links/apps.rs`): «Dejar que otras apps envíen páginas», apagado de serie, con el contrato del Folio
+  anterior (`LOCAL_HTTP_API.md`: versiones 1 y 2, la segunda con el contenido cifrado) en `127.0.0.1:45831`, el mismo puerto que `/mcp`. Cada app pide permiso
+  la primera vez, solo cambia las páginas que creó y, si quiere tocar otra, se pregunta siempre y se guarda antes una versión. Frente al anterior: no se dice
+  el título de la página abierta, una página web no puede llamar y un `folio://import` no abre sesión por sí solo (se pide en `/session/start`). Sin hacer: el
+  catálogo de emojis por app (`/app/custom-emojis`).
+- Recorrido en Linux bajo Xvfb con un GitHub de mentira (conectar, traer, cambiar en los dos lados, conflicto, tarjeta nueva, servidor caído) y con una app
+  de mentira. **Sin probar con una cuenta de verdad de ningún servicio, ni un canal de verdad.** Windows y macOS, solo compila. En la web no están; en
+  Android las tareas se ven, pero no se sincronizan desde allí.
+- Fuera de momento: las órdenes `/folio` (dueño), el estado de los commits y las subtareas de Jira como subtareas (llegan como tarjetas; las listas de Trello sí son subtareas).
+
+### Bloque 9: comentarios y chat (sin hacer)
+
+Maqueta `crates/ui/mockup/conectar/`, aprobada (2026-12-26). En sus notas está lo que ha cambiado fuera (Spotify, Jira y Teams, con las fuentes).
+Decidido por el dueño: Spotify y Spotify Soloist con pantalla propia (maqueta `crates/ui/mockup/musica/`, sin validar; `docs/INVESTIGACION_MUSICA.md`); las órdenes desde Slack
+o Teams, fuera de momento.

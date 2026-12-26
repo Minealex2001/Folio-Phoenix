@@ -288,7 +288,7 @@ pub fn substitute(
                 let entry = dir.and_then(|d| d.get(id));
                 match (dir, entry) {
                     (Some(_), Some(_)) if r.block.is_some() => out.push_str(&display[r.range.clone()]),
-                    (Some(_), Some(e)) => match &e.emoji {
+                    (Some(_), Some(e)) => match folio_core::icon::text(e.emoji.as_deref()) {
                         Some(em) => out.push_str(&format!("{em} {}", e.display_title())),
                         None => out.push_str(&format!("@{}", e.display_title())),
                     },

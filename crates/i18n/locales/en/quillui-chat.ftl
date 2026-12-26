@@ -164,3 +164,44 @@ quillui-chat-pages-none = No page has that name
 quillui-chat-pick-open-path = { $path } · open
 quillui-chat-key-enter = Enter
 quillui-chat-viewer-hint = { $label } · { $w }×{ $h } · click or Esc to close
+
+# Plan (quill/plan_view.rs)
+quillui-chat-plan = Plan
+quillui-chat-plan-tip = Quill proposes the steps before touching anything
+quillui-chat-plan-done = Plan done
+quillui-chat-plan-dropped = Plan discarded
+quillui-chat-plan-halted = Plan stopped halfway
+quillui-chat-plan-steps = { $count ->
+    [one] 1 step
+   *[other] { $count } steps
+}
+quillui-chat-plan-at = { $at } of { $count }
+quillui-chat-plan-change = Ask for a change…
+quillui-chat-plan-go = Do it
+quillui-chat-plan-resume = Go on
+quillui-chat-plan-back = Bring back
+quillui-chat-plan-go-question = Carry out the plan
+quillui-chat-plan-small = This model can’t change the notebook. Choose another one to carry out the plan.
+quillui-chat-plan-drop = Discard
+
+# Flujos (quill/flows_view.rs)
+quillui-chat-flows = Flows
+quillui-chat-flows-none = Saved requests you launch with one click.
+quillui-chat-flow-new = New
+quillui-chat-flow-name = Name
+quillui-chat-flow-prompt = What it has to do. Write between braces, {"{{"}like this{"}}"}, what changes each time.
+quillui-chat-flow-plan = Show the plan first
+quillui-chat-flow-deleted = “{ $name }” deleted
+quillui-chat-flow-add = Add
+quillui-chat-flow-edit = Edit
+quillui-chat-flow-go = Launch
+quillui-chat-flow-start = Start
+quillui-chat-flow-from = Save as a flow
+quillui-chat-flow-word-person = person
+quillui-chat-flow-word-language = language
+quillui-chat-flow-week = Summary of the week
+quillui-chat-flow-week-prompt = Go over my tasks and pages of the last seven days and create a page with what is done and what is pending.
+quillui-chat-flow-minutes = Minutes for
+quillui-chat-flow-minutes-prompt = Write the minutes of the open meeting for { $person }: decisions, tasks and dates.
+quillui-chat-flow-translate = Translate the page
+quillui-chat-flow-translate-prompt = Translate the open page into { $language } in a new page, with the same format.

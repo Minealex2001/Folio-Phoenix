@@ -211,7 +211,7 @@ impl CaptureField {
         }
         for h in &c.hits {
             let icon = match &h.emoji {
-                Some(e) => SharedString::from(e.clone()).into_any_element(),
+                Some(e) => folio_ui::Glyph::new(e.clone()).size(t.icon_sm).into_any_element(),
                 None => Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_faint).into_any_element(),
             };
             let title = if h.title.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { h.title.trim().to_string() };

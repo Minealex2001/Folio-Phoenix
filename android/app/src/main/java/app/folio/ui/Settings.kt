@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -98,11 +99,11 @@ fun SettingsScreen(phone: Phone) {
         Heading(tr("mobile-look"))
         Card {
             Column(Modifier.padding(14.dp, 0.dp, 14.dp, 16.dp)) {
-                val themes = listOf("auto", "light", "dark")
+                val themes = listOf("auto", "light", "dark", "oled")
                 Label(tr("mobile-theme"))
                 Choose(themes.map { tr("mobile-theme-$it") }, themes.indexOf(likes.theme)) { likes.theme(themes[it]) }
                 Label(tr("mobile-accent"))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((id, c) in Colors.accents(colors.content.red < .5f)) {
                         val say = tr("data-prefs-accent-$id")
                         Box(Modifier.size(40.dp).clip(CircleShape).border(2.dp, if (likes.accent == id) c else c.copy(alpha = 0f), CircleShape).clickable(role = Role.RadioButton) { likes.accent(id) }.semantics { contentDescription = say }, Alignment.Center) { Box(Modifier.size(28.dp).clip(CircleShape).background(c)) }

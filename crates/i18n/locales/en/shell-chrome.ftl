@@ -92,3 +92,5 @@ shell-chrome-delete-folder-title = Delete the folder “{ $title }”?
 shell-chrome-move-them-to = Move them to “{ $name }”
 shell-chrome-delete-section-button = Delete section
 shell-chrome-share = Share
+shell-chrome-favorite-on = Add to favourites
+shell-chrome-favorite-off = Remove from favourites

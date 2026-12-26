@@ -363,7 +363,7 @@ impl TrashView {
             .rounded(t.radius_md)
             .hover(|s| s.bg(t.surface_hover))
             .child(match p.emoji.clone() {
-                Some(e) => div().w(t.icon_lg).flex_none().child(SharedString::from(e)).into_any_element(),
+                Some(e) => div().w(t.icon_lg).flex_none().child(folio_ui::Glyph::new(e).size(t.icon_lg)).into_any_element(),
                 None => Icon::new(IconName::FileText).size(t.icon_lg).color(t.text_secondary).into_any_element(),
             })
             .child(

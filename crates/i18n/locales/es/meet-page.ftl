@@ -188,3 +188,17 @@ meet-page-sum-send = Pulsa «Escribir el resumen» al terminar: se envía a { $t
 meet-page-done = hecho
 meet-page-done-detail = { $detail } · hecho
 meet-page-again = Transcribir otra vez
+
+# «Ayuda» durante la reunión (meeting_page_help.rs)
+meet-page-help = Ayuda
+meet-page-help-ask = Pedir
+meet-page-help-more = Otras
+meet-page-help-thinking = Pensando…
+meet-page-help-setup = Configurar Quill
+meet-page-help-suggestions = Sugerencias
+meet-page-help-what = Preguntas que hacer y cosas que faltan, según lo último que se ha dicho.
+meet-page-help-nothing = Nada que añadir por ahora.
+meet-page-help-commitments = Compromisos
+meet-page-help-commitments-none = Ninguno por ahora.
+meet-page-help-drop = Quitar
+meet-page-help-agenda-none = La página no tiene «Orden del día».

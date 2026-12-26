@@ -193,6 +193,8 @@ pub struct SettingsView {
     /// The remembered remote pictures: where, and what they take.
     pictures: Option<(std::path::PathBuf, u64)>,
     query: Entity<TextField>,
+    /// The code of the accent of one's own.
+    accent_code: Entity<TextField>,
     focus_request: bool,
     /// Has the keys when no field of Ajustes has them.
     focus: gpui::FocusHandle,
@@ -271,7 +273,21 @@ impl SettingsView {
                 this.backup_interval_edited(cx);
             }
         });
+        let accent_code = cx.new(|cx| TextField::plain("set-accent-code", "#5E7A2E", cx).max_chars(7).compact());
+        let sub3 = cx.subscribe(&accent_code, |this, f, ev: &FieldEvent, cx| {
+            if !matches!(ev, FieldEvent::Changed | FieldEvent::Submit) {
+                return;
+            }
+            let typed = f.read(cx).value().trim().trim_start_matches('#').to_ascii_lowercase();
+            match Accent::from_key(&format!("#{typed}")) {
+                Some(a) if a != this.settings.accent && matches!(this.settings.accent, Accent::Own(_)) => this.change(|s| s.accent = a, cx),
+                Some(_) => {}
+                None if matches!(ev, FieldEvent::Submit) => f.update(cx, |f, cx| f.fail(cx)),
+                None => {}
+            }
+        });
         Self {
+            accent_code,
             settings,
             nb,
             autostart: false,
@@ -284,7 +300,7 @@ impl SettingsView {
             room: px(0.),
             focus: cx.focus_handle(),
             focus_request: true,
-            _subs: vec![sub, sub2],
+            _subs: vec![sub, sub2, sub3],
             bk: None,
             bk_every,
             far_form: None,
@@ -384,6 +400,10 @@ impl SettingsView {
             self.about.sub = false;
             cx.notify();
         }
+    }
+
+    pub(crate) fn show_integrations(&mut self, cx: &mut Context<Self>) {
+        self.select(Cat::Integrations, cx);
     }
 
     fn select(&mut self, c: Cat, cx: &mut Context<Self>) {
@@ -536,40 +556,94 @@ impl SettingsView {
 
     // -- panes ---------------------------------------------------------------------------------
 
+    /// The accents: Folio's, one's own and the system's; under them, which one it is or how to choose one's own.
+    fn accents(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let now = self.settings.accent;
+        let own = match now {
+            Accent::Own(c) => c,
+            a => {
+                // as it is over light: what is shown over dark is already lightened, and one's own is lightened then
+                let c: gpui::Rgba = a.color(&Tokens::new(folio_ui::Appearance::Light, cx)).into();
+                (((c.r * 255.) as u32) << 16) | (((c.g * 255.) as u32) << 8) | (c.b * 255.) as u32
+            }
+        };
+        let dot = |id: String, on: bool, inside: gpui::Div| {
+            folio_ui::tap(SharedString::from(id))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(30.))
+                .rounded(t.radius_full)
+                .border_2()
+                .border_color(if on { t.text_strong } else { gpui::transparent_black() })
+                .cursor_pointer()
+                .child(inside.size(px(20.)).rounded(t.radius_full))
+        };
+        let mut row = div().flex().flex_wrap().items_center().gap(t.space_1_5).children(Accent::ALL.map(|a| {
+            dot(format!("set-accent-{}", a.key()), now == a, div().bg(a.color(t)))
+                .tooltip(folio_ui::primitives::Tooltip::text(a.label()))
+                .on_click(cx.listener(move |this, _, _, cx| this.change(|s| s.accent = a, cx)))
+        }));
+        let wheel = div().overflow_hidden().flex().children((0..4).map(|i| {
+            let hue = |i: u8| gpui::hsla(f32::from(i) / 4., 0.62, 0.55, 1.);
+            let d = div().flex_1().h_full();
+            // (a parent does not cut its children to its corners)
+            let d = if i == 0 { d.rounded_l(px(10.)) } else if i == 3 { d.rounded_r(px(10.)) } else { d };
+            d.bg(gpui::linear_gradient(90., gpui::linear_color_stop(hue(i), 0.), gpui::linear_color_stop(hue(i + 1), 1.)))
+        }));
+        row = row.child(
+            dot("set-accent-own".into(), matches!(now, Accent::Own(_)), wheel)
+                .tooltip(folio_ui::primitives::Tooltip::text(folio_i18n::tr_static!("data-prefs-accent-own")))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.accent_code.update(cx, |f, cx| f.set_value(&format!("#{own:06X}"), cx));
+                    this.change(|s| s.accent = Accent::Own(own), cx)
+                })),
+        );
+        if !cfg!(target_arch = "wasm32") {
+            let b = Button::new("set-accent-system", folio_i18n::tr_static!("data-prefs-accent-system")).sm();
+            let b = if now == Accent::System { b } else { b.outline() };
+            row = row.child(b.on_click(cx.listener(|this, _, _, cx| this.change(|s| s.accent = Accent::System, cx))));
+        }
+        let under = if let Accent::Own(c) = now {
+            let hue = gpui::Hsla::from(gpui::rgb(c)).h;
+            let slider = folio_ui::forms::Slider::new("set-accent-hue", 0, 359, (hue * 360.) as u32 % 360).hues().value_label(|_| SharedString::default()).on_change(Self::bind(cx, |this: &mut Self, h: u32, cx| {
+                let c: gpui::Rgba = gpui::hsla(h as f32 / 360., 0.5, 0.4, 1.).into();
+                let b = |v: f32| (v * 255.).round() as u32;
+                let c = (b(c.r) << 16) | (b(c.g) << 8) | b(c.b);
+                this.change(|s| s.accent = Accent::Own(c), cx);
+                this.accent_code.update(cx, |f, cx| f.set_value(&format!("#{c:06X}"), cx));
+            }));
+            let line = div()
+                .flex()
+                .items_center()
+                .gap(t.space_4)
+                .child(div().w(px(110.)).flex_none().child(self.accent_code.clone()))
+                .child(div().flex_1().min_w_0().child(slider));
+            let el = div().flex().flex_col().gap(t.space_1_5).child(line).child(div().text_size(t.text_xs).text_color(t.text_faint).child(folio_i18n::tr_static!("shell-settings-accent-own-hint")));
+            folio_ui::motion::slide_in(el, "set-accent-own-line", t, folio_ui::motion::Edge::Top, px(4.), t.motion_base).into_any_element()
+        } else {
+            div().text_size(t.text_xs).text_color(t.text_muted).child(now.label()).into_any_element()
+        };
+        div().flex().flex_col().gap(t.space_2).child(row).child(under).into_any_element()
+    }
+
     fn appearance_pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let s = &self.settings;
         let mode = match s.appearance {
             AppearancePref::System => 0,
-            AppearancePref::Dark => 1,
-            AppearancePref::Light => 2,
+            AppearancePref::Light => 1,
+            AppearancePref::Dark => 2,
+            AppearancePref::Oled => 3,
         };
         let theme = Segmented::new(
             "set-theme",
-            vec![(folio_i18n::tr_static!("shell-settings-theme-system").into(), Some(IconName::Monitor)), (folio_i18n::tr_static!("shell-settings-theme-dark").into(), Some(IconName::Moon)), (folio_i18n::tr_static!("shell-settings-theme-light").into(), Some(IconName::Sun))],
+            vec![(folio_i18n::tr_static!("shell-settings-theme-system").into(), Some(IconName::Monitor)), (folio_i18n::tr_static!("shell-settings-theme-light").into(), Some(IconName::Sun)), (folio_i18n::tr_static!("shell-settings-theme-dark").into(), Some(IconName::Moon)), (folio_i18n::tr_static!("shell-settings-theme-oled").into(), None)],
             mode,
         )
         .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
-            this.change(|s| s.appearance = [AppearancePref::System, AppearancePref::Dark, AppearancePref::Light][i], cx)
+            this.change(|s| s.appearance = [AppearancePref::System, AppearancePref::Light, AppearancePref::Dark, AppearancePref::Oled][i.min(3)], cx)
         }));
-        let mut swatches = div().flex().items_center().gap(t.space_2);
-        for a in Accent::ALL {
-            let on = s.accent == a;
-            let color = a.color(t);
-            swatches = swatches.child(
-                div()
-                    .id(SharedString::from(format!("set-accent-{}", a.label())))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(28.))
-                    .rounded(t.radius_full)
-                    .border_2()
-                    .border_color(if on { t.text_strong } else { gpui::transparent_black() })
-                    .cursor_pointer()
-                    .child(div().size(px(18.)).rounded(t.radius_full).bg(color))
-                    .on_click(cx.listener(move |this, _, _, cx| this.change(|s| s.accent = a, cx))),
-            );
-        }
+        let accents = self.accents(t, cx);
         let font = Segmented::new(
             "set-font",
             vec![("Serif".into(), None), ("Sans".into(), None)],
@@ -614,7 +688,7 @@ impl SettingsView {
                     .row(SettingsRow::new(folio_i18n::tr!("language-title")).description(folio_i18n::tr!("language-detail")).control(language))
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-theme")).description(crate::wording::theme_setting_note()).control(theme))
                     .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(folio_i18n::tr_static!("shell-settings-density")).description(folio_i18n::tr_static!("shell-settings-density-detail")).control(density), cx))
-                    .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-accent")).description(folio_i18n::tr_static!("shell-settings-accent-detail")).control(swatches))
+                    .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-accent")).description(folio_i18n::tr_static!("shell-settings-accent-detail")).below(accents))
                     .row(SettingsRow::new(folio_i18n::tr_static!("shell-settings-title-font")).description(folio_i18n::tr_static!("shell-settings-title-font-detail")).control(font))
                     .rows(nav)
                     .rows(names)

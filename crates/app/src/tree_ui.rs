@@ -525,7 +525,7 @@ impl FolioApp {
             let path = crate::tree::ancestors(&self.depths, r)
                 .into_iter()
                 .map(|a| match (&self.rows[a].emoji, self.rows[a].section) {
-                    (Some(e), true) => format!("{e} {}", self.rows[a].display_title()),
+                    (Some(e), true) => folio_core::icon::named(Some(e), &self.rows[a].display_title()),
                     _ => self.rows[a].display_title().to_string(),
                 })
                 .collect::<Vec<_>>()

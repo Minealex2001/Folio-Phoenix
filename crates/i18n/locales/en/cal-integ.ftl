@@ -30,11 +30,15 @@ cal-integ-add-another = Add another account
 cal-integ-not-connected = Not connected
 cal-integ-undo = Undo
 cal-integ-later = Coming later
-cal-integ-later-count = { $n } services · they do not exist yet
+cal-integ-later-count =
+    { $n ->
+        [one] 1 service · it does not exist yet
+       *[other] { $n } services · they do not exist yet
+    }
 cal-integ-later-note = They will show up here when they exist. None is connected or stores anything.
 cal-integ-no-notebook = No notebook is open
 cal-integ-no-notebook-desc = Accounts belong to each notebook: open one to connect its own.
-cal-integ-lead = Connect accounts so their data shows up in Folio. For now, calendars.
+cal-integ-lead = Connect accounts so their data shows up in Folio.
 cal-integ-per-notebook = Accounts belong to this notebook
 cal-integ-per-notebook-desc = Each notebook connects its own. If you switch notebooks you will not see this one’s, and the access never leaves this computer.
 cal-integ-read-failed = Could not read the accounts: { $err }

@@ -526,7 +526,7 @@ impl FolioApp {
     }
 
     /// What «Integraciones» needs of the open notebook (`None`: none open, or one only in memory).
-    fn integrations_ctx(&self) -> Option<crate::cal_account_dialog::AccountCtx> {
+    pub(crate) fn integrations_ctx(&self) -> Option<crate::cal_account_dialog::AccountCtx> {
         if self.in_memory {
             return None;
         }
@@ -581,6 +581,13 @@ impl FolioApp {
     }
 
     /// Open Ajustes (sidebar foot, Ctrl+,).
+    pub(crate) fn open_integrations(&mut self, cx: &mut Context<Self>) {
+        self.open_settings(cx);
+        if let Some(s) = self.sec.settings.clone() {
+            s.update(cx, |s, cx| s.show_integrations(cx));
+        }
+    }
+
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
         if self.is_locked() || self.sec.onboarding.is_some() {
             return;
@@ -825,6 +832,7 @@ impl FolioApp {
         out.extend(self.backup_overlays(cx));
         out.extend(self.impex_overlay());
         out.extend(self.tpl_overlay(cx));
+        out.extend(self.link_panel.as_ref().map(|(p, _)| p.clone().into_any_element()));
         out.extend(self.desktop_only_overlay());
         if let Some(v) = &self.sec.lock {
             out.push(v.clone().into_any_element());

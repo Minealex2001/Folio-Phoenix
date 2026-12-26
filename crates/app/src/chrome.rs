@@ -264,7 +264,7 @@ impl FolioApp {
         let drag = self.tree_ui.drag.as_ref()?;
         let row = self.rows.iter().find(|r| r.id == drag.id)?;
         let lead = match (&row.emoji, row.folder) {
-            (Some(e), _) => div().flex_none().text_size(t.text_sm).child(e.clone()).into_any_element(),
+            (Some(e), _) => div().flex_none().text_size(t.text_sm).child(folio_ui::Glyph::new(e.clone()).size(t.icon_md)).into_any_element(),
             (None, true) if row.section => Icon::new(IconName::Layers).size(t.icon_sm).color(t.text_muted).into_any_element(),
             (None, true) => Icon::new(IconName::Folder).size(t.icon_sm).color(t.text_muted).into_any_element(),
             (None, false) => Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_muted).into_any_element(),
@@ -1046,6 +1046,13 @@ impl FolioApp {
                         })));
                 }
                 let (r, i, m, f, e, d, u, k) = (id(), id(), id(), id(), id(), id(), id(), id());
+                let s = id();
+                let starred = crate::notebook_prefs::favorites().contains(&s);
+                let label = if starred { folio_i18n::tr_static!("shell-chrome-favorite-off") } else { folio_i18n::tr_static!("shell-chrome-favorite-on") };
+                menu = menu.entry(MenuItem::new(label).icon(IconName::Star).on_click(cx.listener(move |this, _, _, cx| {
+                    this.close_menu(cx);
+                    this.toggle_favorite(&s, cx);
+                })));
                 menu = menu.entry(MenuItem::new(folio_i18n::tr_static!("tpl-from")).icon(IconName::LayoutGrid).on_click(cx.listener(move |this, _, _, cx| {
                     this.close_menu(cx);
                     this.show_templates(Some(u.clone()), cx);
@@ -1322,10 +1329,7 @@ impl FolioApp {
         if pages > 0 {
             for r in self.other_sections(&id) {
                 let row = &self.rows[r];
-                let name = match &row.emoji {
-                    Some(e) => format!("{e} {}", row.display_title()),
-                    None => row.display_title().to_string(),
-                };
+                let name = folio_core::icon::named(row.emoji.as_deref(), &row.display_title());
                 choices.push((SectionFate::To(row.id.clone()), folio_i18n::tr!("shell-chrome-move-them-to", name = name).into(), folio_i18n::tr_static!("shell-chrome-they-go-to-the-end-of-that-section").into(), IconName::ArrowRight));
             }
             if choices.is_empty() {

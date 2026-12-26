@@ -33,6 +33,10 @@ pub(crate) struct EmojiPop {
     /// The thing has an icon now: «Quitar» is offered.
     has_icon: bool,
     id: &'static str,
+    /// The imported ones of this notebook, and what goes on with one being imported.
+    imported: Vec<String>,
+    importing: bool,
+    failed: bool,
     _sub: Subscription,
 }
 
@@ -58,6 +62,16 @@ impl EmojiPop {
             .ok();
         })
         .detach();
+        let used = crate::icon_pic::used_later(cx);
+        cx.spawn(async move |this, cx| {
+            let list = used.await;
+            this.update(cx, |this, cx| {
+                this.imported = list;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         Self {
             query: String::new(),
             tab: first_tab(&recent_emojis(cx)),
@@ -66,6 +80,9 @@ impl EmojiPop {
             field,
             has_icon,
             id,
+            imported: Vec::new(),
+            importing: false,
+            failed: false,
             _sub: sub,
         }
     }
@@ -93,6 +110,73 @@ impl EmojiPop {
     fn pick(&mut self, glyph: String, cx: &mut Context<Self>) {
         remember_emoji(&glyph, cx);
         cx.emit(EmojiPopEvent::Pick(glyph));
+    }
+
+    /// «Importar…»: a picture of this computer becomes an icon of the notebook, and is chosen.
+    fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let test = crate::first_run::test_pick("FOLIO_TEST_PICK_ICON");
+        let rx = test.is_none().then(|| crate::picker::paths(cx, gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(tr!("editor-blocks-icon-use").into()) }));
+        cx.spawn_in(window, async move |this, cx| {
+            let path = match (test, rx) {
+                (Some(p), _) => Some(p),
+                (None, Some(rx)) => rx.await.ok().and_then(|r| r.ok()).flatten().and_then(|v| v.into_iter().next()),
+                _ => None,
+            };
+            let Some(path) = path else { return };
+            let Ok(work) = this.update(cx, |this, cx| {
+                (this.importing, this.failed) = (true, false);
+                cx.notify();
+                crate::icon_pic::import_later(path, cx)
+            }) else {
+                return;
+            };
+            let r = work.await;
+            this.update(cx, |this, cx| {
+                this.importing = false;
+                match r {
+                    Ok(icon) => cx.emit(EmojiPopEvent::Pick(icon)),
+                    Err(e) => {
+                        crate::diag::warn("page: could not import an icon", &[("error", crate::diag::err(&e))]);
+                        this.failed = true;
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Under the grid: the imported ones and «Importar…».
+    fn own(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let t = folio_ui::tokens(cx).clone();
+        let mut line = div().flex().flex_wrap().items_center().gap(t.space_1);
+        for (i, icon) in self.imported.iter().enumerate() {
+            let pick = icon.clone();
+            line = line.child(
+                folio_ui::tap(("emoji-own", i))
+                    .size(t.control_md)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(t.radius_sm)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(EmojiPopEvent::Pick(pick.clone()))))
+                    .child(folio_ui::Glyph::new(icon.clone()).size(t.icon_lg)),
+            );
+        }
+        let button = folio_ui::primitives::Button::new("emoji-import", if self.importing { tr!("editor-blocks-icon-importing") } else { tr!("editor-blocks-icon-import") })
+            .sm()
+            .ghost()
+            .icon(folio_ui::IconName::Upload)
+            .disabled(self.importing)
+            .on_click(cx.listener(|this, _, window, cx| this.import(window, cx)));
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space_1)
+            .child(line.child(button))
+            .when(self.failed, |d| d.child(div().text_size(t.text_xs).text_color(t.danger_text).child(tr!("editor-blocks-icon-failed"))))
     }
 
     fn set_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
@@ -164,6 +248,7 @@ impl Render for EmojiPop {
         if let Some(text) = as_icon(&self.query) {
             picker = picker.as_text(text.clone(), cx.listener(move |_, _, _, cx| cx.emit(EmojiPopEvent::Pick(text.clone()))));
         }
+        picker = picker.under(self.own(cx));
         if self.has_icon {
             picker = picker.on_remove(cx.listener(|_, _, _, cx| cx.emit(EmojiPopEvent::Remove)));
         }

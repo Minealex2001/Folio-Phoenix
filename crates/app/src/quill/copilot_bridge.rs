@@ -341,7 +341,7 @@ mod tests {
             cancel: CancelToken::new(),
             tx,
             external: Default::default(),
-            web: Default::default(),
+            web: Default::default(), plan: Default::default(),
         };
         let bridge = CopilotBridge::start().unwrap();
         let link = bridge.link();
@@ -416,7 +416,7 @@ mod tests {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<HostMsg>();
         let mut rules = std::collections::HashMap::new();
         rules.insert(Action::EditPage, folio_quill::tools::Rule::Always);
-        let host = ChatHost { db: info.db.clone(), writer, embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules, cancel: CancelToken::new(), tx, external: Default::default(), web: Default::default() };
+        let host = ChatHost { db: info.db.clone(), writer, embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules, cancel: CancelToken::new(), tx, external: Default::default(), web: Default::default(), plan: Default::default() };
         let bridge = CopilotBridge::start().unwrap();
         let link = bridge.link();
         bridge.serve(host, &[]);

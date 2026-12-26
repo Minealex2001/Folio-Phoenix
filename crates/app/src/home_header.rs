@@ -84,6 +84,8 @@ impl HomeHeaderPrefs {
 }
 
 pub enum HeaderEvent {
+    /// «Personalizar Inicio».
+    Arrange,
     /// A figure of the sentence was clicked.
     Link(Target),
     /// The preferences changed: keep them.
@@ -619,6 +621,10 @@ impl HomeHeader {
         } else {
             folio_i18n::tr_static!("shell-home-motion-landscape")
         };
+        let parts = Button::new("home-arrange", folio_i18n::tr!("shell-home-arrange")).outline().sm().icon(IconName::LayoutGrid).on_click(cx.listener(|this, _, _, cx| {
+            this.close_pop(cx);
+            cx.emit(HeaderEvent::Arrange);
+        }));
         let motion = div()
             .flex()
             .items_center()
@@ -637,7 +643,7 @@ impl HomeHeader {
             .id("home-pop")
             // (focus theft: see CLAUDE.md)
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
-            .child(Popover::new().width(pop_width(t)).child(col).child(motion))
+            .child(Popover::new().width(pop_width(t)).child(col).child(motion).child(div().flex().child(parts)))
             .into_any_element()
     }
 }
@@ -737,6 +743,49 @@ impl Render for HomeHeader {
 }
 
 impl FolioApp {
+    /// Keep the parts of Home and their order.
+    pub(crate) fn save_home_parts(&mut self, parts: crate::home::parts::HomeParts, cx: &mut Context<Self>) {
+        self.settings.home_parts = parts;
+        cx.set_global(PrefsGlobal(self.settings.clone()));
+        let Some(dir) = self.settings_dir.clone() else { return };
+        if let Err(e) = self.settings.save(&dir) {
+            crate::diag::error("settings: could not save the settings", &[("error", crate::diag::err(&e))]);
+        }
+    }
+
+    /// The pages Home may list, and how the notebook is.
+    pub(crate) fn home_shelf(&self, cx: &gpui::App) -> crate::home::parts::Shelf {
+        use crate::home::parts::{Leaf, MOST_ROOTS, Shelf};
+        let leaf = |r: &crate::app::SidebarRow| Leaf { id: r.id.clone(), title: r.title.clone(), emoji: r.emoji.clone(), folder: r.folder };
+        let mut roots = Vec::new();
+        let mut in_section = false;
+        for r in &self.rows {
+            if r.depth == 0 {
+                in_section = r.section;
+            }
+            if !r.section && r.depth == u32::from(in_section) && roots.len() < MOST_ROOTS {
+                roots.push(leaf(r));
+            }
+        }
+        let favorites = crate::notebook_prefs::favorites();
+        Shelf {
+            favorites: favorites.iter().filter_map(|id| self.rows.iter().find(|r| r.id == *id)).map(leaf).collect(),
+            roots,
+            name: self.notebook_name.clone(),
+            encrypted: self.current_is_encrypted(),
+            synced: self.open_is_synced(cx),
+            last_backup: self.bk.prefs.as_ref().and_then(|(_, p)| p.last.as_ref()).map(|l| l.ms),
+        }
+    }
+
+    /// Put a page among the favourites, or take it out.
+    pub(crate) fn toggle_favorite(&mut self, id: &str, cx: &mut Context<Self>) {
+        crate::notebook_prefs::toggle_favorite(id);
+        let shelf = self.home_shelf(cx);
+        self.screens.home.update(cx, |h, cx| h.set_shelf(shelf, cx));
+        cx.notify();
+    }
+
     /// Keep what the user chose for the head of Home, and delete the picture it no longer uses.
     pub(crate) fn save_home_header(&mut self, home: HomeHeaderPrefs, cx: &mut Context<Self>) {
         let old = std::mem::replace(&mut self.settings.home, home).image;

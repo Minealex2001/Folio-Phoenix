@@ -169,3 +169,7 @@ editor-blocks-comp-ph-text = Text
 editor-blocks-label-equation = Equation
 editor-blocks-gone = That block is no longer on this page.
 editor-blocks-click-to-write = Click anywhere to start writing
+editor-blocks-icon-import = Import image…
+editor-blocks-icon-importing = Importing…
+editor-blocks-icon-failed = That image cannot be used as an icon.
+editor-blocks-icon-use = Use as icon

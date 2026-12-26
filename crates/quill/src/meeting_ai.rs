@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 
 use crate::prompt::escape_text;
 
+pub mod live;
+
 /// One line of the transcript.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {

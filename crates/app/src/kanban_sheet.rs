@@ -1492,6 +1492,11 @@ impl BoardView {
                 let on = cfg.show_done;
                 rows.push(item("kb-mo-done".into(), Some(IconName::Eye), folio_i18n::tr_static!("views-kanban-menu-show-done").into(), on, false, Box::new(move |b, _, cx| b.config_edit(ConfigEdit::ShowDone(!on), cx))));
                 rows.push(item("kb-mo-col".into(), Some(IconName::Plus), folio_i18n::tr_static!("views-kanban-menu-add-col").into(), false, false, Box::new(|b, _, cx| b.add_column(cx))));
+                if self.data.link.is_some() && !cfg!(target_arch = "wasm32") {
+                    let linked = self.data.link.as_ref().and_then(|l| l.link.as_ref());
+                    let text = linked.map_or_else(|| tr!("connect-menu"), |l| tr!("connect-menu-linked", name = l.service.name()));
+                    rows.push(item("kb-mo-link".into(), Some(IconName::Link), text, false, false, Box::new(|_, _, cx| cx.emit(BoardEvent::Link))));
+                }
                 let hidden: Vec<_> = cfg.columns.iter().filter(|c| c.hidden).collect();
                 if !hidden.is_empty() {
                     rows.push(sep());

@@ -172,7 +172,7 @@ pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
                 done,
                 writable: writes && known,
                 number,
-                icon: (b.kind == "callout").then(|| str_of(&b.extra, "icon")).flatten(),
+                icon: (b.kind == "callout").then(|| crate::more::icon(str_of(&b.extra, "icon"))).flatten(),
                 task: task.as_ref().map(|m| TaskLook { due: str_of(m, "dueDate"), status: status_of(m), priority: str_of(m, "priority") }),
                 picture: (b.kind == "image").then(|| str_of(&b.extra, "src").or_else(|| Some(b.text.clone())).and_then(|s| folio_store::attachments::attachment_hash_from_path(&s))).flatten(),
                 file: crate::rich::file_of(b),

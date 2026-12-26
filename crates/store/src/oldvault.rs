@@ -548,6 +548,45 @@ impl Store {
         r
     }
 
+    /// The old app's imported icons (`custom_icon:<id>`): their files are in its own folder
+    /// (`custom_icons/<id>.<ext>`), beside the notebooks. Those found become attachments; the others go,
+    /// for an icon without its picture says nothing.
+    fn bring_icons(&mut self, vault: &Path) -> Result<()> {
+        const OLD: &str = "custom_icon:";
+        let mut icons: Vec<String> = self
+            .conn
+            .prepare("SELECT emoji FROM pages WHERE emoji LIKE 'custom_icon:%' UNION SELECT json_extract(extra, '$.icon') FROM blocks WHERE json_extract(extra, '$.icon') LIKE 'custom_icon:%'")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        icons.sort();
+        for icon in icons {
+            let id = icon.trim_start_matches(OLD).trim();
+            let named = |p: &PathBuf| p.file_stem().is_some_and(|s| s == id);
+            let file = vault
+                .ancestors()
+                .skip(1)
+                .take(2)
+                .filter_map(|d| fs::read_dir(d.join("custom_icons")).ok())
+                .flat_map(|rd| rd.flatten().map(|e| e.path()).filter(named).collect::<Vec<_>>())
+                .next();
+            let new = file.and_then(|f| match self.add_attachment_file(&f) {
+                Ok(a) => Some(a.v1_relative_path()),
+                Err(e) => {
+                    folio_log::warn("import: an old-app icon could not be read", &[("error", folio_log::err(&e))]);
+                    None
+                }
+            });
+            let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            tx.execute("UPDATE pages SET emoji = ?1 WHERE emoji = ?2", rusqlite::params![new, icon])?;
+            tx.execute(
+                "UPDATE blocks SET extra = CASE WHEN ?1 IS NULL THEN json_remove(extra, '$.icon') ELSE json_set(extra, '$.icon', ?1) END WHERE json_extract(extra, '$.icon') = ?2",
+                rusqlite::params![new, icon],
+            )?;
+            crate::crdt::commit(tx, &mut self.crdt)?;
+        }
+        Ok(())
+    }
+
     fn import_old_vault_inner(&mut self, v: &OldVault, key: Option<&OldKey>, progress: OldProgress) -> Result<ImportReport> {
         let t0 = Instant::now();
         if v.encrypted && key.is_none() {
@@ -581,6 +620,7 @@ impl Store {
                 rep
             }
         };
+        self.bring_icons(&v.dir)?;
         rep.elapsed = t0.elapsed();
         Ok(rep)
     }

@@ -135,6 +135,8 @@ pub enum PageEvent {
     Notice { message: String, error: bool, open: Option<String> },
     /// The cursor moved, came or went (who shares the notebook sees where it is).
     Caret,
+    /// «Traer tareas de…» of a board.
+    LinkBoard { block: String },
     /// «Mover a otra página» of a task block.
     MoveTask { block: String, title: String },
     /// The mark of a published page was clicked.

@@ -1,0 +1,27 @@
+[package]
+name = "folio-connect"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Tasks kept in step with Jira, GitHub, GitLab, Trello and YouTrack, and notices to a Slack, Teams or Discord channel"
+
+# No GPUI and no notebook open here: the app calls it from a background thread and writes what comes out.
+[dependencies]
+web-time.workspace = true
+folio-i18n.workspace = true
+folio-log.workspace = true
+folio-core.workspace = true
+folio-store = { path = "../store" }
+folio-interop = { path = "../interop" }
+serde_json.workspace = true
+zeroize = "1"
+sha2 = "0.11"
+url = "2"
+base64 = "0.22"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ureq = { version = "3.5", default-features = false, features = [] }

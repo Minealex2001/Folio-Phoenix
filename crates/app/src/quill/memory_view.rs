@@ -388,6 +388,7 @@ impl QuillHub {
         if self.nb.is_none() {
             return;
         }
+        self.flows_close();
         self.mem.shown = true;
         self.mem.epoch += 1;
         self.mem.focus = focus;
@@ -415,6 +416,10 @@ impl QuillHub {
     }
 
     pub(crate) fn memory_close(&mut self, cx: &mut Context<Self>) {
+        if self.flows.shown {
+            self.flows_close();
+            cx.notify();
+        }
         if self.mem.shown {
             self.mem.options.set(false, Duration::ZERO, cx);
             self.mem.shown = false;

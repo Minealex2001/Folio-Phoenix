@@ -51,7 +51,7 @@ enum Msg {
 }
 
 /// Room left for the model's answer (tokens) when the transcript is cut into parts.
-const ANSWER_ROOM: usize = 2048;
+pub(super) const ANSWER_ROOM: usize = 2048;
 
 /// What a job on a meeting writes: the summary and the speakers' names together (MeetingSummary and MeetingNames
 /// use the same model), only the summary, or only the names (`QTask::MeetingNames`, «Pedir nombres a Quill»).
@@ -128,6 +128,7 @@ impl QuillHub {
 
     /// Stop every summary being written (the notebook closed or was locked).
     pub(crate) fn meet_cancel_all(&mut self) {
+        self.help_end();
         for (_, j) in self.meet_jobs.drain() {
             j.cancel.cancel();
         }
@@ -387,10 +388,10 @@ pub fn apply_part(b: &mut Block, out: &SummaryOut, by: &SummaryBy, part: MeetPar
 
 /// Debug test mode (`FOLIO_QUILL_FAKE`): answers every request with `meeting_ai::canned_answer` (a valid answer
 /// built from the transcript), after a pause. `FOLIO_QUILL_FAKE_MODEL=fake-error-…` makes it fail.
-struct Canned {
-    kind: ProviderKind,
-    answer: String,
-    fail: bool,
+pub(super) struct Canned {
+    pub kind: ProviderKind,
+    pub answer: String,
+    pub fail: bool,
 }
 
 impl ChatProvider for Canned {
@@ -437,6 +438,14 @@ impl FolioApp {
             return;
         }
         let block_id = self.meet.page.read(cx).block().map(|b| b.id.clone());
+        let live = self.meet.live.as_ref().filter(|l| l.is_active()).map(|l| (l.page_id.clone(), l.block_id.clone()));
+        if live.is_none() && self.quill.hub.read(cx).help.is_some() {
+            self.quill.hub.update(cx, |h, _| h.help_end());
+        }
+        let agenda = match &live {
+            Some((page, _)) if self.page.read(cx).page_id() == Some(page.as_str()) => self.page.read(cx).agenda(),
+            _ => Vec::new(),
+        };
         let q = {
             let h = self.quill.hub.read(cx);
             crate::meeting_page::QuillMeet {
@@ -450,6 +459,8 @@ impl FolioApp {
                 job: block_id.as_deref().and_then(|b| h.meeting_job(b)),
                 names_job: block_id.as_deref().and_then(|b| h.names_job(b)),
                 names_in_summary: h.names_with_summary(),
+                help: live.as_ref().map(|(_, b)| h.help_view(b)).unwrap_or_default(),
+                agenda,
             }
         };
         if self.meet.page.read(cx).quill() != &q {

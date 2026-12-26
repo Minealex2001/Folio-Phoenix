@@ -81,3 +81,49 @@ shell-home-quick-capture = Quick capture
 shell-home-empty-title = Your notebook is empty
 shell-home-empty-detail = Create your first note or add a task with quick capture.
 shell-home-create-note = Create a note
+shell-home-part-calendar = Calendar
+shell-home-part-favorites = Favourites
+shell-home-part-roots = Main pages
+shell-home-part-search = Search
+shell-home-part-clock = Clock
+shell-home-part-notebook = Notebook status
+shell-home-part-news = What’s new
+shell-home-part-tip = Tip of the day
+shell-home-part-up = Move up
+shell-home-part-remove = Remove
+shell-home-arrange = Customise Home
+shell-home-arrange-reset = As it came
+shell-home-arrange-add = Add
+shell-home-arrange-all = They are all there.
+shell-home-favorites-none = Add them from the menu of each page.
+shell-home-search-notebook = Search the notebook
+shell-home-notebook-pages = { $count ->
+    [one] { $count } page
+   *[other] { $count } pages
+}
+shell-home-notebook-tasks = { $count ->
+    [one] { $count } open task
+   *[other] { $count } open tasks
+}
+shell-home-notebook-locked = With a password
+shell-home-notebook-plain = No password
+shell-home-notebook-cloud = In Folio Cloud
+shell-home-notebook-backup = Last backup: { $when }
+shell-home-news-title = What’s new in Folio { $version }
+shell-home-news-1 = Templates and synced blocks.
+shell-home-news-2 = PDFs, videos and audio are seen inside the page.
+shell-home-news-3 = More accent colours, your own and an OLED theme.
+shell-home-news-4 = Home your way.
+shell-home-news-all = All the news
+shell-home-tip-1 = Type “/” on an empty line to see every block.
+shell-home-tip-2 = Type “@” to link another page.
+shell-home-tip-3 = [search] searches from any screen.
+shell-home-tip-4 = “Call Ana tomorrow at 10” makes the task with its date and time.
+shell-home-tip-5 = Drag a page from the tree into the text and it stays as a link.
+shell-home-tip-6 = Open Quill with [quill] and ask about anything in your notebook.
+shell-home-tip-7 = Any page can be saved as a template from its menu.
+shell-home-tip-8 = A synced block changes in all of its pages at once.
+shell-home-tip-9 = The history of each page is in the right panel.
+shell-home-tip-10 = Select text to see the format bar.
+shell-home-tip-11 = [zen] leaves only the text on screen.
+shell-home-tip-12 = Shortcuts are changed in Settings › Shortcuts.

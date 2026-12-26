@@ -397,6 +397,9 @@ pub struct HostSetup {
     pub web: super::web_tools::WebPrefs,
     /// Somebody can draw: `create_image` is offered.
     pub pictures: bool,
+    pub plan: super::plan_view::PlanTurn,
+    /// Steps of the plan it carries out.
+    pub plan_steps: usize,
 }
 
 /// No tools here: GitHub Copilot with tools reaches Quill's through the bridge, not through `answer`'s loop.
@@ -578,6 +581,7 @@ pub async fn answer(
     images: Vec<folio_llm::ImagePart>,
     profile: Vec<folio_quill::memory::ProfileFact>,
     own: String,
+    plan: super::plan_view::PlanTurn,
     context_tokens: usize,
     summary: Option<String>,
     tools: bool,
@@ -595,6 +599,7 @@ pub async fn answer(
         images,
         profile,
         own,
+        mode: if plan.proposes() { folio_quill::plan::propose_rule() } else { "" },
         summary,
         context_tokens: Some(context_tokens as u32),
         agent_tools,
@@ -611,6 +616,9 @@ pub async fn answer(
     }
     // The same set the context meter counts (`context.rs`): a small context gets the compact one.
     let mut specs = folio_quill::tools::specs_for_context(context_tokens);
+    if plan.proposes() {
+        specs.retain(|s| folio_quill::tools::find(&s.name).is_some_and(|t| t.is_read()));
+    }
     specs.extend(external);
     let r = folio_quill::ask::answer_with_tools_later(provider, question, history, sources, today, &opts, &specs, host, cancel, on_token, on_event).await?;
     if r.tools_unavailable {
@@ -766,6 +774,7 @@ impl StoredTurn {
             pages: self.pages,
             open_page: self.open_page,
             drawn: self.drawn,
+            plan: Default::default(),
             slot: Default::default(),
         }
     }
@@ -858,6 +867,20 @@ pub fn save_summary(writer: &WriterHandle, id: &str, summary: &super::context::C
 }
 
 /// attachments: keep the conversation's pages (its context page and other data stay).
+/// Keep how far the plan of a stored answer went, or how the user changed it.
+pub fn save_plan(writer: &WriterHandle, msg: i64, plan: &folio_quill::plan::PlanCard) -> Result<()> {
+    let plan = plan.to_json();
+    job(writer, move |s| {
+        let Some(mut m) = s.quill_message(msg)? else { return Ok(()) };
+        let acts = m.extra.entry("acts").or_insert_with(|| json!({}));
+        if let Some(o) = acts.as_object_mut() {
+            o.insert("plan".into(), plan);
+        }
+        s.quill_update_message(msg, &folio_store::QuillMessagePatch { extra: Some(m.extra), ..Default::default() })?;
+        Ok(())
+    })
+}
+
 pub fn set_conversation_pages(writer: &WriterHandle, id: &str, pages: &[OpenPage]) -> Result<()> {
     let (id, v) = (id.to_string(), pages_json(pages));
     job(writer, move |s| {
@@ -952,7 +975,7 @@ pub fn end_turn(writer: &WriterHandle, conv: Option<String>, meta: ConvNew, t: S
     if let Some(h) = &t.via {
         extra.insert("via".into(), Value::String(h.clone()));
     }
-    if !t.acts.steps.is_empty() {
+    if !t.acts.steps.is_empty() || t.acts.plan.is_some() {
         extra.insert("acts".into(), t.acts.to_json());
     }
     let status = match &t.ended {

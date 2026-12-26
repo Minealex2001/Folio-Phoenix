@@ -43,13 +43,7 @@ struct Pending {
 }
 
 /// Services that do not exist yet («Más adelante»).
-const LATER: [(&str, IconName); 7] = [
-    ("Jira", IconName::LayoutGrid),
-    ("GitHub", IconName::GitBranch),
-    ("GitLab", IconName::GitBranch),
-    ("Trello", IconName::LayoutGrid),
-    ("YouTrack", IconName::CircleCheck),
-    ("Slack", IconName::Hash),
+const LATER: [(&str, IconName); 1] = [
     ("Spotify", IconName::Music),
 ];
 
@@ -76,6 +70,8 @@ pub struct IntegrationsView {
     later: bool,
     later_epoch: usize,
     first_paint: usize,
+    /// «Tareas» and «Avisos» (`links/cards.rs`).
+    links: Option<(Entity<crate::links::cards::LinkCards>, Subscription)>,
 }
 
 impl EventEmitter<IntegrationsEvent> for IntegrationsView {}
@@ -105,7 +101,9 @@ impl IntegrationsView {
             later: false,
             later_epoch: 0,
             first_paint: 0,
+            links: None,
         };
+        me.make_links(cx);
         me.reload(cx);
         me
     }
@@ -127,10 +125,14 @@ impl IntegrationsView {
             // Ajustes opens again: what the background sync did meanwhile (a permission taken away,
             // a calendar back to normal) shows at once.
             self.reload(cx);
+            if let Some((l, _)) = &self.links {
+                l.update(cx, |l, cx| l.reload(cx));
+            }
             return;
         }
         self.flush(cx);
         self.ctx = ctx;
+        self.make_links(cx);
         self.rows.clear();
         self.ics.clear();
         self.loaded = false;
@@ -141,6 +143,14 @@ impl IntegrationsView {
         self.ics_presence = Presence::new(false);
         self.syncing.clear();
         self.reload(cx);
+    }
+
+    fn make_links(&mut self, cx: &mut Context<Self>) {
+        self.links = self.ctx.as_ref().map(|c| crate::links::Ctx { db: c.db.clone(), writer: c.writer.clone(), encrypted: c.encrypted }).map(|c| {
+            let v = cx.new(|cx| crate::links::cards::LinkCards::new(c, cx));
+            let sub = cx.observe(&v, |_, _, cx| cx.notify());
+            (v, sub)
+        });
     }
 
     /// Forget a disconnected account now instead of after «Deshacer» (the notebook is closing).
@@ -829,6 +839,10 @@ impl Render for IntegrationsView {
                 .description(folio_i18n::tr_static!("cal-integ-no-notebook-desc"))
                 .into_any_element();
         }
+        // The page of a channel is only it.
+        if let Some((l, _)) = self.links.as_ref().filter(|(l, _)| l.read(cx).in_page()) {
+            return l.clone().into_any_element();
+        }
         let lead = div().text_size(t.text_sm).text_color(t.text_muted).child(folio_i18n::tr_static!("cal-integ-lead"));
         let vault = Callout::new().tone(CalloutTone::Info).icon(IconName::Lock).child(
             div()
@@ -875,7 +889,7 @@ impl Render for IntegrationsView {
             );
         }
         col = col.child(div().flex().flex_col().gap(t.space_3).child(group_head).child(grid));
-        col = col.child(div().h(px(1.)).bg(t.border_subtle)).child(self.later_el(&t, cx));
+        col = col.children(self.links.as_ref().map(|(l, _)| l.clone())).child(div().h(px(1.)).bg(t.border_subtle)).child(self.later_el(&t, cx));
         folio_ui::forms::SettingsSection::new(folio_i18n::tr_static!("cal-integ-title")).child(col).into_any_element()
     }
 }

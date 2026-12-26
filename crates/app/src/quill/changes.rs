@@ -125,6 +125,8 @@ pub struct TurnActs {
     pub suggestions: Vec<(String, String)>,
     /// Grounded with Google Search (Gemini): never learnt by the memory, no «Guardar como página».
     pub grounded: bool,
+    /// The steps this answer proposes (plan mode).
+    pub plan: Option<folio_quill::plan::PlanCard>,
 }
 
 impl TurnActs {
@@ -139,6 +141,8 @@ impl TurnActs {
     /// Follow the loop's events.
     pub fn on_event(&mut self, ev: &AgentEvent) {
         match ev {
+            // (the plan's own card says it)
+            AgentEvent::ToolStarted { tool, .. } if tool == folio_quill::plan::T_STEP_DONE => {}
             AgentEvent::ToolStarted { call_id, summary, .. } => {
                 self.steps.push(Step { call_id: call_id.clone(), line: summary.clone(), state: StepState::Running, card: None });
             }
@@ -310,7 +314,11 @@ impl TurnActs {
             })
             .collect();
         let external: Vec<Value> = self.external.iter().map(|(s, r)| json!({"server": s, "remote": r})).collect();
-        json!({"steps": steps, "external": external, "web": {"engines": self.web_engines, "pages": self.web_pages, "grounded": self.grounded, "suggestions": self.suggestions}})
+        let mut v = json!({"steps": steps, "external": external, "web": {"engines": self.web_engines, "pages": self.web_pages, "grounded": self.grounded, "suggestions": self.suggestions}});
+        if let Some(p) = &self.plan {
+            v["plan"] = p.to_json();
+        }
+        v
     }
 
     pub fn from_json(v: Option<&Value>) -> Self {
@@ -326,6 +334,7 @@ impl TurnActs {
         out.web_pages = web.and_then(|w| w.get("pages")).and_then(Value::as_u64).unwrap_or(0) as usize;
         out.grounded = web.and_then(|w| w.get("grounded")).and_then(Value::as_bool).unwrap_or(false);
         out.suggestions = web.and_then(|w| w.get("suggestions")).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+        out.plan = v.and_then(|v| v.get("plan")).and_then(folio_quill::plan::PlanCard::from_json);
         let Some(steps) = v.and_then(|v| v.get("steps")).and_then(Value::as_array) else { return out };
         for (i, s) in steps.iter().enumerate() {
             let state = if s.get("ok").and_then(Value::as_bool).unwrap_or(false) {
@@ -407,6 +416,7 @@ impl QuillHub {
                 }
                 self.scroll_to_end();
             }
+            HostMsg::StepDone(i) => self.plan_step(turn, i),
             HostMsg::Auto { call_id, action } => {
                 if let Some(a) = self.acts_of(turn) {
                     a.auto(&call_id, action, Resolution::AutoAlways);

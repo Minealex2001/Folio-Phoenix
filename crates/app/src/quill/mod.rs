@@ -35,6 +35,9 @@ pub mod mascot;
 pub mod meeting;
 mod dictation;
 pub mod draw;
+pub mod plan_view;
+pub mod flows_view;
+pub mod live_help;
 // Several connections and models: the chip's menu, using and removing connections.
 mod cloud_ui;
 mod connections;

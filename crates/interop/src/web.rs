@@ -161,7 +161,7 @@ pub fn prepare(store: &Store, ask: &Asked) -> Result<Ready> {
         let html = crate::html::blocks_html(&shown, &mut PageLinks::for_web(store, &mut files, &mut assets, &anchors, &none, &headings, &mut notes));
         let file = files.add(String::new(), HTML, Data::Bytes(html.into_bytes())).filter(|_| files.list.last().is_some_and(|f| f.1.len() <= folio_cloud_proto::page::MAX_TEXT as u64)).context("a page is too long to be published")?;
         let parent = m.parent_id.as_deref().filter(|_| !pages.is_empty()).and_then(|p| files.pages.get(p)).copied();
-        pages.push(PageCard { title: title(&m.title), emoji: m.emoji.as_deref().map(line).filter(|e| !e.is_empty() && e.len() <= 64), parent, file, toc });
+        pages.push(PageCard { title: title(&m.title), emoji: folio_core::icon::text(m.emoji.as_deref()).map(line).filter(|e| !e.is_empty() && e.len() <= 64), parent, file, toc });
     }
     let mut copy = None;
     if ask.copy {
@@ -316,7 +316,7 @@ fn copy_page(m: &folio_core::PageMeta, blocks: Vec<Block>, files: &mut Files, as
         out.push(b);
     }
     let parent = m.parent_id.clone().filter(|p| files.pages.contains_key(p) && files.pages[&m.id] > 0);
-    CopyPage { id: m.id.clone(), parent, title: m.title.clone(), emoji: m.emoji.clone(), blocks: out }
+    CopyPage { id: m.id.clone(), parent, title: m.title.clone(), emoji: folio_core::icon::text(m.emoji.as_deref()).map(str::to_string), blocks: out }
 }
 
 /// The files a copy needs, of those of the manifest.

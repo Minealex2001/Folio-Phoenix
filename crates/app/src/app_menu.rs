@@ -40,6 +40,7 @@ actions!(
         ThemeSystem,
         ThemeLight,
         ThemeDark,
+        ThemeOled,
         ToggleFullScreen,
         SizeUp,
         SizeDown,
@@ -255,6 +256,7 @@ pub fn menus(s: &State) -> Vec<Top> {
                 it(folio_i18n::tr_static!("shell-menu-like-the-system"), ThemeSystem).checked(s.theme == AppearancePref::System),
                 it(folio_i18n::tr_static!("shell-menu-light"), ThemeLight).checked(s.theme == AppearancePref::Light),
                 it(folio_i18n::tr_static!("shell-menu-dark"), ThemeDark).checked(s.theme == AppearancePref::Dark),
+                it(folio_i18n::tr_static!("shell-settings-theme-oled"), ThemeOled).checked(s.theme == AppearancePref::Oled),
             ],
         ),
         Entry::Sep,
@@ -691,6 +693,8 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
         theme(app, AppearancePref::Light, window, cx);
     } else if on!(ThemeDark) {
         theme(app, AppearancePref::Dark, window, cx);
+    } else if on!(ThemeOled) {
+        theme(app, AppearancePref::Oled, window, cx);
     } else if on!(ToggleFullScreen) {
         window.toggle_fullscreen();
     } else if on!(SizeUp) {
@@ -791,7 +795,7 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
 macro_rules! window_actions {
     ($m:ident) => {
         $m!(SwitchNotebook, NewNotebook, ImportPages, ImportNotebook, RestoreBackup, ExportPage, BackupNow, PanelOutline,
-            PanelHistory, ThemeSystem, ThemeLight, ThemeDark, ToggleFullScreen, SizeUp, SizeDown, SizeReset, GoHome, GoTasks,
+            PanelHistory, ThemeSystem, ThemeLight, ThemeDark, ThemeOled, ToggleFullScreen, SizeUp, SizeDown, SizeReset, GoHome, GoTasks,
             GoCalendar, GoMeetings, RecordMeeting, PauseMeeting, ResumeMeeting, ToggleMicMute, ShowMeetingPopup,
             OpenMeetingPage, StopMeeting, ReleaseNotes, ReportBug, RequestFeature, OpenLogs, About, InstallWeb, CheckUpdates, Minimize,
             Zoom, ToggleAppMenu)

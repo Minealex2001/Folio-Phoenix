@@ -188,3 +188,17 @@ meet-page-sum-send = Click “Write the summary” when it ends: it is sent to {
 meet-page-done = done
 meet-page-done-detail = { $detail } · done
 meet-page-again = Transcribe again
+
+# «Ayuda» durante la reunión (meeting_page_help.rs)
+meet-page-help = Help
+meet-page-help-ask = Ask
+meet-page-help-more = Others
+meet-page-help-thinking = Thinking…
+meet-page-help-setup = Set up Quill
+meet-page-help-suggestions = Suggestions
+meet-page-help-what = Questions to ask and things missing, from the last that was said.
+meet-page-help-nothing = Nothing to add for now.
+meet-page-help-commitments = Commitments
+meet-page-help-commitments-none = None for now.
+meet-page-help-drop = Remove
+meet-page-help-agenda-none = The page has no “Agenda”.

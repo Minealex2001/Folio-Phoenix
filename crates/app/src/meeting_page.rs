@@ -31,6 +31,8 @@ use crate::meeting_live::{Live, Phase};
 use crate::meetings_ui::{minute_link, speaker_chip, speaker_colors};
 use crate::page::PageView;
 
+#[path = "meeting_page_help.rs"]
+mod help;
 #[path = "meeting_page_talk.rs"]
 mod talk_card;
 #[path = "meeting_page_voices.rs"]
@@ -94,6 +96,8 @@ pub enum MeetingEvent {
     NameSpeakers,
     /// Open Quill's set-up (no provider yet).
     QuillSetup,
+    /// «Ayuda» while recording.
+    Help(crate::quill::live_help::HelpCmd),
     /// «Voces conocidas» (`voices.rs`): engine speaker `speaker` was named (its lines already carry `name`); with
     /// `remember`, its voice is kept in the notebook.
     VoiceNamed { speaker: String, name: String, remember: bool },
@@ -128,6 +132,9 @@ pub struct QuillMeet {
     pub job: Option<crate::quill::meeting::MeetJobView>,
     /// The speakers' names being looked for on their own.
     pub names_job: Option<crate::quill::meeting::MeetJobView>,
+    /// «Ayuda» of the meeting being recorded, and the agenda in its page: (block, text, done).
+    pub help: crate::quill::live_help::HelpView,
+    pub agenda: Vec<(String, String, bool)>,
 }
 
 /// The questions offered under «Pregunta a Quill sobre esta reunión».
@@ -167,6 +174,8 @@ enum Row {
 }
 
 pub struct MeetingPage {
+    /// «Ayuda» instead of the transcript (only while recording).
+    help_tab: bool,
     page_id: String,
     page_title: String,
     block: Option<Block>,
@@ -351,6 +360,7 @@ impl MeetingPage {
             _ => {}
         });
         Self {
+            help_tab: false,
             page_id: String::new(),
             page_title: String::new(),
             block: None,
@@ -2428,12 +2438,15 @@ impl MeetingPage {
         let n = segs.len();
         let model = self.meeting.as_ref().and_then(|m| m.model.clone());
         // The title never shrinks; the caption has its own line under it, truncated if it is too long.
-        let mut head = div().flex().flex_col().gap(t.space_0_5).px(t.space_4).pt(t.space_4).child(
+        let title = if live.is_some() { self.help_switch(cx) } else { div().flex_none().whitespace_nowrap().font_family(t.serif.clone()).text_size(t.text_h2).text_color(t.text_strong).child(folio_i18n::tr_static!("meet-page-transcript")).into_any_element() };
+        let help = self.help_tab && live.is_some();
+        let mut head = div().flex().flex_col().gap(if live.is_some() { t.space_2 } else { t.space_0_5 }).px(t.space_4).pt(t.space_4).child(
             div()
                 .flex()
                 .items_center()
+                .justify_between()
                 .gap(t.space_2)
-                .child(div().flex_none().whitespace_nowrap().font_family(t.serif.clone()).text_size(t.text_h2).text_color(t.text_strong).child(folio_i18n::tr_static!("meet-page-transcript")))
+                .child(title)
                 .children(live.map(|l| {
                     if l.phase == Phase::Paused {
                         crate::meetings_ui::paused_badge(t)
@@ -2442,7 +2455,7 @@ impl MeetingPage {
                     }
                 })),
         );
-        if live.is_some() && speakers_after_stop(cx) {
+        if live.is_some() && !help && speakers_after_stop(cx) {
             let line = if crate::meeting_prefs::get(cx).voices_recognise { crate::voices::text::live() } else { folio_i18n::tr_static!("meet-page-voices-split") };
             head = head.child(div().w_full().text_size(t.text_xs).text_color(t.text_faint).child(line));
         }
@@ -2579,6 +2592,9 @@ impl MeetingPage {
             .flex_col()
             .gap(t.space_2)
             .child(head)
+            .when(help, |d| d.child(self.help_body(t, cx)))
+            .when(!help, |d| {
+                d
             .children(self.far_card(t, cx).map(|c| div().px(t.space_4).child(c)))
             .when(!card_shown, |d| d.child(shares))
             .children(voices)
@@ -2586,6 +2602,7 @@ impl MeetingPage {
             .child(search)
             .child(div().px(t.space_4).child(self.map_bar(t, cx)))
             .child(body)
+            })
             .into_any_element()
     }
 

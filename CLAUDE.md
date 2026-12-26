@@ -462,9 +462,13 @@ Bloque 4 hecho (2026-12-26): PDF (`crates/pdf`, `pdf_view.rs`), vídeo y audio (
 e imagen (`kinds.rs::keep_web`). Lo que se ve dentro de la página va en `media_host.rs` (`Seen`, `SeenEvent`, campo `inPage`). Windows y macOS, sin probar a mano.
 Bloque 6 hecho (2026-12-25): copias en un servidor WebDAV o una carpeta de red (`store/src/backup_far.rs`, `crates/app/src/far/`), solo lo nuevo. La contraseña, en
 el llavero; `http` solo en la red de casa. Un destino nuevo es otro `Place`. A ureq hay que darle siempre `Content-Length`: muchos servidores no admiten un cuerpo a trozos.
-Bloque 7 a medias (2026-12-26): «Quién habló» (`meeting_page_talk.rs`) e instrucciones propias de Quill (`QuillPrefs::instructions`). Modo Plan, flujos y ayuda en la
-reunión, maqueta aprobada: `crates/ui/mockup/quill-plan/` («Hacerlo» da permiso
-para todos los pasos del plan). Bloques 8 y 9 (integraciones, comentarios y chat), igual: `crates/ui/mockup/conectar/`. **Música** (dueño, 2026-12-26): Spotify y Spotify Soloist con
+Bloque 5 hecho (2026-12-26): acentos, OLED, módulos de Inicio (`home/parts.rs`) e iconos propios: un icono puede ser `attachments/…`, así que se pinta con
+`folio_ui::Glyph`, nunca como texto (`folio_core::icon`). Faltan ca, eu, gl y pt, al final. `shell-home-news-1..4` se cambian en cada versión.
+Bloque 7 hecho (2026-12-26): «Quién habló», instrucciones propias, Plan (`quill/plan_view.rs`; «Hacerlo» da permiso para todos los pasos, menos los borrados
+permanentes), flujos (`quill/flows_view.rs`, en `settings.notebook` como `flow.<id>`) y ayuda en la reunión (`quill/live_help.rs`). Bloque 8 hecho (2026-12-26): tareas de Jira, GitHub,
+GitLab, Trello y YouTrack en los dos sentidos (`crates/connect`, `crates/app/src/links/`), avisos a Slack, Teams y Discord (`links/notices.rs`) y páginas que envían otras apps
+(`folio_mcp::bridge`, `links/apps.rs`). La conexión va en la libreta (`link.<id>`, `chan.<id>`); la clave, solo en el llavero de cada equipo. Un servicio nuevo es otro `Tracker`.
+Sin probar con cuentas de verdad. Bloque 9 (comentarios y chat), maqueta aprobada: `crates/ui/mockup/conectar/`. **Música** (dueño, 2026-12-26): Spotify y Spotify Soloist con
 pantalla propia, letra, etc.; maqueta antes, y `docs/INVESTIGACION_MUSICA.md`. Las órdenes `/folio` de Slack y Teams, fuera de momento.
 
 ## Primer uso y acceso anticipado (decidido por el dueño el 2026-12-10)
@@ -571,12 +575,12 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   `FOLIO_QUILL_FAKE_PRICE=<entrada>,<salida>` (US$ por millón) y `FOLIO_QUILL_FAKE_EUR=<US$ por euro>` (gasto estimado),
   `FOLIO_TEST_DOCS=1` (pruebas de `folio-llm` contra las páginas oficiales de contexto y precios),
   `FOLIO_QUILL_FAKE_MODELS` (un guion por pregunta; guiones `fake-tool:<nombre>[:<json>]|…`, `fake-tool-badjson:`,
-  `fake-tool-loop:`, `fake-notools`, `fake-error-tools`), `FOLIO_QUILL_FAKE_TAINT`, `FOLIO_QUILL_FAKE_CONTEXT=<tokens>` (contexto del modelo falso, para llegar a la compactación en pocas preguntas), `FOLIO_QUILL_LEARN_FAST=1`
+  `fake-tool-loop:`, `fake-say:<texto>` con `\n`, `fake-notools`, `fake-error-tools`), `FOLIO_QUILL_FAKE_TAINT`, `FOLIO_QUILL_FAKE_CONTEXT=<tokens>` (contexto del modelo falso, para llegar a la compactación en pocas preguntas), `FOLIO_QUILL_LEARN_FAST=1`
   (aprender en segundos), `FOLIO_QUILL_FAKE_LEARN_MS` (lo que tarda cada pasada del aprendizaje falso), `FOLIO_TEST_PC_BUSY=<fichero>` (debug: el equipo cuenta como ocupado mientras exista el fichero y la memoria de Quill
   se pausa; `pc_load.rs`), `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<puerto>` (proveedores reales contra un
   servidor de imitación), `FOLIO_TEST_NO_KEYRING=1`, `FOLIO_TEST_HEALTH=1` (debug: el archivo de la libreta se comprueba al segundo de abrir), `FOLIO_TEST_PASTE_TEXT=<fichero>`, `FOLIO_TEST_AREA_DRAFT`,
   `FOLIO_TEST_OEMBED=http://127.0.0.1:<puerto>` (solo debug: las consultas oEmbed de la vista previa de `embed`/`spotify` van a `/youtube`, `/vimeo` y `/spotify` de un servidor local; ver `embed_preview.rs`),
-  `FOLIO_TEST_ONENOTE_DIR=<carpeta>` (muestras públicas de OneNote para `onenote_samples_from_env`), `FOLIO_TEST_SAVE_TEMPLATE=<fichero>` y `FOLIO_TEST_PICK_TEMPLATE=<fichero>` (exportar e importar una plantilla), `FOLIO_TEST_PICK_MODEL=<fichero>` («Importar desde un fichero» de modelos), `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
+  `FOLIO_TEST_ONENOTE_DIR=<carpeta>` (muestras públicas de OneNote para `onenote_samples_from_env`), `FOLIO_TEST_SAVE_TEMPLATE=<fichero>` y `FOLIO_TEST_PICK_TEMPLATE=<fichero>` (exportar e importar una plantilla), `FOLIO_TEST_PICK_ICON=<fichero>` (icono propio), `FOLIO_TEST_PICK_MODEL=<fichero>` («Importar desde un fichero» de modelos), `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
   `FOLIO_LLM_WORKER` / `FOLIO_LLAMA_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
   `FOLIO_TEST_NO_CLIPBOARD=1`, `FOLIO_FAKE_SYSCAL=<json>` (calendario del sistema simulado; cada evento admite `attendees`), y el actualizador contra un servidor local (solo debug):

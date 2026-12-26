@@ -537,8 +537,8 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
             let bytes: Vec<u8> = match opts.format {
                 ExportFormat::Markdown => {
                     let mut fm: Vec<(String, Value)> = vec![("title".into(), Value::String(e.title.clone())), ("id".into(), Value::String(e.id.clone()))];
-                    if let Some(em) = &e.emoji {
-                        fm.push(("emoji".into(), Value::String(em.clone())));
+                    if let Some(em) = folio_core::icon::text(e.emoji.as_deref()) {
+                        fm.push(("emoji".into(), Value::String(em.to_string())));
                     }
                     let (c, u) = page_times(e, times.get(&e.id));
                     if let Some(c) = c {

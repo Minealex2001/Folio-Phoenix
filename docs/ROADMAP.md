@@ -322,7 +322,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 3 | Tarea: prioridad | Hecho | | |
 | 3 | Tarea: descripción | Hecho | | |
 | 3 | Tarea: subtareas | Hecho | Reordenar y borrar, sin probar en la app | |
-| 3 | Tarea: Jira en la tarea | Falta | Va con §29 | 1.0 |
+| 3 | Tarea: Jira en la tarea | Hecho | La clave de la incidencia, en la tarjeta (§29) | |
 | 3 | Selector de estado según las columnas del primer tablero de la página | Hecho | | |
 | 3 | Tarjetas bloqueadas en rojo y tachadas, sin arrastre | Hecho | | |
 | 3 | Aviso si hay varios tableros en la página | No se migra | En la nueva todos funcionan: cada tablero tiene sus columnas y enseña las tareas de la página | |
@@ -502,7 +502,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 20 | Perfil de hardware | A medias | Elige por la memoria de la GPU; no mira RAM ni CPU | Beta |
 | 20 | Idiomas y detección automática | Hecho | | |
 | 20, 50 | Asistente en vivo: sugerencias durante la grabación | Falta | Depende de Quill | 1.0 |
-| 20, 50 | Asistente en vivo: compromisos detectados a tareas | Falta | Depende de Quill | 1.0 |
+| 20, 50 | Asistente en vivo: compromisos detectados a tareas | Hecho | «Ayuda» al grabar: el usuario crea la tarea con un clic |  |
 | 20, 50 | Asistente en vivo: listas de comprobación según la agenda | Falta | Depende de Quill | 1.0 |
 | 20, 50 | Historial global de reuniones, con búsqueda y filtros | Hecho | | |
 | 20, 50 | Preparación previa: resumen y agenda antes de la reunión | A medias | Nota preparada desde el calendario; el resumen escrito por IA depende de Quill | Beta |
@@ -581,9 +581,9 @@ dictado y chat temporal.
 | 23 | Generar imagen desde el chat | Falta |  | 1.0 |
 | 23 | Generar imagen: entrada propia con «usar la página como contexto» | Falta |  | 1.0 |
 | 23 | Imagen generada: tarjeta en el chat e «Insertar en la página» | Falta |  | 1.0 |
-| 23 | Modo Plan: propuesta editable | Falta |  | Beta |
-| 23 | Modo Plan: aprobar y ejecutar | A medias | Cada cambio pide permiso con su vista previa; sin plan conjunto | Beta |
-| 23 | Modo Plan: ajustar y rechazar | A medias | Se rechaza por cambio («Nunca»/«No») y se deshace por turno | Beta |
+| 23 | Modo Plan: propuesta editable | Hecho |  |  |
+| 23 | Modo Plan: aprobar y ejecutar | Hecho | «Hacerlo» da permiso para todos los pasos |  |
+| 23 | Modo Plan: ajustar y rechazar | Hecho | Se edita cada paso, se pide un cambio o se descarta |  |
 | 23 | Modo Plan: confirmación extra para borrados permanentes | Hecho | Los borrados permanentes preguntan siempre |  |
 | 23 | Panel: cabecera con título del hilo y contexto | Hecho |  |  |
 | 23 | Panel: barra de tokens y tinta | Hecho | Medidor de contexto con compactación |  |
@@ -722,25 +722,25 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 29 | Jira Cloud: conectar con OAuth | Falta | | 1.0 |
-| 29 | Jira Cloud: traer incidencias | Falta | | 1.0 |
-| 29 | Jira Cloud: sincronizar tareas en los dos sentidos | Falta | | 1.0 |
-| 29 | GitHub: repositorios, incidencias, pull requests, estado de commits | Falta | | 1.0 |
-| 29 | GitLab: proyectos, incidencias, merge requests | Falta | | 1.0 |
-| 29 | Trello: tableros, listas y tarjetas como tareas | Falta | | 1.0 |
-| 29 | YouTrack: sincronizar tareas | Falta | | 1.0 |
-| 29 | Discord: avisos | Falta | Dentro: integraciones como en la anterior (dueño, 2026-12-25) | |
-| 29 | Slack: avisos y comandos `/folio` | Falta | | 1.0 |
-| 29 | Microsoft Teams: avisos con tarjetas | Falta | | 1.0 |
+| 29 | Jira Cloud: conectar con OAuth | Hecho | Con correo y token, también Jira en servidor propio; sin OAuth (haría falta registrar Folio en Atlassian). Sin probar con una cuenta | |
+| 29 | Jira Cloud: traer incidencias | Hecho | «Traer tareas de…» en un tablero | |
+| 29 | Jira Cloud: sincronizar tareas en los dos sentidos | Hecho | Con aviso de conflicto en la tarjeta | |
+| 29 | GitHub: repositorios, incidencias, pull requests, estado de commits | Hecho | En los dos sentidos; sin estado de commits | |
+| 29 | GitLab: proyectos, incidencias, merge requests | Hecho | También en servidor propio | |
+| 29 | Trello: tableros, listas y tarjetas como tareas | Hecho |  | |
+| 29 | YouTrack: sincronizar tareas | Hecho |  | |
+| 29 | Discord: avisos | Hecho |  | |
+| 29 | Slack: avisos y comandos `/folio` | A medias | Avisos; los comandos, fuera de momento (dueño, 2026-12-26) | |
+| 29 | Microsoft Teams: avisos con tarjetas | Hecho | Con Workflows | |
 | 29 | Spotify: reproductor, buscador y listas | Falta | | 1.0 |
 | 29 | YouTube Music | Falta | Dentro: integraciones como en la anterior (dueño, 2026-12-25) | |
 | 29 | Controles multimedia del sistema | Falta | | 1.0 |
-| 29 | Puente HTTP local | Falta | | 1.0 |
-| 29 | Comandos entrantes desde servicios conectados | Falta | | 1.0 |
-| 29 | Conversión de formato entre Folio y Slack, Discord, Teams | Falta | | 1.0 |
-| 29 | Avisos salientes (vencimientos, copias, sincronización) | Falta | | 1.0 |
-| 29 | Claves de las integraciones en el almacén seguro del sistema | Hecho | Para las cuentas de calendario | |
-| 29 | Lista de aplicaciones aprobadas, con revocar | Falta | | 1.0 |
+| 29 | Puente HTTP local | Hecho | Mismo contrato; sin el catálogo de emojis por app | |
+| 29 | Comandos entrantes desde servicios conectados | No se migra | De momento (dueño, 2026-12-26) | |
+| 29 | Conversión de formato entre Folio y Slack, Discord, Teams | Hecho | De Markdown a Jira y al revés; los avisos son una línea de texto con enlace | |
+| 29 | Avisos salientes (vencimientos, copias, sincronización) | Hecho |  | |
+| 29 | Claves de las integraciones en el almacén seguro del sistema | Hecho | | |
+| 29 | Lista de aplicaciones aprobadas, con revocar | Hecho | Ajustes › Integraciones › «Apps de este equipo» | |
 
 ### §30 y §31 Búsqueda y captura rápida
 
@@ -765,7 +765,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 32 | Tema del sistema | Hecho | | |
 | 32 | Tema claro | Hecho | Sin repasar en lo nuevo | |
 | 32 | Tema oscuro | Hecho | | |
-| 32 | Tema OLED | Falta | | Beta |
+| 32 | Tema OLED | Hecho | | |
 | 32 | Acento: seguir al sistema | Falta | | Beta |
 | 32 | Acento: el de Folio | Hecho | Verde musgo y tres más | |
 | 32 | Acento: color personalizado | Falta | | Beta |
@@ -775,7 +775,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 32 | Tokens de diseño | Hecho | Sistema de diseño propio | |
 | 33 | Selector de icono: emojis rápidos | Hecho | Recientes en el selector de la cabecera y del árbol (PR #40) | |
 | 33 | Selector de icono: todos los emojis | Hecho | Búsqueda en español e inglés, categorías y teclado (PR #40) | |
-| 33 | Selector de icono: importados | Falta | | Después |
+| 33 | Selector de icono: importados | Hecho | | |
 | 33 | Icono de texto libre | Hecho | Una o dos letras, desde el selector de emoji | |
 | 33 | Quitar el icono | Hecho | PR #40 | |
 | 33 | Importar iconos SVG y PNG | Falta | | Después |

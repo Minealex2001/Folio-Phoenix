@@ -110,11 +110,13 @@ pub struct McpPrefs {
     pub clients: BTreeMap<String, McpClientPrefs>,
     /// Browser origins allowed (e.g. the MCP Inspector's page). Desktop clients send none.
     pub allowed_origins: Vec<String>,
+    /// «Dejar que otras apps envíen páginas» (`links/apps.rs`).
+    pub apps: crate::links::apps::Apps,
 }
 
 impl Default for McpPrefs {
     fn default() -> Self {
-        Self { enabled: false, port: folio_mcp::DEFAULT_PORT, clients: BTreeMap::new(), allowed_origins: Vec::new() }
+        Self { enabled: false, port: folio_mcp::DEFAULT_PORT, clients: BTreeMap::new(), allowed_origins: Vec::new(), apps: Default::default() }
     }
 }
 
@@ -157,6 +159,7 @@ impl McpPrefs {
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
                 .unwrap_or_default(),
+            apps: crate::links::apps::Apps::of(v.get("apps")),
         }
     }
 
@@ -166,7 +169,7 @@ impl McpPrefs {
             .iter()
             .map(|(k, c)| (k.clone(), json!({"allowed": c.allowed, "label": c.label, "rules": c.rules})))
             .collect();
-        json!({"enabled": self.enabled, "port": self.port, "clients": clients, "allowedOrigins": self.allowed_origins})
+        json!({"enabled": self.enabled, "port": self.port, "clients": clients, "allowedOrigins": self.allowed_origins, "apps": self.apps.to_json()})
     }
 
     /// The rule of `client` for `action`. «Borrar para siempre» always asks.
@@ -273,6 +276,8 @@ impl HostState {
 #[derive(Clone, Debug)]
 pub enum Question {
     Client { label: String, via: Option<String>, notebook: String },
+    /// Another app wants to send pages; with `page`, to change this one (its title).
+    App { label: String, page: Option<String> },
     Read { client: String, page_title: String, path: Vec<String> },
     Change { client: String, plan: Plan },
 }
@@ -734,7 +739,13 @@ pub struct McpGlue {
     start_task: Option<Task<()>>,
     /// Which run of `start` is current (a stop or a restart drops older results).
     run: u64,
+    /// What `apps_door` last left.
+    door: Option<bool>,
 }
+
+struct Held(Entity<McpGlue>);
+
+impl gpui::Global for Held {}
 
 impl McpGlue {
     pub fn new(hub: Entity<QuillHub>, cx: &mut Context<Self>) -> Self {
@@ -758,6 +769,7 @@ impl McpGlue {
             hub,
             start_task: None,
             run: 0,
+            door: None,
         };
         cx.on_app_quit(|this, _| {
             this.stop_server();
@@ -768,6 +780,11 @@ impl McpGlue {
             this.start(cx);
         }
         this
+    }
+
+    /// The app's one.
+    pub(crate) fn held(cx: &App) -> Option<Entity<Self>> {
+        cx.try_global::<Held>().map(|h| h.0.clone())
     }
 
     pub(crate) fn prefs(&self) -> McpPrefs {
@@ -815,6 +832,9 @@ impl McpGlue {
 
     pub(crate) fn start(&mut self, cx: &mut Context<Self>) {
         self.stop_server();
+        if self.prefs().port == folio_mcp::DEFAULT_PORT {
+            crate::links::apps::make_way();
+        }
         self.run += 1;
         let run = self.run;
         self.status = Status::Starting;
@@ -964,6 +984,7 @@ impl McpGlue {
                     if asked.is_none() {
                         asked = Some(match &question {
                             Question::Client { label, .. } => folio_i18n::tr!("quillui-mcp-ask-client", label = label.as_str()),
+                            Question::App { label, .. } => folio_i18n::tr!("connect-app-notify", name = label.as_str()),
                             Question::Read { client, .. } => folio_i18n::tr!("quillui-mcp-ask-read", client = client.as_str()),
                             Question::Change { client, .. } => folio_i18n::tr!("quillui-mcp-ask-change", client = client.as_str()),
                         });
@@ -1016,6 +1037,17 @@ impl McpGlue {
         cx.notify();
     }
 
+    /// The door of the other apps is as the switch says. Whether it is open, and whether the MCP server serves it.
+    pub(crate) fn apps_door(&mut self) -> (bool, bool) {
+        let p = self.prefs();
+        if self.door != Some(p.apps.on) {
+            self.door = Some(p.apps.on);
+            let folio = p.apps.on.then(|| Arc::new(crate::links::apps::Door { state: self.shared.clone(), tx: Mutex::new(self.tx.clone()) }) as Arc<dyn folio_mcp::bridge::Folio>);
+            folio_mcp::bridge::set(folio);
+        }
+        (p.apps.on, p.port == folio_mcp::DEFAULT_PORT && matches!(self.status, Status::Running { .. } | Status::Starting))
+    }
+
     /// The user answered the question on screen.
     pub(crate) fn answer(&mut self, a: Answer, cx: &mut Context<Self>) {
         if let Some(p) = self.pending.pop_front() {
@@ -1029,6 +1061,7 @@ impl FolioApp {
     /// Every tick (from `quill_tick`): tell the MCP host the notebook and its lock, take the questions and
     /// the applied changes of the server's threads.
     pub(crate) fn mcp_tick(&mut self, cx: &mut Context<Self>) {
+        self.apps_tick(cx);
         let nb = match (&self.db, &self.writer, &self.notebook_id) {
             (Some(db), Some(w), Some(id)) if !self.in_memory => Some(NbState { db: db.clone(), id: id.clone(), name: self.notebook_name.to_string(), writer: w.clone() }),
             _ => None,
@@ -1073,12 +1106,11 @@ pub fn appearance_of(s: &crate::prefs::Settings) -> AppearanceChange {
             AppearancePref::System => ThemeChoice::System,
             AppearancePref::Dark => ThemeChoice::Dark,
             AppearancePref::Light => ThemeChoice::Light,
+            AppearancePref::Oled => ThemeChoice::Oled,
         }),
         accent: Some(match s.accent {
-            Accent::Green => AccentChoice::Green,
-            Accent::Amber => AccentChoice::Amber,
-            Accent::Blue => AccentChoice::Blue,
-            Accent::Violet => AccentChoice::Violet,
+            Accent::Own(c) => AccentChoice::Own(c),
+            a => AccentChoice::ALL.into_iter().find(|c| c.key() == a.key()).unwrap_or(AccentChoice::Green),
         }),
         title_font: Some(match s.title_font {
             folio_ui::TitleFont::Serif => TitleFontChoice::Serif,
@@ -1095,14 +1127,13 @@ pub fn apply_appearance(s: &mut crate::prefs::Settings, ch: &AppearanceChange) {
             ThemeChoice::System => AppearancePref::System,
             ThemeChoice::Dark => AppearancePref::Dark,
             ThemeChoice::Light => AppearancePref::Light,
+            ThemeChoice::Oled => AppearancePref::Oled,
         };
     }
     if let Some(a) = ch.accent {
         s.accent = match a {
-            AccentChoice::Green => Accent::Green,
-            AccentChoice::Amber => Accent::Amber,
-            AccentChoice::Blue => Accent::Blue,
-            AccentChoice::Violet => Accent::Violet,
+            AccentChoice::Own(c) => Accent::Own(c),
+            a => Accent::from_key(a.key()).unwrap_or(s.accent),
         };
     }
     if let Some(f) = ch.title_font {
@@ -1154,6 +1185,18 @@ impl Render for McpDialogs {
                 .child(note(footer))
                 .action(Button::new("mcp-client-deny", folio_i18n::tr!("quillui-mcp-dlg-deny")).ghost().on_click(ans(Answer::Client(false))))
                 .action(Button::new("mcp-client-allow", folio_i18n::tr!("quillui-mcp-dlg-allow")).primary().on_click(ans(Answer::Client(true)))),
+            Question::App { label, page } => {
+                let title = match &page {
+                    Some(p) => folio_i18n::tr!("connect-app-change", name = label.as_str(), page = p.as_str()),
+                    None => folio_i18n::tr!("connect-app-send", name = label.as_str()),
+                };
+                Dialog::new(title)
+                    .icon(IconName::Puzzle, false)
+                    .width(px(460.))
+                    .child(note(if page.is_some() { folio_i18n::tr!("connect-app-change-note") } else { folio_i18n::tr!("connect-app-send-note") }))
+                    .action(Button::new("mcp-app-deny", folio_i18n::tr!("quillui-mcp-dlg-deny")).ghost().on_click(ans(Answer::Client(false))))
+                    .action(Button::new("mcp-app-allow", folio_i18n::tr!("quillui-mcp-dlg-allow")).primary().on_click(ans(Answer::Client(true))))
+            }
             Question::Read { client, page_title, path } => {
                 let place = if path.is_empty() { folio_i18n::tr!("quillui-mcp-dlg-root") } else { folio_i18n::tr!("quillui-mcp-dlg-in", path = path.join(" › ").as_str()) };
                 Dialog::new(folio_i18n::tr!("quillui-mcp-dlg-read-title", client = client.as_str(), page = page_title.as_str()))
@@ -1299,6 +1342,7 @@ pub fn create<V: 'static>(hub: Entity<QuillHub>, cx: &mut Context<V>) -> (Entity
     let glue = cx.new(|cx| McpGlue::new(hub, cx));
     let g = glue.clone();
     let dialogs = cx.new(|cx| McpDialogs::new(g, cx));
+    cx.set_global(Held(glue.clone()));
     super::settings_mcp::install(glue.clone(), cx);
     (glue, dialogs)
 }

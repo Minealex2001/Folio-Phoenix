@@ -2,6 +2,7 @@ package app.folio.ui
 
 import android.app.Activity
 import android.content.res.AssetManager
+import android.os.Build
 import android.util.Xml
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
@@ -52,17 +54,38 @@ class Colors(
 ) {
     val accentSoft = accent.copy(alpha = .16f)
 
-    fun with(name: String, dark: Boolean): Colors {
-        val a = accents(dark)[name] ?: return this
-        return if (a == accent) this else Colors(
-            chrome, content, sunken, surface, raised, chip, line, lineStrong, strong, text, second, muted, faint,
-            a, onAccent, lerp(if (dark) Color.White else Color.Black, a, if (dark) .45f else .86f), danger, warning, info,
-        )
+    /** With the accent `name`: one of Folio's, one's own («#rrggbb») or the phone's (`system`, null where it has none). */
+    fun with(name: String, dark: Boolean, phone: Color?): Colors {
+        val own = name.takeIf { it.startsWith("#") && it.length == 7 }?.drop(1)?.toLongOrNull(16)?.let { Color(0xFF000000 or it) }
+        val a = accents(dark)[name] ?: (own ?: phone.takeIf { name == "system" })?.let { readable(it, dark) } ?: return this
+        return if (a == accent) this else copy(accent = a, accentText = lerp(if (dark) Color.White else Color.Black, a, if (dark) .45f else .86f))
     }
 
+    /** The dark one with its background off. */
+    fun oled() = copy(chrome = Color.Black, content = Color.Black, sunken = Color(0xFF0A0A09), surface = Color(0xFF0E0E0D), raised = Color(0xFF151614), chip = Color(0xFF1E1F1C))
+
+    private fun copy(chrome: Color = this.chrome, content: Color = this.content, sunken: Color = this.sunken, surface: Color = this.surface, raised: Color = this.raised, chip: Color = this.chip, accent: Color = this.accent, accentText: Color = this.accentText) =
+        Colors(chrome, content, sunken, surface, raised, chip, line, lineStrong, strong, text, second, muted, faint, accent, onAccent, accentText, danger, warning, info)
+
     companion object {
-        /** The four of the desktop (`Accent` in `crates/app/src/prefs.rs`). */
-        fun accents(dark: Boolean): Map<String, Color> = (if (dark) Dark else Light).let { mapOf("green" to it.accent, "amber" to it.warning, "blue" to it.info, "violet" to if (dark) Color(0xFFB9A5E6) else Color(0xFF6B53B5)) }
+        /** `Tokens::readable`: lightened over dark and darkened over light until what is written with it can be read. */
+        fun readable(c: Color, dark: Boolean): Color {
+            var now = if (dark) lerp(Color.White, c, .58f) else c
+            val over = if (dark) Color(0xFF181917) else Color(0xFFFBFAF6)
+            fun apart(x: Color): Float { val (l, m) = x.luminance() to over.luminance(); return (maxOf(l, m) + .05f) / (minOf(l, m) + .05f) }
+            repeat(60) { if (apart(now) < 4.5f) now = lerp(now, if (dark) Color.White else Color.Black, .03f) }
+            return now
+        }
+
+        /** Those of the desktop (`Accent` in `crates/app/src/prefs.rs`), in its order. */
+        fun accents(dark: Boolean): Map<String, Color> = (if (dark) Dark else Light).let {
+            fun of(rgb: Long) = readable(Color(0xFF000000 or rgb), dark)
+            linkedMapOf(
+                "green" to it.accent, "forest" to of(0x2F6B4F), "sea" to of(0x1F7A80), "blue" to it.info, "indigo" to of(0x4A5BB0),
+                "violet" to if (dark) Color(0xFFB9A5E6) else Color(0xFF6B53B5), "plum" to of(0x93437F), "rose" to of(0xB8476A), "brick" to of(0xB0492F),
+                "amber" to it.warning, "graphite" to of(0x55574F),
+            )
+        }
     }
 }
 
@@ -99,8 +122,10 @@ private fun family(a: AssetManager, upright: String, slanted: String?): FontFami
 
 @Composable
 fun FolioTheme(likes: Likes, content: @Composable () -> Unit) {
-    val dark = when (likes.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
-    val c = remember(dark, likes.accent) { (if (dark) Dark else Light).with(likes.accent, dark) }
+    val dark = when (likes.theme) { "dark", "oled" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+    val app = LocalContext.current
+    val phone = if (Build.VERSION.SDK_INT >= 31) Color(app.getColor(android.R.color.system_accent1_600)) else null
+    val c = remember(dark, likes.theme, likes.accent, phone) { (if (!dark) Light else if (likes.theme == "oled") Dark.oled() else Dark).with(likes.accent, dark, phone) }
     // The clock and the battery, dark or light with the page.
     val view = LocalView.current
     LaunchedEffect(dark) { (view.context as? Activity)?.window?.let { w -> WindowCompat.getInsetsController(w, view).run { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } } }

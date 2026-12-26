@@ -449,10 +449,7 @@ impl FolioApp {
                     .child(div().pb(t.space_2).font_family(t.title_family()).text_size(t.text_h2).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(page.title.clone()))
                     .children(docs.iter().map(|b| crate::history_view::read_only_block(b, theme, false)));
                 let under = body.pages.len() - 1;
-                let d = Dialog::new(match emoji {
-                    Some(e) => format!("{e} {name}"),
-                    None => name.clone(),
-                })
+                let d = Dialog::new(folio_core::icon::named(emoji.as_deref(), name))
                 .subtitle(if under > 0 { tr!("tpl-sub-pages", category = category_name(category), count = under) } else { category_name(category) })
                 .child(div().text_size(t.text_sm).text_color(t.text_muted).child(tr!("tpl-into", name = into.1.as_str())))
                 .child(sheet);
@@ -511,7 +508,7 @@ impl TemplatesPage {
 
     fn card(id: String, emoji: Option<&str>, name: String, detail: String, more: Option<AnyElement>, t: &Tokens) -> folio_ui::Tap {
         let icon = match emoji {
-            Some(e) => div().text_size(t.text_h2).line_height(t.text_h2 * 1.3).child(e.to_string()).into_any_element(),
+            Some(e) => div().text_size(t.text_h2).line_height(t.text_h2 * 1.3).child(folio_ui::Glyph::new(e.to_string()).size(t.text_h2)).into_any_element(),
             None => div().h(t.text_h2 * 1.3).flex().items_center().child(Icon::new(IconName::FileText).size(t.icon_lg).color(t.text_muted)).into_any_element(),
         };
         tap(SharedString::from(id))

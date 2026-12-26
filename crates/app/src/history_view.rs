@@ -1031,7 +1031,7 @@ pub(crate) fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> 
             .border_1()
             .border_color(theme.callout_border)
             .child(match icon.clone() {
-                Some(e) => div().child(SharedString::from(e.to_string())).into_any_element(),
+                Some(e) => folio_ui::Glyph::new(e.to_string()).size(theme.icon_size).into_any_element(),
                 None => Icon::new(IconName::Info).size(theme.icon_size).color(theme.accent).into_any_element(),
             })
             .child(div().flex_1().min_w_0().child(text()))

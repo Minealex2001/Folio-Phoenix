@@ -210,6 +210,8 @@ pub struct FolioApp {
     pub(crate) links: Entity<LinksPanel>,
     /// Bringing a version from the cloud.
     pub(crate) tpl: crate::templates::TplUi,
+    pub(crate) connect: gpui::Entity<crate::links::Links>,
+    pub(crate) link_panel: Option<(gpui::Entity<crate::links::board::LinkPanel>, gpui::Subscription)>,
     pub(crate) version_task: Option<gpui::Task<()>>,
     pub(crate) preview: Option<Entity<PreviewView>>,
     pub(crate) preview_sub: Option<gpui::Subscription>,
@@ -419,6 +421,7 @@ impl FolioApp {
                 this.go_to(page_id, if *new_tab { Dest::NewTab } else { Dest::Current }, Some(block.clone()), false, cx)
             }
             PageEvent::PageCreated => this.reload_tree(None, cx),
+            PageEvent::LinkBoard { block } => this.link_open(block.clone(), cx),
             PageEvent::MoveTask { block, title } => {
                 if let Some(page) = this.page.read(cx).page_id.clone() {
                     this.open_move_task(page, block.clone(), title.clone(), cx);
@@ -483,6 +486,8 @@ impl FolioApp {
             });
         let settings = cx.try_global::<PrefsGlobal>().map(|g| g.0.clone()).unwrap_or_default();
         let screens = Screens::new(cx, settings.week_start);
+        let connect = crate::links::Links::new(cx);
+        cx.subscribe(&connect, |this: &mut Self, _, ev: &crate::links::LinksEvent, cx| this.on_links(ev, cx)).detach();
         crate::meeting_prefs::init(settings_dir.clone(), cx);
         crate::quill::prefs::init(settings_dir.clone(), cx);
         crate::notebook_prefs::init(&settings, &crate::meeting_prefs::get(cx), &crate::quill::prefs::get(cx));
@@ -508,6 +513,8 @@ impl FolioApp {
             links,
             version_task: None,
             tpl: Default::default(),
+            connect: connect.clone(),
+            link_panel: None,
             preview: None,
             preview_sub: None,
             trash_view: None,
@@ -783,6 +790,7 @@ impl FolioApp {
                 self.expanded = n.expanded.iter().cloned().collect();
                 self.expanded_stored = Some(n.expanded.clone());
                 self.rows_changed();
+                crate::icon_pic::clear(cx);
                 crate::capture_into::opened(n.tasks_into, n.writer.clone(), cx);
                 self.push_directory(cx);
                 self.sidebar_message =
@@ -859,6 +867,7 @@ impl FolioApp {
         // A disconnected account waiting for «Deshacer» is forgotten now, with this notebook's writer.
         self.integrations_leave(cx);
         // Everything queued for the old notebook is durable before the new one opens.
+        crate::icon_pic::clear(cx);
         if let Some(w) = self.writer_global.borrow_mut().take() {
             w.shutdown(Duration::from_secs(15));
         }
@@ -1043,7 +1052,7 @@ impl FolioApp {
                 let r = &self.rows[a];
                 // A section shows its icon too (it has no page header of its own).
                 let title = match (&r.emoji, r.section) {
-                    (Some(e), true) => format!("{e} {}", r.display_title()).into(),
+                    (Some(e), true) => folio_core::icon::named(Some(e), &r.display_title()).into(),
                     _ => r.display_title(),
                 };
                 (r.id.clone(), title)
@@ -1397,7 +1406,7 @@ impl FolioApp {
             .map(|(ix, r)| {
                 // The section a page is in: its top-level ancestor, when that is a section.
                 let section = tree::ancestors(&self.depths, ix).first().map(|&a| &self.rows[a]).filter(|a| a.section).map(|a| match &a.emoji {
-                    Some(e) => format!("{e} {}", a.display_title()),
+                    Some(e) => folio_core::icon::named(Some(e), &a.display_title()),
                     None => a.display_title().to_string(),
                 });
                 let detail = if r.section { None } else { section };
@@ -1513,6 +1522,7 @@ impl FolioApp {
         change(&mut self.settings);
         self.settings.apply(prefs::system_appearance(window.appearance()), cx);
         cx.set_global(PrefsGlobal(self.settings.clone()));
+        prefs::follow_accent(cx);
         let auto = self.settings.remote_images;
         self.page.update(cx, |p, cx| p.set_remote(auto, None, cx));
         if let Some(dir) = &self.settings_dir
@@ -1527,6 +1537,7 @@ impl FolioApp {
     pub(crate) fn apply_settings(&mut self, s: Settings, system: folio_ui::Appearance, cx: &mut Context<Self>) {
         s.apply(system, cx);
         cx.set_global(PrefsGlobal(s.clone()));
+        prefs::follow_accent(cx);
         if let Some(dir) = &self.settings_dir
             && let Err(e) = s.save(dir)
         {

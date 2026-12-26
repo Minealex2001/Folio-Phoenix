@@ -71,6 +71,8 @@ pub struct HomeData {
     pub today_is_dated: bool,
     pub edited_today: i64,
     pub pages: i64,
+    /// Bytes of the notebook's file.
+    pub size: u64,
     /// Meetings of the notebook (the "Reuniones" tile).
     pub meetings: i64,
 }
@@ -87,7 +89,11 @@ pub struct Overview {
 /// Run the queries on `db`.
 pub fn load(db: &Path, req: &Request) -> Result<Overview> {
     let s = open_reader(db)?;
-    load_with(&s, req)
+    let mut out = load_with(&s, req)?;
+    if let Some(h) = &mut out.home {
+        h.size = folio_store::fs::metadata(db).map(|m| m.len()).unwrap_or(0);
+    }
+    Ok(out)
 }
 
 pub fn load_with(s: &Store, req: &Request) -> Result<Overview> {

@@ -38,6 +38,8 @@ pub enum QuillEvent {
     OpenEvent { event_id: String },
     /// The recording of a meeting may be sent.
     RecordingAgreed(crate::meet_far::FarThen),
+    /// The talk of the meeting going on may be sent.
+    LiveHelp,
     /// Show the conversation full screen (the «Quill» entry).
     GoFull,
     /// Beside what was on screen, as a column.
@@ -142,6 +144,8 @@ pub struct UiTurn {
     pub open_page: Option<String>,
     /// Pictures asked for or made in it (`draw.rs`).
     pub drawn: Vec<super::draw::Drawing>,
+    /// Whether it asked for a plan, or carries one out.
+    pub plan: super::plan_view::PlanTurn,
     /// Where the turn is kept in the notebook once its question is stored (`backend::begin_turn`).
     pub slot: super::backend::TurnSlot,
 }
@@ -207,6 +211,8 @@ pub enum AfterConsent {
     Inline,
     /// Write the summary of a meeting (`meeting.rs`).
     Summarize { page_id: String, block_id: String, title: String, names: bool },
+    /// Help during a meeting (`live_help.rs`).
+    LiveHelp,
     /// Make a picture (`draw.rs`).
     Picture(super::draw::DrawThen),
     /// Send the recording of a meeting (`meet_far.rs`).
@@ -291,6 +297,8 @@ pub struct QuillHub {
     pub(crate) input_full: Entity<TextArea>,
     pub(crate) conv_query: Entity<TextField>,
     pub(crate) rename_field: Entity<TextField>,
+    pub(crate) flows: super::flows_view::Flows,
+    pub(crate) plans: super::plan_view::Plans,
     /// The API key field of the set-up flow and Ajustes (secret: never shown again once saved).
     pub(crate) key_field: Entity<TextField>,
     /// «Avanzado › Dirección del servidor» in the set-up flow.
@@ -342,6 +350,7 @@ pub struct QuillHub {
     /// The context meter and compactions (`context.rs`).
     pub(crate) ctx: super::context::CtxState,
     /// Summaries of meetings being written, or that failed, by meeting block id (`meeting.rs`).
+    pub(crate) help: Option<super::live_help::LiveHelp>,
     pub(crate) meet_jobs: std::collections::HashMap<String, super::meeting::MeetJob>,
     /// «Consumo»: the lit row and the soft limits' fields (`settings_usage.rs`).
     pub(crate) usage_ui: super::settings_usage::UsageUi,
@@ -461,6 +470,8 @@ impl QuillHub {
             input_full,
             conv_query,
             rename_field,
+            flows: Default::default(),
+            plans: Default::default(),
             key_field,
             url_field,
             ghe_field,
@@ -492,6 +503,7 @@ impl QuillHub {
             dictation_model: None,
             look: super::corner::Look::new(cx),
             ctx: Default::default(),
+            help: None,
             meet_jobs: Default::default(),
             usage_ui: Default::default(),
             _subs: subs,
@@ -829,6 +841,7 @@ impl QuillHub {
         let id = self.next_turn;
         self.next_turn += 1;
         let images = self.take_images();
+        let plan = self.next_plan();
         let open_page = page.as_ref().map(|p| p.page_id.clone());
         self.chat.turns.push(UiTurn {
             id,
@@ -843,6 +856,7 @@ impl QuillHub {
             pages: self.chat.pages.clone(),
             open_page,
             drawn: Vec::new(),
+            plan,
             slot: Default::default(),
         });
         // the open page first among the question's pages
@@ -941,6 +955,7 @@ impl QuillHub {
                 stopped = Some(backend::StoredTurn::stopped(t));
             }
         }
+        self.plan_ended(r.turn, false, cx);
         if let Some(st) = stopped {
             self.store_turn(r.turn, st, cx);
         }
@@ -962,7 +977,13 @@ impl QuillHub {
     fn run_turn(&mut self, turn: u64, surface: Surface, cx: &mut Context<Self>) {
         let Some(nb) = self.nb.clone() else { return };
         let Some(t) = self.chat.turns.iter().find(|t| t.id == turn) else { return };
-        let question = t.question.clone();
+        let plan = t.plan;
+        let carried = match plan {
+            super::plan_view::PlanTurn::Carry(of) => self.start_plan(of),
+            _ => None,
+        };
+        let Some(t) = self.chat.turns.iter().find(|t| t.id == turn) else { return };
+        let question = carried.as_deref().map(folio_quill::plan::carry_out).unwrap_or_else(|| t.question.clone());
         // the whole conversation not covered by its summary: the budget decides what fits (`context.rs`)
         let (history, titled, summary) = self.history_parts(Some(turn));
         let covers = summary.as_ref().map(|s| s.covers).unwrap_or(0).min(history.len());
@@ -994,6 +1015,8 @@ impl QuillHub {
             copilot_tools: setup.kind == ProviderKind::Copilot && self.prefs.copilot_tools,
             web: self.prefs.web.clone(),
             pictures: self.painter().is_some(),
+            plan,
+            plan_steps: carried.as_ref().map_or(0, Vec::len),
         };
         let (region, via) = endpoint_of(setup.kind, &setup.base_url);
         let kind = if setup.kind == ProviderKind::Fake { backend::fake_as().unwrap_or(ProviderKind::Fake) } else { setup.kind };
@@ -1155,6 +1178,9 @@ impl QuillHub {
                 if let Some(ns) = &a.native_search {
                     t.acts.used_native(ns);
                 }
+                if t.plan == super::plan_view::PlanTurn::Propose {
+                    t.acts.plan = folio_quill::plan::parse(&a.text).map(|(_, steps)| folio_quill::plan::PlanCard::new(steps));
+                }
                 let mut stored = StoredTurn::from_answer(&t.question, &a, t.sent.clone());
                 stored.acts = t.acts.clone();
                 stored.images = t.images.clone();
@@ -1213,6 +1239,9 @@ impl QuillHub {
         if over {
             self.running = None;
             self.engine.touch();
+        }
+        if let Some(failed) = finished {
+            self.plan_ended(turn, !failed && to_store.as_ref().is_some_and(|s| s.ended == backend::Ended::Done), cx);
         }
         if let Some(st) = to_store.filter(|_| !self.chat.temporary) {
             self.store_turn(turn, st, cx);
@@ -1690,6 +1719,7 @@ impl QuillHub {
             AfterConsent::Test => self.setup_test(cx),
             AfterConsent::Inline | AfterConsent::Picture(super::draw::DrawThen::Page) => {}
             AfterConsent::Picture(super::draw::DrawThen::Chat(turn, key)) => self.draw_go(turn, key, cx),
+            AfterConsent::LiveHelp => super::live_help::agreed(cx),
             AfterConsent::Recording(then) => cx.emit(QuillEvent::RecordingAgreed(then)),
             AfterConsent::Summarize { page_id, block_id, title, names: false } => {
                 self.summarize_meeting(page_id, block_id, title, cx);
@@ -1967,6 +1997,11 @@ async fn ask_thread(
     });
     let mut step = |s: &str| send(AskMsg::Step(s.to_string()));
     let agent_tools = host.copilot_tools;
+    let mut host = host;
+    if host.plan.proposes() {
+        // only reading: no other app's tools, no pictures
+        (host.external, host.pictures) = (Default::default(), false);
+    }
     // GitHub Copilot with tools: Quill's own through a private server for this question (the chat's host, its rules
     // and cards). If it cannot start, Copilot answers with the external servers only and is told so.
     let bridge = if agent_tools {
@@ -2016,6 +2051,11 @@ async fn ask_thread(
     if cancel.is_cancelled() {
         return fail("retrieve", LlmError::cancelled());
     }
+    // a plan the user read and approved: what comes by itself from a meeting does not make every step ask again
+    if host.plan.carries() {
+        sources.retain(|s| s.from_open_page || attached.iter().any(|p| Some(&p.page_id) == s.page_id.as_ref()) || s.kind != folio_quill::SourceKind::Meeting);
+        folio_quill::renumber(&mut sources);
+    }
     // what fits in the model's context: sources give way to the conversation; a conversation too long is summarised
     // (oldest turns first, with the same model); when not even that fits, the question is not sent
     let context = backend::context_tokens(&setup);
@@ -2025,6 +2065,9 @@ async fn ask_thread(
     let own = folio_quill::budget::tokens(&folio_quill::prompt::own_block(&host.own));
     need.fixed += own;
     let tools = super::context::tools_fit(&need);
+    if !tools && host.plan.carries() {
+        return fail("plan", LlmError::new(ErrorKind::ToolsUnsupported, tr!("quillui-chat-plan-small")));
+    }
     if !tools {
         need = super::context::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &history, false);
         need.fixed += own;
@@ -2117,7 +2160,11 @@ async fn ask_thread(
     if tools && !agent_tools && host.pictures {
         ext_specs.push(folio_quill::pictures::spec());
     }
+    if tools && !agent_tools && host.plan_steps > 0 {
+        ext_specs.push(folio_quill::plan::step_done_spec(host.plan_steps));
+    }
     let host_own = host.own;
+    let plan = host.plan;
     let chat_host = super::host::ChatHost {
         db: db.clone(),
         writer: host.writer,
@@ -2130,6 +2177,7 @@ async fn ask_thread(
         tx: htx.clone(),
         external,
         web,
+        plan,
     };
     let ev_tx = htx;
     let mut on_event = |ev: folio_quill::agent::AgentEvent| {
@@ -2155,7 +2203,7 @@ async fn ask_thread(
             Some(h) => h,
             None => &mut no_tools,
         };
-        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, host_own, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host, &cancel, &mut on_token, &mut on_event).await
+        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, host_own, plan, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host, &cancel, &mut on_token, &mut on_event).await
     };
     // the grounded searches' pages are always listed with the answer (Google's terms), and its suggestions shown
     let grounded = local.as_mut().and_then(|h| h.web.grounded.take());

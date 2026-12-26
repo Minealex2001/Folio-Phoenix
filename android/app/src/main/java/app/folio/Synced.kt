@@ -46,8 +46,8 @@ fun Likes.take(came: List<Setting>): Boolean {
         for (s in came) {
             val word = s.value.removeSurrounding("\"")
             when (s.key) {
-                "app/appearance" -> theme(word.takeIf { it == "light" || it == "dark" } ?: "auto")
-                "app/accent" -> accent(word.takeIf { it in listOf("green", "amber", "blue", "violet") } ?: "green")
+                "app/appearance" -> theme(word.takeIf { it in listOf("light", "dark", "oled") } ?: "auto")
+                "app/accent" -> accent(word.ifEmpty { "green" })
                 "app/titleFont" -> serif(word != "sans")
                 "app/language" -> language(word.takeIf { it == "es" || it == "en" } ?: "")
                 "phone/tools" -> takeTools(word)

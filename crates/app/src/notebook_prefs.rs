@@ -22,6 +22,9 @@ use crate::quill::prefs::QuillPrefs;
 
 pub const KEY: &str = "settings.notebook";
 
+/// Requests kept for Quill, connections to other services and channels that get notices (`links/`).
+const OWN: [&str; 3] = [folio_quill::flows::FIELD, crate::links::CONN, crate::links::CHANNEL];
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct NotebookPrefs {
     pub auto_lock_minutes: Option<u32>,
@@ -40,11 +43,14 @@ pub struct NotebookPrefs {
     pub ext_enabled: Vec<String>,
     /// The person's favourite pages: chosen on the phone for now, kept here as they are.
     pub favorites: Vec<String>,
+    /// Lists of the person's with a field for each thing ([`OWN`]): two devices that add one keep both. A deleted
+    /// one stays as `null`.
+    pub flows: serde_json::Map<String, Value>,
 }
 
 impl NotebookPrefs {
     fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "autoLockMinutes": self.auto_lock_minutes.unwrap_or(0),
             "lockOnMinimize": self.lock_on_minimize,
             "cloudCopies": self.cloud_copies,
@@ -55,7 +61,11 @@ impl NotebookPrefs {
             "memory": self.memory.to_json(),
             "extEnabled": self.ext_enabled,
             "favorites": self.favorites,
-        })
+        });
+        if let Some(o) = v.as_object_mut() {
+            o.extend(self.flows.clone());
+        }
+        v
     }
 
     /// Missing fields take `d` (a notebook saved before a field existed).
@@ -76,6 +86,10 @@ impl NotebookPrefs {
             memory: v.get("memory").map(|m| MemoryPrefs::from_json(Some(m))).unwrap_or_else(|| d.memory.clone()),
             ext_enabled: list("extEnabled", &d.ext_enabled),
             favorites: list("favorites", &d.favorites),
+            flows: match v.as_object() {
+                Some(o) => o.iter().filter(|(k, _)| OWN.iter().any(|p| k.starts_with(p))).map(|(k, v)| (k.clone(), v.clone())).collect(),
+                None => d.flows.clone(),
+            },
         }
     }
 }
@@ -194,6 +208,51 @@ pub fn for_file<T: Part>(p: &T) -> T {
         }
     }
     out
+}
+
+/// The person's favourite pages of the open notebook, in the order they were put.
+pub fn favorites() -> Vec<String> {
+    state().as_ref().filter(|st| st.db.is_some()).map(|st| st.current.favorites.clone()).unwrap_or_default()
+}
+
+pub fn toggle_favorite(id: &str) {
+    let mut g = state();
+    let Some(st) = g.as_mut() else { return };
+    let Some(db) = st.db.clone() else { return };
+    let f = &mut st.current.favorites;
+    match f.iter().position(|x| x == id) {
+        Some(i) => drop(f.remove(i)),
+        None => f.push(id.to_string()),
+    }
+    drop(g);
+    write(db);
+}
+
+/// The person's flows of the open notebook.
+pub fn flows() -> Vec<(String, folio_quill::flows::Flow)> {
+    state().as_ref().filter(|st| st.db.is_some()).map(|st| folio_quill::flows::of(&st.current.flows)).unwrap_or_default()
+}
+
+/// Keep a flow, or (`None`) delete it.
+pub fn set_flow(id: &str, flow: Option<&folio_quill::flows::Flow>) {
+    set_own(folio_quill::flows::FIELD, id, flow.map(|f| f.to_json()));
+}
+
+/// The things of a list of [`OWN`], with their ids.
+pub fn own(field: &str) -> Vec<(String, Value)> {
+    let g = state();
+    let Some(st) = g.as_ref().filter(|st| st.db.is_some()) else { return Vec::new() };
+    st.current.flows.iter().filter(|(_, v)| !v.is_null()).filter_map(|(k, v)| Some((k.strip_prefix(field)?.to_string(), v.clone()))).collect()
+}
+
+/// Keep one, or (`None`) delete it.
+pub fn set_own(field: &str, id: &str, value: Option<Value>) {
+    let mut g = state();
+    let Some(st) = g.as_mut() else { return };
+    let Some(db) = st.db.clone() else { return };
+    st.current.flows.insert(format!("{field}{id}"), value.unwrap_or(Value::Null));
+    drop(g);
+    write(db);
 }
 
 /// What is in force is what the notebook holds.
@@ -321,11 +380,12 @@ mod tests {
             memory: MemoryPrefs { pages: false, ..MemoryPrefs::default() },
             ext_enabled: vec!["jira".into()],
             favorites: vec!["p1".into()],
+            flows: json!({"flow.a": {"name": "A", "prompt": "a", "plan": true, "made": 1}, "flow.b": null}).as_object().cloned().unwrap(),
         };
         assert_eq!(NotebookPrefs::from_json(&np.to_json(), &NotebookPrefs::default()), np);
         let never = NotebookPrefs { auto_lock_minutes: None, ..np.clone() };
         assert_eq!(NotebookPrefs::from_json(&never.to_json(), &np).auto_lock_minutes, None);
-        assert_eq!(NotebookPrefs::from_json(&json!({}), &np), np);
+        assert_eq!(NotebookPrefs::from_json(&json!({}), &np), NotebookPrefs { flows: Default::default(), ..np }, "what is of each notebook has no defaults");
     }
 
     #[test]

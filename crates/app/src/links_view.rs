@@ -327,7 +327,7 @@ impl LinksPanel {
     fn title_line(&self, emoji: &Option<String>, title: &str, muted: bool, t: &folio_ui::Tokens) -> AnyElement {
         let color = if muted { t.text_faint } else { t.text_strong };
         let lead: AnyElement = match emoji.as_deref().filter(|e| !e.trim().is_empty()) {
-            Some(e) => div().flex_none().text_size(t.text_sm).child(SharedString::from(e.to_string())).into_any_element(),
+            Some(e) => div().flex_none().text_size(t.text_sm).child(folio_ui::Glyph::new(e.to_string()).size(t.icon_sm)).into_any_element(),
             None => Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_faint).into_any_element(),
         };
         let shown = if title.trim().is_empty() { folio_i18n::tr_static!("common-untitled") } else { title.trim() };

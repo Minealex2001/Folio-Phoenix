@@ -3145,6 +3145,7 @@ dependencies = [
  "dirs",
  "embed-resource",
  "folio-cloud-proto",
+ "folio-connect",
  "folio-core",
  "folio-formula",
  "folio-i18n",
@@ -3291,6 +3292,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "folio-connect"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "folio-core",
+ "folio-i18n",
+ "folio-interop",
+ "folio-log",
+ "folio-store",
+ "serde_json",
+ "sha2 0.11.3",
+ "ureq 3.6.0",
+ "url",
+ "web-time",
+ "zeroize",
+]
+
+[[package]]
 name = "folio-core"
 version = "0.1.0"
 dependencies = [
@@ -3427,6 +3446,7 @@ dependencies = [
 name = "folio-mcp"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "base64 0.22.1",
  "folio-i18n",
  "folio-log",

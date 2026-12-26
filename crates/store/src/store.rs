@@ -1061,6 +1061,21 @@ impl Store {
         Ok(true)
     }
 
+    /// The pictures in use as icons of pages and callouts (`attachments/…`), each once.
+    pub fn picture_icons(&self) -> Result<Vec<String>> {
+        self.require(Action::Read)?;
+        let v = self
+            .conn
+            .prepare(
+                "SELECT emoji AS icon FROM pages WHERE emoji LIKE 'attachments/%'
+                 UNION SELECT json_extract(extra, '$.icon') FROM blocks WHERE kind = 'callout' AND json_extract(extra, '$.icon') LIKE 'attachments/%'
+                 ORDER BY icon LIMIT 40",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
     /// Give every block of the page with an empty id a fresh unique id. Since
     /// schema version 2 block ids are unique and non-empty by construction
     /// (UNIQUE index + trigger; import replaces bad v1 ids), so this finds

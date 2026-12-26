@@ -954,7 +954,7 @@ impl Render for InviteDialog {
                 let first = &m.pages[0];
                 let mut facts = vec![tr!("cloud-pub-dup-pages", count = m.pages.len() as i64)];
                 facts.extend(m.author.as_ref().map(|a| tr!("cloud-pub-by", who = a.as_str())));
-                let title = format!("{}{}", first.emoji.as_ref().map(|e| format!("{e} ")).unwrap_or_default(), first.title);
+                let title = folio_core::icon::named(first.emoji.as_deref(), &first.title);
                 let d = Dialog::new(title).icon(IconName::FileText, false).subtitle(facts.join(" · "));
                 let d = match self.where_to(cx) {
                     _ if m.copy.is_none() => d.child(error_line(tr!("cloud-pub-err-not-copied").into(), &t)),

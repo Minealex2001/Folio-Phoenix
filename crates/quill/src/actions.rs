@@ -816,10 +816,10 @@ fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Str
         tools::T_SET_APPEARANCE => {
             let mut ch = AppearanceChange::default();
             if has(m, "theme") {
-                ch.theme = Some(ThemeChoice::from_arg(arg(m, "theme")).ok_or_else(|| String::from("Unknown theme: dark, light or system."))?);
+                ch.theme = Some(ThemeChoice::from_arg(arg(m, "theme")).ok_or_else(|| String::from("Unknown theme: dark, light, oled or system."))?);
             }
             if has(m, "accent") {
-                ch.accent = Some(AccentChoice::from_arg(arg(m, "accent")).ok_or_else(|| String::from("Unknown accent: green, amber, blue or violet."))?);
+                ch.accent = Some(AccentChoice::from_arg(arg(m, "accent")).ok_or_else(|| String::from("Unknown accent."))?);
             }
             if has(m, "title_font") {
                 ch.title_font = Some(TitleFontChoice::from_arg(arg(m, "title_font")).ok_or_else(|| String::from("Unknown font: serif or sans."))?);

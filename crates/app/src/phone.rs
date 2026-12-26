@@ -677,7 +677,7 @@ impl FolioApp {
             let emoji = self.rows.iter().find(|r| r.id == tab.page_id).and_then(|r| r.emoji.clone());
             let name: SharedString = if tab.title.trim().is_empty() { folio_i18n::tr_static!("common-untitled").into() } else { tab.title.to_string().into() };
             let mark = match emoji {
-                Some(e) => div().text_size(px(20.)).child(e).into_any_element(),
+                Some(e) => div().text_size(px(20.)).child(folio_ui::Glyph::new(e).size(px(20.))).into_any_element(),
                 None => Icon::new(IconName::FileText).size(px(20.)).color(t.text_muted).into_any_element(),
             };
             let close = tap(("phone-tab-close", tab.uid as usize))

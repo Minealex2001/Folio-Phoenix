@@ -1027,7 +1027,7 @@ pub fn compacting() -> String {
     tr!("quillui-ctx-compacting")
 }
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 

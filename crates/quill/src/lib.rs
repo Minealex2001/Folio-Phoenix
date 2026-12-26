@@ -4,6 +4,7 @@
 //! Flow of one question: [`retrieve::retrieve`] (store locked briefly) → [`ask::answer`] (no lock; streams from a
 //! [`folio_llm::ChatProvider`]) → the app stores the turn with `Store::quill_*`.
 
+pub mod flows;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hearing;
 pub mod cloud;
@@ -18,6 +19,7 @@ pub mod index;
 pub mod meeting_ai;
 pub mod memory;
 pub mod permits;
+pub mod plan;
 pub mod prompt;
 pub mod providers;
 pub mod read_more;

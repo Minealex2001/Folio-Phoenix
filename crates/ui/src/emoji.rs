@@ -19,6 +19,52 @@ use crate::interact::{Feel, handler, interactive};
 use crate::primitives::Button;
 use crate::tokens;
 
+type PictureOf = fn(&str, &mut App) -> Option<std::sync::Arc<gpui::Image>>;
+struct Pictures(PictureOf);
+impl gpui::Global for Pictures {}
+
+/// Who gives the pictures that are icons.
+pub fn set_pictures(f: PictureOf, cx: &mut App) {
+    cx.set_global(Pictures(f));
+}
+
+/// The icon of a page or a callout: an emoji or a letter, as text, or a picture of the notebook
+/// (`folio_core::icon::is_picture`), drawn at `size`. Never the name of the picture.
+#[derive(IntoElement)]
+pub struct Glyph {
+    icon: SharedString,
+    size: gpui::Pixels,
+}
+
+impl Glyph {
+    pub fn new(icon: impl Into<SharedString>) -> Self {
+        Self { icon: icon.into(), size: gpui::px(16.) }
+    }
+    /// Side of a picture; an emoji follows the size of the text.
+    pub fn size(mut self, size: gpui::Pixels) -> Self {
+        self.size = size;
+        self
+    }
+}
+
+impl RenderOnce for Glyph {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        use gpui::StyledImage as _;
+        let i = self.icon.trim();
+        if !(i.starts_with("attachments/") || i.starts_with("custom_icon:")) {
+            return div().flex_none().child(self.icon).into_any_element();
+        }
+        let found = cx.try_global::<Pictures>().map(|p| p.0).and_then(|f| f(i, cx));
+        match found {
+            Some(p) => gpui::img(p).size(self.size).flex_none().object_fit(gpui::ObjectFit::Contain).into_any_element(),
+            None => {
+                let c = tokens(cx).text_faint;
+                crate::Icon::new(crate::IconName::FileText).size(self.size).color(c).into_any_element()
+            }
+        }
+    }
+}
+
 /// Cells per row of the grid.
 pub const COLUMNS: usize = 9;
 
@@ -731,6 +777,7 @@ pub struct EmojiPicker {
     on_hover: Option<IndexHandler>,
     on_remove: Option<crate::interact::Handler>,
     as_text: Option<(SharedString, crate::interact::Handler)>,
+    under: Option<AnyElement>,
 }
 
 impl EmojiPicker {
@@ -750,11 +797,17 @@ impl EmojiPicker {
             on_hover: None,
             on_remove: None,
             as_text: None,
+            under: None,
         }
     }
     /// The search field (owned by the caller).
     pub fn search(mut self, field: impl IntoElement) -> Self {
         self.search = Some(field.into_any_element());
+        self
+    }
+    /// Something of the owner's under the grid (its own pictures).
+    pub fn under(mut self, el: impl IntoElement) -> Self {
+        self.under = Some(el.into_any_element());
         self
     }
     /// Offer `text`, as typed, as the icon itself.
@@ -943,6 +996,7 @@ impl RenderOnce for EmojiPicker {
             .child(top)
             .child(tabs)
             .child(grid)
+            .children(self.under)
             .child(footer)
     }
 }

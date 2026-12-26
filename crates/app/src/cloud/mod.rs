@@ -924,6 +924,11 @@ impl Cloud {
                 let ok = this.update(cx, |this, cx| {
                     // Its event is missed if the server said so before anyone listened.
                     let over = matches!(s.state, SyncState::Error { problem: folio_sync::SyncProblem::SessionEnded, .. });
+                    if matches!(s.state, SyncState::Error { .. })
+                        && let Some(l) = crate::links::links(cx)
+                    {
+                        l.update(cx, |l, cx| l.trouble(folio_i18n::tr!("connect-say-sync-failed"), cx));
+                    }
                     if this.status != s {
                         this.status = s;
                         let p = this.open.as_ref().and_then(|o| this.status.notebooks.get(&o.cloud?)?.problem.clone());

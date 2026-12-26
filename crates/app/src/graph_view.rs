@@ -547,10 +547,7 @@ impl GraphScreen {
                     .line_height(gpui::relative(1.25))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_strong)
-                    .child(SharedString::from(match &n.emoji {
-                        Some(e) if !e.trim().is_empty() => format!("{e} {}", n.display_title()),
-                        _ => n.display_title().to_string(),
-                    })),
+                    .child(SharedString::from(folio_core::icon::named(n.emoji.as_deref(), n.display_title()))),
             )
             .child(
                 div()

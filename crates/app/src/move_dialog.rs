@@ -184,7 +184,7 @@ impl Render for MoveDialog {
                 .items_center()
                 .gap(t.space_1_5)
                 .min_w_0()
-                .children(c.emoji.clone().map(|e| div().flex_none().child(e)))
+                .children(c.emoji.clone().map(|e| div().flex_none().child(folio_ui::Glyph::new(e).size(t.icon_md))))
                 .child(div().min_w_0().truncate().child(label));
             let mut row = ListRow::new("").id(SharedString::from(format!("move-to-{pos}"))).rich_title(title);
             // A page with its own emoji shows it instead of the generic icon.

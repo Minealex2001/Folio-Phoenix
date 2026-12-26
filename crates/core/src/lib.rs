@@ -13,6 +13,7 @@ pub mod extensions;
 mod inline;
 pub mod meeting;
 mod queue;
+pub mod icon;
 pub mod table;
 pub mod webdav;
 mod vault;

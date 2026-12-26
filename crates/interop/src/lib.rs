@@ -70,6 +70,23 @@ pub fn markdown_to_blocks(md: &str) -> Vec<folio_core::Block> {
     mdin::parse(md, &mut TextOnly).blocks
 }
 
+/// Blocks as the Markdown another service reads (an issue's description): no Folio marks, links to the notebook left
+/// as their label. The other way of [`markdown_to_blocks`].
+pub fn blocks_to_markdown(blocks: &[folio_core::Block]) -> String {
+    struct Outside;
+    impl mdout::Links for Outside {
+        fn page(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn asset(&mut self, _: &str) -> Option<String> {
+            None
+        }
+    }
+    let md = mdout::render(blocks, &mut Outside);
+    let kept: Vec<&str> = md.lines().filter(|l| !l.trim_start().starts_with("<!-- folio") && !l.trim_start().starts_with("<!-- /folio")).collect();
+    kept.join("\n").trim().to_string()
+}
+
 /// Shared between the worker and the UI: how far the job is, and the cancel request.
 #[derive(Default)]
 pub struct Progress {

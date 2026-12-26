@@ -516,7 +516,7 @@ impl Store {
 
     pub(crate) fn attachments_mentioned(&self, recordings: bool) -> Result<Vec<String>> {
         let mut out = HashSet::new();
-        let mut st = self.conn.prepare("SELECT text, extra, kind FROM blocks UNION ALL SELECT '', extra, '' FROM pages UNION ALL SELECT body, NULL, '' FROM templates")?;
+        let mut st = self.conn.prepare("SELECT text, extra, kind FROM blocks UNION ALL SELECT coalesce(emoji, ''), extra, '' FROM pages UNION ALL SELECT body, NULL, '' FROM templates")?;
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
             mentioned_in_text(r.get_ref(0)?.as_str()?, recordings, &mut out);

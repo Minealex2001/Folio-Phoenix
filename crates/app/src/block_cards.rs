@@ -659,7 +659,7 @@ fn child_page(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
             }
         })
         .child(match emoji {
-            Some(e) => div().child(SharedString::from(e)).into_any_element(),
+            Some(e) => folio_ui::Glyph::new(e).size(theme.icon_size).into_any_element(),
             None => Icon::new(IconName::FileText).size(theme.icon_size).color(theme.text_faint).into_any_element(),
         })
         .child(
