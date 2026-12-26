@@ -12,7 +12,7 @@ Android primero (C6 de `PLAN_FOLIO_CLOUD.md`); iOS después, con el mismo núcle
 | `tools/ci/android.sh` | Recorre la app entera en un emulador contra un Folio Cloud de verdad |
 
 - Todas las llamadas del núcleo bloquean: en la app van por `Phone.calls`, una detrás de otra, nunca en el hilo de la interfaz.
-- Un texto nuevo de la app va en `mobile.ftl`, en los dos idiomas, y se pide con `tr("mobile-…")`; la prueba de `folio-i18n` lee también los `.kt`.
+- Un texto nuevo de la app va en `mobile.ftl`, en los seis idiomas, y se pide con `tr("mobile-…")`; la prueba de `folio-i18n` lee también los `.kt`.
 - **Escribir:** lo que se escribe se guarda con el texto del que se partía (`write_text(base, text)`), y lo que llega de otro equipo en la misma
   línea se junta con lo que aún no se ha guardado (`merge`). Un bloque nuevo lleva el identificador que le da la app.
 - **Secretos:** cada uno en un fichero cifrado con una clave del Keystore del teléfono, que no sale de él. Nada va a las copias de Google.

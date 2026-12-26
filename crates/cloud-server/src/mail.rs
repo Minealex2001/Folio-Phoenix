@@ -29,7 +29,8 @@ impl Lang {
 
     pub fn parse(s: &str) -> Option<Lang> {
         match s.trim().get(..2)?.to_ascii_lowercase().as_str() {
-            "es" => Some(Lang::Es),
+            // (who reads Folio in Catalan, Basque or Galician reads Spanish; in Portuguese, both are sent)
+            "es" | "ca" | "eu" | "gl" => Some(Lang::Es),
             "en" => Some(Lang::En),
             _ => None,
         }

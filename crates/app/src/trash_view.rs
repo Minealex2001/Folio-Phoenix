@@ -56,9 +56,8 @@ pub fn matches_query(title: &str, query: &str) -> bool {
         return true;
     }
     if title.trim().is_empty() {
-        // An untitled page is found by the word in either language.
-        let (cur, en) = (folio_i18n::tr!("common-untitled").to_lowercase(), folio_i18n::tr_in(folio_i18n::Lang::En, "common-untitled", None).to_lowercase());
-        return "sin título".contains(&q) || cur.contains(&q) || en.contains(&q);
+        // An untitled page is found by the word in any language.
+        return folio_i18n::Lang::ALL.iter().any(|l| folio_i18n::tr_in(*l, "common-untitled", None).to_lowercase().contains(&q));
     }
     title.to_lowercase().contains(&q)
 }

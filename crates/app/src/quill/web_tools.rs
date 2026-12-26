@@ -103,7 +103,8 @@ pub fn search_config(p: &WebPrefs) -> Option<SearchConfig> {
         Needs::Nothing => (None, None),
     };
     // results in the interface language (Wikipedia's edition, the engines' language filter)
-    let lang = if folio_i18n::lang() == folio_i18n::Lang::En { "en" } else { "es" };
+    // (the engines with a list of their own have not all of Folio's languages)
+    let lang = if matches!(engine, Engine::Basic | Engine::Searxng) { folio_i18n::lang().code() } else { folio_i18n::pick("es", "en") };
     Some(SearchConfig { engine, key, base_url, lang: lang.into(), country: None })
 }
 

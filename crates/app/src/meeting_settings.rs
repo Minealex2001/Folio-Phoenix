@@ -41,11 +41,6 @@ pub fn model_label(name: &str, chosen: &str, on_disk: bool) -> String {
     }
 }
 
-/// The transcription languages: stored code and the name in the interface language.
-fn langs() -> [(&'static str, String); 3] {
-    [("auto", folio_i18n::tr!("meet-lang-auto")), ("es", folio_i18n::tr!("meet-lang-es")), ("en", folio_i18n::tr!("meet-lang-en"))]
-}
-
 /// A callback that edits the saved preferences and repaints.
 fn edit<T: 'static>(cx: &Context<SettingsView>, f: impl Fn(&mut meeting_prefs::MeetingPrefs, T) + 'static) -> impl Fn(T, &mut gpui::Window, &mut gpui::App) + 'static {
     let me = cx.entity();
@@ -404,10 +399,10 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
     }
 
     // Devices and language
-    let lang_list = langs();
+    let lang_list = crate::meetings_glue::sheet_langs();
     let lang_ix = lang_list.iter().position(|(k, _)| *k == p.language).unwrap_or(0);
-    let langs = Segmented::new("mt-lang", lang_list.iter().map(|(_, l)| (SharedString::from(l.clone()), None)).collect(), lang_ix).on_select({
-        let f = edit(cx, |p, ix: usize| p.language = ["auto", "es", "en"][ix].to_string());
+    let langs = folio_ui::Dropdown::new("mt-lang", lang_list.iter().map(|(_, l)| SharedString::from(l.clone())).collect(), lang_ix).icon(IconName::Languages).width(px(220.)).on_select({
+        let f = edit(cx, move |p, ix: usize| p.language = lang_list[ix].0.to_string());
         move |ix, w, app| f(ix, w, app)
     });
     if page == MeetingsPage::Recording {

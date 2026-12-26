@@ -145,9 +145,9 @@ pub fn tags_name() -> String {
     tr!("editor-header-tags")
 }
 
-/// Whether `name` is the «Etiquetas» / «Tags» property name (data written in either language).
+/// Whether `name` is the «Etiquetas» / «Tags» property name (data written in any language).
 fn is_tags_name(name: &str) -> bool {
-    name == folio_i18n::tr_in(folio_i18n::Lang::Es, "editor-header-tags", None) || name == folio_i18n::tr_in(folio_i18n::Lang::En, "editor-header-tags", None)
+    folio_i18n::Lang::ALL.iter().any(|l| name == folio_i18n::tr_in(*l, "editor-header-tags", None))
 }
 
 /// One property of the page.

@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -279,6 +280,15 @@ fun Choose(options: List<String>, at: Int, modifier: Modifier = Modifier, onPick
             }
         }
     }
+}
+
+/** The languages of Folio (`folio_i18n::Lang`), each with its name in itself. */
+val LANGUAGES = listOf("es" to "Español", "en" to "English", "ca" to "Català", "eu" to "Euskara", "gl" to "Galego", "pt" to "Português")
+
+/** One of many: they go in as many lines as they need. */
+@Composable
+fun PickOne(options: List<String>, at: Int, onPick: (Int) -> Unit) = FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(7.dp), Arrangement.spacedBy(7.dp)) {
+    options.forEachIndexed { i, o -> Chip(o, on = i == at) { onPick(i) } }
 }
 
 @Composable

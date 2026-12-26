@@ -145,7 +145,7 @@ private fun recorder(phone: Phone, go: () -> Unit): () -> Unit {
 /** What it is called when nobody says. */
 fun meetingName(): String = trOf("mobile-meet-default", "day" to dayShort(LocalDate.now()))
 
-private val TONGUES = listOf(null, "es", "en")
+private val TONGUES = listOf(null) + LANGUAGES.map { it.first }
 
 /** Where it is transcribed: here, or in Quill Cloud at the end. */
 @Composable
@@ -241,7 +241,7 @@ fun MeetingSheet(phone: Phone, s: Starting) {
         if (hears || far) {
             Label(tr("mobile-ear-language"))
             Spacer(Modifier.height(6.dp))
-            Choose(listOf(tr("mobile-ear-any"), "Español", "English"), TONGUES.indexOf(ears?.language).coerceAtLeast(0)) { i -> scope.launch { withContext(Dispatchers.IO) { app.folio.earLanguage(TONGUES[i]) }; again++ } }
+            PickOne(listOf(tr("mobile-ear-any")) + LANGUAGES.map { it.second }, TONGUES.indexOf(ears?.language).coerceAtLeast(0)) { i -> scope.launch { withContext(Dispatchers.IO) { app.folio.earLanguage(TONGUES[i]) }; again++ } }
         } else if (ears?.able == true) Item(tr("mobile-record-later"), tr("mobile-ear-get"), { close(); phone.go(Place.Ears) }, lead = { Lead("download") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
         Btn(tr("mobile-meet-start"), Modifier.padding(top = 16.dp).fillMaxWidth(), "mic", onClick = record)
     }
@@ -771,6 +771,6 @@ fun EarsScreen(phone: Phone) {
         }
         Text(tr("mobile-ear-where"), Modifier.padding(top = 10.dp, start = 2.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
         Heading(tr("mobile-ear-language"))
-        Choose(listOf(tr("mobile-ear-any"), "Español", "English"), TONGUES.indexOf(e.language).coerceAtLeast(0)) { act { earLanguage(TONGUES[it]) } }
+        PickOne(listOf(tr("mobile-ear-any")) + LANGUAGES.map { it.second }, TONGUES.indexOf(e.language).coerceAtLeast(0)) { act { earLanguage(TONGUES[it]) } }
     }
 }

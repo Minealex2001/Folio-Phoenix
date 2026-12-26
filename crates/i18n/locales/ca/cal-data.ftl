@@ -1,0 +1,12 @@
+cal-data-gone = aquest calendari ja no existeix
+cal-data-no-provider = Aquest tipus de calendari no està disponible ({ $provider })
+cal-data-http-only = Només s'admeten adreces http i https
+cal-data-too-big = El fitxer és massa gran per ser un calendari
+cal-data-read-failed = No s'ha pogut llegir el fitxer (massa gran?): { $detail }
+cal-data-gone-url = Error { $code }: l'adreça ja no existeix
+cal-data-private = Error { $code }: el calendari no és públic o l'adreça ha caducat
+cal-data-server-error = Error { $code } del servidor
+cal-data-bad-url = L'adreça no és vàlida
+cal-data-timeout = El servidor no ha respost a temps
+cal-data-offline = No hi ha connexió amb el servidor
+cal-data-download-failed = No s'ha pogut baixar: { $detail }

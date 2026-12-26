@@ -14,6 +14,7 @@ mod motion_fx;
 mod tokens;
 
 pub mod data;
+pub mod dropdown;
 pub mod emoji;
 pub mod forms;
 pub mod guide;
@@ -26,6 +27,7 @@ pub mod primitives;
 pub mod surfaces;
 pub mod touch;
 
+pub use dropdown::Dropdown;
 pub use emoji::Glyph;
 pub use assets::{Assets, register_fonts};
 pub use icon::{Icon, IconName};

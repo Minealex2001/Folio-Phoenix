@@ -1,0 +1,21 @@
+# «Espacio»
+cloud-space-pages = Pàgines
+cloud-space-files = Adjunts
+cloud-space-audio = Àudio de reunions
+cloud-space-history = Historial
+cloud-space-copies = Còpies
+cloud-space-unused = { $size } · { $unused } ja no són a cap pàgina
+cloud-space-free = Allibera { $size }
+cloud-space-audio-remove = Treu del núvol…
+cloud-space-audio-open-first = { $size } · Obre abans la llibreta en aquest equip
+cloud-space-audio-title = Vols treure l'àudio del núvol?
+cloud-space-audio-sub = Es queda als equips que ja el tenen.
+cloud-space-empty = Buida…
+cloud-space-empty-go = Buida
+cloud-space-history-title = Vols buidar l'historial del núvol?
+cloud-space-history-sub = El d'aquest equip es queda.
+cloud-space-see = Mostra…
+cloud-space-copies-of = Còpies de «{ $name }»
+cloud-space-kept = { $size } reservats per sincronitzar
+cloud-space-kept-sub = Les còpies no fan servir l'espai reservat: així les notes mai no deixen de sincronitzar-se.
+cloud-space-published = Pàgines publicades

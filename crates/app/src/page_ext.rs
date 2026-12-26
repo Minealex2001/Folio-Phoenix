@@ -81,9 +81,9 @@ pub(crate) fn web_saving() -> String {
     tr!("editor-blocks-web-saving")
 }
 
-/// Whether `text` is the progress line (written in either language).
+/// Whether `text` is the progress line (written in any language).
 pub(crate) fn is_web_saving(text: &str) -> bool {
-    text == folio_i18n::tr_in(folio_i18n::Lang::Es, "editor-blocks-web-saving", None) || text == folio_i18n::tr_in(folio_i18n::Lang::En, "editor-blocks-web-saving", None)
+    folio_i18n::Lang::ALL.iter().any(|l| text == folio_i18n::tr_in(*l, "editor-blocks-web-saving", None))
 }
 
 /// What the menu under the caret is for.

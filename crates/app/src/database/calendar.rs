@@ -94,7 +94,8 @@ impl DatabaseView {
             names = names.child(div().flex_1().py(t.space_1).px(t.space_2).text_size(t.text_xs).text_color(t.text_faint).child(w));
         }
         let target = self.drag.as_ref().and_then(|d| d.target.as_ref()).and_then(|(k, _)| k.parse::<i64>().ok());
-        let mut grid = div().flex_1().min_h_0().flex().flex_col();
+        // (six weeks do not fit in the block: it scrolls)
+        let mut grid = div().id("db-cal-grid").flex_1().min_h_0().overflow_y_scroll().flex().flex_col();
         for w in 0..weeks {
             let mut line = div().flex_1().min_h(px(64.)).flex().border_b_1().border_color(t.border_subtle);
             for d in 0..7 {

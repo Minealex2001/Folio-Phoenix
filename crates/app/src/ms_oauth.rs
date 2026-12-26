@@ -318,7 +318,7 @@ fn page_ok() -> String {
 }
 
 fn page(title: &str, text: &str) -> String {
-    let lang = folio_i18n::pick("es", "en");
+    let lang = folio_i18n::lang().code();
     format!(
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\"><title>Folio</title>\
 <style>body{{margin:0;height:100vh;display:grid;place-items:center;background:#101211;color:#e6e8e6;\

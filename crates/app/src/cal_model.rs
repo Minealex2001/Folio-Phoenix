@@ -678,6 +678,11 @@ pub fn unpack_error(s: &str) -> (&str, &str) {
 }
 
 /// "hace 3 h", "hace 12 min", "hace 2 d" for an age in milliseconds.
+/// An [`age_text`] without its «hace»: for «la copia de 5 min».
+pub fn bare_age(s: &str) -> &str {
+    ["hace ", "fa ", "hai ", "há ", "duela "].iter().find_map(|p| s.strip_prefix(p)).unwrap_or(s)
+}
+
 pub fn age_text(age_ms: i64) -> String {
     let m = (age_ms / 60_000).max(0);
     if m < 1 {

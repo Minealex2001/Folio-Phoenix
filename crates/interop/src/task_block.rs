@@ -655,7 +655,7 @@ pub fn parse_when_input(input: &str, today: i64) -> Option<(Option<String>, Opti
         return Some((None, Some(t)));
     }
     let (d, t) = s.rsplit_once(char::is_whitespace)?;
-    let d = d.trim().trim_end_matches(" a las").trim_end_matches(" at").trim();
+    let d = d.trim().trim_end_matches(" a las").trim_end_matches(" at").trim_end_matches(" a les").trim_end_matches(" ás").trim_end_matches(" às").trim();
     Some((Some(parse_date_input(d, today)?), Some(timed(t)?)))
 }
 
@@ -674,9 +674,9 @@ pub fn next_week(today: i64) -> String {
 pub fn parse_date_input(input: &str, today: i64) -> Option<String> {
     let s = folio_core::fold(input.trim());
     match s.as_str() {
-        "hoy" | "today" => return Some(iso_in(today, 0)),
-        "manana" | "tomorrow" => return Some(iso_in(today, 1)),
-        "pasado manana" | "day after tomorrow" => return Some(iso_in(today, 2)),
+        "hoy" | "today" | "avui" | "hoxe" | "hoje" | "gaur" => return Some(iso_in(today, 0)),
+        "manana" | "tomorrow" | "dema" | "mana" | "amanha" | "bihar" => return Some(iso_in(today, 1)),
+        "pasado manana" | "day after tomorrow" | "dema passat" | "pasado mana" | "depois de amanha" | "etzi" => return Some(iso_in(today, 2)),
         _ => {}
     }
     if let Some(n) = s.strip_prefix('+').and_then(|n| n.trim().parse::<i64>().ok()) {
@@ -998,6 +998,9 @@ mod tests {
         assert_eq!(p("hoy").as_deref(), Some("2026-12-10"));
         assert_eq!(p("Mañana").as_deref(), Some("2026-12-11"));
         assert_eq!(p("pasado mañana").as_deref(), Some("2026-12-12"));
+        for (s, day) in [("demà", "2026-12-11"), ("mañá", "2026-12-11"), ("amanhã", "2026-12-11"), ("bihar", "2026-12-11"), ("depois de amanhã", "2026-12-12"), ("demà passat", "2026-12-12"), ("gaur", "2026-12-10")] {
+            assert_eq!(p(s).as_deref(), Some(day), "{s}");
+        }
         assert_eq!(p("+3").as_deref(), Some("2026-12-13"));
         assert_eq!(p("2027-01-05").as_deref(), Some("2027-01-05"));
         assert_eq!(p("24/12").as_deref(), Some("2026-12-24"));

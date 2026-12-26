@@ -1,0 +1,10 @@
+cal-model-day-of = Dia { $n } de { $total }
+cal-model-busy = Ocupado
+cal-model-join-place = Reunião do { $kind }
+cal-model-next-14 = Próximos 14 dias
+cal-model-week-month = { $d1 } – { $d2 } de { $month }
+cal-model-range-short = { $d1 } { $m1 } – { $d2 } { $m2 }
+cal-model-age-now = há um momento
+cal-model-age-min = há { $n } min
+cal-model-age-hours = há { $n } h
+cal-model-age-days = há { $n } d

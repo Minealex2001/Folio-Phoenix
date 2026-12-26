@@ -111,9 +111,9 @@ fun SettingsScreen(phone: Phone) {
                 }
                 Label(tr("mobile-titles"))
                 Choose(listOf(tr("mobile-titles-serif"), tr("mobile-titles-sans")), if (likes.serif) 0 else 1) { likes.serif(it == 0) }
-                val tongues = listOf("", "es", "en")
+                val tongues = listOf("") + LANGUAGES.map { it.first }
                 Label(tr("mobile-language"))
-                Choose(listOf(tr("mobile-language-phone"), "Español", "English"), tongues.indexOf(likes.language)) { phone.language(tongues[it]) }
+                PickOne(listOf(tr("mobile-language-phone")) + LANGUAGES.map { it.second }, tongues.indexOf(likes.language)) { phone.language(tongues[it]) }
             }
         }
         Heading(tr("mobile-use"))

@@ -20,10 +20,7 @@ pub const UNKNOWN_EN: &str = "I don't know: the notebook doesn't say.";
 /// The English name of the interface language («Spanish»), for the instructions that ask the model to write
 /// something the user will read without a question to take the language from (a summary, a memory, a title).
 pub fn ui_language_name() -> &'static str {
-    match folio_i18n::lang() {
-        folio_i18n::Lang::Es => "Spanish",
-        folio_i18n::Lang::En => "English",
-    }
+    folio_i18n::lang().english_name()
 }
 
 /// The system prompt. `today` = days since 1970-01-01 in the user's zone.

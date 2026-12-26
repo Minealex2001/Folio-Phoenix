@@ -74,8 +74,13 @@ pub struct SummaryOut {
 
 /// Whether a speaker label is one of the generic ones the engine writes («Hablante 3», «Speaker 1»).
 pub fn is_generic_speaker(label: &str) -> bool {
-    let l = label.trim();
-    ["Hablante ", "Speaker "].iter().any(|p| l.strip_prefix(p).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())))
+    let name = label.trim();
+    let n = name.chars().filter(char::is_ascii_digit).collect::<String>().parse::<usize>();
+    n.is_ok_and(|n| {
+        let mut a = folio_i18n::__FluentArgs::new();
+        a.set("n", folio_i18n::__arg(n));
+        folio_i18n::Lang::ALL.iter().any(|l| folio_i18n::tr_in(*l, "meet-lib-speaker", Some(&a)) == name)
+    })
 }
 
 /// Room kept in a request for the instructions and the answer.
@@ -98,7 +103,7 @@ Rules:
 2. Answer only with a JSON object, with no text before or after it, in this shape: {SHAPE}.
 3. Write in {lang} (the summary, the points, the decisions, the actions and the reasons), even if the meeting is in another language; proper names and literal quotes stay as they are. \"min\" is the minute of the transcript where it happens (mm:ss, or h:mm:ss after the first hour).
 4. Actions: only concrete commitments. \"owner\" only if it was said who; \"due\" only if it was said, converted to YYYY-MM-DD using today's date given in the data. If there is no date or owner, leave the field out.
-5. Speakers: only for generic labels (\"Hablante N\", \"Speaker N\") and only if the name belongs to an event attendee or the transcript shows that people address that person by name or that they introduce themselves. Do not guess: when in doubt, leave the list empty.
+5. Speakers: only for generic labels (\"Hablante N\", \"Speaker N\", \"Parlant N\", \"Falante N\", \"N. hizlaria\") and only if the name belongs to an event attendee or the transcript shows that people address that person by name or that they introduce themselves. Do not guess: when in doubt, leave the list empty.
 6. If a section has nothing in it, use an empty list."
     )
 }

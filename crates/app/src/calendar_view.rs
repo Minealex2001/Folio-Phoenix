@@ -1197,7 +1197,7 @@ fn source_status(s: &Source, count: i64, now: i64, account: bool) -> (String, bo
         (Some(e), ok) => {
             let msg = m::unpack_error(e).1.to_string();
             match ok {
-                Some(ok) => (tr!("cal-view-copy-from", msg = msg.as_str(), age = folio_i18n::pick(age_text(now - ok).trim_start_matches("hace ").to_string(), age_text(now - ok))), true),
+                Some(ok) => (tr!("cal-view-copy-from", msg = msg.as_str(), age = crate::cal_model::bare_age(&age_text(now - ok))), true),
                 None => (msg, true),
             }
         }

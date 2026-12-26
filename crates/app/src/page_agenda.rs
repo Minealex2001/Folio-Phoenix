@@ -5,11 +5,11 @@ use gpui::Context;
 use crate::model::Kind;
 use crate::page::PageView;
 
-/// The heading, in either language whatever the interface has.
+/// The heading, in any language whatever the interface has.
 fn is_heading(s: &str) -> bool {
     use folio_i18n::{Lang, tr_in};
     let s = s.trim().trim_end_matches(':').to_lowercase();
-    [Lang::Es, Lang::En].into_iter().any(|l| tr_in(l, "cal-meet-agenda", None).to_lowercase() == s)
+    Lang::ALL.into_iter().any(|l| tr_in(l, "cal-meet-agenda", None).to_lowercase() == s)
 }
 
 impl PageView {

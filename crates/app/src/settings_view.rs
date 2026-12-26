@@ -667,12 +667,11 @@ impl SettingsView {
         .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| this.change(|s| s.density = crate::prefs::DENSITIES[i.min(2)].0, cx)));
         let names = Switch::new("set-rail-names", s.rail_names).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.rail_names = v, cx)));
         // Interface language: the system's (named, so the user sees what it resolves to) or a fixed one.
-        let mut langs: Vec<(SharedString, Option<IconName>)> =
-            vec![(folio_i18n::tr!("language-system", name = folio_i18n::system_lang().native_name()).into(), Some(IconName::Monitor))];
-        langs.extend(folio_i18n::Lang::ALL.iter().map(|l| (SharedString::from(l.native_name()), None)));
+        let mut langs: Vec<SharedString> = vec![folio_i18n::tr!("language-system", name = folio_i18n::system_lang().native_name()).into()];
+        langs.extend(folio_i18n::Lang::ALL.iter().map(|l| SharedString::from(l.native_name())));
         let lang_now = s.language.as_deref().and_then(folio_i18n::Lang::from_code);
         let lang_sel = lang_now.and_then(|l| folio_i18n::Lang::ALL.iter().position(|x| *x == l)).map_or(0, |i| i + 1);
-        let language = Segmented::new("set-language", langs, lang_sel).on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
+        let language = folio_ui::Dropdown::new("set-language", langs, lang_sel).icon(IconName::Languages).width(px(220.)).on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
             this.change(|s| s.language = i.checked_sub(1).and_then(|i| folio_i18n::Lang::ALL.get(i)).map(|l| l.code().to_string()), cx)
         }));
         let motion = Switch::new("set-motion", s.reduce_motion)

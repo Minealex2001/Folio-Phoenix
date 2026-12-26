@@ -1236,7 +1236,7 @@ impl DatabaseView {
         );
         let mut grid = div().flex().flex_col().px(t.space_1).gap(px(2.));
         let mut head = div().flex();
-        for d in ["L", "M", "X", "J", "V", "S", "D"] {
+        for d in (1..=7).map(|i| folio_i18n::tr(&format!("common-weekday-letter-{i}"))) {
             head = head.child(div().flex_1().flex().justify_center().text_size(t.text_2xs).text_color(t.text_faint).child(d));
         }
         grid = grid.child(head);

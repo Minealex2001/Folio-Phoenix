@@ -56,9 +56,9 @@ pub fn icon_name() -> String {
 /// The `.desktop` text. `exec` is already quoted (`file_assoc::linux::exec`).
 pub fn desktop_text(title: &str, exec: &str, mime: &str, version: &str, icon: &str) -> String {
     let en = folio_i18n::tr_in(folio_i18n::Lang::En, "relocate-desktop-comment", None);
-    let es = folio_i18n::tr_in(folio_i18n::Lang::Es, "relocate-desktop-comment", None);
+    let rest: String = folio_i18n::Lang::ALL.iter().filter(|l| **l != folio_i18n::Lang::En).map(|l| format!("Comment[{}]={}\n", l.code(), folio_i18n::tr_in(*l, "relocate-desktop-comment", None))).collect();
     format!(
-        "[Desktop Entry]\nType=Application\nName={title}\nComment={en}\nComment[es]={es}\nExec={exec}\nIcon={icon}\nTerminal=false\nCategories=Office;\nMimeType={mime};{};\nStartupWMClass=folio\nX-Folio-Version={version}\n",
+        "[Desktop Entry]\nType=Application\nName={title}\nComment={en}\n{rest}Exec={exec}\nIcon={icon}\nTerminal=false\nCategories=Office;\nMimeType={mime};{};\nStartupWMClass=folio\nX-Folio-Version={version}\n",
         super::super::file_assoc::linux::scheme_type(mime)
     )
 }

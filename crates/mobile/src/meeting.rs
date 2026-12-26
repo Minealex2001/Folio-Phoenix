@@ -638,11 +638,10 @@ fn put(s: &mut Store, page: &str, b: Block) -> Res<()> {
     Ok(())
 }
 
-/// The folder of the meetings, with its name in either language.
+/// The folder of the meetings, with its name in any language.
 fn folder(s: &mut Store) -> Res<String> {
-    use folio_i18n::Lang::*;
     let name = folio_i18n::tr!("meet-glue-folder");
-    for n in [name.clone(), folio_i18n::tr_in(Es, "meet-glue-folder", None), folio_i18n::tr_in(En, "meet-glue-folder", None)] {
+    for n in std::iter::once(name.clone()).chain(folio_i18n::Lang::ALL.iter().map(|l| folio_i18n::tr_in(*l, "meet-glue-folder", None))) {
         if let Some(f) = s.find_root_page_by_title(&n)? {
             return Ok(f);
         }

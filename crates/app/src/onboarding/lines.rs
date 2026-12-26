@@ -103,6 +103,10 @@ pub(super) fn language(code: &str) -> &'static str {
     match code {
         "es" => folio_i18n::tr_static!("onb-lines-045"),
         "en" => folio_i18n::tr_static!("onb-lines-046"),
+        "ca" => "Català, perfecte.",
+        "eu" => "Euskara, bikain.",
+        "gl" => "Galego, perfecto.",
+        "pt" => "Português, perfeito.",
         _ => folio_i18n::tr_static!("onb-lines-047"),
     }
 }

@@ -135,9 +135,9 @@ pub enum Pick {
     Page,
 }
 
-/// The transcription languages of the sheet: stored code and the name in the interface language.
-fn sheet_langs() -> [(&'static str, String); 3] {
-    [("auto", folio_i18n::tr!("meet-lang-auto")), ("es", folio_i18n::tr!("meet-lang-es")), ("en", folio_i18n::tr!("meet-lang-en"))]
+/// The transcription languages of the sheet: stored code and the name of each in itself.
+pub(crate) fn sheet_langs() -> Vec<(&'static str, String)> {
+    std::iter::once(("auto", folio_i18n::tr!("meet-lang-auto"))).chain(folio_i18n::Lang::ALL.iter().map(|l| (l.code(), l.native_name().to_string()))).collect()
 }
 
 /// A delete: the meeting's audio only, or the whole meeting (the page to the
@@ -318,10 +318,10 @@ pub(crate) fn make_meeting_page(
 /// The "Reuniones" folder page (made when missing). Blocking.
 fn meetings_folder(writer: &crate::writer::WriterHandle, db: &std::path::Path) -> Result<String, String> {
     let name = meetings_folder_name();
-    // notebooks made in either language keep their folder: look for both names
+    // notebooks made in another language keep their folder: look for every name
     let found = open_reader(db)
         .and_then(|s| {
-            for n in [name.clone(), folio_i18n::tr_in(folio_i18n::Lang::Es, "meet-glue-folder", None), folio_i18n::tr_in(folio_i18n::Lang::En, "meet-glue-folder", None)] {
+            for n in std::iter::once(name.clone()).chain(folio_i18n::Lang::ALL.iter().map(|l| folio_i18n::tr_in(*l, "meet-glue-folder", None))) {
                 if let Some(f) = s.find_root_page_by_title(&n)? {
                     return Ok(Some(f));
                 }

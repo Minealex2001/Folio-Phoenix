@@ -1,0 +1,32 @@
+# Informes de fallo: diálogo y Ajustes. El texto del informe va en español (es para quien lo lee en GitHub).
+
+data-crash-kind-panic = Erro interno de Folio
+data-crash-kind-unclean = Folio non se pechou ben a última vez
+data-crash-kind-worker = O motor de reunións pechouse só
+data-crash-kind-error = Folio tivo un erro e seguiu aberto
+data-crash-copied = Copiado. Pégao onde queiras: Folio non o envía a ningún sitio.
+data-crash-saved = Gardado en { $path }
+data-crash-save-failed = Non se puido gardar: { $error }
+data-crash-issue-opened = Abriuse GitHub no navegador. Copia o informe e pégao no aviso se queres incluílo.
+data-crash-title-closed = Folio pechouse por un erro interno
+data-crash-title-open = Folio tivo un erro, pero segue aberto
+data-crash-subtitle = Este é o informe tal como está gardado no teu equipo. Folio non o envía: podes copialo, gardalo ou abrir un aviso en GitHub e pegalo alí.
+data-crash-save-as = Gardar como…
+data-crash-open-issue = Abrir un aviso en GitHub
+data-crash-dialog-failed = o cadro de gardado non se abriu ({ $error })
+data-crash-no-data-dir = Esta execución non ten cartafol de datos, así que non leva rexistro.
+data-crash-latest-copied = Último informe copiado.
+data-crash-no-report = Non hai ningún informe.
+data-crash-cleared = Rexistro e informes borrados.
+data-crash-clear-failed = Non se puideron borrar: { $error }
+data-crash-clear = Borrar rexistros
+data-crash-latest-desc = { $kind } · { $date }. Hai { $count } en total; gárdanse os 20 últimos.
+data-crash-none-saved = Non hai ningún informe gardado.
+data-crash-section = Rexistro e informes de fallo
+data-crash-intro = Folio garda no teu equipo un rexistro do que fai, sen o texto das túas notas, os seus títulos, os nomes das libretas, contrasinais, claves nin audio. Non envía nada: non hai estatísticas de uso.
+data-crash-reports-on = Se Folio ten un erro amósache o informe, ao momento ou ao volver abrilo se se pechou, para que decidas se o compartes.
+data-crash-log = Rexistro
+data-crash-latest = Último informe
+data-crash-clear-detail = Baleira o rexistro e borra todos os informes gardados.
+data-crash-reports = Informes de fallo
+data-crash-reports-off = Apagado: os informes gárdanse igual no teu equipo, pero Folio non chos ofrece.

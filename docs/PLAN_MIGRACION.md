@@ -1848,8 +1848,8 @@ idiomas con ARB; con Fluent añadir otro es añadir una carpeta `locales/<códig
 - Lo que solo lee el modelo de Quill (prompts, herramientas, sus resultados y errores) pasa a inglés siempre (dueño, mismo día).
 - Se quedan en español a propósito: el cuerpo del informe de fallo, la galería de `folio-ui` y los datos de prueba
   (`demo_seed`, motor y proveedor falsos).
-- No cambian en caliente (se ven en el idioma nuevo al reabrir): los marcadores de algunos campos de texto creados
-  con la pantalla (buscar en Ajustes, contraseñas, captura rápida…) y los mensajes ya mostrados.
+- Los marcadores de los campos de texto cambian también en caliente desde el 2026-12-26 (`folio_i18n::Kept`); los
+  mensajes ya mostrados, no.
 - Probado: `cargo test --workspace` en Linux (2.052 pruebas), Folio abierto en inglés bajo Xvfb (bienvenida,
   Inicio, Tareas, Reuniones, Ajustes, menú ≡) y cambio de idioma en caliente desde la bienvenida y desde Ajustes.
   Sin probar: Windows y macOS (solo CI), el resto de pantallas en inglés con datos reales, longitudes de texto en
@@ -1905,12 +1905,12 @@ estaba ya antes», no solo por MCP.
 | 2 | Solidez: búsqueda completa, libreta grande, integridad al abrir, pantalla de recuperación, imágenes remotas | Hecho (2026-12-25) |
 | 3 | Notas: plantillas, bloques sincronizados, importar HTML, exportar TXT, enlaces `folio://`, atajos globales y a medida | Hecho (2026-12-26) |
 | 4 | Medios: visor de PDF, vídeo y audio en la página, marcadores con título e icono | Hecho (2026-12-26) |
-| 5 | Inicio y aspecto: módulos que se ordenan y se ocultan, OLED, más acentos, iconos importados, ca, eu, gl y pt | Hecho (2026-12-26), menos los idiomas, que van al final |
+| 5 | Inicio y aspecto: módulos que se ordenan y se ocultan, OLED, más acentos, iconos importados, ca, eu, gl y pt | Hecho (2026-12-26) |
 | 6 | Copias: WebDAV, carpeta de red, incrementales | Hecho (2026-12-25) |
 | 7 | Quill y reuniones: modo Plan, flujos, instrucciones propias, asistente en directo, métricas por hablante | Hecho (2026-12-26) |
 | 8 | Integraciones: Google Calendar, Jira, GitHub, GitLab, Trello, YouTrack, Slack, Teams, Discord | Hecho (2026-12-26), sin probar con cuentas de verdad |
 | Música | Spotify y Spotify Soloist, con buscador, letra y cola; control de medios | Hecho (2026-12-26), sin probar con una cuenta de verdad; falta decidir la letra |
-| 9 | Comentarios y chat al compartir, y repaso pantalla por pantalla | Comentarios y chat, hechos (2026-12-26); falta el repaso |
+| 9 | Comentarios y chat al compartir, y repaso pantalla por pantalla | Hecho (2026-12-26); el repaso, en Linux |
 
 **Decidido por el dueño el 2026-12-26:** aprobadas las tres maquetas (`terminar/`, `quill-plan/` y `conectar/`). La música no se queda
 en los controles del sistema: conexión con **Spotify y Spotify Soloist**, con pantalla para elegir música, letra, etc., «como estaba
@@ -2099,3 +2099,22 @@ Maqueta `crates/ui/mockup/musica/`, aprobada. Reglas de Spotify y fuentes, en `d
 Maqueta `crates/ui/mockup/conectar/`, aprobada (2026-12-26). En sus notas está lo que ha cambiado fuera (Spotify, Jira y Teams, con las fuentes).
 Decidido por el dueño: Spotify y Spotify Soloist con pantalla propia (maqueta `crates/ui/mockup/musica/`, aprobada y hecha el 2026-12-26; `docs/INVESTIGACION_MUSICA.md`); las órdenes desde Slack
 o Teams, fuera de momento.
+
+### Repaso de pantallas y los cuatro idiomas que faltaban (hecho, 2026-12-26)
+
+**Repaso** (Linux, bajo Xvfb, también a 390×760): base de datos, lienzo, plantillas, libretas, menús, páginas, Inicio, «+» y árbol
+del teléfono, grafo. Dos arreglos: la última semana del calendario de una base de datos salía cortada (ahora se desliza) y las tarjetas de
+su tablero no llevan sombra en reposo.
+
+**Idiomas:** catalán, euskera, gallego y portugués (de Brasil, como en la app anterior). Folio, el instalador y Android.
+
+- `folio_i18n::Lang` tiene los seis; cada idioma se lee la primera vez que se usa. Lo que no es texto (coma decimal, comillas) se elige con
+  `pick(resto, inglés)`.
+- Se elige en una lista (`folio_ui::Dropdown`) en Ajustes › Apariencia, en la bienvenida, en el instalador y en «Mover a Aplicaciones»; en
+  Android, `PickOne`. También el idioma de la transcripción.
+- Las fechas escritas («demà», «etzi», «o venres», «sexta-feira às 17h») se entienden en los seis, siempre todos a la vez
+  (`dateparse::canon`). Los nombres que Folio escribe y vuelve a reconocer («Parlant 1», «Tu»…) se buscan en todos los idiomas.
+- Las traducciones las han hecho modelos, no personas: pasan las comprobaciones (mismos textos y variables, sin nombres de sistema a mano) y se han
+  mirado en la app Inicio, Tareas, Calendario, Reuniones, Ajustes y, en euskera, todo el primer uso. **No las ha leído un hablante nativo.**
+- Siguen solo en español e inglés: los correos y páginas del servidor (quien usa catalán, euskera o gallego los recibe en español;
+  en portugués, los correos van en los dos), las órdenes de voz del asistente del teléfono y las palabras de las fórmulas.

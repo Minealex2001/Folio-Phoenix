@@ -49,7 +49,7 @@ pub struct TextField {
     mono: bool,
     uppercase: bool,
     max_chars: usize,
-    placeholder: SharedString,
+    placeholder: folio_i18n::Kept,
     invalid: bool,
     shake_epoch: usize,
     disabled: bool,
@@ -150,7 +150,7 @@ impl TextField {
             mono: false,
             uppercase: false,
             max_chars: if secret { 256 } else { 64 },
-            placeholder: placeholder.to_string().into(),
+            placeholder: folio_i18n::Kept::new(placeholder),
             invalid: false,
             shake_epoch: 0,
             disabled: false,
@@ -714,7 +714,7 @@ impl Render for TextField {
             .whitespace_nowrap()
             .when(self.mono, |d| d.font_family(t.mono.clone()))
             // The placeholder (left), under the painted line, whose caret sits before it while focused.
-            .when(empty, |d| d.flex().items_center().child(div().text_color(t.text_faint).child(self.placeholder.clone())))
+            .when(empty, |d| d.flex().items_center().child(div().text_color(t.text_faint).child(SharedString::from(self.placeholder.now().to_string()))))
             .child(div().absolute().top_0().left_0().size_full().child(line));
         let mut shell = InputShell::new(gpui::ElementId::Name(self.id.clone()))
             .focused(focused)

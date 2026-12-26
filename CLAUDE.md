@@ -48,7 +48,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `folio-store`, `folio-ui`, `folio-app`, `folio-meeting`, `folio-meeting-worker`, el binario y los textos.
 - El plan y las decisiones están en `docs/PLAN_MIGRACION.md` (en español). Léelo antes de proponer fases y
   actualízalo con cada entrega o decisión.
-- El dueño escribe en español: respóndele en español. La interfaz de la app está en **español e inglés** (ver «Idiomas»).
+- El dueño escribe en español: respóndele en español. La interfaz de la app está en **seis idiomas** (ver «Idiomas»).
 
 ## Reglas de seguridad (no negociables)
 
@@ -318,15 +318,15 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
 
 ## Idiomas (dueño, 2026-12-20)
 
-- Español e inglés, a elegir en Ajustes › Apariencia › Idioma y en la bienvenida del primer uso; por defecto, el del
-  sistema (inglés si no es español). Cambia en caliente. Se guarda en `settings.json` (`language`).
-- **Ningún texto visible se escribe en el código**: todo sale de `crates/i18n/locales/{es,en}/<área>.ftl` (Fluent) con
+- Español, inglés, catalán, euskera, gallego y portugués de Brasil (los cuatro últimos, 2026-12-26), a elegir en Ajustes ›
+  Apariencia › Idioma y en la bienvenida del primer uso; por defecto, el del sistema (inglés si no es ninguno). Cambia en caliente. Se guarda en `settings.json` (`language`).
+- **Ningún texto visible se escribe en el código**: todo sale de `crates/i18n/locales/{es,en,ca,eu,gl,pt}/<área>.ftl` (Fluent) con
   `folio_i18n::tr!("id", var = x)` o `tr_static!`. Los ids de `<área>.ftl` empiezan por `<área>-`; `common.ftl` tiene
   palabras compartidas, meses y días. Cantidades como números (plurales en Fluent); decimales con `folio_i18n::decimal`.
-  `cargo test -p folio-i18n` comprueba que cada id existe en los dos idiomas con las mismas variables y que cada
-  `tr!` del código existe. Un texto nuevo va siempre en los dos idiomas.
+  `cargo test -p folio-i18n` comprueba que cada id existe en los seis idiomas con las mismas variables y que cada
+  `tr!` del código existe. Un texto nuevo va siempre en los seis.
 - Lo que Folio escribe en la libreta (títulos por defecto, plantillas, «Hablante N», columnas) usa el idioma del
-  momento; el código que reconoce esos valores acepta los dos idiomas. El registro sigue en inglés. `FOLIO_LANG=es|en`
+  momento; el código que reconoce esos valores acepta todos (`Lang::ALL`). El registro sigue en inglés. `FOLIO_LANG=<código>`
   fuerza el idioma (pruebas y capturas).
 - Lo que solo lee el modelo (prompts, nombres y descripciones de herramientas, resultados y errores de herramientas) va
   siempre en inglés, escrito en el código, no en `.ftl`; lo que el modelo escribe para el usuario sigue el idioma de la
@@ -463,13 +463,12 @@ e imagen (`kinds.rs::keep_web`). Lo que se ve dentro de la página va en `media_
 Bloque 6 hecho (2026-12-25): copias en un servidor WebDAV o una carpeta de red (`store/src/backup_far.rs`, `crates/app/src/far/`), solo lo nuevo. La contraseña, en
 el llavero; `http` solo en la red de casa. Un destino nuevo es otro `Place`. A ureq hay que darle siempre `Content-Length`: muchos servidores no admiten un cuerpo a trozos.
 Bloque 5 hecho (2026-12-26): acentos, OLED, módulos de Inicio (`home/parts.rs`) e iconos propios: un icono puede ser `attachments/…`, así que se pinta con
-`folio_ui::Glyph`, nunca como texto (`folio_core::icon`). Faltan ca, eu, gl y pt, al final. `shell-home-news-1..4` se cambian en cada versión.
+`folio_ui::Glyph`, nunca como texto (`folio_core::icon`). Idiomas ca, eu, gl y pt, hechos (servidor y órdenes de voz, solo es y en). `shell-home-news-1..4` se cambian en cada versión.
 Bloque 7 hecho (2026-12-26): «Quién habló», instrucciones propias, Plan (`quill/plan_view.rs`; «Hacerlo» da permiso para todos los pasos, menos los borrados
 permanentes), flujos (`quill/flows_view.rs`, en `settings.notebook` como `flow.<id>`) y ayuda en la reunión (`quill/live_help.rs`). Bloque 8 hecho (2026-12-26): tareas de Jira, GitHub,
 GitLab, Trello y YouTrack en los dos sentidos (`crates/connect`, `crates/app/src/links/`), avisos a Slack, Teams y Discord (`links/notices.rs`) y páginas que envían otras apps
 (`folio_mcp::bridge`, `links/apps.rs`). La conexión va en la libreta (`link.<id>`, `chan.<id>`); la clave, solo en el llavero de cada equipo. Un servicio nuevo es otro `Tracker`.
-Sin probar con cuentas de verdad. Bloque 9 (2026-12-26): comentarios y chat (`store/src/talk.rs`, `cloud/talk.rs`, `remarks.rs`; un documento por persona, `Kind::Talk` para quien solo lee);
-falta el repaso pantalla por pantalla. Un grosor de letra nuevo necesita su fuente en Linux y en la web (`tools/fonts/weights.py`). **Música** (dueño, 2026-12-26): Spotify y Spotify Soloist con
+Sin probar con cuentas de verdad. Bloque 9 (2026-12-26): comentarios y chat (`store/src/talk.rs`, `cloud/talk.rs`, `remarks.rs`; un documento por persona, `Kind::Talk` para quien solo lee) y repaso de pantallas (Linux). Un grosor de letra nuevo necesita su fuente en Linux y en la web (`tools/fonts/weights.py`). **Música** (dueño, 2026-12-26): Spotify y Spotify Soloist con
 pantalla propia, letra, etc.; maqueta aprobada (`crates/ui/mockup/musica/`) y hecha (2026-12-26): `crates/music`, `crates/app/src/music/`. Todo es de cada equipo (`<datos>/music.json`, permiso en el llavero) y **nada de Spotify
 puede llegar a Quill** (sus normas lo prohíben). La letra, apagada y sin decidir (`docs/INVESTIGACION_MUSICA.md`). Sin probar con una cuenta de verdad; pruebas con `FOLIO_TEST_SPOTIFY=http://127.0.0.1:<puerto>` y `FOLIO_TEST_PICK_SOLOIST=<fichero>` (debug). Las órdenes `/folio` de Slack y Teams, fuera de momento.
 

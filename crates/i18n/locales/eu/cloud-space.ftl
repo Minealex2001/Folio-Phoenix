@@ -1,0 +1,21 @@
+# «Espacio»
+cloud-space-pages = Orriak
+cloud-space-files = Eranskinak
+cloud-space-audio = Bileren audioa
+cloud-space-history = Historia
+cloud-space-copies = Kopiak
+cloud-space-unused = { $size } · { $unused } ez daude jada orri batean ere
+cloud-space-free = { $size } askatu
+cloud-space-audio-remove = Hodeitik kendu…
+cloud-space-audio-open-first = { $size } · Lehenik ireki koadernoa ordenagailu honetan
+cloud-space-audio-title = Audioa hodeitik kendu?
+cloud-space-audio-sub = Jada duten ordenagailuetan geratzen da.
+cloud-space-empty = Hustu…
+cloud-space-empty-go = Hustu
+cloud-space-history-title = Hodeiko historia hustu?
+cloud-space-history-sub = Ordenagailu honetakoa geratzen da.
+cloud-space-see = Ikusi…
+cloud-space-copies-of = «{ $name }» koadernoaren kopiak
+cloud-space-kept = { $size } sinkronizatzeko gordeta
+cloud-space-kept-sub = Kopiek ez dute gordetako espazioa erabiltzen: horrela zure oharrak beti sinkronizatzen dira.
+cloud-space-published = Argitaratutako orriak

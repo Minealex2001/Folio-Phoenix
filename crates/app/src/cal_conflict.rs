@@ -55,7 +55,7 @@ pub fn service_name(provider: &str, display: &str) -> String {
 
 /// «de iCloud», «del servidor».
 pub fn of_service(service: &str) -> String {
-    let generic = [folio_i18n::Lang::Es, folio_i18n::Lang::En].iter().any(|l| folio_i18n::tr_in(*l, "cal-conflict-server", None) == service);
+    let generic = folio_i18n::Lang::ALL.iter().any(|l| folio_i18n::tr_in(*l, "cal-conflict-server", None) == service);
     if generic { tr!("cal-conflict-of-server") } else { tr!("cal-conflict-of", service = service) }
 }
 

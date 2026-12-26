@@ -1692,8 +1692,8 @@ fn lang_from(s: &str) -> String {
     inline::LANGS
         .iter()
         .find(|(id, name)| {
-            let en = folio_i18n::tr_in(folio_i18n::Lang::En, &format!("quillui-inline-lang-{id}"), None);
-            *id == f || [*name, en.as_str()].iter().any(|n| crate::slash::fold(n) == f || crate::slash::fold(n).starts_with(&f))
+            let said = folio_i18n::Lang::ALL.iter().map(|l| folio_i18n::tr_in(*l, &format!("quillui-inline-lang-{id}"), None));
+            *id == f || std::iter::once(name.to_string()).chain(said).any(|n| crate::slash::fold(&n).starts_with(&f))
         })
         .map(|(id, _)| id.to_string())
         .unwrap_or_else(|| s.trim().to_string())

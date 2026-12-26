@@ -1,0 +1,10 @@
+cal-capture-today-at = Hoxe { $time }
+cal-capture-prio-highest = Máxima
+cal-capture-prio-high = Alta
+cal-capture-prio-medium = Media
+cal-capture-prio-low = Baixa
+cal-capture-in-progress = En curso
+cal-capture-remove = Quitar (as palabras volven ao título)
+cal-capture-into = Vai a «{ $page }». Cambiar
+cal-capture-into-search = Buscar unha páxina
+cal-capture-into-none = Ningunha páxina se chama así
