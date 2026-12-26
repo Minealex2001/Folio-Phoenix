@@ -71,7 +71,7 @@ pub struct ReleaseIndex {
     /// The notebook schema version this release writes (`folio_store::schema::latest_version()`).
     /// Higher than the installed one → every notebook is backed up before applying.
     pub notebook_format: i64,
-    /// Per platform (`windows-x86_64`, `macos-aarch64`, `linux-x86_64`, see [`current_platform`]).
+    /// Per platform (`windows-x86_64`, `macos-aarch64`, `linux-x86_64`, `android-aarch64`, see [`current_platform`]).
     pub assets: BTreeMap<String, Asset>,
 }
 
@@ -124,6 +124,8 @@ pub fn current_platform() -> String {
         "windows"
     } else if cfg!(target_os = "macos") {
         "macos"
+    } else if cfg!(target_os = "android") {
+        "android"
     } else {
         "linux"
     };

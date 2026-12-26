@@ -45,7 +45,6 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import app.folio.BuildConfig
 import app.folio.Phone
 import app.folio.certificate
 import app.folio.Place
@@ -54,7 +53,6 @@ import app.folio.core.Leaving
 import app.folio.core.Trashed
 import app.folio.core.tr
 import app.folio.core.trOf
-import app.folio.core.trWith
 import app.folio.said
 
 @Composable
@@ -147,7 +145,7 @@ fun SettingsScreen(phone: Phone) {
             }
             if (phone.notebook != null) { Divide(); Item(tr("mobile-trash"), onClick = { phone.go(Place.Trash) }, lead = { Lead("trash-2") }) { more() } }
         }
-        Text(trWith("mobile-version", "version", BuildConfig.VERSION_NAME), Modifier.fillMaxWidth().padding(top = 26.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+        FolioVersion(phone.renew)
     }
 }
 

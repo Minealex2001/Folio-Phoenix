@@ -170,6 +170,19 @@ impl Updater {
         self.update_state(|s| s.just_updated = None);
     }
 
+    /// Where the system installs what was downloaded (Android), nothing says how it went: a download that is not newer
+    /// than what runs now is no longer needed. Call once at start.
+    pub fn forget_installed(&self) {
+        let done = match &self.state.lock().unwrap().phase {
+            Phase::Downloading { target, .. } | Phase::Ready { target, .. } => Version::parse(&target.version).is_none_or(|v| v <= self.installed),
+            _ => false,
+        };
+        if done {
+            clean_downloads(&self.dir);
+            self.update_state(|s| s.phase = Phase::Idle);
+        }
+    }
+
     /// Why this build cannot update itself, if it cannot.
     pub fn blocker(&self) -> Option<UpdateError> {
         if self.identity.edition == Edition::Dev {

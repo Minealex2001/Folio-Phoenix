@@ -10,7 +10,7 @@ val folio: Directory = layout.projectDirectory.dir("../..")
 
 /** Which processors: `-Pfolio.abis=arm64-v8a,x86_64`. A phone has the first, an emulator on a PC the second. */
 val processors = providers.gradleProperty("folio.abis").getOrElse("arm64-v8a").split(",")
-val folioVersion = providers.environmentVariable("FOLIO_VERSION").orElse(
+val folioVersion = providers.environmentVariable("FOLIO_VERSION").filter { it.isNotBlank() }.orElse(
     providers.fileContents(folio.file("Cargo.toml")).asText.map { Regex("(?m)^version = \"(.*)\"").find(it)!!.groupValues[1] },
 )
 
@@ -103,7 +103,8 @@ android {
         // Like the Nightly of a computer: another app, with its own data and its own server.
         debug {
             applicationIdSuffix = ".nightly"
-            versionNameSuffix = "-nightly"
+            // The release of a nightly already says so in FOLIO_VERSION.
+            if ("-nightly" !in folioVersion.get()) versionNameSuffix = "-nightly"
             manifestPlaceholders["server"] = "cloud-dev.folio.com.es"
             resValue("string", "app_name", "Folio Nightly")
             if (key != null) signingConfig = signingConfigs.getByName("folio")

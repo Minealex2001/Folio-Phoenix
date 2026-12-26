@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit
 class Meanwhile(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as FolioPhone
+        app.renew.meanwhile()
         if (app.taken || app.meets.going != null) return Result.success()
         // Those of the widgets too, one after another.
         val all = withContext(app.calls) {

@@ -235,6 +235,8 @@ cd android
 La de depuración es **Folio Nightly** (`app.folio.nightly`): otra app, con sus datos y el servidor de pruebas. `release` es `app.folio`.
 
 - Pruebas del núcleo: `cargo build -p folio-cloud` y `cargo test -p folio-mobile` (dos teléfonos contra un servidor de verdad).
+- Release: cada Nightly, Beta y Estable lleva `…-android-arm64.apk` (Actions › Release; «Sistemas» `android` para solo esto). Sin la clave de
+  abajo, cada Nightly va firmada con otra y hay que desinstalar la anterior; una Beta o una Estable no se publica para Android.
 - CI: Actions › CI con «Sistemas» `android`. Deja el APK (`folio-android`) y las capturas (`android-pictures`).
 
 ## Passkeys y enlaces
@@ -267,7 +269,7 @@ keytool -genkeypair -storetype PKCS12 -keystore folio.p12 -alias folio -keyalg R
 ```
 
 En GitHub, Settings › Secrets and variables › Actions: `FOLIO_ANDROID_KEY` (lo copiado) y `FOLIO_ANDROID_KEY_PASSWORD`. Con los dos, la CI
-firma con ella también la de desarrollo. **Guardar `folio.p12` y su contraseña en dos sitios**: sin ellos no se puede volver a actualizar la app.
+firma con ella también la de desarrollo, y los teléfonos se enteran de las versiones nuevas (`docs/ACTUALIZACIONES.md`, «Android»). **Guardar `folio.p12` y su contraseña en dos sitios**: sin ellos no se puede volver a actualizar la app.
 
 ## Asistente del teléfono (2026-12-24)
 

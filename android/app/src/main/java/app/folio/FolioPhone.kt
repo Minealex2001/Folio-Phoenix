@@ -61,6 +61,7 @@ open class FolioPhone : Application() {
     val meets by lazy { Meets(this) }
     val reminders by lazy { Reminders(this) }
     val widgets by lazy { Widgets(this) }
+    val renew by lazy { Renew(this) }
 
     val likes by lazy { Likes(this) }
     val gemini by lazy { Gemini() }

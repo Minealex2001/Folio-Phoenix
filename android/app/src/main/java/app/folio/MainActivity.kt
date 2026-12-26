@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
             if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) intent.dataString?.let(phone.people::link)
             return
         }
+        if (intent.action == UPDATE) { if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) phone.renew.show(); return }
         sentIn(intent)?.let { phone.sent = it; return }
         if (intent.action in ASKED && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) return phone.ask(intent.action!!, intent.getStringExtra(WHICH), intent.getStringExtra(INTO))
         phone.goTo(intent.getStringExtra(Reminders.NOTEBOOK) ?: return, intent.getStringExtra(Reminders.PAGE) ?: return, intent.getStringExtra(Reminders.DAY)?.ifEmpty { null })
@@ -79,6 +80,8 @@ class MainActivity : ComponentActivity() {
         /** A new meeting, before it is recorded. */
         const val RECORD = "app.folio.RECORD"
         const val EVENT = "app.folio.EVENT"
+        /** There is a newer Folio: from its notice. */
+        const val UPDATE = "app.folio.UPDATE"
         /** The notebook it is asked of. Without it, the open one. */
         const val INTO = "into"
         private val ASKED = setOf(TASK, PAGE, SEARCH, TASKS, MEETING, QUILL, CHAT, ASK, ASK_PHOTO, ASK_VOICE, DICTATE, SHOT, RECORD, EVENT)
