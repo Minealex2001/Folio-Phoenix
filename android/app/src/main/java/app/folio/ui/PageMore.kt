@@ -217,7 +217,7 @@ private fun History(phone: Phone, page: PageState, onClose: () -> Unit) {
     }
 }
 
-private enum class Part { All, Icon, Cover, Template }
+private enum class Part { All, Export, Icon, Cover, Template }
 
 /** What can be done with a page. */
 @Composable
@@ -226,8 +226,10 @@ fun PageMenu(phone: Phone, page: PageState, onClose: () -> Unit) {
     val c = LocalContext.current
     LaunchedEffect(Unit) { phone.notebook?.let { n -> phone.call({}, { n.keepVersion(page.id) }) } }
     val photo = photo { b, n -> page.set { setCoverPicture(page.id, b, n) }; onClose() }
+    if (part == Part.Export) return ExportSheet(phone, page.id, onClose)
     Sheet(onClose) {
         when (part) {
+            Part.Export -> {}
             Part.All -> {
                 Item(tr(if (page.favorite) "mobile-favorite-remove" else "mobile-favorite-add"), onClick = { onClose(); phone.favorite(page.id, !page.favorite) }, lead = { Lead("star") })
                 if (page.writable) {
@@ -247,6 +249,7 @@ fun PageMenu(phone: Phone, page: PageState, onClose: () -> Unit) {
                 }, lead = { Lead("link") })
                 val copied = tr("mobile-copied")
                 Item(tr("meet-page-export-copy"), onClick = { onClose(); page.markdown(emptySet()) { c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", it)); phone.notice = copied } }, lead = { Lead("clipboard-paste") })
+                Item(tr("data-impex-export-title"), onClick = { page.flush(); part = Part.Export }, lead = { Lead("upload") })
                 if (page.mayLock) Item(tr(if (page.locked) "editor-header-unlock-page" else "editor-header-lock-page"), onClick = { onClose(); page.focus = null; page.flush(); page.set { lockPage(page.id, !page.locked) } }, lead = { Lead(if (page.locked) "lock-open" else "lock") })
                 if (phone.email != null && !phone.out) Item(tr("cloud-pub-menu"), onClick = { onClose(); phone.pages.show(page.id, page.title.orEmpty()) }, lead = { Lead("globe") })
                 if (page.writable) Item(tr("mobile-delete-page"), onClick = { onClose(); phone.trashPage(page.id) }, danger = true, lead = { Lead("trash-2") })

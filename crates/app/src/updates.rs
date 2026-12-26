@@ -750,7 +750,7 @@ impl FolioApp {
                 (n.db, n.id, n.name, dek)
             })
             .collect();
-        let root = self.bk.prefs.as_ref().and_then(|(_, p)| p.folder_in_use()).or_else(crate::backups::default_folder);
+        let root = self.bk.prefs.as_ref().and_then(|(_, p)| crate::backups::folder_in_use(p)).or_else(crate::backups::default_folder);
         let root = match root {
             Some(r) => r,
             None if needs_backup => {

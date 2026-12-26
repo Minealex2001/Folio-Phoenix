@@ -8,6 +8,8 @@
 mod calendar;
 mod carry;
 mod clash;
+mod copies;
+mod lockup;
 mod draw;
 mod error;
 mod graph;
@@ -38,6 +40,7 @@ mod widgets;
 pub use passkey::{PasskeyDialog, PasskeyIn, PasskeyRow, PasskeySaid};
 pub use props::{Named, PropAct, PropRow, prop_kinds, prop_seen};
 pub use carry::{Carried, Carrying, Imported, loose_pages};
+pub use copies::{CopyAt, CopyLook, CopyPlans, CopyRow, RescuedNow};
 pub use put::{CodeRun, Embedded, EmojiTab, WebPicture, code_language, code_languages, code_runs, emoji_find, emoji_tabs, is_markdown, today_words, web_address, web_picture};
 pub use publish::{PageOut, PageSeen, PageWant, PagesOut, address_of, is_address, is_page_link};
 pub use settings::{Setting, SettingClash, SettingSaid, SettingsNow, Whose};
@@ -758,7 +761,7 @@ impl Inner {
 
     fn open_as(self: &Arc<Self>, n: notebooks::NotebookInfo, store: impl FnOnce(&notebooks::NotebookInfo) -> anyhow::Result<folio_store::Store>, password: Option<Zeroizing<String>>) -> Result<Arc<Notebook>> {
         // The one that is open stays when this one does not open.
-        let store = store(&n)?;
+        let store = store(&n).map_err(|e| if folio_store::rescue::is_damage(&e) { Problem::Damaged { text: folio_i18n::tr!("data-rescue-damaged") } } else { e.into() })?;
         let n = Notebook::open(self, n, store, password)?;
         notebooks::touch(n.info());
         self.close();

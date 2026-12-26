@@ -16,6 +16,7 @@ import app.folio.core.PageView
 import app.folio.core.PropRow
 import app.folio.core.Problem
 import app.folio.core.UndoLook
+import app.folio.core.tr
 import app.folio.core.isMarkdown
 import app.folio.core.merge
 import kotlinx.coroutines.CoroutineScope
@@ -515,6 +516,19 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
             try {
                 val p = withContext(Dispatchers.IO) { app.folio.core.webPicture(url) }
                 picture(p.bytes, p.name)
+            } catch (e: Problem) { phone.notice = e.said }
+        }
+    }
+
+    /** The article at an address, as a page under this one. */
+    fun webPage(url: String) {
+        phone.notice = tr("editor-blocks-web-saving")
+        scope.launch {
+            try {
+                val made = withContext(Dispatchers.IO) { nb.saveWeb(url, id) }
+                phone.notice = null
+                phone.look()
+                phone.go(Place.Page(made))
             } catch (e: Problem) { phone.notice = e.said }
         }
     }

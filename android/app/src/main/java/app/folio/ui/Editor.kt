@@ -104,6 +104,7 @@ private val MORE = listOf(
     Triple("record", "mic", "mobile-record"),
     Triple("divider", "minus", "shell-ext-block-divider-label"),
     Triple("bookmark", "link", "mobile-kind-bookmark"),
+    Triple("webpage", "download", "mobile-kind-webpage"),
     Triple("embed", "external-link", "mobile-kind-embed"),
     Triple("webimage", "image", "mobile-kind-webimage"),
     Triple("pageEmbed", "book-open", "mobile-kind-pageembed"),
@@ -272,7 +273,7 @@ class Putting(private val phone: Phone, private val page: PageState) {
             "image" -> picture()
             "camera" -> take()
             "file" -> file()
-            "bookmark", "embed", "webimage", "pageEmbed", "mention" -> asks = kind
+            "bookmark", "webpage", "embed", "webimage", "pageEmbed", "mention" -> asks = kind
             "child_page" -> page.child()
             "date" -> l?.let { page.insert(it, todayWords("${java.time.LocalDate.now()}") + " ") }
             "inline" -> l?.let { page.wrap(it, "\\(", "\\)") }
@@ -310,7 +311,7 @@ fun PutSheets(phone: Phone, page: PageState, put: Putting) {
         "mention" -> PagePick(phone, tr("mobile-mention"), page.id, close) { mention(page, it) }
         else -> LinkSheet(close) { typed ->
             val url = webAddress(typed)
-            if (url == null) phone.notice = wrong else if (kind == "webimage") page.webPicture(url) else page.web(kind, url)
+            if (url == null) phone.notice = wrong else if (kind == "webimage") page.webPicture(url) else if (kind == "webpage") page.webPage(url) else page.web(kind, url)
         }
     }
 }

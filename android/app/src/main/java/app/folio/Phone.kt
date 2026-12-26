@@ -55,6 +55,8 @@ sealed interface Place {
     data object Crews : Place
     data object Published : Place
     data object Synced : Place
+    data object Copies : Place
+    data object Lockup : Place
     data object Quill : Place
     data object Assistant : Place
     data object Trash : Place
@@ -76,6 +78,7 @@ val Problem.said: String
         is Problem.NeedsPassword -> text
         is Problem.WrongSecret -> text
         is Problem.Deleting -> text
+        is Problem.Damaged -> text
         is Problem.Other -> text
     }
 
@@ -166,6 +169,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     val spots = HashMap<String, Pair<Int, Int>>()
     val likes = phone.likes
     val synced = Synced(this)
+    val copies = Copies(this)
     val quill = QuillState(this, phone, viewModelScope)
 
     var page: PageState? by mutableStateOf(null)
@@ -230,6 +234,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+        viewModelScope.launch { while (true) { kotlinx.coroutines.delay(60_000); copies.look() } }
         viewModelScope.launch {
             val nb = withContext(calls) {
                 val f = phone.folio
@@ -626,6 +631,35 @@ class Phone(app: Application) : AndroidViewModel(app) {
         val old = quick
         quick = null
         call(f = { n.quickDrop() }, then = { old?.let(finger::drop) })
+    }
+
+    /** It opened with the password there was. */
+    fun fingerGone() {
+        quick?.let(finger::drop)
+        quick = null
+    }
+
+    /** [how] closes the open notebook and opens it another way: whoever was asking it lets go. */
+    fun <T> turn(work: Work, failed: (String) -> Unit, how: Folio.() -> T, then: (T) -> Unit) {
+        page?.flush()
+        looking?.cancel()
+        quill.leave()
+        people.leave()
+        pages.leave()
+        talks.leave()
+        fingerGone()
+        work.go(failed, { how() }, then)
+    }
+
+    /** What was to turn did not: the notebook is the one it was, opened again. */
+    fun lookAgain() = call({}, { current() }) { if (it != null) { notebook = it; look() } }
+
+    fun listAgain() { viewModelScope.launch { listNotebooks() } }
+
+    /** A notebook just made, which was not opened yet. */
+    fun openNew(id: String) {
+        page?.flush()
+        call({ if (it !is Problem.NeedsPassword) notice = it.said; viewModelScope.launch { listNotebooks(); if (place != Place.Notebooks) go(Place.Notebooks) } }, { open(id, null) }, ::opened)
     }
 
     /** The app is in front again. */

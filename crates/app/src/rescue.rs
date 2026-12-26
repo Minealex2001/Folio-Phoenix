@@ -62,7 +62,7 @@ impl FolioApp {
             let id = info.id.clone();
             let latest = cx
                 .background_spawn(async move {
-                    let folder = backups::BackupPrefs::load(&info.dir).folder_in_use()?;
+                    let folder = backups::folder_in_use(&backups::BackupPrefs::load(&info.dir))?;
                     folio_store::backup::list_backups(&folder, Some(&info.id)).into_iter().max_by_key(|b| b.manifest.created_ms)
                 })
                 .await;

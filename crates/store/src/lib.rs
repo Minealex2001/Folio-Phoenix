@@ -6,6 +6,7 @@
 pub mod attachments;
 pub mod backup;
 pub mod backup_far;
+pub mod backup_prefs;
 mod bulk;
 mod calendar;
 mod crdt;

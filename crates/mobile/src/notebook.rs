@@ -103,7 +103,9 @@ pub struct Notebook {
     store: Mutex<Store>,
     key: Option<Dek>,
     /// The password just given: the cloud's keys of this notebook may need it once.
-    typed: Mutex<Option<Zeroizing<String>>>,
+    pub(crate) typed: Mutex<Option<Zeroizing<String>>>,
+    /// A recovery key just made, until it opens the notebook in the cloud too.
+    pub(crate) fresh: Mutex<Option<folio_cloud_proto::recovery::RecoveryKey>>,
     cloud: Mutex<Option<Uuid>>,
     trouble: Mutex<Option<Problem>>,
     going: Mutex<Option<Going>>,
@@ -144,6 +146,7 @@ impl Notebook {
             store: Mutex::new(store),
             key,
             typed: Mutex::new(password),
+            fresh: Mutex::new(None),
             cloud: Mutex::new(cloud),
             trouble: Mutex::new(None),
             going: Mutex::new(None),
@@ -178,6 +181,14 @@ impl Notebook {
 
     fn engine_store(&self) -> Res<Store> {
         self.open_store("folio-sync")
+    }
+
+    pub(crate) fn typed(&self) -> Option<Zeroizing<String>> {
+        lock(&self.typed).clone()
+    }
+
+    pub(crate) fn key(&self) -> Option<&folio_store::Dek> {
+        self.key.as_ref()
     }
 
     pub(crate) fn open_store(&self, by: &str) -> Res<Store> {
@@ -305,6 +316,12 @@ impl Notebook {
             let (id, _, _) = account.publish(store.clone(), typed.as_ref().map(|p| p.as_bytes()), false).await?;
             *lock(&self.cloud) = Some(id);
             account.name_notebook(id, &self.info.name).await?;
+        }
+        if let Err(e) = self.settle_password(account, store).await {
+            if e.is::<folio_sync::Unreachable>() {
+                return Err(e);
+            }
+            folio_log::warn("phone: the notebook keeps its old password in the cloud", &[("error", folio_log::err(&e))]);
         }
         match account.attach_as(engine, t, store.clone(), None).await {
             // The keys of this one were never opened on this phone.

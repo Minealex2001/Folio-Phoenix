@@ -58,8 +58,10 @@ import app.folio.said
 
 @Composable
 fun SettingsScreen(phone: Phone) {
-    var proving by remember { mutableStateOf(false) }
-    if (proving) Prove(phone) { proving = false }
+    var importing by remember { mutableStateOf(false) }
+    if (importing) ImportSheet(phone) { importing = false }
+    var exporting by remember { mutableStateOf(false) }
+    if (exporting) ExportSheet(phone, null) { exporting = false }
     var leaving by remember { mutableStateOf(false) }
     if (leaving) Leave(phone) { leaving = false }
     val likes = phone.likes
@@ -141,11 +143,20 @@ fun SettingsScreen(phone: Phone) {
                 if (phone.out) Item(tr("mobile-share-up"), tr("mobile-share-up-sub"), { phone.putUp() }, lead = { Lead("cloud") })
                 else Item(tr("cloud-share-menu"), onClick = { phone.people.show() }, lead = { Lead("users") }) { more() }
             }
-            if (phone.secret && phone.finger.can) {
+            if (phone.notebook != null) {
                 Divide()
-                Item(tr("mobile-finger"), lead = { Lead("fingerprint") }) { Toggle(phone.quick != null, tr("mobile-finger")) { if (it) proving = true else phone.fingerOff() } }
+                Item(tr("mobile-notebook-password"), if (phone.secret) null else tr("mobile-lock-none"), { phone.go(Place.Lockup) }, lead = { Lead("lock") }) { more() }
             }
-            if (phone.notebook != null) { Divide(); Item(tr("mobile-trash"), onClick = { phone.go(Place.Trash) }, lead = { Lead("trash-2") }) { more() } }
+            Divide()
+            Item(tr("data-backup-section"), onClick = { phone.go(Place.Copies) }, lead = { Lead("history") }) { more() }
+            Divide()
+            Item(tr("data-impex-import-title-plain"), onClick = { importing = true }, lead = { Lead("download") }) { more() }
+            if (phone.notebook != null) {
+                Divide()
+                Item(tr("data-impex-export-title"), onClick = { exporting = true }, lead = { Lead("upload") }) { more() }
+                Divide()
+                Item(tr("mobile-trash"), onClick = { phone.go(Place.Trash) }, lead = { Lead("trash-2") }) { more() }
+            }
         }
         FolioVersion(phone.renew)
     }
@@ -190,7 +201,7 @@ private fun Leave(phone: Phone, onClose: () -> Unit) {
 
 /** The password, before a finger opens the notebook in its place. */
 @Composable
-private fun Prove(phone: Phone, onClose: () -> Unit) {
+fun Prove(phone: Phone, onClose: () -> Unit) {
     val screen = LocalActivity.current
     val n = phone.notebook
     if (screen == null || n == null) return onClose()

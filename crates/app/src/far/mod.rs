@@ -3,8 +3,6 @@
 //! (`folio_store::backup_far`). One place for this computer, which each notebook can leave out; as often, and as many,
 //! as the other backups. The password is in the system's keyring, never in a file.
 
-#[cfg(not(target_arch = "wasm32"))]
-mod dav;
 pub(crate) mod ui;
 
 use std::path::{Path, PathBuf};
@@ -14,11 +12,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::Result;
 use folio_i18n::tr;
 use folio_store::backup;
-use folio_store::backup_far::{self, FarBackup, Folder, Place};
+use folio_store::backup_far::{self, FarBackup, Place};
+use folio_store::backup_prefs::far_due as due;
+pub(crate) use folio_sync::far::{Config, away, explain};
 use folio_ui::tokens;
 use gpui::prelude::*;
 use gpui::{Context, Task};
-use serde::{Deserialize, Serialize};
 use web_time::{Duration, Instant};
 
 use crate::app::FolioApp;
@@ -30,103 +29,17 @@ const RETRY: Duration = Duration::from_secs(1800);
 const SECRET: &str = "backups/server";
 const FILE: &str = "backup-server.json";
 
-/// Where they go.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub enum Config {
-    Dav { address: String, user: String },
-    Folder { path: PathBuf },
-}
-
-impl Config {
-    /// As people see it.
-    pub fn label(&self) -> String {
-        match self {
-            Config::Dav { address, .. } => address.trim_end_matches('/').to_string(),
-            Config::Folder { path } => path.display().to_string(),
-        }
-    }
-}
-
-/// No password for the server: there is no keyring to keep it in, or somebody took it away.
-#[derive(Debug)]
-struct NoPassword;
-
-impl std::fmt::Display for NoPassword {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("no password for the backup server")
-    }
-}
-
-impl std::error::Error for NoPassword {}
-
-/// Blocking. `password`: the one just typed; if not, the one kept.
-fn open(c: &Config, password: Option<&str>) -> Result<Box<dyn Place>> {
-    match c {
-        Config::Folder { path } => Ok(Box::new(Folder(path.clone()))),
-        #[cfg(not(target_arch = "wasm32"))]
-        Config::Dav { address, user } => {
-            let kept = if password.is_none() { crate::quill::keys::read_named(SECRET).map(|k| k.0) } else { None };
-            let p = password.or(kept.as_ref().map(|k| k.as_str())).ok_or(NoPassword)?;
-            Ok(Box::new(dav::Dav::new(address, user, p)))
-        }
-        #[cfg(target_arch = "wasm32")]
-        Config::Dav { .. } => {
-            let _ = password;
-            Err(NoPassword.into())
-        }
-    }
-}
-
-/// Why it did not work, for the person.
-pub(crate) fn explain(e: &anyhow::Error) -> String {
-    if e.is::<NoPassword>() {
-        return tr!("data-backup-far-err-password");
-    }
-    if e.is::<backup::BackupError>() {
-        return crate::backups::explain(e);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        if let Some(dav::Refused(s)) = e.downcast_ref() {
-            return match s {
-                401 | 403 => tr!("data-backup-far-err-auth"),
-                413 | 507 => tr!("data-backup-far-err-full"),
-                300..=399 | 404 | 405 | 409 | 501 => tr!("data-backup-far-err-not-dav"),
-                s => tr!("data-backup-far-err-server", code = *s as i64),
-            };
-        }
-        match e.downcast_ref::<ureq::Error>() {
-            Some(ureq::Error::Tls(_) | ureq::Error::Rustls(_)) => return tr!("data-backup-far-err-cert"),
-            // (a certificate it does not trust comes wrapped)
-            Some(ureq::Error::Io(e)) if e.to_string().contains("certificate") => return tr!("data-backup-far-err-cert"),
-            Some(_) => return tr!("data-backup-far-err-offline"),
-            None => {}
-        }
-    }
-    match e.downcast_ref::<std::io::Error>().map(|e| e.kind()) {
-        Some(std::io::ErrorKind::PermissionDenied) => tr!("data-backup-far-err-denied"),
-        Some(std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded) => tr!("data-backup-far-err-full"),
-        Some(_) => tr!("data-backup-far-err-folder"),
-        None => format!("{e:#}"),
-    }
-}
-
-/// It could not be reached: the next one goes, so nobody is told until it lasts.
-fn away(e: &anyhow::Error) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Some(e) = e.downcast_ref::<ureq::Error>() {
-        return !matches!(e, ureq::Error::Tls(_) | ureq::Error::Rustls(_)) && !e.to_string().contains("certificate");
-    }
-    e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+/// Blocking, with the password that is kept.
+fn open(c: &Config) -> Result<Box<dyn Place>> {
+    let kept = match c {
+        Config::Dav { .. } => crate::quill::keys::read_named(SECRET).map(|k| k.0),
+        Config::Folder { .. } => None,
+    };
+    c.open(kept.as_ref().map(|k| k.as_str()))
 }
 
 /// Days without reaching it before saying so.
 const QUIET_MS: i64 = 3 * 86_400_000;
-
-fn due(p: &BackupPrefs, now_ms: i64, marker: i64) -> bool {
-    p.far_last.is_none_or(|(ms, m)| m != marker && now_ms - ms >= p.every_minutes as i64 * 60_000)
-}
 
 struct Job {
     /// It is due, or was asked for: before that there is nothing to show.
@@ -247,7 +160,7 @@ impl FolioApp {
         let nb = self.notebook_id.clone();
         self.far.load = Some(cx.spawn(async move |this, cx| {
             let asked = c.clone();
-            let r = cx.background_spawn(async move { backup_far::list(&*open(&c, None)?, nb.as_deref()) }).await;
+            let r = cx.background_spawn(async move { backup_far::list(&*open(&c)?, nb.as_deref()) }).await;
             this.update(cx, |this, cx| {
                 if this.far.config.as_ref() != Some(&asked) {
                     return;
@@ -301,7 +214,7 @@ impl FolioApp {
                         return anyhow::Ok(None);
                     }
                     o2.store(true, Ordering::Relaxed);
-                    let place = open(&c, None)?;
+                    let place = open(&c)?;
                     let scratch = Scratch::new(&data)?;
                     let src = backup::BackupSource { db: &t.db, dek: t.dek.as_ref(), notebook_id: &t.id, notebook_name: &t.name, app_version: env!("CARGO_PKG_VERSION") };
                     backup_far::send(&src, &device, &*place, &scratch.0, now, prefs.keep as usize, &|ph, a, b| p2.set(ph, a, b), &c2).map(Some)
@@ -370,7 +283,7 @@ impl FolioApp {
                 .background_spawn(async move {
                     let scratch = Scratch::new(&data)?;
                     let path = scratch.0.join(format!("Folio {when}.foliobackup"));
-                    backup_far::bring(&*open(&c, None)?, &b, &path, &|ph, a, n| prog.set(ph, a, n), &cancel)?;
+                    backup_far::bring(&*open(&c)?, &b, &path, &|ph, a, n| prog.set(ph, a, n), &cancel)?;
                     anyhow::Ok((path, scratch))
                 })
                 .await;

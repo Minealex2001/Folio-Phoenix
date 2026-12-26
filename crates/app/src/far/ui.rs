@@ -135,7 +135,7 @@ impl FarForm {
             let r = cx
                 .background_spawn(async move {
                     let p = password.as_ref().map(|p| p.as_str());
-                    folio_store::backup_far::try_out(&*super::open(&c, p)?)?;
+                    folio_store::backup_far::try_out(&*c.open(p)?)?;
                     if let Some(p) = p {
                         crate::quill::keys::put_named(super::SECRET, p).map_err(anyhow::Error::msg)?;
                     }

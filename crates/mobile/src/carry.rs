@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use anyhow::{Context as _, ensure};
 use folio_i18n::tr;
@@ -18,30 +19,45 @@ use std::sync::Arc;
 /// Pictures of a web that are kept, at most (as on the desktop).
 const PICTURES: usize = 30;
 
-/// One export or import on its way.
+/// One export, import or backup on its way.
 #[derive(uniffi::Object)]
-pub struct Carrying(Progress);
+pub struct Carrying {
+    notes: Progress,
+    /// What a backup looks at.
+    pub(crate) stop: AtomicBool,
+    done: AtomicU64,
+    total: AtomicU64,
+}
+
+impl Carrying {
+    pub(crate) fn told(&self, done: u64, total: u64) {
+        self.done.store(done, Ordering::Relaxed);
+        self.total.store(total, Ordering::Relaxed);
+    }
+}
 
 #[uniffi::export]
 impl Carrying {
     #[uniffi::constructor]
     pub fn new() -> Arc<Self> {
-        Arc::new(Self(Progress::new()))
+        Arc::new(Self { notes: Progress::new(), stop: AtomicBool::new(false), done: AtomicU64::new(0), total: AtomicU64::new(0) })
     }
 
     /// Of 1; `None` while it is not known.
     pub fn part(&self) -> Option<f32> {
-        let (done, total, _) = self.0.snapshot();
+        let all = self.total.load(Ordering::Relaxed);
+        let (done, total) = if all > 0 { (self.done.load(Ordering::Relaxed), all) } else { let (d, t, _) = self.notes.snapshot(); (d as u64, t as u64) };
         (total > 0).then(|| (done as f32 / total as f32).min(1.))
     }
 
     /// Nothing is left half done.
     pub fn stop(&self) {
-        self.0.cancel();
+        self.stop.store(true, Ordering::Relaxed);
+        self.notes.cancel();
     }
 
     pub fn stopped(&self) -> bool {
-        self.0.is_cancelled()
+        self.notes.is_cancelled()
     }
 }
 
@@ -124,7 +140,7 @@ impl Notebook {
                 (Some(p), _) => ExportScope::PageTree(p.clone()),
                 _ => ExportScope::Notebook,
             };
-            folio_interop::export(&s, &ExportOptions { format, scope, dest: dest.clone(), zip, notebook_name: self.info().name.clone() }, &job.0).map(|r| (r, dest))
+            folio_interop::export(&s, &ExportOptions { format, scope, dest: dest.clone(), zip, notebook_name: self.info().name.clone() }, &job.notes).map(|r| (r, dest))
         };
         let (r, file) = if one.is_none() {
             run(true)?
@@ -148,8 +164,8 @@ impl Notebook {
         }
         let o = ImportOptions { sources: files.into_iter().map(Into::into).collect(), parent, temp_dir: Some(scratch.into()), ..Default::default() };
         // Only what is written waits for the page that is open.
-        let ready = folio_interop::import::prepare(&o, &job.0)?;
-        let r = self.write(|s| folio_interop::import::commit(s, ready, &o.limits, &job.0))?;
+        let ready = folio_interop::import::prepare(&o, &job.notes)?;
+        let r = self.write(|s| folio_interop::import::commit(s, ready, &o.limits, &job.notes))?;
         Ok(Carried { file: None, lines: told_in(&r), page: r.first_page })
     }
 
@@ -181,7 +197,7 @@ impl Folio {
         let made = (|| {
             let mut s = Store::create(&n.db, opts("folio-phone"))?;
             let o = ImportOptions { sources: files.into_iter().map(Into::into).collect(), temp_dir: Some(scratch.into()), ..Default::default() };
-            let r = folio_interop::import(&mut s, &o, &job.0)?;
+            let r = folio_interop::import(&mut s, &o, &job.notes)?;
             ensure!(r.pages > 0, tr!("data-impex-no-page-made"));
             s.checkpoint()?;
             Ok(r)

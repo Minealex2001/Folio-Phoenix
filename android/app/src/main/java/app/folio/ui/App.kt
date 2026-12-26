@@ -83,6 +83,8 @@ private fun Everything(phone: Phone) {
                 Place.Trash -> TrashScreen(phone)
                 Place.Crews -> CrewsScreen(phone)
                 Place.Published -> PagesScreen(phone)
+                Place.Copies -> CopiesScreen(phone)
+                Place.Lockup -> LockupScreen(phone)
                 Place.Synced -> SyncedScreen(phone)
                 Place.Quill -> QuillSettings(phone)
                 Place.Assistant -> AssistantSettings(phone)

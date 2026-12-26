@@ -852,3 +852,80 @@ fn holds(dir: &std::path::Path, what: &[u8]) -> bool {
         if p.is_dir() { holds(&p, what) } else { std::fs::read(&p).is_ok_and(|b| b.windows(what.len()).any(|w| w == what)) }
     })
 }
+
+/// Its password put, changed and taken away on one phone; another opens it with the one there is.
+#[test]
+fn the_password_of_a_notebook_changes() {
+    let at = tempfile::tempdir().unwrap();
+    let server = Server::start(at.path(), "127.0.0.1:0");
+    let one = with_account(&server.1, "Uno");
+    let nb = one.folio.create_notebook("Casa".into()).unwrap();
+    let nid = nb.id();
+    let page = nb.create_page(None, "Hoja".into()).unwrap();
+    wait("it is up", || one.folio.state().look == SyncLook::Done);
+    let cloud = one.folio.notebooks().iter().find(|n| n.id == nid).unwrap().synced;
+    assert!(cloud);
+
+    let (first, second) = (id(), id());
+    let made = one.folio.put_password(first.clone(), false).unwrap();
+    assert!(made.notebook.has_password() && made.notebook.page(page.clone()).is_ok());
+    // Nobody writes any more through the one there was.
+    assert!(nb.page(page.clone()).is_err());
+    drop(nb);
+    let nb = made.notebook;
+    wait("the cloud has the password", || nb.password_waits().is_none());
+    wait("it is up", || one.folio.state().look == SyncLook::Done);
+
+    let two = Phone::new("Dos");
+    two.folio.send_code(server.1.clone(), one.folio.email().unwrap()).unwrap();
+    two.folio.check_code(server.1.clone(), one.folio.email().unwrap(), code(&server.1, &one.folio.email().unwrap())).unwrap();
+    two.folio.unlock(one.password.clone(), false).unwrap();
+    let there = two.folio.notebooks().into_iter().find(|n| !n.here && n.name == "Casa").unwrap().id;
+    assert!(two.folio.join(there.clone(), Some(second.clone())).is_err());
+
+    assert!(matches!(one.folio.change_password(second.clone(), first.clone()), Err(Problem::WrongSecret { .. })));
+    one.folio.change_password(first.clone(), second.clone()).unwrap();
+    wait("the cloud has the other one", || nb.password_waits().is_none());
+    assert!(two.folio.join(there.clone(), Some(first.clone())).is_err());
+    let other = two.folio.join(there, Some(second.clone())).unwrap();
+    assert!(other.page(page.clone()).is_ok() && other.has_password());
+
+    // The recovery key of now, not the one before.
+    let key = one.folio.renew_key(second.clone()).unwrap();
+    drop(nb);
+    one.folio.close_notebook();
+    assert!(one.folio.recover(nid.clone(), made.key, first.clone()).is_err());
+    let nb = one.folio.recover(nid.clone(), key, first.clone()).unwrap();
+    assert!(nb.page(page.clone()).is_ok());
+    wait("the cloud has the new one", || nb.password_waits().is_none());
+
+    assert!(matches!(one.folio.drop_password(second), Err(Problem::WrongSecret { .. })));
+    let plain = one.folio.drop_password(first).unwrap();
+    assert!(!plain.has_password() && plain.page(page).is_ok());
+    wait("the cloud has none", || plain.password_waits().is_none());
+}
+
+/// Backups in the cloud: one a day, protected, and a new notebook out of one.
+#[test]
+fn backups_in_the_cloud() {
+    use folio_mobile::{Carrying, CopyAt};
+    let at = tempfile::tempdir().unwrap();
+    let server = Server::start(at.path(), "127.0.0.1:0");
+    let one = with_account(&server.1, "Uno");
+    let nb = one.folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Hoja".into()).unwrap();
+    wait("it is up", || one.folio.state().look == SyncLook::Done);
+    assert!(!nb.copy_plans().unwrap().cloud_on && nb.copies(CopyAt::Cloud).unwrap().is_empty());
+    nb.set_cloud_copies(true).unwrap();
+    nb.copy_if_due();
+    let plans = nb.copy_plans().unwrap();
+    assert!(plans.cloud_on && plans.cloud_ms.is_some(), "{plans:?}");
+    nb.copy_if_due();
+    let all = nb.copies(CopyAt::Cloud).unwrap();
+    assert_eq!((all.len(), all[0].notebook.as_deref(), all[0].kept_until_ms.is_some()), (1, Some("Casa"), true));
+    assert!(nb.delete_copy(CopyAt::Cloud, all[0].id.clone()).is_err(), "nobody deletes one of today");
+    let scratch = tempfile::tempdir().unwrap();
+    let file = one.folio.bring_copy(CopyAt::Cloud, all[0].id.clone(), scratch.path().to_str().unwrap().into(), Carrying::new()).unwrap();
+    let new = one.folio.restore_copy(file, Carrying::new()).unwrap();
+    assert!(one.folio.open(new, None).unwrap().page(page).is_ok());
+}

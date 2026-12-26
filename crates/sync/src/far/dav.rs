@@ -212,7 +212,7 @@ mod tests {
         s.checkpoint().unwrap();
         let src = BackupSource { db: &db, dek: None, notebook_id: "nb", notebook_name: "x", app_version: "0" };
         let (stop, quiet) = (std::sync::atomic::AtomicBool::new(false), |_: backup::Phase, _: u64, _: u64| {});
-        let now = crate::keys::now_ms();
+        let now = folio_store::notebooks::now_ms() as i64;
         backup_far::send(&src, "dev", &place, d.path(), now + 5000, 3, &quiet, &stop).unwrap();
         let second = backup_far::send(&src, "dev", &place, d.path(), now + 6000, 3, &quiet, &stop).unwrap();
         assert!(second.bytes < 3 << 20);

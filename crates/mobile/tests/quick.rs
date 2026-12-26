@@ -541,3 +541,81 @@ fn code_pictures_and_markdown() {
     assert_eq!(rows()[0].icon.as_deref(), Some("🌱"));
     assert_eq!(nb.picture_icons().unwrap(), [icon]);
 }
+
+#[test]
+fn backups_and_what_is_left_of_a_damaged_one() {
+    use std::io::{Seek, SeekFrom, Write};
+    let (dir, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let password = random();
+    let nb = folio.create_locked("Diario".into(), password.clone()).unwrap().notebook;
+    let id = nb.id();
+    let page = nb.create_page(None, "Hoja".into()).unwrap();
+    nb.set_copies(true, 60, 2);
+    nb.copy_if_due();
+    let plans = nb.copy_plans().unwrap();
+    assert!(plans.on && plans.last_ms.is_some() && plans.error.is_none() && plans.server.is_none(), "{plans:?}");
+    // Not again until there is something new, unless it is asked for; and only two are kept.
+    nb.copy_if_due();
+    assert_eq!(nb.copies(CopyAt::Here).unwrap().len(), 1);
+    for _ in 0..2 {
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        nb.copy_now(CopyAt::Here, Carrying::new()).unwrap();
+    }
+    let all = nb.copies(CopyAt::Here).unwrap();
+    assert_eq!((all.len(), all[0].notebook.as_deref()), (2, Some("Diario")));
+    let look = folio.look_copy(all[0].id.clone(), Carrying::new()).unwrap();
+    assert!(look.locked && look.notebook == "Diario");
+    nb.delete_copy(CopyAt::Here, all[1].id.clone()).unwrap();
+    assert!(nb.delete_copy(CopyAt::Here, dir.path().join("x").to_string_lossy().into()).is_err());
+    let other = folio.restore_copy(all[0].id.clone(), Carrying::new()).unwrap();
+    assert_ne!(other, id);
+    assert!(matches!(folio.open(other.clone(), None), Err(Problem::NeedsPassword { .. })));
+    assert!(folio.open(other, Some(password.clone())).unwrap().page(page.clone()).is_ok());
+    drop(nb);
+    folio.close_notebook();
+
+    // A file that is not one.
+    let no = scratch.path().join("no.foliobackup");
+    std::fs::write(&no, b"nothing").unwrap();
+    assert!(folio.look_copy(no.to_string_lossy().into(), Carrying::new()).is_err());
+
+    // A page of the file is lost.
+    let db = dir.path().join("notebooks").join(&id).join("notebook.db");
+    let mut f = std::fs::OpenOptions::new().write(true).open(&db).unwrap();
+    let whole = f.metadata().unwrap().len();
+    f.seek(SeekFrom::Start(whole / 2 / 4096 * 4096)).unwrap();
+    f.write_all(&[7u8; 4096]).unwrap();
+    drop(f);
+    let r = folio.open(id.clone(), Some(password.clone()));
+    assert!(matches!(r, Err(Problem::Damaged { .. })) || r.is_ok(), "{:?}", r.err());
+    drop(r);
+    folio.close_notebook();
+    assert_eq!(folio.last_copy(id.clone()).unwrap().id, all[0].id);
+    assert!(folio.rescue(id.clone(), None).is_err() && folio.rescue(id.clone(), Some(random())).is_err());
+    let saved = folio.rescue(id, Some(password.clone())).unwrap();
+    assert!(folio.open(saved.notebook, Some(password)).is_ok());
+}
+
+#[test]
+fn out_and_in_again() {
+    let (dir, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Hoja".into()).unwrap();
+    nb.create_page(Some(page.clone()), "Dentro".into()).unwrap();
+    let out = scratch.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    for format in ["markdown", "html", "pdf", "text"] {
+        let r = nb.export_pages(Some(page.clone()), true, format.into(), out.to_string_lossy().into(), None, Carrying::new()).unwrap();
+        assert!(std::path::Path::new(&r.file.unwrap()).exists(), "{format}");
+    }
+    let md = scratch.path().join("Notas.md");
+    std::fs::write(&md, "# Notas\n\n- [ ] uno\n").unwrap();
+    let files = vec![md.to_string_lossy().to_string()];
+    assert!(loose_pages(files.clone()));
+    let r = nb.import_pages(files.clone(), None, scratch.path().to_string_lossy().into(), Carrying::new()).unwrap();
+    assert!(nb.page(r.page.unwrap()).is_ok());
+    let new = folio.import_notebook(files, "Otra".into(), scratch.path().to_string_lossy().into(), Carrying::new()).unwrap();
+    assert!(folio.open(new.notebook, None).is_ok());
+}

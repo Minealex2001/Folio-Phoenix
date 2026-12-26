@@ -33,6 +33,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
+import app.folio.core.CopyAt
 import app.folio.core.CanvasAct
 import app.folio.core.Clash
 import app.folio.core.ClashChoice
@@ -624,6 +625,78 @@ class Pictures {
         rest(1200)
         assertEquals("🚀", p().icon)
         assertEquals(listOf("🚀"), phone.likes.icons)
+    }
+
+    /** Backups, the password of the notebook, and what goes out of Folio and comes in. */
+    @Test
+    fun copies() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1500) }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with { fill(nb).first }
+        ui { phone.opened(nb) }
+        ui { phone.go(Place.Copies) }
+        val now = tr("data-backup-now-row")
+        screen.onNodeWithText(now).performClick()
+        rest(3000)
+        assertEquals(1, with { nb.copies(CopyAt.HERE) }.size)
+        phone.notice = null
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t) }
+            snap("copias-1")
+        }
+        theme = ""
+        screen.onAllNodesWithText(tr("mobile-task-today"), substring = true).onLast().performClick()
+        rest(1200)
+        snap("copias-2-una")
+        screen.onNodeWithText(tr("data-backup-restore-as-new")).performClick()
+        rest(2500)
+        snap("copias-3-restaurar")
+        screen.onNodeWithText(tr("data-backup-restore-short")).performClick()
+        rest(2500)
+        screen.onNodeWithText(tr("data-backup-open-now")).performClick()
+        rest(2500)
+        assertEquals(Place.Home, phone.place)
+        assert(phone.notebook!!.id() != nb.id())
+
+        // Its password: put, and asked for by what goes out.
+        ui { phone.go(Place.Lockup) }
+        screen.onNodeWithText(tr("shell-settings-encrypt")).performClick()
+        rest(1200)
+        snap("clave-1-poner")
+        val secret = java.util.UUID.randomUUID().toString()
+        fun type(label: String, text: String) { screen.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasContentDescription(tr(label))).performTextReplacement(text); rest(600) }
+        type("mobile-notebook-password", secret)
+        type("mobile-password-again", secret)
+        screen.onAllNodesWithText(tr("data-security-dlg-encrypt-title")).onLast().performClick()
+        rest(6000)
+        snap("clave-2-clave")
+        screen.onNodeWithText(tr("mobile-key-saved")).performClick()
+        rest(2000)
+        assertEquals(true, phone.secret)
+        ui { phone.go(Place.Lockup) }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t) }
+            snap("clave-3")
+        }
+        theme = ""
+        ui { phone.go(Place.Page(page)) }
+        assertEquals("Huerto", phone.page!!.title?.take(6))
+        ui { phone.go(Place.Settings) }
+        screen.onNodeWithText(tr("data-impex-export-title")).performScrollTo()
+        snap("ajustes-libreta")
+        screen.onNodeWithText(tr("data-impex-export-title")).performClick()
+        rest(1000)
+        snap("exportar-1")
+        type("data-impex-export-pw", secret)
+        screen.onAllNodesWithText(tr("data-impex-export-title")).onLast().performClick()
+        rest(3000)
+        snap("exportar-2-hecho")
     }
 
     @Test

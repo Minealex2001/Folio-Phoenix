@@ -18,6 +18,9 @@ pub enum Problem {
     /// The account is being deleted: it can still be kept ([`crate::Folio::keep_account`]).
     #[error("{text}")]
     Deleting { text: String },
+    /// The file of a notebook is: there may be a backup, and something of it can be read ([`crate::Folio::rescue`]).
+    #[error("{text}")]
+    Damaged { text: String },
     #[error("{text}")]
     Other { text: String },
 }
