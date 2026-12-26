@@ -409,6 +409,34 @@ class Pictures {
         }
     }
 
+    /** A page from a template, one kept as a template, and a copy of a page. */
+    @Test
+    fun stencils() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val (nb, page) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").let { it to fill(it).first } } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        ui { phone.opened(nb) }
+        runBlocking { withContext(app.calls) { nb.saveTemplate(page, "Mi huerto") } }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t); phone.stencils = true }
+            snap("stencils")
+            // (the page of the turn before is behind, with the same name)
+            screen.onAllNodesWithText("Mi huerto").onLast().performClick()
+            rest(1500)
+            assertEquals(false, phone.stencils)
+            assertEquals("Mi huerto", phone.page?.title)
+            assertEquals(true, phone.page!!.id != page && phone.page!!.lines.size > 5)
+            snap("stencils-page")
+        }
+        theme = ""
+        ui { phone.duplicatePage(page) }
+        assertEquals("Huerto (copia)", phone.page?.title)
+        snap("stencils-copy")
+    }
+
     @Test
     fun people() {
         val app = screen.activity.application as FolioPhone
