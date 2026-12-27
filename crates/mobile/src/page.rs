@@ -46,6 +46,8 @@ pub struct BlockRow {
     pub language: Option<String>,
     /// How much of the width a picture takes, of 1.
     pub wide: f32,
+    /// A film, a sound or a PDF: whether it is seen in the page. `None`: it cannot be.
+    pub seen: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -211,6 +213,7 @@ pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
                 scale: look.scale,
                 language: (b.kind == "code").then(|| folio_interop::code::effective_language(b.extra.get("codeLanguage").and_then(Value::as_str)).to_string()),
                 wide: b.extra.get("imageWidth").and_then(Value::as_f64).map_or(1., |w| w as f32).clamp(crate::put::NARROW, 1.),
+                seen: crate::pdf::seen(b),
                 label: if known || b.kind == "divider" { String::new() } else { label(b) },
             }
         })

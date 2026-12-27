@@ -3545,6 +3545,7 @@ dependencies = [
  "folio-mcp",
  "folio-meeting",
  "folio-music",
+ "folio-pdf",
  "folio-quill",
  "folio-secrets",
  "folio-store",
@@ -3590,6 +3591,7 @@ dependencies = [
 name = "folio-pdf"
 version = "0.1.0"
 dependencies = [
+ "folio-core",
  "hayro",
 ]
 

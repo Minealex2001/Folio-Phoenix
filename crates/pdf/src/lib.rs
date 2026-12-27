@@ -13,7 +13,7 @@ use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
-pub use marks::{Mark, MarkKind};
+pub use marks::{Mark, MarkKind, as_is, written};
 pub use text::{PageText, fold};
 
 /// The longest side of a picture, in pixels.

@@ -149,6 +149,17 @@ El núcleo está en `crates/mobile/src/rich.rs`; la interfaz, en `ui/Things.kt` 
 - **Columnas y botón de plantilla** (`inner.rs`, `ui/Inner.kt`): las columnas se ven una debajo de otra; al tocar una se escribe en su hoja. El botón pone lo que tiene
   debajo, en un solo paso de deshacer, y con el lápiz se cambia. Marcadores, contenido web y páginas incrustadas llevan a su sitio.
 
+### Dentro de la página (2026-12-27)
+
+`crates/mobile/src/pdf.rs` y `ui/Media.kt`. «Ver en la página» y «Como archivo», en el menú del bloque, como en el escritorio
+(campo `inPage`): el vídeo y el audio se ven ahí de serie, el PDF no.
+
+- **Vídeo y audio**: el reproductor de Android sobre una copia prestada (`Lent`), que se hace al tocar «Reproducir» y se borra al
+  dejar de verse. Suena uno solo a la vez. Velocidad, silencio y pantalla completa.
+- **PDF**: en la página, una hoja y las flechas; entero (`Place.Paper`), con zoom, buscar, elegir texto manteniendo pulsado y
+  copiarlo, y traer a la página los subrayados o todo el texto. Lo dibuja `folio-pdf`, el mismo del escritorio.
+- Probado con las pantallas simuladas (`Pictures.media`) y la prueba del núcleo; ningún vídeo se ha visto en un teléfono.
+
 ## Compartir hacia Folio y fotos
 
 `SharedActivity` recibe texto, enlaces, imágenes y cualquier otro archivo de otras apps y se los pasa a la única ventana de Folio (una segunda abriría la libreta dos

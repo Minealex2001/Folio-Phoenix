@@ -8,6 +8,7 @@ publish = false
 # left on it. No GPUI and no files: the app gives it the bytes.
 
 [dependencies]
+folio-core = { path = "../core" }
 # PDF renderer in pure Rust, also in a browser. MIT OR Apache-2.0. https://github.com/LaurenzV/hayro
 hayro = "0.10"
 

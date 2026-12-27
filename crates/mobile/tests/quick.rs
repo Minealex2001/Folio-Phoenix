@@ -688,3 +688,69 @@ fn files_in_folders() {
     nb.undo(page.clone()).unwrap();
     assert_eq!(look(None, "").folders.len(), 1);
 }
+
+/// A PDF of one page made by hand: two lines of text, the first one highlighted, and a note.
+fn sample(extra: &str) -> Vec<u8> {
+    let content = "BT /F1 20 Tf 50 700 Td (Hola mundo) Tj 0 -30 Td (Segunda l\\355nea) Tj ET";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> {extra} >>"),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
+    ];
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut at = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        at.push(out.len());
+        out.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).bytes());
+    }
+    let xref = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", at.len() + 1).bytes());
+    at.iter().for_each(|a| out.extend(format!("{a:010} 00000 n \n").bytes()));
+    out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF", at.len() + 1).bytes());
+    out
+}
+
+const MARKS: &str = "/Annots [ << /Type /Annot /Subtype /Text /Rect [300 600 320 620] /Contents (Preguntar a Eva) >> \
+    << /Type /Annot /Subtype /Highlight /Rect [50 695 160 720] /QuadPoints [50 720 95 720 50 695 95 695] /C [1 0.9 0] /Contents <FEFF00A1004F006A006F0021> >> \
+    << /Type /Annot /Subtype /Link /Rect [0 0 10 10] >> ]";
+
+#[test]
+fn a_pdf_is_seen_in_its_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().join("d").to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Obra".into()).unwrap();
+    let put = |name: &str, bytes: &[u8]| {
+        let at = dir.path().join(name);
+        std::fs::write(&at, bytes).unwrap();
+        nb.add_file(page.clone(), None, at.to_str().unwrap().into(), name.into()).unwrap();
+        nb.page(page.clone()).unwrap().rows.into_iter().find(|r| r.id == name).unwrap()
+    };
+    let r = put("plano.pdf", &sample(MARKS));
+    // A PDF is a card until it is asked for; a sound plays there from the first.
+    assert_eq!((r.seen, put("voz.mp3", b"x").seen, put("lista.zip", b"x").seen), (Some(false), Some(true), None));
+    let seen = |id: &str| nb.page(page.clone()).unwrap().rows.into_iter().find(|r| r.id == id).unwrap().seen;
+    nb.see_in_page(page.clone(), "plano.pdf".into(), true).unwrap();
+    nb.see_in_page(page.clone(), "voz.mp3".into(), false).unwrap();
+    assert_eq!((seen("plano.pdf"), seen("voz.mp3")), (Some(true), Some(false)));
+    nb.see_in_page(page.clone(), "plano.pdf".into(), false).unwrap();
+    assert_eq!(seen("plano.pdf"), Some(false));
+
+    let d = nb.pdf(r.file.unwrap()).unwrap();
+    assert_eq!(d.sizes(), [PdfSize { width: 600., height: 800. }]);
+    let p = d.draw(0, 0.5).unwrap();
+    assert_eq!((p.width, p.height, p.rgba.len()), (300, 400, 300 * 400 * 4));
+    assert!(d.draw(4, 1.).is_none());
+    assert_eq!((d.find("LINEA".into()).len(), d.find("nada".into()).len()), (1, 0));
+    assert!(d.pick(0, 0., 95., 90., 128.).unwrap().text.starts_with("Hola mundo"));
+    assert_eq!(d.left_on_it(), PdfMarks { marks: 1, notes: 1 });
+    // Its marks, under it, and its text.
+    assert_eq!(nb.bring_pdf(page.clone(), "plano.pdf".into(), d.clone(), true).unwrap(), 3);
+    let rows = nb.page(page.clone()).unwrap().rows;
+    let at = rows.iter().position(|r| r.id == "plano.pdf").unwrap();
+    assert_eq!(rows[at + 1..at + 4].iter().map(|r| (r.kind.as_str(), r.text.as_str())).collect::<Vec<_>>(), [("quote", "Hola (pág. 1)"), ("paragraph", "¡Ojo!"), ("paragraph", "Preguntar a Eva (pág. 1)")]);
+    assert_eq!(nb.bring_pdf(page.clone(), "plano.pdf".into(), d, false).unwrap(), 1);
+    assert!(nb.pdf(put("roto.pdf", b"hola").file.unwrap()).is_err());
+}

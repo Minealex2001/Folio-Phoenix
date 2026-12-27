@@ -174,7 +174,7 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
             "equation", "mermaid" -> Drawn(phone, page, l, still)
             "column_list" -> if (still) Told(r) else Columns(phone, page, l)
             "template_button" -> if (still) Told(r) else TemplateButton(phone, page, l)
-            "file", "audio", "video" -> if (r.file == null && r.way != null) Way(phone, r) else FileCard(phone, r)
+            "file", "audio", "video" -> if (r.file == null && r.way != null) Way(phone, r) else if (r.seen == true && r.kind == "video") Film(phone, r) else if (r.seen == true && r.kind == "file") PdfInPage(phone, page, r) else FileCard(phone, r)
             else -> if (r.way != null) Way(phone, r) else if (r.writable || r.label.isEmpty()) Words(phone, page, l) else Told(r)
         }
     }

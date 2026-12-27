@@ -20,6 +20,7 @@ folio-mcp = { path = "../mcp" }
 folio-meeting = { path = "../meeting" }
 folio-connect = { path = "../connect" }
 folio-music = { path = "../music" }
+folio-pdf = { path = "../pdf" }
 folio-accounts = { path = "../accounts" }
 folio-interop = { path = "../interop" }
 folio-web = { path = "../web" }

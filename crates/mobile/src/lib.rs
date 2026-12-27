@@ -8,6 +8,7 @@
 mod accounts;
 mod links;
 mod music;
+mod pdf;
 mod about;
 mod cloud;
 mod calendar;
@@ -61,6 +62,7 @@ pub use shelf::Shelved;
 pub use talk::{Remark, Spoken, Talk};
 pub use update::{Checked, Fetching, NewVersion, Updates};
 pub use widgets::{BoardAt, NotebookHere};
+pub use pdf::{Pdf, PdfBox, PdfHit, PdfMarks, PdfPick, PdfPicture, PdfSize};
 pub use music::{MusicFound, MusicKind, MusicLine, MusicNow, MusicOrder, MusicPlace, MusicRepeat, MusicShelf, MusicSign, MusicSongs, MusicState, MusicTrack, MusicWhich, MusicWords, Tunes, music_address, music_open};
 pub use links::{LinkBoard, LinkChan, LinkConn, LinkDesk, LinkEvent, LinkKind, LinkPair, LinkPick, LinkPill, LinkSaid, LinkSetup, LinkSpot, LinkStates, Links};
 pub use accounts::{CalAccount, CalClash, CalEvery, CalFound, CalHealth, CalKind, CalLinks, CalLook, CalOffer, CalPart, CalRead, CalSign, CalSigned, CalSub, CalWhich};

@@ -395,6 +395,7 @@ fun BlockMenu(phone: Phone, page: PageState, l: Line, onClose: () -> Unit) {
             if (l.row.kind == "image" && l.row.picture != null && page.writable) Row(Modifier.padding(12.dp, 6.dp), Arrangement.spacedBy(6.dp)) {
                 for (w in listOf(.25f, .5f, .75f, 1f)) Chip("${(w * 100).toInt()} %", on = kotlin.math.abs(l.row.wide - w) < .01f) { onClose(); page.within { setPictureWidth(page.id, l.id, w) } }
             }
+            l.row.seen?.let { on -> if (page.writable) Ask(tr(if (on) "media-as-file" else "media-in-page"), if (on) "file-text" else "eye") { onClose(); page.within { seeInPage(page.id, l.id, !on) } } }
             Ask(tr("mobile-move-to"), "move") { away = true }
             Ask(tr("mobile-duplicate"), "copy") { onClose(); page.duplicate(setOf(l.id)) }
             if (l.row.twins == 0u && page.writable && (words || l.row.kind in TWINS)) Ask(tr("editor-synced-make"), "refresh-cw") { twin = true }

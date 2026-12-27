@@ -581,6 +581,79 @@ class Pictures {
         srv.stop(0)
     }
 
+    /** A PDF made by hand, of three leaves, with a highlight and a note in the first. */
+    private fun pdf(file: java.io.File) {
+        val leaves = listOf(listOf("Informe de la obra", "La cubierta se cambia en marzo.", "El presupuesto incluye la retirada."), listOf("Materiales", "Teja curva y canalones de cobre.", "La cubierta lleva aislante."), listOf("Plazos", "Seis semanas desde la firma."))
+        val marks = "/Annots [ << /Type /Annot /Subtype /Highlight /Rect [50 640 330 665] /QuadPoints [50 665 330 665 50 640 330 640] /C [1 0.9 0] /Contents (Confirmar fecha) >> << /Type /Annot /Subtype /Text /Rect [300 500 320 520] /Contents (Llamar) >> ]"
+        val all = mutableListOf("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [${leaves.indices.joinToString(" ") { "${4 + it * 2} 0 R" }}] /Count ${leaves.size} >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+        leaves.forEachIndexed { i, l ->
+            val text = "BT /F1 26 Tf 50 720 Td (${l[0]}) Tj /F1 18 Tf " + l.drop(1).joinToString(" ") { "0 -${if (it == l[1]) 75 else 30} Td ($it) Tj" } + " ET"
+            all.add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents ${5 + i * 2} 0 R /Resources << /Font << /F1 3 0 R >> >> ${if (i == 0) marks else ""} >>")
+            all.add("<< /Length ${text.length} >>\nstream\n$text\nendstream")
+        }
+        val out = StringBuilder("%PDF-1.4\n")
+        val at = all.mapIndexed { i, o -> out.length.also { out.append("${i + 1} 0 obj\n$o\nendobj\n") } }
+        val x = out.length
+        out.append("xref\n0 ${all.size + 1}\n0000000000 65535 f \n")
+        at.forEach { out.append("%010d 00000 n \n".format(it)) }
+        out.append("trailer\n<< /Size ${all.size + 1} /Root 1 0 R >>\nstartxref\n$x\n%%EOF")
+        file.writeBytes(out.toString().toByteArray(Charsets.ISO_8859_1))
+    }
+
+    /** Seen in the page: a PDF, a film and a sound. */
+    @Test
+    fun media() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        val page = runBlocking {
+            withContext(app.calls) {
+                nb.createPage(null, "La obra").also { p ->
+                    val f = java.io.File(app.cacheDir, "Informe.pdf").also { pdf(it) }
+                    nb.addFile(p, null, f.path, "doc")
+                    for ((n, i) in listOf("Visita.mp4" to "film", "Nota de voz.m4a" to "voice")) nb.addFile(p, null, java.io.File(app.cacheDir, n).apply { writeBytes(ByteArray(4000)) }.path, i)
+                }
+            }
+        }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest() }
+        fun until(f: () -> Boolean) { repeat(60) { if (!f()) rest(200) }; assertTrue(f()) }
+        fun has(text: String) = screen.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        org.robolectric.shadows.ShadowMediaPlayer.setMediaInfoProvider { org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(84_000, 0) }
+        ui { phone.likes.theme("dark"); phone.opened(nb); phone.go(Place.Page(page)) }
+        rest(1500)
+        theme = "dark-"
+        snap("media-cards")
+        ui { phone.page!!.within { seeInPage(page, "doc", true) } }
+        until { has(trOf("media-pdf-page-of", mapOf("page" to "1", "pages" to "3"))) }
+        rest(1500)
+        snap("media-pdf")
+        screen.onNodeWithContentDescription(tr("media-pdf-next")).performClick()
+        until { has(trOf("media-pdf-page-of", mapOf("page" to "2", "pages" to "3"))) }
+        screen.onNodeWithText("Informe.pdf").assertExists()
+        screen.onNodeWithText("Nota de voz.m4a").performScrollTo().performClick()
+        until { screen.onAllNodesWithContentDescription(tr("media-mute")).fetchSemanticsNodes().isNotEmpty() }
+        rest(800)
+        snap("media-sound")
+        ui { phone.go(Place.Paper(page, "doc", phone.page!!.lines.first { it.id == "doc" }.row.file!!, "Informe.pdf")) }
+        until { screen.onNodeWithContentDescription(tr("media-pdf-find")).fetchSemanticsNode().config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Disabled) == null }
+        rest(1500)
+        screen.onNodeWithContentDescription(tr("media-pdf-find")).performClick()
+        rest()
+        screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0].performTextInput("cubierta")
+        until { screen.mainClock.advanceTimeBy(350); has(trOf("media-pdf-hit-of", mapOf("hit" to "1", "hits" to "2"))) }
+        rest(1500)
+        snap("media-pdf-find")
+        screen.onNodeWithContentDescription(tr("mobile-more")).performClick()
+        until { has(tr("media-pdf-bring")) }
+        rest(600)
+        snap("media-pdf-menu")
+        screen.onNodeWithText(tr("media-pdf-bring")).performClick()
+        until { phone.place == Place.Page(page) && phone.page!!.lines.count { it.row.kind == "quote" } == 1 }
+        rest(1200)
+        snap("media-pdf-marks")
+    }
+
     /** Spotify, against one of here (its address, in `build.gradle.kts`). */
     @Test
     fun music() {

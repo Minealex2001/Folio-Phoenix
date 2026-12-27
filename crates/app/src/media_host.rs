@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use folio_i18n::{tr, tr_static};
-use folio_pdf::{Mark, MarkKind};
+use folio_pdf::Mark;
 use gpui::{AnimationExt, AnyElement, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, Pixels, Styled, Subscription, Window, canvas, div, prelude::*, px};
 use serde_json::{Map, Value};
 
@@ -124,27 +124,9 @@ fn one(kind: &str, text: String) -> folio_core::Block {
     folio_core::Block { id: crate::ids::uuid_v4(), kind: kind.into(), text, depth: 0, checked: None, extra: Map::new() }
 }
 
-/// Text as it is, whatever signs it has.
-fn as_is(text: &str) -> String {
-    folio_core::spans_to_inline(&[folio_core::Span { text: text.trim().into(), marks: Default::default(), link: None }])
-}
-
-/// What a PDF's marks are in the page: what was marked, as a quote; what was written about it, under it.
+/// What a PDF's marks are in the page.
 pub fn blocks_of(marks: &[Mark]) -> Vec<folio_core::Block> {
-    let mut out = Vec::new();
-    for m in marks {
-        let at = tr!("media-pdf-at-page", page = m.page + 1);
-        let (quote, note) = (as_is(&m.quote), as_is(&m.note));
-        if m.kind != MarkKind::Note && !quote.is_empty() {
-            out.push(one("quote", format!("{quote} ({at})")));
-            if !note.is_empty() {
-                out.push(one("paragraph", note));
-            }
-        } else if !note.is_empty() {
-            out.push(one("paragraph", format!("{note} ({at})")));
-        }
-    }
-    out
+    folio_pdf::written(marks, |page| tr!("media-pdf-at-page", page = page)).into_iter().map(|(kind, text)| one(kind, text)).collect()
 }
 
 impl PageView {
@@ -295,7 +277,7 @@ impl PageView {
                 if lines.is_empty() {
                     cx.emit(crate::page::PageEvent::Notice { message: tr!("media-pdf-no-text"), error: false, open: None });
                 }
-                let items = lines.iter().map(|l| one("paragraph", as_is(l))).collect();
+                let items = lines.iter().map(|l| one("paragraph", folio_pdf::as_is(l))).collect();
                 p.write_under(uid, items, window, cx);
             })
             .ok();
@@ -395,6 +377,8 @@ impl PageView {
 
 #[cfg(test)]
 mod tests {
+    use folio_pdf::MarkKind;
+
     use super::*;
 
     fn file(url: &str, extra: &str) -> DocBlock {

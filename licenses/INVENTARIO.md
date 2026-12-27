@@ -13,8 +13,8 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 | folio | 592 | 619 | 724 | 561 | — |
 | folio-meeting-worker | 85 | 85 | 82 | — | — |
 | folio-llm-worker | 29 | 27 | 27 | — | — |
-| folio-android | — | — | — | — | 467 |
-| total (sin repetir) | | | | | 835 crates |
+| folio-android | — | — | — | — | 494 |
+| total (sin repetir) | | | | | 836 crates |
 
 ## Licencias elegidas (crates)
 
@@ -34,7 +34,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ISC | 4 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 691 |
+| MIT | 692 |
 | MIT OR Apache-2.0 | 26 |
 | MPL-2.0 | 16 |
 | Unicode-3.0 | 25 |
@@ -68,6 +68,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | allsorts-azul | 0.17.4 | Apache-2.0 | todos | folio, folio-android | https://github.com/fschutt/allsorts-azul |
 | alsa | 0.11.0 | Apache-2.0 OR MIT | linux | folio, folio-meeting-worker | https://github.com/diwic/alsa-rs |
 | alsa-sys | 0.4.0 | MIT | linux | folio, folio-meeting-worker | https://github.com/diwic/alsa-sys |
+| android_system_properties | 0.1.7 | MIT OR Apache-2.0 | android | folio-android | https://github.com/nical/android_system_properties |
 | anyhow | 1.0.105 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/dtolnay/anyhow |
 | append-only-bytes | 0.1.12 | MIT | todos | folio, folio-android | https://github.com/zxch3n/append-only-bytes |
 | apple-native-keyring-store | 1.0.3 | MIT OR Apache-2.0 | macos | folio | https://github.com/open-source-cooperative/apple-native-keyring-store.git |
@@ -124,7 +125,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | block-padding | 0.4.2 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/RustCrypto/utils |
 | block2 | 0.6.2 | MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
 | blocking | 1.7.0 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/blocking |
-| brotli | 8.0.4 | BSD-3-Clause AND MIT | linux, macos, web, windows | folio | https://github.com/dropbox/rust-brotli |
+| brotli | 8.0.4 | BSD-3-Clause AND MIT | todos | folio, folio-android | https://github.com/dropbox/rust-brotli |
 | brotli-decompressor | 5.0.3 | BSD-3-Clause OR MIT | todos | folio, folio-android | https://github.com/dropbox/rust-brotli-decompressor |
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 | web | folio | https://github.com/fitzgen/bumpalo |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/Lokathor/bytemuck |
@@ -149,7 +150,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | cmov | 0.5.4 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/RustCrypto/utils |
 | cobs | 0.3.0 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/jamesmunns/cobs.rs |
 | codespan-reporting | 0.13.1 | Apache-2.0 | linux, web | folio | https://github.com/brendanzab/codespan |
-| color | 0.3.3 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/linebender/color |
+| color | 0.3.3 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/linebender/color |
 | color_quant | 1.1.0 | MIT | todos | folio, folio-android | https://github.com/image-rs/color_quant.git |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/smol-rs/concurrent-queue |
 | console_error_panic_hook | 0.1.7 | Apache-2.0 OR MIT | web | folio | https://github.com/rustwasm/console_error_panic_hook |
@@ -240,7 +241,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | equivalent | 1.0.3 | Apache-2.0 OR MIT | todos | folio, folio-android, folio-llm-worker, folio-meeting-worker | https://github.com/indexmap-rs/equivalent |
 | errno | 0.3.15 | MIT OR Apache-2.0 | android, linux, macos | folio, folio-android | https://github.com/lambda-fairy/rust-errno |
 | etagere | 0.2.15 | MIT OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/nical/etagere |
-| euclid | 0.22.14 | MIT OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/servo/euclid |
+| euclid | 0.22.14 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/servo/euclid |
 | event-listener | 5.4.2 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/smol-rs/event-listener |
 | event-listener-strategy | 0.5.4 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/smol-rs/event-listener-strategy |
 | exr | 1.74.3 | BSD-3-Clause | linux, macos, web, windows | folio | https://github.com/johannesvollmer/exrs |
@@ -250,11 +251,11 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/smol-rs/fastrand |
 | fax | 0.2.7 | MIT | linux, macos, web, windows | folio | https://github.com/pdf-rs/fax |
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/image-rs/fdeflate |
-| fearless_simd | 1.4.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/linebender/fearless_simd |
-| fearless_simd_macros | 0.1.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/linebender/fearless_simd |
+| fearless_simd | 1.4.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/linebender/fearless_simd |
+| fearless_simd_macros | 0.1.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/linebender/fearless_simd |
 | ff | 0.13.1 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/zkcrypto/ff |
 | filedescriptor | 0.8.3 | MIT | linux | folio | https://github.com/wezterm/wezterm |
-| filetime | 0.2.30 | MIT OR Apache-2.0 | linux, macos, windows | folio | https://github.com/alexcrichton/filetime |
+| filetime | 0.2.30 | MIT OR Apache-2.0 | android, linux, macos, windows | folio, folio-android | https://github.com/alexcrichton/filetime |
 | fixedbitset | 0.5.9 | MIT OR Apache-2.0 | linux | folio | https://github.com/petgraph/fixedbitset |
 | flagset | 0.4.7 | Apache-2.0 | todos | folio, folio-android | https://github.com/enarx/flagset |
 | flate2 | 1.1.11 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/rust-lang/flate2-rs |
@@ -322,7 +323,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | gpui_util | 0.3.0 | Apache-2.0 | linux, macos, web, windows | folio | https://github.com/zed-industries/gpui |
 | grid | 1.0.1 | MIT | todos | folio, folio-android | https://github.com/becheran/grid |
 | group | 0.13.0 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/zkcrypto/group |
-| guillotiere | 0.7.0 | MIT OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/nical/guillotiere |
+| guillotiere | 0.7.0 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/nical/guillotiere |
 | half | 2.7.1 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/VoidStarKat/half-rs |
 | harfrust | 0.12.0 | MIT | todos | folio, folio-android | https://github.com/harfbuzz/harfrust |
 | harfrust | 0.5.2 | MIT | linux, web | folio | https://github.com/harfbuzz/harfrust |
@@ -333,15 +334,15 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | hashbrown | 0.16.1 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/rust-lang/hashbrown |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | todos | folio, folio-android, folio-llm-worker, folio-meeting-worker | https://github.com/rust-lang/hashbrown |
 | hashlink | 0.12.3 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/djc/hashlink |
-| hayro | 0.10.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/LaurenzV/hayro |
-| hayro-ccitt | 0.6.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/LaurenzV/hayro |
-| hayro-cmap | 0.1.2 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/LaurenzV/hayro |
-| hayro-font | 0.6.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/LaurenzV/hayro |
-| hayro-interpret | 0.10.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/LaurenzV/hayro |
-| hayro-jbig2 | 0.5.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/LaurenzV/hayro |
-| hayro-jpeg2000 | 0.6.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/LaurenzV/hayro |
-| hayro-postscript | 0.2.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/LaurenzV/hayro |
-| hayro-syntax | 0.10.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/LaurenzV/hayro |
+| hayro | 0.10.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/LaurenzV/hayro |
+| hayro-ccitt | 0.6.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/LaurenzV/hayro |
+| hayro-cmap | 0.1.2 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/LaurenzV/hayro |
+| hayro-font | 0.6.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/LaurenzV/hayro |
+| hayro-interpret | 0.10.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/LaurenzV/hayro |
+| hayro-jbig2 | 0.5.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/LaurenzV/hayro |
+| hayro-jpeg2000 | 0.6.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/LaurenzV/hayro |
+| hayro-postscript | 0.2.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/LaurenzV/hayro |
+| hayro-syntax | 0.10.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/LaurenzV/hayro |
 | heapless | 0.7.17 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/japaric/heapless |
 | heapless | 0.9.4 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/rust-embedded/heapless |
 | heck | 0.4.1 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/withoutboats/heck |
@@ -360,7 +361,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | httparse | 1.10.1 | MIT OR Apache-2.0 | todos | folio, folio-android, folio-llm-worker, folio-meeting-worker | https://github.com/seanmonstar/httparse |
 | httpdate | 1.0.4 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/pyfisch/httpdate |
 | hybrid-array | 0.4.16 | MIT OR Apache-2.0 | todos | folio, folio-android, folio-meeting-worker | https://github.com/RustCrypto/hybrid-array |
-| iana-time-zone | 0.1.65 | MIT OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/strawlab/iana-time-zone |
+| iana-time-zone | 0.1.65 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/strawlab/iana-time-zone |
 | icu_collections | 2.4.0 | Unicode-3.0 | todos | folio, folio-android | https://github.com/unicode-org/icu4x |
 | icu_locale_core | 2.4.0 | Unicode-3.0 | todos | folio, folio-android | https://github.com/unicode-org/icu4x |
 | icu_locale_fallback | 2.4.0 | Unicode-3.0 | linux, macos, web, windows | folio | https://github.com/unicode-org/icu4x |
@@ -411,7 +412,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | libspa | 0.10.1 | MIT | linux | folio, folio-meeting-worker | https://gitlab.freedesktop.org/pipewire/pipewire-rs |
 | libspa-sys | 0.10.1 | MIT | linux | folio, folio-meeting-worker | https://gitlab.freedesktop.org/pipewire/pipewire-rs |
 | libsqlite3-sys | 0.41.0 | MIT | todos | folio, folio-android | https://github.com/rusqlite/rusqlite |
-| linebender_resource_handle | 0.1.1 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/linebender/raw_resource_handle |
+| linebender_resource_handle | 0.1.1 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/linebender/raw_resource_handle |
 | link-section | 0.19.4 | Apache-2.0 OR MIT | macos | folio | https://github.com/mmastrac/linktime |
 | linktime-proc-macro | 0.2.3 | Apache-2.0 OR MIT | macos | folio | https://github.com/mmastrac/linktime |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | android, linux | folio, folio-android, folio-meeting-worker | https://github.com/sunfishcode/linux-raw-sys |
@@ -519,7 +520,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | pathfinder_geometry | 0.5.1 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/servo/pathfinder |
 | pathfinder_simd | 0.5.7 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/servo/pathfinder |
 | pbkdf2 | 0.13.0 | MIT OR Apache-2.0 | linux | folio | https://github.com/RustCrypto/password-hashes |
-| peniko | 0.6.1 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/linebender/peniko |
+| peniko | 0.6.1 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/linebender/peniko |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | todos | folio, folio-android, folio-llm-worker, folio-meeting-worker | https://github.com/servo/rust-url/ |
 | petgraph | 0.8.3 | MIT OR Apache-2.0 | linux | folio | https://github.com/petgraph/petgraph |
 | phc | 0.6.1 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/RustCrypto/formats |
@@ -531,7 +532,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | phf_macros | 0.14.0 | MIT | todos | folio, folio-android | https://github.com/rust-phf/rust-phf |
 | phf_shared | 0.13.1 | MIT | todos | folio, folio-android | https://github.com/rust-phf/rust-phf |
 | phf_shared | 0.14.0 | MIT | todos | folio, folio-android | https://github.com/rust-phf/rust-phf |
-| pic-scale | 0.7.18 | BSD-3-Clause OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/awxkee/pic-scale |
+| pic-scale | 0.7.18 | BSD-3-Clause OR Apache-2.0 | todos | folio, folio-android | https://github.com/awxkee/pic-scale |
 | pico-args | 0.5.0 | MIT | todos | folio, folio-android | https://github.com/RazrFalcon/pico-args |
 | pin-project | 1.2.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/taiki-e/pin-project |
 | pin-project-internal | 1.2.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/taiki-e/pin-project |
@@ -560,7 +561,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | profiling-procmacros | 1.0.18 | MIT OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/aclysma/profiling |
 | pulldown-cmark | 0.13.6 | MIT | todos | folio, folio-android | https://github.com/raphlinus/pulldown-cmark |
 | pxfm | 0.1.30 | BSD-3-Clause OR Apache-2.0 | todos | folio, folio-android | https://github.com/awxkee/pxfm |
-| pxfm | 0.2.4 | BSD-3-Clause OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/awxkee/pxfm |
+| pxfm | 0.2.4 | BSD-3-Clause OR Apache-2.0 | todos | folio, folio-android | https://github.com/awxkee/pxfm |
 | qoi | 0.4.1 | MIT OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/aldanor/qoi-rust |
 | quick-error | 2.0.1 | MIT OR Apache-2.0 | todos | folio, folio-android | http://github.com/tailhook/quick-error |
 | quick-xml | 0.41.0 | MIT | linux | folio | https://github.com/tafia/quick-xml |
@@ -591,7 +592,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | rayon-core | 1.13.0 | MIT OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/rayon-rs/rayon |
 | read-fonts | 0.37.0 | MIT OR Apache-2.0 | linux, web | folio | https://github.com/googlefonts/fontations |
 | read-fonts | 0.41.0 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/googlefonts/fontations |
-| read-fonts | 0.47.0 | MIT OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/googlefonts/fontations |
+| read-fonts | 0.47.0 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/googlefonts/fontations |
 | ref-cast | 1.0.27 | MIT OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/dtolnay/ref-cast |
 | ref-cast-impl | 1.0.27 | MIT OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/dtolnay/ref-cast |
 | regex | 1.13.2 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/rust-lang/regex |
@@ -657,7 +658,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | siphasher | 1.0.4 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/jedisct1/rust-siphash |
 | skrifa | 0.40.0 | MIT OR Apache-2.0 | linux, web | folio | https://github.com/googlefonts/fontations |
 | skrifa | 0.44.0 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/googlefonts/fontations |
-| skrifa | 0.50.0 | MIT OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/googlefonts/fontations |
+| skrifa | 0.50.0 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/googlefonts/fontations |
 | slab | 0.4.12 | MIT | todos | folio, folio-android | https://github.com/tokio-rs/slab |
 | slotmap | 1.1.1 | Zlib | todos | folio, folio-android | https://github.com/orlp/slotmap |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 | todos | folio, folio-android, folio-meeting-worker | https://github.com/smallvec/smallvec |
@@ -690,7 +691,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | system-fonts | 0.1.2 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/yijehyung/system-fonts |
 | taffy | 0.10.1 | MIT | todos | folio, folio-android | https://github.com/DioxusLabs/taffy |
 | taffy | 0.16.1 | MIT | linux, macos, web, windows | folio | https://github.com/DioxusLabs/taffy |
-| tar | 0.4.46 | MIT OR Apache-2.0 | linux, macos, windows | folio | https://github.com/composefs/tar-rs |
+| tar | 0.4.46 | MIT OR Apache-2.0 | android, linux, macos, windows | folio, folio-android | https://github.com/composefs/tar-rs |
 | target-features | 0.1.6 | MIT OR Apache-2.0 | linux, macos, windows | folio | https://github.com/calebzulawski/target-features |
 | task-local | 0.1.1 | MIT OR Apache-2.0 | linux | folio | https://github.com/BugenZhao/task-local |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/Stebalien/tempfile |
@@ -762,8 +763,8 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | utf8_iter | 1.1.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/hsivonen/utf8_iter |
 | utf_types | 1.0.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/hsivonen/utf_types |
 | uuid | 1.29.3 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/uuid-rs/uuid |
-| vello_common | 0.4.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/linebender/vello |
-| vello_cpu | 0.4.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/linebender/vello |
+| vello_common | 0.4.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/linebender/vello |
+| vello_cpu | 0.4.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/linebender/vello |
 | voprf | 0.5.0 | MIT | todos | folio, folio-android | https://github.com/facebook/voprf/ |
 | waker-fn | 1.2.0 | Apache-2.0 OR MIT | linux, macos, web, windows | folio | https://github.com/smol-rs/waker-fn |
 | walkdir | 2.5.1 | Unlicense OR MIT | linux, macos | folio | https://github.com/BurntSushi/walkdir |
@@ -1158,7 +1159,6 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | x509-cert | 0.3.2 | Apache-2.0 OR MIT | linux, macos, web, windows |
 | folio | yasna | 0.6.0 | MIT OR Apache-2.0 | linux, macos, web, windows |
 | folio-android | aes-kw | 0.3.1 | MIT OR Apache-2.0 | android |
-| folio-android | android_system_properties | 0.1.7 | MIT OR Apache-2.0 | android |
 | folio-android | anstyle | 1.0.14 | MIT OR Apache-2.0 | android |
 | folio-android | askama | 0.16.1 | MIT OR Apache-2.0 | android |
 | folio-android | askama_derive | 0.16.1 | MIT OR Apache-2.0 | android |

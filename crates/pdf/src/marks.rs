@@ -7,6 +7,30 @@ use hayro::kurbo::{Affine, Point};
 
 use crate::{PageText, Rect};
 
+/// Text as it is, whatever signs it has.
+pub fn as_is(text: &str) -> String {
+    folio_core::spans_to_inline(&[folio_core::Span { text: text.trim().into(), marks: Default::default(), link: None }])
+}
+
+/// What marks are in a page of Folio, as a kind of block and its text: what was marked, as a quote; what was written
+/// about it, under it. `at` says a page, from 1.
+pub fn written(marks: &[Mark], at: impl Fn(usize) -> String) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for m in marks {
+        let at = at(m.page + 1);
+        let (quote, note) = (as_is(&m.quote), as_is(&m.note));
+        if m.kind != MarkKind::Note && !quote.is_empty() {
+            out.push(("quote", format!("{quote} ({at})")));
+            if !note.is_empty() {
+                out.push(("paragraph", note));
+            }
+        } else if !note.is_empty() {
+            out.push(("paragraph", format!("{note} ({at})")));
+        }
+    }
+    out
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkKind {
     Highlight,

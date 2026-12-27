@@ -94,10 +94,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What a block that is only shown says of itself, without its kind. */
-private val BlockRow.name get() = label.substringAfter(" · ", "").ifBlank { label }
+internal val BlockRow.name get() = label.substringAfter(" · ", "").ifBlank { label }
 
 @Composable
-private fun Modifier.box() = RoundedCornerShape(14.dp).let { s -> fillMaxWidth().padding(vertical = 6.dp).clip(s).background(colors.surface).border(1.dp, colors.line, s) }
+internal fun Modifier.box() = RoundedCornerShape(14.dp).let { s -> fillMaxWidth().padding(vertical = 6.dp).clip(s).background(colors.surface).border(1.dp, colors.line, s) }
 
 @Composable
 private fun Face(icon: String) = Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(colors.accentSoft), Alignment.Center) { Glyph(icon, null, size = 18.dp, tint = colors.accentText) }
@@ -111,8 +111,9 @@ fun FileCard(phone: Phone, r: BlockRow) {
     val scope = rememberCoroutineScope()
     val look by produceState<FileLook?>(null, r.file, phone.files) { value = r.file?.let { h -> withContext(phone.calls) { runCatching { phone.notebook?.file(h) }.getOrNull() } } }
     var busy by remember { mutableStateOf(false) }
-    var sound by remember { mutableStateOf<Sound?>(null) }
-    DisposableEffect(Unit) { onDispose { sound?.end() } }
+    val (s, ask) = movieOf(phone, r)
+    // «Como archivo»: with the application the person has for it.
+    val plays = r.kind == "audio" && r.seen != false
     val none = tr("mobile-file-no-app")
     val here = look?.here == true
     fun out(then: (java.io.File) -> Unit) {
@@ -131,37 +132,18 @@ fun FileCard(phone: Phone, r: BlockRow) {
             }
         }
     }
-    fun open() = if (r.kind == "audio") sound?.toggle() ?: out { f -> sound = runCatching { Sound(f) }.getOrNull()?.also { it.toggle() }; if (sound == null && !Lent.show(c, f, false)) phone.notice = none }
-    else out { if (!Lent.show(c, it, false)) phone.notice = none }
-    val s = sound
-    LaunchedEffect(s?.playing) { while (s?.playing == true) { s.look(); delay(200) } }
+    fun open() = if (plays) ask { it.toggle() } else out { if (!Lent.show(c, it, false)) phone.notice = none }
     Column(Modifier.box().clickable(role = Role.Button) { open() }.padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Face(if (r.kind == "audio") (if (s?.playing == true) "pause" else "play") else if (r.kind == "video") "video" else "file-text")
+            Face(if (plays) (if (s?.playing == true) "pause" else "play") else if (r.kind == "video") "video" else "file-text")
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(r.name, color = colors.strong, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 Text(if (here) Formatter.formatShortFileSize(c, look!!.bytes.toLong()) else tr("mobile-picture-coming"), color = colors.faint, maxLines = 1, style = MaterialTheme.typography.bodySmall)
             }
             if (here) IconBtn("share-2", tr("mobile-file-share"), size = 40.dp) { out { Lent.show(c, it, true) } }
         }
-        AnimatedVisibility(s != null) {
-            val at by animateFloatAsState(s?.part ?: 0f, label = "at")
-            Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(colors.chip)) { Box(Modifier.fillMaxWidth(at).fillMaxHeight().background(colors.accent)) }
-        }
+        AnimatedVisibility(s != null) { s?.let { SoundBar(it) } }
     }
-}
-
-/** A sound of a page. */
-private class Sound(file: java.io.File) {
-    private val p = MediaPlayer().apply { setDataSource(file.path); prepare(); setOnCompletionListener { playing = false; part = 0f; it.seekTo(0) } }
-    var playing by mutableStateOf(false)
-        private set
-    var part by mutableFloatStateOf(0f)
-        private set
-
-    fun toggle() { if (playing) p.pause() else p.start(); playing = !playing }
-    fun look() { if (playing) part = p.currentPosition.toFloat() / p.duration.coerceAtLeast(1) }
-    fun end() { playing = false; p.release() }
 }
 
 /** A way to somewhere: an address, or a page of Folio's. */
