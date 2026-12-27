@@ -13,7 +13,10 @@ use super::*;
 pub(crate) const LOOK: &str = "look";
 const AI: &str = "quill";
 const KEYS: &str = "keys";
-const LOOKS: [&str; 4] = ["app/appearance", "app/accent", "app/titleFont", "app/language"];
+const LOOKS: [&str; 11] = [
+    "app/appearance", "app/accent", "app/titleFont", "app/language", "app/homeHeader/scene", "app/homeHeader/tint", "app/homeHeader/motion", "app/homeLook", "app/homeWeather",
+    "meet/retention", "meet/skipSilence",
+];
 
 /// One of those the app keeps itself (`Likes.kt`), as JSON. Empty: as Folio comes.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -95,7 +98,7 @@ fn knows(k: &str, kept: &Kept) -> bool {
         || k == "quill/active"
         || k == "quill/instructions"
         || k.starts_with("quill/connections/")
-        || ["quill/permissions/", "quill/tasks/", "quill/usageLimits/", "quill/web/", "quill/cloud/"].iter().any(|p| k.starts_with(p))
+        || ["quill/permissions/", "quill/tasks/", "quill/usageLimits/", "quill/contextLevels/", "quill/externalMcp/", "quill/web/", "quill/cloud/"].iter().any(|p| k.starts_with(p))
         || k.strip_prefix(SECRET).is_some_and(|e| e.starts_with("quill/connection/") || e.starts_with("quill/web/"));
     let g = group(k);
     one && !kept.off.contains(g) && (g != KEYS || !kept.off.contains(AI))
@@ -280,6 +283,11 @@ fn value_of(k: &str, v: &str) -> Option<String> {
         ("app/accent", t) => Some(folio_i18n::tr(&format!("data-prefs-accent-{}", t.map_or("green", |t| if t.starts_with('#') { "own" } else { t })))),
         ("app/titleFont", t) => Some(if t == Some("sans") { "Sans" } else { "Serif" }.into()),
         ("app/language", t) => Some(t.and_then(folio_i18n::Lang::from_code).map_or_else(|| tr!("shell-settings-theme-system"), |l| l.native_name().to_string())),
+        ("app/homeHeader/scene", t) => Some(folio_i18n::tr(&format!("ui-scene-{}", t.unwrap_or("hills")))),
+        ("app/homeHeader/tint", t) => Some(folio_i18n::tr(&format!("ui-tint-{}", t.unwrap_or("accent")))),
+        ("app/homeWeather", _) => folio_weather::WeatherPrefs::from_json(&serde_json::from_str(v).ok()?).place.map(|p| p.name),
+        ("phone/homeParts", t) => t.map(crate::home::names),
+        ("meet/retention", t) => Some(t.and_then(folio_core::meeting::Retention::from_key).unwrap_or_default().label().to_string()),
         ("quill/active", _) => Some(serde_json::from_str::<Value>(v).ok()?["model"].as_str()?.to_string()),
         _ if v == "true" => Some(tr!("common-yes")),
         _ if v == "false" => Some(tr!("common-no")),
@@ -294,6 +302,11 @@ fn name_of(k: &str, v: &str) -> String {
         "app/accent" => tr!("shell-settings-accent"),
         "app/titleFont" => tr!("shell-settings-title-font"),
         "app/language" => tr!("language-title"),
+        "app/homeWeather" => tr!("shell-home-part-weather"),
+        "app/homeLook" | "phone/homeParts" => tr!("shell-home-arrange"),
+        _ if k.starts_with("app/homeHeader/") => tr!("shell-settings-home-header"),
+        "meet/retention" => tr!("meet-settings-keep-audio"),
+        "meet/skipSilence" => tr!("meet-page-skip"),
         "quill/instructions" => tr!("quillset-set-own"),
         "quill/active" => tr!("cloud-prefs-model"),
         "quill/cloud/eu" => tr!("quillset-cloud-eu"),
@@ -306,6 +319,7 @@ fn name_of(k: &str, v: &str) -> String {
             let p = serde_json::from_str::<Value>(v).ok().and_then(|v| Some(folio_llm::ProviderKind::from_id(v["provider"].as_str()?)?.label().to_string()));
             p.unwrap_or_else(|| tr!("cloud-prefs-connection"))
         }
+        _ if k.starts_with("quill/externalMcp/") => serde_json::from_str::<Value>(v).ok().and_then(|v| Some(v["name"].as_str()?.to_string())).unwrap_or_else(|| tr!("cloud-prefs-connection")),
         _ if k.starts_with(SECRET) => tr!("cloud-prefs-key"),
         _ => tr!("cloud-prefs-one"),
     }

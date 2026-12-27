@@ -5,6 +5,7 @@
 //! wrote, the connection came back) is told to a [`Listener`]. All texts come from `folio-i18n` ([`tr`]); errors say
 //! theirs already.
 
+mod about;
 mod cloud;
 mod calendar;
 mod carry;
@@ -17,8 +18,10 @@ mod drive;
 mod error;
 mod graph;
 mod history;
+mod home;
 mod inner;
 mod meeting;
+mod meeting_more;
 mod more;
 mod notebook;
 mod orders;
@@ -47,7 +50,9 @@ pub use props::{Named, PropAct, PropRow, prop_kinds, prop_seen};
 pub use carry::{Carried, Carrying, Imported, loose_pages};
 pub use copies::{CopyAt, CopyLook, CopyPlans, CopyRow, RescuedNow};
 pub use put::{CodeRun, Embedded, EmojiTab, WebPicture, code_language, code_languages, code_runs, emoji_find, emoji_tabs, is_markdown, today_words, web_address, web_picture};
+pub use home::{City, ClockLook, ClockSaid, DayWords, HomeDid, HomePiece, HomeSeen, HomeThing, WeatherChoice, WeatherDay, WeatherNow, WeatherSeen};
 pub use publish::{PageOut, PageSeen, PageWant, PagesOut, address_of, is_address, is_page_link};
+pub use team::{Crew, CrewBook, CrewCould, CrewEvent, CrewOwn, Duty, Enter};
 pub use settings::{Setting, SettingClash, SettingSaid, SettingsNow, Whose};
 pub use shelf::Shelved;
 pub use talk::{Remark, Spoken, Talk};
@@ -70,6 +75,7 @@ use tokio::runtime::Runtime;
 use zeroize::Zeroizing;
 
 pub use error::Problem;
+pub use meeting_more::{AgendaPoint, Commitment, HelpNow, MeetingAsk, MeetingHint, MeetingKeys, MeetingTalk};
 pub use more::{LinkTarget, Told, link_target};
 pub use clash::{Clash, ClashAnswer, ClashChoice};
 pub use orders::{MediaKey, Order, order};
@@ -81,10 +87,11 @@ pub use calendar::{
     repeat_words,
 };
 pub use drive::{Drive, DriveAct, DriveFile, DriveFolder, DriveFound, DrivePlace};
-pub use draw::{BoardNode, CanvasAct, canvas_templates};
+pub use draw::{BoardNode, CanvasAct, Taken, canvas_address, canvas_taken, canvas_templates};
+pub use about::{Borrowed, Fall, Falls, borrowed, borrowed_text, fell};
 pub use meeting::{AudioLook, EarModel, Ears, Lost, MeetCloud, MeetingAction, MeetingAudio, MeetingItem, MeetingLook, MeetingMark, MeetingPoint, MeetingSeen, RecordLook, RecordNow, Recording, Summing, Turn};
 pub use notebook::Notebook;
-pub use quill::{QuillOption, QuillTask, QuillUsage, TaskPick, thousands, QuillWriter, WriterInk, WriterLook, WriterState, WriterWhat, writer_languages, DrawLook, quill_flow_filled, MemoryGroup, PlanLook, QuillEngine, QuillFact, QuillFlow, QuillHint, QuillLearns, QuillMemoryKind, QuillMemoryLook, QuillPage, QuillPlan, QuillWeb, Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillDraw, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillPainter, QuillProvider, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook};
+pub use quill::{AppDoor, QuillApp, QuillAppAs, QuillAppSign, QuillPasted, QuillTool, QuillConn, QuillLevel, QuillLevels, QuillOption, QuillTask, QuillUsage, TaskPick, thousands, QuillWriter, WriterInk, WriterLook, WriterState, WriterWhat, writer_languages, DrawLook, quill_flow_filled, MemoryGroup, PlanLook, QuillEngine, QuillFact, QuillFlow, QuillHint, QuillLearns, QuillMemoryKind, QuillMemoryLook, QuillPage, QuillPlan, QuillWeb, Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillDraw, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillPainter, QuillProvider, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook};
 pub use kanban::{Kanban, KanbanAct, KanbanCard, KanbanLane, TaskAct, TaskMore, TaskStep};
 pub use data::{Data, DataAct, DataCell, DataChoice, DataFile, DataGroup, DataLook, DataPart, DataProp, DataPull, DataRow, DataSort, DataTest, DataTests, DataView, data_functions, data_kinds, data_looks, data_ops, data_sums};
 pub use rich::{Drawing, FileLook, Grid, GridAct, Inks, draw_source};
@@ -148,6 +155,8 @@ pub trait Listener: Send + Sync {
     fn invitations(&self, said: Vec<String>);
     /// Who is in the open notebook, or who has it open now, changed.
     fn people(&self);
+    /// Somebody else's cursor, or the page they are in ([`Folio::faces`]).
+    fn moved(&self);
     /// Somebody said something in the open notebook.
     fn said(&self);
     /// Another device changed these of the app's own: to be put here.
@@ -328,12 +337,21 @@ impl Folio {
         if let Err(e) = folio_log::init(&data.join("logs")) {
             eprintln!("folio: no log: {e}");
         }
+        static HOOK: std::sync::Once = std::sync::Once::new();
+        // Android tells what Kotlin had in hand; where it was here, only this.
+        HOOK.call_once(|| {
+            let before = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |p| {
+                folio_log::log_now(folio_log::Level::Error, "phone: the core failed", &[("at", p.location().map(|l| folio_log::text(l.to_string())).into())]);
+                before(p);
+            }));
+        });
         // What a download left behind when the app was closed.
         let _ = std::fs::remove_dir_all(joining(&data));
         folio_quill::actions::set_local_offset(calendar::offset_at);
-        quill::begin(&data);
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("folio-cloud").enable_all().build().map_err(anyhow::Error::from)?;
         let place = Place { data_dir: data.clone(), secrets: Arc::new(Secrets(vault)) };
+        quill::begin(&data, &place.secrets);
         let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None), nano: Mutex::new(None), hearing: Default::default(), sharing: Default::default(), found: Mutex::new(None), quill_prefs: Mutex::new(()), settings: Default::default() };
         Ok(Arc::new(Folio(Arc::new(inner))))
     }

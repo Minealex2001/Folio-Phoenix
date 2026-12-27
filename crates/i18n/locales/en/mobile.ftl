@@ -194,6 +194,8 @@ mobile-language = Language
 mobile-language-phone = Phone's
 mobile-use = Use
 mobile-notebook = Notebook
+mobile-home-picture-sub = It stays on this phone, not encrypted.
+mobile-home-parts = What is in Home
 mobile-bars = Bars and gestures
 mobile-bars-look = Preview
 mobile-bars-below = Bottom bar · drag to reorder
@@ -285,6 +287,7 @@ mobile-canvas-finger = Draw with a finger
 mobile-canvas-pick = Select
 mobile-canvas-add = Add
 mobile-canvas-text = Text
+mobile-canvas-link = Web address
 mobile-canvas-picture = Image
 mobile-canvas-photo = Photo
 mobile-canvas-rectangle = Rectangle
@@ -542,6 +545,7 @@ mobile-mark-decision = Decision
 mobile-mark-actionItem = Task
 mobile-mark-question = Question
 mobile-mark-note = Note
+mobile-meet-note-now = Note with the time it is now
 mobile-meet-mark-words = Text (optional)
 mobile-meet-default = Meeting, { $day }
 mobile-meet-new = New meeting
@@ -738,7 +742,6 @@ mobile-assist-gemini = Ask Gemini
 mobile-assist-may-never = Never
 mobile-assist-may-always = Always
 mobile-assist-may-once = Once
-mobile-crew-none = Make one in Folio on a computer
 mobile-crew-room = { $used } of { $room }
 
 mobile-synced = Synced settings
@@ -813,3 +816,12 @@ mobile-cloud-history-sub = The one on this phone stays.
 mobile-cloud-audio-open = { $size } · Open the notebook first
 mobile-cloud-take-sub = A backup of each notebook on this phone and what the server knows about you, in a ZIP. Encrypted ones stay encrypted.
 mobile-cloud-take-missing = Not on this phone: { $names }.
+mobile-quill-apps-sub = Quill can use tools from other apps, such as Jira or your intranet. It asks before each use.
+mobile-quill-apps-here = Turned on only in this notebook.
+mobile-quill-apps-use = Use in this notebook
+mobile-quill-apps-add = Add
+mobile-quill-apps-remove = It is removed from all your devices.
+mobile-quill-apps-left-out = { $count ->
+        [one] One was not added: it is a computer program.
+       *[other] { $count } were not added: they are computer programs.
+    }

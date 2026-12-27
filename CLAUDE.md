@@ -263,8 +263,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   **Calendario conjunto** (dueño, 2026-12-24; `crates/store/src/calendar/joint.rs`, migración 20): apagado de serie; lo enciende quien decide sobre la libreta
   (Compartir) y cada persona enseña los suyos (solo título, hora, lugar y repetición). Los ajenos son fuentes `joint`: solo se ven, nunca se leen ni se escriben
   (`syscal::elsewhere`). Los calendarios propios piden `Action::OwnCalendars`: quien edita solo los pone si está encendido.
-  En Android (2026-12-24): `crates/mobile/src/{share,team}.rs`, `ui/People.kt`, `ui/Crews.kt`; solo caras, sin cursores ajenos. Un equipo se crea, y se le pasan
-  libretas, solo en el ordenador.
+  En Android (2026-12-24): `crates/mobile/src/{share,team}.rs`, `ui/People.kt`, `ui/Crews.kt`: caras, cursores ajenos y equipos completos.
   **C8, publicar páginas** (2026-12-25, maqueta aprobada `crates/ui/mockup/publicar/`): `cloud-proto/src/page.rs`, `interop/src/web.rs` (la página como HTML y la
   copia), `sync/src/pages.rs`, `cloud-server/src/pages.rs` (`/p/…`), `cloud/publish.rs` y `publish_ui.rs`; en Android, `publish.rs`, `Pages.kt`, `ui/Publish.kt`.
   «Solo con el enlace» va cifrada (la clave, tras la `#`, nunca llega al servidor) y «Cualquiera» no. Es una copia: lo que cambia sale con «Actualizar» o
@@ -480,7 +479,8 @@ Huecos del inventario cerrados (2026-12-26, plan, «Los huecos del inventario»)
 **Microsoft Store** (dueño, 2026-12-26: «es donde más gente la tengo»): paquete MSIX con la identidad del Folio anterior, sin firmar (`tools/windows/msix.ps1`, `deploy/msix/`,
 `docs/MICROSOFT_STORE.md`); en la Release, «Sistemas» `store`. Dentro del paquete (`folio_update::store::packaged()`) no valen el registro, el actualizador ni escribir junto a
 `folio.exe`; los datos van en `FolioStore`. Publicarlo en la Store lo hace el dueño. **Android tiene que quedar igual que el escritorio** (dueño, 2026-12-26): plan por bloques en
-`docs/PLAN_ANDROID.md`; se marca allí lo que se entrega.
+`docs/PLAN_ANDROID.md`; se marca allí lo que se entrega. Lo que decide algo y no pinta va a un crate común (`folio_interop::home`,
+`folio_quill::{ext_mcp, levels}`), nunca dos veces; el paisaje de Inicio sí está dos veces (`folio_ui::hero` y `Landscape.kt`): lo que cambie en uno, en el otro.
 
 ## Primer uso y acceso anticipado (decidido por el dueño el 2026-12-10)
 

@@ -194,6 +194,8 @@ mobile-language = Idioma
 mobile-language-phone = Do celular
 mobile-use = Uso
 mobile-notebook = Caderno
+mobile-home-picture-sub = Fica neste telefone, sem criptografia.
+mobile-home-parts = O que há no Início
 mobile-bars = Barras e gestos
 mobile-bars-look = Prévia
 mobile-bars-below = Barra inferior · arraste para ordenar
@@ -285,6 +287,7 @@ mobile-canvas-finger = Desenhar com o dedo
 mobile-canvas-pick = Selecionar
 mobile-canvas-add = Adicionar
 mobile-canvas-text = Texto
+mobile-canvas-link = Endereço web
 mobile-canvas-picture = Imagem
 mobile-canvas-photo = Foto
 mobile-canvas-rectangle = Retângulo
@@ -542,6 +545,7 @@ mobile-mark-decision = Decisão
 mobile-mark-actionItem = Tarefa
 mobile-mark-question = Pergunta
 mobile-mark-note = Nota
+mobile-meet-note-now = Nota com a hora de agora
 mobile-meet-mark-words = Texto (opcional)
 mobile-meet-default = Reunião de { $day }
 mobile-meet-new = Nova reunião
@@ -738,7 +742,6 @@ mobile-assist-gemini = Perguntar ao Gemini
 mobile-assist-may-never = Nunca
 mobile-assist-may-always = Sempre
 mobile-assist-may-once = Uma vez
-mobile-crew-none = Crie uma no Folio para computador
 mobile-crew-room = { $used } de { $room }
 
 mobile-synced = Configurações sincronizadas
@@ -813,3 +816,12 @@ mobile-cloud-history-sub = O deste telefone continua aqui.
 mobile-cloud-audio-open = { $size } · Abra o caderno antes
 mobile-cloud-take-sub = Uma cópia de cada caderno deste telefone e o que o servidor sabe sobre você, em um ZIP. Os criptografados continuam criptografados.
 mobile-cloud-take-missing = Não estão neste telefone: { $names }.
+mobile-quill-apps-sub = O Quill pode usar ferramentas de outros apps, como o Jira ou a intranet. Ele pergunta antes de cada uso.
+mobile-quill-apps-here = Ligadas só neste caderno.
+mobile-quill-apps-use = Usar neste caderno
+mobile-quill-apps-add = Adicionar
+mobile-quill-apps-remove = É removido de todos os seus dispositivos.
+mobile-quill-apps-left-out = { $count ->
+        [one] Um não foi adicionado: é um programa de computador.
+       *[other] { $count } não foram adicionados: são programas de computador.
+    }

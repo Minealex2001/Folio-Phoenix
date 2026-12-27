@@ -48,31 +48,12 @@ pub fn levels() -> [LevelText; 4] {
     ]
 }
 
-/// The cloud levels, Ahorro / Normal / Amplio / Máximo, are not fixed numbers (owner, 2026-12-15: «que sea dinámico,
-/// no hardcodeado»): they are 1/8, 1/4, 1/2 and all of what the model takes, as its provider says it
-/// ([`cloud_levels`]). The preferences keep the level's number, 1 to 4, so it follows the model.
-pub const CLOUD_LEVEL_IDS: [u32; 4] = [1, 2, 3, 4];
-/// The level used when none was chosen: Normal (a quarter of the model; 32K for a 128K model, as before).
-pub const CLOUD_DEFAULT_LEVEL: u32 = 2;
-/// The smallest level offered: below it Quill's own instructions and tools leave little room.
-pub const CLOUD_MIN: u32 = 16_384;
-/// What a model is assumed to take when its provider does not say (OpenAI, Meta, DeepSeek; Copilot before its first
-/// answer): the levels are computed on it.
-pub const CLOUD_UNKNOWN_MAX: u32 = 131_072;
-/// What a cloud model used before the levels (kept for the tests and the default of a 128K model).
+// (Ahorro / Normal / Amplio / Máximo, of the models that run elsewhere: the same on the phone)
+pub use folio_quill::levels::{IDS as CLOUD_LEVEL_IDS, DEFAULT as CLOUD_DEFAULT_LEVEL, UNKNOWN_MAX as CLOUD_UNKNOWN_MAX, index as cloud_level_index, label as cloud_tokens_label, tokens as cloud_levels};
+/// What a cloud model used before the levels (the default of a 128K model).
+#[cfg(test)]
 pub const CLOUD_CONTEXT: usize = 32_768;
 
-/// The four cloud levels for a model that takes `max` tokens: 1/8, 1/4, 1/2 and all, rounded down (to a multiple of
-/// 1024 when the model's figure is one, else of 1000) and never under [`CLOUD_MIN`] (nor over `max`).
-pub fn cloud_levels(max: u32) -> [u32; 4] {
-    let unit = if max % 1024 == 0 { 1024 } else { 1000 };
-    let at = |div: u32| {
-        let v = max / div;
-        let v = if v >= unit { v / unit * unit } else { v };
-        v.max(CLOUD_MIN).min(max)
-    };
-    [at(8), at(4), at(2), max]
-}
 /// What a local server is assumed to run with when it does not say (Ollama's and LM Studio's usual default).
 pub const SERVER_DEFAULT: usize = 8192;
 
@@ -84,12 +65,6 @@ pub fn chosen_level(prefs: &super::prefs::QuillPrefs, connection: &str) -> Optio
 /// Whether a provider has the cloud level selector (every model that runs outside this computer).
 pub fn has_cloud_levels(kind: ProviderKind) -> bool {
     kind.is_cloud()
-}
-
-/// The position (0-3) of a cloud connection's chosen level; Normal when none (or a value of another kind).
-pub fn cloud_level_index(chosen: Option<u32>) -> usize {
-    let id = chosen.filter(|t| CLOUD_LEVEL_IDS.contains(t)).unwrap_or(CLOUD_DEFAULT_LEVEL);
-    (id - 1) as usize
 }
 
 /// The longest input a cloud model takes, when its provider said it (model list, or Copilot's `usage_update`).
@@ -151,8 +126,6 @@ fn configured_tokens(setup: &ProviderSetup) -> usize {
 /// Limits learnt from a «too long» of the provider itself: what the model took is less than what it said (or than
 /// Quill's estimate). Kept until Folio closes; the provider is asked again for the model's figure at the same time.
 static LEARNT: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
-/// Never learnt below this: a model that refuses even this much has another problem.
-const LEARN_FLOOR: u32 = 4096;
 
 fn learnt(setup: &ProviderSetup) -> Option<u32> {
     LEARNT.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&server_key(setup)).copied()
@@ -163,14 +136,7 @@ fn learnt(setup: &ProviderSetup) -> Option<u32> {
 /// When the error states the model's figure (`stated`, e.g. Meta's «context length is only N tokens»), that figure,
 /// a little under, is used instead.
 pub fn learn_too_long(setup: &ProviderSetup, used: usize, stated: Option<u32>) -> bool {
-    let cap = match stated.filter(|n| (*n as usize) < used) {
-        // what the model takes, less room for the answer and the estimate's error
-        Some(n) => (n as u64 * 9 / 10) as u32,
-        None => (used as u64 * 3 / 4).min(u32::MAX as u64) as u32,
-    };
-    if cap < LEARN_FLOOR {
-        return false;
-    }
+    let Some(cap) = folio_quill::levels::cut(used, stated) else { return false };
     let key = server_key(setup);
     let mut map = LEARNT.lock().unwrap_or_else(|e| e.into_inner());
     let map = map.get_or_insert_with(HashMap::new);
@@ -881,26 +847,7 @@ impl QuillHub {
 
 /// What each cloud level means (mockup `consumo.html`, last frame).
 pub fn cloud_level_text() -> [LevelText; 4] {
-    [
-        LevelText { name: tr_static!("quillui-ctx-cl-saver"), fits: tr_static!("quillui-ctx-cl-saver-fits"), speed: "" },
-        LevelText { name: tr_static!("quillui-ctx-cl-normal"), fits: tr_static!("quillui-ctx-cl-normal-fits"), speed: "" },
-        LevelText { name: tr_static!("quillui-ctx-cl-wide"), fits: tr_static!("quillui-ctx-cl-wide-fits"), speed: "" },
-        LevelText { name: tr_static!("quillui-ctx-cl-max"), fits: tr_static!("quillui-ctx-cl-max-fits"), speed: "" },
-    ]
-}
-
-/// A token count as people read it: 32K, 200K, 1M.
-pub fn cloud_tokens_label(t: u32) -> String {
-    if t >= 1_000_000 {
-        let m = format!("{:.1}", t as f64 / 1_000_000.);
-        format!("{}M", folio_i18n::pick(m.trim_end_matches(".0").replace('.', ","), m.trim_end_matches(".0").to_string()))
-    } else if t >= 1024 && t % 1024 == 0 {
-        format!("{}K", t / 1024)
-    } else if t >= 1000 {
-        format!("{}K", (t as f64 / 1000.).round() as u32)
-    } else {
-        t.to_string()
-    }
+    folio_quill::levels::texts().map(|(name, fits)| LevelText { name, fits, speed: "" })
 }
 
 impl QuillHub {

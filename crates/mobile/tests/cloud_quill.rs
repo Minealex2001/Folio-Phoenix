@@ -38,6 +38,7 @@ impl Listener for Phone {
     fn signed_out(&self) {}
     fn invitations(&self, _: Vec<String>) {}
     fn people(&self) {}
+    fn moved(&self) {}
     fn settings(&self, _: Vec<Setting>) {}
     fn settings_state(&self) {}
     fn asking(&self) {}

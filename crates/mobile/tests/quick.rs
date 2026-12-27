@@ -33,6 +33,7 @@ impl Listener for Quiet {
     fn signed_out(&self) {}
     fn invitations(&self, _: Vec<String>) {}
     fn people(&self) {}
+    fn moved(&self) {}
 }
 
 fn random() -> String {

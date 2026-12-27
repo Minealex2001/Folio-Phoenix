@@ -7,11 +7,8 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,9 +46,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,15 +53,31 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
+import app.folio.core.HomeSeen
+import app.folio.core.daySentence
+import app.folio.core.homePieces
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.LocalDateTime
 import app.folio.Phone
 import app.folio.Place
 import app.folio.core.SyncLook
 import app.folio.core.tr
 import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.LocalTime
-import kotlin.math.PI
-import kotlin.math.sin
 
 /** The sections, one beside the other. */
 private val SECTIONS = listOf("house" to "mobile-home", "square-check" to "mobile-tasks", "calendar" to "mobile-calendar", "mic" to "mobile-meetings")
@@ -155,85 +165,52 @@ private fun Sections(pager: PagerState) {
 
 @Composable
 private fun Home(phone: Phone) {
-    val today = LocalDate.now().toString()
-    val open = phone.open.filter { it.due != null && it.due!!.take(10) <= today }
-    val done = phone.done.filter { it.due?.take(10) == today && open.none { o -> o.block == it.block } }
-    val all = open + done
+    val likes = phone.likes
+    val names = remember(likes.language) { homePieces().associate { it.key to it.name } }
+    val nb = phone.notebook
+    // Read again when something was written.
+    val seen by produceState<HomeSeen?>(null, nb, phone.recent, phone.open, likes.partsSaid) {
+        if (nb != null) value = withContext(phone.calls) { runCatching { nb.home(likes.parts, LocalDate.now().toString()) }.getOrNull() } ?: value
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-        Hero()
+        Hero(phone, true)
         NewFolio(phone.renew)
         Invitations(phone, false)
-        Heading(tr("mobile-today"), if (all.isEmpty()) null else trOf("mobile-today-count", "done" to all.count { it.done }, "all" to all.size))
-        Card {
-            if (all.isEmpty()) Text(tr("mobile-today-none"), Modifier.padding(16.dp), colors.faint, style = MaterialTheme.typography.bodyMedium)
-            else all.take(8).forEachIndexed { i, t -> if (i > 0) Divide(); TaskRow(phone, t) }
-        }
-        phone.soon?.let { Heading(tr("mobile-next-event")); NextEvent(phone, it) }
-        Heading(tr("mobile-recent"))
-        if (phone.recent.isEmpty()) Card { Text(tr("mobile-recent-none"), Modifier.padding(16.dp), colors.faint, style = MaterialTheme.typography.bodyMedium) }
-        else Row(Modifier.bleed(16.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp)) {
-            for (r in phone.recent) {
-                val shape = RoundedCornerShape(18.dp)
-                Column(Modifier.size(142.dp, 124.dp).clip(shape).background(colors.surface).border(1.dp, colors.line, shape).clickable { phone.go(Place.Page(r.page)) }.padding(13.dp)) {
-                    PageIcon(r.icon, 24.dp)
-                    Spacer(Modifier.weight(1f))
-                    Text(r.title.ifBlank { tr("mobile-untitled") }, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-                    Text(ago(r.atMs), color = colors.faint, maxLines = 1, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
+        for (p in likes.parts) key(p) { names[p]?.let { HomePart(phone, p, it, seen) } }
+        TextBtn(tr("shell-home-arrange"), Modifier.align(Alignment.CenterHorizontally).padding(top = 18.dp)) { phone.go(Place.Arrange) }
     }
 }
 
-private class Sky(val top: Color, val mid: Color, val low: Color, val far: Color, val near: Color, val front: Color, val sun: Color)
-
-/** The landscape of the desktop's Home, simpler: the light is that of the hour. */
+/** The words of the day over the landscape, or over a picture of the person's. */
 @Composable
-private fun Hero() {
-    val hour = LocalTime.now().hour
-    val s = remember(hour) {
-        when (hour) {
-            in 6..8 -> Sky(Color(0xFF7C93B8), Color(0xFFE5B7A0), Color(0xFFF6D3A2), Color(0xFF8E7F9C), Color(0xFF64697F), Color(0xFF4F6148), Color(0xFFFFE9BE))
-            in 9..16 -> Sky(Color(0xFF5E93C4), Color(0xFF9CC1D8), Color(0xFFDCE8DC), Color(0xFF8FA9B0), Color(0xFF7D9A72), Color(0xFF5C7A48), Color(0xFFFFF6DC))
-            in 17..20 -> Sky(Color(0xFFD98A52), Color(0xFFE08E63), Color(0xFFD9807A), Color(0xFF7E5F7E), Color(0xFF5B4A66), Color(0xFF45553A), Color(0xFFFFDB98))
-            else -> Sky(Color(0xFF131A2B), Color(0xFF22304A), Color(0xFF3D4C66), Color(0xFF2C3850), Color(0xFF222D3C), Color(0xFF1B2620), Color(0xFFE9EAE0))
-        }
-    }
-    val night = hour !in 6..20
-    val drift = if (still()) .3f else rememberInfiniteTransition(label = "sky").animateFloat(0f, 1f, infiniteRepeatable(tween(40000, easing = LinearEasing), RepeatMode.Reverse), label = "drift").value
-    Box(Modifier.fillMaxWidth().padding(top = 12.dp).height(148.dp).clip(RoundedCornerShape(20.dp))) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawRect(Brush.verticalGradient(listOf(s.top, s.mid, s.low)))
-            val at = Offset(size.width * .72f, size.height * if (night) .3f else .5f)
-            for (r in listOf(58, 42)) drawCircle(s.sun.copy(alpha = .12f), r.dp.toPx(), at)
-            drawCircle(s.sun, if (night) 17.dp.toPx() else 25.dp.toPx(), at)
-            if (night) for (i in 0..22) drawCircle(Color.White.copy(alpha = .25f + (i * 7 % 5) * .1f), (.6f + i % 3 * .35f).dp.toPx(), Offset(size.width * ((i * 37 % 97) / 97f), size.height * ((i * 23 % 53) / 53f) * .55f))
-            for (i in 0..2) {
-                val x = size.width * ((i * .42f + drift * .5f) % 1.25f - .12f)
-                val y = size.height * (.14f + i * .1f)
-                val c = Color.White.copy(alpha = if (night) .06f else .3f)
-                drawRoundRect(c, Offset(x, y), Size(58.dp.toPx(), 9.dp.toPx()), CornerRadius(5.dp.toPx()))
-                drawRoundRect(c, Offset(x + 13.dp.toPx(), y - 5.dp.toPx()), Size(30.dp.toPx(), 9.dp.toPx()), CornerRadius(5.dp.toPx()))
+fun Hero(phone: Phone, live: Boolean) {
+    val likes = phone.likes
+    val whole = Modifier.fillMaxSize()
+    Box(Modifier.fillMaxWidth().padding(top = 12.dp).height(176.dp).clip(RoundedCornerShape(20.dp)).background(colors.sunken)) {
+        val b by produceState<ImageBitmap?>(null, likes.picture) { value = likes.picture.ifEmpty { null }?.let { f -> withContext(Dispatchers.IO) { runCatching { decode(File(f).readBytes()) }.getOrNull() } } }
+        val own = b.takeIf { likes.picture.isNotEmpty() }
+        if (own != null) Framed(own, likes.framing, whole)
+        else AnimatedContent(likes.scene, whole, transitionSpec = { fadeIn(tween(420)) togetherWith fadeOut(tween(420)) }, label = "scene") { Landscape(it, likes.tint, whole, likes.moving) }
+        val now = LocalDateTime.now()
+        val (hour, day) = now.hour to now.toLocalDate()
+        Column(Modifier.fillMaxWidth(.66f).padding(start = 18.dp, top = 16.dp), Arrangement.spacedBy(3.dp)) {
+            Text(longDay(day), color = colors.text, style = MaterialTheme.typography.labelMedium)
+            Text(tr(if (hour in 5..11) "mobile-morning" else if (hour in 12..19) "mobile-afternoon" else "mobile-night"), color = colors.strong, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = serif, fontWeight = FontWeight.SemiBold))
+            val said = "$day"
+            val words = remember(phone.open, phone.done, phone.events, said, likes.language) {
+                val todo = phone.open.count { t -> t.due.let { it != null && it.take(10) <= said } }
+                val done = phone.done.count { t -> t.due?.take(10) == said && phone.open.none { it.block == t.block } }
+                val (left, past) = phone.events.filter { said in it.day..it.lastDay }.partition { it.allDay || it.lastDay > said || it.endMinute.toInt() > hour * 60 + now.minute }
+                daySentence(todo.toUInt(), left.size.toUInt(), done.toUInt(), past.size.toUInt())
             }
-            listOf(s.far, s.near, s.front).forEachIndexed { i, c ->
-                val p = Path().apply {
-                    moveTo(0f, size.height)
-                    var x = 0f
-                    while (x <= size.width) {
-                        lineTo(x, size.height * (.6f + i * .13f) + sin(x / size.width * 2 * PI * (1.15 - i * .18) + i * 2.1 + .4).toFloat() * size.height * (.12f - i * .03f))
-                        x += 5f
-                    }
-                    lineTo(size.width, size.height)
-                    close()
+            val mark = SpanStyle(colors.strong, fontWeight = FontWeight.SemiBold)
+            Text(buildAnnotatedString {
+                words.forEachIndexed { i, w ->
+                    if (i > 0) append(" ")
+                    if (!w.tasks && !w.events || !live) append(w.text)
+                    else withLink(LinkAnnotation.Clickable(if (w.tasks) "tasks" else "events", TextLinkStyles(mark)) { if (w.tasks) phone.section = 1 else { phone.see(LocalDate.now()); phone.section = 2 } }) { append(w.text) }
                 }
-                drawPath(p, Brush.verticalGradient(listOf(c, lerp(c, Color.Black, .18f)), size.height * .5f))
-            }
-            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .26f)), size.height * .45f))
-        }
-        Column(Modifier.align(Alignment.BottomStart).padding(16.dp, 13.dp)) {
-            val lift = Shadow(Color.Black.copy(alpha = .4f), Offset(0f, 1f), 8f)
-            Text(tr(if (hour in 6..12) "mobile-morning" else if (hour in 13..20) "mobile-afternoon" else "mobile-night"), color = Color.White, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = serif, fontWeight = FontWeight.Bold, shadow = lift))
-            Text(longDay(LocalDate.now()), color = Color.White, style = MaterialTheme.typography.labelMedium.copy(shadow = lift))
+            }, color = colors.text, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

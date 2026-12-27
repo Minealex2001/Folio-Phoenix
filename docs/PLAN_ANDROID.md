@@ -3,7 +3,7 @@
 Dueño, 2026-12-26: «necesito que quede igual… que tengan las mismas funcionalidades». Inventario hecho leyendo el código de los dos.
 Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla que no exista en ningún sitio lleva antes su maqueta.
 
-`folio-mobile` no depende todavía de `folio-connect`, `folio-music`, `folio-web`, `folio-pdf` ni `folio-weather`.
+`folio-mobile` no depende todavía de `folio-connect`, `folio-music` ni `folio-pdf`.
 
 ## A. Seguridad y lo que ya sabe el núcleo
 
@@ -34,20 +34,22 @@ Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla 
 
 - [x] Bases de datos: vistas, filtros, orden, propiedades, calendario, galería, cronología, relaciones, ficheros y fórmulas.
 - [x] Quill: memoria, Plan, flujos, web, adjuntos y `@`, dentro del editor, modelo por tarea y consumo.
-- [ ] Quill: varias conexiones, herramientas externas y niveles de contexto.
+- [x] Quill: varias conexiones, herramientas externas (solo servidores remotos: un programa de ordenador no funciona en el teléfono) y niveles de contexto.
 - [x] Historial: ver, comparar, nombrar y borrar. Enlaces: salientes, sin enlazar y rotos. Grafo: buscar y filtrar.
 - [x] Folio Cloud: espacio, tus datos, dispositivos, cambiar la contraseña y el correo, clave de recuperación, ayudar a otro equipo y entrar con su ayuda, buzón
   con la libreta bloqueada y sincronizar ahora (`crates/mobile/src/cloud.rs`, `ui/Cloud.kt`; probado contra un servidor real en `two_phones.rs`, sin un teléfono).
 - [x] Calendario: repetición a medida (también en las tareas), agenda, buscar eventos, exportar `.ics` y los calendarios del propio teléfono, solo para leer
   (`Diary.kt`, `ui/CalendarMore.kt`; lo común con el escritorio, en `folio_interop::cal`). Sin un teléfono: probado con un calendario de Android simulado.
-- [ ] Lienzo: tarjetas de enlace y fichero, portapapeles, exportar SVG y PNG. Columnas.
-- [ ] Reuniones: marcadores después, notas con hora, quién habló, exportar, preguntar, ayuda en directo, buscar, saltar silencios, cuánto se guarda.
-- [ ] Equipos: crear y pasar libretas. Cursores de los demás.
-- [ ] Ajustes: color a medida y el del sistema, tamaño, acerca de, licencias, informes de fallo.
+- [x] Lienzo: tarjetas de enlace y fichero, portapapeles, exportar SVG y PNG. Columnas.
+- [x] Reuniones: marcadores después, notas con hora, quién habló, exportar, preguntar, ayuda en directo, buscar, saltar silencios, cuánto se guarda.
+- [x] Equipos: crear, cambiar el nombre y el icono, pasar y dar libretas, quién entra en cada una, actividad y deshacerlo (probado contra un servidor de pruebas).
+- [x] Cursores de los demás.
+- [x] Ajustes: color a medida y el del sistema, tamaño, acerca de, licencias, informes de fallo.
 
 ## D. Código que hoy solo está en `crates/app`
 
-- [ ] Inicio: módulos a elegir, paisaje, imagen propia y **el tiempo** (`folio-weather` ya es común).
+- [x] Inicio: módulos a elegir, los cuatro paisajes con su color y su movimiento, imagen propia y el tiempo (`ui/{Home,HomeParts,Landscape}.kt`; lo común, en
+  `folio_interop::home`). El módulo de música y el de conexiones llegan con las suyas.
 - [ ] Música: Spotify, lo que suena en otras aplicaciones, letra.
 - [ ] Cuentas de calendario: ICS, CalDAV, Google y Microsoft.
 - [ ] Integraciones: Jira, GitHub, GitLab, Trello, YouTrack, y avisos a un canal.
@@ -61,10 +63,10 @@ Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla 
 
 Preguntado por el dueño el 2026-12-26. Hoy la pantalla es la del teléfono a cualquier ancho. La base está escrita en `PLAN_WEB_MOVIL.md`, § 6: decide el
 **ancho de la ventana**, no el aparato (menos de unos 700 px, el teléfono; por encima, la tableta). La maqueta `crates/ui/mockup/tableta/` está sin validar
-y no enseña una ventana de escritorio: antes de escribir, se completa con DeX y la aprueba el dueño.
+y, desde el 2026-12-27, también plegable y DeX (una sola ventana de Folio, como en el PC). **Falta que el dueño la apruebe.**
 
 - [ ] Tableta en horizontal (barra lateral, pestañas, panel derecho) y en vertical (riel de iconos).
-- [ ] DeX y ventanas libres: cambiar de tamaño sin perder nada, varias ventanas, y que un plegable pase de una vista a otra al abrirse.
+- [ ] DeX y ventanas libres: cambiar de tamaño sin perder nada, y que un plegable pase de una vista a otra al abrirse.
 - [ ] Ratón y teclado: botón derecho, pasar por encima, rueda, atajos del escritorio, y arrastrar texto, ficheros y páginas entre aplicaciones.
 
 ## No tiene sentido en un teléfono

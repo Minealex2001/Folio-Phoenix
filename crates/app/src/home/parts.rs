@@ -5,7 +5,6 @@
 use folio_ui::motion::{Edge, slide_in};
 use folio_ui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*};
-use serde_json::{Value, json};
 
 use super::{HomeEvent, HomeView, title_or_untitled};
 use crate::clock::{Clock, long_date, relative as relative_time};
@@ -14,172 +13,12 @@ use crate::prefs::PrefsGlobal;
 
 /// How many «Páginas principales» fit.
 pub const MOST_ROOTS: usize = 8;
-const TIPS: i64 = 12;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum HomePart {
-    Today,
-    Next,
-    Writing,
-    Calendar,
-    Capture,
-    Favorites,
-    Roots,
-    Search,
-    Clock,
-    Notebook,
-    News,
-    Tip,
-    Shortcuts,
-    Quill,
-    Music,
-    Cloud,
-    Repeats,
-    Bookmarks,
-    Databases,
-    Activity,
-    Links,
-    Weather,
-}
+pub use folio_interop::home::{HomePart, HomeParts};
 
-impl HomePart {
-    pub const ALL: [Self; 22] = [
-        Self::Today, Self::Next, Self::Calendar, Self::Capture, Self::Writing, Self::Favorites, Self::Roots, Self::Search, Self::Clock, Self::Notebook, Self::News, Self::Tip,
-        Self::Shortcuts, Self::Quill, Self::Music, Self::Cloud, Self::Repeats, Self::Bookmarks, Self::Databases, Self::Activity, Self::Links, Self::Weather,
-    ];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Today => "today",
-            Self::Next => "next",
-            Self::Writing => "writing",
-            Self::Calendar => "calendar",
-            Self::Capture => "capture",
-            Self::Favorites => "favorites",
-            Self::Roots => "roots",
-            Self::Search => "search",
-            Self::Clock => "clock",
-            Self::Notebook => "notebook",
-            Self::News => "news",
-            Self::Tip => "tip",
-            Self::Shortcuts => "shortcuts",
-            Self::Quill => "quill",
-            Self::Music => "music",
-            Self::Cloud => "cloud",
-            Self::Repeats => "repeats",
-            Self::Bookmarks => "bookmarks",
-            Self::Databases => "databases",
-            Self::Activity => "activity",
-            Self::Links => "links",
-            Self::Weather => "weather",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Today => folio_i18n::tr_static!("common-today"),
-            Self::Next => folio_i18n::tr_static!("shell-home-next-days"),
-            Self::Writing => folio_i18n::tr_static!("shell-home-keep-writing"),
-            Self::Calendar => folio_i18n::tr_static!("shell-home-part-calendar"),
-            Self::Capture => folio_i18n::tr_static!("shell-home-quick-capture"),
-            Self::Favorites => folio_i18n::tr_static!("shell-home-part-favorites"),
-            Self::Roots => folio_i18n::tr_static!("shell-home-part-roots"),
-            Self::Search => folio_i18n::tr_static!("shell-home-part-search"),
-            Self::Clock => folio_i18n::tr_static!("shell-home-part-clock"),
-            Self::Notebook => folio_i18n::tr_static!("shell-home-part-notebook"),
-            Self::News => folio_i18n::tr_static!("shell-home-part-news"),
-            Self::Tip => folio_i18n::tr_static!("shell-home-part-tip"),
-            Self::Shortcuts => folio_i18n::tr_static!("shell-home-part-shortcuts"),
-            Self::Quill => "Quill",
-            Self::Music => folio_i18n::tr_static!("shell-home-part-music"),
-            Self::Cloud => "Folio Cloud",
-            Self::Repeats => folio_i18n::tr_static!("shell-home-part-repeats"),
-            Self::Bookmarks => folio_i18n::tr_static!("shell-home-part-bookmarks"),
-            Self::Databases => folio_i18n::tr_static!("shell-home-part-databases"),
-            Self::Activity => folio_i18n::tr_static!("shell-home-part-activity"),
-            Self::Links => folio_i18n::tr_static!("shell-home-part-links"),
-            Self::Weather => folio_i18n::tr_static!("shell-home-part-weather"),
-        }
-    }
-
-    /// In the narrow column, at the right.
-    pub fn at_side(self) -> bool {
-        !matches!(self, Self::Today | Self::Next | Self::Writing | Self::Roots | Self::News)
-    }
-
-    /// Last in its column, it takes the whole width under both.
-    fn wide(self) -> bool {
-        matches!(self, Self::Writing | Self::Roots | Self::News)
-    }
-}
-
-/// The parts shown, in order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HomeParts(pub Vec<HomePart>);
-
-impl Default for HomeParts {
-    fn default() -> Self {
-        use HomePart::*;
-        Self(vec![Today, Next, Calendar, Capture, Writing])
-    }
-}
-
-impl HomeParts {
-    pub fn to_json(&self) -> Value {
-        json!(self.0.iter().map(|p| p.key()).collect::<Vec<_>>())
-    }
-
-    /// Lenient: what is not known, or twice, is left out. An empty list is a choice.
-    pub fn from_json(v: &Value) -> Self {
-        let Some(keys) = v.as_array() else { return Self::default() };
-        let mut out: Vec<HomePart> = Vec::new();
-        for p in keys.iter().filter_map(|k| HomePart::ALL.into_iter().find(|p| k.as_str() == Some(p.key()))) {
-            if !out.contains(&p) {
-                out.push(p);
-            }
-        }
-        Self(out)
-    }
-
-    pub fn current(cx: &gpui::App) -> Self {
-        cx.try_global::<PrefsGlobal>().map(|g| g.0.home_parts.clone()).unwrap_or_default()
-    }
-
-    fn toggle(&mut self, p: HomePart) {
-        match self.0.iter().position(|x| *x == p) {
-            Some(i) => drop(self.0.remove(i)),
-            None => self.0.push(p),
-        }
-    }
-
-    /// One place up among those of its column.
-    fn up(&mut self, p: HomePart) {
-        let Some(i) = self.0.iter().position(|x| *x == p) else { return };
-        if let Some(j) = self.0[..i].iter().rposition(|x| x.at_side() == p.at_side()) {
-            self.0.remove(i);
-            self.0.insert(j, p);
-        }
-    }
-
-    /// Dropped on `on`: it takes its place (after it when it comes from above). Each stays in its column.
-    fn place(&mut self, p: HomePart, on: HomePart) {
-        if p == on || p.at_side() != on.at_side() {
-            return;
-        }
-        let at = |v: &[HomePart], x| v.iter().position(|y| *y == x);
-        let (Some(i), Some(j)) = (at(&self.0, p), at(&self.0, on)) else { return };
-        self.0.remove(i);
-        self.0.insert(j, p);
-    }
-
-    /// Those of the big column, those of the narrow one, and those under both.
-    pub(super) fn columns(&self) -> (Vec<HomePart>, Vec<HomePart>, Vec<HomePart>) {
-        let (side, mut main): (Vec<_>, Vec<_>) = self.0.iter().copied().partition(|p: &HomePart| p.at_side());
-        let cut = main.iter().rposition(|p| !p.wide()).map_or(0, |i| i + 1);
-        // With nothing else beside the narrow column, they fill the big one.
-        let under = if cut == 0 && !side.is_empty() { Vec::new() } else { main.split_off(cut) };
-        (main, side, under)
-    }
+/// Those of this person.
+pub fn current(cx: &gpui::App) -> HomeParts {
+    cx.try_global::<PrefsGlobal>().map(|g| g.0.home_parts.clone()).unwrap_or_default()
 }
 
 /// A page to go to.
@@ -248,7 +87,7 @@ impl HomeView {
     }
 
     fn change_parts(&mut self, f: impl FnOnce(&mut HomeParts), cx: &mut Context<Self>) {
-        let mut p = HomeParts::current(cx);
+        let mut p = current(cx);
         let before = p.clone();
         f(&mut p);
         if p != before {
@@ -300,7 +139,7 @@ impl HomeView {
     }
 
     pub(super) fn arranger(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let parts = HomeParts::current(cx);
+        let parts = current(cx);
         let (side, main): (Vec<_>, Vec<_>) = parts.0.iter().copied().partition(|p: &HomePart| p.at_side());
         let column = |list: Vec<HomePart>, cx: &mut Context<Self>| {
             let mut c = div().min_w_0().flex().flex_col().gap(t.space_2);
@@ -392,7 +231,7 @@ impl HomeView {
                 el.into_any_element()
             }
             HomePart::Clock => {
-                let (now, look) = (Clock::now(), super::more::HomeLook::current(cx));
+                let (now, look) = (Clock::now(), super::more::look(cx));
                 let ms = now.now_ms + now.offset_ms;
                 if self.tick.is_none() {
                     // One look a minute (or a second), and only while it is drawn: what is not on screen does not ask again.
@@ -470,10 +309,9 @@ impl HomeView {
                 .into_any_element()
             }
             HomePart::Tip => {
-                let n = self.clock.today().rem_euclid(TIPS) + 1;
                 let key = |id: &str| crate::keymap::text(id);
                 let args = [("search", key("search")), ("quill", key("quill")), ("zen", key("zen"))];
-                col().child(self.heading(p.label(), t)).child(div().text_size(t.text_sm).text_color(t.text).child(tip(n, &args))).into_any_element()
+                col().child(self.heading(p.label(), t)).child(div().text_size(t.text_sm).text_color(t.text).child(folio_interop::home::tip(self.clock.today(), &args))).into_any_element()
             }
             other => return self.part_more(other, t, window, cx),
         })
@@ -498,66 +336,5 @@ impl HomeView {
             .child(icon)
             .child(div().min_w_0().truncate().text_color(t.text_strong).child(title_or_untitled(&l.title)));
         tabbable(el, t).into_any_element()
-    }
-}
-
-/// The tip `n`, with the shortcuts it names as they are now.
-fn tip(n: i64, keys: &[(&str, String)]) -> String {
-    let mut s = folio_i18n::tr(&format!("shell-home-tip-{n}"));
-    for (k, v) in keys {
-        s = s.replace(&format!("[{k}]"), v);
-    }
-    s
-}
-
-#[cfg(test)]
-mod tests {
-    use super::HomePart::*;
-    use super::*;
-
-    #[test]
-    fn parts_are_kept_and_strange_ones_left_out() {
-        for p in [HomeParts::default(), HomeParts(vec![]), HomeParts(HomePart::ALL.to_vec())] {
-            assert_eq!(HomeParts::from_json(&p.to_json()), p);
-        }
-        assert_eq!(HomeParts::from_json(&json!(["tip", "what", "tip", 3, "today"])).0, [Tip, Today]);
-        assert_eq!(HomeParts::from_json(&Value::Null), HomeParts::default());
-    }
-
-    #[test]
-    fn each_part_moves_in_its_column() {
-        let mut p = HomeParts::default();
-        p.up(Capture);
-        assert_eq!(p.0, [Today, Next, Capture, Calendar, Writing]);
-        p.up(Today);
-        p.place(Today, Calendar);
-        assert_eq!(p.0, [Today, Next, Capture, Calendar, Writing]);
-        p.place(Today, Writing);
-        assert_eq!(p.columns().0, [Next, Writing, Today]);
-        p.place(Today, Next);
-        assert_eq!(p.columns().0, [Today, Next]);
-        p.toggle(Next);
-        p.toggle(Tip);
-        assert_eq!(p.columns(), (vec![Today], vec![Capture, Calendar, Tip], vec![Writing]));
-    }
-
-    #[test]
-    fn what_is_alone_fills_the_big_column() {
-        assert_eq!(HomeParts(vec![Writing, Clock]).columns(), (vec![Writing], vec![Clock], vec![]));
-        assert_eq!(HomeParts(vec![Writing]).columns(), (vec![], vec![], vec![Writing]));
-    }
-
-    #[test]
-    fn every_tip_is_written_and_names_its_shortcuts() {
-        let keys = ["search", "quill", "zen"].map(|k| (k, "X".to_string()));
-        for l in folio_i18n::Lang::ALL {
-            for n in 1..=TIPS {
-                let id = format!("shell-home-tip-{n}");
-                assert_ne!(folio_i18n::tr_in(l, &id, None), id);
-            }
-        }
-        for n in 1..=TIPS {
-            assert!(!tip(n, &keys).contains('['));
-        }
     }
 }

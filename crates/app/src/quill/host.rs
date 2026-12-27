@@ -157,34 +157,7 @@ pub enum MemoryMsg {
     Forgot { id: i64, text: String },
 }
 
-/// An external tool before the user sees anything: its rule and what the turn read.
-pub fn gate_external(rule: Rule, tool: &str, server: &str, taint: Taint) -> Gate {
-    match rule {
-        Rule::Never => Gate::Refuse(external_refused(tool, server, false)),
-        Rule::Always if !taint.any() => Gate::Apply("always"),
-        _ => Gate::Ask { can_always: !taint.any(), tainted: taint.any() },
-    }
-}
-
-/// The user answered an external tool's card: (the rule to keep, allowed). After a meeting or another app's data
-/// nothing is kept.
-pub fn after_external(decision: Decision, tainted: bool) -> (Option<Rule>, bool) {
-    match decision {
-        Decision::AllowAlways if !tainted => (Some(Rule::Always), true),
-        Decision::AllowAlways | Decision::AllowOnce => (None, true),
-        Decision::Never if !tainted => (Some(Rule::Never), false),
-        Decision::Never | Decision::No => (None, false),
-    }
-}
-
-/// What the model is told when an external tool is not allowed.
-pub fn external_refused(tool: &str, server: &str, once: bool) -> String {
-    if once {
-        format!("The user did not allow using \"{tool}\" from {server} this time. Do not insist.")
-    } else {
-        format!("The user does not allow using \"{tool}\" from {server} (they can change it in Settings › Quill › External tools). Do not insist.")
-    }
-}
+pub use folio_quill::ext_mcp::{after as after_external, gate as gate_external, refused as external_refused};
 
 /// A card's answer as a log word.
 fn decision_word(d: Decision) -> &'static str {

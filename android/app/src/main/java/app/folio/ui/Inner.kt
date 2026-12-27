@@ -115,6 +115,7 @@ private fun InnerSheet(page: PageState, l: Line, now: Within, list: Int, again: 
             }
             Item(tr("editor-blocks-comp-add-block"), onClick = { add(null, "paragraph") }, lead = { Lead("plus") })
             if (now.grows) Item(tr("mobile-column-add"), onClick = { act(InnerAct.AddColumn) }, lead = { Lead("columns-2") })
+            if (label == null) Item(tr("editor-blocks-ungroup-columns"), onClick = { onClose(); page.within { ungroup(page.id, l.id) } }, lead = { Lead("list") })
             if (now.shrinks) Item(tr("editor-blocks-comp-remove-column"), onClick = { onClose(); act(InnerAct.DropColumn(list.toUInt())) }, danger = true, lead = { Lead("trash-2") })
             Btn(tr("mobile-done"), Modifier.fillMaxWidth().padding(top = 12.dp), onClick = onClose)
         }

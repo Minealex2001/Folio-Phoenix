@@ -3,11 +3,14 @@
 use anyhow::{Context as _, Result as Res, ensure};
 use folio_core::Block;
 use folio_core::canvas::{self as cv, CanvasData, CanvasDoc, ColorChoice, EdgeStyle, Node, NodeType, Pt, ShapeType, Stroke, StrokeKind, geom};
+use folio_store::attachments::attachment_hash_from_path;
 use folio_store::{BlockPatch, Store};
+use folio_web::preview;
 use serde_json::Value;
 
 use crate::Result;
 use crate::notebook::Notebook;
+use crate::put::ending;
 
 /// A canvas as it is drawn, in its own units.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -49,6 +52,9 @@ pub struct BoardNode {
     pub light: Option<String>,
     /// The attachment it shows.
     pub picture: Option<String>,
+    /// The attachment a file card opens, and its name.
+    pub file: Option<String>,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -101,11 +107,57 @@ fn node(n: &cv::Node) -> BoardNode {
         height: n.height as f32,
         turned: n.rotation.to_degrees() as f32,
         group: n.group_id.clone(),
-        text: n.card_text(),
+        text: if n.ty == NodeType::File { file_words(n) } else { n.card_text() },
         dark: n.preset().map(|p| p.dark.to_string()).or_else(|| n.color.clone()),
         light: n.preset().map(|p| p.light.to_string()).or_else(|| n.color.clone()),
-        picture: (n.ty == NodeType::Image).then(|| n.image_url.as_deref().and_then(folio_store::attachments::attachment_hash_from_path)).flatten(),
+        picture: match n.ty {
+            NodeType::Image => n.image_url.as_deref(),
+            NodeType::Link => n.ex("linkImage"),
+            _ => None,
+        }
+        .and_then(attachment_hash_from_path),
+        file: (n.ty == NodeType::File).then(|| n.ex("file").and_then(attachment_hash_from_path)).flatten(),
+        name: if n.ty == NodeType::File { n.card_text() } else { String::new() },
     }
+}
+
+/// «Informe.pdf», and under it «PDF · 1,2 MB».
+fn file_words(n: &cv::Node) -> String {
+    let name = n.card_text();
+    let end = name.rsplit_once('.').map(|(_, e)| e.to_uppercase()).filter(|e| e.len() <= 5);
+    let size = n.extra.get("fileSize").and_then(Value::as_u64).map(|b| match b {
+        b if b < 1024 => folio_i18n::tr!("common-size-bytes", n = b),
+        b if b < 1024 * 1024 => folio_i18n::tr!("common-size-kb", n = format!("{:.0}", b as f64 / 1024.)),
+        b => folio_i18n::tr!("common-size-mb", n = folio_i18n::decimal(b as f64 / 1024. / 1024., 1)),
+    });
+    let more = [end, size].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    if more.is_empty() { name } else { format!("{name}\n{more}") }
+}
+
+/// What is taken from a canvas, to be put in another one.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Taken {
+    /// How it reads outside of Folio.
+    pub text: String,
+    pub clip: String,
+}
+
+/// Whether `text` is something taken from a canvas.
+#[uniffi::export]
+pub fn canvas_taken(text: String) -> bool {
+    cv::clip::decode(&text).is_some()
+}
+
+/// An address as somebody types it: `ejemplo.org` too. `None`: it is not one.
+#[uniffi::export]
+pub fn canvas_address(text: String) -> Option<String> {
+    let t = text.trim();
+    let other = t.contains("://") && !t.starts_with("http://") && !t.starts_with("https://");
+    if t.is_empty() || t.contains(char::is_whitespace) || other {
+        return None;
+    }
+    let u = if t.contains("://") { t.to_string() } else { format!("https://{t}") };
+    (u.contains('.') && preview::is_http_url(&u)).then_some(u)
 }
 
 fn flat<'a>(l: impl Iterator<Item = (f64, f64)> + 'a) -> Vec<f32> {
@@ -154,6 +206,7 @@ fn read(s: &Store, page: &str, block: &str) -> Res<(String, CanvasData)> {
 pub enum CanvasAct {
     /// `kind`: `text`, `frame`, or the look of a shape. Around `x`, `y`.
     Add { id: String, kind: String, text: String, x: f32, y: f32, color: Option<String> },
+    AddLink { id: String, url: String, x: f32, y: f32 },
     AddPage { id: String, page: String, title: String, x: f32, y: f32 },
     Join { from: String, to: String },
     Move { ids: Vec<String>, dx: f32, dy: f32 },
@@ -208,6 +261,11 @@ fn act(d: &mut CanvasDoc, a: CanvasAct) -> Vec<String> {
                 _ => (NodeType::Shape, ShapeType::Rectangle, 160., 100.),
             };
             let n = Node { shape, width: w, height: h, text, color, ..Node::new(id, ty) };
+            place(d, n, x, y)
+        }
+        CanvasAct::AddLink { id, url, x, y } => {
+            let mut n = Node { width: 280., height: 230., text: url.clone(), ..Node::new(id, NodeType::Link) };
+            n.set_ex("url", Some(url));
             place(d, n, x, y)
         }
         CanvasAct::AddPage { id, page, title, x, y } => {
@@ -368,6 +426,104 @@ impl Notebook {
             s.edit_block_text(&page, &block, &was, &d.data.encode())?;
             Ok(())
         })
+    }
+
+    /// The file at `path` on the canvas, around `x`, `y`: a card that opens it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn canvas_file(&self, page: String, block: String, id: String, path: String, x: f32, y: f32) -> Result<()> {
+        self.change(&page, None, |s| {
+            let (name, at, size) = crate::rich::keep_file(s, std::path::Path::new(&path))?;
+            if let Some(h) = attachment_hash_from_path(&at) {
+                s.add_attachment_ref(&h, &page, &block)?;
+            }
+            let (was, d) = read(s, &page, &block)?;
+            let mut d = CanvasDoc::new(d);
+            let mut n = Node { width: 240., height: 150., x: short(x as f64 - 120.), y: short(y as f64 - 75.), text: name.clone(), ..Node::new(id, NodeType::File) };
+            n.set_ex("file", Some(at));
+            n.set_ex("fileName", Some(name));
+            n.extra.insert("fileSize".into(), size.into());
+            d.add_node(n);
+            s.edit_block_text(&page, &block, &was, &d.data.encode())?;
+            Ok(())
+        })
+    }
+
+    /// Ask the web of a link card for its title, what it is about and its picture, and keep them. It goes to the network. Says whether it answered.
+    pub fn canvas_link(&self, page: String, block: String, id: String) -> Result<bool> {
+        let url = self.read(|s| Ok(read(s, &page, &block)?.1.node(&id).and_then(|n| n.url().map(str::to_string))))?;
+        let Some(url) = url else { return Ok(false) };
+        let Ok(got) = preview::keep(&url, |b| ending(b).is_some()) else { return Ok(false) };
+        self.write(|s| {
+            let (was, mut d) = read(s, &page, &block)?;
+            if d.node(&id).and_then(|n| n.url()) != Some(url.as_str()) {
+                return Ok(false);
+            }
+            let picture = match got.image.and_then(|b| ending(&b).map(|e| (b, e))) {
+                Some((b, e)) => Some(crate::more::store_picture(s, &b, &format!("web.{e}"))?),
+                None => None,
+            };
+            if let Some(h) = picture.as_deref().and_then(attachment_hash_from_path) {
+                s.add_attachment_ref(&h, &page, &block)?;
+            }
+            let Some(n) = d.node_mut(&id) else { return Ok(false) };
+            n.set_ex("linkTitle", got.preview.title.clone());
+            n.set_ex("linkDescription", got.preview.detail);
+            n.set_ex("linkImage", picture);
+            if let Some(t) = got.preview.title {
+                n.text = t;
+            }
+            s.edit_block_text(&page, &block, &was, &d.encode())?;
+            Ok(true)
+        })
+    }
+
+    /// What is chosen, to be put somewhere else. `None`: nothing of it is there.
+    pub fn canvas_take(&self, page: String, block: String, ids: Vec<String>) -> Result<Option<Taken>> {
+        self.read(|s| {
+            let d = CanvasDoc::new(read(s, &page, &block)?.1);
+            let inks: Vec<String> = d.data.strokes.iter().filter(|k| ids.contains(&k.id)).map(|k| k.id.clone()).collect();
+            Ok(d.copy(&ids, &inks).map(|c| Taken { text: cv::clip::plain_text(&c), clip: cv::clip::encode(&c) }))
+        })
+    }
+
+    /// What was taken from this canvas or another, around `x`, `y`. Says what is chosen afterwards.
+    pub fn canvas_put(&self, page: String, block: String, clip: String, x: f32, y: f32) -> Result<Vec<String>> {
+        self.change(&page, None, |s| {
+            let c = cv::clip::decode(&clip).context("not something of a canvas")?;
+            let Some(b) = cv::clip::bounds(&c) else { return Ok(Vec::new()) };
+            let (was, d) = read(s, &page, &block)?;
+            let mut d = CanvasDoc::new(d);
+            let (cx, cy) = b.center();
+            let (mut ids, inks) = d.paste(&c, (short(x as f64 - cx), short(y as f64 - cy)));
+            ids.extend(inks);
+            // Its files are this block's too now. Those of another notebook are not here.
+            for at in c.nodes.iter().flat_map(|n| [n.image_url.as_deref(), n.ex("file"), n.ex("linkImage")]).flatten() {
+                if let Some(h) = attachment_hash_from_path(at)
+                    && s.attachment_info(&h)?.is_some()
+                {
+                    s.add_attachment_ref(&h, &page, &block)?;
+                }
+            }
+            s.edit_block_text(&page, &block, &was, &d.data.encode())?;
+            Ok(ids)
+        })
+    }
+
+    /// The canvas as a picture in `room`: a PNG, or an SVG. `None`: it is empty.
+    pub fn canvas_out(&self, page: String, block: String, svg: bool, room: String) -> Result<Option<String>> {
+        let drawn = self.read(|s| {
+            let (text, d) = read(s, &page, &block)?;
+            if d.nodes.is_empty() && d.strokes.is_empty() {
+                return Ok(None);
+            }
+            let mut find = |u: &str| attachment_hash_from_path(u).and_then(|h| s.read_attachment(&h).ok());
+            Ok(folio_interop::canvas::svg(&text, &Default::default(), &mut find))
+        })?;
+        let Some(drawn) = drawn else { return Ok(None) };
+        let at = std::path::Path::new(&room).join(if svg { "lienzo.svg" } else { "lienzo.png" });
+        let bytes = if svg { drawn.into_bytes() } else { folio_interop::canvas::png(&drawn, 4096).map_err(|e| crate::Problem::Other { text: format!("{e:#}") })? };
+        std::fs::write(&at, bytes).map_err(|e| crate::Problem::Other { text: e.to_string() })?;
+        Ok(Some(at.to_string_lossy().into_owned()))
     }
 
     /// Whether the canvas is the whole page when the page opens.

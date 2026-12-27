@@ -45,6 +45,7 @@ impl Listener for Ears {
         self.1.lock().unwrap().extend(said);
     }
     fn people(&self) {}
+    fn moved(&self) {}
     fn settings(&self, came: Vec<Setting>) {
         self.2.lock().unwrap().extend(came.into_iter().map(|s| (s.key, s.value)));
     }
@@ -625,6 +626,9 @@ fn sharing_a_notebook() {
         leo.folio.here(true, Some(page.clone()), None, String::new(), 0);
         ana.folio.faces().iter().any(|f| f.name == "Leo" && f.page.as_ref() == Some(&page))
     });
+    // And where their cursor is, in bytes of the text.
+    leo.folio.here(true, Some(page.clone()), Some("b".into()), "Añade **leche**".into(), 3);
+    wait("his cursor", || ana.folio.faces().iter().any(|f| f.block.as_deref() == Some("b") && f.head == 4));
 
     // He cannot write in it, but he can talk of it.
     there.comment(page.clone(), String::new(), "**Leche**".into(), "¿Cuánta?".into()).unwrap();
@@ -674,6 +678,77 @@ fn sharing_a_notebook() {
     assert!(leo.folio.sharing().unwrap().owned);
     there.create_page(None, "Otra mía".into()).unwrap();
     assert!(!nb.tree().unwrap().iter().any(|p| p.title == "Solo mía"));
+}
+
+/// A team made in a phone: a notebook goes to it, and who enters is said there.
+#[test]
+fn a_team() {
+    use folio_mobile::{CrewOwn, Duty, Enter, Problem};
+    let data = tempfile::tempdir().unwrap();
+    let srv = Server::start(data.path(), "127.0.0.1:0");
+    let base = srv.1.clone();
+    let (ana, leo) = (with_account(&base, "Ana"), with_account(&base, "Leo"));
+    // Nothing of a team without a plan for it. The panel gives it.
+    assert!(ana.folio.make_crew("Cometa".into(), "rocket".into()).is_err());
+    let db = rusqlite::Connection::open(data.path().join("folio-cloud.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(10)).unwrap();
+    let free: String = db.query_row("SELECT published FROM plans WHERE id = 'free'", [], |r| r.get(0)).unwrap();
+    let mut plan: serde_json::Value = serde_json::from_str(&free).unwrap();
+    plan["team"] = true.into();
+    plan["space"] = 50_000_000.into();
+    db.execute("INSERT INTO plans(id, pos, published) VALUES ('team', 9, ?1)", [plan.to_string()]).unwrap();
+    db.execute("INSERT INTO plan_grants(account_id, plan, until, at) SELECT id, 'team', NULL, 1 FROM accounts WHERE email = 'ana@example.com'", []).unwrap();
+    drop(db);
+
+    let crew = ana.folio.make_crew(" Cometa ".into(), "rocket".into()).unwrap();
+    ana.folio.rename_crew(crew.clone(), "Cometa Dos".into(), "star".into()).unwrap();
+    let one = || ana.folio.crews().unwrap().remove(0);
+    let c = one();
+    assert_eq!((c.name.as_str(), c.icon.as_str(), c.leads, c.gives, c.editors), ("Cometa Dos", "star", true, true, 1));
+    let nb = ana.folio.create_notebook("Clientes".into()).unwrap();
+    let page = nb.create_page(None, "Compra".into()).unwrap();
+    wait("it goes up", || ana.folio.state().look == SyncLook::Done);
+    ana.folio.invite_to_crew(crew.clone(), Some("leo@example.com".into()), Duty::Editor).unwrap();
+    wait("he hears", || leo.folio.crew_invitations().len() == 1);
+    leo.folio.answer_crew(leo.folio.crew_invitations()[0].id.clone(), true).unwrap();
+    wait("he is in", || one().people.len() == 2);
+
+    // To the team, with the password said a while ago or now.
+    let could = ana.folio.crew_could().unwrap();
+    assert_eq!(could.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["Clientes"]);
+    let (book, name) = (could[0].id.clone(), could[0].name.clone());
+    match ana.folio.bring_to_crew(crew.clone(), book.clone(), name.clone(), None) {
+        Err(Problem::Confirm { .. }) => {
+            assert!(matches!(ana.folio.bring_to_crew(crew.clone(), book.clone(), name.clone(), Some(id())), Err(Problem::WrongSecret { .. })));
+            ana.folio.bring_to_crew(crew.clone(), book.clone(), name, Some(ana.password.clone())).unwrap();
+        }
+        r => r.unwrap(),
+    }
+    let b = one().books.remove(0);
+    assert_eq!((b.name.as_str(), b.enter, b.own.len()), ("Clientes", Enter::Everybody, 0));
+    assert!(ana.folio.crew_could().unwrap().is_empty());
+    wait("he has it", || leo.folio.notebooks().iter().any(|n| n.name == "Clientes"));
+    let there = leo.folio.join(leo.folio.notebooks()[0].id.clone(), None).unwrap();
+    assert!(there.tree().unwrap().iter().any(|p| p.id == page));
+    wait("he writes in it", || there.writable());
+
+    // Only to read, and later only she.
+    let his = one().people.iter().find(|p| !p.me).unwrap().account.clone();
+    ana.folio.crew_enter(crew.clone(), book.clone(), Enter::Everybody, vec![CrewOwn { account: his.clone(), writes: false }]).unwrap();
+    wait("he only reads", || !there.writable());
+    ana.folio.crew_enter(crew.clone(), book.clone(), Enter::Chosen, vec![]).unwrap();
+    let b = one().books.remove(0);
+    assert_eq!((b.enter, b.own.len(), b.own[0].writes), (Enter::Chosen, 1, true));
+    ana.folio.crew_enter(crew.clone(), book.clone(), Enter::Everybody, vec![]).unwrap();
+
+    // It is his now, and the team, with none left, can end.
+    assert!(ana.folio.dissolve_crew(crew.clone()).is_err());
+    ana.folio.give_from_crew(crew.clone(), book, his, Some(ana.password.clone())).unwrap();
+    wait("the team has none", || one().books.is_empty());
+    let said = ana.folio.crew_events(crew.clone()).unwrap();
+    assert!(said.len() >= 5 && said.iter().any(|e| e.text.contains("Clientes")), "{said:?}");
+    ana.folio.dissolve_crew(crew).unwrap();
+    assert!(ana.folio.crews().unwrap().is_empty());
 }
 
 #[test]
@@ -1063,4 +1138,81 @@ fn looking_after_the_account() {
     assert!(one.folio.cloud_home().unwrap().devices.iter().all(|d| d.id != gone.id));
     nb.create_page(None, "Otra".into()).unwrap();
     wait("it still goes up", || one.folio.state().look == SyncLook::Done);
+}
+
+/// A web, a file and what is taken from one canvas to another; and the canvas as a picture.
+#[test]
+fn a_canvas_with_cards_and_the_clipboard() {
+    use folio_mobile::{CanvasAct as Do, canvas_address, canvas_taken};
+    let one = Phone::new("Uno");
+    let nb = one.folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Plano".into()).unwrap();
+    let (a, b) = (id(), id());
+    for c in [&a, &b] {
+        nb.add(page.clone(), None, "canvas".into(), String::new(), None, c.clone()).unwrap();
+    }
+    let room = tempfile::tempdir().unwrap();
+    let to = room.path().to_string_lossy().into_owned();
+    assert_eq!(nb.canvas_out(page.clone(), a.clone(), true, to.clone()).unwrap(), None);
+
+    assert_eq!(canvas_address(" ejemplo.org ".into()).as_deref(), Some("https://ejemplo.org"));
+    assert_eq!(canvas_address("dos palabras".into()), None);
+    assert_eq!(canvas_address("file:///etc/hosts".into()), None);
+
+    let file = room.path().join("Informe.pdf");
+    std::fs::write(&file, vec![7u8; 2048]).unwrap();
+    let (web, paper) = (id(), id());
+    nb.canvas_do(page.clone(), a.clone(), Do::AddLink { id: web.clone(), url: "https://ejemplo.org".into(), x: 0., y: 0. }).unwrap();
+    nb.canvas_file(page.clone(), a.clone(), paper.clone(), file.to_string_lossy().into_owned(), 400., 0.).unwrap();
+    let board = nb.canvas(page.clone(), a.clone()).unwrap();
+    let node = |b: &folio_mobile::BoardNode| (b.kind.clone(), b.text.clone(), b.url.clone());
+    assert_eq!(node(&board.nodes[0]), ("link".into(), "https://ejemplo.org".into(), Some("https://ejemplo.org".into())));
+    assert_eq!(node(&board.nodes[1]), ("file".into(), "Informe.pdf\nPDF · 2 KB".into(), None));
+    assert_eq!(board.nodes[1].name, "Informe.pdf");
+    let kept = board.nodes[1].file.clone().unwrap();
+    assert!(nb.file(kept.clone()).unwrap().unwrap().here);
+
+    assert_eq!(nb.canvas_take(page.clone(), a.clone(), vec!["otro".into()]).unwrap(), None);
+    let t = nb.canvas_take(page.clone(), a.clone(), vec![web, paper]).unwrap().unwrap();
+    assert!(canvas_taken(t.clip.clone()) && !canvas_taken(t.text.clone()));
+    let ids = nb.canvas_put(page.clone(), b.clone(), t.clip, 50., 60.).unwrap();
+    let other = nb.canvas(page.clone(), b.clone()).unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(other.nodes[1].file, Some(kept));
+    let r = &other.around;
+    assert!(((r[0] + r[2]) / 2. - 50.).abs() < 1. && ((r[1] + r[3]) / 2. - 60.).abs() < 1., "{r:?}");
+
+    let svg = nb.canvas_out(page.clone(), b.clone(), true, to.clone()).unwrap().unwrap();
+    assert!(std::fs::read_to_string(svg).unwrap().contains("Informe.pdf"));
+    let png = nb.canvas_out(page, b, false, to).unwrap().unwrap();
+    assert!(std::fs::read(png).unwrap().starts_with(b"\x89PNG"));
+}
+
+/// Blocks side by side, and one after another again.
+#[test]
+fn columns_and_back() {
+    let one = Phone::new("Uno");
+    let nb = one.folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Lista".into()).unwrap();
+    let ids: Vec<String> = ["uno", "dos", "tres"]
+        .iter()
+        .map(|t| {
+            let (i, last) = (id(), nb.page(page.clone()).unwrap().rows.last().map(|r| r.id.clone()));
+            nb.add(page.clone(), last, "paragraph".into(), t.to_string(), None, i.clone()).unwrap();
+            i
+        })
+        .collect();
+    let two = |a: usize, b: usize| vec![ids[a].clone(), ids[b].clone()];
+    assert!(!nb.can_group(page.clone(), two(0, 2), 2).unwrap(), "«dos» is between them");
+    assert!(!nb.can_group(page.clone(), two(0, 1), 3).unwrap());
+    assert!(nb.can_group(page.clone(), two(1, 0), 2).unwrap());
+    nb.group(page.clone(), two(1, 0), 2).unwrap();
+    let rows = nb.page(page.clone()).unwrap().rows;
+    let k = rows.iter().position(|r| r.kind == "column_list").unwrap();
+    assert_eq!(rows[k + 1].text, "tres");
+    let lists = nb.inside(page.clone(), rows[k].id.clone()).unwrap().lists;
+    assert_eq!(lists.iter().map(|l| l[0].text.as_str()).collect::<Vec<_>>(), ["uno", "dos"]);
+    nb.ungroup(page.clone(), rows[k].id.clone()).unwrap();
+    let texts: Vec<String> = nb.page(page).unwrap().rows.into_iter().map(|r| r.text).filter(|t| !t.is_empty()).collect();
+    assert_eq!(texts, ["uno", "dos", "tres"]);
 }

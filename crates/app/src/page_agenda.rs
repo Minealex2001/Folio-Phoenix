@@ -5,18 +5,11 @@ use gpui::Context;
 use crate::model::Kind;
 use crate::page::PageView;
 
-/// The heading, in any language whatever the interface has.
-fn is_heading(s: &str) -> bool {
-    use folio_i18n::{Lang, tr_in};
-    let s = s.trim().trim_end_matches(':').to_lowercase();
-    Lang::ALL.into_iter().any(|l| tr_in(l, "cal-meet-agenda", None).to_lowercase() == s)
-}
-
 impl PageView {
     /// (block, text, done) of each point.
     pub(crate) fn agenda(&self) -> Vec<(String, String, bool)> {
         let blocks = &self.doc.blocks;
-        let Some(at) = blocks.iter().position(|b| matches!(b.kind, Kind::H1 | Kind::H2 | Kind::H3) && is_heading(&b.source)) else { return Vec::new() };
+        let Some(at) = blocks.iter().position(|b| matches!(b.kind, Kind::H1 | Kind::H2 | Kind::H3) && folio_core::meeting::is_agenda(&b.source)) else { return Vec::new() };
         blocks[at + 1..]
             .iter()
             .skip_while(|b| matches!(b.kind, Kind::Paragraph) && b.source.trim().is_empty())

@@ -80,11 +80,13 @@ import app.folio.Place
 import app.folio.QuillState
 import app.folio.Within
 import app.folio.core.DrawLook
+import app.folio.core.Problem
 import app.folio.core.QuillAnswer
 import app.folio.core.QuillCard
 import app.folio.core.QuillChange
 import app.folio.core.QuillChatRow
 import app.folio.core.QuillCite
+import app.folio.core.QuillConn
 import app.folio.core.QuillDraw
 import app.folio.core.QuillMark
 import app.folio.core.QuillMay
@@ -554,12 +556,13 @@ private fun CloudRow(phone: Phone) {
     var choosing by remember { mutableStateOf(false) }
     val now = q.now?.takeIf { it.provider == CLOUD }
     val left = c.left ?: tr("mobile-quill-cloud-own")
-    Item("Quill Cloud", if (now != null) now.model + " · " + left else left, { if (c.choices.size > 1) choosing = true else c.choices.firstOrNull()?.let { q.use(CLOUD, null, it.id, null) } }, lead = { Lead("droplet") }) {
+    Item("Quill Cloud", if (now != null) now.model + " · " + left else left, { if (c.choices.size > 1 || now != null) choosing = true else c.choices.firstOrNull()?.let { q.use(CLOUD, null, it.id, null) } }, lead = { Lead("droplet") }) {
         if (now != null) Glyph("check", tr("mobile-quill-in-use"), size = 18.dp, tint = colors.accent)
     }
     if (choosing) Sheet({ choosing = false }) {
         Text("Quill Cloud", Modifier.padding(bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
         for (m in c.choices) Item(m.name, m.about.ifEmpty { null }, { choosing = false; q.use(CLOUD, null, m.id, null) }) { if (now != null && m.id == c.selected) Glyph("check", null, size = 18.dp, tint = colors.accent) }
+        if (now != null) { Divide(); Context(phone, CLOUD) }
         c.more?.let { Text(it, Modifier.padding(6.dp, 8.dp), colors.faint, style = MaterialTheme.typography.bodySmall) }
     }
 }
@@ -602,8 +605,11 @@ fun QuillSettings(phone: Phone) {
     var list by remember { mutableStateOf<List<QuillProvider>>(emptyList()) }
     var rules by remember { mutableStateOf<List<QuillRule>>(emptyList()) }
     var asked by remember { mutableStateOf<QuillProvider?>(null) }
+    var conns by remember { mutableStateOf<List<QuillConn>>(emptyList()) }
+    var conn by remember { mutableStateOf<QuillConn?>(null) }
+    var adding by remember { mutableStateOf(false) }
     var rule by remember { mutableStateOf<QuillRule?>(null) }
-    LaunchedEffect(q.now) { phone.call(f = { quillProviders() to quillRules() }, then = { list = it.first; rules = it.second }) }
+    LaunchedEffect(q.now, conn, asked, phone.synced.now) { phone.call(f = { Triple(quillProviders(), quillRules(), quillConns()) }, then = { list = it.first; rules = it.second; conns = it.third }) }
     LaunchedEffect(Unit) { q.look() }
     Screen(tr("mobile-quill"), phone::goBack) {
         Card { Item(tr("mobile-assist"), tr("mobile-assist-sub"), { phone.go(Place.Assistant) }, lead = { Lead("smartphone") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) } }
@@ -619,8 +625,14 @@ fun QuillSettings(phone: Phone) {
         if (q.gemini.state != Within.No) Text(tr("mobile-quill-nano-note"), Modifier.padding(6.dp, 8.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
         Heading(tr("mobile-quill-own-key"))
         Card {
-            list.forEachIndexed { i, p ->
+            conns.forEachIndexed { i, c ->
                 if (i > 0) Divide()
+                Item(c.name, listOf(c.model, c.place).filter { it.isNotEmpty() && it != c.name }.joinToString(" · ").ifEmpty { null }, { conn = c }, lead = { Lead("key-round") }) { if (c.now) Glyph("check", tr("mobile-quill-in-use"), size = 18.dp, tint = colors.accent) }
+            }
+            if (conns.isNotEmpty()) { Divide(); Item(tr("quillset-conn-add"), null, { adding = true }, lead = { Lead("plus") }) }
+            // (a key from before the connections is of none)
+            list.filter { p -> conns.isEmpty() || (p.ready && conns.none { it.provider == p.id }) }.forEachIndexed { i, p ->
+                if (i > 0 || conns.isNotEmpty()) Divide()
                 val now = q.now?.takeIf { it.provider == p.id }
                 Item(p.name, now?.model?.ifEmpty { null } ?: if (p.recommended) tr("mobile-quill-recommended") + " · " + p.note else p.note, { asked = p }, lead = { Lead(if (p.ready) "key-round" else "cloud") }) { if (now != null) Glyph("check", tr("mobile-quill-in-use"), size = 18.dp, tint = colors.accent) }
             }
@@ -632,6 +644,8 @@ fun QuillSettings(phone: Phone) {
             Item(tr("mobile-quill-usage"), null, { phone.go(Place.QuillUsage) }, lead = { Lead("activity") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
             Divide()
             Item(tr("quillui-memory-title"), null, { phone.go(Place.QuillMemory) }, lead = { Lead("brain") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
+            Divide()
+            Item(tr("quillui-misc-page-external"), null, { phone.go(Place.QuillApps) }, lead = { Lead("puzzle") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
             Divide()
             Item(tr("quillui-misc-page-web"), null, { phone.go(Place.QuillWeb) }, lead = { Lead("globe") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
         }
@@ -653,7 +667,13 @@ fun QuillSettings(phone: Phone) {
         }
         Spacer(Modifier.size(30.dp))
     }
-    asked?.let { ProviderSheet(phone, it) { asked = null } }
+    asked?.let { ProviderSheet(phone, it, null) { asked = null } }
+    conn?.let { c -> list.firstOrNull { it.id == c.provider }?.let { ProviderSheet(phone, it, c) { conn = null } } }
+    if (adding) Sheet({ adding = false }) {
+        LazyColumn(Modifier.heightIn(max = 560.dp)) {
+            items(list, { it.id }) { p -> Item(p.name, p.note.ifEmpty { null }, { adding = false; asked = p.copy(ready = false) }, lead = { Lead("cloud") }) }
+        }
+    }
     rule?.let { r ->
         Sheet({ rule = null }) {
             Text(r.name, Modifier.padding(bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
@@ -668,43 +688,50 @@ fun QuillSettings(phone: Phone) {
 @Composable
 private fun mayName(m: QuillMay) = tr(when (m) { QuillMay.ASK -> "mobile-quill-may-ask"; QuillMay.ALWAYS -> "quillset-perm-always"; QuillMay.NEVER -> "quillset-perm-never" })
 
-/** The key of a provider, where it works, and which of its models. */
+/** The key of a provider, where it works, and which of its models. [c]: the connection it is, if it is not a new one. */
 @Composable
-private fun ProviderSheet(phone: Phone, p: QuillProvider, onClose: () -> Unit) {
+private fun ProviderSheet(phone: Phone, p: QuillProvider, c: QuillConn?, onClose: () -> Unit) {
     var key by remember { mutableStateOf("") }
-    var region by remember { mutableStateOf(p.regions.firstOrNull()?.id) }
+    var region by remember { mutableStateOf((c?.regions ?: p.regions).firstOrNull()?.id) }
     var models by remember { mutableStateOf<QuillModels?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf<String?>(null) }
+    val id = c?.id ?: p.id
+    val ready = c?.ready ?: p.ready
     fun ask() {
         busy = true
         failed = null
         val k = key.ifBlank { null }
-        phone.call(failed = { busy = false; failed = it.said }, f = { quillModels(p.id, region, k) }, then = { busy = false; models = it })
+        phone.call(failed = { busy = false; failed = it.said }, f = { quillModels(id, region, k) }, then = { busy = false; models = it })
     }
-    fun use(m: String) = phone.quill.use(p.id, region, m, key.ifBlank { null }) { e -> if (e == null) onClose() else failed = e.said }
-    LaunchedEffect(Unit) { if (p.ready) ask() }
+    fun use(m: String) {
+        val then = { e: Problem? -> if (e == null) onClose() else failed = e.said }
+        if (ready) phone.quill.use(id, region, m, key.ifBlank { null }, then) else phone.quill.connect(p.id, region, m, key, then)
+    }
+    LaunchedEffect(Unit) { if (ready) ask() }
     // In the order in which they came: choosing one does not move them.
     val regions = remember { p.regions.sortedBy { it.id } }
     Sheet(onClose) {
-        Text(p.name, color = colors.strong, style = MaterialTheme.typography.titleLarge)
+        if (c != null) Kept(c.name, { t -> phone.call(f = { quillConnRename(c.id, t) }) }) { text, done, change -> Field(text, tr("quillset-conn-name"), hint = p.name, onDone = done, onChange = change) }
+        else Text(p.name, color = colors.strong, style = MaterialTheme.typography.titleLarge)
         if (p.note.isNotEmpty()) Text(p.note, Modifier.padding(top = 2.dp), colors.muted, style = MaterialTheme.typography.labelMedium)
         val m = models
         if (m == null) {
             if (regions.size > 1) { Label(tr("mobile-quill-region")); Choose(regions.map { it.name }, regions.indexOfFirst { it.id == region }) { region = regions[it].id } }
             Spacer(Modifier.size(14.dp))
-            Field(key, tr("mobile-quill-key"), hint = if (p.ready) tr("mobile-quill-key-kept") else "", secret = true, error = failed != null, onDone = { if (key.isNotBlank() || p.ready) ask() }) { key = it; failed = null }
+            Field(key, tr("mobile-quill-key"), hint = if (ready) tr("mobile-quill-key-kept") else "", secret = true, error = failed != null, onDone = { if (key.isNotBlank() || ready) ask() }) { key = it; failed = null }
             Failed(failed)
             Text(tr("mobile-quill-key-sub"), Modifier.padding(2.dp, 8.dp, 2.dp, 16.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
-            Btn(tr("mobile-quill-continue"), Modifier.fillMaxWidth(), busy = busy, enabled = key.isNotBlank() || p.ready) { ask() }
+            Btn(tr("mobile-quill-continue"), Modifier.fillMaxWidth(), busy = busy, enabled = key.isNotBlank() || ready) { ask() }
         } else {
             Label(tr("mobile-quill-choose-model"))
             Failed(failed)
             LazyColumn(Modifier.weight(1f, false).heightIn(max = 460.dp)) {
                 items(m.models, { it.id }) { o -> Item(o.id, o.note.ifEmpty { null }, { use(o.id) }) { if (o.id == m.selected) Glyph("check", null, size = 18.dp, tint = colors.accent) } }
             }
+            if (c != null) { Divide(); Context(phone, c.id) }
             Row { TextBtn(tr("mobile-quill-key-change")) { models = null; key = "" } }
         }
-        if (p.ready) TextBtn(tr("mobile-quill-key-forget")) { phone.quill.drop(p.id); onClose() }
+        if (ready) TextBtn(tr("mobile-quill-key-forget")) { phone.quill.drop(id); onClose() }
     }
 }

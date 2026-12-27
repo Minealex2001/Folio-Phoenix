@@ -92,6 +92,9 @@ pub struct Face {
     /// Which of the colours of people.
     pub color: u32,
     pub page: Option<String>,
+    /// The block with their cursor, and where: bytes of its text.
+    pub block: Option<String>,
+    pub head: u32,
 }
 
 #[derive(Default)]
@@ -103,8 +106,8 @@ pub(crate) struct Sharing {
     pub(crate) crews: Mutex<Vec<folio_sync::TeamInvitation>>,
     /// Who is in the open notebook, in the order of their colours.
     pub(crate) people: Mutex<(Option<Uuid>, Vec<(Uuid, String)>)>,
-    /// By device: whose it is and its page.
-    here: Mutex<HashMap<Uuid, (Uuid, Option<String>)>>,
+    /// By device: whose it is and where.
+    here: Mutex<HashMap<Uuid, (Uuid, Here)>>,
 }
 
 /// What to call somebody: the server knows no names, only addresses.
@@ -233,14 +236,16 @@ impl Inner {
         }
         let mut all = lock(&self.sharing.here);
         let was = all.get(&device).cloned();
-        let now = here.map(|h| (account, h.page));
+        let now = here.map(|h| (account, h));
         match &now {
             Some(n) => all.insert(device, n.clone()),
             None => all.remove(&device),
         };
         drop(all);
-        if was != now {
+        if was.is_some() != now.is_some() {
             self.listener.people();
+        } else if was != now {
+            self.listener.moved();
         }
     }
 
@@ -447,8 +452,8 @@ impl Folio {
         let here = lock(&self.0.sharing.here);
         let mut out: Vec<Face> = Vec::new();
         for (i, (id, name)) in people.1.iter().enumerate() {
-            if let Some((_, page)) = here.values().filter(|(a, _)| a == id).max_by_key(|(_, p)| p.is_some()) {
-                out.push(Face { name: name.clone(), color: i as u32, page: page.clone() });
+            if let Some((_, h)) = here.values().filter(|(a, _)| a == id).max_by_key(|(_, h)| (h.block.is_some(), h.page.is_some())) {
+                out.push(Face { name: name.clone(), color: i as u32, page: h.page.clone(), block: h.block.clone(), head: h.head });
             }
         }
         out

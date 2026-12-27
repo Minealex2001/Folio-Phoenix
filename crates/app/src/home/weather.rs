@@ -7,31 +7,16 @@ use folio_ui::motion::{Edge, slide_in};
 use folio_ui::prelude::*;
 use folio_weather::{Failed, Kept, Place, Sky};
 use gpui::{AnyElement, App, Context, Entity, EventEmitter, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div, prelude::*};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::PathBuf;
 
 use crate::clock::Clock;
 use crate::field::{FieldEvent, TextField};
 
-/// Where and how: of `settings.json`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct WeatherPrefs {
-    pub place: Option<Place>,
-    pub fahrenheit: bool,
-}
+pub use folio_weather::WeatherPrefs;
 
-impl WeatherPrefs {
-    pub fn to_json(&self) -> Value {
-        json!({ "place": self.place.as_ref().map(Place::to_json), "fahrenheit": self.fahrenheit })
-    }
-
-    pub fn from_json(v: &Value) -> Self {
-        Self { place: v.get("place").and_then(Place::from_json), fahrenheit: v.get("fahrenheit").and_then(Value::as_bool).unwrap_or(false) }
-    }
-
-    fn current(cx: &App) -> Self {
-        cx.try_global::<crate::prefs::PrefsGlobal>().map(|g| g.0.home_weather.clone()).unwrap_or_default()
-    }
+fn current(cx: &App) -> WeatherPrefs {
+    cx.try_global::<crate::prefs::PrefsGlobal>().map(|g| g.0.home_weather.clone()).unwrap_or_default()
 }
 
 pub fn icon(s: Sky) -> IconName {
@@ -119,7 +104,7 @@ impl WeatherPart {
 
     fn choose(&mut self, place: Place, cx: &mut Context<Self>) {
         (self.wait, self.failed, self.asking) = (0, None, None);
-        cx.emit(WeatherSet(WeatherPrefs { place: Some(place), ..WeatherPrefs::current(cx) }));
+        cx.emit(WeatherSet(WeatherPrefs { place: Some(place), ..current(cx) }));
         self.pick(false, cx);
     }
 
@@ -305,7 +290,7 @@ impl WeatherPart {
 impl Render for WeatherPart {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
-        let prefs = WeatherPrefs::current(cx);
+        let prefs = current(cx);
         let title = prefs.place.as_ref().map_or_else(|| tr_static!("shell-home-part-weather").into(), |p| p.name.clone());
         let head = div()
             .h(t.control_md)

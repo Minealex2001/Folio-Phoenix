@@ -52,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -200,7 +201,10 @@ fun PageScreen(phone: Phone, page: PageState) {
         Over.Menu -> PageMenu(phone, page, close)
         Over.Insert -> InsertSheet(phone, page, put, close)
         Over.Kind -> Kinds(page.current?.row?.kind, close) { k -> page.current?.let { page.kind(it, k) } }
-        Over.KindAll -> Kinds(null, close) { page.kindAll(page.chosen, it) }
+        Over.KindAll -> {
+            val fits by produceState(emptyList<Int>(), page.chosen) { value = page.fits(page.chosen) }
+            Kinds(null, close, { items(fits) { n -> Item(trOf("editor-blocks-group-columns", "n" to n), onClick = { close(); page.group(page.chosen, n) }, lead = { Lead("columns-2") }) } }) { page.kindAll(page.chosen, it) }
+        }
         Over.MoveAll -> PagePick(phone, tr("mobile-move-to"), page.id, close) { page.moveTo(page.chosen, it.id) }
         Over.Link -> LinkSheet(close) { to -> page.current?.let { page.link(it, to) } }
         else -> {}

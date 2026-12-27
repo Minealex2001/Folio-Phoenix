@@ -53,6 +53,11 @@ pub async fn help_later(provider: &dyn ChatProvider, input: &MeetingInput, agend
     read(&raw, input, had).ok_or_else(unreadable)
 }
 
+/// [`help_later`], waited for.
+pub fn help(provider: &dyn ChatProvider, input: &MeetingInput, agenda: &[(String, bool)], had: &Help, context_chars: usize, cancel: &CancelToken) -> Result<Help, LlmError> {
+    now(help_later(provider, input, agenda, had, context_chars, cancel))
+}
+
 fn read(raw: &str, input: &MeetingInput, had: &Help) -> Option<Help> {
     let v = outer_object(raw)?;
     v.as_object()?;

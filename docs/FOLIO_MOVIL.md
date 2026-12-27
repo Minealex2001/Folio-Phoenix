@@ -48,6 +48,13 @@ pantalla se enseña con su nombre y no se puede cambiar.
 **Sin hacer:** iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
 los del resaltado. Color, fondo y tamaño del bloque: «Apariencia», en el menú del bloque.
 
+## Inicio
+
+`ui/Home.kt` (la cabecera), `ui/HomeParts.kt` (los módulos y «Personalizar Inicio»), `ui/Landscape.kt` (el paisaje) y `crates/mobile/src/home.rs`. Qué módulos hay, cómo
+se llaman y qué listan es común con el escritorio (`folio_interop::home`). El orden es solo de los teléfonos (`phone/homeParts`); la escena, el color, el
+movimiento, el reloj y la ciudad se comparten con el ordenador. La imagen propia es una copia en este teléfono. El tiempo se pide a MET Norway solo con Inicio
+delante, y la respuesta se guarda en `weather.json`. Para verlo: `Pictures.homeParts`.
+
 ## Compartir
 
 - Como en el escritorio (maqueta `crates/ui/mockup/compartir/`): `crates/mobile/src/share.rs`, `People.kt`, `ui/People.kt`. Invitar por correo o con enlace,
@@ -56,9 +63,9 @@ los del resaltado. Color, fondo y tamaño del bloque: «Apariencia», en el men�
 - El teléfono del propietario también deja entrar a quien ha aceptado (`Inner::settle`), con la app abierta o en su sincronización de fondo.
 - Una libreta aceptada aparece en la lista y se baja al tocarla. Una abandonada se queda en el teléfono y no vuelve a subir sola (fichero `alone` en
   su carpeta; Ajustes › «Sincronizar esta libreta»).
-- De los demás se ven las caras, no los cursores; el teléfono sí dice dónde escribe. Pruebas: `--test two_phones sharing` y `Pictures.people`.
+- De los demás se ven las caras y, en la página, sus cursores. Pruebas: `--test two_phones sharing` y `Pictures.people`.
 - Equipos: Ajustes › «Equipo» (`crates/mobile/src/team.rs`, `Crews.kt`, `ui/Crews.kt`): quién está, invitar, papeles, quitar, salir, responder a una
-  invitación (también por enlace) y elegir la contraseña propia de una libreta. Crear un equipo, pasarle libretas y elegir quién ve cada una, en el ordenador.
+  invitación (también por enlace) y elegir la contraseña propia de una libreta. También crearlo, pasarle libretas y elegir quién ve cada una.
 - Calendario conjunto: se enciende en «Compartir» y cada calendario propio se enseña desde la hoja «Calendarios».
 
 ## Publicar páginas
@@ -106,7 +113,9 @@ cambie el formato en un sitio lo cambia en el otro**.
   a Google datos de uso (nunca el contenido). Lo segundo se dice en Ajustes › Quill; lo primero lo decide el dueño antes de publicar.
 - **Buscar en la libreta** es por palabras: el teléfono no hace vectores.
 - **Antes de enviar nada a la nube**, cada libreta lo permite una vez por proveedor (`settings.notebook`, viaja con la libreta).
-- **No está:** buscar en la web, Copilot, servidores MCP, archivos (una foto sí, con modelos que las ven), «@», aprender recuerdos por su cuenta (usa los que ya hay y guarda los que se le piden).
+- **Varias conexiones** del mismo proveedor, el nivel de contexto de cada una (`folio_quill::levels`) y **herramientas de otras apps** por MCP
+  (`folio_quill::ext_mcp`, `quill/{conns,apps}.rs`, `ui/QuillApps.kt`): solo servidores con dirección, cada uso con permiso y el secreto en el Keystore.
+- **No está:** Copilot, los programas MCP del ordenador y aprender recuerdos por su cuenta (usa los que ya hay y guarda los que se le piden).
 - **Pruebas:** `cargo test -p folio-mobile --test quill` (sin red) y `Pictures.quill` (pantallas). Gemini Nano de verdad solo se puede probar en un
   teléfono que lo tenga: **sin probar**.
 

@@ -41,6 +41,7 @@ impl Listener for Quiet {
     fn signed_out(&self) {}
     fn invitations(&self, _: Vec<String>) {}
     fn people(&self) {}
+    fn moved(&self) {}
 }
 
 #[derive(Default)]
@@ -550,8 +551,9 @@ fn each_thing_may_have_its_model_and_what_it_uses_is_counted() {
     // Another one: this notebook has not said yes to it.
     w.folio.quill_use("mistral".into(), None, "grande".into(), Some("no-es-una-clave".into())).unwrap();
     w.folio.quill_use("fake".into(), None, "fake".into(), None).unwrap();
-    assert!(w.folio.quill_options().iter().any(|o| o.provider == "mistral" && o.model == "grande"));
-    w.folio.set_quill_task("editor".into(), TaskPick::Use { provider: "mistral".into(), model: "grande".into() }).unwrap();
+    let conn = w.folio.quill_conns().remove(0).id;
+    assert!(w.folio.quill_options().iter().any(|o| o.provider == conn && o.model == "grande"));
+    w.folio.set_quill_task("editor".into(), TaskPick::Use { provider: conn, model: "grande".into() }).unwrap();
     assert_eq!(w.folio.quill_now_for("editor".into()).unwrap().provider, "mistral");
     assert_eq!(w.folio.quill_now().unwrap().provider, "fake");
     assert!(ask().unwrap().is_none() && !w.nb.quill_allowed_for("editor".into()).unwrap());
@@ -569,4 +571,103 @@ fn each_thing_may_have_its_model_and_what_it_uses_is_counted() {
 struct NoInk;
 impl folio_mobile::WriterInk for NoInk {
     fn look(&self, _: folio_mobile::WriterLook) {}
+}
+
+struct Board(Mutex<Vec<serde_json::Value>>);
+
+impl folio_mcp::McpHost for Board {
+    fn approve_client(&self, _: &folio_mcp::ClientInfo) -> bool {
+        true
+    }
+    fn list_tools(&self, _: &folio_mcp::ClientInfo) -> Vec<folio_mcp::ToolDescriptor> {
+        ["buscar", "borrar"].map(|n| folio_mcp::ToolDescriptor { name: n.into(), title: None, description: format!("Para {n}"), input_schema: serde_json::json!({ "type": "object", "properties": { "q": { "type": "string" } } }), annotations: None }).into()
+    }
+    fn call_tool(&self, _: &folio_mcp::ClientInfo, name: &str, args: serde_json::Value) -> folio_mcp::ToolResult {
+        self.0.lock().unwrap().push(serde_json::json!([name, args]));
+        folio_mcp::ToolResult::ok("FOL-12: pintar la valla")
+    }
+}
+
+/// A tool of another app, from the phone: it asks, it is used, and it is told where the words went.
+#[test]
+fn it_uses_the_tools_of_other_apps() {
+    // The keys of the apps are of the process, as a phone has one Folio: in one of its own.
+    if std::env::var_os("FOLIO_TEST_ALONE").is_none() {
+        let r = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "it_uses_the_tools_of_other_apps", "--nocapture"]).env("FOLIO_TEST_ALONE", "1").status().unwrap();
+        return assert!(r.success());
+    }
+    let p = phone();
+    let board = Arc::new(Board(Mutex::default()));
+    let token = folio_mcp::new_token();
+    let srv = folio_mcp::McpServer::start(folio_mcp::McpConfig { port: 0, ..folio_mcp::McpConfig::new(token.clone()) }, board.clone()).unwrap();
+    let app = |url: &str, value: &str| QuillAppAs { name: "Tablero".into(), url: url.into(), door: AppDoor::Header, header: "Authorization".into(), value: value.into(), client: String::new() };
+    assert!(p.folio.quill_app_save(None, app("http://example.com/mcp", "")).is_err(), "only encrypted");
+    let id = p.folio.quill_app_save(None, app(&srv.url(), "mal")).unwrap();
+    let see = || p.nb.quill_apps().unwrap().remove(0);
+    p.folio.quill_app_try(id.clone());
+    assert!(see().failed && see().tools.is_empty(), "{:?}", see());
+    p.folio.quill_app_save(Some(id.clone()), app(&srv.url(), &format!("Bearer {token}"))).unwrap();
+    p.folio.quill_app_try(id.clone());
+    let a = see();
+    assert!(!a.failed && a.kept && a.tools.len() == 2 && !a.on, "{a:?}");
+    let said = std::fs::read_to_string(p.dir.path().join("quill.json")).unwrap();
+    assert!(!said.contains(&token), "its key is not in the settings");
+
+    p.model(r#"fake-tool:Tablero__buscar:{"q":"valla"}"#);
+    // Not used in this notebook yet.
+    let c = p.chat(None, false);
+    ask(&c, "¿Qué queda de la valla?", None);
+    assert!(board.0.lock().unwrap().is_empty() && last(&c).card.is_none());
+    p.nb.quill_app_use(id.clone(), true).unwrap();
+    let asks = |c: &Arc<QuillChat>| {
+        assert!(c.clone().ask("¿Qué queda de la valla?".into(), None).unwrap());
+        until("it asks", || last(c).card.is_some() || !c.answering());
+        last(c).card.unwrap_or_else(|| panic!("{:?}", last(c)))
+    };
+    let card = asks(&c);
+    assert!(card.title.contains("Tablero") && card.lines[0].text.contains("valla") && board.0.lock().unwrap().is_empty(), "{card:?}");
+    c.decide(card.call, QuillAnswer::Never);
+    until("it ends", || !c.answering());
+    assert!(board.0.lock().unwrap().is_empty() && see().tools[0].may == QuillMay::Never);
+    p.folio.quill_app_tool(id.clone(), "buscar".into(), true, QuillMay::Ask).unwrap();
+    let card = asks(&c);
+    c.decide(card.call, QuillAnswer::Always);
+    until("it ends", || !c.answering());
+    assert_eq!(board.0.lock().unwrap().as_slice(), [serde_json::json!(["buscar", { "q": "valla" }])]);
+    let t = last(&c);
+    assert!(t.went.as_ref().is_some_and(|w| w.contains("Tablero")) && t.left && t.steps[0].verdict.is_some(), "{t:?}");
+    assert_eq!(p.chat(c.id(), false).turns(), c.turns(), "and it is read back the same");
+    ask(&c, "¿Y ahora?", None);
+    assert_eq!(board.0.lock().unwrap().len(), 2, "always: without asking");
+    p.folio.quill_app_remove(id).unwrap();
+    assert!(p.nb.quill_apps().unwrap().is_empty() && !p.safe.0.lock().unwrap().values().any(|v| String::from_utf8_lossy(v).contains(&token)));
+}
+
+#[test]
+fn a_provider_may_have_several_keys() {
+    let p = phone();
+    let key = folio_mcp::new_token;
+    let (home, work) = (key(), key());
+    p.folio.quill_connect("mistral".into(), "Casa".into(), None, "uno".into(), home.clone()).unwrap();
+    p.folio.quill_connect("mistral".into(), "".into(), None, "dos".into(), work.clone()).unwrap();
+    let see = || p.folio.quill_conns();
+    let of = |name: &str| see().into_iter().find(|c| c.name == name).unwrap();
+    assert_eq!((see().len(), of("Casa").model.as_str(), of("Mistral AI").model.as_str()), (2, "uno", "dos"));
+    assert!(of("Mistral AI").now && !of("Casa").now && see().iter().all(|c| c.ready));
+    assert_eq!(p.folio.quill_now().unwrap().model, "dos");
+    // One for each thing.
+    let home_id = of("Casa").id;
+    assert!(p.folio.quill_options().iter().any(|o| o.provider == home_id && o.model == "uno"));
+    let task = p.folio.quill_tasks()[1].id.clone();
+    p.folio.set_quill_task(task.clone(), TaskPick::Use { provider: home_id.clone(), model: "uno".into() }).unwrap();
+    assert!(matches!(p.folio.quill_tasks().into_iter().find(|t| t.id == task).unwrap().pick, TaskPick::Use { provider, .. } if provider == home_id));
+    p.folio.quill_use(home_id.clone(), None, "tres".into(), None).unwrap();
+    assert!(of("Casa").now && of("Casa").model == "tres" && of("Mistral AI").model == "dos");
+    p.folio.set_quill_level(home_id.clone(), 0).unwrap();
+    p.folio.quill_conn_rename(home_id.clone(), "Familia".into()).unwrap();
+    // Forgetting one leaves the other, with its key.
+    p.folio.quill_drop(of("Mistral AI").id).unwrap();
+    assert!(of("Familia").now && of("Familia").ready && see().len() == 1);
+    let kept: Vec<Vec<u8>> = p.safe.0.lock().unwrap().values().cloned().collect();
+    assert!(kept.contains(&home.into_bytes()) && !kept.contains(&work.into_bytes()));
 }

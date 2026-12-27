@@ -18,9 +18,27 @@ mod get;
 pub use cities::{Place, find};
 pub use forecast::{Day, Forecast, Hour, Sky};
 pub use get::{Failed, Kept, get};
+use serde_json::{Value, json};
 
 pub const CREDIT: &str = "MET Norway";
 pub const CREDIT_URL: &str = "https://www.met.no/en/free-meteorological-data/Licensing-and-crediting";
+
+/// Where and how, as the person wants it (`homeWeather` in the settings).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WeatherPrefs {
+    pub place: Option<Place>,
+    pub fahrenheit: bool,
+}
+
+impl WeatherPrefs {
+    pub fn to_json(&self) -> Value {
+        json!({ "place": self.place.as_ref().map(Place::to_json), "fahrenheit": self.fahrenheit })
+    }
+
+    pub fn from_json(v: &Value) -> Self {
+        Self { place: v.get("place").and_then(Place::from_json), fahrenheit: v.get("fahrenheit").and_then(Value::as_bool).unwrap_or(false) }
+    }
+}
 
 /// Degrees as the person reads them.
 pub fn degrees(celsius: f64, fahrenheit: bool) -> String {

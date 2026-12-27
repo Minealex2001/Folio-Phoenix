@@ -129,6 +129,11 @@ pub(crate) fn gone(dir: &std::path::Path) {
     let _ = std::fs::remove_file(dir.join("cloud.json"));
 }
 
+/// It is in Folio Cloud.
+pub(crate) fn is_linked(n: &Notebook) -> bool {
+    lock(&n.cloud).is_some()
+}
+
 impl Notebook {
     pub(crate) fn open(folio: &Arc<Inner>, info: NotebookInfo, mut store: Store, password: Option<Zeroizing<String>>) -> Result<Arc<Notebook>> {
         let key = store.is_encrypted().then(|| store.data_key()).transpose()?;

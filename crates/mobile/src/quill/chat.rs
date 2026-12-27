@@ -187,7 +187,7 @@ pub(super) struct Step {
     pub why: Option<String>,
     pub action: Option<Action>,
     pub res: Option<Resolution>,
-    /// As another device stored it, when the phone does not know what it is (tools of other apps).
+    /// A tool of another app, as it is stored: `{"ext": {"server", "tool"}, "res"}`.
     pub other: Option<Value>,
 }
 
@@ -287,6 +287,8 @@ pub(super) struct Turn {
     pub asks: Asks,
     pub plan: Option<PlanCard>,
     pub web: Webs,
+    /// The apps whose tools were used.
+    pub apps: Vec<String>,
     pub end: End,
     /// The answer in the notebook.
     pub msg: Option<i64>,
@@ -316,6 +318,7 @@ impl Turn {
             asks: Asks::default(),
             plan: None,
             web: Webs::default(),
+            apps: Vec::new(),
             end: End::Going(tr!("quillset-service-searching")),
             msg: None,
             extra: Map::new(),
@@ -360,9 +363,17 @@ impl Turn {
                 sent.push(tr!("quillui-chat-eg-web-pages", count = self.web.pages));
             }
         }
+        if answered && !self.apps.is_empty() {
+            sent.push(tr!("quillui-chat-eg-ext-remote", aside = if left { "yes" } else { "no" }, names = self.apps.join(", ").as_str()));
+        }
         if answered && !self.model.is_empty() {
             let model = if kind == Some(ProviderKind::Cloud) { folio_quill::cloud::name_of(&self.model) } else { self.model.clone() };
             sent.push(tr!("mobile-quill-model", model = model.as_str()));
+        }
+        // Everyone who was told something: also with a model of this phone.
+        let mut to: Vec<String> = left.then_some(who).into_iter().chain(self.apps.iter().cloned()).chain(self.web.engines.iter().cloned()).collect();
+        if self.web.pages > 0 && self.web.engines.is_empty() {
+            to.push(tr!("quillui-misc-page-web"));
         }
         QuillTurn {
             question: self.question.clone(),
@@ -376,8 +387,8 @@ impl Turn {
             steps: self.steps.iter().map(Step::view).collect(),
             card: self.waiting.as_ref().map(|w| w.card.clone()),
             changes: self.changes.clone(),
-            went: answered.then(|| if left { tr!("mobile-quill-left", who = who.as_str()) } else { tr!("mobile-quill-stayed") }),
-            left,
+            went: answered.then(|| if !to.is_empty() { tr!("mobile-quill-left", who = to.join(", ").as_str()) } else { tr!("mobile-quill-stayed") }),
+            left: !to.is_empty(),
             sent,
             stopped: matches!(self.end, End::Stopped),
             draws: self.draws.iter().map(Drawn::view).collect(),
@@ -414,14 +425,15 @@ fn cite(c: &Citation) -> QuillCite {
 
 impl Step {
     fn view(&self) -> QuillStep {
-        let label = self.action.map(Action::label).unwrap_or_default();
+        let tool = self.other.as_ref().and_then(|o| o["ext"]["tool"].as_str());
+        let label = self.action.map(Action::label).or(tool).unwrap_or_default();
         QuillStep {
             line: match (&self.why, self.look) {
                 (Some(w), StepLook::Failed) if !w.is_empty() => format!("{}: {w}", self.line),
                 _ => self.line.clone(),
             },
             look: self.look,
-            verdict: self.res.filter(|_| self.action.is_some()).map(|r| match r {
+            verdict: self.res.filter(|_| self.action.is_some() || tool.is_some()).map(|r| match r {
                 Resolution::Decided(Decision::AllowAlways) | Resolution::AutoAlways => tr!("quillset-perm-res-always", label = label),
                 Resolution::Decided(Decision::AllowOnce) => tr!("quillset-perm-res-once", label = label),
                 Resolution::Decided(Decision::Never) => tr!("quillset-perm-res-never", label = label),
@@ -434,7 +446,13 @@ impl Step {
 
     fn to_json(&self) -> Value {
         let card = match (&self.other, self.action) {
-            (Some(o), _) => o.clone(),
+            (Some(o), _) => {
+                let mut o = o.clone();
+                if let Some(r) = self.res {
+                    o["res"] = json!(res_id(r));
+                }
+                o
+            }
             (None, Some(a)) => json!({ "action": a.id(), "res": self.res.map(res_id) }),
             (None, None) => Value::Null,
         };
@@ -516,6 +534,39 @@ pub(super) fn card_of(call: &str, plan: &Plan, can_always: bool, tainted: bool, 
     }
 }
 
+/// What a card says of a tool of another app.
+pub(super) fn app_card(call: &str, t: &folio_quill::ext_mcp::Target, args: &Value, can_always: bool, tainted: bool, from: TaintFrom) -> QuillCard {
+    let mut lines: Vec<QuillLine> = folio_quill::ext_mcp::args_lines(args, 10).into_iter().map(|(k, v)| QuillLine { mark: QuillMark::Same, text: format!("{k}: {v}") }).collect();
+    if lines.is_empty() {
+        lines.push(QuillLine { mark: QuillMark::Same, text: tr!("quillset-perm-no-data") });
+    }
+    let about: String = t.tool.description.trim().chars().take(240).collect();
+    let hint = if tainted {
+        match from {
+            TaintFrom::Web => tr!("quillset-perm-note-web-body"),
+            TaintFrom::App => tr!("quillset-perm-note-app-body"),
+            TaintFrom::Meeting => tr!("quillset-perm-note-meeting-body"),
+        }
+    } else if t.tool.destructive {
+        tr!("quillset-perm-ext-destructive")
+    } else if t.tool.read_only {
+        tr!("quillset-perm-ext-readonly")
+    } else {
+        String::new()
+    };
+    QuillCard {
+        call: call.into(),
+        title: tr!("quillset-perm-ext-title", agent = "Quill", tool = t.tool.label(), server = t.server.label()),
+        action: t.tool.label(),
+        into: t.server.place(),
+        lines,
+        note: Some([about, hint].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")).filter(|s| !s.is_empty()),
+        can_always,
+        only_no: tainted,
+        forever: t.tool.destructive,
+    }
+}
+
 /// The summary of the first turns, for a chat too long for the model.
 #[derive(Clone, Debug)]
 pub(super) struct Summary {
@@ -568,6 +619,8 @@ pub struct QuillChat {
     /// The pages a computer attached to it.
     pub(super) pages: Mutex<Vec<OpenPage>>,
     going: Mutex<Option<CancelToken>>,
+    /// How its model is asked how much it takes.
+    pub(super) asked: Mutex<Option<folio_llm::ProviderConfig>>,
     busy: AtomicBool,
 }
 
@@ -798,7 +851,7 @@ impl Turn {
         if !self.steps.is_empty() || self.plan.is_some() || self.web.any() {
             let steps: Vec<Value> = self.steps.iter().map(Step::to_json).collect();
             let w = &self.web;
-            let mut acts = json!({ "steps": steps, "external": [], "web": { "engines": w.engines, "pages": w.pages, "grounded": w.grounded, "suggestions": w.hints } });
+            let mut acts = json!({ "steps": steps, "external": self.apps.iter().map(|a| json!({ "server": a, "remote": true })).collect::<Vec<_>>(), "web": { "engines": w.engines, "pages": w.pages, "grounded": w.grounded, "suggestions": w.hints } });
             if let Some(p) = &self.plan {
                 acts["plan"] = p.to_json();
             }
@@ -856,6 +909,7 @@ fn load(s: &Store, id: &str) -> Res<Vec<Turn>> {
         t.cites = folio_quill::ask::citations_from_json(&m.citations);
         t.steps = m.extra.get("acts").and_then(|a| a.get("steps")).and_then(Value::as_array).map(|a| a.iter().enumerate().map(|(i, v)| Step::from_json(i, v)).collect()).unwrap_or_default();
         t.web = Webs::of(m.extra.get("acts").and_then(|a| a.get("web")));
+        t.apps = m.extra.get("acts").and_then(|a| a.get("external")).and_then(Value::as_array).into_iter().flatten().filter_map(|e| Some(e.get("server")?.as_str()?.to_string())).collect();
         t.plan = m.extra.get("acts").and_then(|a| a.get("plan")).and_then(PlanCard::from_json);
         // Whoever was doing it is not here any more.
         if let Some(p) = t.plan.as_mut().filter(|p| p.state == PlanState::Running) {
@@ -925,6 +979,7 @@ impl Notebook {
             summary: Mutex::new(summary),
             pages: Mutex::new(pages),
             going: Mutex::new(None),
+            asked: Mutex::new(None),
             busy: AtomicBool::new(false),
         }))
     }

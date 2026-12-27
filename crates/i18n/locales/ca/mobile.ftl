@@ -194,6 +194,8 @@ mobile-language = Idioma
 mobile-language-phone = El del telèfon
 mobile-use = Ús
 mobile-notebook = Llibreta
+mobile-home-picture-sub = Es queda en aquest telèfon, sense xifrar.
+mobile-home-parts = Què hi ha a l’Inici
 mobile-bars = Barres i gestos
 mobile-bars-look = Previsualització
 mobile-bars-below = Barra inferior · arrossega per ordenar
@@ -285,6 +287,7 @@ mobile-canvas-finger = Dibuixa amb el dit
 mobile-canvas-pick = Selecciona
 mobile-canvas-add = Afegeix
 mobile-canvas-text = Text
+mobile-canvas-link = Adreça web
 mobile-canvas-picture = Imatge
 mobile-canvas-photo = Foto
 mobile-canvas-rectangle = Rectangle
@@ -542,6 +545,7 @@ mobile-mark-decision = Decisió
 mobile-mark-actionItem = Tasca
 mobile-mark-question = Pregunta
 mobile-mark-note = Nota
+mobile-meet-note-now = Nota amb l’hora d’ara
 mobile-meet-mark-words = Text (opcional)
 mobile-meet-default = Reunió del { $day }
 mobile-meet-new = Reunió nova
@@ -738,7 +742,6 @@ mobile-assist-gemini = Pregunta a Gemini
 mobile-assist-may-never = Mai
 mobile-assist-may-always = Sempre
 mobile-assist-may-once = Una vegada
-mobile-crew-none = Crea'n un a Folio per a ordinador
 mobile-crew-room = { $used } de { $room }
 
 mobile-synced = Configuració sincronitzada
@@ -813,3 +816,12 @@ mobile-cloud-history-sub = El d’aquest telèfon es queda.
 mobile-cloud-audio-open = { $size } · Obre abans la llibreta
 mobile-cloud-take-sub = Una còpia de cada llibreta d’aquest telèfon i el que el servidor sap de tu, en un ZIP. Les xifrades continuen xifrades.
 mobile-cloud-take-missing = No són en aquest telèfon: { $names }.
+mobile-quill-apps-sub = El Quill pot fer servir eines d’altres apps, com Jira o la intranet. Pregunta abans de cada ús.
+mobile-quill-apps-here = Enceses només en aquesta llibreta.
+mobile-quill-apps-use = Fer servir en aquesta llibreta
+mobile-quill-apps-add = Afegeix
+mobile-quill-apps-remove = Es treu de tots els teus equips.
+mobile-quill-apps-left-out = { $count ->
+        [one] Un no s’ha afegit: és un programa d’ordinador.
+       *[other] { $count } no s’han afegit: són programes d’ordinador.
+    }

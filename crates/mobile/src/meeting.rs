@@ -35,7 +35,7 @@ use crate::{Folio, Inner, Problem, Result, lock, tr};
 /// The ones a phone can run (`models::CATALOG`).
 const MODELS: [&str; 3] = ["base-q8_0", "small-q5_1", "tiny"];
 
-fn uuid() -> String {
+pub(crate) fn uuid() -> String {
     folio_cloud_proto::Uuid::new_v4().to_string()
 }
 
@@ -344,7 +344,7 @@ pub struct Turn {
 /// A recording that goes on, or an old one being transcribed.
 #[derive(uniffi::Object)]
 pub struct Recording {
-    nb: Arc<Notebook>,
+    pub(crate) nb: Arc<Notebook>,
     dir: PathBuf,
     feed: Option<Feed>,
     ctl: Mutex<Option<Sender<Ctl>>>,
@@ -359,6 +359,7 @@ pub struct Recording {
     dropped: AtomicBool,
     far: bool,
     hearing: Mutex<Option<hearing::Hearing>>,
+    pub(crate) help: Mutex<crate::meeting_more::Help>,
 }
 
 #[uniffi::export]
@@ -629,7 +630,7 @@ fn block_of(s: &Store, page: &str, block: &str) -> Res<Block> {
     s.load_blocks(page)?.into_iter().find(|b| b.id == block && b.kind == "meeting_note").context("the meeting is gone")
 }
 
-fn put(s: &mut Store, page: &str, b: Block) -> Res<()> {
+pub(crate) fn put(s: &mut Store, page: &str, b: Block) -> Res<()> {
     s.update_block_fields(page, &b.id, &BlockPatch { text: Some(b.text), extra: Some(b.extra), ..Default::default() })?;
     Ok(())
 }
@@ -724,6 +725,7 @@ impl Notebook {
             model: model.clone(),
             far,
             hearing: Mutex::default(),
+            help: Mutex::default(),
         });
         let patient = r.again;
         if rest {
@@ -956,6 +958,8 @@ fn title_of(m: &Meeting, page: &str) -> String {
 /// A stretch of the audio of a meeting, read as it plays.
 #[derive(uniffi::Object)]
 pub struct MeetingAudio {
+    /// Where somebody speaks.
+    spoken: Vec<(i64, i64)>,
     from: Mutex<Box<dyn ReadSeek>>,
     at: wav::Layout,
 }
@@ -972,6 +976,11 @@ impl MeetingAudio {
 
     pub fn length_ms(&self) -> i64 {
         (self.at.frames() * 1000 / u64::from(self.at.rate)) as i64
+    }
+
+    /// Skipping silences: where to go from `ms`, when nobody speaks there for a while.
+    pub fn quiet(&self, ms: i64) -> Option<i64> {
+        meeting::skip_silence(&self.spoken, ms)
     }
 
     /// 16-bit samples from a frame on; fewer at the end, none past it.
@@ -1076,7 +1085,7 @@ impl Notebook {
             let mut from = s.open_attachment_seekable(&h)?;
             let at = wav::layout(&mut from)?;
             ensure!(at.tag == 1 && at.bits == 16, "not 16-bit audio");
-            Ok(Arc::new(MeetingAudio { from: Mutex::new(from), at }))
+            Ok(Arc::new(MeetingAudio { spoken: meeting::speech_spans(&m.segments), from: Mutex::new(from), at }))
         })
     }
 
@@ -1135,16 +1144,8 @@ impl Notebook {
             let a = m.summary.actions.get(action as usize).context("no such action")?;
             let id = format!("{page}_{}", uuid());
             ensure!(meeting::set_action_task(&mut b, action as usize, &id), "it was one already");
-            let mut t = json!({ "v": 4, "title": a.title, "status": "todo" });
-            if let Some(d) = a.due.as_deref().and_then(folio_store::queries::normalize_due) {
-                t["dueDate"] = d.into();
-            }
-            if let Some(w) = a.assignee.as_deref().filter(|w| !w.is_empty()) {
-                t["assignee"] = w.into();
-            }
-            t["createdFromBlockId"] = block.clone().into();
-            t["aiContextPageId"] = page.clone().into();
-            crate::page::put(s, &page, Some(&block), "task", &t.to_string(), &id)?;
+            let t = crate::meeting_more::task_text(&a.title, a.assignee.as_deref(), a.due.as_deref(), &page, &block);
+            crate::page::put(s, &page, Some(&block), "task", &t, &id)?;
             put(s, &page, b)
         })
     }
@@ -1152,11 +1153,7 @@ impl Notebook {
     /// Only the audio goes; what was said stays.
     pub fn meeting_silence(&self, page: String, block: String) -> Result<()> {
         self.write(|s| {
-            let mut b = block_of(s, &page, &block)?;
-            let Some(h) = meeting::remove_audio(&mut b, now_ms()).as_deref().and_then(attachment_hash_from_path) else { return Ok(()) };
-            put(s, &page, b)?;
-            s.remove_attachment_ref(&h, &page, &block)?;
-            Ok(())
+            crate::meeting_more::silence(s, &page, &block)
         })
     }
 
@@ -1173,13 +1170,17 @@ impl Notebook {
         })?;
         self.edit_meeting(&page, &block, |b| {
             meeting::set_summary(b, &folio_quill::meeting_ai::summary_of(&out), &by);
+            // Who the generic ones may be: it is asked, never put by itself.
+            if let Some(m) = Meeting::from_block(b) {
+                meeting::set_speaker_hints(b, &folio_quill::meeting_ai::hints_of(&out, &m));
+            }
             true
         })
     }
 }
 
 impl Notebook {
-    fn edit_meeting(&self, page: &str, block: &str, f: impl FnOnce(&mut Block) -> bool) -> Result<()> {
+    pub(crate) fn edit_meeting(&self, page: &str, block: &str, f: impl FnOnce(&mut Block) -> bool) -> Result<()> {
         self.change(page, None, |s| {
             let mut b = block_of(s, page, block)?;
             if f(&mut b) {

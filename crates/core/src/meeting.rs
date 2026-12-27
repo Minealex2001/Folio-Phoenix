@@ -308,6 +308,91 @@ impl Talk {
     pub fn pace(&self) -> Option<u32> {
         self.ms.filter(|ms| *ms >= 20_000).map(|ms| (self.words as f64 * 60_000. / ms as f64).round() as u32)
     }
+
+    /// The figures under a name: those there are.
+    pub fn facts(&self) -> String {
+        use folio_i18n::tr;
+        let mut f = vec![tr!("meet-page-talk-turns", count = self.turns as i64)];
+        f.extend(self.longest_ms.filter(|_| self.turns > 1).map(|ms| tr!("meet-page-talk-longest", time = clock(ms))));
+        f.extend((self.questions > 0).then(|| tr!("meet-page-talk-questions", count = self.questions as i64)));
+        f.extend(self.pace().map(|n| tr!("meet-page-talk-pace", count = n as i64)));
+        f.join(" · ")
+    }
+
+    /// «12:03 · 45 %».
+    pub fn much(&self) -> String {
+        let share = folio_i18n::tr!("meet-page-talk-share", pct = (self.share * 100.).round() as i64);
+        self.ms.map_or(share.clone(), |ms| format!("{} · {share}", clock(ms)))
+    }
+}
+
+/// How long the audio of a meeting is kept (the transcript always stays).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Retention {
+    #[default]
+    Always,
+    Year,
+    Days90,
+    Days30,
+    /// Delete the audio once the summary exists.
+    AfterSummary,
+}
+
+impl Retention {
+    pub const ALL: [Retention; 5] = [Self::Always, Self::Year, Self::Days90, Self::Days30, Self::AfterSummary];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Always => folio_i18n::tr_static!("meet-ret-always"),
+            Self::Year => folio_i18n::tr_static!("meet-ret-year"),
+            Self::Days90 => folio_i18n::tr_static!("meet-ret-90"),
+            Self::Days30 => folio_i18n::tr_static!("meet-ret-30"),
+            Self::AfterSummary => folio_i18n::tr_static!("meet-ret-after-summary"),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::Year => "year",
+            Self::Days90 => "days90",
+            Self::Days30 => "days30",
+            Self::AfterSummary => "afterSummary",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.key() == k)
+    }
+
+    /// Days the audio is kept; `None` = not deleted by age (Always; AfterSummary deletes it once Quill writes the
+    /// summary, `quill/meeting.rs`).
+    pub fn keep_days(self) -> Option<i64> {
+        match self {
+            Self::Year => Some(365),
+            Self::Days90 => Some(90),
+            Self::Days30 => Some(30),
+            Self::Always | Self::AfterSummary => None,
+        }
+    }
+
+    /// What the rule does, in the sentence under the control.
+    pub fn explain(self) -> &'static str {
+        match self {
+            Self::Always => folio_i18n::tr_static!("meet-ret-always-explain"),
+            Self::Year => folio_i18n::tr_static!("meet-ret-year-explain"),
+            Self::Days90 => folio_i18n::tr_static!("meet-ret-90-explain"),
+            Self::Days30 => folio_i18n::tr_static!("meet-ret-30-explain"),
+            Self::AfterSummary => folio_i18n::tr_static!("meet-ret-after-summary-explain"),
+        }
+    }
+}
+
+/// Whether `s` is the heading of the agenda of a meeting, in any language whatever the interface has.
+pub fn is_agenda(s: &str) -> bool {
+    use folio_i18n::{Lang, tr_in};
+    let s = s.trim().trim_end_matches(':').to_lowercase();
+    Lang::ALL.into_iter().any(|l| tr_in(l, "cal-meet-agenda", None).to_lowercase() == s)
 }
 
 /// Who talked, from most to least.

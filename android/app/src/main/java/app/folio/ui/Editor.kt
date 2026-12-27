@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -125,9 +126,10 @@ private val WORDS = listOf(
 private val TURNS = MORE.filter { it.first in setOf("table", "equation", "mermaid") }
 
 @Composable
-fun Kinds(now: String?, onClose: () -> Unit, onPick: (String) -> Unit) = Sheet(onClose) {
+fun Kinds(now: String?, onClose: () -> Unit, first: LazyListScope.() -> Unit = {}, onPick: (String) -> Unit) = Sheet(onClose) {
     Text(tr("mobile-turn-into"), Modifier.padding(bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
     LazyColumn {
+        first()
         items(KINDS + TURNS) { (kind, icon, name) -> Item(tr(name), onClick = { onClose(); onPick(kind) }, lead = { Lead(icon) }) { if (kind == now) Glyph("check", null, size = 18.dp, tint = colors.accent) } }
     }
 }

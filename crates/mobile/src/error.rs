@@ -13,6 +13,9 @@ pub enum Problem {
     /// The notebook has a password, and none was given.
     #[error("{text}")]
     NeedsPassword { text: String },
+    /// The password of the account has to be said for this, and has not been in a while.
+    #[error("{text}")]
+    Confirm { text: String },
     #[error("{text}")]
     WrongSecret { text: String },
     /// The account is being deleted: it can still be kept ([`crate::Folio::keep_account`]).
@@ -72,6 +75,7 @@ impl From<anyhow::Error> for Problem {
                 WrongRecoveryKey => wrong(tr!("cloud-acct-err-recovery")),
                 Locked { retry_after_ms } => wait(*retry_after_ms),
                 NeedsNotebookPassword | OpensAnotherWay => Problem::NeedsPassword { text: tr!("cloud-acct-err-notebook-password") },
+                ConfirmPassword => Problem::Confirm { text: tr!("cloud-acct-err-confirm") },
                 AccountExists => other(tr!("cloud-acct-err-exists")),
                 NoAccount => other(tr!("cloud-acct-err-no-account")),
                 NoSpace { .. } => other(tr!("cloud-acct-err-space")),
@@ -97,6 +101,10 @@ impl From<anyhow::Error> for Problem {
                 PageWithdrawn => other(tr!("cloud-pub-withdrawn")),
                 PageGone => other(tr!("cloud-pub-err-gone")),
                 PageNotCopied => other(tr!("cloud-pub-err-not-copied")),
+                LastAdmin => other(tr!("cloud-team-err-last")),
+                NoTeamPlan => other(tr!("cloud-team-err-plan")),
+                HasTeam => other(tr!("cloud-team-err-has")),
+                TeamHasNotebooks => other(tr!("cloud-team-err-notebooks")),
                 NoSeats => other(tr!("cloud-team-err-seats")),
                 NoLicense => other(tr!("cloud-acct-err-license")),
                 _ => other(tr!("cloud-acct-err-other")),

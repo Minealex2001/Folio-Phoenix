@@ -4,7 +4,6 @@
 use folio_i18n::tr;
 use folio_ui::prelude::*;
 use gpui::{AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*};
-use serde_json::{Value, json};
 
 use super::parts::HomePart;
 use super::{HomeEvent, HomeView, title_or_untitled};
@@ -30,72 +29,11 @@ pub enum HomeGo {
     Links,
 }
 
-/// How Home is laid out and what its clock says.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct HomeLook {
-    pub columns: Columns,
-    pub twelve: bool,
-    pub seconds: bool,
-    pub zone: bool,
-}
+pub use folio_interop::home::{Columns, HomeLook, Listed, Lists, MOST, Wanted, load, zone};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Columns {
-    /// As many as fit.
-    #[default]
-    Auto,
-    One,
-    Two,
-}
-
-impl HomeLook {
-    pub fn to_json(self) -> Value {
-        let columns = match self.columns {
-            Columns::Auto => 0,
-            Columns::One => 1,
-            Columns::Two => 2,
-        };
-        json!({ "columns": columns, "twelve": self.twelve, "seconds": self.seconds, "zone": self.zone })
-    }
-
-    pub fn from_json(v: &Value) -> Self {
-        let on = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
-        let columns = match v.get("columns").and_then(Value::as_i64) {
-            Some(1) => Columns::One,
-            Some(2) => Columns::Two,
-            _ => Columns::Auto,
-        };
-        Self { columns, twelve: on("twelve"), seconds: on("seconds"), zone: on("zone") }
-    }
-
-    pub fn current(cx: &App) -> Self {
-        cx.try_global::<crate::prefs::PrefsGlobal>().map(|g| g.0.home_look).unwrap_or_default()
-    }
-
-    /// The hour of `ms`, a local time, and which half of the day when it does not say.
-    pub fn time(self, ms: i64) -> (String, &'static str) {
-        let s = ms.rem_euclid(86_400_000) / 1000;
-        let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
-        let seconds = if self.seconds { format!(":{s:02}") } else { String::new() };
-        if self.twelve {
-            let half = if h < 12 { folio_i18n::tr_static!("shell-home-clock-am") } else { folio_i18n::tr_static!("shell-home-clock-pm") };
-            (format!("{}:{m:02}{seconds}", (h + 11) % 12 + 1), half)
-        } else {
-            (format!("{h:02}:{m:02}{seconds}"), "")
-        }
-    }
-}
-
-/// «UTC+1», «UTC−3:30».
-pub fn zone(offset_ms: i64) -> String {
-    let min = offset_ms / 60_000;
-    let (h, m) = (min.abs() / 60, min.abs() % 60);
-    let sign = if min < 0 { '−' } else { '+' };
-    match (h, m) {
-        (0, 0) => "UTC".into(),
-        (h, 0) => format!("UTC{sign}{h}"),
-        (h, m) => format!("UTC{sign}{h}:{m:02}"),
-    }
+/// That of this person.
+pub fn look(cx: &App) -> HomeLook {
+    cx.try_global::<crate::prefs::PrefsGlobal>().map(|g| g.0.home_look).unwrap_or_default()
 }
 
 /// How the open notebook is in Folio Cloud.
@@ -107,79 +45,6 @@ pub struct CloudShelf {
     pub state: Option<(IconName, String)>,
     pub space: Option<String>,
     pub conflicts: Vec<(i64, String)>,
-}
-
-/// A block of a page, listed with where it is.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Listed {
-    pub page_id: String,
-    pub page_title: String,
-    pub block_id: String,
-    /// What it says; empty, the title of its page.
-    pub title: String,
-    pub sub: String,
-    /// The address of a bookmark.
-    pub url: Option<String>,
-}
-
-/// The lists of blocks some parts show.
-#[derive(Clone, Debug, Default)]
-pub struct Lists {
-    pub repeats: Vec<Listed>,
-    pub bookmarks: Vec<Listed>,
-    pub databases: Vec<Listed>,
-}
-
-const MOST: usize = 8;
-
-/// Those of `parts` that are shown.
-pub fn load(s: &folio_store::Store, parts: Wanted, today: &str) -> anyhow::Result<Lists> {
-    let mut out = Lists::default();
-    if parts.repeats {
-        let day = folio_core::calendar::date::parse_iso(today).unwrap_or(0);
-        out.repeats = s
-            .tasks(folio_store::TaskFilter::Open, today, None)?
-            .into_iter()
-            .filter_map(|t| {
-                let d = crate::task_block::parse(t.raw.as_deref()?)?;
-                d.repeat_rule()?;
-                Some(Listed { page_id: t.page_id, page_title: t.page_title, block_id: t.block_id, title: t.text, sub: crate::task_repeat::label(&d, day), url: None })
-            })
-            .take(MOST)
-            .collect();
-    }
-    let blocks = |kind: &str| -> anyhow::Result<Vec<(folio_store::queries::Placed, Value)>> {
-        Ok(s.blocks_of_kind(kind, MOST)?.into_iter().map(|b| { let e = serde_json::from_str(&b.extra).unwrap_or(Value::Null); (b, e) }).collect())
-    };
-    if parts.bookmarks {
-        out.bookmarks = blocks("bookmark")?
-            .into_iter()
-            .map(|(b, e)| {
-                let url = e.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
-                let host = crate::paste::host_of(&url).unwrap_or("").trim_start_matches("www.").to_string();
-                let title = if b.text.trim().is_empty() { host.clone() } else { b.text.trim().to_string() };
-                Listed { page_id: b.page_id, page_title: b.page_title, block_id: b.block_id, title, sub: host, url: Some(url).filter(|u| !u.is_empty()) }
-            })
-            .collect();
-    }
-    if parts.databases {
-        out.databases = blocks("database")?
-            .into_iter()
-            .map(|(b, _)| {
-                let rows = folio_core::database::Database::parse(&b.text).map_or(0, |d| d.rows.len());
-                Listed { page_id: b.page_id, page_title: b.page_title, block_id: b.block_id, title: String::new(), sub: tr!("shell-home-database-rows", count = rows as i64), url: None }
-            })
-            .collect();
-    }
-    Ok(out)
-}
-
-/// Which lists are worth reading.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Wanted {
-    pub repeats: bool,
-    pub bookmarks: bool,
-    pub databases: bool,
 }
 
 impl HomeView {
@@ -372,7 +237,7 @@ impl HomeView {
 
     /// The options of the arranger: columns and, when it is shown, the clock.
     pub(super) fn look_options(&self, clock: bool, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let look = HomeLook::current(cx);
+        let look = look(cx);
         let me = cx.entity();
         let set = move |me: &gpui::Entity<Self>, look: HomeLook, cx: &mut App| {
             me.update(cx, |_, cx| {
@@ -421,45 +286,5 @@ impl HomeView {
                 )
             })
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_clock_as_asked() {
-        let at = |h: i64, m: i64, s: i64| (h * 3600 + m * 60 + s) * 1000;
-        let l = HomeLook::default();
-        assert_eq!(l.time(at(9, 5, 7)), ("09:05".into(), ""));
-        let l = HomeLook { twelve: true, seconds: true, ..l };
-        assert_eq!([0, 12, 23].map(|h| l.time(at(h, 5, 7))), [("12:05:07", "a. m."), ("12:05:07", "p. m."), ("11:05:07", "p. m.")].map(|(t, h)| (t.to_string(), h)));
-        assert_eq!([0, 3_600_000, -12_600_000].map(zone), ["UTC", "UTC+1", "UTC−3:30"]);
-        for l in [l, HomeLook { columns: Columns::Two, zone: true, ..Default::default() }] {
-            assert_eq!(HomeLook::from_json(&l.to_json()), l);
-        }
-        assert_eq!(HomeLook::from_json(&Value::Null), HomeLook::default());
-    }
-
-    #[test]
-    fn lists_say_where_things_are() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut s = folio_store::Store::create(&dir.path().join("n.db"), Default::default()).unwrap();
-        let p = s.create_page(None, "Casa").unwrap();
-        let block = |id: &str, kind: &str, text: &str, extra: Value| folio_core::Block { id: id.into(), kind: kind.into(), text: text.into(), depth: 0, checked: None, extra: extra.as_object().cloned().unwrap_or_default() };
-        for b in [
-            block("b", "bookmark", "", json!({ "url": "https://www.example.com/x" })),
-            block("d", "database", "{}", Value::Null),
-            block("t", "task", r#"{"title":"Regar","status":"todo","recurrence":"daily"}"#, Value::Null),
-            block("u", "task", r#"{"title":"Suelta","status":"todo"}"#, Value::Null),
-        ] {
-            s.insert_block(&p.id, None, None, &b).unwrap();
-        }
-        let l = load(&s, Wanted { repeats: true, bookmarks: true, databases: true }, "2026-12-26").unwrap();
-        assert_eq!((l.bookmarks[0].title.as_str(), l.bookmarks[0].page_title.as_str()), ("example.com", "Casa"));
-        assert_eq!(l.databases.len(), 1);
-        assert_eq!(l.repeats.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Regar"]);
-        assert!(load(&s, Wanted::default(), "2026-12-26").unwrap().bookmarks.is_empty());
     }
 }

@@ -249,7 +249,7 @@ impl HomeView {
 
     /// What the calendar currently shows (the app passes it to the loader).
     pub fn request(&self, cx: &gpui::App) -> HomeRequest {
-        let parts = HomeParts::current(cx).0;
+        let parts = parts::current(cx).0;
         let on = |p| parts.contains(&p);
         let lists = more::Wanted { repeats: on(HomePart::Repeats), bookmarks: on(HomePart::Bookmarks), databases: on(HomePart::Databases) };
         HomeRequest { year: self.year, month: self.month, selected_day: self.selected_day, lists }
@@ -910,7 +910,7 @@ impl Render for HomeView {
         let (clock, counts) = (self.clock, plan.as_ref().map(|p| p.counts));
         self.header.update(cx, |h, _| h.set(clock, counts, epoch));
 
-        let (main, mut side, mut under) = HomeParts::current(cx).columns();
+        let (main, mut side, mut under) = parts::current(cx).columns();
         // A day picked in the calendar shows its notes, wherever they are.
         if self.selected_day.is_some() && !main.contains(&HomePart::Writing) && !under.contains(&HomePart::Writing) {
             under.insert(0, HomePart::Writing);
@@ -943,7 +943,7 @@ impl Render for HomeView {
 
         let arranger = self.arranging.then(|| self.arranger(&t, cx));
         // The columns follow the room there is (sidebar, panels and window all change it).
-        let (columns, phone) = (more::HomeLook::current(cx).columns, t.phone.is_some());
+        let (columns, phone) = (more::look(cx).columns, t.phone.is_some());
         let (narrow, limit, view) = (self.narrow, t.content_max_width - t.space_6, cx.entity());
         let measure = canvas(
             move |b, _, cx| {

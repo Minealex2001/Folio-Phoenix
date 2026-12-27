@@ -194,6 +194,8 @@ mobile-language = Idioma
 mobile-language-phone = Del teléfono
 mobile-use = Uso
 mobile-notebook = Libreta
+mobile-home-picture-sub = Se queda en este teléfono, sin cifrar.
+mobile-home-parts = Qué hay en Inicio
 mobile-bars = Barras y gestos
 mobile-bars-look = Vista previa
 mobile-bars-below = Barra inferior · arrastra para ordenar
@@ -285,6 +287,7 @@ mobile-canvas-finger = Dibujar con el dedo
 mobile-canvas-pick = Seleccionar
 mobile-canvas-add = Añadir
 mobile-canvas-text = Texto
+mobile-canvas-link = Dirección web
 mobile-canvas-picture = Imagen
 mobile-canvas-photo = Foto
 mobile-canvas-rectangle = Rectángulo
@@ -542,6 +545,7 @@ mobile-mark-decision = Decisión
 mobile-mark-actionItem = Tarea
 mobile-mark-question = Pregunta
 mobile-mark-note = Nota
+mobile-meet-note-now = Nota con la hora de ahora
 mobile-meet-mark-words = Texto (opcional)
 mobile-meet-default = Reunión del { $day }
 mobile-meet-new = Nueva reunión
@@ -738,7 +742,6 @@ mobile-assist-gemini = Preguntar a Gemini
 mobile-assist-may-never = Nunca
 mobile-assist-may-always = Siempre
 mobile-assist-may-once = Una vez
-mobile-crew-none = Crea uno en Folio para ordenador
 mobile-crew-room = { $used } de { $room }
 
 mobile-synced = Ajustes sincronizados
@@ -813,3 +816,12 @@ mobile-cloud-history-sub = El de este teléfono se queda.
 mobile-cloud-audio-open = { $size } · Abre antes la libreta
 mobile-cloud-take-sub = Una copia de cada libreta de este teléfono y lo que el servidor sabe de ti, en un ZIP. Las cifradas siguen cifradas.
 mobile-cloud-take-missing = No están en este teléfono: { $names }.
+mobile-quill-apps-sub = Quill puede usar herramientas de otras apps, como Jira o la intranet. Pregunta antes de cada uso.
+mobile-quill-apps-here = Encendidas solo en esta libreta.
+mobile-quill-apps-use = Usar en esta libreta
+mobile-quill-apps-add = Añadir
+mobile-quill-apps-remove = Se quita de todos tus equipos.
+mobile-quill-apps-left-out = { $count ->
+        [one] Uno no se ha añadido: es un programa de ordenador.
+       *[other] { $count } no se han añadido: son programas de ordenador.
+    }

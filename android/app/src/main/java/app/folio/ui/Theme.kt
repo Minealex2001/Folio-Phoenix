@@ -120,11 +120,14 @@ private fun family(a: AssetManager, upright: String, slanted: String?): FontFami
     return FontFamily(of(upright, FontStyle.Normal) + slanted?.let { of(it, FontStyle.Italic) }.orEmpty())
 }
 
+/** The colour of the phone, where there is one. */
+fun phoneAccent(c: android.content.Context): Color? = if (Build.VERSION.SDK_INT >= 31) Color(c.getColor(android.R.color.system_accent1_600)) else null
+
 @Composable
 fun FolioTheme(likes: Likes, content: @Composable () -> Unit) {
     val dark = when (likes.theme) { "dark", "oled" -> true; "light" -> false; else -> isSystemInDarkTheme() }
     val app = LocalContext.current
-    val phone = if (Build.VERSION.SDK_INT >= 31) Color(app.getColor(android.R.color.system_accent1_600)) else null
+    val phone = phoneAccent(app)
     val c = remember(dark, likes.theme, likes.accent, phone) { (if (!dark) Light else if (likes.theme == "oled") Dark.oled() else Dark).with(likes.accent, dark, phone) }
     // The clock and the battery, dark or light with the page.
     val view = LocalView.current

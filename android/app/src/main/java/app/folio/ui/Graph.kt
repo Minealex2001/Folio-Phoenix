@@ -92,7 +92,8 @@ private fun graphTint(i: Int): Color = when (i) {
 }
 
 private val MARKS = Regex("\\p{M}+")
-private fun fold(t: String) = MARKS.replace(Normalizer.normalize(t, Normalizer.Form.NFD), "").lowercase()
+/** Without accents or capitals, as the core looks for things. */
+internal fun fold(t: String) = MARKS.replace(Normalizer.normalize(t, Normalizer.Form.NFD), "").lowercase()
 
 /** The pages and what joins them: moved with a finger, larger with two. Its names come as there is room. */
 @Composable

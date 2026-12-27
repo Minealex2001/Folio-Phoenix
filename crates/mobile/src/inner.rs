@@ -127,6 +127,28 @@ fn copies(blocks: &[Block], depth: u32) -> Vec<Block> {
         .collect()
 }
 
+/// Those of `all` called so, if nothing is between them.
+fn together<'a>(all: &'a [Block], ids: &[String]) -> Option<&'a [Block]> {
+    let a = all.iter().position(|b| ids.contains(&b.id))?;
+    let l = all.get(a..a + ids.len())?;
+    l.iter().all(|b| ids.contains(&b.id)).then_some(l)
+}
+
+/// `new` in the place of `old`, with ids of their own.
+fn swap(s: &mut folio_store::Store, page: &str, old: &[Block], new: Vec<Block>) -> Res<()> {
+    let mut last = old.last().context("nothing")?.id.clone();
+    for mut b in new {
+        b.id = folio_cloud_proto::Uuid::new_v4().to_string();
+        s.insert_block_between(page, Some(&last), None, &b)?;
+        page::refer(s, page, &b)?;
+        last = b.id;
+    }
+    for b in old {
+        s.delete_block(page, &b.id)?;
+    }
+    Ok(())
+}
+
 #[uniffi::export]
 impl Notebook {
     pub fn inside(&self, page: String, block: String) -> Result<Within> {
@@ -140,6 +162,34 @@ impl Notebook {
                 },
                 Held::Template(t) => Within { label: Some(t.shown_label().into()), lists: vec![page::rows(&t.blocks, false)], grows: false, shrinks: false },
             })
+        })
+    }
+
+    /// Whether `blocks` can go side by side in `n` columns: they are together, and are of what a column holds.
+    pub fn can_group(&self, page: String, blocks: Vec<String>, n: u32) -> Result<bool> {
+        self.read(|s| Ok(together(&s.load_blocks(&page)?, &blocks).is_some_and(|l| composite::group_plan(l, n as usize, &mut fresh).is_some())))
+    }
+
+    /// `blocks` in `n` columns, where they were.
+    pub fn group(&self, page: String, blocks: Vec<String>, n: u32) -> Result<()> {
+        self.change(&page, None, |s| {
+            let all = s.load_blocks(&page)?;
+            let l = together(&all, &blocks).context("they are not together")?;
+            let c = composite::group_plan(l, n as usize, &mut fresh).context("they do not go in columns")?;
+            swap(s, &page, l, vec![Block { id: String::new(), kind: COLUMNS.into(), text: c.encode(), depth: l[0].depth, checked: None, extra: Default::default() }])
+        })
+    }
+
+    /// What the columns had, one after another, where they were.
+    pub fn ungroup(&self, page: String, block: String) -> Result<()> {
+        self.change(&page, None, |s| {
+            let b = block_of(s, &page, &block)?;
+            ensure!(b.kind == COLUMNS, "not columns");
+            let l = composite::ungroup_blocks(&b.text).context("columns that cannot be read")?;
+            swap(s, &page, std::slice::from_ref(&b), l.into_iter().map(|mut x| {
+                x.depth += b.depth;
+                x
+            }).collect())
         })
     }
 

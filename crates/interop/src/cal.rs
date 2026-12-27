@@ -7,7 +7,7 @@ use anyhow::Result;
 use folio_core::calendar::date::{civil_from_days, parse_iso, weekday};
 use folio_core::calendar::ics::{ExportEvent, write_calendar};
 use folio_core::calendar::recur::Freq;
-use folio_core::calendar::repeat::{Ends, MonthDay, Repeat};
+use folio_core::calendar::repeat::{Preset, Ends, MonthDay, Repeat};
 use folio_core::calendar::{ItemData, ItemKind, OwnEvent, Wall, When, expand};
 use folio_i18n::{tr, tr_static};
 use folio_store::{Store, TaskItem, TaskKind};
@@ -74,6 +74,16 @@ pub fn first_time_hint(r: &Repeat, start_day: i64) -> Option<String> {
     }
     let first = (start_day..start_day + 7).find(|d| r.weekdays.contains(&weekday(*d)))?;
     Some(tr!("cal-sheet-first-time", day = day_short(first)))
+}
+
+/// How a series that starts on `start_day` repeats, in words.
+pub fn repeat_label(rule: Option<&str>, start_day: i64) -> String {
+    match Preset::of(rule, start_day) {
+        Some(Preset::None) => tr!("cal-sheet-rep-none"),
+        Some(Preset::Custom(r)) => r.summary(start_day),
+        Some(p) => Preset::menu(start_day).into_iter().find(|(q, _)| *q == p).map_or_else(|| tr!("cal-sheet-rep-yes"), |(_, l)| l),
+        None => tr!("cal-sheet-rep-advanced"),
+    }
 }
 
 /// «día»/«días», «semana»/«semanas», …

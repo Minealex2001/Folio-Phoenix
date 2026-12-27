@@ -15,6 +15,8 @@ import app.folio.ui.FolioTheme
 class MainActivity : ComponentActivity() {
     private val phone: Phone by viewModels()
 
+    override fun attachBaseContext(c: android.content.Context) = super.attachBaseContext(sized(c))
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)

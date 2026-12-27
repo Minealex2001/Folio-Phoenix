@@ -52,6 +52,7 @@ sealed interface Place {
     data object Tabs : Place
     data object Settings : Place
     data object Bars : Place
+    data object Arrange : Place
     data object Crews : Place
     data object Cloud : Place
     data object Published : Place
@@ -61,6 +62,8 @@ sealed interface Place {
     data object Quill : Place
     data object QuillWeb : Place
     data object QuillTasks : Place
+    data object QuillApps : Place
+    data class QuillApp(val id: String) : Place
     data object QuillUsage : Place
     data object QuillMemory : Place
     data object Assistant : Place
@@ -69,6 +72,8 @@ sealed interface Place {
     data object Recording : Place
     data class Meeting(val page: String, val block: String) : Place
     data object Ears : Place
+    data object About : Place
+    data object Licenses : Place
     data class Kanban(val page: String, val block: String, val writable: Boolean) : Place
     data class Drive(val page: String, val block: String, val writable: Boolean) : Place
     data class Data(val page: String, val block: String, val writable: Boolean) : Place
@@ -82,6 +87,7 @@ val Problem.said: String
     get() = when (this) {
         is Problem.Offline -> text
         is Problem.NeedsPassword -> text
+        is Problem.Confirm -> text
         is Problem.WrongSecret -> text
         is Problem.Deleting -> text
         is Problem.Damaged -> text
@@ -98,6 +104,9 @@ class Starting(val on: String?)
 class Phone(app: Application) : AndroidViewModel(app) {
     private val phone = app as FolioPhone
     val calls = phone.calls
+
+    /** For what waits for another machine, out of the row of [calls]. */
+    val core get() = phone.folio
 
     var place: Place by mutableStateOf(Place.Opening)
         private set
@@ -228,6 +237,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
                     is Said.Sync -> { heard++; sync = it.now }
                     is Said.Ticked -> change { it.it.on(this) }
                     is Said.Invitations -> { people.heard(it.said); crews.heard() }
+                    Said.Moved -> people.see()
                     Said.People -> { people.changed(); talks.load() }
                     Said.Talked -> talks.load()
                     is Said.Liked -> { synced.load(); quill.look(); if (it.language) respeak() }
@@ -795,6 +805,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
         }, then = { look() })
     }
 
+    /** The one whose old recordings were looked at already. */
+    private var tidied: Notebook? = null
+
     /** Read again what the screens list. */
     fun look() {
         val n = notebook ?: return
@@ -803,6 +816,10 @@ class Phone(app: Application) : AndroidViewModel(app) {
             val today = LocalDate.now().toString()
             val before = heard
             val r = withContext(calls) { runCatching { Lists(n.tree(), n.favorites(), n.recent(12u), n.tasks(false, today), n.tasks(true, today), phone.folio.state()) } }
+            if (tidied !== n) {
+                tidied = n
+                withContext(calls) { runCatching { n.meetingsTidy(likes.keepSound) } }
+            }
             val met = withContext(calls) { runCatching { n.meetings() to n.meetingsLost() } }.getOrNull()
             if (met != null && notebook === n) { meetings = met.first; lost = met.second }
             readEvents(n)

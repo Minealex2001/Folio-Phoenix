@@ -6,8 +6,10 @@ import android.graphics.BitmapFactory
 import android.view.inputmethod.InputConnectionWrapper
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
@@ -61,15 +63,19 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -96,10 +102,12 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
@@ -110,11 +118,13 @@ import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
+import app.folio.core.Face
 import app.folio.core.codeLanguage
 import app.folio.core.codeLanguages
 import app.folio.core.codeRuns
 import app.folio.core.pieces
 import app.folio.core.tr
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -282,10 +292,12 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
     val style = style(l)
     val top = when (l.row.kind) { "h1" -> 20.dp; "h2" -> 16.dp; "h3" -> 12.dp; else -> 5.dp }
     val around = Modifier.fillMaxWidth().padding(top = top, bottom = 5.dp).heightIn(min = 24.dp)
+    val peers = phone.people.faces.filter { it.block == l.id }
     if (page.focus != l.id || !l.row.writable) {
         val code = l.row.kind == "code"
         val shown = if (code) painted(l.row.language.orEmpty(), l.text) else said(phone, l, rich(l.text) { link -> open(phone, link) })
         val laid = remember { arrayOfNulls<TextLayoutResult>(1) }
+        val seen = around.peers(peers, laid) { shownOffset(l.text, shown.text, it) }
         val write = { at: Offset? ->
             if (l.row.writable) {
                 val n = at?.let { laid[0]?.getOffsetForPosition(it) } ?: shown.length
@@ -296,12 +308,14 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
         }
         Text(
             // What is only read leaves the touch to what it is in.
-            shown, if (l.row.writable) around.pointerInput(l) { detectTapGestures { write(it - Offset(0f, top.toPx())) } }.semantics { onClick { write(null); true } } else around,
+            shown, if (l.row.writable) seen.pointerInput(l) { detectTapGestures { write(it - Offset(0f, top.toPx())) } }.semantics { onClick { write(null); true } } else seen,
             style = style, inlineContent = formulas(l.text, style.fontSize), onTextLayout = { laid[0] = it },
         )
         return
     }
     val r = remember { FocusRequester() }
+    val laid = remember { arrayOfNulls<TextLayoutResult>(1) }
+    val drawn = remember { arrayOfNulls<() -> TextLayoutResult?>(1) }
     LaunchedEffect(Unit) { r.requestFocus() }
     val changed = remember(l) { InputTransformation { page.typed(l, this) } }
     val say = tr("mobile-write-hint")
@@ -309,8 +323,8 @@ private fun Words(phone: Phone, page: PageState, l: Line) {
     val language = l.row.language
     val paint = remember(language, c) { if (language == null) null else OutputTransformation { for (r in runsOf(language, asCharSequence().toString())) addStyle(SpanStyle(color = codeInk(r.look, c)), r.start.toInt(), r.end.toInt()) } }
     Backspace(page, l) { BasicTextField(
-        l.state, around.onPreviewKeyEvent { it.key == Key.Backspace && it.type == KeyEventType.KeyDown && page.backspace(l) }.focusRequester(r).onFocusChanged { if (!it.isFocused) page.flush() }.semantics { contentDescription = say },
-        inputTransformation = changed, outputTransformation = paint, textStyle = style, cursorBrush = SolidColor(colors.accent),
+        l.state, around.peers(peers, laid, drawn) { shownOffset(l.text, l.text, it) }.onPreviewKeyEvent { it.key == Key.Backspace && it.type == KeyEventType.KeyDown && page.backspace(l) }.focusRequester(r).onFocusChanged { if (!it.isFocused) page.flush() }.semantics { contentDescription = say },
+        inputTransformation = changed, outputTransformation = paint, textStyle = style, cursorBrush = SolidColor(colors.accent), onTextLayout = { drawn[0] = it },
         keyboardOptions = KeyboardOptions(if (l.row.kind == "code") KeyboardCapitalization.None else KeyboardCapitalization.Sentences, autoCorrectEnabled = l.row.kind != "code"),
         decorator = { inner -> Box { if (l.text.isEmpty()) Text(say, style = style.copy(color = colors.faint, textDecoration = null)); inner() } },
     ) }
@@ -332,6 +346,48 @@ private fun said(phone: Phone, l: Line, text: AnnotatedString): AnnotatedString 
             }
         }
     }
+}
+
+/** The cursors of others over a text: a bar of their colour, with their name for a moment after it moves (`peers.rs` of the desktop). */
+@Composable
+private fun Modifier.peers(all: List<Face>, laid: Array<TextLayoutResult?>, drawn: Array<(() -> TextLayoutResult?)?>? = null, place: (Int) -> Int): Modifier {
+    if (all.isEmpty()) return this
+    val names = rememberTextMeasurer()
+    val say = MaterialTheme.typography.labelSmall
+    val each = all.map { f ->
+        key(f.name) {
+            val seen = remember { Animatable(1f) }
+            LaunchedEffect(f.head) { seen.snapTo(1f); delay(1600); seen.animateTo(0f, tween(260)) }
+            Triple(f, personColor(f.color.toInt()), seen)
+        }
+    }
+    return drawWithContent {
+        drawContent()
+        val t = drawn?.get(0)?.invoke() ?: laid[0] ?: return@drawWithContent
+        for ((f, c, seen) in each) {
+            val r = t.getCursorRect(place(f.head.toInt()).coerceIn(0, t.layoutInput.text.length))
+            drawRect(c, Offset(r.left - 1.dp.toPx(), r.top), Size(2.dp.toPx(), r.height))
+            val a = seen.value
+            if (a == 0f) continue
+            val name = names.measure(f.name, say.copy(color = if (c.luminance() > .4f) Color(0xFF1B1D1A) else Color.White), maxLines = 1)
+            // Over the line; under the first one, where there is no room.
+            val at = Offset((r.left - 1.dp.toPx()).coerceAtMost(size.width - name.size.width - 8.dp.toPx()).coerceAtLeast(0f), if (r.top < name.size.height) r.bottom else r.top - name.size.height)
+            drawRoundRect(c, at, Size(name.size.width + 8.dp.toPx(), name.size.height.toFloat()), CornerRadius(4.dp.toPx()), alpha = a)
+            drawText(name, topLeft = at + Offset(4.dp.toPx(), 0f), alpha = a)
+        }
+    }
+}
+
+/** Where byte [head] of [raw] is in [shown], which has no marks. */
+internal fun shownOffset(raw: String, shown: String, head: Int): Int {
+    val at = raw.encodeToByteArray().let { it.copyOf(head.coerceIn(0, it.size)) }.decodeToString().length
+    var i = 0
+    for (n in shown.indices) {
+        i = raw.indexOf(shown[n], i)
+        if (i < 0 || i >= at) return n
+        i++
+    }
+    return shown.length
 }
 
 /** Where the [n]th letter of [shown] is in [raw], which has the marks too. */

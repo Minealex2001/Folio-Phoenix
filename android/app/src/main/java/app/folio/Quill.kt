@@ -52,6 +52,7 @@ class Talk(val temporary: Boolean) : QuillEars {
 const val CHAT = "chat"
 const val EDITOR = "editor"
 const val SUMMARY = "meetingSummary"
+const val QUESTIONS = "meetingQuestions"
 
 /** Quill inside a page: what is asked of some blocks, and what it proposes. */
 class Pen(val page: PageState, val blocks: List<String>, val from: Int, val to: Int, val blank: Boolean, val whole: Boolean) : WriterInk {
@@ -169,6 +170,15 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
         withPage = true
         look()
         if (ask) ask(text) else if (text.isNotEmpty()) draft = text
+    }
+
+    /** A question about [page], in a conversation of its own. */
+    fun about(page: String, text: String) {
+        fresh(false)
+        open = true
+        withPage = false
+        look()
+        withChat({ it.attach(page); it.pages() }) { pages = it; ask(text) }
     }
 
     fun hide() { open = false }
@@ -345,6 +355,10 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
 
     fun use(provider: String, region: String?, model: String, key: String?, then: (Problem?) -> Unit = {}) =
         phone.call(failed = then, f = { quillUse(provider, region, model, key) }, then = { look(); then(null) })
+
+    /** One more, with its key. */
+    fun connect(provider: String, region: String?, model: String, key: String, then: (Problem?) -> Unit) =
+        phone.call(failed = then, f = { quillConnect(provider, "", region, model, key) }, then = { look(); then(null) })
 
     fun onlyEu(on: Boolean) = phone.call(f = { setQuillCloudEu(on) }, then = { look() })
 

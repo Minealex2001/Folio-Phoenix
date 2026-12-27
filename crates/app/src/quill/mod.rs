@@ -123,6 +123,7 @@ impl Quill {
         let settings = mk(Place::Settings, cx);
         cx.set_global(SettingsPane(settings.clone()));
         let (mcp, mcp_dialogs) = mcp_glue::create(hub.clone(), cx);
+        ext_mcp::install();
         settings_ext_mcp::install(hub.clone(), cx);
         settings_web::install(hub.clone(), cx);
         Self { hub, panel, full, overlays, corner, settings, mcp, mcp_dialogs }

@@ -16,6 +16,12 @@ enum class Tool(val icon: String, val label: String) {
     Record("mic", "mobile-record"),
 }
 
+/** How much larger or smaller everything is drawn. */
+fun sized(c: Context): Context {
+    val k = when (c.getSharedPreferences("likes", Context.MODE_PRIVATE).getString("size", null)) { "compact" -> .92f; "large" -> 1.14f; else -> return c }
+    return c.createConfigurationContext(android.content.res.Configuration(c.resources.configuration).apply { densityDpi = (densityDpi * k).toInt() })
+}
+
 /** How this phone is liked. Some of it goes to the person's other devices (`Synced.kt`); the rest stays on it. */
 class Likes(c: Context) {
     private val kept = c.getSharedPreferences("likes", Context.MODE_PRIVATE)
@@ -62,7 +68,7 @@ class Likes(c: Context) {
     /** One of those that are shared changed here. */
     var heard: () -> Unit = {}
     @Volatile private var quiet = false
-    private fun tell(k: String) { if (!quiet && k in setOf("theme", "accent", "serif", "language", "tools", "pull", "slide-bar", "slide-block")) heard() }
+    private fun tell(k: String) { if (!quiet && k in setOf("theme", "accent", "serif", "language", "tools", "pull", "slide-bar", "slide-block", "keep-sound", "skip-silence", "home-parts", "scene", "tint", "moving", "clock", "weather")) heard() }
     /** What is put here came from elsewhere. */
     fun quietly(f: () -> Unit) { quiet = true; try { f() } finally { quiet = false } }
     /** Empty: as Folio comes. */
@@ -111,6 +117,55 @@ class Likes(c: Context) {
     var agenda by mutableStateOf(kept.getBoolean("agenda", false))
         private set
     fun agenda(v: Boolean) { agenda = v; keep("agenda", v) }
+
+    /** `compact`, `normal` or `large`: only of this phone. */
+    var size by mutableStateOf(kept.getString("size", "normal")!!)
+        private set
+    fun size(v: String) { size = v; keep("size", v) }
+    /** To see what is written when Folio fails. */
+    var tellFalls by mutableStateOf(kept.getBoolean("tell-falls", false))
+        private set
+    fun tellFalls(v: Boolean) { tellFalls = v; keep("tell-falls", v) }
+
+    // Home (`ui/Home.kt`).
+    /** Its parts in their order, by their names. Empty: as it comes; `-`: none. */
+    var partsSaid by mutableStateOf(kept.getString("home-parts", "")!!)
+        private set
+    val parts: List<String> get() = partsSaid.ifEmpty { "today next writing" }.split(' ').filter { it.isNotEmpty() && it != "-" }
+    fun parts(v: List<String>) = takeParts(v.joinToString(" ").ifEmpty { "-" })
+    fun takeParts(v: String) { partsSaid = v; keep("home-parts", v) }
+    var scene by mutableStateOf(kept.getString("scene", "hills")!!)
+        private set
+    var tint by mutableStateOf(kept.getString("tint", "accent")!!)
+        private set
+    var moving by mutableStateOf(kept.getBoolean("moving", true))
+        private set
+    fun scene(v: String) { scene = v; keep("scene", v) }
+    fun tint(v: String) { tint = v; keep("tint", v) }
+    fun moving(v: Boolean) { moving = v; keep("moving", v) }
+    /** How its clock tells the time and whose weather it says, as the core writes them. */
+    var clock by mutableStateOf(kept.getString("clock", "")!!)
+        private set
+    var weather by mutableStateOf(kept.getString("weather", "")!!)
+        private set
+    fun clock(v: String) { clock = v; keep("clock", v) }
+    fun weather(v: String) { weather = v; keep("weather", v) }
+    /** A picture of one's own instead of the landscape (a file of this phone), and which part of it is seen. */
+    var picture by mutableStateOf(kept.getString("picture", "")!!)
+        private set
+    var framing by mutableStateOf(kept.getFloat("framing", .5f))
+        private set
+    fun picture(v: String) { picture = v; keep("picture", v) }
+    fun framing(v: Float) { framing = v; kept.edit().putFloat("framing", v).apply() }
+
+    // Meetings.
+    /** How long their audio is kept (`KEPT`). */
+    var keepSound by mutableStateOf(kept.getString("keep-sound", "always")!!)
+        private set
+    var skipSilence by mutableStateOf(kept.getBoolean("skip-silence", false))
+        private set
+    fun keepSound(v: String) { keepSound = v; keep("keep-sound", v) }
+    fun skipSilence(v: Boolean) { skipSilence = v; keep("skip-silence", v) }
 
     /** The page where the last task went, in a notebook. Empty: the inbox. */
     fun into(notebook: String): String = kept.getString("into $notebook", "")!!

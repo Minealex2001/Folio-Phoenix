@@ -194,6 +194,8 @@ mobile-language = Hizkuntza
 mobile-language-phone = Telefonoarena
 mobile-use = Erabilera
 mobile-notebook = Koadernoa
+mobile-home-picture-sub = Telefono honetan geratzen da, zifratu gabe.
+mobile-home-parts = Zer dagoen Hasieran
 mobile-bars = Barrak eta keinuak
 mobile-bars-look = Aurrebista
 mobile-bars-below = Beheko barra · arrastatu ordenatzeko
@@ -285,6 +287,7 @@ mobile-canvas-finger = Hatzarekin marraztu
 mobile-canvas-pick = Hautatu
 mobile-canvas-add = Gehitu
 mobile-canvas-text = Testua
+mobile-canvas-link = Web helbidea
 mobile-canvas-picture = Irudia
 mobile-canvas-photo = Argazkia
 mobile-canvas-rectangle = Laukizuzena
@@ -542,6 +545,7 @@ mobile-mark-decision = Erabakia
 mobile-mark-actionItem = Zeregina
 mobile-mark-question = Galdera
 mobile-mark-note = Oharra
+mobile-meet-note-now = Oharra oraingo orduarekin
 mobile-meet-mark-words = Testua (aukerakoa)
 mobile-meet-default = Bilera: { $day }
 mobile-meet-new = Bilera berria
@@ -738,7 +742,6 @@ mobile-assist-gemini = Galdetu Gemini-ri
 mobile-assist-may-never = Inoiz ez
 mobile-assist-may-always = Beti
 mobile-assist-may-once = Behin
-mobile-crew-none = Sortu bat ordenagailuko Folion
 mobile-crew-room = { $used } / { $room }
 
 mobile-synced = Sinkronizatutako ezarpenak
@@ -813,3 +816,12 @@ mobile-cloud-history-sub = Telefono honetakoa geratzen da.
 mobile-cloud-audio-open = { $size } · Ireki koadernoa lehenago
 mobile-cloud-take-sub = Telefono honetako koaderno bakoitzaren kopia eta zerbitzariak zutaz dakiena, ZIP batean. Zifratuek zifratuta jarraitzen dute.
 mobile-cloud-take-missing = Ez daude telefono honetan: { $names }.
+mobile-quill-apps-sub = Quillek beste aplikazio batzuen tresnak erabil ditzake, hala nola Jira edo intraneta. Erabilera bakoitzaren aurretik galdetzen du.
+mobile-quill-apps-here = Koaderno honetan bakarrik piztuta.
+mobile-quill-apps-use = Erabili koaderno honetan
+mobile-quill-apps-add = Gehitu
+mobile-quill-apps-remove = Zure gailu guztietatik kenduko da.
+mobile-quill-apps-left-out = { $count ->
+        [one] Bat ez da gehitu: ordenagailuko programa bat da.
+       *[other] { $count } ez dira gehitu: ordenagailuko programak dira.
+    }

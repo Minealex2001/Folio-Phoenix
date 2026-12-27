@@ -174,10 +174,8 @@ fun Calendar(phone: Phone) {
             IconBtn("sliders-horizontal", tr("mobile-calendars")) { list = true }
             if (writes) IconBtn("plus", tr("mobile-event-new")) { make(if (phone.day == LocalDate.now()) (LocalTime.now().hour + 1) * 60 else 10 * 60) }
         }
-        val first = remember { Locale.getDefault().let { if (it.country.isEmpty()) DayOfWeek.MONDAY else WeekFields.of(it).firstDayOfWeek } }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
-            for (i in 0L..6L) Text(first.plus(i).getDisplayName(TextStyle.SHORT, tongue()), Modifier.weight(1f), colors.faint, textAlign = TextAlign.Center, maxLines = 1, style = MaterialTheme.typography.labelSmall)
-        }
+        val first = remember { firstDay() }
+        Weekdays(first)
         val marks = marks(phone)
         val still = still()
         AnimatedContent(whole, transitionSpec = { if (still) fadeIn(snap()) togetherWith fadeOut(snap()) else (fadeIn(tween(180)) togetherWith fadeOut(tween(120)) using SizeTransform { _, _ -> spring(.9f, 500f) }) }, label = "month") { month ->
@@ -194,11 +192,18 @@ fun Calendar(phone: Phone) {
     if (list) CalendarsSheet(phone) { list = false }
 }
 
-private fun monthText(d: LocalDate) = d.month.getDisplayName(TextStyle.FULL_STANDALONE, tongue()).replaceFirstChar(Char::uppercase) + if (d.year == LocalDate.now().year) "" else " ${d.year}"
+fun firstDay(): DayOfWeek = Locale.getDefault().let { if (it.country.isEmpty()) DayOfWeek.MONDAY else WeekFields.of(it).firstDayOfWeek }
+
+@Composable
+fun Weekdays(first: DayOfWeek) = Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+    for (i in 0L..6L) Text(first.plus(i).getDisplayName(TextStyle.SHORT, tongue()), Modifier.weight(1f), colors.faint, textAlign = TextAlign.Center, maxLines = 1, style = MaterialTheme.typography.labelSmall)
+}
+
+fun monthText(d: LocalDate) = d.month.getDisplayName(TextStyle.FULL_STANDALONE, tongue()).replaceFirstChar(Char::uppercase) + if (d.year == LocalDate.now().year) "" else " ${d.year}"
 
 /** The colours of what each day has, three at most. */
 @Composable
-private fun marks(phone: Phone): Map<LocalDate, List<String>> = remember(phone.events, phone.open) {
+fun marks(phone: Phone): Map<LocalDate, List<String>> = remember(phone.events, phone.open) {
     val out = HashMap<LocalDate, MutableList<String>>()
     fun put(d: LocalDate, c: String) { out.getOrPut(d) { mutableListOf() }.let { if (it.size < 3 && c !in it) it += c } }
     for (e in phone.events) {
@@ -231,7 +236,7 @@ private fun Week(phone: Phone, first: DayOfWeek, marks: Map<LocalDate, List<Stri
 }
 
 @Composable
-private fun Month(phone: Phone, first: DayOfWeek, marks: Map<LocalDate, List<String>>) {
+fun Month(phone: Phone, first: DayOfWeek, marks: Map<LocalDate, List<String>>, onDay: (LocalDate) -> Unit = phone::see) {
     val base = remember { YearMonth.now() }
     val at = MIDDLE + ChronoUnit.MONTHS.between(base, YearMonth.from(phone.day)).toInt()
     val pager = rememberPagerState(at) { MIDDLE * 2 }
@@ -240,19 +245,19 @@ private fun Month(phone: Phone, first: DayOfWeek, marks: Map<LocalDate, List<Str
         val month = base.plusMonths((p - MIDDLE).toLong())
         val start = month.atDay(1).with(TemporalAdjusters.previousOrSame(first))
         Column(Modifier.padding(horizontal = 10.dp)) {
-            for (w in 0L..5L) Row(Modifier.fillMaxWidth()) { for (i in 0L..6L) start.plusDays(w * 7 + i).let { Cell(phone, it, marks, Modifier.weight(1f), YearMonth.from(it) == month) } }
+            for (w in 0L..5L) Row(Modifier.fillMaxWidth()) { for (i in 0L..6L) start.plusDays(w * 7 + i).let { Cell(phone, it, marks, Modifier.weight(1f), YearMonth.from(it) == month, onDay) } }
         }
     }
 }
 
 @Composable
-private fun Cell(phone: Phone, d: LocalDate, marks: Map<LocalDate, List<String>>, modifier: Modifier, here: Boolean = true) {
+private fun Cell(phone: Phone, d: LocalDate, marks: Map<LocalDate, List<String>>, modifier: Modifier, here: Boolean = true, onDay: (LocalDate) -> Unit = phone::see) {
     val on = d == phone.day
     val today = d == LocalDate.now()
     val back by animateColorAsState(if (on) colors.accent else Color.Transparent, label = "day")
     val front by animateColorAsState(if (on) colors.onAccent else if (today) colors.accent else if (here) colors.text else colors.faint, label = "number")
     val say = longDay(d)
-    Column(modifier.clip(RoundedCornerShape(14.dp)).clickable { phone.see(d) }.semantics(true) { contentDescription = say; selected = on }.padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.clip(RoundedCornerShape(14.dp)).clickable { onDay(d) }.semantics(true) { contentDescription = say; selected = on }.padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(34.dp).clip(CircleShape).background(back), Alignment.Center) { Text("${d.dayOfMonth}", color = front, style = if (here) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium) }
         Row(Modifier.height(8.dp), Arrangement.spacedBy(3.dp), Alignment.CenterVertically) { for (c in marks[d].orEmpty()) Box(Modifier.size(4.dp).clip(CircleShape).background(colorOf(c))) }
     }

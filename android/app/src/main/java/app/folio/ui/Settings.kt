@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,9 +48,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.folio.Phone
-import app.folio.certificate
 import app.folio.Place
-import app.folio.Tool
+import app.folio.certificate
 import app.folio.core.Leaving
 import app.folio.core.Trashed
 import app.folio.core.tr
@@ -105,11 +105,21 @@ fun SettingsScreen(phone: Phone) {
                 Choose(themes.map { tr("mobile-theme-$it") }, themes.indexOf(likes.theme)) { likes.theme(themes[it]) }
                 Label(tr("mobile-accent"))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((id, c) in Colors.accents(colors.content.red < .5f)) {
-                        val say = tr("data-prefs-accent-$id")
-                        Box(Modifier.size(40.dp).clip(CircleShape).border(2.dp, if (likes.accent == id) c else c.copy(alpha = 0f), CircleShape).clickable(role = Role.RadioButton) { likes.accent(id) }.semantics { contentDescription = say }, Alignment.Center) { Box(Modifier.size(28.dp).clip(CircleShape).background(c)) }
-                    }
+                    val dark = colors.content.red < .5f
+                    @Composable fun dot(on: Boolean, c: Color, say: String, icon: String? = null, f: () -> Unit) =
+                        Box(Modifier.size(40.dp).clip(CircleShape).border(2.dp, if (on) c else c.copy(alpha = 0f), CircleShape).clickable(role = Role.RadioButton, onClick = f).semantics { contentDescription = say }, Alignment.Center) {
+                            Box(Modifier.size(28.dp).clip(CircleShape).background(c), Alignment.Center) { if (icon != null) Glyph(icon, null, size = 15.dp, tint = colors.onAccent) }
+                        }
+                    for ((id, c) in Colors.accents(dark)) dot(likes.accent == id, c, tr("data-prefs-accent-$id")) { likes.accent(id) }
+                    phoneAccent(LocalContext.current)?.let { c -> dot(likes.accent == "system", Colors.readable(c, dark), tr("data-prefs-accent-system"), "smartphone") { likes.accent("system") } }
+                    var own by remember { mutableStateOf(false) }
+                    val mine = likes.accent.startsWith("#")
+                    dot(mine, if (mine) colors.accent else colors.muted, tr("data-prefs-accent-own"), "palette") { own = true }
+                    if (own) ColorSheet(if (mine) likes.accent else "#A9C06A", emptyList(), { own = false }) { likes.accent(it.take(7).lowercase()) }
                 }
+                val screen = LocalActivity.current
+                Label(tr("shell-settings-density"))
+                Choose(SIZES.map { tr("data-prefs-density-$it") }, SIZES.indexOf(likes.size)) { if (SIZES[it] != likes.size) { likes.size(SIZES[it]); screen?.recreate() } }
                 Label(tr("mobile-titles"))
                 Choose(listOf(tr("mobile-titles-serif"), tr("mobile-titles-sans")), if (likes.serif) 0 else 1) { likes.serif(it == 0) }
                 val tongues = listOf("") + LANGUAGES.map { it.first }
@@ -119,6 +129,8 @@ fun SettingsScreen(phone: Phone) {
         }
         Heading(tr("mobile-use"))
         Card {
+            Item(tr("shell-home-arrange"), onClick = { phone.go(Place.Arrange) }, lead = { Lead("house") }) { more() }
+            Divide()
             Item(tr("mobile-bars"), onClick = { phone.go(Place.Bars) }, lead = { Lead("sliders-horizontal") }) { more() }
             Divide()
             Item(tr("mobile-quill"), phone.quill.now?.let { it.place } ?: tr("mobile-quill-none"), { phone.go(Place.Quill) }, lead = { Lead("quill") }) { more() }
@@ -159,6 +171,8 @@ fun SettingsScreen(phone: Phone) {
             }
         }
         FolioVersion(phone.renew)
+        Heading(tr("shell-about-back-about"))
+        Card { Item(tr("shell-about-title"), onClick = { phone.go(Place.About) }, lead = { Lead("info") }) { more() } }
     }
 }
 
@@ -221,46 +235,52 @@ fun Prove(phone: Phone, onClose: () -> Unit) {
     }
 }
 
+/** What is there and what is not, in an order that is changed by dragging. */
+@Composable
+fun <T : Any> Orders(all: List<Pair<T, Boolean>>, icon: (T) -> String, name: @Composable (T) -> String, onChange: (List<Pair<T, Boolean>>) -> Unit) {
+    val feel = LocalHapticFeedback.current
+    val now by rememberUpdatedState(all)
+    var held by remember { mutableStateOf<T?>(null) }
+    var by by remember { mutableFloatStateOf(0f) }
+    fun move(t: T, d: Int): Boolean {
+        val i = now.indexOfFirst { it.first == t }
+        if (i + d !in now.indices) return false
+        onChange(now.toMutableList().also { it.add(i + d, it.removeAt(i)) })
+        return true
+    }
+    for ((t, on) in all) key(t) {
+        val say = name(t)
+        val (up, down) = tr("mobile-block-up") to tr("mobile-block-down")
+        Row(
+            Modifier.zIndex(if (held == t) 1f else 0f).graphicsLayer { translationY = if (held == t) by else 0f }.fillMaxWidth().height(54.dp).background(if (held == t) colors.raised else colors.surface).padding(end = 14.dp)
+                .semantics { customActions = listOf(CustomAccessibilityAction(up) { move(t, -1) }, CustomAccessibilityAction(down) { move(t, 1) }) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(42.dp, 54.dp).pointerInput(t) {
+                val row = 54.dp.toPx()
+                detectVerticalDragGestures({ held = t; by = 0f; feel.performHapticFeedback(HapticFeedbackType.LongPress) }, { held = null }, { held = null }) { c, y ->
+                    c.consume()
+                    by += y
+                    if (by > row / 2 && move(t, 1)) by -= row else if (by < -row / 2 && move(t, -1)) by += row
+                }
+            }, Alignment.Center) { Glyph("grip-vertical", null, size = 18.dp, tint = colors.faint) }
+            Glyph(icon(t), null, size = 19.dp, tint = colors.second)
+            Text(say, Modifier.weight(1f).padding(start = 13.dp), colors.text, style = MaterialTheme.typography.bodyMedium)
+            Toggle(on, say) { v -> onChange(now.map { if (it.first == t) t to v else it }) }
+        }
+    }
+}
+
 /** What the bar has, in which order, and what sliding does. */
 @Composable
 fun BarsScreen(phone: Phone) {
     val likes = phone.likes
-    val feel = LocalHapticFeedback.current
     Screen(tr("mobile-bars"), phone::goBack) {
         Heading(tr("mobile-bars-look"))
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).border(1.dp, colors.lineStrong, RoundedCornerShape(18.dp))) { Bar(phone, false, true) {} }
         Heading(tr("mobile-bars-below"))
         Card {
-            val tools by rememberUpdatedState(likes.tools)
-            var held by remember { mutableStateOf<Tool?>(null) }
-            var by by remember { mutableFloatStateOf(0f) }
-            fun move(t: Tool, d: Int): Boolean {
-                val i = tools.indexOfFirst { it.first == t }
-                if (i + d !in tools.indices) return false
-                likes.tools(tools.toMutableList().also { it.add(i + d, it.removeAt(i)) })
-                return true
-            }
-            for ((t, on) in tools) key(t) {
-                val name = tr(t.label)
-                val (up, down) = tr("mobile-block-up") to tr("mobile-block-down")
-                Row(
-                    Modifier.zIndex(if (held == t) 1f else 0f).graphicsLayer { translationY = if (held == t) by else 0f }.fillMaxWidth().height(54.dp).background(if (held == t) colors.raised else colors.surface).padding(end = 14.dp)
-                        .semantics { customActions = listOf(CustomAccessibilityAction(up) { move(t, -1) }, CustomAccessibilityAction(down) { move(t, 1) }) },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(42.dp, 54.dp).pointerInput(t) {
-                        val row = 54.dp.toPx()
-                        detectVerticalDragGestures({ held = t; by = 0f; feel.performHapticFeedback(HapticFeedbackType.LongPress) }, { held = null }, { held = null }) { c, y ->
-                            c.consume()
-                            by += y
-                            if (by > row / 2 && move(t, 1)) by -= row else if (by < -row / 2 && move(t, -1)) by += row
-                        }
-                    }, Alignment.Center) { Glyph("grip-vertical", null, size = 18.dp, tint = colors.faint) }
-                    Glyph(t.icon, null, size = 19.dp, tint = colors.second)
-                    Text(name, Modifier.weight(1f).padding(start = 13.dp), colors.text, style = MaterialTheme.typography.bodyMedium)
-                    Toggle(on, name) { v -> likes.tools(tools.map { if (it.first == t) t to v else it }) }
-                }
-            }
+            Orders(likes.tools, { it.icon }, { tr(it.label) }, likes::tools)
         }
         Heading(tr("mobile-gestures"))
         Card {

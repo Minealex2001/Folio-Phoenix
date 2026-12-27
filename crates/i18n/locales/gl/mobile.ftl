@@ -194,6 +194,8 @@ mobile-language = Idioma
 mobile-language-phone = O do teléfono
 mobile-use = Uso
 mobile-notebook = Libreta
+mobile-home-picture-sub = Queda neste teléfono, sen cifrar.
+mobile-home-parts = Que hai en Inicio
 mobile-bars = Barras e xestos
 mobile-bars-look = Vista previa
 mobile-bars-below = Barra inferior · arrastra para ordenar
@@ -285,6 +287,7 @@ mobile-canvas-finger = Debuxar co dedo
 mobile-canvas-pick = Seleccionar
 mobile-canvas-add = Engadir
 mobile-canvas-text = Texto
+mobile-canvas-link = Enderezo web
 mobile-canvas-picture = Imaxe
 mobile-canvas-photo = Foto
 mobile-canvas-rectangle = Rectángulo
@@ -542,6 +545,7 @@ mobile-mark-decision = Decisión
 mobile-mark-actionItem = Tarefa
 mobile-mark-question = Pregunta
 mobile-mark-note = Nota
+mobile-meet-note-now = Nota coa hora de agora
 mobile-meet-mark-words = Texto (opcional)
 mobile-meet-default = Reunión do { $day }
 mobile-meet-new = Nova reunión
@@ -738,7 +742,6 @@ mobile-assist-gemini = Preguntar a Gemini
 mobile-assist-may-never = Nunca
 mobile-assist-may-always = Sempre
 mobile-assist-may-once = Unha vez
-mobile-crew-none = Crea un en Folio para ordenador
 mobile-crew-room = { $used } de { $room }
 
 mobile-synced = Axustes sincronizados
@@ -813,3 +816,12 @@ mobile-cloud-history-sub = O deste teléfono queda.
 mobile-cloud-audio-open = { $size } · Abre antes o caderno
 mobile-cloud-take-sub = Unha copia de cada caderno deste teléfono e o que o servidor sabe de ti, nun ZIP. Os cifrados seguen cifrados.
 mobile-cloud-take-missing = Non están neste teléfono: { $names }.
+mobile-quill-apps-sub = Quill pode usar ferramentas doutras apps, como Jira ou a intranet. Pregunta antes de cada uso.
+mobile-quill-apps-here = Acesas só neste caderno.
+mobile-quill-apps-use = Usar neste caderno
+mobile-quill-apps-add = Engadir
+mobile-quill-apps-remove = Quítase de todos os teus equipos.
+mobile-quill-apps-left-out = { $count ->
+        [one] Un non se engadiu: é un programa de ordenador.
+       *[other] { $count } non se engadiron: son programas de ordenador.
+    }

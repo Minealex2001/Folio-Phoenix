@@ -428,6 +428,15 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         chosen = emptySet()
     }
 
+    /** In how many columns [ids] can go. */
+    suspend fun fits(ids: Set<String>): List<Int> = withContext(phone.calls) { listOf(2, 3).filter { n -> runCatching { nb.canGroup(id, ids.toList(), n.toUInt()) }.getOrDefault(false) } }
+
+    fun group(ids: Set<String>, n: Int) {
+        lines.removeAll { it.id in ids }
+        all(ids) { nb.group(id, it, n.toUInt()) }
+        chosen = emptySet()
+    }
+
     fun kindAll(ids: Set<String>, kind: String) = lines.filter { it.id in ids && it.row.writable && it.row.task == null }.forEach { kind(it, kind) }
 
     private fun all(ids: Set<String>, f: (List<String>) -> Unit) {

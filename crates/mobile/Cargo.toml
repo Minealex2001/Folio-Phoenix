@@ -16,9 +16,11 @@ folio-cloud-proto = { path = "../cloud-proto" }
 folio-secrets = { path = "../secrets" }
 folio-llm = { path = "../llm" }
 folio-quill = { path = "../quill" }
+folio-mcp = { path = "../mcp" }
 folio-meeting = { path = "../meeting" }
 folio-interop = { path = "../interop" }
 folio-web = { path = "../web" }
+folio-weather = { path = "../weather" }
 folio-formula = { path = "../formula" }
 folio-update = { path = "../update" }
 folio-i18n.workspace = true
