@@ -78,6 +78,13 @@ Mientras Folio no esté en una tienda, el teléfono se entera por el mismo índi
   `REQUEST_INSTALL_PACKAGES` hay que quitarlo antes de subirla allí.
 - Falta: la copia de seguridad antes de un cambio de formato de la libreta, que en Android todavía no existe.
 
+## El servidor (2026-12-27)
+
+`folio-cloud` mira igual que Folio y con la misma pieza (`folio-update` sin la función `backups`; `crates/cloud-server/src/home/web.rs`): un servidor
+Nightly busca en Nightly; uno Beta o estable, en esas dos. Tiene listas propias en `update-index`, `folio-cloud-update-<canal>.json` (plataformas
+`cloud-linux-x86_64`, `cloud-linux-aarch64` y `cloud-windows-x86_64`), que se firman solo cuando se publican sus ficheros: una Release de otros sistemas
+no lo anuncia. Avisa y enseña dónde descargar; no se actualiza solo. Una vez al día, y con «Buscar» en Ajustes › Versión del panel.
+
 ## La clave de firma (hecha el 2026-12-11)
 
 - La pareja de claves se generó el 2026-12-11 en el entorno del agente en la nube, a petición del dueño.

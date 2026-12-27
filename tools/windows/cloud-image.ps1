@@ -48,7 +48,7 @@ Move-Item -Force $tmp $tar
 
 # Un compose por servidor, los dos para pegar tal cual: solo cambia la imagen, que en el otro equipo es la importada.
 $yml = [IO.File]::ReadAllText((Join-Path (Join-Path (Join-Path $root 'deploy') 'propio') 'compose.yml')) -replace "`r`n", "`n"
-$from = "    image: ghcr.io/minealex2001/folio-cloud:latest`n    pull_policy: always # Para actualizar: parar y arrancar.`n"
+$from = "    image: ghcr.io/minealex2001/folio-cloud:nightly`n    pull_policy: always # Para actualizar: parar y arrancar.`n"
 if (-not $yml.Contains($from)) { throw 'deploy/propio/compose.yml ha cambiado: hay que actualizar este guion.' }
 foreach ($k in @{ propio = 'latest'; publico = 'publico' }.GetEnumerator()) {
     $dir = Join-Path $Salida $k.Key

@@ -3257,6 +3257,7 @@ dependencies = [
  "folio-secrets",
  "folio-store",
  "folio-sync",
+ "folio-update",
  "futures-util",
  "getrandom 0.4.4",
  "hmac 0.13.0",

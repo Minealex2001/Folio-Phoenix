@@ -17,6 +17,8 @@ path = "src/main.rs"
 folio-cloud-proto = { path = "../cloud-proto" }
 # Quill's providers, for Quill Cloud (`ink/`).
 folio-llm = { path = "../llm" }
+# Looking for new versions as Folio does: the signed lists of each channel. Without installing, which opens notebooks.
+folio-update = { path = "../update", default-features = false }
 # Folio's log (crates/log): read its crate comment before adding an entry.
 folio-log.workspace = true
 serde.workspace = true

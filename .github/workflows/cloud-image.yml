@@ -8,7 +8,7 @@ on:
     types: [published]
   push:
     branches: [master]
-    paths: ["crates/cloud-server/**", "crates/cloud-proto/**", "crates/log/**", "deploy/**", "Cargo.lock", ".github/workflows/cloud-image.yml"]
+    paths: ["crates/cloud-server/**", "crates/cloud-proto/**", "crates/log/**", "crates/update/**", "deploy/**", "Cargo.lock", ".github/workflows/cloud-image.yml"]
   # From release.yml: what GITHUB_TOKEN publishes starts no other workflow.
   workflow_call:
     inputs:

@@ -26,7 +26,8 @@ use folio_update::index::{
 };
 
 const KEY_ENV: &str = "FOLIO_UPDATE_SIGNING_KEY";
-const PLATFORMS: [&str; 4] = ["windows-x86_64", "macos-aarch64", "linux-x86_64", "android-aarch64"];
+const PLATFORMS: [&str; 7] =
+    ["windows-x86_64", "macos-aarch64", "linux-x86_64", "android-aarch64", "cloud-linux-x86_64", "cloud-linux-aarch64", "cloud-windows-x86_64"];
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

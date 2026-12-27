@@ -5,6 +5,12 @@ edition.workspace = true
 publish = false
 description = "Folio's updater without UI: signed release index, channel rules, verified download, applying."
 
+[features]
+default = ["backups"]
+# Installing: before a newer notebook format every notebook is backed up. Without it, only looking for versions and
+# downloading them (the server, which has no notebooks to open).
+backups = ["dep:folio-store"]
+
 [dependencies]
 # The clock: std's on a computer, the browser's on the web.
 web-time.workspace = true
@@ -15,7 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 # Backups before a newer notebook format (crates/store/src/backup.rs) and the current schema version.
-folio-store = { path = "../store" }
+folio-store = { path = "../store", optional = true }
 # Ed25519 signatures of the release index (verify_strict). BSD-3-Clause.
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 # The signature and the index travel as base64 inside the signed file (already in the tree). MIT OR Apache-2.0.
@@ -35,6 +41,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 libc = "0.2"
 
 [dev-dependencies]
+folio-store = { path = "../store" }
 tempfile = "3"
 
 # In a browser there is no TLS of one's own nor these system pieces: what needs them says that it cannot.

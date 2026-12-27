@@ -24,7 +24,7 @@ docker load -i "$tar"
 [ "$(docker image inspect -f '{{.Architecture}}' folio-cloud:latest folio-cloud:publico | sort -u)" = "$arch" ]
 
 # The compose of deploy/propio, with the imported image instead of the one of GitHub.
-from='    image: ghcr.io/minealex2001/folio-cloud:latest
+from='    image: ghcr.io/minealex2001/folio-cloud:nightly
     pull_policy: always # Para actualizar: parar y arrancar.'
 yml=$(cat "$here/deploy/propio/compose.yml")
 [[ "$yml" == *"$from"* ]] || { echo "deploy/propio/compose.yml has changed: this script has to follow it"; exit 1; }

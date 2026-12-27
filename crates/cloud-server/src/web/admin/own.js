@@ -31,7 +31,7 @@ const OWN = (() => {
   const house = () => (location.hostname.includes(':') ? `[${location.hostname.replace(/[[\]]/g, '')}]` : location.hostname);
   const inWizard = () => !S.me.ready;
 
-  Object.assign(SAID, {full: 'own.full_err', need_key: 'own.need_key', wrong_key: 'own.wrong_key', home_only: 'own.home_only', copying: 'own.copying', no_network: 'own.no_network', not_ready: 'own.lic.not_ready', too_many: 'own.lic.too_many', no_seats: 'own.lic.no_seats'}, Object.fromEntries(['token', 'zone', 'need_zone', 'need_dns', 'need_tunnel', 'offline', 'shared', 'deep', 'no_program', 'said', 'gone', 'other', 'down'].map(k => ['cf_' + k, 'own.cf_' + k])));
+  Object.assign(SAID, {bad_list: 'own.bad_list', full: 'own.full_err', need_key: 'own.need_key', wrong_key: 'own.wrong_key', home_only: 'own.home_only', copying: 'own.copying', no_network: 'own.no_network', not_ready: 'own.lic.not_ready', too_many: 'own.lic.too_many', no_seats: 'own.lic.no_seats'}, Object.fromEntries(['token', 'zone', 'need_zone', 'need_dns', 'need_tunnel', 'offline', 'shared', 'deep', 'no_program', 'said', 'gone', 'other', 'down'].map(k => ['cf_' + k, 'own.cf_' + k])));
 
   // ---------- routes ----------
   const nav = [['home', 'house'], ['ink', 'feather'], ['settings', 'sliders']];
@@ -177,6 +177,7 @@ const OWN = (() => {
   const line = (c, icon, text, sub = '') => `<div class="chk ${c}">${ic(icon, 16, icon === 'loader-circle' ? 'spin' : '')}<span><b>${esc(text)}</b>${sub ? '<br>' + esc(sub) : ''}</span></div>`;
   const fold = (open, inner, id) => `<div class="fold ${open ? 'open' : ''}" data-row="${id}"${open ? '' : ' inert'}><div>${inner}</div></div>`;
   const srow = row;
+  const verSaid = v => v.state ? t('own.ver_' + v.state, {version: v.latest}) : '';
 
   // Each choice of the settings: what there is now, what can be picked and how it is written.
   const days = n => t('own.n_days', {n}), hours = n => n === 168 ? days(7) : t('own.n_hours', {n});
@@ -533,8 +534,8 @@ const OWN = (() => {
         srow(t('own.sessions'), more ? t('own.sessions_more', {n: more}) : t('own.sessions_one'), btn(t('own.close_others'), 'oOthers', {dis: !more, busy: S.busy.has('others')}))]);
     },
     ver() {
-      const v = d().version, desc = v.latest && v.latest !== v.current ? t('own.ver_new', {version: v.latest}) : v.checked ? t('own.ver_ok') : '';
-      return block('', [srow(`Folio Cloud ${v.current}`, desc, btn(t('own.look'), 'oVersion', {busy: S.busy.has('version'), al: t('own.versions')})), srow(t('own.versions'), t('own.versions_text'), sw('versions', t('own.versions'), cfg().versions))]) + `<p class="note">${esc(tn('own.update_note'))}</p>`;
+      const v = d().version, get = v.state === 'new' ? `<a class="btn pri" href="https://github.com/Minealex2001/Folio-Phoenix/releases" target="_blank" rel="noopener noreferrer">${ic('external-link')}<span>${T('own.download')}</span></a>` : '';
+      return block('', [srow(`Folio Cloud ${v.current}`, verSaid(v), get + btn(t('own.look'), 'oVersion', {busy: S.busy.has('version'), al: t('own.versions')})), srow(t('own.versions'), t('own.versions_text'), sw('versions', t('own.versions'), cfg().versions))]) + `<p class="note">${esc(tn('own.update_note'))}</p>`;
     },
     gen: () => block('', !own() ? [srow(t('own.panel_log'), '', sel('log_days'))] : [srow(t('own.name'), t('own.name_text'), `<span class="field name"><input id="o-name" data-o="name" data-v="${esc(cfg().name)}" maxlength="40" aria-label="${T('own.name')}" autocomplete="off"></span>`), srow(t('own.mail_lang'), '', sel('lang')), rowTz()])
       + block('', [srow(t('own.diag'), t('own.diag_text'), btn(t('own.download'), 'oDiag', {busy: S.busy.has('diag'), al: t('own.diag_get')})), ...(own() ? [row(t('nav.log'), '', '', {href: '#/log'})] : [])]),
@@ -690,7 +691,7 @@ const OWN = (() => {
     oVersion: () => run('version', async () => {
       let v; try { v = await api('POST', A() + '/version'); } catch (e) { if (e.code === 'offline') e.code = 'no_network'; throw e; }
       const x = S.d[K()] ??= {seq: 0}; x.seq++; x.v = v; x.st = 'ok';
-      toast(v.version.latest && v.version.latest !== v.version.current ? t('own.ver_new', {version: v.version.latest}) : t('own.ver_ok'));
+      toast(verSaid(v.version));
     }),
     oKey: () => run('key', async () => { await file(A() + '/key', 'folio-server.key'); o.key = true; if (d()) d().key_saved = true; toast(t('own.downloaded')); }),
     oDiag: () => run('diag', () => file(A() + '/diagnostics', t('own.diag_file') + '.txt')),

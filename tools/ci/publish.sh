@@ -86,4 +86,6 @@ else
   (cd dist && gh release upload "$TAG" $MINE SHA256SUMS --clobber)
 fi
 
-bash tools/ci/update-index.sh
+# The server's files have no version in their name: only the run that made them says that they are of this one.
+case "$MINE" in *folio-cloud-*) SERVER=true ;; *) SERVER=false ;; esac
+SERVER=$SERVER bash tools/ci/update-index.sh

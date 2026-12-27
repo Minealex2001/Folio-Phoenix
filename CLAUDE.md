@@ -307,6 +307,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Maqueta aprobada: `crates/ui/mockup/autoalojar/` (`NOTAS.md`). Hecho (2026-12-23): `folio-cloud home` (`crates/cloud-server/src/home/`, contrato en
   `docs/FOLIO_CLOUD_PROPIO.md`, `deploy/propio/`), con contraseña y HTTPS con huella (`cloud-proto/src/pin.rs`, `sync/src/pinned.rs`). El público
   sigue con `deploy/docker/` y sus opciones. La imagen de ghcr.io sale de `cloud-image.yml`, que solo publica desde `master`. Sin probar en un NAS.
+  **Versiones del servidor** (dueño, 2026-12-27: «igual que en escritorio»): `home/web.rs::look` usa `folio-update` (sin su función `backups`) y listas propias,
+  `folio-cloud-update-<canal>.json`; una Nightly busca Nightlies, y una Beta o estable, esas dos. Avisa, no se actualiza solo. El compose usa `nightly` hasta la primera estable.
+  Cada Release lleva la imagen en un `.tar` sin comprimir (`tools/ci/cloud-tar.sh`): los `.tar.gz` son para instalar sin Docker.
   **Instalar sin comandos** (dueño, 2026-12-23, tajante: «tiene que ser lo más fácil posible»): el usuario solo pega el compose; nada de `.env`, permisos,
   secretos ni SSH. Todo lo demás, en el navegador. El servidor público tiene sus ajustes en el panel (`/api/settings`, kv `rules`; los planes siguen mandando
   en el espacio por persona). Maqueta de instalar y conectar, aprobada: `crates/ui/mockup/instalar/`. Hecho (2026-12-23): Folio busca el servidor en la red o basta

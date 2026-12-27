@@ -2,7 +2,7 @@
 # Lo demás se elige ahí. Guía: docs/FOLIO_CLOUD_SERVIDOR.md, «Tu propio servidor».
 services:
   folio:
-    image: ghcr.io/minealex2001/folio-cloud:latest
+    image: ghcr.io/minealex2001/folio-cloud:nightly
     pull_policy: always # Para actualizar: parar y arrancar.
     restart: unless-stopped
     ports:
