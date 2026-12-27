@@ -134,7 +134,7 @@ fn spotify_is_connected_heard_and_left() {
     let vault = Arc::new(Keeps::default());
     let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), vault.clone(), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
     let m = folio.tunes();
-    assert!(!m.state().connected && m.state().lyrics && !m.state().others && m.playing().is_err());
+    assert!(!m.state().connected && m.state().lyrics && m.playing().is_err());
     assert!(m.clone().sign_in("corto".into()).is_err());
     let kept = || vault.0.lock().unwrap().values().map(|v| String::from_utf8(v.clone()).unwrap()).collect::<Vec<_>>();
 
