@@ -51,9 +51,10 @@ permissions:
   contents: read
 
 concurrency:
-  # Schedule runs have no input: they are nightly too, and a newer nightly cancels the older one.
+  # Schedule runs have no input: they are nightly too, and a newer nightly cancels the older one. But GitHub may start the one
+  # of 04:00 hours late: it waits for the one somebody launched instead of cancelling it.
   group: release-${{ github.ref }}-${{ inputs.channel || 'nightly' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
   CARGO_TERM_COLOR: always

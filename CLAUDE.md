@@ -554,6 +554,9 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   Release de solo algunos sistemas (dueño, 2026-12-20): Actions › Release › Run workflow con «Sistemas» (`windows`,
   `macos linux`, `android`, `web`, `cloud`…). Con «todo», en cualquier canal (dueño, 2026-12-26): instaladores, APK, web e imagen
   de Docker con los ficheros del servidor. Sobre un commit nuevo, la Nightly conserva los instaladores de los otros sistemas de la anterior.
+- **Lo que solo hace la Release se ensaya en la CI** (2026-12-27, tras un día de Nightlies que no salían): `tools/ci/release-check.sh` publica los cinco sistemas contra un
+  GitHub de mentira, en cada CI. Un paso nuevo de publicar, firmar o comprobar entra también ahí. Antes de decir al dueño que lance una Release, esa CI en verde.
+  Fusionar algo que cambie `.github/workflows` con una Release en marcha impide publicarla (403 de GitHub).
 - Caché de GitHub (2026-12-14): 10 GB por repositorio y se borra lo más viejo. Solo `master` guarda caché
   (`save-if`); las demás ramas leen la suya. La CI compila con `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
   whisper.cpp se compila para cualquier PC (`GGML_NATIVE=OFF` en `release.yml` y `x.ps1`, comprobado con `tools/ci/any-cpu.sh`): si no, sale a la medida del
