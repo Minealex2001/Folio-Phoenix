@@ -129,7 +129,8 @@ echo "ok: the page is signed"
 
 # --- whisper.cpp, with the folders of cargo before and after Rust 1.101
 for d in whisper-rs-sys-ab whisper-rs-sys/ab; do
-  c="$T/w/release/build/$d/out/build"; mkdir -p "$c"
+  c="$T/w/release/build/$d/out/build"; v="$c/ggml/src/ggml-vulkan/vulkan-shaders-gen-prefix/src/vulkan-shaders-gen-build"
+  mkdir -p "$v"; echo 'CMAKE_BUILD_TYPE:STRING=Release' > "$v/CMakeCache.txt" # the shaders' program, on Linux
   echo 'GGML_NATIVE:BOOL=OFF' > "$c/CMakeCache.txt"; tools/ci/any-cpu.sh "$T/w" > "$T/out" || fail "any-cpu.sh, $d"
   echo 'GGML_NATIVE:BOOL=ON' > "$c/CMakeCache.txt"; if tools/ci/any-cpu.sh "$T/w" > "$T/out"; then fail "any-cpu.sh takes what is of one processor"; fi
   rm -r "$T/w"
