@@ -12,33 +12,30 @@ No hay fechas. Cada etapa se abre cuando se cumple su criterio, no cuando llega 
 
 ### Dónde estamos
 
-Folio se está reescribiendo desde cero para escritorio, en Rust, para que sea rápido, funcione sin
-conexión y los datos se queden en tu equipo. Hoy se usa a diario en desarrollo. Hay una compilación de
-pruebas pública (Nightly) para Windows, macOS y Linux; todavía no hay versión Beta ni Estable.
+Folio se ha reescrito desde cero, en Rust, para que sea rápido, funcione sin conexión y los datos se queden en tu
+equipo. **La migración desde el Folio anterior está al 98 %**: 529 de las 538 funciones que se traen. Hay una
+compilación de pruebas pública (Nightly) para Windows, macOS, Linux y Android; todavía no hay versión Beta ni Estable.
 
-**Ya funciona**
+**Ya está en la Nightly, o llega con la próxima**
 
-- Páginas hechas de bloques, con enlaces entre páginas y vista de grafo.
-- Árbol de notas como en Notion: arrastrar y mover, carpetas, icono, portada, descripción y propiedades.
-- Bloques para casi todo: ecuaciones, diagramas, columnas, lienzo infinito, carpetas de archivos y bases de
-  datos con varias vistas (tabla, tablero, calendario, galería…).
-- Tareas y tableros Kanban dentro de las propias páginas.
-- Calendario con eventos propios, repeticiones y avisos, suscripción a calendarios externos y cuentas de
-  iCloud y otros servidores CalDAV, y el calendario del propio sistema.
-- Reuniones: graba el micrófono y el audio del equipo, transcribe en tu ordenador y separa quién habla.
-  El audio y el texto no salen del equipo. Se pueden empezar desde un evento del calendario, y Folio avisa
-  cuando detecta una llamada y ofrece grabarla.
-- Libretas cifradas con contraseña, con desbloqueo rápido del sistema.
-- Copias de seguridad automáticas, historial de cada página y papelera.
-- Importar desde Markdown, Notion y el Folio anterior; exportar a Markdown, HTML y PDF.
-- Instaladores y actualizaciones automáticas firmadas.
-- Folio en segundo plano, en la bandeja del sistema o la barra de menús.
-- En la compilación Nightly, adelantado de la Beta: **Quill**, el asistente que conoce tu libreta. Responde
-  citando tus páginas, recuerda lo importante, puede hacer cambios pidiendo permiso, escribe dentro del
-  editor y resume las reuniones. Con un modelo en tu ordenador o con tu cuenta de OpenAI, Claude, Gemini,
-  Mistral o GitHub Copilot.
-- Servidor MCP local, apagado por defecto, para que otras apps (Claude, Cursor, Copilot) usen tu libreta
-  con tu permiso.
+- **Páginas** hechas de bloques: ecuaciones, diagramas, columnas, lienzo infinito, bases de datos con varias vistas,
+  PDF, vídeo y audio, plantillas y bloques sincronizados. Con enlaces entre páginas y vista de grafo.
+- **Tareas y tableros** Kanban dentro de las propias páginas.
+- **Calendario** con eventos propios, repeticiones y avisos, el calendario del sistema y cuentas de iCloud, CalDAV y
+  Microsoft. Google, en cuanto esté dado de alta.
+- **Reuniones:** graba, transcribe en tu ordenador, separa quién habla y las resume. El audio y el texto no salen del
+  equipo si no quieres.
+- **Quill**, el asistente que conoce tu libreta: responde citando tus páginas, recuerda lo importante y hace cambios
+  pidiendo permiso. Con un modelo en tu ordenador o con tu cuenta de OpenAI, Claude, Gemini, Mistral o GitHub Copilot.
+- **Libretas cifradas** con contraseña, copias de seguridad automáticas, historial de cada página y papelera.
+- **Entrar y salir:** importar desde Notion, Obsidian, OneNote, Markdown, HTML y el Folio anterior; exportar a
+  Markdown, HTML, texto y PDF.
+- **Folio Cloud**, opcional y cifrado de extremo a extremo: tus libretas en todos tus equipos, compartirlas,
+  comentarios y chat, equipos y páginas publicadas. En beta cerrada. También puedes tener tu propio servidor en casa.
+- **Folio para Android**, en teléfono y tableta, y **Folio en el navegador**.
+- **Integraciones:** Jira, GitHub, GitLab, Trello y YouTrack; avisos a Slack, Teams y Discord; Spotify; y un servidor
+  MCP local para que otras apps usen tu libreta con tu permiso.
+- En español, inglés, catalán, euskera, gallego y portugués de Brasil.
 
 ### Etapa 1. Acceso anticipado
 
@@ -63,17 +60,12 @@ ayuda nuestra y sin perder datos.
 
 Para cualquiera que quiera usarlo.
 
-- **Quill, el asistente que conoce tu libreta.** Le preguntas y responde citando tus páginas. Funciona
-  con un modelo que se ejecuta en tu ordenador, sin instalar nada más, o con tu propia clave de OpenAI,
-  Claude, Gemini o Mistral, o con GitHub Copilot. Siempre te dice si algo ha salido de tu equipo. Ya se
-  puede probar en Nightly.
-- Memoria de Quill: recuerda lo importante de tus notas, chats y reuniones; la puedes ver, corregir y
-  borrar.
-- Quill puede actuar: crear páginas y tareas, preparar una reunión, resumirla. Antes de cambiar nada,
-  pregunta.
+Todo lo de esta etapa está ya hecho y se puede probar en la Nightly. Falta pulirlo con el uso de verdad.
+
+- **Quill** responde bien en un ordenador corriente, con memoria que puedes ver, corregir y borrar.
 - Resumen y acciones de cada reunión, escritos por Quill.
 - Plantillas de página.
-- Sincronización entre tus ordenadores.
+- Sincronización entre tus ordenadores, tu teléfono y el navegador.
 - Tema claro y accesibilidad repasados de arriba abajo.
 
 **Se abre cuando:** el acceso anticipado lleva un mes sin fallos que pierdan datos y Quill responde
@@ -81,15 +73,17 @@ bien en un ordenador corriente.
 
 ### Etapa 3. Versión 1.0
 
-- Conexiones con las herramientas de trabajo: Outlook y Google Calendar (además de iCloud y CalDAV, que ya
-  están), Jira, y las que más se pidan.
-- Quill te ayuda durante la reunión con lo que ya hay en tu libreta.
-- Folio Cloud opcional: copias y sincronización en la nube, y Quill sin configurar nada.
+- Folio Cloud abierto a todo el mundo, con sus planes, y Quill sin configurar nada.
+- Integraciones con las herramientas de trabajo, probadas con cuentas de todo tipo.
+- Folio para Android fuera de la Nightly.
+- Instaladores firmados en Windows y macOS.
 
 ### Más adelante
 
-- Colaboración en tiempo real y libretas compartidas.
-- Aplicación para móvil.
+- Dibujar a mano con lápiz dentro de una página.
+- Plan familiar.
+- Permisos por página.
+- Folio para iPhone y iPad.
 - Extensiones hechas por la comunidad.
 
 ### Lo que no va a cambiar
@@ -149,16 +143,18 @@ Ya está hecho aunque no era requisito del acceso anticipado. En `master`, salvo
 
 - Bases de datos dentro de las páginas (era de la 1.0).
 - «Llamada detectada» (era de la 1.0).
-- Cuentas de calendario: iCloud y CalDAV probadas contra Radicale; Microsoft probada solo contra un
-  servidor falso, sin cuenta real; Google sin hacer. Calendario del sistema en solo lectura.
+- Cuentas de calendario: iCloud y CalDAV probadas contra Radicale; Microsoft y Google, solo contra un
+  servidor falso, sin cuenta real (Google espera al registro del dueño). Calendario del sistema en solo lectura.
 - Quill (era de la Beta): preguntar con citas, memoria automática, cambios con permiso, Quill en el editor
   y en las reuniones, GitHub Copilot por ACP y Quill como cliente MCP. Probado en Linux bajo Xvfb con el
   proveedor falso; sin probar con modelos reales en Windows y macOS (`docs/QUILL_ARQUITECTURA.md`).
 - Servidor MCP local (era de la 1.0).
 - Notas: árbol con arrastrar, carpetas, icono, portada y propiedades de página (PR #40).
-- Interfaz en español e inglés.
-- **Solo en la rama del PR #78:** Folio Cloud (cuenta, sincronización, copias, historial y panel de administración; fases C0 a C4), Folio
-  en el navegador y la app de Android, estas dos a medias.
+- Interfaz en seis idiomas.
+- Folio Cloud entero (fases C0 a C10: cuenta, sincronización, copias, compartir, equipos, publicar, pagos y licencias), Folio en el
+  navegador y la app de Android. Los pagos, sin una cuenta de Stripe de verdad.
+- **Solo en el PR #83, hasta que se fusione:** el final de la migración (bloques 1 a 9, música, el tiempo, Android igual que el
+  escritorio, tableta y DeX, paquete para la Microsoft Store y firma de la app de Android).
 
 Encargados y sin empezar (PR abiertos que solo llevan el encargo, comprobado el 2026-12-24): imágenes
 remotas (#9).
@@ -179,7 +175,7 @@ aplicación de notas que no instala, no importa lo que ya tiene o puede perder l
 
 ## Parte 3. Interna: inventario completo de la app anterior y estado de la migración
 
-Estado a 2026-12-26, en la rama `claude/gracious-ride-4qvgti` (PR #83). Ese día se contrastaron con el código, sin ejecutar la app, todas las
+Estado a 2026-12-27, en la rama `claude/gracious-ride-4qvgti` (PR #83). El día 26 se contrastaron con el código, sin ejecutar la app, todas las
 filas que no estaban como «Hecho»; las que ya lo estaban no se repasaron una a una.
 
 Esta parte recorre `FolioApp/docs/FEATURES.md` entero: las secciones §1 a §56, el
@@ -200,19 +196,19 @@ fase de `docs/PLAN_FOLIO_CLOUD.md`.
 
 ### Avance de la migración
 
-El inventario tiene **607 funciones**. Quitando las 66 que no se migran y las 4 que están por decidir, quedan **537 por traer** (entre paréntesis, el recuento del 2026-12-24):
+El inventario tiene **607 funciones**. Quitando las 66 que no se migran y las 3 que están por decidir o para después, quedan **538 por traer** (entre paréntesis, el recuento del 2026-12-24):
 
 | Estado | Funciones | % |
 |---|---|---|
-| Hecho | 527 (390) | 98 % |
-| A medias | 7 (48) | 1 % |
+| Hecho | 529 (390) | 98 % |
+| A medias | 6 (48) | 1 % |
 | Falta | 3 (111) | 1 % |
 
 El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un atajo de teclado o toda la sincronización entre dispositivos. Sirve para ver la tendencia, no como medida de trabajo pendiente.
 
 | Área | Total | Hecho | A medias | Falta | Por decidir | No se migra |
 |---|---|---|---|---|---|---|
-| §1 Plataformas | 7 | 4 | 2 | 0 | 0 | 1 |
+| §1 Plataformas | 7 | 5 | 1 | 0 | 0 | 1 |
 | §2 Editor de bloques | 10 | 10 | 0 | 0 | 0 | 0 |
 | §3 Tipos de bloque | 54 | 51 | 1 | 0 | 0 | 2 |
 | §4 Texto enriquecido | 8 | 7 | 0 | 0 | 0 | 1 |
@@ -238,13 +234,13 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §32 y §33 Temas e iconos | 18 | 17 | 0 | 0 | 1 | 0 |
 | §34 a §36 Primer uso, actualizaciones y diagnóstico | 26 | 21 | 0 | 0 | 0 | 5 |
 | §37 a §41 Zen, bloques sincronizados, grafo, lienzo | 25 | 24 | 0 | 0 | 0 | 1 |
-| §42, §43 y §48 Inicio, tareas y widgets | 65 | 58 | 0 | 0 | 1 | 6 |
+| §42, §43 y §48 Inicio, tareas y widgets | 65 | 59 | 0 | 0 | 0 | 6 |
 | §44 Papelera de páginas | 12 | 11 | 0 | 0 | 0 | 1 |
 | §45 Servidor MCP local | 16 | 16 | 0 | 0 | 0 | 0 |
 | §46 y §47 Personalización avanzada | 23 | 3 | 0 | 0 | 0 | 20 |
 | §51 a §55 Licencias, Staff, organizaciones y tienda | 23 | 12 | 1 | 1 | 0 | 9 |
 | Funciones que FEATURES.md menciona de paso | 14 | 12 | 0 | 1 | 0 | 1 |
-| **Total** | **607** | **527** | **7** | **3** | **4** | **66** |
+| **Total** | **607** | **529** | **6** | **3** | **3** | **66** |
 
 ### §1 Plataformas
 
@@ -253,7 +249,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 1 | Windows | Hecho | Se desarrolla y se prueba aquí | |
 | 1 | macOS | Hecho | «Probado en CI»; sin ver en un Mac | |
 | 1 | Linux | Hecho | «Probado en CI» y a mano bajo Xvfb | |
-| 1 | Android | A medias | Falta la vista de tableta y DeX (`PLAN_ANDROID.md`) | 1.0 (C6) |
+| 1 | Android | Hecho | También tableta, plegables y DeX, solo con pantallas simuladas (`PLAN_ANDROID.md`); falta el bloque «Dibujo», que es nuevo | |
 | 1 | iOS | No se migra | Fuera de momento (dueño, 2026-12-25) | |
 | 1 | Web | A medias | Folio en el navegador; sin grabar reuniones, calendarios conectados, música, integraciones ni copias a servidor | 1.0 (C5) |
 | 1 | Local primero: los datos en disco, la nube opcional | Hecho | | |
@@ -666,7 +662,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 25 | Compartir la libreta con un enlace público de solo lectura | Hecho | Página publicada «solo con el enlace», cifrada; es por página con subpáginas, no libreta viva | |
 | 25 | Invitar a un editor con correo y código | Hecho | Diálogo de compartir: invitar por correo o enlace, con papel | |
 | 25 | «Compartidas conmigo» en el selector de libretas; abandonar | Hecho | Aceptar invitaciones y abandonar desde la interfaz | |
-| 25 | Cliente web | A medias | Cliente web completo salvo lo de la fila 259 | 1.0 (C5) |
+| 25 | Cliente web | A medias | Cliente web completo salvo lo que dice la fila «Web» de §1 | 1.0 (C5) |
 | 25 | Aplicación instalable desde el navegador (PWA) | Hecho | Abre sin conexión; probado en Chromium | |
 | 25 | Facturación con Stripe: compra y portal | Hecho | Compra y portal con Stripe; solo probado con un Stripe falso | |
 | 25 | Tarifa de estudiante con correo institucional | Hecho | Plan estudiante con código al correo del centro, en la web | |
@@ -1047,7 +1043,7 @@ No cuenta en los totales de arriba.
 | Consumo y gasto estimado de Quill | Hecho | |
 | Barra de título y menú propios | Hecho | macOS y Linux «solo compila» |
 | Instalador propio en Windows y DMG con diseño | Hecho | |
-| Servidor de Folio Cloud en casa | Hecho | Imagen de Docker con asistente; sin probar en un NAS de verdad. Licencias de empresa, sin hacer (C10) |
+| Servidor de Folio Cloud en casa | Hecho | Imagen de Docker con asistente; sin probar en un NAS de verdad. Con licencias de empresa (C10) |
 
 ### No son funciones de la app
 
