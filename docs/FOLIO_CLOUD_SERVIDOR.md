@@ -6,6 +6,11 @@ Con Docker. Los servicios de Linux y de Windows sin Docker vendrán en la fase C
 cambio en `master`, `beta` con cada beta y `latest` con cada versión estable. **Todavía no existe:** hace falta que ese flujo llegue a `master`. La primera
 vez, GitHub crea el paquete en privado: en su página, *Package settings › Change visibility › Public*, una sola vez.
 
+**La imagen en un fichero**, para importarla a mano en un NAS: cada versión de Folio lleva `folio-cloud-docker-amd64.tar` y `-arm64.tar` (las dos imágenes, la de
+casa y la pública) y un compose para cada una, `folio-cloud-docker-propio-compose.yml` y `-publico-compose.yml` (`tools/ci/cloud-tar.sh`). Se importa el `.tar`, se pega
+el compose y se arranca. Para actualizar, se importa el nuevo y se vuelve a crear el contenedor. Los `folio-cloud-linux-*.tar.gz` **no son imágenes**: son para
+instalarlo sin Docker.
+
 # Tu propio servidor
 
 1. En la app de Docker del NAS (en UGOS, Docker › Proyecto › Crear), pega `deploy/propio/compose.yml` y arráncalo. Sin app:
