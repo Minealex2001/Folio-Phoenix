@@ -1,8 +1,8 @@
 name: CI
 
 # Folio on Windows, macOS and Linux. Every push to master or ci/** builds the app and runs the tests
-# that can run on a runner without anyone at it. The meeting worker (whisper.cpp) is heavy and only
-# built on request: Actions > CI > Run workflow > "worker".
+# that can run on a runner without anyone at it. The meeting worker (whisper.cpp) is heavy: built
+# when what it is made with changes, or on request: Actions > CI > Run workflow > "worker".
 # To test only some packages or systems ("paquetes", "sistemas" when run by hand, or [ci: core store] and
 # [ci-sistemas: linux] in the commit message outside master), see tools/ci/scope.sh.
 # folio-setup (the Windows installer, crates/setup) is one more package of the workspace: it builds and
