@@ -60,13 +60,13 @@ ayuda nuestra y sin perder datos.
 
 Para cualquiera que quiera usarlo.
 
-Todo lo de esta etapa está ya hecho y se puede probar en la Nightly. Falta pulirlo con el uso de verdad.
+Las funciones de esta etapa ya están hechas y llegan con la próxima Nightly. Falta pulirlas con el uso de verdad.
 
 - **Quill** responde bien en un ordenador corriente, con memoria que puedes ver, corregir y borrar.
 - Resumen y acciones de cada reunión, escritos por Quill.
 - Plantillas de página.
 - Sincronización entre tus ordenadores, tu teléfono y el navegador.
-- Tema claro y accesibilidad repasados de arriba abajo.
+- Queda repasar de arriba abajo el tema claro y la accesibilidad.
 
 **Se abre cuando:** el acceso anticipado lleva un mes sin fallos que pierdan datos y Quill responde
 bien en un ordenador corriente.
