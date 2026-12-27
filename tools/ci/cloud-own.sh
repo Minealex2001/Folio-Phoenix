@@ -40,7 +40,7 @@ call GET /api/own | grep '"folder":true' > /dev/null
 call POST /api/own/finish '{}' > /dev/null
 
 echo "- it looks for versions in its channel, at GitHub"
-call POST "/api/$([ "$kind" = own ] && echo own || echo settings)/version" '{}' | grep -E '"state":"(ok|none|new)"' > /dev/null
+call POST /api/own/version '{}' | grep -E '"state":"(ok|none|new)"' > /dev/null
 
 echo "- Folio's port has https of its own, and nothing without it from outside"
 curl -fsSk --noproxy '*' "https://127.0.0.1:$api/status" | grep '"service":"folio-cloud"' > /dev/null
