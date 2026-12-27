@@ -37,11 +37,14 @@ abstract class Core @Inject constructor(private val exec: ExecOperations) : Defa
             val target = mapOf("arm64-v8a" to "aarch64-linux-android", "x86_64" to "x86_64-linux-android").getValue(abi)
             val low = target.replace('-', '_')
             val made = File(System.getenv("CARGO_TARGET_DIR") ?: "${root.get()}/target", "$target/phone/libfolio_mobile.so")
-            // Who speaks (sherpa-onnx): its build script brings them and puts them beside ours. A cache that kept what it said but
-            // not the libraries has to forget it, or they are not brought again (as in tools/ci/sherpa-prebuilt.sh).
-            val voices = listOf("libsherpa-onnx-c-api.so", "libonnxruntime.so").map { File(made.parentFile, it) }
-            if (File(made.parentFile, "build").isDirectory && voices.any { !it.isFile }) {
-                File(made.parentFile.parentFile.parentFile, "sherpa-onnx-prebuilt").deleteRecursively()
+            // Who speaks (sherpa-onnx): its build script brings them, and leaves them here for every processor. A cache that kept
+            // what it said but not the libraries has to forget it, or they are not brought again (as in
+            // tools/ci/sherpa-prebuilt.sh).
+            val brought = File(made.parentFile.parentFile.parentFile, "sherpa-onnx-prebuilt")
+            fun voice(name: String) = brought.walkTopDown().firstOrNull { it.isFile && it.name == name && it.parentFile.name == abi }
+            val voices = listOf("libsherpa-onnx-c-api.so", "libonnxruntime.so")
+            if (File(made.parentFile, "build").isDirectory && voices.any { voice(it) == null }) {
+                brought.deleteRecursively()
                 exec.exec {
                     workingDir = root.get().asFile
                     commandLine("cargo", "clean", "--locked", "--profile", "phone", "--target", target, "-p", "sherpa-onnx-sys")
@@ -65,7 +68,7 @@ abstract class Core @Inject constructor(private val exec: ExecOperations) : Defa
                 else for (x in listOf("AVX", "AVX2", "FMA", "F16C", "BMI2")) environment("GGML_$x", "OFF")
                 commandLine("cargo", "build", "--locked", "--lib", "-p", "folio-mobile", "--profile", "phone", "--target", target)
             }
-            for (f in voices) f.copyTo(libs.file("$abi/${f.name}").get().asFile, overwrite = true)
+            for (n in voices) (voice(n) ?: error("sherpa-onnx left no $n for $abi in $brought")).copyTo(libs.file("$abi/$n").get().asFile, overwrite = true)
             made.copyTo(libs.file("$abi/libfolio_mobile.so").get().asFile, overwrite = true)
             File(bin.parentFile, "sysroot/usr/lib/$target/libc++_shared.so").copyTo(libs.file("$abi/libc++_shared.so").get().asFile, overwrite = true)
             one = made
