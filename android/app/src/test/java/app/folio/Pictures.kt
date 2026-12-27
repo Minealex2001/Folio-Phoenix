@@ -634,7 +634,11 @@ class Pictures {
         screen.onNodeWithContentDescription(tr("media-pdf-next")).performClick()
         until { has(trOf("media-pdf-page-of", mapOf("page" to "2", "pages" to "3"))) }
         screen.onNodeWithText("Informe.pdf").assertExists()
-        screen.onNodeWithText("Nota de voz.m4a").performScrollTo().performClick()
+        // It is below, and what is not in sight is not there.
+        val voice = androidx.compose.ui.test.hasText("Nota de voz.m4a")
+        screen.onAllNodes(androidx.compose.ui.test.hasScrollToIndexAction() and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Informe.pdf"))).onLast().performScrollToNode(voice)
+        rest()
+        screen.onNode(voice).performClick()
         until { screen.onAllNodesWithContentDescription(tr("media-mute")).fetchSemanticsNodes().isNotEmpty() }
         rest(800)
         snap("media-sound")
