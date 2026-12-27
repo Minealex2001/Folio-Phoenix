@@ -226,8 +226,8 @@ fn web_cmd(o: &Opts) -> Result<()> {
                 continue;
             }
             let name = p.strip_prefix(dir)?.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
-            // Cloudflare's options are not served.
-            if name != "_headers" && name != page::FILE {
+            // Cloudflare's options are not served, and what Android reads (`.well-known`) is not the program.
+            if name != "_headers" && name != page::FILE && !name.starts_with(".well-known/") {
                 files.insert(name, hash_file(&p)?.0);
             }
         }
