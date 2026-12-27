@@ -134,7 +134,7 @@ class Copies(private val phone: Phone) {
     /** Those that are due, and the folder. Not on the thread of the screen. */
     suspend fun look() {
         val n = phone.notebook ?: return
-        withContext(Dispatchers.IO) { runCatching { n.copyIfDue() } }
+        if (withContext(Dispatchers.IO) { runCatching { n.copyIfDue() } }.getOrDefault(false)) phone.desk.trouble(true)
         mirror()
     }
 

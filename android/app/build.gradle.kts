@@ -137,6 +137,8 @@ android {
             t.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
             t.systemProperty("folio.pictures", providers.gradleProperty("folio.pictures").getOrElse(layout.buildDirectory.dir("pictures").get().asFile.path))
             t.systemProperty("user.language", "es")
+            // The Spotify of `Pictures.music`: nothing answers there but in that test.
+            t.environment("FOLIO_TEST_SPOTIFY", "http://127.0.0.1:43219")
             t.outputs.upToDateWhen { false }
             t.testLogging.showStandardStreams = true
             t.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

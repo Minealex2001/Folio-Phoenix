@@ -10,7 +10,7 @@ use folio_core::calendar::model::{DAY_MIN, PALETTE, palette_key};
 use folio_core::calendar::repeat::{Preset, Repeat};
 use folio_core::calendar::series::{delete_occurrence, edit_occurrence};
 use folio_core::calendar::recur::Freq;
-use folio_core::calendar::{Calendar, Delta, ExternalItem, Fetched, ItemData, ItemKind, OwnEvent, SeriesScope, SyncStatus, Wall, When, expand, find_join};
+use folio_core::calendar::{Calendar, Delta, ExternalItem, Fetched, ItemData, ItemKind, OwnEvent, SeriesScope, SyncStatus, Wall, When, WriteOp, expand, find_join};
 use folio_interop::cal;
 use folio_store::Store;
 use folio_store::roles::Action;
@@ -29,8 +29,12 @@ pub struct CalendarRow {
     /// A key of [`calendar_colors`].
     pub color: String,
     pub shown: bool,
-    /// Of the notebook: its events are made here. The others come from another computer.
+    /// Of the notebook. The others are of an account, a subscription, another device or another person.
     pub own: bool,
+    /// Events may be made in it here: of the notebook, or of an account that lets this phone in.
+    pub makes: bool,
+    /// The kind of account it is of (`microsoft`…).
+    pub service: Option<String>,
     /// Who shows it to the notebook, if it is somebody else's.
     pub of: Option<String>,
     /// Of this person and not of the notebook: whether they show it to the others. `None`: it cannot be.
@@ -63,6 +67,8 @@ pub struct CalEvent {
     /// Minutes before.
     pub alarms: Vec<u32>,
     pub own: bool,
+    /// It may be changed here, wherever it is of.
+    pub changes: bool,
     /// «Teams», «Zoom»… and its address.
     pub join: Option<String>,
     pub join_url: Option<String>,
@@ -89,6 +95,9 @@ pub struct EventDraft {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Moment {
     pub id: String,
+    /// The calendar it is in, when that is not of the notebook.
+    #[uniffi(default = "")]
+    pub calendar: String,
     pub day: String,
     pub minute: u32,
 }
@@ -326,6 +335,11 @@ fn device_account(s: &Store) -> Res<Option<folio_core::calendar::Account>> {
     Ok(s.cal_accounts()?.into_iter().map(|a| a.account).find(|a| a.provider == SYSTEM))
 }
 
+/// Whether events are made in it: of an account that lets write, as the store knows it.
+fn makes(c: &folio_core::calendar::Source) -> bool {
+    c.provider != SYSTEM && c.provider != folio_store::CAL_JOINT && folio_accounts::writable(c)
+}
+
 /// The colours a calendar may have.
 #[uniffi::export]
 pub fn calendar_colors() -> Vec<String> {
@@ -338,6 +352,7 @@ struct Of<'a> {
     name: &'a str,
     color: &'a str,
     own: bool,
+    changes: bool,
 }
 
 fn times(data: &ItemData, f: Of, from: i64, to: i64) -> Vec<CalEvent> {
@@ -369,6 +384,7 @@ fn times(data: &ItemData, f: Of, from: i64, to: i64) -> Vec<CalEvent> {
             repeats: rep.clone(),
             alarms: data.alarms.clone(),
             own: f.own,
+            changes: f.changes,
             join: join.as_ref().map(|j| j.kind.name().into()),
             join_url: join.as_ref().map(|j| j.url.clone()),
         })
@@ -455,9 +471,11 @@ impl Notebook {
             let of = |c: &folio_core::calendar::Source| (c.provider == folio_store::CAL_JOINT).then(|| c.config["by"].as_str().unwrap_or_default().to_string());
             Ok(own
                 .into_iter()
-                .map(|c| CalendarRow { id: c.id, name: c.name, color: palette_key(&c.color).into(), shown: c.visible, own: true, of: None, told: None })
+                .map(|c| CalendarRow { id: c.id, name: c.name, color: palette_key(&c.color).into(), shown: c.visible, own: true, makes: may, service: None, of: None, told: None })
                 .chain(far.into_iter().map(|c| CalendarRow {
                     of: of(&c),
+                    makes: may && makes(&c),
+                    service: s.cal_source_link(&c.id).ok().flatten().map(|_| c.provider.clone()),
                     told: mine.as_ref().filter(|_| c.provider != folio_store::CAL_JOINT).map(|m| m.contains(&c.id)),
                     id: c.id, name: c.name, color: palette_key(&c.color).into(), shown: c.visible, own: false }))
                 .collect())
@@ -468,17 +486,18 @@ impl Notebook {
     pub fn events(&self, from: String, to: String) -> Result<Vec<CalEvent>> {
         self.read(|s| {
             let (from, to) = (day(&from)?, day(&to)?);
+            let may = s.may(Action::Edit);
             let mut out = Vec::new();
             let own: HashMap<String, Calendar> = s.cal_calendars()?.into_iter().filter(|c| c.visible).map(|c| (c.id.clone(), c)).collect();
             for e in s.cal_events_between(from, to)? {
                 if let Some(c) = own.get(&e.calendar_id) {
-                    out.extend(times(&e.data, Of { id: &e.id, calendar: &c.id, name: &c.name, color: &c.color, own: true }, from, to));
+                    out.extend(times(&e.data, Of { id: &e.id, calendar: &c.id, name: &c.name, color: &c.color, own: true, changes: may }, from, to));
                 }
             }
             let far: HashMap<String, _> = s.cal_sources()?.into_iter().filter(|c| c.visible).map(|c| (c.id.clone(), c)).collect();
             for (c, i) in s.cal_source_items_between(from, to)? {
                 if let Some(c) = far.get(&c) {
-                    out.extend(times(&i.data, Of { id: &i.external_id, calendar: &c.id, name: &c.name, color: &c.color, own: false }, from, to));
+                    out.extend(times(&i.data, Of { id: &i.external_id, calendar: &c.id, name: &c.name, color: &c.color, own: false, changes: may && i.editable && makes(c) }, from, to));
                 }
             }
             out.sort_by(|a, b| (&a.day, !a.all_day, a.minute, &a.last_day, &a.key).cmp(&(&b.day, !b.all_day, b.minute, &b.last_day, &b.key)));
@@ -489,6 +508,13 @@ impl Notebook {
     /// A new event. Says its id.
     pub fn add_event(&self, draft: EventDraft) -> Result<String> {
         let id = uuid();
+        if self.of_account(&draft.calendar)? {
+            let (a, z) = span(&draft, None)?;
+            // With its instant: the server puts it in the hour of this phone.
+            let (a, z) = (instant(a), instant(z));
+            crate::accounts::change(self, &draft.calendar, WriteOp::Create { id: id.clone(), data: filled(ItemData::new("", a, Some(z)), &draft) })?;
+            return Ok(id);
+        }
         self.write(|s| {
             ensure!(s.cal_calendars()?.iter().any(|c| c.id == draft.calendar), "that calendar is gone");
             let (a, z) = span(&draft, None)?;
@@ -527,6 +553,13 @@ impl Notebook {
 
     /// The event as it must be now. `reach` says how much of a series; for one that does not repeat it is the same.
     pub fn change_event(&self, at: Moment, draft: EventDraft, reach: Reach) -> Result<()> {
+        if !at.calendar.is_empty() && self.of_account(&at.calendar)? {
+            let Some(e) = self.read(|s| folio_accounts::find_item(s, &at.calendar, &at.id))? else { return Err(crate::Problem::Other { text: folio_i18n::tr("mobile-event-gone") }) };
+            let (a, z) = span(&draft, Some(&e.data))?;
+            let mut to = filled(e.data.clone(), &draft);
+            (to.start, to.end) = (a, Some(z));
+            return crate::accounts::change_part(self, &at.calendar, &e, Wall::new(day(&at.day)?, at.minute), Some(to), reach.into());
+        }
         self.write(|s| {
             let Some(e) = s.cal_get_event(&at.id)? else { bail!(folio_i18n::tr("mobile-event-gone")) };
             ensure!(s.cal_calendars()?.iter().any(|c| c.id == draft.calendar), "that calendar is gone");
@@ -541,6 +574,10 @@ impl Notebook {
     }
 
     pub fn delete_event(&self, at: Moment, reach: Reach) -> Result<()> {
+        if !at.calendar.is_empty() && self.of_account(&at.calendar)? {
+            let Some(e) = self.read(|s| folio_accounts::find_item(s, &at.calendar, &at.id))? else { return Ok(()) };
+            return crate::accounts::change_part(self, &at.calendar, &e, Wall::new(day(&at.day)?, at.minute), None, reach.into());
+        }
         self.write(|s| {
             let Some(e) = s.cal_get_event(&at.id)? else { return Ok(()) };
             let edit = delete_occurrence(&e.data, Wall::new(day(&at.day)?, at.minute), reach.into(), &offset_at);
@@ -581,14 +618,17 @@ impl Notebook {
     /// Events that say this, the next time of each.
     pub fn find_events(&self, text: String) -> Result<Vec<CalEvent>> {
         self.read(|s| {
-            let names: HashMap<String, String> = s.cal_calendars()?.into_iter().map(|c| (c.id, c.name)).chain(s.cal_sources()?.into_iter().map(|c| (c.id, c.name))).collect();
+            let may = s.may(Action::Edit);
+            let far = s.cal_sources()?;
+            let can: Vec<String> = far.iter().filter(|c| makes(c)).map(|c| c.id.clone()).collect();
+            let names: HashMap<String, String> = s.cal_calendars()?.into_iter().map(|c| (c.id, c.name)).chain(far.into_iter().map(|c| (c.id, c.name))).collect();
             Ok(cal::find(s, &text, today(), &offset_at, 30)?
                 .into_iter()
                 .filter_map(|f| {
                     let name = names.get(&f.group).map_or("", String::as_str);
                     let d = f.start.day;
                     let on = iso(d);
-                    times(&f.data, Of { id: &f.id, calendar: &f.group, name, color: &f.color, own: f.own }, d, d + 1).into_iter().find(|e| e.day == on && e.minute == f.start.min)
+                    times(&f.data, Of { id: &f.id, calendar: &f.group, name, color: &f.color, own: f.own, changes: may && (f.own || can.contains(&f.group)) }, d, d + 1).into_iter().find(|e| e.day == on && e.minute == f.start.min)
                 })
                 .collect())
         })
@@ -703,6 +743,21 @@ impl Notebook {
     /// Whether this person may change things here.
     pub fn writable(&self) -> bool {
         self.read(|s| Ok(s.may(Action::Edit))).unwrap_or(false)
+    }
+}
+
+impl Notebook {
+    /// Whether that calendar is of an account whose events are changed here.
+    fn of_account(&self, calendar: &str) -> Result<bool> {
+        self.read(|s| Ok(s.may(Action::Edit) && s.cal_sources()?.iter().any(|c| c.id == calendar && makes(c))))
+    }
+}
+
+/// A time without a zone, as the instant it is on this phone.
+fn instant(w: When) -> When {
+    match w {
+        When::Floating(w) => When::Instant(utc_of(w, &offset_at)),
+        w => w,
     }
 }
 

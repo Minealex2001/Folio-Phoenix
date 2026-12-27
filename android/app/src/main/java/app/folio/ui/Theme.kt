@@ -182,10 +182,12 @@ private fun glyph(assets: AssetManager, name: String): ImageVector {
     val out = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
     assets.open("icons/$name.svg").use { file ->
         var pen = 1.75f
+        var full = false
         val x = Xml.newPullParser().apply { setInput(file, null) }
         fun n(k: String) = x.getAttributeValue(null, k)?.toFloatOrNull() ?: 0f
         while (x.next() != XmlPullParser.END_DOCUMENT) {
             if (x.eventType != XmlPullParser.START_TAG) continue
+            if (x.name == "svg") full = x.getAttributeValue(null, "fill") == "currentColor"
             val d = when (x.name) {
                 "path" -> x.getAttributeValue(null, "d")
                 "circle" -> n("r").let { r -> "M${n("cx") - r} ${n("cy")}a$r $r 0 1 0 ${2 * r} 0a$r $r 0 1 0 ${-2 * r} 0z" }
@@ -212,7 +214,7 @@ private fun glyph(assets: AssetManager, name: String): ImageVector {
                 }
                 else -> null
             } ?: continue
-            out.addPath(PathParser().parsePathString(d).toNodes(), stroke = SolidColor(Color.Black), strokeLineWidth = pen, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
+            out.addPath(PathParser().parsePathString(d).toNodes(), fill = if (full) SolidColor(Color.Black) else null, stroke = SolidColor(Color.Black), strokeLineWidth = pen, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
         }
     }
     return out.build()

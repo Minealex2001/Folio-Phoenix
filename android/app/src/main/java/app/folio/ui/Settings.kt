@@ -135,6 +135,8 @@ fun SettingsScreen(phone: Phone) {
             Divide()
             Item(tr("mobile-quill"), phone.quill.now?.let { it.place } ?: tr("mobile-quill-none"), { phone.go(Place.Quill) }, lead = { Lead("quill") }) { more() }
             Divide()
+            if (phone.notebook != null) { Item(tr("cal-connect-connect-title"), "iCloud · CalDAV · Microsoft · ICS", { phone.go(Place.CalLinks) }, lead = { Lead("calendar") }) { more() }; Divide() }
+            if (phone.notebook != null) { Item(tr("cal-integ-title"), "Jira · GitHub · GitLab · Trello · Slack", { phone.go(Place.Links) }, lead = { Lead("link") }) { more() }; Divide() }
             Item(tr("mobile-meetings"), tr("mobile-ears-sub"), { phone.go(Place.Ears) }, lead = { Lead("mic") }) { more() }
             Divide()
             var asPage by remember { mutableStateOf(false) }

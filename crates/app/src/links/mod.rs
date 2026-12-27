@@ -19,13 +19,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use folio_connect::sync::{self, Pass};
-use folio_connect::{Error, Login, Service, linked};
-use folio_i18n::tr;
-use folio_interop::kanban;
+use folio_connect::desk::{self, Conn, Status};
+pub use folio_connect::desk::{CHANNEL, CONN};
 use folio_secrets::{Place, SecretStore};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
-use serde_json::{Value, json};
 use web_time::Duration;
 use zeroize::Zeroizing;
 
@@ -33,44 +30,13 @@ use crate::clock::Clock;
 use crate::diag;
 use crate::writer::WriterHandle;
 
-/// Fields of `settings.notebook`: `link.<id>` and `chan.<id>`.
-pub const CONN: &str = "link.";
-pub const CHANNEL: &str = "chan.";
-
 const SETTLE: Duration = Duration::from_millis(2500);
 const TICK: Duration = Duration::from_secs(20);
-const EVERY_MS: i64 = 3 * 60_000;
 /// After a change here: the person may still be at it.
 const CALM: Duration = Duration::from_secs(4);
 
 fn now_ms() -> i64 {
     Clock::now().now_ms
-}
-
-/// One of the person's connections.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Conn {
-    pub id: String,
-    pub service: Service,
-    /// Who the key says it is.
-    pub name: String,
-    pub base: String,
-    pub user: String,
-}
-
-impl Conn {
-    fn of(id: String, v: &Value) -> Option<Self> {
-        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-        Some(Self { id, service: Service::parse(&s("service"))?, name: s("name"), base: s("base"), user: s("user") })
-    }
-
-    fn to_json(&self) -> Value {
-        json!({"service": self.service.id(), "name": self.name, "base": self.base, "user": self.user})
-    }
-
-    pub fn login(&self, secret: Zeroizing<String>) -> Login {
-        Login { service: self.service, base: self.base.clone(), user: self.user.clone(), secret }
-    }
 }
 
 pub fn conns() -> Vec<Conn> {
@@ -91,42 +57,28 @@ pub struct Ctx {
 
 const PLACES: [Place; 3] = [Place::Session, Place::Keyring, Place::Notebook];
 
-fn secret_key(id: &str) -> String {
-    format!("connect/{id}")
-}
-
 impl Ctx {
     fn stores(&self) -> impl Iterator<Item = Arc<dyn SecretStore>> + '_ {
         PLACES.into_iter().filter(|p| *p != Place::Notebook || self.encrypted).map(|p| crate::acct_secrets::store_for(p, &self.db, &self.writer))
     }
 
     /// The key of a connection or a channel on this device. Blocking.
-    pub fn secret(&self, id: &str) -> Option<Zeroizing<String>> {
-        let key = secret_key(id);
+    fn key_of(&self, id: &str) -> Option<Zeroizing<String>> {
+        let key = desk::secret_key(id);
         self.stores().find_map(|s| s.get(&key).ok().flatten()).and_then(|b| String::from_utf8(b.to_vec()).ok().map(Zeroizing::new))
     }
 
-    pub fn keep_secret(&self, id: &str, secret: &str) -> Result<(), String> {
+    fn keep_key(&self, id: &str, secret: &str) -> Result<(), String> {
         let place = crate::acct_secrets::best_place(self.encrypted);
         self.forget_secret(id);
-        crate::acct_secrets::store_for(place, &self.db, &self.writer).put(&secret_key(id), secret.as_bytes()).map_err(|e| e.message)
+        crate::acct_secrets::store_for(place, &self.db, &self.writer).put(&desk::secret_key(id), secret.as_bytes()).map_err(|e| e.message)
     }
 
     pub fn forget_secret(&self, id: &str) {
         for s in self.stores() {
-            let _ = s.delete(&secret_key(id));
+            let _ = s.delete(&desk::secret_key(id));
         }
     }
-}
-
-/// How the sync of a board is going, for its pill.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Status {
-    pub running: bool,
-    /// When it last went well.
-    pub at: Option<i64>,
-    pub error: Option<String>,
-    next: i64,
 }
 
 pub enum LinksEvent {
@@ -157,67 +109,27 @@ pub fn links(cx: &App) -> Option<Entity<Links>> {
     cx.try_global::<Held>().map(|h| h.0.clone())
 }
 
-enum Fail {
-    /// The key is not on this device.
-    NoKey,
-    Service(Error),
-    Here(String),
-}
-
-impl From<Error> for Fail {
-    fn from(e: Error) -> Self {
-        Fail::Service(e)
-    }
-}
-
 const WAIT: Duration = Duration::from_secs(30);
 
-fn job<T: Send + 'static>(ctx: &Ctx, name: &'static str, f: impl FnOnce(&mut folio_store::Store) -> anyhow::Result<T> + Send + 'static) -> Result<T, Fail> {
-    match ctx.writer.run_job(name, f).recv_timeout(WAIT) {
-        Ok(r) => r.map_err(Fail::Here),
-        Err(_) => Err(Fail::Here("timeout".into())),
+impl desk::Room for Ctx {
+    fn read(&self) -> anyhow::Result<folio_store::Store> {
+        crate::opener::open_reader(&self.db)
     }
-}
-
-/// One pass over one board: read, ask, send, and write what came. Blocking.
-fn pass(ctx: &Ctx, page: &str, board: &str, conn: &Conn, stop: &AtomicBool) -> Result<sync::Done, Fail> {
-    let login = conn.login(ctx.secret(&conn.id).ok_or(Fail::NoKey)?);
-    let tracker = folio_connect::tracker::of(&login);
-    let p = page.to_string();
-    let blocks = job(ctx, "links: read", move |s| s.load_blocks(&p))?;
-    let done = Pass {
-        blocks: &blocks,
-        board,
-        tracker: &*tracker,
-        me: &crate::meetings_glue::this_device(),
-        now: now_ms(),
-        new_id: &|| crate::ids::new_block_id(page),
-        stop: &|| stop.load(Ordering::Relaxed),
+    fn write(&self, name: &'static str, f: Box<dyn FnOnce(&mut folio_store::Store) -> anyhow::Result<()> + Send>) -> Result<(), String> {
+        self.writer.run_job(name, f).recv_timeout(WAIT).unwrap_or_else(|_| Err("timeout".into()))
     }
-    .run()?;
-    if done.is_empty() || stop.load(Ordering::Relaxed) {
-        return Ok(done);
+    fn secret(&self, id: &str) -> Option<Zeroizing<String>> {
+        self.key_of(id)
     }
-    let (p, b) = (page.to_string(), board.to_string());
-    let (edits, adds, drops) = (done.edits.clone(), done.adds.clone(), done.drops.clone());
-    job(ctx, "links: write", move |s| {
-        for (id, base, text) in &edits {
-            s.edit_block_text(&p, id, base, text)?;
-        }
-        // After the last task, or after the board.
-        let now = s.load_blocks(&p)?;
-        let at = now.iter().rposition(|x| x.kind == "task" && x.depth == 0).or_else(|| now.iter().position(|x| x.id == b));
-        let mut prev = at.map(|i| now[i + 1..].iter().take_while(|x| x.depth > now[i].depth).last().unwrap_or(&now[i]).id.clone());
-        for a in &adds {
-            s.insert_block(&p, prev.as_deref(), None, a)?;
-            prev = Some(a.id.clone());
-        }
-        for id in &drops {
-            s.delete_block(&p, id)?;
-        }
-        Ok(())
-    })?;
-    Ok(done)
+    fn keep_secret(&self, id: &str, secret: &str) -> Result<(), String> {
+        self.keep_key(id, secret)
+    }
+    fn device(&self) -> String {
+        crate::meetings_glue::this_device()
+    }
+    fn new_block_id(&self, page: &str) -> String {
+        crate::ids::new_block_id(page)
+    }
 }
 
 impl Links {
@@ -284,18 +196,7 @@ impl Links {
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_spawn(async move {
-                    let s = crate::opener::open_reader(&ctx.db)?;
-                    if !s.may(folio_store::Action::Edit) {
-                        return Ok(Vec::new());
-                    }
-                    let mut out = Vec::new();
-                    for (page, board, text) in s.linked_boards()? {
-                        let Some(link) = linked::link(&text) else { continue };
-                        let Some(conn) = mine.iter().find(|c| c.id == link.conn).cloned() else { continue };
-                        let now = waiting && sync::waiting(&s.load_blocks(&page)?, &link, &kanban::parse_config(&text).columns);
-                        out.push((page, board, conn, now));
-                    }
-                    anyhow::Ok(out)
+                    desk::boards(&ctx, &mine, waiting)
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -306,13 +207,11 @@ impl Links {
                     Ok(f) => f,
                     Err(e) => return diag::warn("links: could not look for linked boards", &[("error", diag::err(&e))]),
                 };
-                this.boards.retain(|k, _| found.iter().any(|(p, b, ..)| (p, b) == (&k.0, &k.1)));
+                this.boards.retain(|k, _| found.iter().any(|b| (&b.page, &b.board) == (&k.0, &k.1)));
                 let now = now_ms();
-                for (page, board, conn, soon) in found {
-                    let st = this.status(&page, &board);
-                    // (a busy service is left alone, whatever was changed here)
-                    if now >= st.next || soon && st.error.is_none() {
-                        this.run(page, board, conn, false, cx);
+                for b in found {
+                    if this.status(&b.page, &b.board).due(now, b.waiting) {
+                        this.run(b.page, b.board, b.conn, false, cx);
                     }
                 }
             })
@@ -341,55 +240,21 @@ impl Links {
             let started = web_time::Instant::now();
             let (service, halt) = (conn.service, stop.clone());
             let (p, b) = key.clone();
-            let r = cx.background_spawn(async move { pass(&ctx, &p, &b, &conn, &halt) }).await;
+            let r = cx.background_spawn(async move { desk::pass(&ctx, &p, &b, &conn, now_ms(), &halt) }).await;
             this.update(cx, |this, cx| {
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }
                 let now = now_ms();
                 let st = this.boards.entry(key.clone()).or_default();
-                st.running = false;
-                let took = started.elapsed().as_millis() as u64;
-                let problem = match &r {
-                    Ok(d) => {
-                        diag::info(
-                            "links: board synced",
-                            &[
-                                ("service", diag::Value::Word(service.id())),
-                                ("came", d.came.into()),
-                                ("changed", d.changed.into()),
-                                ("sent", d.sent.into()),
-                                ("clashes", d.clashes.into()),
-                                ("not_sent", d.failed.is_some().into()),
-                                ("ms", took.into()),
-                            ],
-                        );
-                        st.at = Some(now);
-                        st.next = now + if d.again { 5_000 } else { EVERY_MS };
-                        d.failed.as_ref().map(|e| (e.message(), e.to_string()))
-                    }
-                    Err(f) => {
-                        let (wait, message, why) = match f {
-                            Fail::NoKey => (EVERY_MS * 10, tr!("connect-no-key", name = service.name()), "no key here".to_string()),
-                            Fail::Service(Error::Busy(s)) => ((*s as i64 * 1000).max(EVERY_MS), Error::Busy(*s).message(), "rate limited".into()),
-                            Fail::Service(e) => (if *e == Error::Key { EVERY_MS * 10 } else { EVERY_MS }, e.message(), e.to_string()),
-                            Fail::Here(e) => (EVERY_MS, tr!("connect-err-here"), e.clone()),
-                        };
-                        st.next = now + wait;
-                        Some((message, why))
-                    }
-                };
-                if let Some((_, why)) = &problem {
-                    diag::warn("links: sync problem", &[("service", diag::Value::Word(service.id())), ("error", diag::text(why)), ("ms", took.into())]);
-                }
-                let message = problem.map(|p| p.0);
-                st.error = message.clone();
+                st.ended(&r, service, now, started.elapsed().as_millis() as u64);
+                let message = st.error.clone();
                 if let Ok(d) = &r {
                     if !d.is_empty() {
                         cx.emit(LinksEvent::Wrote { page: key.0.clone() });
                     }
                     if by_hand && message.is_none() {
-                        cx.emit(LinksEvent::Report { ok: true, message: tr!("connect-synced", came = d.came, changed = d.changed + d.sent) });
+                        cx.emit(LinksEvent::Report { ok: true, message: desk::said(d) });
                     }
                 }
                 if let Some(m) = message.filter(|_| by_hand) {

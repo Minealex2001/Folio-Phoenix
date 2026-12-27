@@ -2,8 +2,10 @@
 //! `folio_interop::kanban`. The cards are the `task` blocks of the page. Also everything a task has.
 
 use anyhow::{Context as _, Result as Res, ensure};
+use folio_connect::{desk, linked};
 use folio_core::Block;
 use folio_core::calendar::date::{iso, parse_iso, weekday};
+use folio_i18n::tr;
 use folio_interop::kanban::{self as kb, Card, Config, ConfigEdit, DropPlan, Group, Lane, Place, Preset, Sort, Tint};
 use folio_interop::task_block::{self as tb, Edit, TaskData};
 use folio_store::Store;
@@ -57,6 +59,27 @@ pub struct KanbanCard {
     pub blocked: bool,
     pub steps: u32,
     pub steps_done: u32,
+    /// Its other half in Jira, GitHub…
+    #[uniffi(default = None)]
+    pub ext: Option<KanbanExt>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct KanbanExt {
+    /// «FOL-12», «#214 · pull request»
+    pub key: String,
+    pub url: String,
+    /// «GitHub»
+    pub service: String,
+    /// Both sides changed the same.
+    pub clash: Option<KanbanClash>,
+}
+
+/// What it says on each side.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct KanbanClash {
+    pub here: String,
+    pub there: String,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
@@ -85,7 +108,7 @@ pub struct TaskMore {
     /// As it is written, with its marks.
     pub title: String,
     pub description: String,
-    /// The description has blocks a field of text would lose: it is only shown.
+    /// The description has blocks a field of text would lose: `Notebook::inside`.
     pub rich: bool,
     pub tags: Vec<String>,
     pub assignee: Option<String>,
@@ -203,7 +226,7 @@ fn minute(d: &TaskData) -> Option<u32> {
     Some(h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?).filter(|m| *m < 1440)
 }
 
-fn seen(c: &Card) -> KanbanCard {
+fn seen(c: &Card, cfg: &Config, all: &[Block]) -> KanbanCard {
     let d = &c.data;
     KanbanCard {
         block: c.key.clone(),
@@ -218,6 +241,12 @@ fn seen(c: &Card) -> KanbanCard {
         blocked: d.blocked,
         steps: d.subtasks.len() as u32,
         steps_done: d.subtasks.iter().filter(|s| s.done).count() as u32,
+        ext: all.iter().find(|b| b.id == c.key).and_then(|b| linked::ext(&b.text)).map(|e| KanbanExt {
+            key: if e.pull { tr!("connect-card-pull", key = e.key.as_str()) } else { e.key },
+            url: e.url,
+            service: e.service.name().into(),
+            clash: e.clash.map(|x| desk::clash_text(c, &x, &cfg.columns)).map(|(here, there)| KanbanClash { here, there }),
+        }),
     }
 }
 
@@ -225,7 +254,7 @@ fn hex(argb: u32) -> String {
     format!("#{:06X}", argb & 0xFF_FFFF)
 }
 
-fn look(raw: &str, cards: &[Card], day: &Day) -> Kanban {
+fn look(raw: &str, cards: &[Card], all: &[Block], day: &Day) -> Kanban {
     let cfg = kb::parse_config(raw);
     let lane = |l: Lane| KanbanLane {
         name: l.label,
@@ -237,7 +266,7 @@ fn look(raw: &str, cards: &[Card], day: &Day) -> Kanban {
             Tint::Success => Some("#8FBF6A".into()),
             Tint::Neutral => None,
         },
-        cards: l.cards.iter().map(|&i| seen(&cards[i])).collect(),
+        cards: l.cards.iter().map(|&i| seen(&cards[i], &cfg, all)).collect(),
         total: l.total as u32,
         limit: l.limit,
         takes: l.droppable,
@@ -364,7 +393,7 @@ impl Notebook {
     pub fn kanban(&self, page: String, block: String, today: String, only: Option<String>) -> Result<Kanban> {
         self.read(|s| {
             let (all, b) = board(s, &page, &block)?;
-            Ok(look(&b.text, &cards(&all), &Day::of(&today, only.as_deref())?))
+            Ok(look(&b.text, &cards(&all), &all, &Day::of(&today, only.as_deref())?))
         })
     }
 

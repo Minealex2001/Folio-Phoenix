@@ -651,45 +651,13 @@ pub fn busy_view(items: &[CalItem]) -> Vec<CalItem> {
 
 // ------------------------------------------------------------------ errors of a source
 
-/// A stored source error is `code|message`; the code tells the UI how to word it.
-pub fn pack_error(kind: fc::FetchErrorKind, message: &str) -> String {
-    let code = match kind {
-        fc::FetchErrorKind::Offline => "offline",
-        fc::FetchErrorKind::NotFound => "notfound",
-        fc::FetchErrorKind::Auth => "auth",
-        fc::FetchErrorKind::BadData => "baddata",
-        fc::FetchErrorKind::Config => "config",
-        fc::FetchErrorKind::Other | fc::FetchErrorKind::SyncTokenInvalid => "other",
-        fc::FetchErrorKind::AuthExpired => "reauth",
-        fc::FetchErrorKind::Conflict => "conflict",
-        fc::FetchErrorKind::Throttled { .. } => "throttled",
-    };
-    format!("{code}|{message}")
-}
+pub use folio_accounts::{age_text, pack_error, unpack_error};
 
-/// Split a stored error into (code, message).
-pub fn unpack_error(s: &str) -> (&str, &str) {
-    s.split_once('|').unwrap_or(("other", s))
-}
-
-/// "hace 3 h", "hace 12 min", "hace 2 d" for an age in milliseconds.
 /// An [`age_text`] without its «hace»: for «la copia de 5 min».
 pub fn bare_age(s: &str) -> &str {
     ["hace ", "fa ", "hai ", "há ", "duela "].iter().find_map(|p| s.strip_prefix(p)).unwrap_or(s)
 }
 
-pub fn age_text(age_ms: i64) -> String {
-    let m = (age_ms / 60_000).max(0);
-    if m < 1 {
-        tr!("cal-model-age-now")
-    } else if m < 60 {
-        tr!("cal-model-age-min", n = m)
-    } else if m < 60 * 48 {
-        tr!("cal-model-age-hours", n = m / 60)
-    } else {
-        tr!("cal-model-age-days", n = m / 1440)
-    }
-}
 
 #[cfg(test)]
 mod tests {

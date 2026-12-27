@@ -37,7 +37,7 @@ use zeroize::Zeroizing;
 use crate::acct_secrets;
 use crate::cal_accounts::{self, Chosen, Found};
 use crate::cal_connect::color_name;
-use crate::cal_model::{age_text, unpack_error};
+use crate::cal_model::unpack_error;
 use crate::calendar_view::cal_color;
 use crate::clock::Clock;
 use crate::field::{FieldEvent, TextField};
@@ -173,12 +173,7 @@ pub fn failed_step(kind: FetchErrorKind) -> usize {
     }
 }
 
-/// The calendar new events go to at first: the server's main one, else the first that can be
-/// written to, among those that are shown.
-pub fn default_pick(cals: &[(bool, bool, bool)]) -> Option<usize> {
-    // (shown, writable, primary)
-    cals.iter().position(|&(on, w, p)| on && w && p).or_else(|| cals.iter().position(|&(on, w, _)| on && w))
-}
+pub use folio_accounts::default_pick;
 
 /// "1 calendario" / "N calendarios".
 pub fn calendars_text(n: usize) -> String {
@@ -246,47 +241,23 @@ pub fn account_health(row: &AccountRow, syncing: bool, now: i64) -> (AcctHealth,
     if syncing {
         return (AcctHealth::Syncing, tr!("cal-acct-syncing"), None);
     }
-    if row.stored.status == AccountStatus::Reauth {
-        return (AcctHealth::Reauth, tr!("cal-acct-reauth"), None);
-    }
-    if let Some(d) = no_access_detail(row) {
+    if row.stored.status != AccountStatus::Reauth
+        && let Some(d) = no_access_detail(row)
+    {
         return (AcctHealth::NoAccess, no_access_title().into(), Some(d));
     }
-    let last_ok = row.sources.iter().filter_map(|s| s.last_ok_ms).max();
-    let err = row
-        .sources
-        .iter()
-        .filter(|s| s.visible)
-        .find_map(|s| s.last_error.as_deref())
-        .map(|e| unpack_error(e).1.to_string())
-        .or_else(|| (row.stored.status == AccountStatus::Error).then(|| row.stored.last_error.clone().unwrap_or_default()));
-    if let Some(e) = err {
-        let when = row.sources.iter().filter_map(|s| s.last_attempt_ms).max().map(|a| format!(" · {}", age_text(now - a))).unwrap_or_default();
-        return (AcctHealth::Error, tr!("cal-acct-sync-failed", when = when.as_str()), Some(e).filter(|e| !e.is_empty()));
-    }
-    match last_ok {
-        Some(ok) => (AcctHealth::Ok, tr!("cal-acct-up-to-date", age = age_text(now - ok)), None),
-        // Its computer has to be on to read it.
-        None if crate::syscal::is_far(row.provider()) => (AcctHealth::Never, tr!("cal-view-web-waits"), None),
-        None => (AcctHealth::Never, tr!("cal-acct-never"), None),
-    }
+    let (state, line, error) = folio_accounts::state(&row.stored, &row.sources, now);
+    let health = match state {
+        AcctState::Ok => AcctHealth::Ok,
+        AcctState::Never => AcctHealth::Never,
+        AcctState::Reauth => AcctHealth::Reauth,
+        AcctState::Error => AcctHealth::Error,
+    };
+    (health, line, error)
 }
 
-/// Whether `new` (just signed in) is an account this notebook already has: the same kind of
-/// account, the same user and the same server address. Connecting it twice would show every
-/// event twice.
-pub fn already_connected(existing: &[Account], new: &Account) -> bool {
-    if crate::syscal::is_system(&new.provider) {
-        // There is one system: connecting it twice would show every event twice.
-        return existing.iter().any(|a| crate::syscal::is_system(&a.provider));
-    }
-    let key = |a: &Account| {
-        let url = a.config.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().trim_end_matches('/').to_lowercase();
-        (a.provider.clone(), cal_accounts::account_user(a).trim().to_lowercase(), url)
-    };
-    let k = key(new);
-    existing.iter().any(|a| key(a) == k)
-}
+use folio_accounts::State as AcctState;
+pub use folio_accounts::already_connected;
 
 /// Why the system calendar could not be read when connecting it (or checking it again).
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -85,6 +85,7 @@ import app.folio.core.GridAct
 import app.folio.core.Inks
 import app.folio.core.Problem
 import app.folio.core.drawSource
+import app.folio.core.musicAddress
 import app.folio.core.tr
 import app.folio.said
 import kotlinx.coroutines.Dispatchers
@@ -175,13 +176,14 @@ fun Way(phone: Phone, r: BlockRow) {
         picture?.let { Image(it, null, Modifier.fillMaxWidth().height(132.dp), contentScale = ContentScale.Crop) }
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (badge != null) Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(colors.chip), Alignment.Center) { Image(badge, null, Modifier.size(20.dp)) }
-            else Face(if (host == null) "file-text" else if (r.kind == "embed" || r.kind == "video") "play" else "link")
+            else Face(if (host == null) "file-text" else if (r.kind == "embed" || r.kind == "video") "play" else if (r.kind == "spotify") "music" else "link")
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(inside?.title?.ifBlank { tr("mobile-untitled") } ?: r.name, color = colors.strong, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 r.detail?.let { Text(it, color = colors.second, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall) }
                 Text(host ?: r.label.substringBefore(" · "), color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             }
-            Glyph(if (host == null) "chevron-right" else "external-link", null, size = 16.dp, tint = colors.faint)
+            if (phone.music.connected && remember(way) { musicAddress(way) }) IconBtn("play", tr("music-play"), on = true, size = 44.dp) { phone.music.play { playAddress(way) } }
+            else Glyph(if (host == null) "chevron-right" else "external-link", null, size = 16.dp, tint = colors.faint)
         }
     }
 }

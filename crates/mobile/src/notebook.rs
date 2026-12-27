@@ -112,6 +112,7 @@ pub struct Notebook {
     pub(crate) steps: Mutex<crate::undo::Steps>,
     /// Its versions, what is thrown away for good after a while and the files of nobody.
     pub(crate) keeper: Mutex<Runner>,
+    pub(crate) said: crate::inner::Said,
 }
 
 /// In the folder of a notebook that is not in the cloud any more, until it is opened.
@@ -157,6 +158,7 @@ impl Notebook {
             going: Mutex::new(None),
             steps: Mutex::default(),
             keeper: Mutex::new(Runner::new(MaintenanceConfig::default(), now_ms())),
+            said: Mutex::default(),
         });
         if left {
             n.see_role();

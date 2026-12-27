@@ -253,7 +253,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 1 | Windows | Hecho | Se desarrolla y se prueba aquí | |
 | 1 | macOS | Hecho | «Probado en CI»; sin ver en un Mac | |
 | 1 | Linux | Hecho | «Probado en CI» y a mano bajo Xvfb | |
-| 1 | Android | A medias | Ya hay reuniones, tablas, bases de datos y tableros; faltan plantillas, música, Plan, flujos, sincronizar integraciones, medios en página | 1.0 (C6) |
+| 1 | Android | A medias | Faltan vídeo, audio y PDF en la página, separar hablantes y la vista de tableta y DeX (`PLAN_ANDROID.md`) | 1.0 (C6) |
 | 1 | iOS | No se migra | Fuera de momento (dueño, 2026-12-25) | |
 | 1 | Web | A medias | Folio en el navegador; sin grabar reuniones, calendarios conectados, música, integraciones ni copias a servidor | 1.0 (C5) |
 | 1 | Local primero: los datos en disco, la nube opcional | Hecho | | |

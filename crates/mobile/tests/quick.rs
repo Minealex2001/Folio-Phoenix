@@ -352,6 +352,20 @@ fn a_board_and_all_a_task_has() {
     let m = nb.task_more(page.clone(), t.clone()).unwrap();
     assert_eq!((m.description.as_str(), m.rich, m.tags.clone(), m.assignee.as_deref()), ("Dos manos\nde blanco", false, vec!["casa".to_string()], Some("Ana")));
     assert_eq!(m.steps.iter().map(|s| (s.title.as_str(), s.done)).collect::<Vec<_>>(), [("Tapar todo", false), ("Primera", true)]);
+    // Its description, by blocks.
+    let about = || nb.inside(page.clone(), t.clone()).unwrap().lists.remove(0);
+    let say = |a: InnerAct| nb.inner_act(page.clone(), t.clone(), a).unwrap();
+    let l = about();
+    assert_eq!(l.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["Dos manos", "de blanco"]);
+    say(InnerAct::Add { list: 0, after: Some(l[1].id.clone()), id: "luego".into(), kind: "paragraph".into() });
+    say(InnerAct::Write { list: 0, id: "luego".into(), base: String::new(), text: "y secar".into() });
+    // Plain lines are words, and its blocks are still called the same.
+    let m = nb.task_more(page.clone(), t.clone()).unwrap();
+    assert_eq!((m.description.as_str(), m.rich, about()[2].id.as_str(), &about()[0].id), ("Dos manos\nde blanco\ny secar", false, "luego", &l[0].id));
+    say(InnerAct::Kind { list: 0, id: "luego".into(), kind: "todo".into() });
+    say(InnerAct::Tick { list: 0, id: "luego".into(), on: true });
+    let m = nb.task_more(page.clone(), t.clone()).unwrap();
+    assert_eq!((m.description.as_str(), m.rich, about()[2].done), ("Dos manos\nde blanco\n- [x] y secar", true, true));
     let c = card("Pintar");
     assert_eq!((c.steps, c.steps_done, c.tags.len()), (2, 1, 1));
     act(Do::Group { by: "tag".into() });

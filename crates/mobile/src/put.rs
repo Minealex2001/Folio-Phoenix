@@ -165,6 +165,15 @@ impl Notebook {
         })
     }
 
+    /// A song at the end of a page, with its name.
+    pub fn add_song(&self, page: String, name: String, url: String, id: String) -> Result<()> {
+        self.change(&page, None, |s| {
+            ensure!(folio_music::spotify_ref(&url).is_some(), "not of Spotify");
+            page::put_with(s, &page, None, "spotify", &name, &id, Map::from_iter([("url".to_string(), Value::from(url))]))?;
+            Ok(())
+        })
+    }
+
     /// Ask the web of a bookmark, once, for its title, what it is about, its icon and its picture, and keep them.
     /// It goes to the network: not on the thread of the notebook.
     pub fn keep_web(&self, page: String, block: String) -> Result<()> {

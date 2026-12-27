@@ -45,7 +45,6 @@ mobile-task-no-date = Datarik gabe
 mobile-add = Gehitu
 mobile-today = Gaur
 mobile-today-none = Ezer ez gaurko
-mobile-recent = Azkenak
 mobile-recent-none = Oraindik ez dago orririk
 mobile-done-tasks = Eginak
 mobile-tasks-none = Ez dago zereginik
@@ -621,7 +620,6 @@ mobile-canvas-turn = Biratu
 mobile-canvas-tip-from = Punta hasieran
 mobile-canvas-tip-to = Punta amaieran
 mobile-task-about = Deskribapena
-mobile-task-rich = Formatua du: ordenagailuan aldatzen da.
 mobile-task-tag = Etiketa gehitu
 mobile-kanban-count = { $n ->
     [one] Zeregin 1
@@ -825,3 +823,10 @@ mobile-quill-apps-left-out = { $count ->
         [one] Bat ez da gehitu: ordenagailuko programa bat da.
        *[other] { $count } ez dira gehitu: ordenagailuko programak dira.
     }
+mobile-music-nowhere = Ireki Spotify telefono honetan edo beste gailu batean.
+mobile-music-phone = Telefono hau
+mobile-music-others = Beste aplikazioetan entzuten dena
+mobile-music-others-text = YouTube Music, podcastak… Androidek jakinarazpenak ikusteko baimena eskatzen du: Foliok entzuten dena baino ez du begiratzen.
+mobile-music-allow = Eman baimena
+mobile-music-open = Ireki Spotify telefono honetan
+mobile-music-step-tip = Hobe ordenagailutik: behin bakarrik egiten da.

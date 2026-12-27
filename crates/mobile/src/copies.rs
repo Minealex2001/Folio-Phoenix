@@ -353,29 +353,35 @@ impl Notebook {
     }
 
     /// Those that are due. Now and then while it is open: what fails is told in [`Self::copy_plans`].
-    pub fn copy_if_due(&self) {
-        let Some(me) = self.folio() else { return };
-        let Ok(_one) = BUSY.try_lock() else { return };
+    /// `true`: one of them failed just now.
+    pub fn copy_if_due(&self) -> bool {
+        let Some(me) = self.folio() else { return false };
+        let Ok(_one) = BUSY.try_lock() else { return false };
         if me.hearing.busy() {
-            return;
+            return false;
         }
         let p = BackupPrefs::load(&self.info().dir);
         let marker = match backup::change_marker(&self.info().db, self.key()) {
             Ok(m) => m,
-            Err(e) => return folio_log::warn("backups: could not check whether a backup is due", &[("error", folio_log::err(&e))]),
+            Err(e) => {
+                folio_log::warn("backups: could not check whether a backup is due", &[("error", folio_log::err(&e))]);
+                return false;
+            }
         };
         let job = Carrying::new();
+        let mut failed = false;
         let waits = |i: usize| lock(&WAIT)[i].is_some_and(|w| Instant::now() < w);
         if prefs::is_due(&p, now(), marker) && !p.last_error.as_ref().is_some_and(|(at, ..)| p.failed() && now() - at < RETRY.as_millis() as i64) {
-            let _ = self.make(&me, p.keep as usize, &job);
+            failed |= self.make(&me, p.keep as usize, &job).is_err();
         }
         if p.far && me.server().is_some() && !waits(0) && prefs::far_due(&p, now(), marker) {
-            let _ = self.send(&me, p.keep as usize, true, &job);
+            failed |= self.send(&me, p.keep as usize, true, &job).is_err();
         }
         let cloud = crate::more::prefs(&self.store()).ok().and_then(|m| m.get("cloudCopies").and_then(|v| v.as_bool())).unwrap_or(false);
         if cloud && self.cloud().is_some() && me.account().is_some() && !waits(1) && p.cloud_last.is_none_or(|(ms, m)| m != marker && now() - ms >= DAY_MS) {
-            let _ = self.raise(&me, true, &job);
+            failed |= self.raise(&me, true, &job).is_err();
         }
+        failed
     }
 
     /// One of this phone or of the cloud goes. Those of the server go by themselves, the oldest first.

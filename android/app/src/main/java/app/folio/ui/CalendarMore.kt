@@ -214,6 +214,7 @@ fun CalendarsMore(phone: Phone) {
     var asked by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> asked = !ok; if (ok) ours = true }
     val sys = tr("mobile-cal-system")
+    Item(tr("cal-connect-connect-title"), tr("cal-integ-calendars-desc"), { phone.go(app.folio.Place.CalLinks) }, lead = { Lead("link") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
     if (phone.writes) Item(sys, if (asked) tr("cal-syscal-no-access") else tr("mobile-cal-system-sub"), {
         if (Diary.may(c)) ours = true
         // Refused before, the system does not ask again: only its settings can.

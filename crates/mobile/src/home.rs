@@ -114,11 +114,6 @@ pub struct WeatherSeen {
     pub wait_ms: i64,
 }
 
-/// Those a phone has: its music and its accounts of other services come with them.
-fn here(p: HomePart) -> bool {
-    !matches!(p, HomePart::Music | HomePart::Links)
-}
-
 fn part(key: &str) -> Option<HomePart> {
     HomePart::ALL.into_iter().find(|p| p.key() == key)
 }
@@ -130,7 +125,7 @@ pub(crate) fn names(said: &str) -> String {
 
 #[uniffi::export]
 pub fn home_pieces() -> Vec<HomePiece> {
-    HomePart::ALL.into_iter().filter(|p| here(*p)).map(|p| HomePiece { key: p.key().into(), name: p.label().into() }).collect()
+    HomePart::ALL.into_iter().map(|p| HomePiece { key: p.key().into(), name: p.label().into() }).collect()
 }
 
 /// Those that are true of a phone too: the others speak of shortcuts, of dragging from the tree or of the panel at the side.

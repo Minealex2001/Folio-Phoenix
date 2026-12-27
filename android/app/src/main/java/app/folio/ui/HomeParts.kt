@@ -75,7 +75,7 @@ import java.util.TimeZone
 
 private val PARTS = mapOf(
     "today" to "circle-check", "next" to "clock", "calendar" to "calendar", "capture" to "plus", "writing" to "pencil", "favorites" to "star", "roots" to "file-text", "search" to "search",
-    "clock" to "clock", "notebook" to "book-open", "news" to "sparkles", "tip" to "zap", "shortcuts" to "layout-grid", "quill" to "quill", "cloud" to "cloud", "repeats" to "repeat",
+    "clock" to "clock", "notebook" to "book-open", "news" to "sparkles", "tip" to "zap", "shortcuts" to "layout-grid", "quill" to "quill", "cloud" to "cloud", "links" to "link", "music" to "music", "repeats" to "repeat",
     "bookmarks" to "link", "databases" to "table", "activity" to "history", "weather" to "cloud-sun",
 )
 
@@ -230,6 +230,13 @@ fun HomePart(phone: Phone, part: String, name: String, seen: HomeSeen?) {
                 }
             }
         }
+        "links" -> {
+            Heading(name)
+            val all = phone.desk.links?.conns.orEmpty()
+            if (all.isEmpty()) Row { Chip(tr("shell-home-links-connect"), "link") { phone.go(Place.Links) } }
+            else Card { all.forEachIndexed { i, c -> if (i > 0) Divide(); Item(c.service, c.name.ifBlank { null }, { phone.go(Place.Links) }, lead = { Lead("link") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) } } }
+        }
+        "music" -> MusicPart(phone, name)
         "repeats" -> things("repeat", seen?.repeats, tr("shell-home-repeats-none"))
         "bookmarks" -> things("link", seen?.bookmarks, tr("shell-home-bookmarks-none"))
         "databases" -> things("table", seen?.databases, tr("shell-home-databases-none"))

@@ -39,6 +39,11 @@
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
         <package android:name="com.google.android.apps.bard" />
+        <package android:name="com.spotify.music" />
+        <!-- The name of what sounds. -->
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
     </queries>
 
     <!-- Nothing goes into Google's backups: the notes are not encrypted there. -->
@@ -204,6 +209,16 @@
             android:name=".Recorder"
             android:exported="false"
             android:foregroundServiceType="microphone|dataSync" />
+        <!-- What sounds in other apps: Android only says it to who may see the notifications, and only if the person allows it. -->
+        <service
+            android:name=".Hears"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <receiver android:name=".Tick" android:exported="false" />
         <receiver android:name=".Wake" android:exported="false">
             <intent-filter>

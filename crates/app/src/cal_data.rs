@@ -7,12 +7,11 @@
 use folio_i18n::tr;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
 use web_time::Duration;
 
 use anyhow::{Result, anyhow};
 use folio_core::calendar::{
-    Calendar, ExternalItem, FetchError, FetchErrorKind, HttpGet, IcsProvider, ItemData, OwnEvent, Registry, Source, When,
+    Calendar, ExternalItem, ItemData, OwnEvent, Source, When,
     date::iso,
 };
 use folio_store::{TaskFilter, TaskItem, TaskKind};
@@ -293,47 +292,6 @@ pub fn delete_source(writer: &WriterHandle, id: String) -> Result<()> {
     run(writer, move |s| s.cal_delete_source(&id))
 }
 
-/// Fetch one source through its provider and store the result (items on success, the error and the
-/// attempt time always). Blocking. The cached copy stays when the fetch fails.
-pub fn refresh_source(registry: &Registry, writer: &WriterHandle, source: &Source, now_ms: i64) -> Result<Option<String>, FetchError> {
-    let id = source.id.clone();
-    let t0 = web_time::Instant::now();
-    let host = crate::cal_accounts::host_of(source.config.get("url").and_then(Value::as_str).unwrap_or(""));
-    let provider: &'static str = crate::cal_accounts::provider_word(&source.provider);
-    crate::diag::info("calendar: syncing a subscription", &[("kind", provider.into()), ("source", crate::diag::text(&source.id)), ("host", host.clone())]);
-    let outcome = match registry.get(&source.provider) {
-        Some(p) => p.fetch(source),
-        None => Err(FetchError::new(FetchErrorKind::Config, tr!("cal-data-no-provider", provider = source.provider.as_str()))),
-    };
-    match outcome {
-        Ok(f) => {
-            let (items, name) = (f.items, f.name.filter(|n| !n.trim().is_empty()));
-            let (n_items, n_warn) = (items.len(), f.warnings.len());
-            // A warning may quote an event title (the log scrubs quotes, but only the technical ones are kept).
-            if let Some(w) = f.warnings.iter().find(|w| !w.contains('"')) {
-                crate::diag::debug("calendar: warning reading the ICS", &[("source", crate::diag::text(&source.id)), ("warning", crate::diag::text(w))]);
-            }
-            let r = run(writer, move |s| {
-                s.cal_replace_items(&id, &items)?;
-                s.cal_set_source_status(&id, now_ms, Some(now_ms), None)
-            })
-            .map(|_| name)
-            .map_err(|e| FetchError::new(FetchErrorKind::Other, format!("{e:#}")));
-            match &r {
-                Ok(_) => crate::diag::info("calendar: subscription up to date", &[("kind", provider.into()), ("host", host), ("events", n_items.into()), ("read_warnings", n_warn.into()), ("ms", crate::diag::since(t0))]),
-                Err(e) => crate::diag::warn("calendar: could not save the subscription", &[("kind", provider.into()), ("error", crate::diag::text(&e.message))]),
-            }
-            r
-        }
-        Err(e) => {
-            crate::diag::warn("calendar: subscription failed", &[("kind", provider.into()), ("source", crate::diag::text(&source.id)), ("host", host), ("class", crate::cal_accounts::kind_word(e.kind)), ("error", crate::diag::text(&e.message)), ("ms", crate::diag::since(t0))]);
-            let packed = m::pack_error(e.kind, &e.message);
-            let _ = run(writer, move |s| s.cal_set_source_status(&id, now_ms, None, Some(&packed)));
-            Err(e)
-        }
-    }
-}
-
 // ------------------------------------------------------------------ tasks
 
 /// The task JSON with a new due date (and time). Keeps every other field.
@@ -418,105 +376,8 @@ fn field(v: &Value, k: &str) -> String {
 
 pub use folio_interop::cal::{export_events, export_tasks};
 
-// ------------------------------------------------------------------ network
-
-/// The biggest `.ics` file a subscription may download.
-pub const MAX_ICS_BYTES: u64 = 8 * 1024 * 1024;
-const GET_TIMEOUT: Duration = Duration::from_secs(20);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
-
-/// Downloads an `.ics` address with the same rules as remote pictures: http or https only, a plain
-/// GET (nothing else is ever sent: no body, no cookies, no credentials), a time-out, a size cap.
-pub struct UreqGet {
-    max: u64,
-    timeout: Duration,
-}
-
-impl UreqGet {
-    pub fn new() -> Self {
-        Self { max: MAX_ICS_BYTES, timeout: GET_TIMEOUT }
-    }
-    #[cfg(test)]
-    fn with(max: u64, timeout: Duration) -> Self {
-        Self { max, timeout }
-    }
-}
-
-impl HttpGet for UreqGet {
-    fn get_text(&self, url: &str) -> Result<String, FetchError> {
-        if !crate::attach::is_http_url(url) {
-            return Err(FetchError::new(FetchErrorKind::Config, tr!("cal-data-http-only")));
-        }
-        let agent = ureq::Agent::new_with_config(
-            ureq::Agent::config_builder()
-                .timeout_global(Some(self.timeout))
-                .timeout_connect(Some(CONNECT_TIMEOUT))
-                .max_redirects(4)
-                .user_agent("Folio")
-                .build(),
-        );
-        let t0 = web_time::Instant::now();
-        let resp = agent.get(url).header("Accept", "text/calendar, text/plain, */*").call().map_err(|e| {
-            let (estado, detalle) = match &e {
-                ureq::Error::StatusCode(c) => (Some(*c), crate::diag::text("respuesta con error")),
-                ureq::Error::BadUri(_) => (None, crate::diag::text("dirección no válida")),
-                other => (None, crate::diag::err(other)),
-            };
-            crate::diag::warn("calendar: subscription download failed", &[("host", crate::cal_accounts::host_of(url)), ("status", estado.into()), ("detail", detalle), ("ms", crate::diag::since(t0))]);
-            map_ureq(e)
-        })?;
-        if resp.body().content_length().is_some_and(|n| n > self.max) {
-            crate::diag::warn("calendar: subscription file is too large", &[("host", crate::cal_accounts::host_of(url)), ("announced_bytes", resp.body().content_length().into()), ("limit", self.max.into())]);
-            return Err(FetchError::new(FetchErrorKind::BadData, tr!("cal-data-too-big")));
-        }
-        let bytes = resp
-            .into_body()
-            .with_config()
-            .limit(self.max)
-            .read_to_vec()
-            .map_err(|e| {
-                crate::diag::warn("calendar: could not read the subscription response", &[("host", crate::cal_accounts::host_of(url)), ("error", crate::diag::err(&e))]);
-                FetchError::new(FetchErrorKind::BadData, tr!("cal-data-read-failed", detail = e.to_string()))
-            })?;
-        crate::diag::debug("calendar: subscription downloaded", &[("host", crate::cal_accounts::host_of(url)), ("bytes", bytes.len().into()), ("ms", crate::diag::since(t0))]);
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
-    }
-}
-
-fn map_ureq(e: ureq::Error) -> FetchError {
-    use ureq::Error as E;
-    match e {
-        E::StatusCode(code @ (404 | 410)) => FetchError::new(FetchErrorKind::NotFound, tr!("cal-data-gone-url", code = code.to_string())),
-        E::StatusCode(code @ (401 | 403)) => FetchError::new(FetchErrorKind::Auth, tr!("cal-data-private", code = code.to_string())),
-        E::StatusCode(code) => FetchError::new(FetchErrorKind::Other, tr!("cal-data-server-error", code = code.to_string())),
-        E::BadUri(_) => FetchError::new(FetchErrorKind::Config, tr!("cal-data-bad-url")),
-        E::Timeout(_) => FetchError::new(FetchErrorKind::Offline, tr!("cal-data-timeout")),
-        E::HostNotFound | E::ConnectionFailed | E::Io(_) => FetchError::new(FetchErrorKind::Offline, tr!("cal-data-offline")),
-        other => FetchError::new(FetchErrorKind::Other, tr!("cal-data-download-failed", detail = other.to_string())),
-    }
-}
-
-/// The providers the app ships: ICS subscriptions today. A future Outlook or Jira provider is added here.
-pub fn registry() -> Registry {
-    crate::cal_accounts::register(Registry::new().with(Arc::new(IcsProvider::new(Arc::new(UreqGet::new())))))
-}
-
-/// A new source for a provider (an id is made here).
-pub fn new_source(provider: &str, name: &str, config: Value, color: &str, interval_min: u32, sort: i64) -> Source {
-    Source {
-        id: format!("src_{}", crate::ids::uuid_v4()),
-        provider: provider.to_string(),
-        name: name.to_string(),
-        config,
-        color: color.to_string(),
-        visible: true,
-        interval_min,
-        last_attempt_ms: None,
-        last_ok_ms: None,
-        last_error: None,
-        sort,
-    }
-}
+pub use crate::cal_accounts::registry;
+pub use folio_accounts::new_source;
 
 #[cfg(test)]
 mod tests {
@@ -525,8 +386,6 @@ mod tests {
     use folio_core::calendar::date::days_from_civil;
     use folio_core::calendar::{SyncStatus, Wall};
     use folio_store::{Store, StoreOptions};
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
 
     fn day(m: i64, d: i64) -> i64 {
         days_from_civil(2026, m, d)
@@ -740,57 +599,5 @@ mod tests {
         assert_eq!(data.open_tasks, 3);
         assert_eq!(data.calendars.len(), 2);
         assert_eq!(data.source_counts.get(&src.id), Some(&1));
-    }
-
-    /// Serve one canned HTTP response on localhost and return its address.
-    fn serve(response: Vec<u8>) -> String {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = l.local_addr().unwrap();
-        std::thread::spawn(move || {
-            if let Ok((mut s, _)) = l.accept() {
-                let mut buf = [0u8; 2048];
-                let _ = s.read(&mut buf);
-                let _ = s.write_all(&response);
-            }
-        });
-        format!("http://{addr}/cal.ics")
-    }
-
-    fn http(status: &str, body: &str) -> Vec<u8> {
-        format!("HTTP/1.1 {status}\r\nContent-Type: text/calendar\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes()
-    }
-
-    #[test]
-    fn http_client_maps_statuses_and_enforces_the_cap() {
-        let g = UreqGet::new();
-        assert_eq!(g.get_text(&serve(http("200 OK", "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"))).unwrap(), "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n");
-        assert_eq!(g.get_text(&serve(http("404 Not Found", "nope"))).unwrap_err().kind, FetchErrorKind::NotFound);
-        assert_eq!(g.get_text(&serve(http("403 Forbidden", "nope"))).unwrap_err().kind, FetchErrorKind::Auth);
-        assert_eq!(g.get_text(&serve(http("500 Server Error", "x"))).unwrap_err().kind, FetchErrorKind::Other);
-        let small = UreqGet::with(100, Duration::from_secs(5));
-        assert_eq!(small.get_text(&serve(http("200 OK", &"x".repeat(500)))).unwrap_err().kind, FetchErrorKind::BadData);
-        // not http at all
-        assert_eq!(g.get_text("file:///c:/x.ics").unwrap_err().kind, FetchErrorKind::Config);
-        // nobody listening: offline
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/x.ics", l.local_addr().unwrap());
-        drop(l);
-        assert_eq!(g.get_text(&url).unwrap_err().kind, FetchErrorKind::Offline);
-    }
-
-    #[test]
-    fn http_client_times_out() {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/x.ics", l.local_addr().unwrap());
-        // accepts and never answers
-        let _hold = std::thread::spawn(move || {
-            let _c = l.accept();
-            std::thread::sleep(Duration::from_secs(3));
-        });
-        let g = UreqGet::with(1000, Duration::from_millis(400));
-        let t0 = web_time::Instant::now();
-        let e = g.get_text(&url).unwrap_err();
-        assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
-        assert_eq!(e.kind, FetchErrorKind::Offline);
     }
 }

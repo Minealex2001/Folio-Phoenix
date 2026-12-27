@@ -4,8 +4,9 @@
 
 use std::collections::HashSet;
 
+use folio_connect::Service;
+use folio_connect::desk::{self, Chan, Field, Kind, Typed};
 use folio_connect::notice::{Channel, Event};
-use folio_connect::{Service, http};
 use folio_i18n::tr;
 use folio_ui::forms::{SettingsGroup, SettingsRow, SettingsSection};
 use folio_ui::motion::{Edge, fade_in, replay_id, slide_in, stagger};
@@ -15,70 +16,17 @@ use folio_ui::{Tokens, tokens};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString, Subscription, Window, div, px};
 use web_time::Duration;
-use zeroize::Zeroizing;
 
-use super::notices::{self, Chan};
-use super::{CHANNEL, CONN, Conn, Ctx, conns};
+use super::notices;
+use super::{CHANNEL, CONN, Ctx, conns};
 use crate::field::{FieldEvent, TextField};
 use crate::quill::mcp_glue::McpGlue;
 
-/// One card.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
-    Tasks(Service),
-    Notices(Channel),
-}
-
-impl Kind {
-    fn name(self) -> &'static str {
-        match self {
-            Kind::Tasks(s) => s.name(),
-            Kind::Notices(c) => c.name(),
-        }
-    }
-
-    fn id(self) -> &'static str {
-        match self {
-            Kind::Tasks(s) => s.id(),
-            Kind::Notices(c) => c.id(),
-        }
-    }
-
-    fn icon(self) -> IconName {
-        match self {
-            Kind::Tasks(Service::GitHub | Service::GitLab) => IconName::GitBranch,
-            Kind::Tasks(_) => IconName::LayoutGrid,
-            Kind::Notices(_) => IconName::Bell,
-        }
-    }
-
-    fn about(self) -> String {
-        match self {
-            Kind::Tasks(Service::Jira) => tr!("connect-card-jira"),
-            Kind::Tasks(Service::GitHub) => tr!("connect-card-github"),
-            Kind::Tasks(Service::GitLab) => tr!("connect-card-gitlab"),
-            Kind::Tasks(Service::Trello) => tr!("connect-card-trello"),
-            Kind::Tasks(Service::YouTrack) => tr!("connect-card-youtrack"),
-            Kind::Notices(Channel::Teams) => tr!("connect-card-teams"),
-            Kind::Notices(_) => tr!("connect-card-channel"),
-        }
-    }
-
-    /// Where its key is made. `user`: what was typed in the first field (Trello's key gives the token's page).
-    fn key_page(self, user: &str) -> String {
-        match self {
-            Kind::Tasks(Service::Jira) => "https://id.atlassian.com/manage-profile/security/api-tokens".into(),
-            Kind::Tasks(Service::GitHub) => "https://github.com/settings/personal-access-tokens/new".into(),
-            Kind::Tasks(Service::GitLab) => "https://gitlab.com/-/user_settings/personal_access_tokens".into(),
-            Kind::Tasks(Service::Trello) if user.len() >= 16 && user.chars().all(|c| c.is_ascii_alphanumeric()) => {
-                format!("https://trello.com/1/authorize?expiration=never&scope=read,write&response_type=token&name=Folio&key={user}")
-            }
-            Kind::Tasks(Service::Trello) => "https://trello.com/apps/admin".into(),
-            Kind::Tasks(Service::YouTrack) => "https://www.jetbrains.com/help/youtrack/server/manage-permanent-token.html".into(),
-            Kind::Notices(Channel::Slack) => "https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/".into(),
-            Kind::Notices(Channel::Teams) => "https://learn.microsoft.com/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook".into(),
-            Kind::Notices(Channel::Discord) => "https://support.discord.com/hc/articles/228383668".into(),
-        }
+fn icon(k: Kind) -> IconName {
+    match k {
+        Kind::Tasks(Service::GitHub | Service::GitLab) => IconName::GitBranch,
+        Kind::Tasks(_) => IconName::LayoutGrid,
+        Kind::Notices(_) => IconName::Bell,
     }
 }
 
@@ -150,11 +98,11 @@ impl LinkCards {
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let ctx = self.ctx.clone();
-        let ids: Vec<String> = conns().into_iter().map(|c| c.id).chain(notices::channels().into_iter().filter(Chan::here).map(|c| c.id)).collect();
+        let ids: Vec<String> = conns().into_iter().map(|c| c.id).chain(notices::channels().into_iter().filter(notices::here).map(|c| c.id)).collect();
         cx.spawn(async move |this, cx| {
             let (missing, pages, sent) = cx
                 .background_spawn(async move {
-                    let missing: HashSet<String> = ids.into_iter().filter(|id| ctx.secret(id).is_none()).collect();
+                    let missing: HashSet<String> = ids.into_iter().filter(|id| desk::Room::secret(&ctx, id).is_none()).collect();
                     let pages = crate::opener::open_reader(&ctx.db).and_then(|s| s.page_tree()).unwrap_or_default();
                     let mut sent = std::collections::HashMap::new();
                     for p in &pages {
@@ -193,19 +141,9 @@ impl LinkCards {
             f
         };
         let old = again.as_deref().and_then(super::conn);
-        let user = match kind {
-            Kind::Tasks(Service::Jira) => Some(field("lc-user", tr!("connect-field-email"), false, cx)),
-            Kind::Tasks(Service::Trello) => Some(field("lc-user", tr!("connect-field-key"), false, cx)),
-            _ => None,
-        };
-        let secret = field("lc-secret", if matches!(kind, Kind::Notices(_)) { tr!("connect-field-webhook") } else { tr!("connect-field-token") }, true, cx);
-        let base = match kind {
-            Kind::Tasks(Service::Jira) => Some(tr!("connect-field-address-of", example = "empresa.atlassian.net")),
-            Kind::Tasks(Service::YouTrack) => Some(tr!("connect-field-address-of", example = "empresa.youtrack.cloud")),
-            Kind::Tasks(s @ (Service::GitHub | Service::GitLab)) => s.home().map(|h| tr!("connect-field-address-own", home = h.trim_start_matches("https://"))),
-            _ => None,
-        }
-        .map(|hint| field("lc-base", hint, false, cx));
+        let user = kind.user_field().map(|hint| field("lc-user", hint, false, cx));
+        let secret = field("lc-secret", kind.secret_field(), true, cx);
+        let base = kind.base_field().map(|hint| field("lc-base", hint, false, cx));
         if let Some(c) = &old {
             if let Some(b) = base.as_ref().filter(|_| Some(c.base.as_str()) != c.service.home()) {
                 b.update(cx, |f, cx| f.set_value(&c.base, cx));
@@ -215,7 +153,7 @@ impl LinkCards {
             }
         }
         // The first one that has to be filled in.
-        let must_address = matches!(kind, Kind::Tasks(Service::Jira | Service::YouTrack));
+        let must_address = kind.must_address();
         let first = [base.as_ref().filter(|_| must_address), user.as_ref(), Some(&secret)].into_iter().flatten().find(|f| f.read(cx).is_empty()).cloned();
         if let Some(f) = first {
             f.update(cx, |f, cx| f.focus(window, cx));
@@ -237,66 +175,41 @@ impl LinkCards {
         }
         let read = |e: &Option<Entity<TextField>>, cx: &gpui::App| e.as_ref().map(|e| e.read(cx).value().trim().to_string()).unwrap_or_default();
         let (base, user) = (read(&f.base, cx), read(&f.user, cx));
-        let secret = Zeroizing::new(f.secret.read(cx).value().trim().to_string());
+        let secret = f.secret.read(cx).value().to_string();
         let (kind, again) = (f.kind, f.again.clone());
-        // (a Jira of one's own has no email: only its token)
-        let fault = |f: &mut Form, field: &Option<Entity<TextField>>, text: String, cx: &mut Context<Self>| {
-            f.error = Some(text);
-            if let Some(e) = field {
-                e.update(cx, |e, cx| e.fail(cx));
+        let id = again.clone().unwrap_or_else(crate::ids::uuid_v4);
+        let typed = match desk::typed(kind, id, &base, &user, &secret) {
+            Ok(t) => t,
+            Err((field, text)) => {
+                f.error = Some(text);
+                let field = match field {
+                    Field::Base => f.base.clone(),
+                    Field::User => f.user.clone(),
+                    Field::Secret => Some(f.secret.clone()),
+                };
+                if let Some(e) = field {
+                    e.update(cx, |e, cx| e.fail(cx));
+                }
+                cx.notify();
+                return;
             }
-            cx.notify();
         };
-        if secret.is_empty() {
-            let field = Some(f.secret.clone());
-            return fault(f, &field, tr!("connect-field-missing"), cx);
-        }
-        if kind == Kind::Tasks(Service::Trello) && user.is_empty() {
-            let field = f.user.clone();
-            return fault(f, &field, tr!("connect-field-missing"), cx);
-        }
         let ctx = self.ctx.clone();
-        let work: Box<dyn FnOnce() -> Result<String, String> + Send> = match kind {
-            Kind::Tasks(service) => {
-                let base = match if base.is_empty() { service.home().map(str::to_string).ok_or(folio_connect::Error::Address) } else { http::base(&base) } {
-                    Ok(b) => b,
-                    Err(e) => {
-                        let field = f.base.clone();
-                        return fault(f, &field, e.message(), cx);
-                    }
-                };
-                let mut conn = Conn { id: again.unwrap_or_else(|| crate::ids::uuid_v4()), service, name: String::new(), base, user };
-                Box::new(move || {
-                    conn.name = folio_connect::tracker::of(&conn.login(secret.clone())).who().map_err(|e| {
-                        crate::diag::warn("links: could not connect", &[("service", crate::diag::Value::Word(conn.service.id())), ("error", crate::diag::err(&e))]);
-                        e.message()
-                    })?;
-                    ctx.keep_secret(&conn.id, &secret)?;
-                    crate::notebook_prefs::set_own(CONN, &conn.id, Some(conn.to_json()));
-                    Ok(conn.id)
-                })
+        let work = move || match typed {
+            Typed::Tasks(conn, secret) => {
+                let conn = desk::connect(&ctx, conn, secret)?;
+                crate::notebook_prefs::set_own(CONN, &conn.id, Some(conn.to_json()));
+                Ok(conn.id)
             }
-            Kind::Notices(channel) => {
-                let address = match channel.address(&secret) {
-                    Ok(a) => a,
-                    Err(e) => {
-                        let field = Some(f.secret.clone());
-                        return fault(f, &field, e.message(), cx);
-                    }
-                };
-                let mut chan = again.and_then(|id| notices::channels().into_iter().find(|c| c.id == id)).unwrap_or_else(|| Chan::new(channel));
-                chan.device = crate::meetings_glue::this_device();
-                Box::new(move || {
-                    // The first message is the proof, and says to the channel what is going to come.
-                    channel.send(&address, &tr!("connect-say-hello"), None).map_err(|e| {
-                        crate::diag::warn("links: could not connect the channel", &[("channel", crate::diag::Value::Word(channel.id())), ("error", crate::diag::err(&e))]);
-                        e.message()
-                    })?;
-                    ctx.keep_secret(&chan.id, &address)?;
-                    chan.keep();
-                    notices::forget_told(&ctx);
-                    Ok(chan.id)
-                })
+            Typed::Notices(channel, address) => {
+                let me = crate::meetings_glue::this_device();
+                let id = again.unwrap_or_else(crate::ids::uuid_v4);
+                let mut chan = notices::channels().into_iter().find(|c| c.id == id).unwrap_or_else(|| Chan::new(id, channel, me.clone()));
+                chan.device = me;
+                let alone = !notices::channels().iter().any(|c| notices::here(c) && c.id != chan.id);
+                desk::connect_channel(&ctx, &chan, &address, alone)?;
+                notices::keep(&chan);
+                Ok::<_, String>(chan.id)
             }
         };
         f.busy = true;
@@ -372,7 +285,7 @@ impl LinkCards {
         let ctx = self.ctx.clone();
         cx.spawn(async move |this, cx| {
             let id = chan.id.clone();
-            let r = cx.background_spawn(async move { notices::send(&ctx, &chan, &[tr!("connect-say-test")]) }).await;
+            let r = cx.background_spawn(async move { desk::send(&ctx, &chan, &[tr!("connect-say-test")]) }).await;
             this.update(cx, |this, cx| {
                 if let Some(p) = this.page.as_mut().filter(|p| p.id == id) {
                     p.sending = false;
@@ -390,7 +303,7 @@ impl LinkCards {
 
     fn change(&mut self, mut c: Chan, f: impl FnOnce(&mut Chan), cx: &mut Context<Self>) {
         f(&mut c);
-        c.keep();
+        notices::keep(&c);
         cx.notify();
     }
 
@@ -411,7 +324,7 @@ impl LinkCards {
     fn form_el(&self, t: &Tokens, f: &Form, cx: &mut Context<Self>) -> AnyElement {
         let kind = f.kind;
         let user = f.user.as_ref().map(|u| u.read(cx).value().trim().to_string()).unwrap_or_default();
-        let must_address = matches!(kind, Kind::Tasks(Service::Jira | Service::YouTrack));
+        let must_address = kind.must_address();
         let (first, last) = if must_address { (f.base.clone(), None) } else { (None, f.base.clone()) };
         let col = div()
             .flex()
@@ -550,7 +463,7 @@ impl LinkCards {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(Icon::new(kind.icon()).size(px(19.)).color(tint)),
+                            .child(Icon::new(icon(kind)).size(px(19.)).color(tint)),
                     )
                     .child(
                         div()
@@ -628,7 +541,7 @@ impl LinkCards {
             .child(Icon::new(IconName::ArrowLeft).size(t.icon_sm).color(t.text_muted))
             .child(tr!("cal-integ-title"))
             .on_click(cx.listener(|this, _, _, cx| this.close_page(cx)));
-        let here = c.here();
+        let here = notices::here(&c);
         let state = match (&error, here) {
             (_, false) => tr!("connect-chan-elsewhere"),
             (Some(e), _) => e.clone(),
@@ -659,13 +572,7 @@ impl LinkCards {
         let mut events = SettingsGroup::new();
         // (comments are told when there are comments)
         for e in Event::ALL {
-            let text = match e {
-                Event::Due => tr!("connect-event-due"),
-                Event::New => tr!("connect-event-new"),
-                Event::Done => tr!("connect-event-done"),
-                Event::Comment => tr!("connect-event-comment"),
-                Event::Trouble => tr!("connect-event-trouble"),
-            };
+            let text = desk::event_text(e);
             let (chan, me) = (c.clone(), me.clone());
             events = events.row(SettingsRow::new(text).control(Switch::new(e.id(), c.events.contains(&e)).on_change(move |on, _, cx| {
                 let chan = chan.clone();

@@ -345,7 +345,7 @@ fn what_a_page_has_and_undoing() {
     let e = nb.tell_event("cena con Ana mañana a las 23:30".into(), today(), None).unwrap();
     let seen = nb.events("2026-12-25".into(), "2026-12-26".into()).unwrap();
     assert!(seen.iter().any(|x| x.id == e.id && x.title == "cena con Ana" && x.minute == 1410 && !x.all_day));
-    nb.delete_event(folio_mobile::Moment { id: e.id, day: e.day.unwrap(), minute: 1410 }, folio_mobile::Reach::All).unwrap();
+    nb.delete_event(folio_mobile::Moment { id: e.id, calendar: String::new(), day: e.day.unwrap(), minute: 1410 }, folio_mobile::Reach::All).unwrap();
     assert!(nb.events("2026-12-25".into(), "2026-12-26".into()).unwrap().is_empty());
     assert_eq!(nb.tell_event("vacaciones mañana".into(), today(), None).unwrap().minute, None);
 
@@ -484,7 +484,7 @@ fn a_calendar() {
         calendar: mine[0].id.clone(), title: title.into(), place: String::new(), notes: String::new(), day: day.into(), minute: from, last_day: day.into(), end_minute: to, all_day: false, rule: None, alarms: vec![],
     };
     let seen = |a: &str, b: &str| nb.events(a.into(), b.into()).unwrap().into_iter().map(|e| (e.title, e.day, e.minute)).collect::<Vec<_>>();
-    let at = |title: &str, day: &str| nb.events(day.into(), "2027-03-01".into()).unwrap().into_iter().find(|e| e.title == title && e.day == day).map(|e| Moment { id: e.id, day: e.day, minute: e.minute }).unwrap();
+    let at = |title: &str, day: &str| nb.events(day.into(), "2027-03-01".into()).unwrap().into_iter().find(|e| e.title == title && e.day == day).map(|e| Moment { id: e.id, calendar: String::new(), day: e.day, minute: e.minute }).unwrap();
 
     // A Thursday. Once, with where to join it.
     nb.add_event(EventDraft { notes: "https://zoom.us/j/123".into(), alarms: vec![30, 10, 10], ..draft("Dentista", "2027-01-07", 600, 660) }).unwrap();

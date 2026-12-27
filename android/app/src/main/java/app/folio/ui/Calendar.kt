@@ -127,7 +127,7 @@ fun spanText(e: CalEvent): String {
     }
 }
 
-fun CalEvent.at() = Moment(id, day, minute)
+fun CalEvent.at() = Moment(id, if (own) "" else calendar, day, minute)
 fun CalEvent.draft() = EventDraft(calendar, title, place, notes, day, minute, lastDay, endMinute, allDay, rule, alarms)
 
 /** What is being made or changed. [was]: the time of it that is changed. */
@@ -143,7 +143,7 @@ fun Calendar(phone: Phone) {
     var list by remember { mutableStateOf(false) }
     val writes = phone.writes
     fun make(from: Int, allDay: Boolean = false) {
-        val own = phone.calendars.filter { it.own }
+        val own = phone.calendars.filter { it.makes }
         val into = own.firstOrNull { it.id == phone.likes.calendar && it.shown } ?: own.firstOrNull { it.shown } ?: own.firstOrNull()
         // Without one, one is made first.
         if (into == null) { list = true; return }
@@ -182,6 +182,7 @@ fun Calendar(phone: Phone) {
             if (month) Month(phone, first, marks) else Week(phone, first, marks)
         }
         HorizontalDivider(Modifier.padding(top = 6.dp), color = colors.line)
+        phone.linked.clashes.firstOrNull()?.let { CalClashCard(phone, it, phone.linked.clashes.size - 1) }
         AnimatedContent(phone.likes.agenda, Modifier.weight(1f), transitionSpec = { fadeIn(if (still) snap() else tween(180)) togetherWith fadeOut(if (still) snap() else tween(120)) }, label = "agenda") { all ->
             if (all) Agenda(phone, { seen = it }, { task = it }, Modifier.fillMaxSize()) else Day(phone, { make(it) }, { seen = it }, { task = it }, Modifier.fillMaxSize())
         }
@@ -384,7 +385,7 @@ private fun Block(phone: Phone, s: Slot, room: Dp, hour: Float, onClick: () -> U
     var held by remember { mutableStateOf(false) }
     var asked by remember { mutableIntStateOf(0) }
     val step = (by / hour * 4).roundToInt() * 15
-    val can = e != null && e.own && phone.writes && e.day == e.lastDay
+    val can = e != null && e.changes && e.day == e.lastDay
     val slot by rememberUpdatedState(s)
     val color = if (e != null) colorOf(e.color) else colors.muted
     val done = s.task?.done == true

@@ -45,7 +45,6 @@ mobile-task-no-date = No date
 mobile-add = Add
 mobile-today = Today
 mobile-today-none = Nothing for today
-mobile-recent = Recent
 mobile-recent-none = No pages yet
 mobile-done-tasks = Done
 mobile-tasks-none = No tasks
@@ -621,7 +620,6 @@ mobile-canvas-turn = Rotate
 mobile-canvas-tip-from = Arrowhead at the start
 mobile-canvas-tip-to = Arrowhead at the end
 mobile-task-about = Description
-mobile-task-rich = It has formatting: change it on the desktop.
 mobile-task-tag = Add tag
 mobile-kanban-count = { $n ->
     [one] 1 task
@@ -825,3 +823,10 @@ mobile-quill-apps-left-out = { $count ->
         [one] One was not added: it is a computer program.
        *[other] { $count } were not added: they are computer programs.
     }
+mobile-music-nowhere = Open Spotify on this phone or on another device.
+mobile-music-phone = This phone
+mobile-music-others = Playing in other apps
+mobile-music-others-text = YouTube Music, podcasts… Android asks for access to notifications: Folio only looks at what is playing.
+mobile-music-allow = Give access
+mobile-music-open = Open Spotify on this phone
+mobile-music-step-tip = Easier from a computer: it is done only once.

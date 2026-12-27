@@ -3134,6 +3134,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "folio-accounts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "folio-core",
+ "folio-i18n",
+ "folio-interop",
+ "folio-log",
+ "folio-secrets",
+ "folio-store",
+ "getrandom 0.4.4",
+ "iana-time-zone",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "ureq 3.6.0",
+ "uuid",
+ "web-time",
+ "zeroize",
+]
+
+[[package]]
 name = "folio-app"
 version = "0.1.0"
 dependencies = [
@@ -3144,6 +3167,7 @@ dependencies = [
  "block2 0.6.2",
  "dirs",
  "embed-resource",
+ "folio-accounts",
  "folio-cloud-proto",
  "folio-connect",
  "folio-core",
@@ -3297,6 +3321,7 @@ dependencies = [
 name = "folio-connect"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64 0.22.1",
  "folio-core",
  "folio-i18n",
@@ -3508,7 +3533,9 @@ name = "folio-mobile"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "folio-accounts",
  "folio-cloud-proto",
+ "folio-connect",
  "folio-core",
  "folio-formula",
  "folio-i18n",
@@ -3517,6 +3544,7 @@ dependencies = [
  "folio-log",
  "folio-mcp",
  "folio-meeting",
+ "folio-music",
  "folio-quill",
  "folio-secrets",
  "folio-store",

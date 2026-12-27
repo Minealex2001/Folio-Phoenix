@@ -44,6 +44,17 @@ class WholeTest {
         return o
     }
 
+    /** Something of Home, which may be below what is seen, or above. */
+    private fun seek(s: BySelector): UiObject2 {
+        phone.wait(Until.findObject(s), 5000)?.let { return it }
+        val (x, h) = phone.displayWidth / 2 to phone.displayHeight
+        for (down in listOf(true, true, true, false, false, false)) {
+            if (down) phone.swipe(x, h * 7 / 10, x, h * 3 / 10, 30) else phone.swipe(x, h * 4 / 10, x, h * 7 / 10, 30)
+            phone.wait(Until.findObject(s), 1500)?.let { return it }
+        }
+        return find(s)
+    }
+
     /** What there was instead: a picture, and what Android knows of the screen. */
     private fun failed(what: String): Nothing {
         snap("fail-${++fails}")
@@ -148,7 +159,7 @@ class WholeTest {
         // The sheet goes up with the keyboard.
         still(By.text(tr("mobile-welcome-new"))).click()
         // It comes with a page that welcomes.
-        find(By.text(tr("mobile-recent")))
+        seek(By.text(tr("shell-home-keep-writing")))
         snap("3-home")
 
         press(tr("mobile-new"))
@@ -170,7 +181,7 @@ class WholeTest {
         // The marks are gone, and what is left is a list.
         find(By.text("manzanas"))
         press(tr("mobile-back"))
-        find(By.text("Compra"))
+        seek(By.text("Compra"))
 
         press(tr("mobile-new"))
         tap(tr("mobile-new-task"))
@@ -179,7 +190,7 @@ class WholeTest {
         find(By.textContains("23:58").clazz("android.widget.TextView"))
         snap("5-catch")
         tap(tr("mobile-keep-task"))
-        find(By.text("Llamar"))
+        seek(By.text("Llamar"))
         snap("5-home")
         tap(tr("mobile-tasks"))
         find(By.text(tr("mobile-tasks-board")))
@@ -255,6 +266,7 @@ class WholeTest {
         snap("8-canvas-page")
 
         open()
+        seek(By.text("Compra"))
         tap("Compra")
         find(By.text("peras"))
         snap("9-again")

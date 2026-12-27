@@ -18,6 +18,9 @@ folio-llm = { path = "../llm" }
 folio-quill = { path = "../quill" }
 folio-mcp = { path = "../mcp" }
 folio-meeting = { path = "../meeting" }
+folio-connect = { path = "../connect" }
+folio-music = { path = "../music" }
+folio-accounts = { path = "../accounts" }
 folio-interop = { path = "../interop" }
 folio-web = { path = "../web" }
 folio-weather = { path = "../weather" }

@@ -127,6 +127,7 @@ fun Frame(phone: Phone) {
                         else -> HomeScreen(phone)
                     }
                 }
+                AnimatedVisibility(!keyboard && phone.page?.busy != true, enter = expandVertically(), exit = shrinkVertically()) { MiniPlayer(phone) }
                 AnimatedVisibility(!keyboard && phone.page?.busy != true, enter = expandVertically(), exit = shrinkVertically()) { Bar(phone, fan) { fan = !fan } }
             }
             Fan(fan, { fan = false }) { what ->

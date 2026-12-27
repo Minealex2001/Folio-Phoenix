@@ -197,7 +197,34 @@ mueve la carpeta de una libreta abierta.
 - Se crean y cambian los eventos de los calendarios de la libreta, con repetición (este, este y los siguientes, todos) y avisos. Los de cuentas y
   suscripciones llegan de los otros equipos y aquí solo se ven. «Unirse» abre Teams, Zoom, Meet… «Unirse y grabar» no está: el micrófono de una llamada es de la otra app.
 - Repeticiones: las habituales; una hecha a medida en el escritorio se respeta, pero aquí no se edita por partes.
+- **Cuentas y suscripciones** (2026-12-27): «Conectar calendarios», desde la hoja «Calendarios» y desde Ajustes. iCloud, CalDAV, Microsoft y Google (cuando esté
+  registrado), y calendarios por dirección ICS. Lo que decide es de `crates/accounts` (`folio-accounts`), el mismo crate que usa el escritorio;
+  `crates/mobile/src/accounts.rs` lo da a Kotlin y `Linked.kt` lo mantiene al día: al abrir la libreta, cada minuto lo que toca (solo con Folio delante), tras
+  cada cambio y, sin Folio delante, cuando corre `Meanwhile.kt`. Los eventos de una cuenta se crean, mueven y borran como los de la libreta; si el servidor
+  tenía otra versión, gana la suya y se avisa encima del calendario («Recuperarla»). El acceso se guarda cifrado con el Keystore y **no viaja**: en cada
+  aparato se inicia sesión. Los calendarios de otra persona o de otro equipo siguen siendo solo para ver.
+- Pruebas de cuentas: `crates/mobile/tests/accounts.rs` (servidor de imitación; con `FOLIO_TEST_CALDAV`, `_USER` y `_PASSWORD`, contra uno de verdad) y
+  `Pictures.calendarLinks`. Entrar con Microsoft o Google desde el teléfono, sin probar.
 - Prueba: `two_phones::a_calendar` y `Pictures.calendar`.
+
+## Integraciones
+
+- Jira, GitHub, GitLab, Trello y YouTrack en los dos sentidos, y avisos a Slack, Teams y Discord, como en el escritorio: Ajustes › Integraciones y, en un tablero,
+  «Traer tareas de…» (`ui/Links.kt`). Lo que decide es de `folio_connect::desk`, común a los dos; `crates/mobile/src/links.rs` (`LinkDesk`) lo da a Kotlin.
+- La conexión va en la libreta y la clave, solo en este teléfono: una conexión hecha en otro equipo pide aquí la suya. A un canal avisa un solo aparato, el último
+  en el que se conectó.
+- `Desk.kt` mira lo que toca al abrir la libreta, cada 20 s con Folio delante y 4 s después de un cambio; en segundo plano, con lo demás (`Meanwhile.kt`).
+- Probado contra un GitHub y un canal de imitación (`crates/mobile/tests/links.rs`, `Pictures.links`). Con cuentas de verdad, sin probar.
+
+## Música
+
+Spotify, con la aplicación propia de cada persona allí (`crates/mobile/src/music.rs`, sobre `folio-music`; `Music.kt`; `ui/Music.kt`): elegir, reproductor, cola,
+letra (LRCLIB), dónde suena, módulo de Inicio y «Reproducir» en los bloques `spotify`. Todo es de este teléfono (`<datos>/music.json`; el permiso, en el
+almacén de claves). Nada de esto llega a Quill ni al asistente: lo prohíben las normas de Spotify.
+
+Folio no hace sonar nada: manda en la aplicación de Spotify, del teléfono o de otro equipo. Lo que suena en otras aplicaciones necesita el acceso a los
+avisos de Android (`Hears`, un servicio vacío que no mira ninguno), apagado hasta que se pide. En una APK instalada a mano, Android 13 o posterior puede pedir
+antes «Permitir ajustes restringidos» en la ficha de la aplicación. Sin probar con una cuenta de verdad ni en un teléfono.
 
 ## Reuniones
 

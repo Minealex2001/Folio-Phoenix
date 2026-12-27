@@ -13,7 +13,6 @@ import app.folio.core.Clash
 import app.folio.core.ClashAnswer
 import app.folio.core.linkTarget
 import app.folio.core.Reach
-import app.folio.core.Moment
 import app.folio.core.Lost
 import app.folio.core.MeetingItem
 import app.folio.core.RecordLook
@@ -32,6 +31,7 @@ import app.folio.core.SyncNow
 import app.folio.core.Stencil
 import app.folio.core.Task
 import app.folio.core.tr
+import app.folio.ui.at
 import app.folio.core.trOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,6 +63,14 @@ sealed interface Place {
     data object QuillWeb : Place
     data object QuillTasks : Place
     data object QuillApps : Place
+    data object CalLinks : Place
+    data class CalAccount(val id: String) : Place
+    data object Links : Place
+    data object Music : Place
+    data object MusicSetup : Place
+    data object Player : Place
+    data class Shelf(val of: app.folio.core.MusicShelf) : Place
+    data class LinkChan(val id: String) : Place
     data class QuillApp(val id: String) : Place
     data object QuillUsage : Place
     data object QuillMemory : Place
@@ -212,6 +220,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
     val crews = Crews(this)
     val pages = Pages(this)
     val talks = Talks(this)
+    val linked = Linked(this)
+    val desk = Desk(this)
+    val music = Music(this) { phone.folio.tunes() }
     /** The server of the account lets this app use its passkeys. */
     var passkeys by mutableStateOf(false)
     /** The open notebook is only of this phone because this person left it. */
@@ -234,7 +245,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
                         look()
                     }
                     Said.Files -> files++
-                    is Said.Sync -> { heard++; sync = it.now }
+                    is Said.Sync -> { heard++; if (it.now.look == SyncLook.FAILED && sync.look != SyncLook.FAILED) desk.trouble(false); sync = it.now }
                     is Said.Ticked -> change { it.it.on(this) }
                     is Said.Invitations -> { people.heard(it.said); crews.heard() }
                     Said.Moved -> people.see()
@@ -494,6 +505,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
         if (page != null) pages.freshen(0)
         if (people.faces.isNotEmpty() || people.read > 0) tellHere(false)
         leftAt = SystemClock.elapsedRealtime()
+        linked.rest()
+        desk.rest()
+        music.rest()
         val n = notebook ?: return
         // The setting may have come from another device.
         if (secret && meets.going == null) viewModelScope.launch(calls) { runCatching { phone.folio.outOfSight(true) } }
@@ -508,6 +522,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
         people.leave()
         pages.leave()
         talks.leave()
+        linked.leave()
+        desk.leave()
         catching = false
         meeting = null
         treeOpen = false
@@ -664,6 +680,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
         people.leave()
         pages.leave()
         talks.leave()
+        linked.leave()
+        desk.leave()
         fingerGone()
         work.go(failed, { how() }, then)
     }
@@ -682,6 +700,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     /** The app is in front again. */
     fun back() {
         noticesLooked++
+        music.follow()
         renew.look()
         val after = shutsAfter
         shutsAfter = null
@@ -690,6 +709,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch(calls) { phone.folio.outOfSight(false); phone.folio.online(true) }
             look()
             readDiary()
+            linked.follow()
+            desk.follow()
         }
     }
 
@@ -775,6 +796,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
         people.leave()
         pages.leave()
         talks.leave()
+        linked.leave()
+        desk.leave()
         // What was written with no connection.
         pages.freshen(15_000)
         call(f = { staysOut() }, then = { out = it })
@@ -784,6 +807,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(calls) { phone.widgets.shortcuts() }
         look()
         readDiary()
+        linked.follow()
+        desk.follow()
+        linked.look()
     }
 
     /** For the pictures of the screens. */
@@ -811,6 +837,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
     /** Read again what the screens list. */
     fun look() {
         val n = notebook ?: return
+        desk.soon()
         looking?.cancel()
         looking = viewModelScope.launch {
             val today = LocalDate.now().toString()
@@ -868,7 +895,16 @@ class Phone(app: Application) : AndroidViewModel(app) {
     /** At once, and as it is told afterwards. */
     fun moveEvent(e: CalEvent, to: EventDraft, reach: Reach) {
         events = events.map { if (it.key == e.key) it.copy(day = to.day, minute = to.minute, lastDay = to.lastDay, endMinute = to.endMinute) else it }
-        change { changeEvent(Moment(e.id, e.day, e.minute), to, reach) }
+        changeEvents(e.calendar) { changeEvent(e.at(), to, reach) }
+    }
+
+    /** One of an account goes to its server at once. */
+    fun changeEvents(calendar: String, f: Notebook.() -> Unit) {
+        val n = notebook ?: return
+        call(f = { n.f() }, then = {
+            look()
+            if (calendars.any { it.id == calendar && !it.own }) linked.send(calendar)
+        })
     }
 
     private class Lists(val tree: List<PageRow>, val favorites: List<PageRow>, val recent: List<Recent>, val open: List<Task>, val done: List<Task>, val sync: SyncNow)

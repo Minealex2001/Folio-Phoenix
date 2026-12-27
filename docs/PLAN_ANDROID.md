@@ -3,14 +3,12 @@
 Dueño, 2026-12-26: «necesito que quede igual… que tengan las mismas funcionalidades». Inventario hecho leyendo el código de los dos.
 Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla que no exista en ningún sitio lleva antes su maqueta.
 
-`folio-mobile` no depende todavía de `folio-connect`, `folio-music` ni `folio-pdf`.
-
 ## A. Seguridad y lo que ya sabe el núcleo
 
 - [x] Versiones automáticas de las páginas, su poda y la papelera que caduca (`crates/app/src/maintenance.rs`, a un crate común).
 - [x] Conflictos de sincronización.
-- [ ] Tareas: repetición, recordatorio, inicio, estimación, hora y puntos; subtareas con nombre, orden, prioridad y fecha; prioridades
-      más alta y más baja; mover de página. Falta: descripción con formato.
+- [x] Tareas: repetición, recordatorio, inicio, estimación, hora y puntos; subtareas con nombre, orden, prioridad y fecha; prioridades
+      más alta y más baja; mover de página; descripción con formato.
 - [x] Bloquear una página, plegar un desplegable, subrayado y enlace en la barra de formato.
 - [x] Instrucciones propias de Quill, menú de los bloques sincronizados, palabras comentadas marcadas.
 - [x] Enlaces `folio://` y `#bloque`. Filtros del tablero.
@@ -49,10 +47,13 @@ Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla 
 ## D. Código que hoy solo está en `crates/app`
 
 - [x] Inicio: módulos a elegir, los cuatro paisajes con su color y su movimiento, imagen propia y el tiempo (`ui/{Home,HomeParts,Landscape}.kt`; lo común, en
-  `folio_interop::home`). El módulo de música y el de conexiones llegan con las suyas.
-- [ ] Música: Spotify, lo que suena en otras aplicaciones, letra.
-- [ ] Cuentas de calendario: ICS, CalDAV, Google y Microsoft.
-- [ ] Integraciones: Jira, GitHub, GitLab, Trello, YouTrack, y avisos a un canal.
+  `folio_interop::home`).
+- [x] Música: Spotify, lo que suena en otras aplicaciones, letra (`crates/mobile/src/music.rs`, `Music.kt`, `ui/Music.kt`). Probado contra un Spotify de imitación;
+  sin una cuenta de verdad, y lo de otras aplicaciones, solo compila. Sin Soloist: suena en la aplicación de Spotify o en otro equipo.
+- [x] Cuentas de calendario: ICS, iCloud, CalDAV, Google y Microsoft (`crates/accounts`, común con el escritorio; `crates/mobile/src/accounts.rs`, `Linked.kt`,
+  `ui/CalendarLinks.kt`). CalDAV, probado contra Radicale; Microsoft y Google, sin probar en el teléfono (Google, además, espera al registro del dueño).
+- [x] Integraciones: Jira, GitHub, GitLab, Trello, YouTrack, y avisos a un canal (`folio_connect::desk`, común con el escritorio; `crates/mobile/src/links.rs`,
+  `Desk.kt`, `ui/Links.kt`). Probado contra un GitHub y un canal de imitación; con cuentas de verdad, sin probar.
 
 ## E. Piezas propias de Android
 

@@ -8,6 +8,7 @@
 //!
 //! The log gets the service, status codes, counts and durations: never a title, an address or a key.
 
+pub mod desk;
 pub mod http;
 pub mod linked;
 pub mod notice;

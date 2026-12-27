@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -82,10 +83,10 @@ import app.folio.core.tr
 import app.folio.core.trOf
 import app.folio.core.trWith
 import app.folio.said
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 private fun Dot(hex: String?) = Box(Modifier.size(9.dp).clip(CircleShape).background(hex?.let(::paint) ?: colors.faint))
@@ -93,7 +94,7 @@ private fun Dot(hex: String?) = Box(Modifier.size(9.dp).clip(CircleShape).backgr
 /** A board in a page: its columns and how many there are in each one. Touched, all of it. */
 @Composable
 fun KanbanBlock(phone: Phone, page: PageState, l: Line) {
-    val board by produceState<Kanban?>(null, l.id, page.edited, phone.open, phone.done) {
+    val board by produceState<Kanban?>(null, l.id, page.edited, phone.open, phone.done, phone.desk.turn) {
         value = withContext(phone.calls) { runCatching { phone.notebook?.kanban(page.id, l.id, LocalDate.now().toString()) }.getOrNull() } ?: value
     }
     val b = board ?: return Box(Modifier.height(90.dp))
@@ -135,10 +136,11 @@ fun KanbanScreen(phone: Phone, at: Place.Kanban) {
     var lane by rememberSaveable { mutableStateOf<String?>(null) }
     var into by rememberSaveable { mutableStateOf<String?>(null) }
     var look by rememberSaveable { mutableStateOf(false) }
+    var bring by rememberSaveable { mutableStateOf(false) }
     var only by rememberSaveable { mutableStateOf<String?>(null) }
     val today = LocalDate.now().toString()
     val page = phone.tree.firstOrNull { it.id == at.page }
-    LaunchedEffect(at, read, only, phone.edits, phone.open, phone.done, today) {
+    LaunchedEffect(at, read, only, phone.edits, phone.open, phone.done, phone.desk.turn, today) {
         try {
             board = withContext(phone.calls) { nb.kanban(at.page, at.block, today, only) }
         } catch (e: Problem) {
@@ -174,6 +176,7 @@ fun KanbanScreen(phone: Phone, at: Place.Kanban) {
         }
         AnimatedVisibility(only != null) { Row(Modifier.padding(16.dp, 2.dp, 16.dp, 6.dp)) { var last by remember { mutableStateOf(only) }; if (only != null) last = only; Chip(tr(ONLY.first { it.first == last }.second), "x", true) { only = null } } }
         if (b == null) return@Column
+        LinkPillRow(phone, at.page, at.block) { if (at.writable) bring = true }
         Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { whole = it }) {
             Row(Modifier.fillMaxSize().horizontalScroll(scroll).padding(16.dp, 6.dp, 16.dp, 0.dp), Arrangement.spacedBy(10.dp)) {
                 for (n in b.lanes) key(n.key) {
@@ -215,7 +218,7 @@ fun KanbanScreen(phone: Phone, at: Place.Kanban) {
                                             held = null
                                         }, { held = null }) { ch, by -> ch.consume(); finger += by }
                                     }
-                                    Box(Modifier.onGloballyPositioned { p -> here = p; whole?.let { spots[spot] = it.localBoundingBoxOf(p, false) } }.graphicsLayer { alpha = if (held?.card?.block == c.block) .25f else 1f }.then(drag)) { Face(c) { open = c.block } }
+                                    Box(Modifier.onGloballyPositioned { p -> here = p; whole?.let { spots[spot] = it.localBoundingBoxOf(p, false) } }.graphicsLayer { alpha = if (held?.card?.block == c.block) .25f else 1f }.then(drag)) { Face(c, more = { c.ext?.let { e -> CardLink(phone, c, e, at.page, at.block, at.writable) } }) { open = c.block } }
                                     AnimatedVisibility(over == n.key && i >= 0 && i == rest.lastIndex && place == i + 1) { Slot() }
                                 }
                             }
@@ -251,7 +254,8 @@ fun KanbanScreen(phone: Phone, at: Place.Kanban) {
             Btn(tr("mobile-canvas-add"), Modifier.fillMaxWidth().padding(top = 14.dp), enabled = name.isNotBlank(), onClick = ::make)
         }
     }
-    if (look) LookSheet(b, at.writable, only, { only = it }, { look = false }, ::act)
+    if (look) LookSheet(b, at.writable, only, { only = it }, { bring = true }, { look = false }, ::act)
+    if (bring) BringSheet(phone, at.page, at.block) { bring = false; read++ }
 }
 
 /** Where a card would fall. */
@@ -260,7 +264,7 @@ private fun Slot() = Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Face(c: KanbanCard, up: Boolean = false, onClick: () -> Unit) {
+private fun Face(c: KanbanCard, up: Boolean = false, more: @Composable () -> Unit = {}, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, if (up) colors.accent else colors.line, shape).clickable(role = Role.Button, onClick = onClick).padding(12.dp, 11.dp)) {
         Text(c.title.ifBlank { tr("views-tasks-untitled") }, color = if (c.done) colors.faint else colors.text, style = MaterialTheme.typography.bodyMedium)
@@ -269,6 +273,7 @@ private fun Face(c: KanbanCard, up: Boolean = false, onClick: () -> Unit) {
             if (c.steps > 0u) "circle-check" to "${c.stepsDone}/${c.steps}" else null, c.assignee?.let { "user" to it }, if (c.blocked) "lock" to tr("views-tasks-blocked") else null,
         ) + c.tags.map { null to "#$it" }
         if (chips.isNotEmpty()) FlowRow(Modifier.padding(top = 8.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) { for ((icon, text) in chips) Chip(text, icon) }
+        more()
     }
 }
 
@@ -303,7 +308,7 @@ private fun LaneSheet(n: KanbanLane, b: Kanban, onClose: () -> Unit, act: (Kanba
 /** How the board is seen. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LookSheet(b: Kanban, writable: Boolean, only: String?, onOnly: (String?) -> Unit, onClose: () -> Unit, act: (KanbanAct) -> Unit) = Sheet(onClose) {
+private fun LookSheet(b: Kanban, writable: Boolean, only: String?, onOnly: (String?) -> Unit, onBring: () -> Unit, onClose: () -> Unit, act: (KanbanAct) -> Unit) = Sheet(onClose) {
     @Composable fun pick(title: String, all: List<Pair<String, String>>, on: String, f: (String) -> Unit) {
         Label(title)
         FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(7.dp), Arrangement.spacedBy(7.dp)) { for ((k, name) in all) Chip(tr(name), on = k == on) { f(k) } }
@@ -320,6 +325,8 @@ private fun LookSheet(b: Kanban, writable: Boolean, only: String?, onOnly: (Stri
         Label(tr("views-kanban-menu-hidden"))
         for (n in b.hidden) Item(trWith("views-kanban-menu-show-col", "name", n.name), onClick = { act(KanbanAct.HideColumn(n.key, false)) }, lead = { Lead("eye") })
     }
+    Spacer(Modifier.size(8.dp))
+    Item(tr("connect-menu"), onClick = { onClose(); onBring() }, lead = { Lead("link") })
 }
 
 private val ONLY = listOf("all" to "all", "open" to "open", "done" to "done", "today" to "due-today", "week" to "this-week", "overdue" to "overdue").map { it.first to "views-kanban-preset-${it.second}" }

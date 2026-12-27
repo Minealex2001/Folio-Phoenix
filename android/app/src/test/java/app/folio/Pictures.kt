@@ -46,6 +46,7 @@ import app.folio.core.DataAct
 import app.folio.core.DataPart
 import app.folio.core.DrawLook
 import app.folio.core.DriveAct
+import app.folio.core.CalHealth
 import app.folio.core.EventDraft
 import app.folio.core.Face
 import app.folio.core.Folio
@@ -100,6 +101,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import app.folio.core.Reach
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -470,6 +472,396 @@ class Pictures {
             rest(600)
         }
         forcedHour = null
+    }
+
+    /** Calendars of an account and at an address, from a small server of the test. */
+    @Test
+    fun calendarLinks() {
+        Keys.begin()
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val day = LocalDate.now()
+        val plain = "$day".replace("-", "")
+        fun ics(uid: String, title: String, from: String, to: String) = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//x//ES\r\nX-WR-CALNAME:Fiestas de Lavapiés\r\nBEGIN:VEVENT\r\nUID:$uid\r\nDTSTAMP:20270101T000000Z\r\nDTSTART$from\r\nDTEND$to\r\nSUMMARY:$title\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        val items = java.util.concurrent.ConcurrentSkipListMap<String, Pair<Int, String>>()
+        items["/cal/work/a.ics"] = 1 to ics("a", "Revisión del trimestre", ":${plain}T100000", ":${plain}T113000")
+        val srv = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/") { x ->
+            val path = x.requestURI.path
+            val body = x.requestBody.readBytes().decodeToString()
+            fun head(n: String) = x.requestHeaders.getFirst(n)
+            fun say(code: Int, text: String = "") { val b = text.toByteArray(); x.sendResponseHeaders(code, if (b.isEmpty()) -1 else b.size.toLong()); if (b.isNotEmpty()) x.responseBody.write(b); x.close() }
+            fun item(p: String, n: Int, d: String?) = "<response><href>$p</href><propstat><prop><getetag>\"$n\"</getetag>${d?.let { "<C:calendar-data>$it</C:calendar-data>" }.orEmpty()}</prop><status>HTTP/1.1 200 OK</status></propstat></response>"
+            fun multi(t: String) = say(207, "<?xml version=\"1.0\"?><multistatus xmlns=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\">$t</multistatus>")
+            when {
+                path == "/fiestas.ics" -> say(200, ics("f", "Verbena", ";VALUE=DATE:$plain", ";VALUE=DATE:${"${day.plusDays(1)}".replace("-", "")}"))
+                head("Authorization") == null -> say(401)
+                x.requestMethod == "PROPFIND" && path.startsWith("/cal/work") -> multi("<response><href>/cal/work/</href><propstat><prop><resourcetype><collection/><C:calendar/></resourcetype><displayname>Trabajo</displayname><current-user-privilege-set><privilege><all/></privilege></current-user-privilege-set></prop><status>HTTP/1.1 200 OK</status></propstat></response>" + if (head("Depth") == "1") items.entries.joinToString("") { item(it.key, it.value.first, null) } else "")
+                x.requestMethod == "REPORT" -> if ("sync-collection" in body) say(403) else multi(items.entries.filter { "calendar-multiget" !in body || it.key in body }.joinToString("") { item(it.key, it.value.first, it.value.second) })
+                x.requestMethod == "PUT" -> {
+                    val was = items[path]?.first
+                    if (head("If-Match").let { it != null && it != "\"$was\"" }) say(412) else { items[path] = (was ?: 0) + 1 to body; x.responseHeaders.add("ETag", "\"${(was ?: 0) + 1}\""); say(201) }
+                }
+                else -> say(404)
+            }
+        }
+        srv.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        srv.start()
+        val at = "http://127.0.0.1:${srv.address.port}"
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest() }
+        fun field(i: Int) = screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[i]
+        fun until(f: () -> Boolean) { repeat(60) { if (!f()) rest(200) }; assertTrue(f()) }
+        ui { phone.likes.theme("dark"); phone.opened(nb) }
+        rest(1500)
+        theme = "dark-"
+        ui { phone.go(Place.CalLinks) }
+        until { phone.linked.links != null }
+        snap("cal-links-none")
+        // An address.
+        screen.onNodeWithText(tr("cal-integ-ics")).performScrollTo().performClick()
+        rest(1200)
+        field(0).performTextInput("$at/fiestas.ics")
+        rest()
+        screen.onNodeWithText(tr("cal-connect-check")).performClick()
+        until { screen.onAllNodesWithText(tr("cal-connect-add")).fetchSemanticsNodes().isNotEmpty() }
+        rest(800)
+        snap("cal-sub-new")
+        screen.onNodeWithText(tr("cal-connect-add")).performClick()
+        until { phone.linked.links?.subs?.size == 1 }
+        rest(1500)
+        // An account.
+        screen.onNodeWithText("CalDAV").performScrollTo().performClick()
+        rest(1200)
+        field(0).performTextInput("$at/cal/work/")
+        field(1).performTextInput("ana")
+        field(2).performTextInput(UUID.randomUUID().toString())
+        rest()
+        snap("cal-sign-in")
+        screen.onAllNodesWithText(tr("cal-acct-connect")).let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        until { screen.onAllNodesWithText(tr("cal-acct-title-pick")).fetchSemanticsNodes().isNotEmpty() }
+        rest(800)
+        snap("cal-pick")
+        screen.onNodeWithText(tr("cal-acct-ok")).performClick()
+        until { phone.linked.links?.accounts?.firstOrNull()?.health == CalHealth.GOOD }
+        rest(1500)
+        val mine = phone.calendars.first { it.service == "caldav" }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t); phone.notice = null }
+            snap("cal-account")
+            ui { phone.goBack() }
+            snap("cal-links")
+            ui { phone.go(Place.CalAccount(phone.linked.links!!.accounts[0].id)) }
+        }
+        // One is made in it: it is on the server at once.
+        ui { while (phone.place != Place.Home) phone.goBack(); phone.section = 2; phone.changeEvents(mine.id) { addEvent(EventDraft(mine.id, "Dentista", "", "", "$day", 720u, "$day", 780u, false, null, listOf(10u))) } }
+        until { items.values.any { "Dentista" in it.second } && phone.linked.busy == 0 }
+        // Changed here and there: theirs stays, and it is said.
+        val (path, v) = items.entries.first { "Dentista" in it.value.second }.toPair()
+        items[path] = v.first + 1 to v.second.replace("SUMMARY:Dentista", "SUMMARY:Dentista (otra hora)")
+        val e = phone.events.first { it.title == "Dentista" }
+        ui { phone.moveEvent(e, EventDraft(mine.id, "Dentista", "", "", "$day", 840u, "$day", 900u, false, null, listOf(10u)), Reach.ALL) }
+        until { phone.linked.clashes.size == 1 && phone.linked.busy == 0 }
+        rest(1000)
+        for (t in listOf("light", "dark")) { theme = "$t-"; ui { phone.likes.theme(t); phone.notice = null }; snap("cal-clash") }
+        screen.onNodeWithText(tr("cal-conflict-view-mine")).performClick()
+        snap("cal-clash-both")
+        screen.onNodeWithText(tr("cal-conflict-recover")).performClick()
+        until { phone.linked.clashes.isEmpty() && phone.linked.busy == 0 && phone.events.any { it.title == "Dentista" && it.minute == 840u } }
+        // Its account can be left.
+        ui { phone.go(Place.CalAccount(phone.linked.links!!.accounts[0].id)) }
+        rest(1200)
+        screen.onNodeWithText(tr("cal-acct-disconnect")).performScrollTo().performClick()
+        rest(1200)
+        screen.onAllNodesWithText(tr("cal-acct-disconnect")).let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        until { phone.linked.links?.accounts?.isEmpty() == true && phone.calendars.none { it.service == "caldav" } }
+        assertTrue(phone.place == Place.Home || phone.place == Place.CalLinks)
+        srv.stop(0)
+    }
+
+    /** Spotify, against one of here (its address, in `build.gradle.kts`). */
+    @Test
+    fun music() {
+        Keys.begin()
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val told = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val songs = listOf("Mareas" to "Lúa Nova", "El faro" to "Costa Norte", "Horas lentas" to "Ana Riego", "Papel y tinta" to "Costa Norte", "Invierno en casa" to "Lúa Nova", "Los tejados" to "Ana Riego")
+        val port = 43219
+        fun pics(n: Int) = """[{"url":"http://127.0.0.1:$port/pic/$n","width":300,"height":300}]"""
+        fun song(n: Int) = """{"uri":"spotify:track:$n","name":"${songs[n].first}","duration_ms":${190_000 + n * 9000},"artists":[{"name":"${songs[n].second}"}],"album":{"name":"Orilla","images":${pics(n)}}}"""
+        fun list(name: String, n: Int) = """{"uri":"spotify:playlist:$n","name":"$name","owner":{"display_name":"Ana Riego"},"images":${pics(n)},"items":{"total":${n * 7 + 6}}}"""
+        fun items(all: List<String>) = all.joinToString(",", """{"next":null,"total":${all.size},"items":[""", "]}")
+        val srv = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", port), 0)
+        var on = true
+        srv.createContext("/") { x ->
+            val path = x.requestURI.path
+            val body = x.requestBody.readBytes().decodeToString()
+            fun raw(code: Int, b: ByteArray) { x.sendResponseHeaders(code, b.size.toLong()); x.responseBody.write(b); x.close() }
+            fun say(text: String) = raw(200, text.toByteArray())
+            if (x.requestMethod != "GET" && path != "/api/token") told.add("${x.requestMethod} ${x.requestURI} $body")
+            when {
+                path == "/api/token" -> say("""{"access_token":"a","refresh_token":"r","expires_in":3600}""")
+                path == "/api/get" -> say("""{"syncedLyrics":"[00:10.00] Sube la marea despacio\n[00:42.00] y el puerto se queda en silencio\n[00:50.00] Nadie pregunta la hora\n[00:58.00] nadie recoge las redes\n[01:10.00] Sube la marea despacio","plainLyrics":""}""")
+                path.startsWith("/pic/") -> {
+                    val n = path.removePrefix("/pic/").toInt()
+                    val b = android.graphics.Bitmap.createBitmap(300, 300, android.graphics.Bitmap.Config.ARGB_8888)
+                    val c = android.graphics.Canvas(b)
+                    c.drawColor(android.graphics.Color.HSVToColor(floatArrayOf(n * 61f % 360, .45f, .45f)))
+                    c.drawCircle(150f, 190f, 90f, android.graphics.Paint().apply { color = android.graphics.Color.HSVToColor(floatArrayOf(n * 61f % 360 + 20, .3f, .85f)) })
+                    raw(200, java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())
+                }
+                x.requestMethod != "GET" -> { if (path.endsWith("/pause")) on = false; if (path.endsWith("/play")) on = true; say("{}") }
+                path == "/v1/me" -> say("""{"display_name":"Ana Riego"}""")
+                path == "/v1/me/player" -> say("""{"device":{"name":"Altavoz del salón","volume_percent":40},"item":${song(0)},"is_playing":$on,"progress_ms":47000,"repeat_state":"off","shuffle_state":true}""")
+                path == "/v1/me/player/devices" -> say("""{"devices":[{"id":"d1","name":"Altavoz del salón","type":"Speaker","is_active":true},{"id":"d2","name":"Portátil","type":"Computer","is_active":false}]}""")
+                path == "/v1/me/player/queue" -> say("""{"queue":[${song(1)},${song(2)},${song(3)}]}""")
+                path == "/v1/me/player/recently-played" -> say(items(listOf(3, 4, 5, 1).map { """{"track":${song(it)}}""" }))
+                path == "/v1/me/tracks" -> say(items(songs.indices.map { """{"track":${song(it)}}""" }))
+                path.startsWith("/v1/playlists/") -> say(items(songs.indices.map { """{"item":${song(it)}}""" }))
+                path == "/v1/me/playlists" -> say(items(listOf(list("Para leer", 1), list("Paseos", 2), list("Domingo por la mañana", 3))))
+                path == "/v1/me/library/contains" -> say("[true]")
+                path == "/v1/search" -> say("""{"tracks":${items(listOf(song(1), song(3)))},"artists":${items(listOf("""{"uri":"spotify:artist:1","name":"Costa Norte","images":${pics(4)}}"""))},"albums":${items(listOf("""{"uri":"spotify:album:1","name":"Orilla","artists":[{"name":"Costa Norte"}],"images":${pics(5)},"total_tracks":6,"release_date":"2024"}"""))},"playlists":${items(emptyList())}}""")
+                else -> raw(404, "{}".toByteArray())
+            }
+        }
+        srv.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        srv.start()
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        val page = runBlocking { withContext(app.calls) { nb.createPage(null, "Escuchar") } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest() }
+        fun field(i: Int) = screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[i]
+        fun until(f: () -> Boolean) { repeat(60) { if (!f()) rest(200) }; assertTrue(f()) }
+        fun has(text: String) = screen.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        fun last(text: String) = screen.onAllNodesWithText(text).let { it[it.fetchSemanticsNodes().size - 1] }
+        ui { phone.likes.theme("dark"); phone.opened(nb) }
+        rest(1500)
+        theme = "dark-"
+        ui { phone.go(Place.Music) }
+        until { phone.music.state != null && has(tr("music-step-app")) }
+        rest(600)
+        snap("music-connect")
+        screen.onNodeWithText(tr("music-sign-in")).performScrollTo()
+        field(0).performTextInput("ab".repeat(16))
+        rest()
+        screen.onNodeWithText(tr("music-sign-in")).performScrollTo().performClick()
+        // What the browser would do.
+        val shadow = org.robolectric.Shadows.shadowOf(app)
+        var sent: android.net.Uri? = null
+        until { shadow.nextStartedActivity?.data?.takeIf { it.path == "/authorize" }?.let { sent = it }; sent != null }
+        val back = java.net.URL("${sent!!.getQueryParameter("redirect_uri")}?code=x&state=${sent!!.getQueryParameter("state")}")
+        val left = Thread { runCatching { back.readText() } }.apply { start() }
+        until { phone.place == Place.Music && has("Para leer") && has("Papel y tinta") }
+        left.join(5000)
+        rest(2500)
+        snap("music-home")
+        screen.onNodeWithText(tr("music-search")).performClick()
+        rest(800)
+        field(0).performTextInput("costa")
+        until { screen.mainClock.advanceTimeBy(400); has("El faro") && has("Orilla") }
+        rest(1500)
+        snap("music-search")
+        screen.onNodeWithText(tr("music-library")).performClick()
+        until { has("Paseos") }
+        rest(1500)
+        snap("music-library")
+        screen.onNodeWithText("Domingo por la mañana").performClick()
+        until { has("Los tejados") }
+        rest(1500)
+        snap("music-list")
+        screen.onNodeWithText("Horas lentas").performClick()
+        until { told.any { "spotify:playlist:3" in it && "spotify:track:2" in it } }
+        rest(1500)
+        // What sounds.
+        ui { phone.go(Place.Player) }
+        until { phone.music.now?.title == "Mareas" }
+        rest(1500)
+        snap("music-player")
+        screen.onNodeWithText(tr("music-words")).performClick()
+        until { phone.music.words?.ready == true }
+        rest(1800)
+        snap("music-words")
+        screen.onNodeWithText(tr("music-queue")).performClick()
+        until { phone.music.queue?.size == 3 }
+        rest(1200)
+        snap("music-queue")
+        screen.onNodeWithText("Altavoz del salón").performScrollTo().performClick()
+        until { has("Portátil") }
+        rest(1200)
+        snap("music-places")
+        last("Portátil").performClick()
+        until { told.any { "d2" in it } }
+        rest(1500)
+        screen.onAllNodesWithContentDescription(tr("music-pause"))[0].performClick()
+        until { told.any { "/pause" in it } && phone.music.now?.on == false }
+        rest(1800)
+        // Its menu, and into a page.
+        ui { phone.go(Place.Page(page)) }
+        rest(1200)
+        ui { phone.go(Place.Player) }
+        rest(1200)
+        screen.onAllNodesWithContentDescription(tr("mobile-more"))[0].performClick()
+        rest(1500)
+        snap("music-song")
+        last(tr("music-into-page")).performClick()
+        until { runBlocking { withContext(app.calls) { nb.page(page) } }.rows.any { it.kind == "spotify" } }
+        ui { phone.go(Place.Page(page)) }
+        rest(2000)
+        snap("music-page")
+        // Home, and the light theme.
+        ui { phone.go(Place.Home) }
+        rest(1000)
+        ui { phone.likes.parts(listOf("music", "links")) }
+        rest(1500)
+        snap("music-part")
+        ui { phone.likes.theme("light"); phone.go(Place.Player) }
+        rest(1500)
+        theme = "light-"
+        snap("music-player")
+        ui { phone.go(Place.MusicSetup) }
+        rest(1200)
+        snap("music-account")
+        screen.onNodeWithText(tr("music-disconnect")).performClick()
+        rest(1200)
+        last(tr("music-disconnect")).performClick()
+        until { phone.music.state?.connected == false && phone.music.now == null }
+        srv.stop(0)
+    }
+
+    /** A board that brings tasks from GitHub, both sides at once, and a channel. */
+    @Test
+    fun links() {
+        Keys.begin()
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val token = UUID.randomUUID().toString()
+        val issues = java.util.concurrent.ConcurrentSkipListMap<Int, org.json.JSONObject>()
+        val told = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val clock = java.util.concurrent.atomic.AtomicInteger()
+        fun put(n: Int, what: org.json.JSONObject): org.json.JSONObject {
+            val now = "2026-12-26T10:00:%02dZ".format(clock.incrementAndGet())
+            val i = org.json.JSONObject((issues[n] ?: org.json.JSONObject("""{"number":$n,"body":null,"state":"open","labels":[],"html_url":"https://github.com/folio/app/issues/$n","created_at":"$now"}""")).toString())
+            for (k in what.keys()) i.put(k, if (k == "labels") org.json.JSONArray(what.getJSONArray(k).let { l -> (0 until l.length()).map { org.json.JSONObject().put("name", l.getString(it)) } }) else what.get(k))
+            i.put("updated_at", now)
+            issues[n] = i
+            return i
+        }
+        put(212, org.json.JSONObject("""{"title":"La búsqueda no encuentra acentos","labels":["bug"]}"""))
+        put(214, org.json.JSONObject("""{"title":"Cambiar el icono de la barra","labels":["doing"]}"""))
+        put(215, org.json.JSONObject("""{"title":"Copiar un enlace a un bloque","labels":[]}"""))
+        val srv = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/") { x ->
+            val path = x.requestURI.path
+            val body = x.requestBody.readBytes().decodeToString()
+            fun say(code: Int, text: String) { val b = text.toByteArray(); x.sendResponseHeaders(code, b.size.toLong()); x.responseBody.write(b); x.close() }
+            val one = path.removePrefix("/repos/folio/app/issues/").toIntOrNull()
+            when {
+                path == "/canal" -> { told.add(org.json.JSONObject(body).getString("text")); say(200, "{}") }
+                x.requestHeaders.getFirst("Authorization") != "Bearer $token" -> say(401, "{}")
+                path == "/user" -> say(200, """{"login":"ana-riego"}""")
+                path == "/user/repos" -> say(200, """[{"full_name":"folio/app"},{"full_name":"folio/web"}]""")
+                path.endsWith("/labels") -> say(200, """[{"name":"doing"},{"name":"bug"}]""")
+                path == "/repos/folio/app/issues" -> {
+                    val since = Regex("since=([^&]+)").find(x.requestURI.query.orEmpty())?.groupValues?.get(1)
+                    say(200, issues.values.filter { if (since == null) it.getString("state") == "open" else it.getString("updated_at") >= since }.joinToString(",", "[", "]"))
+                }
+                one != null && x.requestMethod == "PATCH" -> say(200, put(one, org.json.JSONObject(body)).toString())
+                one != null -> say(200, issues[one].toString())
+                else -> say(404, "{}")
+            }
+        }
+        srv.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        srv.start()
+        val at = "http://127.0.0.1:${srv.address.port}"
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        val page = runBlocking { withContext(app.calls) { nb.createPage(null, "Folio").also { nb.add(it, null, "kanban", "", null, "board") } } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest() }
+        fun field(i: Int) = screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[i]
+        fun until(f: () -> Boolean) { repeat(60) { if (!f()) rest(200) }; assertTrue(f()) }
+        fun has(text: String) = screen.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        fun last(text: String) = screen.onAllNodesWithText(text).let { it[it.fetchSemanticsNodes().size - 1] }
+        ui { phone.likes.theme("dark"); phone.opened(nb) }
+        rest(1500)
+        theme = "dark-"
+        ui { phone.go(Place.Links) }
+        until { phone.desk.links != null }
+        rest(600)
+        snap("links-none")
+        screen.onNodeWithText("GitHub").performClick()
+        rest(1200)
+        field(0).performTextInput(UUID.randomUUID().toString())
+        field(1).performTextInput(at)
+        rest()
+        last(tr("connect-done")).performClick()
+        until { has(tr("connect-err-key")) }
+        rest(400)
+        snap("links-key")
+        field(0).performTextReplacement(token)
+        rest()
+        last(tr("connect-done")).performClick()
+        until { phone.desk.links?.conns?.size == 1 }
+        rest(1500)
+        // The board.
+        ui { phone.go(Place.Kanban(page, "board", true)) }
+        rest(1500)
+        screen.onNodeWithContentDescription(tr("mobile-kanban-look")).performClick()
+        rest(1200)
+        screen.onNodeWithText(tr("connect-menu")).performClick()
+        until { has(tr("connect-panel-choose")) }
+        rest(800)
+        last(tr("connect-panel-choose")).performClick()
+        rest(1200)
+        last("folio/app").performClick()
+        val bring = trOf("connect-panel-bring-n", mapOf("n" to "3"))
+        until { has(bring) }
+        rest(1000)
+        snap("links-bring")
+        last(bring).performClick()
+        until { has("Cambiar el icono de la barra") && phone.desk.pills["board"]?.running == false }
+        rest(1200)
+        // Changed here and there.
+        val card = runBlocking { withContext(app.calls) { nb.kanban(page, "board", LocalDate.now().toString()) } }.lanes.flatMap { it.cards }.first { "acentos" in it.title }
+        put(212, org.json.JSONObject("""{"title":"Buscar sin mirar los acentos"}"""))
+        ui { phone.change { taskAct(page, card.block, TaskAct.Title("Acentos en la búsqueda")) } }
+        rest(800)
+        ui { phone.desk.sync(page, "board") }
+        until { has(tr("connect-clash")) }
+        rest(1200)
+        snap("links-board")
+        screen.onNodeWithText(tr("connect-clash-keep-here")).performClick()
+        until { !has(tr("connect-clash")) }
+        ui { phone.desk.sync(page, "board") }
+        until { issues[212]!!.getString("title") == "Acentos en la búsqueda" }
+        // A channel.
+        ui { phone.goBack(); phone.go(Place.Links) }
+        until { phone.desk.links != null }
+        rest(800)
+        screen.onNodeWithText("Slack").performScrollTo().performClick()
+        rest(1200)
+        field(0).performTextInput("$at/canal")
+        rest()
+        last(tr("connect-done")).performClick()
+        until { phone.place is Place.LinkChan && told.size == 1 }
+        rest(1500)
+        screen.onNodeWithText(tr("connect-chan-test")).performClick()
+        until { has(tr("connect-chan-sent")) && told.size == 2 }
+        rest(500)
+        snap("links-channel")
+        ui { phone.goBack() }
+        rest(1000)
+        snap("links-some")
+        screen.onAllNodesWithText("Slack")[0].performClick()
+        rest(1000)
+        screen.onNodeWithText(tr("connect-remove")).performScrollTo().performClick()
+        rest(1200)
+        last(tr("connect-remove")).performClick()
+        until { phone.desk.links?.chans?.isEmpty() == true }
+        assertEquals(Place.Links, phone.place)
+        srv.stop(0)
     }
 
     /** Several keys, how much context, and tools of other apps, from a small server of the test. */
@@ -2265,6 +2657,14 @@ class Pictures {
         // Its steps are there: it is the sheet of the task.
         screen.onNodeWithText("Pedirlos").assertExists()
         snap("kanban-task")
+        // What it is about, with blocks.
+        screen.onNodeWithContentDescription(tr("mobile-format")).performScrollTo().performClick()
+        rest(1500)
+        screen.onNodeWithText(tr("editor-blocks-comp-add-block")).assertExists()
+        val fields = screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction())
+        fields[fields.fetchSemanticsNodes().size - 1].performTextInput("De los de 4 litros por hora.")
+        rest(1500)
+        snap("kanban-about")
     }
 
     /** The six widgets: each one as it was asked to be, what is ticked in them, and nothing of a notebook with a password. */

@@ -1,7 +1,8 @@
-//! The blocks that hold blocks: columns and the template button.
+//! The blocks that hold blocks: columns, the template button and the description of a task.
 
 use anyhow::{Context as _, Result as Res, bail, ensure};
 use folio_core::Block;
+use folio_interop::task_block::{self as tb, Edit};
 use folio_interop::composite::{self, COLUMNS, Column, Columns, TEMPLATE, Template, inner_block, new_inner_id};
 use folio_store::merge::merge_block_text;
 
@@ -13,7 +14,7 @@ use crate::rich::block_of;
 /// What is inside: one list for each column, or the one that a button puts.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Within {
-    /// What a button says; `None`: they are columns.
+    /// What a button says; `None`: they are columns, or a description.
     pub label: Option<String>,
     pub lists: Vec<Vec<BlockRow>>,
     /// There may be one more column, or one less.
@@ -38,16 +39,36 @@ pub enum InnerAct {
 enum Held {
     Columns(Columns),
     Template(Template),
+    /// The description of a task.
+    Task(Vec<Block>),
+}
+
+/// The last description written, `(its task, its blocks)`. One of plain lines is kept as words, and its blocks would have
+/// another name at every read.
+pub(crate) type Said = std::sync::Mutex<Option<(String, Vec<Block>)>>;
+
+/// That of a task, its blocks called as the last time.
+fn about(said: &Said, b: &Block) -> Res<Vec<Block>> {
+    let now = tb::parse(&b.text).context("a task that cannot be read")?.description_doc();
+    let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
+    match &*said {
+        Some((id, was)) if *id == b.id && tb::same_blocks(was, &now) => Ok(was.clone()),
+        _ => {
+            *said = Some((b.id.clone(), now.clone()));
+            Ok(now)
+        }
+    }
 }
 
 fn fresh() -> String {
     new_inner_id("m")
 }
 
-fn held(b: &Block) -> Res<Held> {
+fn held(said: &Said, b: &Block) -> Res<Held> {
     Ok(match b.kind.as_str() {
         COLUMNS => Held::Columns(Columns::load(&b.text, &mut fresh)),
         TEMPLATE => Held::Template(Template::load(&b.text)),
+        "task" => Held::Task(about(said, b)?),
         k => bail!("a block that holds none: {k}"),
     })
 }
@@ -57,6 +78,7 @@ fn act(h: &mut Held, what: InnerAct) -> Res<()> {
         Ok(match h {
             Held::Columns(c) => &mut c.columns.get_mut(i as usize).context("the column is gone")?.blocks,
             Held::Template(t) => &mut t.blocks,
+            Held::Task(l) => l,
         })
     }
     let at = |l: &[Block], id: &str| l.iter().position(|b| b.id == id).context("the block is gone");
@@ -97,15 +119,15 @@ fn act(h: &mut Held, what: InnerAct) -> Res<()> {
         }
         InnerAct::Label { text } => match h {
             Held::Template(t) => t.label = text.trim().into(),
-            Held::Columns(_) => bail!("columns have no name"),
+            _ => bail!("it has no name"),
         },
         InnerAct::AddColumn => match h {
             Held::Columns(c) => ensure!(c.add_column(&mut fresh), "no more columns"),
-            Held::Template(_) => bail!("a button has no columns"),
+            _ => bail!("it has no columns"),
         },
         InnerAct::DropColumn { list } => match h {
             Held::Columns(c) => ensure!(c.remove_column(list as usize), "the last columns"),
-            Held::Template(_) => bail!("a button has no columns"),
+            _ => bail!("it has no columns"),
         },
     }
     Ok(())
@@ -153,7 +175,7 @@ fn swap(s: &mut folio_store::Store, page: &str, old: &[Block], new: Vec<Block>) 
 impl Notebook {
     pub fn inside(&self, page: String, block: String) -> Result<Within> {
         self.read(|s| {
-            Ok(match held(&block_of(s, &page, &block)?)? {
+            Ok(match held(&self.said, &block_of(s, &page, &block)?)? {
                 Held::Columns(c) => Within {
                     label: None,
                     lists: c.columns.iter().map(|c: &Column| page::rows(&c.blocks, false)).collect(),
@@ -161,6 +183,7 @@ impl Notebook {
                     shrinks: c.columns.len() > composite::MIN_COLUMNS,
                 },
                 Held::Template(t) => Within { label: Some(t.shown_label().into()), lists: vec![page::rows(&t.blocks, false)], grows: false, shrinks: false },
+                Held::Task(l) => Within { label: None, lists: vec![page::rows(&l, false)], grows: false, shrinks: false },
             })
         })
     }
@@ -201,11 +224,16 @@ impl Notebook {
         };
         self.change(&page, key.as_deref(), |s| {
             let b = block_of(s, &page, &block)?;
-            let mut h = held(&b)?;
+            let mut h = held(&self.said, &b)?;
             act(&mut h, what)?;
             let text = match h {
                 Held::Columns(c) => c.encode(),
                 Held::Template(t) => t.encode(),
+                Held::Task(l) => {
+                    let text = tb::apply(&b.text, &Edit::DescriptionDoc(l.clone())).context("a task that cannot be read")?;
+                    *self.said.lock().unwrap_or_else(|e| e.into_inner()) = Some((block.clone(), l));
+                    text
+                }
             };
             s.edit_block_text(&page, &block, &b.text, &text)?;
             Ok(())
@@ -217,7 +245,7 @@ impl Notebook {
         self.change(&page, None, |s| {
             let all = s.load_blocks(&page)?;
             let i = all.iter().position(|b| b.id == block).context("the button is gone")?;
-            let Held::Template(t) = held(&all[i])? else { bail!("not a button") };
+            let Held::Template(t) = held(&self.said, &all[i])? else { bail!("not a button") };
             // Below what is inside it, too.
             let end = (i + 1..all.len()).find(|&k| all[k].depth <= all[i].depth).unwrap_or(all.len());
             let mut after = all[end - 1].id.clone();

@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,7 +75,7 @@ fun Columns(phone: Phone, page: PageState, l: Line) {
             }
         }
     }
-    on?.let { i -> if (i in now.lists.indices) InnerSheet(page, l, now, i, { read++ }) { on = null } }
+    on?.let { i -> if (i in now.lists.indices) InnerSheet(page, l.id, now, i, { read++ }) { on = null } }
 }
 
 @Composable
@@ -89,19 +90,19 @@ fun TemplateButton(phone: Phone, page: PageState, l: Line) {
         }
         if (page.writable) IconBtn("pencil", tr("mobile-edit"), size = 44.dp) { open = true }
     }
-    if (open) InnerSheet(page, l, now, 0, { read++ }) { open = false }
+    if (open) InnerSheet(page, l.id, now, 0, { read++ }) { open = false }
 }
 
 /** What a column or a button has, written. */
 @Composable
-private fun InnerSheet(page: PageState, l: Line, now: Within, list: Int, again: () -> Unit, onClose: () -> Unit) {
-    fun act(what: InnerAct) = page.within(again) { innerAct(page.id, l.id, what) }
+private fun InnerSheet(page: PageState, block: String, now: Within, list: Int, again: () -> Unit, title: String? = null, onClose: () -> Unit) {
+    fun act(what: InnerAct) = page.within(again) { innerAct(page.id, block, what) }
     var fresh by remember { mutableStateOf<String?>(null) }
     fun add(after: String?, kind: String): String = UUID.randomUUID().toString().also { fresh = it; act(InnerAct.Add(list.toUInt(), after, it, kind)) }
     Sheet(onClose) {
         Column(Modifier.heightIn(max = 620.dp).verticalScroll(rememberScrollState())) {
             val label = now.label
-            if (label == null) Text(trOf("mobile-column", "n" to list + 1), Modifier.padding(bottom = 8.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
+            if (label == null) Text(title ?: trOf("mobile-column", "n" to list + 1), Modifier.padding(bottom = 8.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
             else {
                 Kept(label, { act(InnerAct.Label(it)) }) { text, done, change -> Field(text, tr("editor-blocks-comp-tpl-label"), onDone = done, onChange = change) }
                 Label(tr("editor-blocks-comp-tpl-inserts-these"))
@@ -115,7 +116,7 @@ private fun InnerSheet(page: PageState, l: Line, now: Within, list: Int, again: 
             }
             Item(tr("editor-blocks-comp-add-block"), onClick = { add(null, "paragraph") }, lead = { Lead("plus") })
             if (now.grows) Item(tr("mobile-column-add"), onClick = { act(InnerAct.AddColumn) }, lead = { Lead("columns-2") })
-            if (label == null) Item(tr("editor-blocks-ungroup-columns"), onClick = { onClose(); page.within { ungroup(page.id, l.id) } }, lead = { Lead("list") })
+            if (label == null && title == null) Item(tr("editor-blocks-ungroup-columns"), onClick = { onClose(); page.within { ungroup(page.id, block) } }, lead = { Lead("list") })
             if (now.shrinks) Item(tr("editor-blocks-comp-remove-column"), onClick = { onClose(); act(InnerAct.DropColumn(list.toUInt())) }, danger = true, lead = { Lead("trash-2") })
             Btn(tr("mobile-done"), Modifier.fillMaxWidth().padding(top = 12.dp), onClick = onClose)
         }
@@ -152,4 +153,26 @@ private fun Written(b: BlockRow, focus: Boolean, act: (InnerAct) -> Unit, list: 
     AnimatedVisibility(kinds) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp, start = 4.dp), Arrangement.spacedBy(6.dp)) { for ((id, icon, name) in INSIDE) Chip(tr(name), icon, id == b.kind) { kinds = false; act(InnerAct.Kind(list, b.id, id)) } }
     }
+}
+
+/** The description of a task: words, or blocks when it has more. */
+@Composable
+internal fun About(phone: Phone, page: String, block: String, words: String, blocks: Boolean, again: () -> Unit, save: (String) -> Unit) {
+    val nb = phone.notebook ?: return
+    val scope = rememberCoroutineScope()
+    var on by rememberSaveable { mutableStateOf(false) }
+    var read by remember { mutableIntStateOf(0) }
+    val at = remember(nb, page) { PageState(phone, nb, page, scope) }
+    val now by produceState<Within?>(null, block, words, phone.edits, read) { value = withContext(phone.calls) { runCatching { nb.inside(page, block) }.getOrNull() } ?: value }
+    val say = tr("mobile-task-about")
+    if (blocks) {
+        val l = now?.lists?.firstOrNull().orEmpty()
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.sunken).clickable(onClickLabel = tr("mobile-edit"), role = Role.Button) { on = true }.padding(12.dp, 6.dp).heightIn(min = 32.dp)) {
+            for (b in l) key(b.id) { Block(phone, at, remember(b) { Line(b) }, true) }
+        }
+    } else Row(verticalAlignment = Alignment.CenterVertically) {
+        Kept(words, save) { text, _, change -> Field(text, say, Modifier.weight(1f), lines = 3, onChange = change) }
+        IconBtn("type", tr("mobile-format"), size = 44.dp) { on = true }
+    }
+    now?.let { w -> if (on) InnerSheet(at, block, w, 0, { read++; again() }, say) { on = false } }
 }

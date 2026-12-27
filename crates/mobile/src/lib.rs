@@ -5,6 +5,9 @@
 //! wrote, the connection came back) is told to a [`Listener`]. All texts come from `folio-i18n` ([`tr`]); errors say
 //! theirs already.
 
+mod accounts;
+mod links;
+mod music;
 mod about;
 mod cloud;
 mod calendar;
@@ -58,6 +61,9 @@ pub use shelf::Shelved;
 pub use talk::{Remark, Spoken, Talk};
 pub use update::{Checked, Fetching, NewVersion, Updates};
 pub use widgets::{BoardAt, NotebookHere};
+pub use music::{MusicFound, MusicKind, MusicLine, MusicNow, MusicOrder, MusicPlace, MusicRepeat, MusicShelf, MusicSign, MusicSongs, MusicState, MusicTrack, MusicWhich, MusicWords, Tunes, music_address, music_open};
+pub use links::{LinkBoard, LinkChan, LinkConn, LinkDesk, LinkEvent, LinkKind, LinkPair, LinkPick, LinkPill, LinkSaid, LinkSetup, LinkSpot, LinkStates, Links};
+pub use accounts::{CalAccount, CalClash, CalEvery, CalFound, CalHealth, CalKind, CalLinks, CalLook, CalOffer, CalPart, CalRead, CalSign, CalSigned, CalSub, CalWhich};
 pub use share::{Face, Invited, Part, Person, Sent, Shared};
 
 use std::path::PathBuf;
@@ -92,7 +98,7 @@ pub use about::{Borrowed, Fall, Falls, borrowed, borrowed_text, fell};
 pub use meeting::{AudioLook, EarModel, Ears, Lost, MeetCloud, MeetingAction, MeetingAudio, MeetingItem, MeetingLook, MeetingMark, MeetingPoint, MeetingSeen, RecordLook, RecordNow, Recording, Summing, Turn};
 pub use notebook::Notebook;
 pub use quill::{AppDoor, QuillApp, QuillAppAs, QuillAppSign, QuillPasted, QuillTool, QuillConn, QuillLevel, QuillLevels, QuillOption, QuillTask, QuillUsage, TaskPick, thousands, QuillWriter, WriterInk, WriterLook, WriterState, WriterWhat, writer_languages, DrawLook, quill_flow_filled, MemoryGroup, PlanLook, QuillEngine, QuillFact, QuillFlow, QuillHint, QuillLearns, QuillMemoryKind, QuillMemoryLook, QuillPage, QuillPlan, QuillWeb, Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillDraw, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillPainter, QuillProvider, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook};
-pub use kanban::{Kanban, KanbanAct, KanbanCard, KanbanLane, TaskAct, TaskMore, TaskStep};
+pub use kanban::{Kanban, KanbanAct, KanbanCard, KanbanClash, KanbanExt, KanbanLane, TaskAct, TaskMore, TaskStep};
 pub use data::{Data, DataAct, DataCell, DataChoice, DataFile, DataGroup, DataLook, DataPart, DataProp, DataPull, DataRow, DataSort, DataTest, DataTests, DataView, data_functions, data_kinds, data_looks, data_ops, data_sums};
 pub use rich::{Drawing, FileLook, Grid, GridAct, Inks, draw_source};
 pub use page::{BlockRow, Merged, Piece, Reminder, Spot, Task, TaskLook};
@@ -643,7 +649,12 @@ impl Inner {
                 let Some(me) = me.upgrade() else { return };
                 let open = || lock(&me.open).as_ref().and_then(|n| n.cloud());
                 match ev {
-                    Ok(SyncEvent::Applied { notebook, pages, tree, talk, .. }) if open() == Some(notebook) => {
+                    Ok(SyncEvent::Applied { notebook, pages, tree, talk, accounts_gone, .. }) if open() == Some(notebook) => {
+                        if !accounts_gone.is_empty()
+                            && let Some(n) = lock(&me.open).clone()
+                        {
+                            accounts::forget(&n, accounts_gone.into_iter().map(|(id, _)| id));
+                        }
                         me.listener.changed(pages.into_iter().collect(), tree);
                         if talk {
                             me.listener.said();

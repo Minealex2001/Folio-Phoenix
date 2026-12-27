@@ -363,7 +363,7 @@ fun TaskSheet(phone: Phone, seen: Task, onClose: () -> Unit) {
         Levels(t.priority) { p -> phone.change { setPriority(t.page, t.block, p) } }
         Label(tr("mobile-status"))
         Choose(COLUMNS.map { tr(it.second) }, COLUMNS.indexOfFirst { it.first == t.status }) { phone.status(t, COLUMNS[it].first) }
-        more?.let { TaskAll(it) { a -> act(a) } }
+        more?.let { m -> TaskAll(m, { About(phone, t.page, t.block, m.description, m.rich, { read++; phone.look(); phone.page?.reload() }) { act(TaskAct.Describe(it)) } }) { a -> act(a) } }
         Spacer(Modifier.height(14.dp))
         Item(tr("mobile-move-to"), onClick = { moving = true }, lead = { Lead("arrow-right") })
         Item(tr("mobile-open-page"), t.pageTitle.ifBlank { tr("mobile-untitled") }, { onClose(); phone.go(Place.Page(t.page)) }, lead = { Lead("file-text") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) }
@@ -405,12 +405,9 @@ private fun Levels(now: String?, onPick: (String?) -> Unit) = Row(Modifier.fillM
 /** What a task has besides its day and how it goes. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TaskAll(m: TaskMore, act: (TaskAct) -> Unit) {
+private fun TaskAll(m: TaskMore, about: @Composable () -> Unit, act: (TaskAct) -> Unit) {
     Spacer(Modifier.height(14.dp))
-    if (m.rich) {
-        Text(m.description, color = colors.text, style = MaterialTheme.typography.bodyMedium)
-        Text(tr("mobile-task-rich"), Modifier.padding(top = 4.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
-    } else Kept(m.description, { act(TaskAct.Describe(it)) }) { text, _, change -> Field(text, tr("mobile-task-about"), lines = 3, onChange = change) }
+    about()
 
     Label(if (m.steps.isEmpty()) tr("views-kanban-subtasks") else trOf("views-kanban-subtasks-n", "n" to m.steps.count { it.done }, "total" to m.steps.size))
     var open by remember { mutableIntStateOf(-1) }

@@ -45,7 +45,6 @@ mobile-task-no-date = Sen data
 mobile-add = Engadir
 mobile-today = Hoxe
 mobile-today-none = Nada para hoxe
-mobile-recent = Recentes
 mobile-recent-none = Aínda non hai páxinas
 mobile-done-tasks = Feitas
 mobile-tasks-none = Non hai tarefas
@@ -621,7 +620,6 @@ mobile-canvas-turn = Xirar
 mobile-canvas-tip-from = Punta ao principio
 mobile-canvas-tip-to = Punta ao final
 mobile-task-about = Descrición
-mobile-task-rich = Ten formato: cámbiase no escritorio.
 mobile-task-tag = Engadir etiqueta
 mobile-kanban-count = { $n ->
     [one] 1 tarefa
@@ -825,3 +823,10 @@ mobile-quill-apps-left-out = { $count ->
         [one] Un non se engadiu: é un programa de ordenador.
        *[other] { $count } non se engadiron: son programas de ordenador.
     }
+mobile-music-nowhere = Abre Spotify neste teléfono ou noutro equipo.
+mobile-music-phone = Este teléfono
+mobile-music-others = Soa noutras aplicacións
+mobile-music-others-text = YouTube Music, pódcasts… Android pide permiso para ver os avisos: Folio só mira que soa.
+mobile-music-allow = Dar permiso
+mobile-music-open = Abrir Spotify neste teléfono
+mobile-music-step-tip = Mellor desde un ordenador: faise unha soa vez.

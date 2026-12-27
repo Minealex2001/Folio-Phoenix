@@ -1,8 +1,8 @@
 //! «Traer tareas de…»: where a board's tasks come from, in the right column (`ask::aside`), and the changes a board
 //! asks for (its pill, the two buttons of a card in conflict).
 
+use folio_connect::desk::{self, Conn, job};
 use folio_connect::{Place, State, linked, sync};
-use folio_core::Block;
 use folio_i18n::tr;
 use folio_interop::kanban::{self, Column};
 use folio_ui::motion::{Edge, Presence, replay_id, slide_in};
@@ -13,7 +13,7 @@ use folio_ui::{Tokens, tokens};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, EventEmitter, FontWeight, SharedString, Subscription, Window, div, px};
 
-use super::{Conn, Ctx, conns, job};
+use super::{Ctx, conns};
 use crate::app::FolioApp;
 use crate::field::{FieldEvent, TextField};
 
@@ -149,11 +149,7 @@ impl LinkPanel {
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_spawn(async move {
-                    let secret = ctx.secret(&conn.id).ok_or_else(|| tr!("connect-no-key", name = conn.service.name()))?;
-                    f(&*folio_connect::tracker::of(&conn.login(secret))).map_err(|e| {
-                        crate::diag::warn("links: question not answered", &[("service", crate::diag::Value::Word(conn.service.id())), ("error", crate::diag::err(&e))]);
-                        e.message()
-                    })
+                    desk::ask(&ctx, &conn, f)
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -187,14 +183,7 @@ impl LinkPanel {
         self.count = None;
         self.ask(cx, move |t| t.states(&place.id), |this, r, cx| {
             if let Ok(s) = &r {
-                // What it had and still exists stays; the rest, the most likely.
-                let guess = linked::guess(&this.columns, s);
-                this.map.retain(|(_, x)| s.iter().any(|s| s.id == *x));
-                for g in guess {
-                    if this.old.is_none() && !this.map.iter().any(|(c, _)| *c == g.0) {
-                        this.map.push(g);
-                    }
-                }
+                desk::settle_map(&mut this.map, &this.columns, s, this.old.is_none());
             }
             this.states = r.map_or_else(Load::Failed, Load::Got);
             this.load_count(cx);
@@ -212,20 +201,7 @@ impl LinkPanel {
     }
 
     fn link(&self) -> Option<linked::Link> {
-        let c = self.who()?;
-        let place = self.place.clone()?;
-        let same = self.old.as_ref().filter(|o| o.conn == c.id && o.place.id == place.id);
-        Some(linked::Link {
-            conn: c.id.clone(),
-            service: c.service,
-            place,
-            pulls: self.pulls,
-            create: self.create,
-            map: self.map.clone(),
-            // Pull requests are wanted now: those that are open already have to come too.
-            since: same.filter(|o| o.pulls || !self.pulls).and_then(|o| o.since),
-            apart: same.map(|o| o.apart.clone()).unwrap_or_default(),
-        })
+        Some(desk::link(self.who()?, self.place.clone()?, self.map.clone(), self.pulls, self.create, self.old.as_ref()))
     }
 
     fn pick_conn(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -284,7 +260,7 @@ impl LinkPanel {
         let conn = link.as_ref().map(|l| l.conn.clone());
         cx.spawn(async move |this, cx| {
             let (p, b) = (page.clone(), board.clone());
-            let r = cx.background_spawn(async move { job(&ctx, "links: board", move |s| write_link(s, &p, &b, old.as_ref(), link)) }).await;
+            let r = cx.background_spawn(async move { job(&ctx, "links: board", move |s| desk::write_link(s, &p, &b, old.as_ref(), link)) }).await;
             this.update(cx, |this, cx| {
                 this.saving = false;
                 match r {
@@ -374,7 +350,7 @@ impl LinkPanel {
     fn state_name(&self, column: &str) -> Option<String> {
         let id = &self.map.iter().find(|(c, _)| c == column)?.1;
         let Load::Got(all) = &self.states else { return None };
-        all.iter().find(|s| s.id == *id).map(state_text)
+        all.iter().find(|s| s.id == *id).map(desk::state_text)
     }
 
     fn waiting(t: &Tokens, text: String) -> AnyElement {
@@ -405,35 +381,6 @@ impl LinkPanel {
             .child(Button::new(id, tr!("connect-retry")).outline().sm().on_click(cx.listener(move |this, _, _, cx| again(this, cx))))
             .into_any_element()
     }
-}
-
-/// «Etiqueta «doing»» for a label, or the state's own name.
-fn state_text(s: &State) -> String {
-    if s.id.starts_with("label:") { tr!("connect-state-label", name = s.name.as_str()) } else { s.name.clone() }
-}
-
-fn write_link(s: &mut folio_store::Store, page: &str, board: &str, old: Option<&linked::Link>, link: Option<linked::Link>) -> anyhow::Result<()> {
-    let mut blocks = s.load_blocks(page)?;
-    // Another place, or none: the cards of the old one stay, as tasks of this page only.
-    let gone = old.filter(|o| link.as_ref().is_none_or(|l| l.conn != o.conn || l.place.id != o.place.id));
-    for (id, base, text) in gone.map(|o| sync::forget(&blocks, o)).unwrap_or_default() {
-        s.edit_block_text(page, &id, &base, &text)?;
-        if let Some(b) = blocks.iter_mut().find(|b| b.id == id) {
-            b.text = text;
-        }
-    }
-    let Some(b) = blocks.iter().find(|b: &&Block| b.id == board) else { anyhow::bail!("the board is gone") };
-    let base = b.text.clone();
-    let link = link.map(|mut l| {
-        if l.create && (gone.is_some() || old.is_none_or(|o| !o.create)) {
-            sync::set_apart(&mut l, &blocks);
-        }
-        l
-    });
-    if let Some(text) = linked::with_link(&base, link.as_ref()).filter(|t| *t != base) {
-        s.edit_block_text(page, board, &base, &text)?;
-    }
-    Ok(())
 }
 
 impl gpui::Render for LinkPanel {
@@ -470,17 +417,13 @@ impl gpui::Render for LinkPanel {
 
         let mut body = div().w_full().flex().flex_col().gap(t.space_3_5);
         if self.conns.len() > 1 {
-            let text = self.who().map(conn_text).unwrap_or_default();
+            let text = self.who().map(Conn::text).unwrap_or_default();
             let list = |this: &Self, cx: &mut Context<Self>| {
-                this.conns.iter().enumerate().map(|(i, c)| this.row(&t, format!("lk-c-{i}").into(), conn_text(c), this.conn == Some(i), cx, move |this, cx| this.pick_conn(i, cx))).collect()
+                this.conns.iter().enumerate().map(|(i, c)| this.row(&t, format!("lk-c-{i}").into(), c.text(), this.conn == Some(i), cx, move |this, cx| this.pick_conn(i, cx))).collect()
             };
             body = body.child(div().child(label(tr!("connect-panel-conn"))).child(self.choice(&t, "conn", Open::Conn, text, true, list, false, cx)));
         }
-        let place_word = match self.who().map(|c| c.service) {
-            Some(folio_connect::Service::GitHub) => tr!("connect-panel-repo"),
-            Some(folio_connect::Service::Trello) => tr!("connect-panel-board"),
-            _ => tr!("connect-panel-project"),
-        };
+        let place_word = desk::place_word(self.who().map_or(folio_connect::Service::Jira, |c| c.service));
         body = body.child(div().child(label(place_word)).child(match &self.places {
             Load::Asking => Self::waiting(&t, tr!("connect-panel-asking")),
             Load::Failed(e) => Self::problem(&t, "lk-again-p", &e.clone(), cx, |this, cx| {
@@ -528,9 +471,7 @@ impl gpui::Render for LinkPanel {
                             .ok();
                         }))
                     };
-                    let (gh, gl) = (service == Some(folio_connect::Service::GitHub), service == Some(folio_connect::Service::GitLab));
-                    if gh || gl {
-                        let text = if gh { tr!("connect-panel-pulls") } else { tr!("connect-panel-merges") };
+                    if let Some(text) = service.and_then(desk::pulls_word) {
                         body = body.child(switch("lk-pulls", text, self.pulls, |this, v| this.pulls = v, cx));
                     }
                     let mut cols = div().w_full().flex().flex_col().gap(t.space_2).child(label(tr!("connect-panel-columns", name = service.map(|s| s.name()).unwrap_or(""))));
@@ -546,7 +487,7 @@ impl gpui::Render for LinkPanel {
                             let mut rows = vec![this.row(&t, "lk-s-none".into(), tr!("connect-panel-nothing"), now.is_none(), cx, move |this, cx| this.pick_state(&c0, None, cx))];
                             for s in states {
                                 let (c1, sid) = (cid.clone(), s.id.clone());
-                                rows.push(this.row(&t, format!("lk-s-{}", s.id).into(), state_text(&s), now.as_ref() == Some(&s.id), cx, move |this, cx| this.pick_state(&c1, Some(sid.clone()), cx)));
+                                rows.push(this.row(&t, format!("lk-s-{}", s.id).into(), desk::state_text(&s), now.as_ref() == Some(&s.id), cx, move |this, cx| this.pick_state(&c1, Some(sid.clone()), cx)));
                             }
                             rows
                         };
@@ -596,12 +537,7 @@ impl crate::kanban_board::BoardView {
         let st = super::links(cx).filter(|_| mine).map(|x| x.read(cx).status(&b.page, &b.block)).unwrap_or_default();
         let bad = st.error.is_some();
         let (fg, bg) = if bad { (t.danger_text, t.danger_soft) } else { (t.accent_text, t.accent_soft) };
-        let place = if l.place.name.is_empty() { l.service.name().to_string() } else { l.place.name.clone() };
-        let text = match st.at.filter(|_| !bad) {
-            Some(at) => format!("{place} · {}", ago(super::now_ms() - at)),
-            None if bad => format!("{place} · {}", tr!("connect-pill-bad")),
-            None => place,
-        };
+        let text = st.line(l, super::now_ms());
         let tip = st.error.clone().unwrap_or_else(|| if mine { tr!("connect-pill-tip", name = l.service.name()) } else { tr!("connect-panel-not-yours") });
         let pill = folio_ui::tap("kb-link")
             .h(t.control_sm)
@@ -646,28 +582,8 @@ impl crate::kanban_board::BoardView {
             div().flex_none().px(t.space_2).py(px(1.)).rounded(t.radius_full).bg(t.danger_soft).text_size(t.text_xs).text_color(t.danger_text).child(tr!("connect-clash"))
         }));
         let Some(c) = e.clash.as_ref().filter(|_| !ghost) else { return (Some(line.into_any_element()), None) };
-        let d = &card.data;
-        let none = || tr!("common-none");
-        let prio = |p: Option<folio_store::TaskPriority>| p.map(kanban::priority_key).and_then(|k| folio_interop::task_block::PRIORITY_CHOICES.iter().find(|(x, _)| *x == k)).map_or_else(none, |(_, l)| folio_i18n::tr_static(l).to_string());
-        let mut two = Vec::new();
-        if let Some(x) = &c.title {
-            two.push((d.title.clone(), x.clone()));
-        }
-        if let Some((_, name)) = &c.state {
-            let col = self.data.config.columns.get(kanban::column_of(card, &self.data.config.columns)).map(|c| c.label()).unwrap_or_default();
-            two.push((col, name.clone()));
-        }
-        if let Some(p) = c.priority {
-            two.push((prio(d.priority), prio(p)));
-        }
-        if let Some(x) = &c.due {
-            two.push((d.due_date().unwrap_or_else(none), x.clone().unwrap_or_else(none)));
-        }
-        if c.body.is_some() {
-            two.push((tr!("connect-clash-text"), tr!("connect-clash-other-text")));
-        }
+        let (here, there) = desk::clash_text(card, c, &self.data.config.columns);
         let service = e.service.name();
-        let (here, there): (Vec<String>, Vec<String>) = two.into_iter().unzip();
         let say = |s: String| div().text_size(t.text_xs).text_color(t.text_muted).child(s);
         let button = |id: &str, text: String, here: bool| {
             let key = card.key.clone();
@@ -682,24 +598,12 @@ impl crate::kanban_board::BoardView {
             .flex_col()
             .gap(t.space_0_5)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(say(tr!("connect-clash-here", text = here.join(" · "))))
-            .child(say(tr!("connect-clash-there", name = service, text = there.join(" · "))))
+            .child(say(tr!("connect-clash-here", text = here)))
+            .child(say(tr!("connect-clash-there", name = service, text = there)))
             .child(div().pt(t.space_1_5).flex().gap(t.space_2).child(button("here", tr!("connect-clash-keep-here"), true)).child(button("there", service.to_string(), false)));
         let clash = slide_in(clash, SharedString::from(format!("kx-in-{}", card.key)), t, Edge::Top, px(4.), t.motion_base);
         (Some(line.into_any_element()), Some(clash.into_any_element()))
     }
-}
-
-fn ago(ms: i64) -> String {
-    match ms.max(0) / 60_000 {
-        0 => tr!("connect-ago-now"),
-        m @ 1..60 => tr!("connect-ago-min", n = m),
-        m => tr!("connect-ago-hours", n = m / 60),
-    }
-}
-
-fn conn_text(c: &Conn) -> String {
-    if c.name.is_empty() { c.service.name().to_string() } else { format!("{} · {}", c.service.name(), c.name) }
 }
 
 impl FolioApp {

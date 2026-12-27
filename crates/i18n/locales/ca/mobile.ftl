@@ -45,7 +45,6 @@ mobile-task-no-date = Sense data
 mobile-add = Afegeix
 mobile-today = Avui
 mobile-today-none = Res per a avui
-mobile-recent = Recents
 mobile-recent-none = Encara no hi ha pàgines
 mobile-done-tasks = Fetes
 mobile-tasks-none = No hi ha tasques
@@ -621,7 +620,6 @@ mobile-canvas-turn = Gira
 mobile-canvas-tip-from = Punta al principi
 mobile-canvas-tip-to = Punta al final
 mobile-task-about = Descripció
-mobile-task-rich = Té format: es canvia a l'escriptori.
 mobile-task-tag = Afegeix una etiqueta
 mobile-kanban-count = { $n ->
     [one] 1 tasca
@@ -825,3 +823,10 @@ mobile-quill-apps-left-out = { $count ->
         [one] Un no s’ha afegit: és un programa d’ordinador.
        *[other] { $count } no s’han afegit: són programes d’ordinador.
     }
+mobile-music-nowhere = Obre Spotify en aquest telèfon o en un altre equip.
+mobile-music-phone = Aquest telèfon
+mobile-music-others = Sona en altres aplicacions
+mobile-music-others-text = YouTube Music, pòdcasts… Android demana permís per veure els avisos: Folio només mira què sona.
+mobile-music-allow = Dona permís
+mobile-music-open = Obre Spotify en aquest telèfon
+mobile-music-step-tip = Millor des d'un ordinador: es fa una sola vegada.

@@ -27,6 +27,7 @@ folio-meeting = { path = "../meeting" }
 # Import and export (Markdown, HTML, PDF, Notion ZIP).
 folio-interop = { path = "../interop" }
 folio-connect = { path = "../connect" }
+folio-accounts = { path = "../accounts" }
 folio-weather.workspace = true
 # Build-time identity (Folio / Folio Nightly / Folio (desarrollo)) and updates.
 folio-update = { path = "../update" }
