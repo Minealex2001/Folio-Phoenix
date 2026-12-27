@@ -41,7 +41,7 @@ const LATE_MS: i64 = 5 * 60_000;
 /// «Seguir 15 min».
 const SNOOZE_MS: i64 = 15 * 60_000;
 /// The provider of Folio's own events.
-pub const PROVIDER_OWN: &str = "folio";
+pub use folio_quill::voices::{PROVIDER_OWN, attendees};
 
 // ------------------------------------------------------------------------------ the event
 
@@ -270,9 +270,6 @@ pub fn notes_dest(cx: &App) -> Dest {
     if crate::meeting_prefs::get(cx).cal_notes_new_tab { Dest::NewTab } else { Dest::Current }
 }
 
-/// How far from its old time a moved occurrence is looked for.
-const MOVED_DAYS: i64 = 60;
-
 /// A time taken out of a series with «Solo este» (moved or changed) becomes an event of its own, with a
 /// new id: the note made for that time follows it. Among `candidates` (calendar, id, data: events that
 /// do not repeat, of the same calendar or account), the one with the series' title closest to the old
@@ -287,7 +284,7 @@ pub fn replacement<'a>(master: &ItemData, was: Wall, candidates: impl IntoIterat
         .into_iter()
         .filter(|(_, _, d)| d.rrule.is_none() && d.title.trim() == title)
         .map(|(cal, id, d)| (cal.to_string(), id.to_string(), d.start.to_wall(offset_at)))
-        .filter(|(_, _, start)| (start.day - was.day).abs() <= MOVED_DAYS)
+        .filter(|(_, _, start)| (start.day - was.day).abs() <= folio_quill::voices::MOVED_DAYS)
         .min_by_key(|(_, _, start)| (start.to_ms() - was.to_ms()).abs())
 }
 
@@ -301,7 +298,7 @@ fn note_index(store: &folio_store::Store) -> Result<NoteIndex> {
     for (page_id, m) in &metas {
         let Some(e) = &m.external else { continue };
         let Some(was) = e.start_ms.map(Wall::from_ms) else { continue };
-        let (from, to) = (was.day - MOVED_DAYS, was.day + MOVED_DAYS + 1);
+        let (from, to) = (was.day - folio_quill::voices::MOVED_DAYS, was.day + folio_quill::voices::MOVED_DAYS + 1);
         let found = if e.provider == PROVIDER_OWN {
             let Some(master) = store.cal_get_event(&e.id)? else { continue };
             let events = store.cal_events_between(from, to)?;
@@ -318,20 +315,6 @@ fn note_index(store: &folio_store::Store) -> Result<NoteIndex> {
         }
     }
     Ok(ix)
-}
-
-/// The people invited to the event a meeting came from (names to offer for its speakers). Folio's own
-/// events have none; an event no longer in the calendar gives none. Blocking.
-pub fn attendees(store: &folio_store::Store, e: &External) -> Vec<String> {
-    if e.provider == PROVIDER_OWN {
-        return Vec::new();
-    }
-    let Some(cal) = e.calendar.as_deref() else { return Vec::new() };
-    let items = match e.start_ms.map(Wall::from_ms) {
-        Some(w) => store.cal_source_items_between(w.day - MOVED_DAYS, w.day + MOVED_DAYS + 1),
-        None => store.cal_source_items_all(),
-    };
-    items.ok().into_iter().flatten().find(|(sid, it)| sid == cal && it.external_id == e.id).map(|(_, it)| it.data.attendees).unwrap_or_default()
 }
 
 // ------------------------------------------------------------------------------ what falls due

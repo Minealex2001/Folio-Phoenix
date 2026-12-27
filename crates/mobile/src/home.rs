@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn a_phone_is_told_only_what_it_has() {
-        assert!(home_pieces().iter().all(|p| p.key != "music" && p.key != "links"));
+        assert_eq!(home_pieces().len(), HomePart::ALL.len());
         for d in 0..12 {
             assert!(!home_tip(d).contains('['));
         }

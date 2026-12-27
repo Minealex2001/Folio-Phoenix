@@ -66,6 +66,7 @@ sealed interface Place {
     data object CalLinks : Place
     data class CalAccount(val id: String) : Place
     data object Links : Place
+    data object Voices : Place
     data class Paper(val page: String, val block: String, val hash: String, val name: String) : Place
     data object Music : Place
     data object MusicSetup : Place

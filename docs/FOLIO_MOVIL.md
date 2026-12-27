@@ -245,12 +245,18 @@ antes «Permitir ajustes restringidos» en la ficha de la aplicación. Sin proba
 - **Solo el micrófono**, 16 kHz mono. `Recorder` es un servicio en primer plano de tipo `microphone` (`dataSync` si solo transcribe): sigue con la pantalla
   apagada, con pausa y parar en su aviso, que nunca dice el título. En pausa suelta el micrófono. Si otra app lo tiene, Android da silencio y se dice.
 - **Modelos** Base (81 MB), Small (190 MB) y Tiny (77 MB) en Ajustes › Reuniones, los oficiales y comprobados por SHA-256. Sin modelo se graba igual y se
-  transcribe después. Procesadores sin `dotprod` y `fp16` solo graban. No separa hablantes (sherpa-onnx no está en el móvil).
+  transcribe después. Procesadores sin `dotprod` y `fp16` solo graban.
+- **Hablantes** (2026-12-27, `crates/mobile/src/voices.rs`): al acabar, las voces del micrófono se separan con sherpa-onnx, como en el PC
+  las del sistema (`folio_meeting::sherpa`, común; `session::Split` dice de qué pista). Sus dos modelos (36 MB) se descargan en Ajustes ›
+  Reuniones. En la reunión, tarjeta «Voces»: oír unos segundos, poner nombre (y recordar la voz), «¿Es Ana?» y deshacer. «Voces conocidas»
+  (`Place.Voices`): cambiar nombre, fusionar, olvidar. Lo que decide es de `folio_quill::voices`. Los cuatro interruptores se comparten
+  entre equipos (`meet/speakers`, `meet/voices…`). Las dos bibliotecas pesan unos 29 MB por procesador sin comprimir; las trae el
+  guion de `sherpa-onnx-sys` y Gradle las copia. Quill Cloud, si transcribe, dice él quién habla.
 - El audio y el texto se guardan en la libreta al acabar; mientras, en `<datos>/meetings/<id>`. **Ese audio en curso no va cifrado** (como en el escritorio):
   se borra al guardarse. Una libreta con contraseña no se cierra sola mientras se graba.
 - El resumen es siempre con el botón, con el modelo que use Quill en el teléfono.
 - Whisper para Android se compila con `android/cmake/android.toolchain.cmake`: la caja `cmake` no pasa las variables `ANDROID_*`.
-- Pruebas: `--test meetings` (las palabras salen de `<datos>/ears.txt`), `Pictures.meetings` y, con Whisper de verdad,
+- Pruebas: `--test meetings` (las palabras salen de `<datos>/ears.txt`; con `<datos>/voices.txt`, quién habla se sabe por el volumen), `Pictures.meetings`, `Pictures.voices` y, con Whisper de verdad,
   `FOLIO_EAR_SAMPLE=<wav de 16 kHz mono> cargo test -p folio-mobile --features whisper --test meetings whisper`. **Sin probar en un teléfono:** el micrófono,
   la velocidad y la batería.
 

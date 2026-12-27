@@ -6,6 +6,7 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -88,6 +89,7 @@ import app.folio.Starting
 import app.folio.clock
 import app.folio.core.AudioLook
 import app.folio.core.EarModel
+import app.folio.core.EarVoices
 import app.folio.core.Ears
 import app.folio.core.Lost
 import app.folio.core.MeetingHint
@@ -96,10 +98,14 @@ import app.folio.core.MeetingLook
 import app.folio.core.MeetingMark
 import app.folio.core.MeetingSeen
 import app.folio.core.MeetingTalk
+import app.folio.core.MeetingVoice
 import app.folio.core.Problem
 import app.folio.core.RecordLook
+import app.folio.core.SavedVoice
 import app.folio.core.Summing
 import app.folio.core.Turn
+import app.folio.core.VoiceLook
+import app.folio.core.VoicesBack
 import app.folio.core.tr
 import app.folio.core.trWith
 import app.folio.live
@@ -445,6 +451,7 @@ fun RecordScreen(phone: Phone) {
         } else {
             val done by animateFloatAsState(n.done, label = "done")
             LinearProgressIndicator({ done }, Modifier.padding(26.dp, 22.dp, 26.dp, 10.dp).fillMaxWidth(), colors.accent, colors.chip)
+            if (n.voices) Text(tr("meet-page-step-speakers"), color = colors.second, style = MaterialTheme.typography.labelMedium)
             if (n.far) Text(if (n.parts == 0u) tr("meet-far-starting") else trOf("meet-far-part", "n" to n.part, "of" to n.parts), color = colors.second, style = MaterialTheme.typography.labelMedium)
             Text(tr("mobile-meet-leave"), Modifier.padding(horizontal = 26.dp), colors.faint, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
             if (n.far) TextBtn(tr("meet-far-stop")) { meets.stopHearing() }
@@ -508,7 +515,7 @@ fun Going(phone: Phone, modifier: Modifier) {
         val shape = RoundedCornerShape(22.dp)
         Row(Modifier.shadow(10.dp, shape).clip(shape).background(colors.raised).border(1.dp, colors.lineStrong, shape).clickable(role = Role.Button) { phone.go(Place.Recording) }.height(44.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(9.dp).clip(CircleShape).background(if (l.look == RecordLook.RECORDING) Red else colors.faint))
-            Text(tr(when (l.look) { RecordLook.RECORDING -> "mobile-recording"; RecordLook.PAUSED -> "mobile-record-paused"; else -> if (l.hears || l.far) "mobile-transcribing" else "mobile-meet-keeping" }), Modifier.padding(start = 9.dp), colors.strong, style = MaterialTheme.typography.labelLarge)
+            Text(tr(when (l.look) { RecordLook.RECORDING -> "mobile-recording"; RecordLook.PAUSED -> "mobile-record-paused"; else -> if (l.voices) "meet-page-step-speakers" else if (l.hears || l.far) "mobile-transcribing" else "mobile-meet-keeping" }), Modifier.padding(start = 9.dp), colors.strong, style = MaterialTheme.typography.labelLarge)
             Text(if (l.look.live) clock(l.elapsedMs) else "${(l.done * 100).toInt()} %", Modifier.padding(start = 9.dp), colors.second, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
         }
     }
@@ -567,6 +574,8 @@ fun MeetingScreen(phone: Phone, at: Place.Meeting) {
     var adding by remember { mutableStateOf(false) }
     // What is looked for in the words. `null`: nothing.
     var seek by remember { mutableStateOf<String?>(null) }
+    // Until where a sample of a voice is heard.
+    var until by remember { mutableStateOf<Pair<String, Long>?>(null) }
     LaunchedEffect(at, read, phone.files, phone.meetings) {
         try {
             val (s, a) = withContext(phone.calls) { nb.meeting(at.page, at.block).let { it to if (it.audio == AudioLook.HERE && player == null) runCatching { nb.meetingAudio(at.page, at.block) }.getOrNull() else null } }
@@ -580,6 +589,7 @@ fun MeetingScreen(phone: Phone, at: Place.Meeting) {
         }
     }
     LaunchedEffect(Unit) { phone.quill.look() }
+    LaunchedEffect(player?.at, player?.playing) { val u = until; val p = player; if (u != null && p != null) { if (!p.playing) until = null else if (p.at >= u.second) { p.pause(); until = null } } }
     DisposableEffect(Unit) { onDispose { player?.pause(); summing?.first?.cancel() } }
     fun change(f: app.folio.core.Notebook.() -> Unit) = phone.call(f = { nb.f() }, then = { read++; phone.look() })
     fun sum() {
@@ -669,6 +679,13 @@ fun MeetingScreen(phone: Phone, at: Place.Meeting) {
             if (s.look == MeetingLook.SUMMED) item { Summary(s, player, ::sum.takeIf { s.writable && summing == null }) { i -> change { meetingTask(at.page, at.block, i.toUInt()) } } }
             if (s.turns.isNotEmpty()) item { AskQuill { phone.quill.about(at.page, it) } }
             if (talk.isNotEmpty()) item { Talk(talk) }
+            if (s.voices.isNotEmpty()) item {
+                Voices(s, player != null, until?.first, { v ->
+                    val p = player ?: return@Voices
+                    if (until?.first == v.speaker) p.pause()
+                    else { p.pause(); p.seek(v.fromMs ?: 0); p.toggle(); until = v.speaker to (v.toMs ?: 0) }
+                }, { speaker = it.label }) { v, yes -> change { when (yes) { true -> voiceYes(at.page, at.block, v.speaker); false -> voiceNo(at.page, at.block, v.speaker); null -> voiceBack(at.page, at.block, v.speaker) } } }
+            }
             if (hints.isNotEmpty() && s.writable) item { Hints(hints) { h, yes -> change { meetingHint(at.page, at.block, h.label, yes) } } }
             if (s.turns.isNotEmpty()) item { Heading(tr("mobile-meet-words")) }
             itemsIndexed(s.turns) { i, t -> Said1(t, i == 0 || s.turns[i - 1].speaker != t.speaker, player, s.writable, { speaker = t.speaker }) { editing = i } }
@@ -686,7 +703,11 @@ fun MeetingScreen(phone: Phone, at: Place.Meeting) {
     if (adding) MarkSheet(null, player?.at ?: 0, { adding = false }) { kind, words -> change { meetingMark(at.page, at.block, player?.at ?: 0, kind, words) } }
     marking?.let { k -> MarkSheet(k, k.atMs, { marking = null }) { kind, words -> change { meetingRemark(at.page, at.block, k.id, kind, words) } } }
     player?.let { p -> if (cutting) CutSheet(p.length, p.at, { cutting = false }) { from, to -> p.pause(); player = null; change { meetingCut(at.page, at.block, from, to) } } }
-    speaker?.let { w -> Ask(tr("mobile-meet-who"), w, { speaker = null }) { change { meetingSpeaker(at.page, at.block, w, it) } } }
+    speaker?.let { w ->
+        val v = s?.voices?.firstOrNull { it.label == w }
+        if (v == null) Ask(tr("mobile-meet-who"), w, { speaker = null }) { change { meetingSpeaker(at.page, at.block, w, it) } }
+        else WhoSheet(phone, v, { speaker = null }) { name, keep -> change { voiceName(at.page, at.block, v.speaker, name, keep) } }
+    }
     if (dropping && s != null) DropMeeting(s.title, { dropping = false }) { player?.pause(); phone.dropMeeting(at.page, at.block) }
     if (silencing) Sheet({ silencing = false }) {
         Text(tr("mobile-meet-silence"), color = colors.strong, style = MaterialTheme.typography.titleLarge)
@@ -852,7 +873,176 @@ fun EarsScreen(phone: Phone) {
             }
         }
         Text(tr("mobile-ear-where"), Modifier.padding(top = 10.dp, start = 2.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+        VoicesPart(phone, again) { f -> act(f) }
         Heading(tr("mobile-ear-language"))
         PickOne(listOf(tr("mobile-ear-any")) + LANGUAGES.map { it.second }, TONGUES.indexOf(e.language).coerceAtLeast(0)) { act { earLanguage(TONGUES[it]) } }
+    }
+}
+
+// ------------------------------------------------------------------ who speaks
+
+/** Who was told by the voice: named, asked for or nobody yet. */
+@Composable
+private fun Voices(s: MeetingSeen, sounds: Boolean, playing: String?, onHear: (MeetingVoice) -> Unit, onName: (MeetingVoice) -> Unit, onSay: (MeetingVoice, Boolean?) -> Unit) = Column {
+    Heading(tr("meet-page-voices-title"), s.voices.count { it.look == VoiceLook.KNOWN || it.look == VoiceLook.NAMED }.let { if (it == s.voices.size) tr("meet-page-voices-all-named") else trOf("meet-page-voices-named-of", "named" to it, "total" to s.voices.size) })
+    Card {
+        s.voices.forEachIndexed { i, v ->
+            if (i > 0) Divide(14.dp)
+            var menu by remember { mutableStateOf(false) }
+            val maybe = v.look == VoiceLook.MAYBE && s.writable
+            Column(Modifier.animateContentSize()) {
+                val state = tr(when (v.look) {
+                    VoiceLook.KNOWN -> "meet-page-voices-st-recognised"
+                    VoiceLook.NAMED -> if (v.name != null) "meet-page-voices-st-confirmed" else "meet-page-voices-st-named"
+                    VoiceLook.SHORT -> "meet-page-voices-st-short"
+                    VoiceLook.MAYBE, VoiceLook.NEW -> "meet-page-voices-st-new"
+                })
+                Item(v.label, if (maybe) trOf("meet-page-voices-maybe", "name" to v.name.orEmpty()) else state, { if (s.writable) onName(v) }, lead = {
+                    val on = playing == v.speaker
+                    if (sounds && v.fromMs != null) IconBtn(if (on) "pause" else "play", tr(if (on) "meet-page-voices-tip-stop" else "meet-page-voices-tip-listen") + " · " + v.label, size = 40.dp) { onHear(v) } else Lead("user")
+                }) {
+                    if (s.writable && (v.undo || v.look == VoiceLook.KNOWN)) Box {
+                        IconBtn("ellipsis", tr("mobile-more") + " · " + v.label, size = 40.dp) { menu = true }
+                        DropdownMenu(menu, { menu = false }, containerColor = colors.raised) {
+                            if (v.look == VoiceLook.KNOWN) Item(trOf("meet-page-voices-not", "name" to v.label), null, { menu = false; onSay(v, false) })
+                            if (v.undo) Item(tr("mobile-undo"), null, { menu = false; onSay(v, null) })
+                        }
+                    }
+                }
+                if (maybe) Row(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp)) {
+                    Btn(tr("meet-page-voices-yes")) { onSay(v, true) }
+                    Btn(tr("meet-page-voices-no"), primary = false) { onSay(v, false) }
+                    TextBtn(tr("meet-page-voices-other")) { onName(v) }
+                }
+            }
+        }
+    }
+}
+
+/** Who it is: written, or one of the saved voices. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WhoSheet(phone: Phone, v: MeetingVoice, onClose: () -> Unit, onDone: (String, Boolean) -> Unit) {
+    var text by remember { mutableStateOf(if (v.look == VoiceLook.KNOWN || v.look == VoiceLook.NAMED) v.label else "") }
+    var keep by remember { mutableStateOf(phone.likes.keepVoices) }
+    var saved by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(Unit) { saved = withContext(phone.calls) { runCatching { phone.notebook?.voices().orEmpty().map { it.name }.distinct().take(8) }.getOrDefault(emptyList()) } }
+    fun done(t: String) { if (t.isNotBlank()) { onClose(); onDone(t, keep && v.look != VoiceLook.SHORT) } }
+    Sheet(onClose) {
+        SheetTitle(v.label, if (v.look == VoiceLook.SHORT) tr("meet-page-voices-st-short") else null)
+        Field(text, tr("mobile-meet-who"), focus = true, onDone = { done(text) }) { text = it }
+        if (saved.isNotEmpty()) FlowRow(Modifier.padding(top = 10.dp), Arrangement.spacedBy(7.dp), Arrangement.spacedBy(7.dp)) { for (n in saved) Chip(n, on = n == text) { text = n } }
+        if (v.look != VoiceLook.SHORT) {
+            Switch(tr("meet-voices-remember-pop"), null, keep) { keep = it }
+            AnimatedVisibility(keep) { Text(tr("meet-voices-privacy-biometric"), color = colors.faint, style = MaterialTheme.typography.bodySmall) }
+        }
+        Btn(tr("common-save"), Modifier.padding(top = 14.dp).fillMaxWidth(), enabled = text.isNotBlank()) { done(text) }
+    }
+}
+
+/** Telling who speaks, among how it hears. */
+@Composable
+private fun VoicesPart(phone: Phone, again: Int, act: (app.folio.core.Folio.() -> Unit) -> Unit) {
+    val app = phone.getApplication<app.folio.FolioPhone>()
+    val likes = phone.likes
+    var e by remember { mutableStateOf<EarVoices?>(null) }
+    LaunchedEffect(again) { do { e = withContext(Dispatchers.IO) { app.folio.earVoices() }; delay(500) } while (e?.going == true) }
+    Heading(tr("meet-settings-page-speakers"))
+    Card {
+        Switch(tr("meet-settings-split-speakers"), tr("mobile-ear-split-sub"), likes.splitVoices) { likes.splitVoices(it); if (it && e?.ready == false && e?.going == false) act { earVoicesGet() } }
+        val v = e
+        AnimatedVisibility(likes.splitVoices && v != null) {
+            if (v != null) Column {
+                Divide(14.dp)
+                val part = if (v.bytes == 0uL) 0 else (v.done.toDouble() * 100 / v.bytes.toDouble()).toInt()
+                Item(tr("mobile-ear-split-models"), v.trouble ?: if (v.going) trOf("mobile-ear-coming", "part" to part) else trOf("mobile-ear-size", "n" to v.bytes.toLong() / 1_000_000), lead = { Lead("users") }) {
+                    when {
+                        v.going -> IconBtn("x", tr("mobile-cancel") + " · " + tr("mobile-ear-split-models")) { act { earVoicesStop() } }
+                        v.ready -> IconBtn("trash-2", tr("mobile-delete") + " · " + tr("mobile-ear-split-models")) { act { earVoicesDrop() } }
+                        else -> IconBtn("download", tr("mobile-ear-download") + " · " + tr("mobile-ear-split-models")) { act { earVoicesGet() } }
+                    }
+                }
+                AnimatedVisibility(v.going) { LinearProgressIndicator({ part / 100f }, Modifier.padding(14.dp, 0.dp, 14.dp, 12.dp).fillMaxWidth(), colors.accent, colors.chip) }
+                if (phone.notebook != null) { Divide(14.dp); Item(tr("meet-voices-section-title"), onClick = { phone.go(Place.Voices) }, lead = { Lead("user") }) { Glyph("chevron-right", null, size = 18.dp, tint = colors.faint) } }
+            }
+        }
+    }
+}
+
+/** «Voces conocidas», of the notebook that is open. */
+@Composable
+fun VoicesScreen(phone: Phone) {
+    val nb = phone.notebook ?: return
+    val c = LocalContext.current
+    val likes = phone.likes
+    val scope = rememberCoroutineScope()
+    var read by remember { mutableIntStateOf(0) }
+    var all by remember { mutableStateOf<List<SavedVoice>?>(null) }
+    var one by remember { mutableStateOf<SavedVoice?>(null) }
+    var naming by remember { mutableStateOf<SavedVoice?>(null) }
+    var merging by remember { mutableStateOf<SavedVoice?>(null) }
+    var dropping by remember { mutableStateOf(false) }
+    var back by remember { mutableStateOf<Pair<String, VoicesBack>?>(null) }
+    var player by remember { mutableStateOf<Player?>(null) }
+    var playing by remember { mutableStateOf<SavedVoice?>(null) }
+    LaunchedEffect(read, phone.meetings) { all = withContext(phone.calls) { runCatching { nb.voices() }.getOrNull() } }
+    LaunchedEffect(back) { if (back != null) { delay(8000); back = null } }
+    LaunchedEffect(player?.at, player?.playing) { val p = player; val v = playing; if (p != null && v != null && (!p.playing || p.at >= v.toMs)) { p.pause(); player = null; playing = null } }
+    DisposableEffect(Unit) { onDispose { player?.pause() } }
+    fun <T> act(f: app.folio.core.Notebook.() -> T, then: (T) -> Unit = {}) = phone.call(f = { nb.f() }, then = { read++; then(it) })
+    fun hear(v: SavedVoice) {
+        val same = playing?.id == v.id
+        player?.pause(); player = null; playing = null
+        val (p, b) = (v.page ?: return) to (v.block ?: return)
+        if (!same) scope.launch {
+            val a = withContext(phone.calls) { runCatching { nb.meetingAudio(p, b) }.getOrNull() } ?: run { phone.notice = app.folio.core.tr("meet-voices-sample-missing"); return@launch }
+            player = Player(c, a).also { it.seek(v.fromMs); it.toggle() }
+            playing = v
+        }
+    }
+    Screen(tr("meet-voices-section-title"), phone::goBack) {
+        Card {
+            Switch(tr("meet-voices-recognise"), null, likes.knowVoices) { likes.knowVoices(it) }
+            Divide(14.dp)
+            Switch(tr("meet-voices-offer"), null, likes.keepVoices) { likes.keepVoices(it) }
+            Divide(14.dp)
+            Switch(tr("meet-voices-attendees"), null, likes.guestsFirst) { likes.guestsFirst(it) }
+        }
+        val list = all ?: return@Screen
+        Heading(tr("meet-voices-in-notebook"))
+        AnimatedVisibility(back != null) {
+            back?.let { (say, b) -> Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) { Text(say, Modifier.weight(1f), colors.second, style = MaterialTheme.typography.bodyMedium); TextBtn(tr("mobile-undo")) { back = null; act({ voicesRestore(b) }) } } }
+        }
+        if (list.isEmpty()) Text(tr("meet-voices-empty-body"), Modifier.padding(top = 4.dp), colors.faint, style = MaterialTheme.typography.bodyMedium)
+        else Card {
+            list.forEachIndexed { i, v ->
+                if (i > 0) Divide(14.dp)
+                Item(v.name, listOfNotNull(tr("meet-voices-learning").takeIf { v.learning }, v.facts, v.heard).joinToString(" · "), { one = v }, lead = {
+                    val on = playing?.id == v.id
+                    if (v.page != null) IconBtn(if (on) "pause" else "play", tr(if (on) "meet-voices-stop" else "meet-voices-listen") + " · " + v.name, size = 40.dp) { hear(v) } else Lead("user")
+                })
+            }
+        }
+        if (list.isNotEmpty()) Btn(tr("meet-voices-forget-all"), Modifier.padding(top = 14.dp), "trash-2", primary = false) { dropping = true }
+        Text(tr("meet-voices-privacy-body"), Modifier.padding(top = 16.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+        Text(tr("meet-voices-privacy-biometric"), Modifier.padding(top = 6.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+    }
+    one?.let { v -> Sheet({ one = null }) {
+        SheetTitle(v.name, v.facts)
+        Item(tr("meet-voices-m-rename"), onClick = { one = null; naming = v }, lead = { Lead("pencil") })
+        if ((all?.size ?: 0) > 1) Item(tr("meet-voices-m-merge"), onClick = { one = null; merging = v }, lead = { Lead("users") })
+        val say = trOf("meet-voices-forgotten", "name" to v.name)
+        Item(tr("meet-voices-m-forget"), onClick = { one = null; act({ voiceForget(v.id) }) { back = say to it } }, danger = true, lead = { Lead("trash-2") })
+    } }
+    naming?.let { v -> Ask(tr("meet-voices-m-rename"), v.name, { naming = null }) { act({ voiceRename(v.id, it) }) } }
+    merging?.let { v -> Sheet({ merging = null }) {
+        SheetTitle(tr("meet-voices-m-merge"), v.name)
+        val say = trOf("meet-voices-merged", "name" to v.name)
+        for (o in all.orEmpty().filter { it.id != v.id }) Item(o.name, o.facts, { merging = null; act({ voicesMerge(v.id, o.id) }) { back = say to it } }, lead = { Lead("user") })
+    } }
+    if (dropping) Sheet({ dropping = false }) {
+        val what = all.orEmpty().size.let { if (it == 1) tr("meet-voices-confirm-all-one") else trOf("meet-voices-confirm-all-many", "n" to it) }
+        SheetTitle(tr("meet-voices-forget-all"), trOf("meet-voices-confirm-all", "what" to what, "nb" to nb.name()))
+        Btn(tr("meet-voices-forget-all"), Modifier.fillMaxWidth(), "trash-2") { dropping = false; act({ voicesForgetAll() }) }
     }
 }

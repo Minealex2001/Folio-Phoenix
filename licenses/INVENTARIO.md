@@ -13,7 +13,7 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 | folio | 592 | 619 | 724 | 561 | — |
 | folio-meeting-worker | 85 | 85 | 82 | — | — |
 | folio-llm-worker | 29 | 27 | 27 | — | — |
-| folio-android | — | — | — | — | 494 |
+| folio-android | — | — | — | — | 496 |
 | total (sin repetir) | | | | | 836 crates |
 
 ## Licencias elegidas (crates)
@@ -648,8 +648,8 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | sha1_smol | 1.0.1 | BSD-3-Clause | linux, windows | folio | https://github.com/mitsuhiko/sha1-smol |
 | sha2 | 0.10.9 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/RustCrypto/hashes |
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | todos | folio, folio-android, folio-meeting-worker | https://github.com/RustCrypto/hashes |
-| sherpa-onnx | 2.0.4 | Apache-2.0 | linux, macos, windows | folio-meeting-worker | https://github.com/k2-fsa/sherpa-onnx |
-| sherpa-onnx-sys | 2.0.4 | Apache-2.0 | linux, macos, windows | folio-meeting-worker | https://github.com/k2-fsa/sherpa-onnx |
+| sherpa-onnx | 2.0.4 | Apache-2.0 | android, linux, macos, windows | folio-android, folio-meeting-worker | https://github.com/k2-fsa/sherpa-onnx |
+| sherpa-onnx-sys | 2.0.4 | Apache-2.0 | android, linux, macos, windows | folio-android, folio-meeting-worker | https://github.com/k2-fsa/sherpa-onnx |
 | signal-hook-registry | 1.4.9 | MIT OR Apache-2.0 | linux | folio | https://github.com/vorner/signal-hook |
 | signature | 3.0.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/RustCrypto/traits |
 | simd-adler32 | 0.3.10 | MIT | todos | folio, folio-android | https://github.com/mcountryman/simd-adler32 |
@@ -972,27 +972,40 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | version_check | 0.9.5 | MIT/Apache-2.0 | linux, macos, web, windows |
 | folio-android | autocfg | 1.5.1 | Apache-2.0 OR MIT | android |
 | folio-android | bindgen | 0.72.1 | BSD-3-Clause | android |
+| folio-android | bzip2 | 0.4.4 | MIT/Apache-2.0 | android |
+| folio-android | bzip2 | 0.6.1 | MIT OR Apache-2.0 | android |
+| folio-android | bzip2-sys | 0.1.13+1.0.8 | MIT/Apache-2.0 | android |
 | folio-android | cc | 1.13.0 | MIT OR Apache-2.0 | android |
 | folio-android | cexpr | 0.6.0 | Apache-2.0/MIT | android |
 | folio-android | clang-sys | 1.9.1 | Apache-2.0 | android |
 | folio-android | cmake | 0.1.58 | MIT OR Apache-2.0 | android |
+| folio-android | deflate64 | 0.1.12 | MIT | android |
 | folio-android | find-msvc-tools | 0.1.17 | MIT OR Apache-2.0 | android |
 | folio-android | fs_extra | 1.3.0 | MIT | android |
 | folio-android | glob | 0.3.4 | MIT OR Apache-2.0 | android |
 | folio-android | jobserver | 0.1.35 | MIT OR Apache-2.0 | android |
+| folio-android | libbz2-rs-sys | 0.2.7 | bzip2-1.0.6 | android |
+| folio-android | lzma-rust2 | 0.25.0 | Apache-2.0 | android |
 | folio-android | minimal-lexical | 0.2.1 | MIT/Apache-2.0 | android |
 | folio-android | nom | 7.1.3 | MIT | android |
 | folio-android | openssl-src | 300.6.1+3.6.3 | MIT/Apache-2.0 | android |
 | folio-android | phf_codegen | 0.14.0 | MIT | android |
 | folio-android | pkg-config | 0.3.34 | MIT OR Apache-2.0 | android |
+| folio-android | ppmd-rust | 1.5.2 | CC0-1.0 OR MIT-0 | android |
 | folio-android | prettyplease | 0.2.37 | MIT OR Apache-2.0 | android |
+| folio-android | ring | 0.17.14 | Apache-2.0 AND ISC | android |
 | folio-android | rustc_version | 0.4.1 | MIT OR Apache-2.0 | android |
+| folio-android | sha1 | 0.11.0 | MIT OR Apache-2.0 | android |
 | folio-android | shlex | 1.3.0 | MIT OR Apache-2.0 | android |
 | folio-android | shlex | 2.0.1 | MIT OR Apache-2.0 | android |
 | folio-android | sqlcipher-src | 421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2 | MIT AND BSD-3-Clause AND blessing AND WTFPL | android |
 | folio-android | string_cache_codegen | 0.11.2 | MIT OR Apache-2.0 | android |
+| folio-android | ureq | 2.12.1 | MIT OR Apache-2.0 | android |
 | folio-android | vcpkg | 0.2.15 | MIT/Apache-2.0 | android |
 | folio-android | version_check | 0.9.5 | MIT/Apache-2.0 | android |
+| folio-android | webpki-roots | 0.26.11 | CDLA-Permissive-2.0 | android |
+| folio-android | xattr | 1.7.0 | MIT OR Apache-2.0 | android |
+| folio-android | zopfli | 0.8.4 | Apache-2.0 | android |
 | folio-meeting-worker | annotate-snippets | 0.11.5 | MIT OR Apache-2.0 | linux |
 | folio-meeting-worker | anstyle | 1.0.15 | MIT OR Apache-2.0 | linux |
 | folio-meeting-worker | bindgen | 0.72.1 | BSD-3-Clause | linux, macos, windows |
@@ -1231,7 +1244,6 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-android | rand_xorshift | 0.5.0 | MIT OR Apache-2.0 | android |
 | folio-android | rcgen | 0.14.12 | MIT OR Apache-2.0 | android |
 | folio-android | rfc6979 | 0.6.0 | Apache-2.0 OR MIT | android |
-| folio-android | ring | 0.17.14 | Apache-2.0 AND ISC | android |
 | folio-android | rsa | 0.10.0 | MIT OR Apache-2.0 | android |
 | folio-android | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | android |
 | folio-android | rusty-fork | 0.3.1 | MIT/Apache-2.0 | android |
@@ -1244,7 +1256,6 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-android | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | android |
 | folio-android | serde_with | 3.25.0 | MIT OR Apache-2.0 | android |
 | folio-android | serde_with_macros | 3.25.0 | MIT OR Apache-2.0 | android |
-| folio-android | sha1 | 0.11.0 | MIT OR Apache-2.0 | android |
 | folio-android | shake | 0.1.0 | MIT OR Apache-2.0 | android |
 | folio-android | smawk | 0.3.3 | MIT | android |
 | folio-android | spki | 0.8.1 | Apache-2.0 OR MIT | android |

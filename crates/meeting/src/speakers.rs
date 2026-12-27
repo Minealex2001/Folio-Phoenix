@@ -652,7 +652,7 @@ pub fn label_named(lines: Vec<Line>, plans: &[Vec<Piece>], texts: &HashMap<(i64,
     (lines, names)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "fake-voices"))]
 pub mod testing {
     use super::*;
 

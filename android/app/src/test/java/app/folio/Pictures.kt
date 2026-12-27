@@ -654,6 +654,65 @@ class Pictures {
         snap("media-pdf-marks")
     }
 
+    /** Two people in a meeting, told apart by their voice (here, by how loud they are). */
+    @Test
+    fun voices() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun until(what: String, f: () -> Boolean) { repeat(100) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        fun has(text: String) = screen.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        app.filesDir.resolve("ears.txt").writeText("Vale, entonces las tomateras van al fondo, donde da el sol.\nSí, pero falta decidir quién riega en agosto.\n")
+        app.filesDir.resolve("voices.txt").writeText("")
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        fun tone(ms: Int, by: Int) = ByteArray(ms * 32).also { b -> for (i in 0 until ms * 16) { val v = (kotlin.math.sin(i * .17) * by).toInt(); b[i * 2] = v.toByte(); b[i * 2 + 1] = (v shr 8).toByte() } }
+        fun hold(title: String): Place.Meeting {
+            val r = runBlocking { withContext(app.calls) { nb.meetingRecord(title, null, false) } }
+            for ((ms, by) in listOf(8000 to 9000, 1500 to 0, 7000 to 2500, 1500 to 0)) r.feed(tone(ms, by))
+            until("it is heard") { r.now().heard == 2u }
+            r.stop()
+            until("it ends") { r.now().look == RecordLook.DONE }
+            app.folio.recordingSeen()
+            return Place.Meeting(r.now().page, r.now().block)
+        }
+        screen.runOnUiThread { phone.likes.theme("dark"); phone.opened(nb) }
+        theme = "dark-"
+        val one = hold("El huerto en agosto")
+        screen.runOnUiThread { phone.go(one) }
+        until("who speaks is told") { has("Hablante 2") }
+        rest(1200)
+        snap("voices-new")
+        screen.onAllNodesWithText("Hablante 1")[1].performClick()
+        rest()
+        screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).onLast().performTextInput("Ana Ruiz")
+        rest(900)
+        snap("voices-who")
+        screen.onNodeWithText(tr("common-save")).performClick()
+        until("she has a name") { has("Ana Ruiz") }
+        // Another day, she is known.
+        val two = hold("El huerto en septiembre")
+        screen.runOnUiThread { phone.go(two) }
+        until("she is known") { has(tr("meet-page-voices-st-recognised")) }
+        rest(1200)
+        snap("voices-known")
+        screen.runOnUiThread { phone.go(Place.Voices) }
+        until("she is saved") { has("Ana Ruiz") && has(tr("meet-voices-recognise")) }
+        rest(900)
+        snap("voices-saved")
+        screen.onNodeWithText("Ana Ruiz").performScrollTo().performClick()
+        rest()
+        screen.onNodeWithText(tr("meet-voices-m-forget")).performClick()
+        until("she is not") { has(tr("meet-voices-empty-body")) }
+        snap("voices-forgotten")
+        screen.onNodeWithText(tr("mobile-undo")).performScrollTo().performClick()
+        until("she is back") { has("Ana Ruiz") }
+        screen.runOnUiThread { phone.go(Place.Ears) }
+        until("the switch is there") { has(tr("meet-settings-split-speakers")) }
+        rest(900)
+        screen.onNodeWithText(tr("meet-settings-split-speakers")).performScrollTo()
+        snap("voices-ears")
+    }
+
     /** Spotify, against one of here (its address, in `build.gradle.kts`). */
     @Test
     fun music() {

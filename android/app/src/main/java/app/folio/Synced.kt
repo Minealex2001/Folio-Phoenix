@@ -34,6 +34,10 @@ fun Likes.said(): List<Setting> {
         Setting("app/language", word(language, "")),
         Setting("meet/retention", word(keepSound, "always")),
         Setting("meet/skipSilence", if (skipSilence) "true" else ""),
+        Setting("meet/speakers", flag(splitVoices)),
+        Setting("meet/voicesRecognise", flag(knowVoices)),
+        Setting("meet/voicesRemember", flag(keepVoices)),
+        Setting("meet/voicesAttendeesFirst", flag(guestsFirst)),
         Setting("app/homeHeader/scene", word(scene, "hills")),
         Setting("app/homeHeader/tint", word(tint, "accent")),
         Setting("app/homeHeader/motion", flag(moving)),
@@ -60,6 +64,10 @@ fun Likes.take(came: List<Setting>): Boolean {
                 "app/language" -> language(word.takeIf { l -> app.folio.ui.LANGUAGES.any { it.first == l } } ?: "")
                 "meet/retention" -> keepSound(word.takeIf { k -> app.folio.ui.KEPT.any { it.first == k } } ?: "always")
                 "meet/skipSilence" -> skipSilence(word == "true")
+                "meet/speakers" -> splitVoices(word != "false")
+                "meet/voicesRecognise" -> knowVoices(word != "false")
+                "meet/voicesRemember" -> keepVoices(word != "false")
+                "meet/voicesAttendeesFirst" -> guestsFirst(word != "false")
                 "app/homeHeader/scene" -> scene(word.takeIf { it in app.folio.ui.SCENES } ?: "hills")
                 "app/homeHeader/tint" -> tint(word.takeIf { it in app.folio.ui.TINTS } ?: "accent")
                 "app/homeHeader/motion" -> moving(word != "false")

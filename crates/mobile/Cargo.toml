@@ -42,10 +42,16 @@ uniffi = "0.33"
 
 # On a computer only when asked for (`--features whisper`): it takes long to compile.
 [target.'cfg(target_os = "android")'.dependencies]
-folio-meeting = { path = "../meeting", features = ["whisper"] }
+folio-meeting = { path = "../meeting", features = ["whisper", "sherpa"] }
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+folio-meeting = { path = "../meeting", features = ["fake-voices"] }
 
 [features]
 whisper = ["folio-meeting/whisper"]
+# With `--features whisper,sherpa` who speaks is told by sherpa-onnx here too.
+sherpa = ["folio-meeting/diar-spike"]
 
 [dev-dependencies]
 # The settings of the server, as its panel leaves them (`tests/cloud_quill.rs`).

@@ -653,6 +653,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sherpa-onnx",
  "speakrs",
  "ureq 3.6.0",
  "web-time",

@@ -97,24 +97,7 @@ pub fn section(cx: &App) -> AnyElement {
     }
 }
 
-/// «hoy», «ayer», «hace 3 semanas»…
-pub fn heard_label(heard_ms: i64, now_ms: i64) -> String {
-    let days = ((now_ms - heard_ms).max(0) / 86_400_000) as i64;
-    match days {
-        0 => folio_i18n::tr!("meet-voices-heard-today"),
-        1 => folio_i18n::tr!("meet-voices-heard-yesterday"),
-        2..=13 => folio_i18n::tr!("meet-voices-heard-days", n = days),
-        14..=59 => folio_i18n::tr!("meet-voices-heard-weeks", n = days / 7),
-        60..=729 => folio_i18n::tr!("meet-voices-heard-months", n = days / 30),
-        _ => folio_i18n::tr!("meet-voices-heard-years", n = days / 365),
-    }
-}
-
-/// «9 reuniones · 14 min de voz».
-pub fn stats_label(v: &Voice) -> String {
-    let min = (v.speech_ms as f64 / 60_000.).round().max(if v.speech_ms > 0 { 1. } else { 0. }) as i64;
-    folio_i18n::tr!("meet-voices-stats", meetings = v.meetings as i64, min = min)
-}
+pub use folio_quill::voices::{heard_label, stats_label};
 
 fn now_ms() -> i64 {
     web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)

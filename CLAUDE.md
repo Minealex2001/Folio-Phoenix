@@ -249,11 +249,12 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Compartir hacia Folio (`Shared.kt`), cámara, seis widgets configurables, también de una libreta que no es la abierta (2026-12-25, maqueta aprobada
   `crates/ui/mockup/widgets/`: `Widgets.kt`, `WidgetLooks.kt`, `crates/mobile/src/widgets.rs`) y accesos del icono; de una libreta con contraseña, el widget solo dice cuántas tareas.
   Reuniones en Android (2026-12-24, `crates/mobile/src/meeting.rs`, `Meetings.kt`, `ui/Meetings.kt`): solo el micrófono, con el motor de `crates/meeting` y Whisper en el
-  teléfono (`whisper.rs`), sin separar hablantes. En el PC, «Transcribir otra vez» (menú de la reunión, con un hablante como mucho; `meet_again`, `journal::stage`) la rehace con hablantes. El modelo de la reunión vive en `folio-core::meeting`. Sin probar en un teléfono.
+  teléfono (`whisper.rs`); hablantes y voces conocidas, también (2026-12-27, `voices.rs`; común en `folio_quill::voices` y `folio_meeting::sherpa`). En el PC, «Transcribir otra vez» (menú de la reunión, con un hablante como mucho; `meet_again`, `journal::stage`) la rehace con hablantes. El modelo de la reunión vive en `folio-core::meeting`. Sin probar en un teléfono.
   Una reunión recuerda qué aparato la graba (`meetingNoteRecorder`, `Meeting::elsewhere`): los demás dicen «Grabándose en…», nunca «interrumpida», durante 24 h.
   En el móvil, antes de grabar hay una hoja (nombre, página, idioma), también desde el «+»; se renombra, se descarta y se elimina (dueño, 2026-12-24).
   Archivos, tablas, bases de datos, ecuaciones y Mermaid en Android (2026-12-24, `crates/mobile/src/rich.rs`, `ui/Things.kt`, `ui/Data.kt`); las tablas viven ahora en
   `folio_core::table` y las tareas y tableros en `folio_interop::{task_block, kanban}` (tablero de página: `crates/mobile/src/kanban.rs`, `ui/Kanban.kt`); el modelo y la colocación del grafo, en `folio_store::{graph_model, graph_layout}` (`ui/Graph.kt`). Lo que sale de la libreta hacia otra aplicación, siempre con `Lent` (copia que se borra).
+  PDF, vídeo y audio dentro de la página en Android (2026-12-27): `crates/mobile/src/pdf.rs`, `ui/Media.kt`. Sin ver un vídeo en un teléfono.
   **C7, compartir libretas** (2026-12-24, maqueta aprobada `crates/ui/mockup/compartir/`): `folio_sync::share`, `cloud/share.rs`, `cloud/share_dialog.rs`,
   `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta
   desde el marco de la app, `cloud_read_only(cx)`; en una página, `hdr.locked` ya vale para el lector. Equipos (Teams): maqueta aprobada

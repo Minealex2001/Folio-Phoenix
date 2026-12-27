@@ -165,6 +165,19 @@ class Likes(c: Context) {
     var skipSilence by mutableStateOf(kept.getBoolean("skip-silence", false))
         private set
     fun keepSound(v: String) { keepSound = v; keep("keep-sound", v) }
+    /** Whose voice is whose, at the end of a recording, and what is done with those that are known. The core reads them in `said()`. */
+    var splitVoices by mutableStateOf(kept.getBoolean("split-voices", true))
+        private set
+    var knowVoices by mutableStateOf(kept.getBoolean("know-voices", true))
+        private set
+    var keepVoices by mutableStateOf(kept.getBoolean("keep-voices", true))
+        private set
+    var guestsFirst by mutableStateOf(kept.getBoolean("guests-first", true))
+        private set
+    fun splitVoices(v: Boolean) { splitVoices = v; keep("split-voices", v) }
+    fun knowVoices(v: Boolean) { knowVoices = v; keep("know-voices", v) }
+    fun keepVoices(v: Boolean) { keepVoices = v; keep("keep-voices", v) }
+    fun guestsFirst(v: Boolean) { guestsFirst = v; keep("guests-first", v) }
     fun skipSilence(v: Boolean) { skipSilence = v; keep("skip-silence", v) }
 
     /** The page where the last task went, in a notebook. Empty: the inbox. */

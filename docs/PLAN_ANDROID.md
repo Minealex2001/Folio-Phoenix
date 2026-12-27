@@ -58,7 +58,7 @@ Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla 
 ## E. Piezas propias de Android
 
 - [x] Vídeo, audio y PDF dentro de la página (2026-12-27). Falta oír y ver un vídeo de verdad en un teléfono.
-- [ ] Separar hablantes y voces conocidas (sherpa no se compila todavía para Android).
+- [x] Separar hablantes y voces conocidas (2026-12-27). Con voces de verdad en un teléfono, sin probar.
 
 ## F. Tableta, plegables y ventanas (Samsung DeX, ChromeOS, pantalla dividida)
 

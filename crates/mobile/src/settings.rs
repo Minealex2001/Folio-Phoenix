@@ -13,9 +13,9 @@ use super::*;
 pub(crate) const LOOK: &str = "look";
 const AI: &str = "quill";
 const KEYS: &str = "keys";
-const LOOKS: [&str; 11] = [
+const LOOKS: [&str; 15] = [
     "app/appearance", "app/accent", "app/titleFont", "app/language", "app/homeHeader/scene", "app/homeHeader/tint", "app/homeHeader/motion", "app/homeLook", "app/homeWeather",
-    "meet/retention", "meet/skipSilence",
+    "meet/retention", "meet/skipSilence", "meet/speakers", "meet/voicesRecognise", "meet/voicesRemember", "meet/voicesAttendeesFirst",
 ];
 
 /// One of those the app keeps itself (`Likes.kt`), as JSON. Empty: as Folio comes.
@@ -146,6 +146,11 @@ impl Inner {
         f(&mut k);
         save(self, a.account, &k);
         lock(&self.settings.0).kept = Some((a.account, k));
+    }
+
+    /// One of the switches the app says, on unless it was turned off.
+    pub(crate) fn on(&self, key: &str) -> bool {
+        lock(&self.settings.0).look.as_ref().and_then(|l| l.get(key)).is_none_or(|v| v != "false")
     }
 
     fn settings_here(&self, look: &BTreeMap<String, String>, kept: &Kept) -> Here {
@@ -307,6 +312,10 @@ fn name_of(k: &str, v: &str) -> String {
         _ if k.starts_with("app/homeHeader/") => tr!("shell-settings-home-header"),
         "meet/retention" => tr!("meet-settings-keep-audio"),
         "meet/skipSilence" => tr!("meet-page-skip"),
+        "meet/speakers" => tr!("meet-settings-split-speakers"),
+        "meet/voicesRecognise" => tr!("meet-voices-recognise"),
+        "meet/voicesRemember" => tr!("meet-voices-offer"),
+        "meet/voicesAttendeesFirst" => tr!("meet-voices-attendees"),
         "quill/instructions" => tr!("quillset-set-own"),
         "quill/active" => tr!("cloud-prefs-model"),
         "quill/cloud/eu" => tr!("quillset-cloud-eu"),

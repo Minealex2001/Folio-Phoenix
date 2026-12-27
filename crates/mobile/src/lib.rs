@@ -45,6 +45,7 @@ mod templates;
 mod team;
 mod shelf;
 mod undo;
+mod voices;
 mod update;
 mod widgets;
 
@@ -97,6 +98,7 @@ pub use calendar::{
 pub use drive::{Drive, DriveAct, DriveFile, DriveFolder, DriveFound, DrivePlace};
 pub use draw::{BoardNode, CanvasAct, Taken, canvas_address, canvas_taken, canvas_templates};
 pub use about::{Borrowed, Fall, Falls, borrowed, borrowed_text, fell};
+pub use voices::{EarVoices, MeetingVoice, SavedVoice, VoiceLook, VoicesBack};
 pub use meeting::{AudioLook, EarModel, Ears, Lost, MeetCloud, MeetingAction, MeetingAudio, MeetingItem, MeetingLook, MeetingMark, MeetingPoint, MeetingSeen, RecordLook, RecordNow, Recording, Summing, Turn};
 pub use notebook::Notebook;
 pub use quill::{AppDoor, QuillApp, QuillAppAs, QuillAppSign, QuillPasted, QuillTool, QuillConn, QuillLevel, QuillLevels, QuillOption, QuillTask, QuillUsage, TaskPick, thousands, QuillWriter, WriterInk, WriterLook, WriterState, WriterWhat, writer_languages, DrawLook, quill_flow_filled, MemoryGroup, PlanLook, QuillEngine, QuillFact, QuillFlow, QuillHint, QuillLearns, QuillMemoryKind, QuillMemoryLook, QuillPage, QuillPlan, QuillWeb, Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillDraw, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillPainter, QuillProvider, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook};

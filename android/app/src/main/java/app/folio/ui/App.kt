@@ -93,6 +93,7 @@ private fun Everything(phone: Phone) {
                 Place.CalLinks -> CalLinksScreen(phone)
                 is Place.CalAccount -> CalAccountScreen(phone, p.id)
                 Place.Links -> LinksScreen(phone)
+                Place.Voices -> VoicesScreen(phone)
                 is Place.Paper -> PaperScreen(phone, p)
                 Place.Music -> MusicScreen(phone)
                 Place.MusicSetup -> MusicSetupScreen(phone)
