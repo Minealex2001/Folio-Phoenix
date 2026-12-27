@@ -29,7 +29,7 @@ pub mod touch;
 
 pub use dropdown::Dropdown;
 pub use emoji::Glyph;
-pub use assets::{Assets, register_fonts};
+pub use assets::{Assets, register_fonts, service_tile};
 pub use icon::{Icon, IconName};
 pub use interact::{Tap, tap};
 pub use tokens::{Appearance, Density, PANEL_RANGE, SIDEBAR_RANGE, TitleFont, Tokens, contrast, init, mix, set_appearance, set_reduce_motion, tokens};
