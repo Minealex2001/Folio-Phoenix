@@ -1,7 +1,7 @@
 //! Quill on a phone, with the provider of the tests: no network.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 use folio_mobile::*;
@@ -53,19 +53,29 @@ impl QuillEars for Ears {
     }
 }
 
+/// What is used is counted for the whole process (a phone has one Folio): the test that looks at it goes alone.
+static COUNT: RwLock<()> = RwLock::new(());
+
 struct Phone {
     dir: tempfile::TempDir,
     safe: Arc<Safe>,
     folio: Arc<Folio>,
     nb: Arc<Notebook>,
     ears: Arc<Ears>,
+    _count: Option<RwLockReadGuard<'static, ()>>,
 }
 
 fn phone() -> Phone {
+    let count = COUNT.read().unwrap_or_else(|e| e.into_inner());
+    Phone { _count: Some(count), ..phone_alone() }
+}
+
+/// For who holds [`COUNT`].
+fn phone_alone() -> Phone {
     let (dir, safe) = (tempfile::tempdir().unwrap(), Arc::new(Safe::default()));
     let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), safe.clone(), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
     let nb = folio.create_notebook("Casa".into()).unwrap();
-    Phone { dir, safe, folio, nb, ears: Arc::default() }
+    Phone { dir, safe, folio, nb, ears: Arc::default(), _count: None }
 }
 
 impl Phone {
@@ -534,7 +544,8 @@ fn it_writes_in_a_page_what_is_accepted() {
 #[test]
 fn each_thing_may_have_its_model_and_what_it_uses_is_counted() {
     use folio_mobile::TaskPick;
-    let w = phone();
+    let _alone = COUNT.write().unwrap_or_else(|e| e.into_inner());
+    let w = phone_alone();
     w.model("fake");
     let of = |id: &str| w.folio.quill_tasks().into_iter().find(|t| t.id == id).unwrap();
     assert_eq!((of("editor").pick, of("editor").now), (TaskPick::Same, of("chat").now));
