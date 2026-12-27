@@ -335,6 +335,50 @@ pub fn inner_lines(blocks: &[Block]) -> Vec<String> {
         .collect()
 }
 
+/// Split `blocks` (the selected ones, in page order) into `n` columns as the old app does:
+/// consecutive runs of `ceil(len / n)` blocks, an empty paragraph in a column left without any.
+/// `None` when they cannot go into columns (fewer than `n`, or a kind a column does not hold).
+pub fn group_plan(blocks: &[Block], n: usize, fresh: &mut dyn FnMut() -> String) -> Option<Columns> {
+    if !(MIN_COLUMNS..=MAX_COLUMNS).contains(&n) || blocks.len() < n {
+        return None;
+    }
+    if !blocks.iter().all(|b| column_kind_ok(&b.kind)) {
+        return None;
+    }
+    let per = blocks.len().div_ceil(n);
+    let mut columns = Vec::new();
+    for i in 0..n {
+        let mut part: Vec<Block> = blocks.iter().skip(i * per).take(per).cloned().collect();
+        for b in &mut part {
+            b.depth = 0;
+            b.extra.remove("syncGroupId");
+        }
+        if part.is_empty() {
+            columns.push(Column::empty(fresh));
+        } else {
+            columns.push(Column { blocks: part, extra: Default::default() });
+        }
+    }
+    let mut c = Columns { columns, extra: Default::default() };
+    dedupe_ids(c.columns.iter_mut().map(|c| &mut c.blocks), fresh);
+    Some(c)
+}
+
+/// The blocks of a columns block, column after column (the old app's `ungroupColumnsBlock`);
+/// empty columns' lone empty paragraph is left out. `None` for text that is not columns.
+pub fn ungroup_blocks(source: &str) -> Option<Vec<Block>> {
+    let c = Columns::parse(source, &mut String::new)?;
+    let blocks: Vec<Block> = c
+        .columns
+        .into_iter()
+        .flat_map(|col| {
+            let lone_empty = col.blocks.len() == 1 && col.blocks[0].text.trim().is_empty() && canonical(&col.blocks[0].kind) == "paragraph";
+            if lone_empty { Vec::new() } else { col.blocks }
+        })
+        .collect();
+    if blocks.is_empty() { Some(vec![inner_block(String::new(), "paragraph", "")]) } else { Some(blocks) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

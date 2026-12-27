@@ -183,6 +183,17 @@ impl TaskFilter {
     }
 }
 
+/// A block and the page it is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    pub page_id: String,
+    pub page_title: String,
+    pub block_id: String,
+    pub text: String,
+    /// Its other fields, as JSON.
+    pub extra: String,
+}
+
 /// What happened, for the activity feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivityKind {
@@ -487,6 +498,28 @@ impl Store {
         Ok(out)
     }
 
+    /// The latest `limit` blocks of a kind, outside the trash.
+    pub fn blocks_of_kind(&self, kind: &str, limit: usize) -> Result<Vec<Placed>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT b.page_id, p.title, b.id, b.text, coalesce(b.extra, '{}') FROM blocks b JOIN pages p ON p.id = b.page_id
+              WHERE b.kind = ?1 AND p.trashed_at IS NULL ORDER BY b.seq DESC LIMIT ?2",
+        )?;
+        let rows = st
+            .query_map(params![kind, limit as i64], |r| Ok(Placed { page_id: r.get(0)?, page_title: r.get(1)?, block_id: r.get(2)?, text: r.get(3)?, extra: r.get(4)? }))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// The boards that hold a `link` to another service, outside the trash: `(page, block, text)`.
+    pub fn linked_boards(&self) -> Result<Vec<(String, String, String)>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT b.page_id, b.id, b.text FROM blocks b JOIN pages p ON p.id = b.page_id
+              WHERE b.kind = 'kanban' AND b.text LIKE '%\"link\"%' AND p.trashed_at IS NULL ORDER BY b.seq",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
     /// The tasks of one page that pass `filter`, in block order.
     pub fn tasks_in_page(&self, page_id: &str, filter: TaskFilter, today: &str) -> Result<Vec<TaskItem>> {
         let mut st = self.conn.prepare_cached(
@@ -510,6 +543,11 @@ impl Store {
     /// Number of live (not trashed) pages.
     pub fn count_live_pages(&self) -> Result<i64> {
         Ok(self.conn.query_row("SELECT COUNT(*) FROM pages WHERE trashed_at IS NULL", [], |r| r.get(0))?)
+    }
+
+    /// How many of them are folders.
+    pub fn count_live_folders(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM pages WHERE trashed_at IS NULL AND IFNULL(json_extract(extra, '$.isFolder'), 0) = 1", [], |r| r.get(0))?)
     }
 
     // ------------------------------------------------------------ lookups

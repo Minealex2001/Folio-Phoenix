@@ -82,3 +82,5 @@ quillcore-actions-kind-callout = Aviso
 quillcore-actions-kind-toggle = Desplegable
 quillcore-actions-kind-code = Código
 quillcore-actions-kind-block = Bloque
+quillcore-actions-duplicate-page = Duplicar la página { $page }
+quillcore-actions-create-folder = Crear la carpeta { $page }

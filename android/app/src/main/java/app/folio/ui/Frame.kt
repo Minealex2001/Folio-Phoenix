@@ -102,17 +102,22 @@ class Pull(private val scope: CoroutineScope, private val whole: Float, private 
 fun Frame(phone: Phone) {
     val scope = rememberCoroutineScope()
     val still = still()
+    val shape = LocalShape.current
+    val narrow = shape == Shape.Phone
+    // Where the tree has its own place, nothing comes from the side.
+    val drawer = shape != Shape.Side || !phone.likes.side
+    LaunchedEffect(drawer) { if (!drawer) phone.treeOpen = false }
     val keyboard = WindowInsets.isImeVisible
     var fan by remember { mutableStateOf(false) }
     val whole = with(LocalDensity.current) { 460.dp.toPx() }
-    val pull = remember { Pull(scope, whole, { phone.likes.pull && phone.place != Place.Tabs && phone.page?.busy != true }) { phone.palette = true } }
-    LaunchedEffect(phone.palette) { pull.there = phone.palette; pull.to(if (phone.palette) 1f else 0f) }
+    val pull = remember { Pull(scope, whole, { phone.shape == Shape.Phone && phone.likes.pull && phone.place != Place.Tabs && phone.page?.busy != true }) { phone.palette = true } }
+    LaunchedEffect(phone.palette, narrow) { if (!narrow) return@LaunchedEffect pull.at.snapTo(0f); pull.there = phone.palette; pull.to(if (phone.palette) 1f else 0f) }
     BackHandler(phone.treeOpen) { phone.treeOpen = false }
-    BackHandler(phone.palette) { phone.palette = false }
+    BackHandler(phone.palette && narrow) { phone.palette = false }
     BackHandler(fan) { fan = false }
     val page = phone.page
     // While something is written or chosen, sliding a block is for that.
-    val can = !phone.palette && !fan && (phone.place != Place.Tabs) && page?.busy != true
+    val can = drawer && !phone.palette && !fan && (phone.place != Place.Tabs) && page?.busy != true
     Drawer(phone.treeOpen, { phone.treeOpen = it }, can, { Tree(phone) }) {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().nestedScroll(pull)) {
@@ -127,17 +132,16 @@ fun Frame(phone: Phone) {
                         else -> HomeScreen(phone)
                     }
                 }
-                AnimatedVisibility(!keyboard && phone.page?.busy != true, enter = expandVertically(), exit = shrinkVertically()) { Bar(phone, fan) { fan = !fan } }
+                AnimatedVisibility(drawer && !keyboard && phone.page?.busy != true, enter = expandVertically(), exit = shrinkVertically()) { MiniPlayer(phone) }
+                AnimatedVisibility(narrow && !keyboard && phone.page?.busy != true, enter = expandVertically(), exit = shrinkVertically()) { Bar(phone, fan) { fan = !fan } }
             }
-            Fan(fan, { fan = false }) { what ->
+            if (narrow) Fan(fan, { fan = false }) { what ->
                 fan = false
                 when (what) { 0 -> phone.catching = true; 1 -> phone.newPage(null); else -> phone.newMeeting() }
             }
-            Palette(phone, pull)
+            if (narrow) Palette(phone, pull)
         }
     }
-    if (phone.catching) CatchSheet(phone)
-    phone.meeting?.let { MeetingSheet(phone, it) }
 }
 
 @Composable

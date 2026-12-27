@@ -8,10 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
-use crate::apply::{self, Applied, InstallKind};
+#[cfg(feature = "backups")]
+use crate::apply::Applied;
+use crate::apply::{self, InstallKind};
 use crate::channel::{Channel, Edition, Identity, identity};
 use crate::download::{self, Fetcher, VerifiedFile};
 use crate::error::{Result, UpdateError};
+#[cfg(feature = "backups")]
 use crate::gate::{self, GateNotebook};
 use crate::index::{self, MAX_SIGNED_LEN, ReleaseIndex, TrustedKeys};
 use crate::policy::{self, Decision, Offer};
@@ -21,6 +24,8 @@ use crate::version::{Version, current_version};
 /// Where the signed indexes are published: a release tagged `update-index` holding
 /// `folio-update-<channel>.json` (see `.github/workflows/release.yml`).
 pub const INDEX_BASE_URL: &str = "https://github.com/Minealex2001/Folio-Phoenix/releases/download/update-index";
+/// The server's own lists, `folio-cloud-update-<channel>.json`. Its files are `cloud-<system>` in them.
+pub const SERVER_LIST: &str = "folio-cloud-update";
 /// Where people download Folio by hand (a copy that cannot update itself points there).
 pub const RELEASES_PAGE_URL: &str = "https://github.com/Minealex2001/Folio-Phoenix/releases";
 /// Automatic checks: at most this often.
@@ -65,6 +70,8 @@ pub struct Updater {
     fetcher: Fetcher,
     base_url: String,
     platform: String,
+    /// The first part of the lists' names: `<list>-<channel>.json`.
+    list: &'static str,
     install: InstallKind,
     state: Mutex<UpdateState>,
     outcome: StartOutcome,
@@ -106,7 +113,13 @@ impl Updater {
                 clean_downloads(&dir);
             }
         }
-        Updater { dir, identity, installed, keys, fetcher, base_url, platform, install, state: Mutex::new(state), outcome }
+        Updater { dir, identity, installed, keys, fetcher, base_url, platform, list: "folio-update", install, state: Mutex::new(state), outcome }
+    }
+
+    /// Looks at the lists of the server instead of the app's: each is published when it is ready.
+    pub fn of_the_server(mut self) -> Updater {
+        self.list = SERVER_LIST;
+        self
     }
 
     pub fn start_outcome(&self) -> &StartOutcome {
@@ -196,7 +209,7 @@ impl Updater {
 
     pub fn auto_check_due(&self, now_ms: i64) -> bool {
         let s = self.state.lock().unwrap();
-        s.auto_check && self.blocker().is_none() && s.last_check_ms.is_none_or(|t| now_ms - t >= AUTO_CHECK_EVERY_MS || now_ms < t)
+        s.auto_check && !crate::store::packaged() && self.blocker().is_none() && s.last_check_ms.is_none_or(|t| now_ms - t >= AUTO_CHECK_EVERY_MS || now_ms < t)
     }
 
     fn record<T>(&self, r: Result<T>) -> Result<T> {
@@ -243,7 +256,7 @@ impl Updater {
     }
 
     fn fetch_index(&self, ch: Channel, keys: &TrustedKeys) -> Result<ReleaseIndex> {
-        let url = format!("{}/folio-update-{}.json", self.base_url, ch.id());
+        let url = format!("{}/{}-{}.json", self.base_url, self.list, ch.id());
         let bytes = self.fetcher.get_small(&url, MAX_SIGNED_LEN as u64)?;
         let idx = match index::verify(&bytes, keys) {
             Ok(i) => {
@@ -339,11 +352,13 @@ impl Updater {
         }
     }
 
+    #[cfg(feature = "backups")]
     /// Whether applying the ready release will back up every notebook first.
     pub fn ready_needs_backup(&self) -> bool {
         matches!(&self.state.lock().unwrap().phase, Phase::Ready { target, .. } if !target.side_install && gate::needs_backup(target.notebook_format))
     }
 
+    #[cfg(feature = "backups")]
     /// Apply the ready release: refuse while `busy`; back up every notebook first if it writes a newer
     /// notebook format (all or nothing); hand over to the installer. On `Applied::QuitNow` the app
     /// must quit at once. Blocking.
@@ -380,6 +395,7 @@ impl Updater {
         r
     }
 
+    #[cfg(feature = "backups")]
     #[allow(clippy::too_many_arguments)]
     fn apply_inner(
         &self,

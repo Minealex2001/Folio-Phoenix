@@ -28,9 +28,16 @@ pub struct SharedWith {
     pub account: Uuid,
     /// `None`: the server does not say (an account being deleted).
     pub email: Option<String>,
+    /// How they want to be called.
+    pub name: Option<String>,
     pub role: Role,
     /// To compare with what that person's Folio shows of itself.
     pub fingerprint: String,
+}
+
+/// The name of `p`, if it said one that can be shown (the server is not trusted to have cleaned it).
+pub(crate) fn named(p: &folio_cloud_proto::api::Person) -> Option<String> {
+    folio_cloud_proto::api::tidy_name(p.name.as_deref()?).filter(|n| !n.is_empty())
 }
 
 /// An invitation that nobody has used yet.
@@ -146,6 +153,7 @@ impl Account {
                 Some(SharedWith {
                     account: m.account,
                     email: p.people.iter().find(|x| x.account == m.account).map(|x| x.email.clone()),
+                    name: p.people.iter().find(|x| x.account == m.account).and_then(named),
                     role: m.role_now(&r)?,
                     fingerprint: m.identity.fingerprint(),
                 })

@@ -1,0 +1,26 @@
+# Imágenes que dibuja Quill (quill/draw.rs, page_draw.rs)
+quillui-draw-menu = Irudi bat sortu
+quillui-draw-menu-sub = Quillek marrazten du
+quillui-draw-ask = Irudi hau sortu?
+quillui-draw-no = Ez
+quillui-draw-create = Sortu
+quillui-draw-drawing = Marrazten… minutu erdi inguru behar du
+quillui-draw-stop = Gelditu
+quillui-draw-badge = AAk sortua
+quillui-draw-put = Orrian txertatu
+quillui-draw-put-in = «{ $title }» orrian txertatua
+quillui-draw-put-failed = Ezin izan da irudia txertatu.
+quillui-draw-more = Beste bat
+quillui-draw-save = Gorde…
+quillui-draw-save-failed = Ezin izan da irudia gorde.
+quillui-draw-left = Ordenagailutik atera da · { $who }
+quillui-draw-own-key = Zure { $name } gakoarekin
+quillui-draw-nobody = Oraintxe ez dago marraztuko duenik.
+quillui-draw-unreadable = Irudia hondatuta iritsi da.
+quillui-draw-none = Ez da irudirik sortu
+quillui-draw-file = irudia
+quillui-draw-what = Zer marraztuko du Quillek?
+quillui-draw-use-page = Orri hau erabili
+quillui-draw-esc = { $cost } · Esc uzteko
+quillui-draw-keep = Gorde
+quillui-draw-remove = Kendu

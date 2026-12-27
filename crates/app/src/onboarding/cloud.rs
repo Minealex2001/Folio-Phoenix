@@ -105,7 +105,10 @@ impl Onboarding {
                         .child(div().truncate().text_size(t.text_md).font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(email))
                         .child(div().text_size(t.text_meta).text_color(t.text_muted).child(folio_i18n::tr_static!("onb-cloud-ready"))),
                 );
-            return col.child(fade_in(row, "onb-cloud-ready", t)).into_any_element();
+            let plans = self.cloud.read(cx).info.as_ref().and_then(|i| i.plans_at.clone()).map(|url| {
+                div().flex().child(folio_ui::primitives::Button::new("onb-cl-plans", folio_i18n::tr_static!("cloud-plan-more")).ghost().sm().icon(IconName::ExternalLink).on_click(move |_, _, cx| crate::kinds::open_url(cx, &url)))
+            });
+            return col.child(fade_in(row, "onb-cloud-ready", t)).children(plans).into_any_element();
         }
         let (here, here_text) = if cfg!(target_arch = "wasm32") {
             (folio_i18n::tr_static!("onb-cloud-browser"), folio_i18n::tr_static!("onb-cloud-browser-text"))

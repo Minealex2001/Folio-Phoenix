@@ -8,7 +8,7 @@ on:
     types: [published]
   push:
     branches: [master]
-    paths: ["crates/cloud-server/**", "crates/cloud-proto/**", "crates/log/**", "deploy/**", "Cargo.lock", ".github/workflows/cloud-image.yml"]
+    paths: ["crates/cloud-server/**", "crates/cloud-proto/**", "crates/log/**", "crates/update/**", "deploy/**", "Cargo.lock", ".github/workflows/cloud-image.yml"]
   # From release.yml: what GITHUB_TOKEN publishes starts no other workflow.
   workflow_call:
     inputs:
@@ -50,7 +50,17 @@ jobs:
           at=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M HEAD)
           echo "FOLIO_VERSION=$ws-nightly.$at+$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
       - run: docker build --provenance=false --build-arg "FOLIO_VERSION=$FOLIO_VERSION" -f deploy/docker/Dockerfile -t folio-cloud .
+      - run: docker build --provenance=false --build-arg "FOLIO_VERSION=$FOLIO_VERSION" --target public -f deploy/docker/Dockerfile -t folio-cloud:publico .
+      # To import by hand in a NAS. From here on, folio-cloud is what the file has: it is what is tried and pushed.
+      - name: The image as a file
+        run: tools/ci/cloud-tar.sh folio-cloud:latest folio-cloud:publico ${{ matrix.arch }} folio-cloud-docker
       - run: tools/ci/cloud-own.sh folio-cloud
+      - run: tools/ci/cloud-own.sh folio-cloud:publico public
+      - uses: actions/upload-artifact@v7
+        with:
+          name: folio-cloud-docker-${{ matrix.arch }}
+          path: folio-cloud-docker/*
+          compression-level: 1
       # Without Docker (docs/FOLIO_CLOUD_PROPIO.md): the same files, to install as a service.
       - name: To install in Linux
         run: |

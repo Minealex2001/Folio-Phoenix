@@ -56,9 +56,8 @@ pub fn matches_query(title: &str, query: &str) -> bool {
         return true;
     }
     if title.trim().is_empty() {
-        // An untitled page is found by the word in either language.
-        let (cur, en) = (folio_i18n::tr!("common-untitled").to_lowercase(), folio_i18n::tr_in(folio_i18n::Lang::En, "common-untitled", None).to_lowercase());
-        return "sin título".contains(&q) || cur.contains(&q) || en.contains(&q);
+        // An untitled page is found by the word in any language.
+        return folio_i18n::Lang::ALL.iter().any(|l| folio_i18n::tr_in(*l, "common-untitled", None).to_lowercase().contains(&q));
     }
     title.to_lowercase().contains(&q)
 }
@@ -363,7 +362,7 @@ impl TrashView {
             .rounded(t.radius_md)
             .hover(|s| s.bg(t.surface_hover))
             .child(match p.emoji.clone() {
-                Some(e) => div().w(t.icon_lg).flex_none().child(SharedString::from(e)).into_any_element(),
+                Some(e) => div().w(t.icon_lg).flex_none().child(folio_ui::Glyph::new(e).size(t.icon_lg)).into_any_element(),
                 None => Icon::new(IconName::FileText).size(t.icon_lg).color(t.text_secondary).into_any_element(),
             })
             .child(

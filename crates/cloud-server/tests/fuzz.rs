@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::io::ErrorKind;
 use std::time::Duration;
 
 use common::*;
@@ -116,7 +117,17 @@ async fn nonsense_on_every_route_is_refused() {
             if rng.below(8) > 0 {
                 req = req.header("Authorization", format!("Bearer {session}"));
             }
-            let r = agent.run(req.body(if method == "GET" || method == "DELETE" { Vec::new() } else { body }).unwrap()).unwrap_or_else(|e| panic!("{method} {path}: {e}"));
+            let req = req.body(if method == "GET" || method == "DELETE" { Vec::new() } else { body }).unwrap();
+            // What is refused before its body has come closes the connection, and Windows may cut it before the answer is
+            // read: asked again, it has to answer.
+            let mut left = 5;
+            let r = loop {
+                match agent.run(req.clone()) {
+                    Ok(r) => break r,
+                    Err(ureq::Error::Io(e)) if left > 0 && matches!(e.kind(), ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe) => left -= 1,
+                    Err(e) => panic!("{method} {path}: {e}"),
+                }
+            };
             assert!(r.status().as_u16() < 500, "{method} {path}: {}", r.status());
         }
     });

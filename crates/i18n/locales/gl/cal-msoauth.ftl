@@ -1,0 +1,22 @@
+cal-msoauth-cancelled = Cancelouse o inicio de sesión en Microsoft.
+cal-msoauth-admin = A túa organización ten que aprobar Folio.
+cal-msoauth-stopped = Deixouse de agardar polo navegador.
+cal-msoauth-incomplete = Microsoft non completou o inicio de sesión ({ $err }).
+cal-msoauth-no-access = Microsoft non devolveu un acceso
+cal-msoauth-signed-out = Microsoft pechou a sesión
+cal-msoauth-throttled = Microsoft pide agardar un pouco
+cal-msoauth-rejected = Microsoft rexeitou o acceso (HTTP { $status }{ $sep }{ $code })
+cal-msoauth-page-ok = Xa podes volver a Folio. Esta lapela pódese pechar.
+cal-msoauth-page-ok-title = Sesión iniciada
+cal-msoauth-page-admin-title = Falta a aprobación da túa organización
+cal-msoauth-page-admin-text = Volve a Folio: alí verás que facer.
+cal-msoauth-page-fail-title = Non se iniciou sesión
+cal-msoauth-page-fail-text = Volve a Folio para tentalo de novo.
+cal-msoauth-page-404 = Este enderezo só serve para iniciar sesión.
+
+cal-msoauth-google-cancelled = Cancelouse o inicio de sesión en Google.
+cal-msoauth-google-incomplete = Google non completou o inicio de sesión ({ $err }).
+cal-msoauth-google-no-access = Google non devolveu un acceso
+cal-msoauth-google-signed-out = Google pechou a sesión
+cal-msoauth-google-throttled = Google pide agardar un pouco
+cal-msoauth-google-rejected = Google rexeitou o acceso (HTTP { $status }{ $sep }{ $code })

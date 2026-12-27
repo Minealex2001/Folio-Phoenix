@@ -647,7 +647,7 @@ impl RenderOnce for TreeRow {
                     .text_size(t.text_sm)
                     .line_height(t.tree_row)
                     .overflow_hidden()
-                    .child(e)
+                    .child(crate::Glyph::new(e).size(t.icon_md))
                     .into_any_element(),
             ),
             (None, Some(icon)) => {
@@ -814,7 +814,7 @@ impl RenderOnce for TreeSectionRow {
             .font_weight(FontWeight::MEDIUM)
             .when_some(self.on_aux, |d, h| d.on_aux_click(move |e, w, cx| h(e, w, cx)));
         let lead = self.emoji.map(|e| {
-            let icon = div().flex_none().w(t.icon_md).flex().items_center().justify_center().text_size(t.text_sm).line_height(t.tree_row).child(e);
+            let icon = div().flex_none().w(t.icon_md).flex().items_center().justify_center().text_size(t.text_sm).line_height(t.tree_row).child(crate::Glyph::new(e).size(t.icon_md));
             match self.on_icon.clone() {
                 Some(h) => {
                     let btn = div()
@@ -966,7 +966,7 @@ impl RenderOnce for Tab {
         // The fill and border fade in when a tab becomes active.
         let (el, _) = alive(el, t, false, self.on_click, feel, window, cx);
         let el = el
-            .when_some(self.emoji.clone(), |d, e| d.child(div().flex_none().text_size(t.text_sm).child(e)))
+            .when_some(self.emoji.clone(), |d, e| d.child(div().flex_none().text_size(t.text_sm).child(crate::Glyph::new(e).size(t.icon_sm))))
             .when_some(self.icon.filter(|_| self.emoji.is_none()), |d, icon| {
                 d.child(Icon::new(icon).size(t.icon_sm).color(ink))
             })

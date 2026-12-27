@@ -2,14 +2,15 @@
 //! cards are the page's `task` blocks, so the host reads them from the document, and writes every
 //! change the board asks for back into it as ONE undo step (see `kanban_board.rs`).
 
-use folio_i18n::tr;
 use gpui::{AnimationExt, AppContext, Context, Window};
 
 use crate::clock::Clock;
 use crate::doc::Doc;
 use crate::history::{Caret, Class};
 use crate::kanban::{self, Card, ConfigEdit, DropPlan, Place};
-use crate::kanban_board::{BoardData, BoardEvent, BoardView, Host};
+use folio_connect::linked;
+
+use crate::kanban_board::{BoardData, BoardEvent, BoardLink, BoardView, Host};
 use crate::model::{DocBlock, Kind};
 use crate::page::PageView;
 use crate::task_block::{self, Edit};
@@ -89,15 +90,18 @@ impl PageView {
             return;
         }
         let cards = self.board_cards();
+        let exts: std::collections::HashMap<_, _> = self.doc.blocks.iter().filter(|b| is_task(b)).filter_map(|b| Some((b.id.clone(), linked::ext(&b.source)?))).collect();
         let now = Clock::now();
         let title = self.title.to_string();
         for uid in uids {
             let Some(ix) = self.doc.index_of(uid) else { continue };
-            let config = kanban::parse_config(&self.doc.blocks[ix].source);
+            let board = &self.doc.blocks[ix];
+            let config = kanban::parse_config(&board.source);
+            let link = self.page_id.clone().map(|page| BoardLink { page, block: board.id.clone(), link: linked::link(&board.source), exts: exts.clone() });
             let existing = self.ext.k.boards.get(&uid).map(|(e, _)| e.clone());
             // The clock only changes when the day does (otherwise every frame would be new data).
             let clock = existing.as_ref().map(|e| e.read(cx).data().clock).filter(|c| c.today() == now.today()).unwrap_or(now);
-            let data = BoardData { config, cards: cards.clone(), clock, title: folio_i18n::tr!("views-kanban-board").into(), subtitle: Some(title.clone()) };
+            let data = BoardData { config, cards: cards.clone(), clock, title: folio_i18n::tr!("views-kanban-board").into(), subtitle: Some(title.clone()), link };
             match existing {
                 Some(e) => e.update(cx, |b, cx| b.set_data(data, cx)),
                 None => {
@@ -123,6 +127,10 @@ impl PageView {
         true
     }
 
+    pub(crate) fn block_source(&self, id: &str) -> Option<String> {
+        self.doc.blocks.iter().find(|b| b.id == id).map(|b| b.source.clone())
+    }
+
     fn task_ix(&self, key: &str) -> Option<usize> {
         self.doc.blocks.iter().position(|b| b.id == key && is_task(b))
     }
@@ -131,11 +139,19 @@ impl PageView {
     pub(crate) fn board_edit(&mut self, key: &str, edits: &[Edit], cx: &mut Context<Self>) -> bool {
         let Some(ix) = self.task_ix(key) else { return false };
         let Some(new) = apply_edits(&self.doc.blocks[ix].source, edits) else { return false };
+        let new = self.next_date_of(ix, new, cx);
         self.write_block_source(ix, &new, cx)
     }
 
     /// A drop: the task's changes and its new place in the page, as ONE undo step.
     pub(crate) fn board_drop(&mut self, plan: &DropPlan, cx: &mut Context<Self>) -> bool {
+        // A repeating card dropped on «done» is open again on its next date: it has no place among the done ones.
+        if let Some(ix) = self.task_ix(&plan.key) {
+            let src = &self.doc.blocks[ix].source;
+            if apply_edits(src, &plan.edits).is_some_and(|new| task_block::rolled(src, &new, Clock::now().today()).is_some()) {
+                return self.board_edit(&plan.key, &plan.edits, cx);
+            }
+        }
         let old = self.visible_uids();
         let now = self.now_ms();
         if !drop_on_doc(&mut self.doc, plan, now) {
@@ -164,6 +180,34 @@ impl PageView {
         let id = self.doc.blocks[j].id.clone();
         self.content_changed(cx);
         Some(id)
+    }
+
+    /// A task (its block's text) at the end of the page.
+    pub(crate) fn add_task_at_end(&mut self, text: String, cx: &mut Context<Self>) -> bool {
+        if self.hdr.locked {
+            self.locked_notice(cx);
+            return false;
+        }
+        let (old, now) = (self.visible_uids(), self.now_ms());
+        self.doc.history.seal();
+        let last = self.doc.blocks.len().checked_sub(1);
+        let mut b = self.doc.new_block(Kind::Other("task".into()), 0, text);
+        b.refresh();
+        if self.doc.insert_after(last, b, now).is_none() {
+            return false;
+        }
+        self.doc.history.seal();
+        self.sync_rows(&old);
+        self.rows_dirty = true;
+        self.content_changed(cx);
+        true
+    }
+
+    /// Ask the window where task `key` goes.
+    pub(crate) fn ask_move_task(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(ix) = self.task_ix(key) else { return };
+        let title = task_block::parse(&self.doc.blocks[ix].source).map(|t| t.title).unwrap_or_default();
+        cx.emit(crate::page::PageEvent::MoveTask { block: key.to_string(), title });
     }
 
     fn board_delete(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -209,6 +253,27 @@ impl PageView {
                     if let Some((b, _)) = self.ext.k.boards.get(&uid) {
                         b.update(cx, |b, cx| b.open_sheet(&id, window, cx));
                     }
+                }
+            }
+            BoardEvent::Move { key } => self.ask_move_task(key, cx),
+            BoardEvent::Link => {
+                if let Some(ix) = self.doc.index_of(uid) {
+                    cx.emit(crate::page::PageEvent::LinkBoard { block: self.doc.blocks[ix].id.clone() });
+                }
+            }
+            BoardEvent::Sync => {
+                let (Some(ix), Some(page), Some(links)) = (self.doc.index_of(uid), self.page_id.clone(), crate::links::links(cx)) else { return };
+                let b = &self.doc.blocks[ix];
+                if let Some(l) = linked::link(&b.source) {
+                    let id = b.id.clone();
+                    links.update(cx, |x, cx| x.sync_now(&page, &id, &l.conn, cx));
+                }
+            }
+            BoardEvent::Settle { key, here } => {
+                let (Some(bix), Some(ix)) = (self.doc.index_of(uid), self.task_ix(key)) else { return };
+                let board = &self.doc.blocks[bix].source;
+                if let Some(new) = linked::link(board).and_then(|l| linked::settle(&self.doc.blocks[ix].source, *here, &l, &kanban::parse_config(board).columns)) {
+                    self.write_block_source(ix, &new, cx);
                 }
             }
             BoardEvent::Delete { key } => self.board_delete(key, cx),

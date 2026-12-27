@@ -35,10 +35,11 @@ impl QuillHub {
                         .child(self.look.mark.clone())
                         .child(div().font_family(t.title_family()).text_size(t.text_xl).text_color(t.text_strong).child("Quill")),
                 )
-                .child(nav_button("quill-f-new", IconName::Plus, folio_i18n::tr_static!("quillui-misc-nav-new"), !self.mem.shown && self.chat.conv_id.is_none() && self.chat.turns.is_empty(), ready, cx.listener(|this, _, _, cx| {
+                .child(nav_button("quill-f-new", IconName::Plus, folio_i18n::tr_static!("quillui-misc-nav-new"), !self.mem.shown && !self.flows.shown && self.chat.conv_id.is_none() && self.chat.turns.is_empty(), ready, cx.listener(|this, _, _, cx| {
                     this.new_chat(cx);
                     this.chat.temporary = false;
                 })))
+                .child(nav_button("quill-f-flows", IconName::Zap, folio_i18n::tr_static!("quillui-chat-flows"), self.flows.shown, self.nb.is_some() && !self.locked, cx.listener(|this, _, _, cx| this.open_flows(cx))))
                 // memory: Quill › Memoria
                 .child(nav_button("quill-f-mem", IconName::Brain, folio_i18n::tr_static!("quillui-misc-nav-mem"), self.mem.shown, self.nb.is_some() && !self.locked, cx.listener(|this, _, _, cx| this.open_memory(None, cx)))),
         );
@@ -74,6 +75,10 @@ impl QuillHub {
             let mem = fade_in(div().flex_1().min_w_0().h_full().flex().flex_col().child(self.render_memory(window, cx)), replay_id("quill-full-mem", self.mem.epoch), &t);
             return div().size_full().relative().flex().child(left).child(mem).children(self.render_import(cx)).into_any_element();
         }
+        if self.flows_shown() {
+            let flows = div().flex_1().min_w_0().h_full().flex().flex_col().child(self.render_flows(window, cx));
+            return div().size_full().flex().child(left).child(flows).into_any_element();
+        }
         let right = div()
             .flex_1()
             .min_w_0()
@@ -90,15 +95,19 @@ impl QuillHub {
     fn render_phone_full(&mut self, ready: bool, t: &folio_ui::Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let mem = self.mem.shown && self.nb.is_some() && !self.locked;
         let list = self.panel_history && self.nb.is_some() && !mem;
+        let flows = self.flows_shown();
         let mut bar = div().flex_none().flex().items_center().gap(t.space_1).h(px(48.)).px(t.space_3).border_b_1().border_color(t.border_subtle).child(self.render_model_chip(Surface::Full, cx));
-        if !mem && !list {
+        if !mem && !list && !flows {
             bar = bar.children(self.render_conv_total(Surface::Full, t, cx));
         }
         bar = bar.child(div().flex_1());
-        if ready && !mem && !list {
+        if ready && !mem && !list && !flows {
             bar = bar.children(self.render_temp_toggle("quill-m-temp", t, cx));
         }
         if self.nb.is_some() && !self.locked {
+            bar = bar.child(IconButton::new("quill-m-flows", IconName::Zap).selected(flows).tooltip(folio_i18n::tr_static!("quillui-chat-flows")).on_click(cx.listener(|this, _, _, cx| {
+                if this.flows.shown { this.memory_close(cx) } else { this.open_flows(cx) }
+            })));
             bar = bar.child(IconButton::new("quill-m-mem", IconName::Brain).selected(mem).tooltip(folio_i18n::tr_static!("quillui-misc-tip-mem")).on_click(cx.listener(|this, _, _, cx| {
                 if this.mem.shown { this.memory_close(cx) } else { this.open_memory(None, cx) }
             })));
@@ -106,7 +115,7 @@ impl QuillHub {
         if ready {
             bar = bar
                 .child(IconButton::new("quill-m-history", IconName::History).selected(list).tooltip(folio_i18n::tr_static!("quillui-misc-tip-convs")).on_click(cx.listener(|this, _, _, cx| {
-                    this.panel_history = this.mem.shown || !this.panel_history;
+                    this.panel_history = this.mem.shown || this.flows.shown || !this.panel_history;
                     this.memory_close(cx);
                     if this.panel_history {
                         this.load_convs(cx);
@@ -121,6 +130,8 @@ impl QuillHub {
         }
         let body = if mem {
             self.render_memory(window, cx).into_any_element()
+        } else if flows {
+            self.render_flows(window, cx)
         } else if list {
             self.render_conv_list(true, window, cx).into_any_element()
         } else {

@@ -85,7 +85,6 @@ data-backup-section = Backups
 data-backup-status-failed = The last backup failed
 data-backup-status-folder = Backup folder unavailable
 data-backup-open-error = Couldn't open the notebook
-data-backup-err-restore = Restore from a backup…
 data-backup-err-new = New notebook
 data-backup-purge-confirm = Delete permanently
 data-backup-checking-title = Checking the backup…
@@ -115,3 +114,45 @@ data-backup-keep-detail = { $count ->
         [one] The latest backup of this notebook is kept; the oldest is deleted only after the new one is verified.
        *[other] The latest { $count } backups of this notebook are kept; the oldest is deleted only after the new one is verified.
     }
+data-backup-far-section = Server or NAS
+data-backup-far-set = Backups on a server or NAS
+data-backup-far-set-detail = With WebDAV or in a network folder. Attachments are only sent once.
+data-backup-far-set-btn = Set up…
+data-backup-far-webdav = WebDAV
+data-backup-far-address = Address
+data-backup-far-address-hint = nas.local:5005/backups
+data-backup-far-user = User
+data-backup-far-password = Password
+data-backup-far-choose = Choose…
+data-backup-far-no-folder = No folder chosen
+data-backup-far-connect = Connect
+data-backup-far-connecting = Checking…
+data-backup-far-on = Back up this notebook
+data-backup-far-plain = This notebook has no password: anyone who gets into the server can read it.
+data-backup-far-sealed = It goes encrypted, like the notebook.
+data-backup-far-last = Last one: { $date }
+data-backup-far-none = None yet.
+data-backup-far-now = Send one now
+data-backup-far-now-btn = Send now
+data-backup-far-sending = Sending… { $pct }%
+data-backup-far-stop = Stop using it
+data-backup-far-stop-ask = Stop using this server?
+data-backup-far-stop-detail = The backups it already has stay there.
+data-backup-far-here = Backups on the server
+data-backup-far-others = { $count ->
+    [one] Show the one of another notebook
+   *[other] Show those of { $count } other notebooks
+}
+data-backup-far-others-hide = Hide those of other notebooks
+data-backup-far-status = Could not back up to the server
+data-backup-far-err-address = That address is not valid.
+data-backup-far-err-insecure = Outside your network, the address has to start with https://
+data-backup-far-err-password = The password of the server is missing. Set it up again.
+data-backup-far-err-auth = The user or the password is not right, or it cannot write there.
+data-backup-far-err-full = There is no space left on the server.
+data-backup-far-err-not-dav = There is no WebDAV folder there.
+data-backup-far-err-server = The server failed (code { $code }).
+data-backup-far-err-cert = The certificate of the server is not trusted.
+data-backup-far-err-offline = Cannot connect to the server.
+data-backup-far-err-denied = There is no permission to write in that folder.
+data-backup-far-err-folder = The folder is not available.

@@ -271,6 +271,7 @@ pub fn step_anchor(view: View, anchor: i64, dir: i64) -> i64 {
     }
 }
 
+pub use folio_interop::dates::day_short;
 pub use crate::clock::{cap, month_names as months, month_names_short as months_short, weekday_names as weekdays, weekday_names_short as weekdays_short};
 
 /// The big title of a view and its small suffix ("Diciembre", "2026").
@@ -301,12 +302,6 @@ pub fn title(view: View, anchor: i64, first_wd: u32) -> (String, String) {
 pub fn day_title(day: i64) -> String {
     let (_, m, d) = civil_from_days(day);
     tr!("cal-clock-day-title", weekday = cap(weekdays()[weekday(day) as usize]), date = crate::clock::day_month(d as u32, m as u32))
-}
-
-/// "jue 10 dic".
-pub fn day_short(day: i64) -> String {
-    let (_, m, d) = civil_from_days(day);
-    tr!("cal-clock-day-short", weekday = weekdays_short()[weekday(day) as usize], day = d, month = months_short()[m as usize - 1])
 }
 
 // ------------------------------------------------------------------ per-day buckets
@@ -656,40 +651,13 @@ pub fn busy_view(items: &[CalItem]) -> Vec<CalItem> {
 
 // ------------------------------------------------------------------ errors of a source
 
-/// A stored source error is `code|message`; the code tells the UI how to word it.
-pub fn pack_error(kind: fc::FetchErrorKind, message: &str) -> String {
-    let code = match kind {
-        fc::FetchErrorKind::Offline => "offline",
-        fc::FetchErrorKind::NotFound => "notfound",
-        fc::FetchErrorKind::Auth => "auth",
-        fc::FetchErrorKind::BadData => "baddata",
-        fc::FetchErrorKind::Config => "config",
-        fc::FetchErrorKind::Other | fc::FetchErrorKind::SyncTokenInvalid => "other",
-        fc::FetchErrorKind::AuthExpired => "reauth",
-        fc::FetchErrorKind::Conflict => "conflict",
-        fc::FetchErrorKind::Throttled { .. } => "throttled",
-    };
-    format!("{code}|{message}")
+pub use folio_accounts::{age_text, pack_error, unpack_error};
+
+/// An [`age_text`] without its «hace»: for «la copia de 5 min».
+pub fn bare_age(s: &str) -> &str {
+    ["hace ", "fa ", "hai ", "há ", "duela "].iter().find_map(|p| s.strip_prefix(p)).unwrap_or(s)
 }
 
-/// Split a stored error into (code, message).
-pub fn unpack_error(s: &str) -> (&str, &str) {
-    s.split_once('|').unwrap_or(("other", s))
-}
-
-/// "hace 3 h", "hace 12 min", "hace 2 d" for an age in milliseconds.
-pub fn age_text(age_ms: i64) -> String {
-    let m = (age_ms / 60_000).max(0);
-    if m < 1 {
-        tr!("cal-model-age-now")
-    } else if m < 60 {
-        tr!("cal-model-age-min", n = m)
-    } else if m < 60 * 48 {
-        tr!("cal-model-age-hours", n = m / 60)
-    } else {
-        tr!("cal-model-age-days", n = m / 1440)
-    }
-}
 
 #[cfg(test)]
 mod tests {

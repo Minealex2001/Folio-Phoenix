@@ -40,6 +40,7 @@ shell-chrome-notebooks = Libretas
 shell-chrome-new-notebook = Nueva libreta
 shell-chrome-view-the-last-summary = Ver el último resumen
 shell-chrome-new-folder = Nueva carpeta
+shell-chrome-new-task = Nueva tarea
 shell-chrome-open-in-new-tab = Abrir en pestaña nueva
 shell-chrome-change-icon = Cambiar icono…
 shell-chrome-move-to = Mover a…
@@ -70,7 +71,7 @@ shell-chrome-send-the-section-to-trash = Mandar la sección a la papelera
 shell-chrome-they-go-to-the-end-of-that-section = Van al final de esa sección.
 shell-chrome-it-has-no-pages = No tiene páginas.
 shell-chrome-exit-zen-mode = Salir del modo zen
-shell-chrome-exit-zen-mode-f11 = Salir del modo zen (F11)
+shell-chrome-exit-zen-mode-f11 = Salir del modo zen ({ $shortcut })
 shell-chrome-section-pages = { $count ->
         [one] Tiene 1 página de primer nivel. ¿Qué hacemos con ella?
        *[other] Tiene { $count } páginas de primer nivel. ¿Qué hacemos con ellas?
@@ -91,3 +92,5 @@ shell-chrome-delete-folder-title = ¿Eliminar la carpeta «{ $title }»?
 shell-chrome-move-them-to = Moverlas a «{ $name }»
 shell-chrome-delete-section-button = Borrar sección
 shell-chrome-share = Compartir
+shell-chrome-favorite-on = Añadir a favoritas
+shell-chrome-favorite-off = Quitar de favoritas

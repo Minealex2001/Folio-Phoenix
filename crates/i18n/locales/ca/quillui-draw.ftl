@@ -1,0 +1,26 @@
+# Imágenes que dibuja Quill (quill/draw.rs, page_draw.rs)
+quillui-draw-menu = Crea una imatge
+quillui-draw-menu-sub = La dibuixa Quill
+quillui-draw-ask = Vols crear aquesta imatge?
+quillui-draw-no = No
+quillui-draw-create = Crea
+quillui-draw-drawing = S'està dibuixant… sol trigar mig minut
+quillui-draw-stop = Atura
+quillui-draw-badge = Generat per IA
+quillui-draw-put = Insereix a la pàgina
+quillui-draw-put-in = Inserida a «{ $title }»
+quillui-draw-put-failed = No s'ha pogut inserir la imatge.
+quillui-draw-more = Una altra
+quillui-draw-save = Desa…
+quillui-draw-save-failed = No s'ha pogut desar la imatge.
+quillui-draw-left = Ha sortit de l'equip · { $who }
+quillui-draw-own-key = Amb la teva clau de { $name }
+quillui-draw-nobody = Ara mateix no hi ha qui dibuixi.
+quillui-draw-unreadable = La imatge ha arribat malmesa.
+quillui-draw-none = No s'ha creat la imatge
+quillui-draw-file = imatge
+quillui-draw-what = Què dibuixa Quill?
+quillui-draw-use-page = Usa aquesta pàgina
+quillui-draw-esc = { $cost } · Esc per deixar-ho
+quillui-draw-keep = Me la quedo
+quillui-draw-remove = Treu

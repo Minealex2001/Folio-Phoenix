@@ -16,7 +16,7 @@ use crate::emoji_pop::EmojiPopEvent;
 use crate::field::{FieldEvent, TextField};
 use crate::page::PageView;
 use crate::page_header::{cover_presets, HeaderPop, cover_fill, option_color, status_tone};
-use crate::page_props::{Cover, PropType, Visibility, edited_label, new_prop, parse_input};
+use crate::page_props::{Cover, Drawn as _, PropType, Visibility, edited_label, new_prop, parse_input};
 
 impl PageView {
     /// Open a header popover at `at` (window coordinates).
@@ -43,6 +43,22 @@ impl PageView {
         self.hdr.field = None;
         self.hdr.emoji_pop = None;
         let field = match &pop {
+            HeaderPop::Callout(uid) => {
+                let uid = *uid;
+                let icon = |p: &PageView| p.doc.index_of(uid).and_then(|ix| p.doc.blocks[ix].extra.get("icon")).is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()));
+                let has_icon = icon(self);
+                let view = cx.new(|cx| crate::emoji_pop::EmojiPop::new("callout-emoji", has_icon, window, cx));
+                let sub = cx.subscribe(&view, move |this, _, ev: &EmojiPopEvent, cx| {
+                    match ev {
+                        EmojiPopEvent::Pick(g) => this.set_callout_icon(uid, Some(g.as_str()), cx),
+                        EmojiPopEvent::Remove => this.set_callout_icon(uid, None, cx),
+                        EmojiPopEvent::Close => {}
+                    }
+                    this.close_header_pop(false, cx);
+                });
+                self.hdr.emoji_pop = Some((view, sub));
+                None
+            }
             HeaderPop::Icon => {
                 // The picker is a view of its own (it also serves the page tree) and focuses its field.
                 let has_icon = self.emoji.is_some();
@@ -137,7 +153,7 @@ impl PageView {
                 .ok();
             })
             .detach();
-        } else if pop != HeaderPop::Icon {
+        } else if !matches!(pop, HeaderPop::Icon | HeaderPop::Callout(_)) {
             // No field: the popover itself holds the focus (the layer's own focus is keyed by position
             // and is not taken again when a popover reopens at the same place).
             let handle = self
@@ -160,6 +176,16 @@ impl PageView {
         self.hdr.pop = Some((pop, at));
         self.hdr.presence.set(true, hold, cx);
         cx.notify();
+    }
+
+    fn set_callout_icon(&mut self, uid: u64, icon: Option<&str>, cx: &mut Context<Self>) {
+        let now = self.now_ms();
+        if let Some(ix) = self.doc.index_of(uid)
+            && self.doc.set_callout_icon(ix, icon, now)
+        {
+            self.remeasure_uid(uid);
+            self.content_changed(cx);
+        }
     }
 
     /// Close the open popover; `commit` keeps what was typed in a value field (a click outside).
@@ -452,7 +478,7 @@ impl PageView {
         let (pop, at) = self.hdr.pop.clone()?;
         let tk = tokens(cx).clone();
         let body: AnyElement = match &pop {
-            HeaderPop::Icon => self.hdr.emoji_pop.as_ref()?.0.clone().into_any_element(),
+            HeaderPop::Icon | HeaderPop::Callout(_) => self.hdr.emoji_pop.as_ref()?.0.clone().into_any_element(),
             HeaderPop::Cover => self.render_cover_pop(cx),
             HeaderPop::Options => {
                 let mut menu = Menu::new().width(tk.menu_width + tk.space_6).entry(

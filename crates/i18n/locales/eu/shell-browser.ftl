@@ -1,0 +1,12 @@
+shell-browser-filter-placeholder = Bilatu bilatzaile bat…
+shell-browser-more = Bilatzaile gehiago
+shell-browser-more-summary = Europa, eskualdekoak, AAdunak
+shell-browser-none-found = Ez dago izen hori duen bilatzailerik.
+shell-browser-more-note = Europakoak, eskualdekoak eta AArekin erantzuten duten bilatzaileak.
+shell-browser-choose = Aukeratu…
+shell-browser-server-address = Zure SearXNG zerbitzariaren helbidea.
+shell-browser-server-invalid = Baliozko helbiderik (http edo https) gabe, «Bilatu SearXNG-n» botoia desgaituta geratzen da.
+shell-browser-row-title = Webean bilatu honekin
+shell-browser-row-detail = Quillen «Bilatu…-n» botoiek bilaketa zure nabigatzailean irekitzen dute bilatzaile honekin. Foliok ez ditu emaitzak ikusten.
+shell-browser-section = Nabigatzaileko bilaketak
+shell-browser-chosen = · aukeratua: { $name }

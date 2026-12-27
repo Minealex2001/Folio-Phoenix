@@ -673,3 +673,4 @@ elegir un modelo si quieres y si no, un botón de aplicar todo a todos… Memori
 
 Permisos (`permits.rs`), proveedores (`providers.rs`), presupuesto (`budget.rs`) y el resumen de reuniones (`meeting_ai.rs`, `input_for`, `summary_of`)
 viven en `folio-quill`, y el modelo de la reunión en `folio-core::meeting`: los usan el escritorio y Android.
+También `ext_mcp` (herramientas externas) y `levels` (niveles de contexto), desde el 2026-12-27.

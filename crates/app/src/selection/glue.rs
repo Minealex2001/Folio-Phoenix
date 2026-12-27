@@ -133,6 +133,8 @@ pub fn port(cx: &mut App) -> Rc<dyn ClipboardPort> {
 /// whose clipboard text is still that Markdown recreates the blocks (kinds, depth, extra, tables,
 /// pictures) instead of pasting the text.
 struct BlockClip {
+    /// One block of a synced group: a paste joins the group.
+    synced: bool,
     text: String,
     blocks: Vec<Block>,
 }
@@ -141,6 +143,12 @@ impl Global for BlockClip {}
 
 fn normalise(s: &str) -> String {
     s.replace("\r\n", "\n")
+}
+
+/// Put a synced block on the clipboard, with `text` for other apps.
+pub fn copy_synced_block(b: Block, text: String, cx: &mut App) {
+    port(cx).write(ClipboardItem::new_string(text.clone()), cx);
+    cx.set_global(BlockClip { synced: true, text: normalise(&text), blocks: vec![b] });
 }
 
 /// Whether `text` is what the last block copy wrote to the clipboard.
@@ -161,6 +169,8 @@ pub(crate) struct RangeDrag {
     y0: f32,
     origin: Option<usize>,
     moved: bool,
+    /// Pressed under the last block with nothing selected: let go there, it is written on from there.
+    below: bool,
 }
 
 /// What the page keeps about selected blocks.
@@ -471,7 +481,7 @@ impl PageView {
 
     /// Run a document edit that keeps the selection mode (the page stays unfocused from the
     /// text): mirrors the change into the list like `structural`, but puts no caret anywhere.
-    fn structural_quiet<R>(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Doc, u64) -> Option<R>) -> Option<R> {
+    pub(crate) fn structural_quiet<R>(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Doc, u64) -> Option<R>) -> Option<R> {
         if self.hdr.locked {
             self.locked_notice(cx);
             return None;
@@ -571,7 +581,7 @@ impl PageView {
         let text = to_markdown(&blocks);
         let core: Vec<Block> = blocks.iter().map(|b| b.to_core()).collect();
         port(cx).write(ClipboardItem::new_string(text.clone()), cx);
-        cx.set_global(BlockClip { text: normalise(&text), blocks: core });
+        cx.set_global(BlockClip { synced: false, text: normalise(&text), blocks: core });
         true
     }
 
@@ -589,10 +599,15 @@ impl PageView {
     /// edited; an empty block is replaced). Returns false when the clipboard does not hold them.
     pub(crate) fn paste_blocks(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(text) = port(cx).read(cx).and_then(|i| i.text()) else { return false };
-        let items: Vec<Block> = match cx.try_global::<BlockClip>() {
-            Some(c) if c.text == normalise(&text) => c.blocks.clone(),
+        let (mut items, synced) = match cx.try_global::<BlockClip>() {
+            Some(c) if c.text == normalise(&text) => (c.blocks.clone(), c.synced),
             _ => return false,
         };
+        if synced {
+            self.synced_changed();
+        } else {
+            items.iter_mut().for_each(|b| drop(b.extra.remove(folio_store::SYNC_GROUP)));
+        }
         self.insert_blocks(items, window, cx)
     }
 
@@ -721,10 +736,12 @@ impl PageView {
                 return;
             }
         }
+        let y = f32::from(ev.position.y);
+        let below = !self.selecting() && self.row_bottom(self.visible.len()).is_some_and(|b| y > b);
         self.sel_forget();
         self.on_background_click(window, cx);
         if ready {
-            self.sel.drag = Some(RangeDrag { y0: f32::from(ev.position.y), origin: self.block_at_y(f32::from(ev.position.y)), moved: false });
+            self.sel.drag = Some(RangeDrag { y0: y, origin: self.block_at_y(y), moved: false, below });
         }
         cx.notify();
     }
@@ -761,13 +778,45 @@ impl PageView {
         let Some(origin) = self.editing_ix() else { return };
         self.on_background_click(window, cx);
         let y = f32::from(pos.y);
-        self.sel.drag = Some(RangeDrag { y0: y, origin: Some(origin), moved: true });
+        self.sel.drag = Some(RangeDrag { y0: y, origin: Some(origin), moved: true, below: false });
         self.range_drag_move(pos, window, cx);
         cx.notify();
     }
 
     fn range_drag_end(&mut self) {
         self.sel.drag = None;
+    }
+
+    /// The press on the empty area ends: a drag over blocks, or a click under the last one. (A quick click is let go
+    /// before `render_sel_layer` is there to hear it: the page tells too.)
+    pub(crate) fn background_let_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sel.drag.take().is_some_and(|d| d.below && !d.moved) {
+            self.write_at_end(window, cx);
+        }
+    }
+
+    fn row_bottom(&self, row: usize) -> Option<f32> {
+        self.list_state.bounds_for_item(row).map(|b| f32::from(b.bottom()))
+    }
+
+    /// Write after the last block: in the empty paragraph it ends with, or in a new one.
+    fn write_at_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(last) = self.doc.blocks.last() else { return };
+        if self.hdr.locked {
+            return;
+        }
+        if matches!(last.kind, Kind::Paragraph) && last.source.is_empty() {
+            let uid = last.uid;
+            self.start_editing(uid, 0..0, false, true, window, cx);
+            return;
+        }
+        let ix = self.doc.blocks.len() - 1;
+        self.structural(window, cx, |doc, now| {
+            let p = doc.new_block(Kind::Paragraph, 0, String::new());
+            let uid = p.uid;
+            doc.insert_after(Some(ix), p, now);
+            Some(crate::doc::Edited { caret: crate::history::Caret { uid, sel: 0..0 } })
+        });
     }
 
     /// Window-wide mouse tracking while a drag over blocks is in progress.
@@ -800,10 +849,10 @@ impl PageView {
                                 .ok();
                             });
                             let w = weak.clone();
-                            window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
                                 if phase == DispatchPhase::Bubble {
                                     w.update(cx, |p, cx| {
-                                        p.range_drag_end();
+                                        p.background_let_go(window, cx);
                                         cx.notify();
                                     })
                                     .ok();

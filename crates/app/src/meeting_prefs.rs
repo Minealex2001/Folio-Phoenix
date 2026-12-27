@@ -6,66 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, Global};
 use serde_json::{Value, json};
 
-/// How long the audio of a meeting is kept (the transcript always stays).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Retention {
-    Always,
-    Year,
-    Days90,
-    Days30,
-    /// Delete the audio once the summary exists.
-    AfterSummary,
-}
-
-impl Retention {
-    pub const ALL: [Retention; 5] = [Self::Always, Self::Year, Self::Days90, Self::Days30, Self::AfterSummary];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Always => folio_i18n::tr_static!("meet-ret-always"),
-            Self::Year => folio_i18n::tr_static!("meet-ret-year"),
-            Self::Days90 => folio_i18n::tr_static!("meet-ret-90"),
-            Self::Days30 => folio_i18n::tr_static!("meet-ret-30"),
-            Self::AfterSummary => folio_i18n::tr_static!("meet-ret-after-summary"),
-        }
-    }
-
-    fn key(self) -> &'static str {
-        match self {
-            Self::Always => "always",
-            Self::Year => "year",
-            Self::Days90 => "days90",
-            Self::Days30 => "days30",
-            Self::AfterSummary => "afterSummary",
-        }
-    }
-
-    fn from_key(k: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|r| r.key() == k)
-    }
-
-    /// Days the audio is kept; `None` = not deleted by age (Always; AfterSummary deletes it once Quill writes the
-    /// summary, `quill/meeting.rs`).
-    pub fn keep_days(self) -> Option<i64> {
-        match self {
-            Self::Year => Some(365),
-            Self::Days90 => Some(90),
-            Self::Days30 => Some(30),
-            Self::Always | Self::AfterSummary => None,
-        }
-    }
-
-    /// What the rule does, in the sentence under the control.
-    pub fn explain(self) -> &'static str {
-        match self {
-            Self::Always => folio_i18n::tr_static!("meet-ret-always-explain"),
-            Self::Year => folio_i18n::tr_static!("meet-ret-year-explain"),
-            Self::Days90 => folio_i18n::tr_static!("meet-ret-90-explain"),
-            Self::Days30 => folio_i18n::tr_static!("meet-ret-30-explain"),
-            Self::AfterSummary => folio_i18n::tr_static!("meet-ret-after-summary-explain"),
-        }
-    }
-}
+pub use folio_core::meeting::Retention;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeetingPrefs {

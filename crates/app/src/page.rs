@@ -97,7 +97,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::keys::cmd!("shift-z"), Redo, Some(crate::composite_view::DOCUMENT_CONTEXT)),
     ]);
     crate::selection::bind_keys(cx);
-    crate::page_quill::bind_keys(cx);
 }
 
 pub enum PageState {
@@ -127,6 +126,8 @@ pub enum PageEvent {
     OpenBlock { page_id: String, block: String, new_tab: bool },
     /// A page was created from the `@` menu: the tree has to be read again.
     PageCreated,
+    /// A page was created under this one from the `/` menu: read the tree again and open it to be named.
+    ChildCreated { page_id: String },
     /// The page's icon or one of its header fields (description, cover, properties, tags) was
     /// stored: tree rows and tabs show the new icon.
     MetaChanged { page_id: String },
@@ -134,6 +135,12 @@ pub enum PageEvent {
     Notice { message: String, error: bool, open: Option<String> },
     /// The cursor moved, came or went (who shares the notebook sees where it is).
     Caret,
+    /// «Traer tareas de…» of a board.
+    LinkBoard { block: String },
+    /// «Mover a otra página» of a task block.
+    MoveTask { block: String, title: String },
+    /// «Comentar» of the words selected: their block, and what they say.
+    Comment { block: String, quote: String },
     /// The mark of a published page was clicked.
     Published,
     /// Something that would change a locked page was tried: the window offers to unlock it.
@@ -320,6 +327,9 @@ pub struct PageView {
     pub(crate) editing: Option<u64>,
     /// Other people's cursors, by block.
     pub(crate) peers: std::collections::HashMap<String, Vec<crate::peers::Peer>>,
+    /// The words with a comment, by block; and whether there is somebody to comment for.
+    pub(crate) remarks: std::collections::HashMap<String, Vec<crate::remarks::Remark>>,
+    pub(crate) commentable: bool,
     pub(crate) editor: Option<(Entity<TextEditor>, Subscription)>,
     pub(crate) focus_handle: FocusHandle,
     /// Row heights (estimated / measured) behind the scrollbar thumb.
@@ -517,6 +527,8 @@ impl PageView {
             pending_first_frame: None,
             editing: None,
             peers: Default::default(),
+            remarks: Default::default(),
+            commentable: false,
             editor: None,
             focus_handle: cx.focus_handle(),
             heights,
@@ -643,6 +655,7 @@ impl PageView {
         cx: &mut Context<Self>,
     ) {
         self.flush_canvases(cx);
+        self.drop_media();
         self.quill_reset(cx);
         self.title = title;
         self.emoji = emoji;
@@ -1198,6 +1211,34 @@ impl PageView {
         }
     }
 
+    pub(crate) fn set_remarks(&mut self, remarks: std::collections::HashMap<String, Vec<crate::remarks::Remark>>, cx: &mut Context<Self>) {
+        if self.remarks != remarks {
+            self.remarks = remarks;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_commentable(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.commentable != on {
+            self.commentable = on;
+            cx.notify();
+        }
+    }
+
+    /// The comment on the words where the cursor is.
+    pub(crate) fn remark_here(&self, cx: &App) -> Option<String> {
+        let (block, _, head) = self.caret(cx)?;
+        let (text, _) = self.editor_state(cx)?;
+        crate::remarks::at(&text, self.remarks.get(&block)?, head).map(|r| r.thread.clone())
+    }
+
+    /// Some of that block is on screen.
+    pub(crate) fn shows_block(&self, id: &str) -> bool {
+        let row = self.doc.blocks.iter().position(|b| b.id == id).and_then(|ix| self.row_for_block(ix));
+        let view = self.list_state.viewport_bounds();
+        row.and_then(|r| self.list_state.bounds_for_item(r)).is_some_and(|b| b.bottom() > view.top() && b.top() < view.bottom())
+    }
+
     pub(crate) fn ensure_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextEditor> {
         if let Some((editor, _)) = &self.editor {
             return editor.clone();
@@ -1301,9 +1342,13 @@ impl PageView {
         let editor = self.ensure_editor(window, cx);
         let source = self.doc.blocks[ix].source.clone();
         let code = self.code_mode_of(ix);
+        // «Enter crea un bloque nuevo» off: only where text has lines (a list goes on with its next item).
+        let breaks = matches!(self.doc.blocks[ix].kind, Kind::Paragraph | Kind::Quote | Kind::Callout { .. })
+            && !cx.try_global::<crate::prefs::PrefsGlobal>().is_none_or(|g| g.0.enter_new_block);
         editor.update(cx, |e, cx| {
             e.set_code(code);
             e.set_smart_paste(true);
+            e.set_enter_breaks(breaks);
             e.load(source, sel, window, cx);
             if drag {
                 e.begin_drag();
@@ -1512,6 +1557,14 @@ impl PageView {
             self.locked_notice(cx);
             return;
         }
+        // Late news: the editor went out of sight with the page before and is in use again in this one (a new page
+        // made while writing, whose title is edited at once). Ending that would leave the keys with nobody.
+        if matches!(ev, EditorEvent::Blurred)
+            && window.is_window_active()
+            && self.editor.as_ref().is_some_and(|(e, _)| gpui::Focusable::focus_handle(e.read(cx), cx).is_focused(window))
+        {
+            return;
+        }
         if matches!(ev, EditorEvent::Moved | EditorEvent::Edited { .. } | EditorEvent::Nav(_) | EditorEvent::Enter | EditorEvent::Escape | EditorEvent::Blurred) {
             // Once what it does is done.
             let me = cx.entity().downgrade();
@@ -1561,6 +1614,8 @@ impl PageView {
                 self.insert_blocks(folio_interop::markdown_to_blocks(text), window, cx);
             }
             EditorEvent::OpenLink { url } => self.open_edited_link(url, cx),
+            // (only the cells of a table ask for it: `on_cell_event`)
+            EditorEvent::PasteCells { .. } => {}
             EditorEvent::QuillSpace => {
                 if let Some(uid) = self.editing {
                     self.quill_open_bar(uid, window, cx);
@@ -1628,6 +1683,18 @@ impl PageView {
         let Some(prefix) = text[..cursor].strip_suffix(' ') else {
             return;
         };
+        if matches!(self.doc.blocks[ix].kind, Kind::Paragraph) {
+            if prefix.len() + 1 == text.len()
+                && let Some(lang) = shortcuts::fence(prefix)
+            {
+                self.structural(window, cx, |doc, now| doc.fence_to_code(ix, lang, now));
+                return;
+            }
+            if let Some((line, sc)) = shortcuts::detect_line(prefix) {
+                self.structural(window, cx, |doc, now| doc.apply_line_shortcut(ix, line, sc, cursor, now));
+                return;
+            }
+        }
         let Some(shortcut) = shortcuts::detect(prefix) else {
             return;
         };
@@ -1672,9 +1739,28 @@ impl PageView {
     }
 
     pub(crate) fn on_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(ix), Some((_, sel))) = (self.editing_ix(), self.editor_state(cx)) else {
+        let (Some(ix), Some((text, sel))) = (self.editing_ix(), self.editor_state(cx)) else {
             return;
         };
+        // ```` ```rust ```` and Enter: a block of code.
+        if sel.is_empty()
+            && sel.end == text.len()
+            && matches!(self.doc.blocks[ix].kind, Kind::Paragraph)
+            && let Some(lang) = shortcuts::fence(&text)
+        {
+            self.structural(window, cx, |doc, now| doc.fence_to_code(ix, lang, now));
+            return;
+        }
+        // The address of a picture alone in its paragraph: the picture.
+        if sel.is_empty() && sel.end == text.len() && matches!(self.doc.blocks[ix].kind, Kind::Paragraph) && crate::attach::is_http_url(text.trim()) && crate::paste::looks_like_image(text.trim()) {
+            let url = text.trim().to_string();
+            self.structural(window, cx, move |doc, now| {
+                doc.history.seal();
+                doc.convert_to(ix, Kind::Image, url, now)?;
+                Some(crate::kinds::trailing_paragraph(doc, ix, now))
+            });
+            return;
+        }
         self.structural(window, cx, |doc, now| doc.enter(ix, sel, now));
     }
 
@@ -1954,18 +2040,29 @@ impl PageView {
         }
     }
 
+    fn image_sized(&self, b: &crate::model::DocBlock) -> bool {
+        b.extra.contains_key("imageWidth") || self.ext.resize.as_ref().is_some_and(|r| r.uid == b.uid)
+    }
+
     pub(crate) fn render_row(&self, row: usize, weak: &WeakEntity<Self>, theme: &Theme, tk: &folio_ui::Tokens, cx: &App) -> AnyElement {
         let inner: AnyElement = if row < HEADER_ROWS {
             self.conflict_header(self.render_header(theme, weak, cx), tk, cx)
         } else if let Some(&block_ix) = self.visible.get(row - HEADER_ROWS) {
             let block = &self.doc.blocks[block_ix];
             let peers = self.peers.get(&*block.id).cloned().unwrap_or_default();
+            let remarks = self.remarks.get(&*block.id).filter(|_| !matches!(block.kind, Kind::Code { .. } | Kind::Table)).cloned().unwrap_or_default();
             let editor = self
                 .editing
                 .filter(|&uid| uid == block.uid)
                 .and_then(|_| self.editor.as_ref())
                 .map(|(e, _)| {
                     let el = e.clone().into_any_element();
+                    let el = if remarks.is_empty() {
+                        el
+                    } else {
+                        let w = e.clone();
+                        crate::remarks::over(el, e.read(cx).text(), &remarks, move |head, cx| w.read(cx).bounds_at(head).map(|b| (b.origin, b.size.height)))
+                    };
                     if peers.is_empty() || matches!(block.kind, Kind::Code { .. } | Kind::Table) {
                         return el;
                     }
@@ -2022,6 +2119,9 @@ impl PageView {
                     kinds: crate::kinds::row_ui(self, block),
                     still: tk.reduce_motion,
                     peers,
+                    remarks,
+                    factor: self.image_factor(block),
+                    sized: self.image_sized(block),
                 },
             );
             let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);
@@ -2123,7 +2223,7 @@ impl PageView {
             .relative()
             .w_full()
             .px(theme.content_pad_x)
-            .group(group)
+            .group(group.clone())
             // A finger held on a block that is not being edited moves it: it has no grip to take it by.
             .when(lifts, |d| {
                 d.capture_any_mouse_down(move |ev, window, cx| {
@@ -2141,6 +2241,10 @@ impl PageView {
             .children(fill)
             .child(grip)
             .child(div().w_full().child(el))
+            .map(|d| match self.doc.blocks.get(block_ix) {
+                Some(b) => self.synced_marks(d, b, &group, weak, theme.content_pad_x, tk),
+                None => d,
+            })
             .when(dragging, |d| d.opacity(0.4));
         match self.ext.settled {
             // The block that was just dropped eases into place from a little above.
@@ -2218,6 +2322,7 @@ impl Render for PageView {
             self.refresh_drives(window, cx);
             self.refresh_composites(window, cx);
             self.refresh_canvases(window, cx);
+            self.refresh_media(window, cx);
             self.refresh_embeds(window, cx);
         }
         if (self.rows_dirty || self.ext.db.dirty) && matches!(self.state, PageState::Ready) {
@@ -2297,6 +2402,12 @@ impl Render for PageView {
                                 p.start_image_loads(reqs, cx);
                             })
                             .ok();
+                        });
+                    }
+                    if view.read(cx).ext.synced.wanted() {
+                        let w = weak.clone();
+                        cx.defer(move |cx| {
+                            w.update(cx, |p, cx| p.synced_count(cx)).ok();
                         });
                     }
                     if crate::embed_preview::has_pending() {
@@ -2382,6 +2493,7 @@ impl Render for PageView {
                     .children(self.render_drive_full(cx))
                     .children(self.render_db_full(cx))
                     .children(self.render_canvas_full(cx))
+                    .children(self.render_media_full(cx))
                     .children(self.render_formula_full(cx))
                     .on_drag_move(cx.listener(|this, e: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
                         let at = e.bounds.contains(&e.event.position).then_some(e.event.position);
@@ -2443,7 +2555,10 @@ impl Render for PageView {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.end_text_drag(cx)),
+                cx.listener(|this, _, window, cx| {
+                    this.end_text_drag(cx);
+                    this.background_let_go(window, cx);
+                }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,

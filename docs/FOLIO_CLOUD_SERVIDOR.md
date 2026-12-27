@@ -3,8 +3,14 @@
 Con Docker. Los servicios de Linux y de Windows sin Docker vendrán en la fase C10.
 
 **La imagen de GitHub** (`ghcr.io/minealex2001/folio-cloud`) la publica `.github/workflows/cloud-image.yml`, para x86-64 y ARM: `nightly` con cada
-cambio en `master`, `beta` con cada beta y `latest` con cada versión estable. **Todavía no existe:** hace falta que ese flujo llegue a `master`. La primera
-vez, GitHub crea el paquete en privado: en su página, *Package settings › Change visibility › Public*, una sola vez.
+cambio en `master`, `beta` con cada beta y `latest` con cada versión estable. El compose de `deploy/propio` usa
+`nightly` porque todavía no hay ninguna versión estable (dueño, 2026-12-27): con la primera, cambiar ahí, en `tools/ci/cloud-tar.sh` y en
+`tools/windows/cloud-image.ps1` a `latest`.
+
+**La imagen en un fichero**, para importarla a mano en un NAS: cada versión de Folio lleva `folio-cloud-docker-amd64.tar` y `-arm64.tar` (las dos imágenes, la de
+casa y la pública) y un compose para cada una, `folio-cloud-docker-propio-compose.yml` y `-publico-compose.yml` (`tools/ci/cloud-tar.sh`). Se importa el `.tar`, se pega
+el compose y se arranca. Para actualizar, se importa el nuevo y se vuelve a crear el contenedor. Los `folio-cloud-linux-*.tar.gz` **no son imágenes**: son para
+instalarlo sin Docker.
 
 # Tu propio servidor
 
@@ -26,7 +32,8 @@ certificado se pide y se renueva solo); o un proxy o túnel que ya tengas, apunt
 
 **Las copias**, mejor en otro disco: cambia `./copias` por una carpeta suya en `compose.yml`. El panel avisa si están en el mismo.
 
-**Actualizar:** en la app de Docker, o `docker compose pull && docker compose up -d`. El panel dice cuándo hay versión nueva.
+**Actualizar:** en la app de Docker, o `docker compose pull && docker compose up -d`. El panel dice cuándo hay versión nueva en su canal: una Nightly mira las
+Nightly; una Beta o una estable, esas dos. No se actualiza solo.
 
 **Contraseña perdida:** en la entrada del panel, «¿La has olvidado?». El código sale en el registro del contenedor, en la app de Docker.
 

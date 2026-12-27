@@ -92,6 +92,9 @@ pub struct Face {
     /// Which of the colours of people.
     pub color: u32,
     pub page: Option<String>,
+    /// The block with their cursor, and where: bytes of its text.
+    pub block: Option<String>,
+    pub head: u32,
 }
 
 #[derive(Default)]
@@ -102,9 +105,9 @@ pub(crate) struct Sharing {
     /// To teams.
     pub(crate) crews: Mutex<Vec<folio_sync::TeamInvitation>>,
     /// Who is in the open notebook, in the order of their colours.
-    people: Mutex<(Option<Uuid>, Vec<(Uuid, String)>)>,
-    /// By device: whose it is and its page.
-    here: Mutex<HashMap<Uuid, (Uuid, Option<String>)>>,
+    pub(crate) people: Mutex<(Option<Uuid>, Vec<(Uuid, String)>)>,
+    /// By device: whose it is and where.
+    here: Mutex<HashMap<Uuid, (Uuid, Here)>>,
 }
 
 /// What to call somebody: the server knows no names, only addresses.
@@ -112,6 +115,11 @@ pub(crate) fn person(email: Option<&str>) -> String {
     let n = email.and_then(|e| e.split('@').next()).unwrap_or_default();
     let mut c = n.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_else(|| tr!("cloud-share-somebody"))
+}
+
+/// As they asked to be called, or by their address.
+pub(crate) fn called(name: Option<&str>, email: Option<&str>) -> String {
+    name.map_or_else(|| person(email), str::to_string)
 }
 
 fn invited(i: &Invitation) -> Invited {
@@ -174,7 +182,7 @@ impl Inner {
             let people = a.sharing(nb.id, None).await.map(|s| s.people).unwrap_or_default();
             let name = nb.name.clone().unwrap_or_else(|| tr!("data-notebooks-synced-name"));
             for who in came {
-                let who = person(people.iter().find(|p| p.account == who).and_then(|p| p.email.as_deref()));
+                let who = people.iter().find(|p| p.account == who).map_or_else(|| person(None), |p| called(p.name.as_deref(), p.email.as_deref()));
                 said.push(tr!("cloud-share-came", who = who.as_str(), name = name.as_str()));
             }
         }
@@ -215,7 +223,7 @@ impl Inner {
                         folio_log::warn("phone: could not note who decides on the notebook", &[("error", folio_log::text(&format!("{e:?}")))]);
                     }
                 }
-                *lock(&self.sharing.people) = (Some(notebook), s.people.iter().map(|p| (p.account, person(p.email.as_deref()))).collect());
+                *lock(&self.sharing.people) = (Some(notebook), s.people.iter().map(|p| (p.account, called(p.name.as_deref(), p.email.as_deref()))).collect());
                 self.listener.people();
             }
             Err(e) => folio_log::info("phone: could not read who is in the notebook", &[("error", folio_log::err(&e))]),
@@ -228,14 +236,16 @@ impl Inner {
         }
         let mut all = lock(&self.sharing.here);
         let was = all.get(&device).cloned();
-        let now = here.map(|h| (account, h.page));
+        let now = here.map(|h| (account, h));
         match &now {
             Some(n) => all.insert(device, n.clone()),
             None => all.remove(&device),
         };
         drop(all);
-        if was != now {
+        if was.is_some() != now.is_some() {
             self.listener.people();
+        } else if was != now {
+            self.listener.moved();
         }
     }
 
@@ -280,7 +290,7 @@ impl Folio {
             people: s
                 .people
                 .into_iter()
-                .map(|p| Person { me: p.account == a.account, account: p.account.to_string(), name: person(p.email.as_deref()), email: p.email, part: Part::of(p.role), code: p.fingerprint })
+                .map(|p| Person { me: p.account == a.account, account: p.account.to_string(), name: called(p.name.as_deref(), p.email.as_deref()), email: p.email, part: Part::of(p.role), code: p.fingerprint })
                 .collect(),
             sent: s.pending.into_iter().map(|p| Sent { id: p.id.to_string(), email: p.email, part: Part::of(p.role), link: p.link, accepted: p.accepted }).collect(),
             owned: s.owned,
@@ -442,8 +452,8 @@ impl Folio {
         let here = lock(&self.0.sharing.here);
         let mut out: Vec<Face> = Vec::new();
         for (i, (id, name)) in people.1.iter().enumerate() {
-            if let Some((_, page)) = here.values().filter(|(a, _)| a == id).max_by_key(|(_, p)| p.is_some()) {
-                out.push(Face { name: name.clone(), color: i as u32, page: page.clone() });
+            if let Some((_, h)) = here.values().filter(|(a, _)| a == id).max_by_key(|(_, h)| (h.block.is_some(), h.page.is_some())) {
+                out.push(Face { name: name.clone(), color: i as u32, page: h.page.clone(), block: h.block.clone(), head: h.head });
             }
         }
         out

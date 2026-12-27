@@ -927,7 +927,7 @@ impl PageEmbedView {
     fn header(&self, theme: &Theme, part: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let title = self.shown_title();
         let icon: AnyElement = match self.shown_emoji() {
-            Some(e) => div().child(SharedString::from(e)).into_any_element(),
+            Some(e) => folio_ui::Glyph::new(e).size(theme.icon_size).into_any_element(),
             None => Icon::new(IconName::FileText).size(theme.icon_size * 0.9).color(theme.text_faint).into_any_element(),
         };
         let can_open = self.spec.page_id().is_some() && !matches!(self.target, Target::Missing | Target::Trashed);
@@ -1057,10 +1057,7 @@ impl PageEmbedView {
                 }
                 for (i, h) in hits.into_iter().enumerate() {
                     let t = if h.title.trim().is_empty() { tr!("common-untitled") } else { h.title.trim().to_string() };
-                    let label = match &h.emoji {
-                        Some(e) => format!("{e} {t}"),
-                        None => t.clone(),
-                    };
+                    let label = folio_core::icon::named(h.emoji.as_deref(), &t);
                     let (id, id2) = (h.id.clone(), h.id.clone());
                     let part_btn = folio_ui::tap(("pe-hit-part", i))
                         .ml_auto()
@@ -1118,7 +1115,7 @@ impl PageEmbedView {
             sub.push(tr!("editor-embed-edited", when = crate::clock::relative(&crate::clock::Clock::now(), ms).to_lowercase()));
         }
         let icon: AnyElement = match self.shown_emoji() {
-            Some(e) => div().child(SharedString::from(e)).into_any_element(),
+            Some(e) => folio_ui::Glyph::new(e).size(theme.icon_size).into_any_element(),
             None => Icon::new(IconName::FileText).size(theme.icon_size).color(theme.text_muted).into_any_element(),
         };
         folio_ui::tap("pe-link")

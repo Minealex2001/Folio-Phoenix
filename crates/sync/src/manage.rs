@@ -38,6 +38,8 @@ pub struct ServerInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountInfo {
     pub email: String,
+    /// How the person wants to be called; empty: they did not say. `None`: the server does not keep names.
+    pub name: Option<String>,
     pub used_bytes: u64,
     pub quota_bytes: u64,
     /// When the recovery key was made; `None`: the account has none.
@@ -89,7 +91,12 @@ pub async fn probe_server(base: &str) -> Result<ServerInfo> {
 impl Account {
     pub async fn info(&self) -> Result<AccountInfo> {
         let s: AccountSpace = self.t.cbor::<(), _>("GET", "/account/info", None, true).await?;
-        Ok(AccountInfo { email: s.email, used_bytes: s.used_bytes, quota_bytes: s.quota_bytes, recovery_ms: s.recovery_ms, plan: s.plan, plans_at: s.plans_at.filter(|u| u.starts_with("https://") || (cfg!(debug_assertions) && u.starts_with("http://"))), paid: s.paid })
+        Ok(AccountInfo { email: s.email, name: s.name, used_bytes: s.used_bytes, quota_bytes: s.quota_bytes, recovery_ms: s.recovery_ms, plan: s.plan, plans_at: s.plans_at.filter(|u| u.starts_with("https://") || (cfg!(debug_assertions) && u.starts_with("http://"))), paid: s.paid })
+    }
+
+    /// How those this account shares with see it; empty: by its address.
+    pub async fn set_name(&self, name: &str) -> Result<()> {
+        self.t.cbor("PUT", "/account/name", Some(&folio_cloud_proto::api::AccountName { name: name.into() }), true).await
     }
 
     /// The account's devices, this one first, then the last seen.

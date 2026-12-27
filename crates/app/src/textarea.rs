@@ -325,7 +325,7 @@ pub struct TextArea {
     value: String,
     marked: String,
     cur: Cursor,
-    placeholder: SharedString,
+    placeholder: folio_i18n::Kept,
     max_chars: usize,
     max_lines: usize,
     disabled: bool,
@@ -373,7 +373,7 @@ impl TextArea {
             value: String::new(),
             marked: String::new(),
             cur: Cursor::default(),
-            placeholder: placeholder.to_string().into(),
+            placeholder: folio_i18n::Kept::new(placeholder),
             max_chars: 4000,
             max_lines: 1000,
             disabled: false,
@@ -450,6 +450,11 @@ impl TextArea {
     pub fn max_lines(mut self, n: usize) -> Self {
         self.max_lines = n.max(1);
         self
+    }
+
+    pub fn set_placeholder(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.placeholder = folio_i18n::Kept::new(text);
+        cx.notify();
     }
 
     pub fn value(&self) -> &str {
@@ -1091,7 +1096,7 @@ impl Render for TextArea {
             .overflow_hidden()
             .text_size(t.text_md)
             .line_height(lh)
-            .when(empty, |d| d.child(div().absolute().top_0().left_0().w_full().text_color(t.text_faint).overflow_hidden().text_ellipsis().whitespace_nowrap().child(self.placeholder.clone())))
+            .when(empty, |d| d.child(div().absolute().top_0().left_0().w_full().text_color(t.text_faint).overflow_hidden().text_ellipsis().whitespace_nowrap().child(SharedString::from(self.placeholder.now().to_string()))))
             .child(div().absolute().top_0().left_0().size_full().child(surface));
         // The height glides to the new number of lines (instant with «Reducir movimiento»).
         let grow = if self.steady {

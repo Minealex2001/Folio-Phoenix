@@ -54,9 +54,17 @@ pub enum Kind {
     Version = 5,
     /// Who is where ([`crate::presence`], [`crate::wire::MINOR_SHARE`]). Never kept.
     Presence = 6,
+    /// What a member who may only read says in the notebook ([`crate::wire::MINOR_TALK`]): kept among the batches, with
+    /// their counters and their key. Whoever takes it accepts nothing else in it.
+    Talk = 7,
 }
 
 impl Kind {
+    /// One of those a notebook's changes are made of.
+    pub fn is_batch(self) -> bool {
+        matches!(self, Kind::Batch | Kind::Talk)
+    }
+
     fn from_u8(b: u8) -> Option<Kind> {
         match b {
             1 => Some(Kind::Batch),
@@ -65,6 +73,7 @@ impl Kind {
             4 => Some(Kind::Index),
             5 => Some(Kind::Version),
             6 => Some(Kind::Presence),
+            7 => Some(Kind::Talk),
             _ => None,
         }
     }
@@ -226,7 +235,7 @@ impl DeviceSigner for SigningKeyPair {
 pub fn padded_len(kind: Kind, content_len: usize) -> u64 {
     let n = (content_len + BODY_PREFIX) as u64;
     match kind {
-        Kind::Batch | Kind::Presence => {
+        Kind::Batch | Kind::Talk | Kind::Presence => {
             for tier in [256u64, 1024, 4096, 16384] {
                 if n <= tier {
                     return tier;

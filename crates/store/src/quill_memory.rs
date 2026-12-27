@@ -25,6 +25,8 @@ pub const MEMORY_SRC_CHAT: &str = "chat";
 pub const MEMORY_SRC_PAGE: &str = "page";
 pub const MEMORY_SRC_MEETING: &str = "meeting";
 pub const MEMORY_SRC_MANUAL: &str = "manual";
+/// Brought from another assistant.
+pub const MEMORY_SRC_IMPORT: &str = "import";
 
 /// How long a deleted memory is kept (for the undo) before [`Store::quill_memory_purge_deleted`] drops it.
 pub const MEMORY_DELETED_KEEP_MS: i64 = 30 * 86_400_000;

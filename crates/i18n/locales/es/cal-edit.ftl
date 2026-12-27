@@ -22,3 +22,4 @@ cal-edit-opt-all = Todos
 cal-edit-opt-all-sub = Toda la serie, también las veces pasadas.
 cal-edit-rule-changed = Cambiaste la repetición: se aplica desde esta vez o a toda la serie.
 cal-edit-repeats = Este evento se repite. ¿A qué veces se aplica?
+cal-edit-repeat-note-google = Cada repetición se cambia por separado. La serie, en Google Calendar.

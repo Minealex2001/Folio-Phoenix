@@ -117,8 +117,8 @@ impl Db {
     }
 
     fn people(&self, nb: Uuid) -> Result<Vec<Person>> {
-        let mut st = self.conn.prepare("SELECT m.account_id, a.email FROM members m JOIN accounts a ON a.id = m.account_id WHERE m.notebook_id = ?1 AND a.deleted_at IS NULL ORDER BY m.added_at, a.email")?;
-        let v = st.query_map([nb.to_string()], |r| Ok(Person { account: uuid_of(r.get(0)?)?, email: r.get(1)? }))?.collect::<rusqlite::Result<_>>()?;
+        let mut st = self.conn.prepare("SELECT m.account_id, a.email, a.display_name FROM members m JOIN accounts a ON a.id = m.account_id WHERE m.notebook_id = ?1 AND a.deleted_at IS NULL ORDER BY m.added_at, a.email")?;
+        let v = st.query_map([nb.to_string()], |r| Ok(Person { account: uuid_of(r.get(0)?)?, email: r.get(1)?, name: r.get(2)? }))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }
 

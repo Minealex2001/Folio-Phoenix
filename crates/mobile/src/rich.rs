@@ -5,7 +5,6 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result as Res, ensure};
 use folio_core::Block;
-use folio_core::database::{Database, PropType, query, value};
 use folio_core::table::Table;
 use folio_formula::{Lang, Palette, Rgba};
 use folio_store::Store;
@@ -39,14 +38,21 @@ pub struct FileLook {
     pub here: bool,
 }
 
-fn put_file(s: &mut Store, page: &str, after: Option<&str>, path: &Path, id: &str) -> Res<()> {
+/// The name, the address in the notebook and the size of the file at `path`, which is now in it.
+pub fn keep_file(s: &mut Store, path: &Path) -> Res<(String, String, u64)> {
     let name = path.file_name().and_then(|n| n.to_str()).context("no name")?;
     let a = s.add_attachment_file(path)?;
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).filter(|e| !e.is_empty() && e.len() <= 8 && e.chars().all(|c| c.is_ascii_alphanumeric()));
     let at = ext.map_or_else(|| format!("attachments/{}", a.hash), |e| format!("attachments/{}.{e}", a.hash));
-    match kind_of(name) {
+    let size = s.attachment_info(&a.hash)?.map_or(0, |i| i.size);
+    Ok((name.into(), at, size))
+}
+
+fn put_file(s: &mut Store, page: &str, after: Option<&str>, path: &Path, id: &str) -> Res<()> {
+    let (name, at, _) = keep_file(s, path)?;
+    match kind_of(&name) {
         "image" => page::put(s, page, after, "image", &at, id),
-        kind => page::put_with(s, page, after, kind, name, id, Map::from_iter([("url".to_string(), Value::from(at))])),
+        kind => page::put_with(s, page, after, kind, &name, id, Map::from_iter([("url".to_string(), Value::from(at))])),
     }
 }
 
@@ -69,168 +75,6 @@ pub enum GridAct {
     AddCol { at: u32 },
     DropRow { at: u32 },
     DropCol { at: u32 },
-}
-
-// --------------------------------------------------------------------------------------------- databases
-
-/// A database as one of its views shows it.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct Data {
-    pub views: Vec<DataView>,
-    /// The one shown.
-    pub view: String,
-    /// The view was locked by somebody: it is only read.
-    pub locked: bool,
-    pub props: Vec<DataProp>,
-    pub rows: Vec<DataRow>,
-    /// In a board, its columns.
-    pub groups: Vec<DataGroup>,
-}
-
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct DataView {
-    pub id: String,
-    pub name: String,
-    /// `table`, `list`, `board`, `calendar`, `gallery` or `timeline`.
-    pub kind: String,
-}
-
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct DataProp {
-    pub id: String,
-    pub name: String,
-    /// `text`, `number`, `select`…
-    pub kind: String,
-    /// The name of its kind, for people.
-    pub says: String,
-    pub options: Vec<String>,
-    /// It works itself out: nobody writes it.
-    pub computed: bool,
-    /// The view shows it.
-    pub shown: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct DataRow {
-    pub id: String,
-    pub title: String,
-    /// The page its title goes to.
-    pub page: Option<String>,
-    /// One for each of [`Data::props`].
-    pub cells: Vec<DataCell>,
-}
-
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct DataCell {
-    /// As it reads.
-    pub text: String,
-    /// As it is stored, to write it.
-    pub raw: String,
-    /// The things of a list.
-    pub list: Vec<String>,
-    pub on: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct DataGroup {
-    pub key: String,
-    pub name: String,
-    pub rows: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
-pub enum DataAct {
-    /// Any of one value. An option that did not exist is made.
-    Text { row: String, prop: String, text: String },
-    Check { row: String, prop: String, on: bool },
-    Many { row: String, prop: String, list: Vec<String> },
-    /// A row called `title`, with `value` in `prop` (that of the column of a board it is added to).
-    AddRow { title: String, prop: Option<String>, value: String },
-    DropRow { row: String },
-    /// `kind`: as in [`DataProp::kind`].
-    AddProp { name: String, kind: String },
-    RenameProp { prop: String, name: String },
-    DropProp { prop: String },
-}
-
-fn ctx() -> value::Ctx {
-    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-    value::Ctx { now_ms, offset_ms: crate::calendar::offset_at(now_ms) }
-}
-
-fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
-    let ctx = ctx();
-    let v = view.and_then(|v| db.view(v)).unwrap_or_else(|| db.active_view());
-    let shown: Vec<&str> = db.visible_properties(v).iter().map(|p| p.id.as_str()).collect();
-    let rows = query::view_rows(db, v, ctx, find);
-    let groups = v.group_by.as_deref().filter(|_| v.ty.stored() == "board").and_then(|g| db.property(g)).map(|p| query::board_columns(db, p, &rows)).unwrap_or_default();
-    Data {
-        views: db.views.iter().map(|v| DataView { id: v.id.clone(), name: v.name.clone(), kind: v.ty.stored().into() }).collect(),
-        view: v.id.clone(),
-        locked: v.locked,
-        props: db
-            .properties
-            .iter()
-            .map(|p| DataProp { id: p.id.clone(), name: p.name.clone(), kind: p.ty.stored().into(), says: p.ty.label().into(), options: p.options.clone(), computed: p.ty.is_computed(), shown: shown.contains(&p.id.as_str()) })
-            .collect(),
-        groups: groups.into_iter().map(|c| DataGroup { key: c.key, name: c.label, rows: c.rows.iter().map(|&i| db.rows[i].id.clone()).collect() }).collect(),
-        rows: rows
-            .iter()
-            .map(|&i| {
-                let r = &db.rows[i];
-                let cells = db
-                    .properties
-                    .iter()
-                    .map(|p| {
-                        let is = value::sanitize(p, r.values.get(&p.id));
-                        DataCell { text: page::plain(&query::cell_text(db, r, p, ctx)), raw: value::display(&is), list: if p.ty.is_list() { value::list_of(&is) } else { Vec::new() }, on: is == Value::Bool(true) }
-                    })
-                    .collect();
-                DataRow { id: r.id.clone(), title: db.row_title(r), page: db.row_page(r), cells }
-            })
-            .collect(),
-    }
-}
-
-/// Whether the block changed.
-fn act(db: &mut Database, a: DataAct) -> Res<bool> {
-    Ok(match a {
-        DataAct::Text { row, prop, text } => {
-            let p = db.property(&prop).context("the property is gone")?;
-            // The keyboard of numbers has the comma where people write it.
-            let text = if p.ty == PropType::Number { text.replace(',', ".") } else { text };
-            // An option that is new is one more of the property.
-            if p.ty == PropType::Select && !text.trim().is_empty() && !p.options.contains(&text) {
-                db.add_option(&prop, &text);
-            }
-            db.set_value(&row, &prop, Value::String(text))
-        }
-        DataAct::Check { row, prop, on } => db.set_value(&row, &prop, Value::Bool(on)),
-        DataAct::Many { row, prop, list } => {
-            if db.property(&prop).is_some_and(|p| p.ty == PropType::MultiSelect) {
-                for o in &list {
-                    db.add_option(&prop, o);
-                }
-            }
-            db.set_value(&row, &prop, Value::Array(list.into_iter().map(Value::String).collect()))
-        }
-        DataAct::AddRow { title, prop, value } => {
-            let named = db.title_property().id.clone();
-            let mut with = vec![(named.as_str(), Value::String(title))];
-            if let Some(p) = &prop {
-                with.push((p, Value::String(value)));
-            }
-            db.add_row_with(&with);
-            true
-        }
-        DataAct::DropRow { row } => db.delete_row(&row),
-        DataAct::AddProp { name, kind } => {
-            db.add_property(&name, PropType::from_stored(&kind).context("not a kind of property")?);
-            true
-        }
-        DataAct::RenameProp { prop, name } => db.rename_property(&prop, &name),
-        DataAct::DropProp { prop } => db.remove_property(&prop),
-    })
 }
 
 // ------------------------------------------------------------------------------------------------- drawn
@@ -286,7 +130,10 @@ impl Notebook {
 
     /// The file at `path`, a block called `id` after `after` or at the end.
     pub fn add_file(&self, page: String, after: Option<String>, path: String, id: String) -> Result<()> {
-        self.change(&page, None, |s| put_file(s, &page, after.as_deref(), Path::new(&path), &id))
+        self.change(&page, None, |s| {
+            put_file(s, &page, after.as_deref(), Path::new(&path), &id)?;
+            crate::put::drop_empty(s, &page, after.as_deref())
+        })
     }
 
     /// The file at `path` that another app shared, at the end of `page` or of the inbox. Says which page.
@@ -330,26 +177,6 @@ impl Notebook {
             Ok(())
         })
     }
-
-    /// `view`: the one it was left in, if `None`.
-    pub fn data(&self, page: String, block: String, view: Option<String>, find: String) -> Result<Data> {
-        self.read(|s| {
-            let text = block_of(s, &page, &block)?.text;
-            let db = if text.trim().is_empty() { Database::empty() } else { Database::parse(&text).context("the database cannot be read")? };
-            Ok(data(&db, view.as_deref(), &find))
-        })
-    }
-
-    pub fn data_act(&self, page: String, block: String, what: DataAct) -> Result<()> {
-        self.change(&page, None, |s| {
-            let b = block_of(s, &page, &block)?;
-            let mut db = if b.text.trim().is_empty() { Database::empty() } else { Database::parse(&b.text).context("the database cannot be read")? };
-            if act(&mut db, what)? {
-                s.edit_block_text(&page, &block, &b.text, &db.encode())?;
-            }
-            Ok(())
-        })
-    }
 }
 
 /// The attachment a file, a sound or a film is.
@@ -366,7 +193,14 @@ pub fn way_of(b: &Block) -> Option<String> {
         let v: Value = serde_json::from_str(&b.text).ok()?;
         return v.get("pageId")?.as_str().filter(|p| !p.trim().is_empty()).map(|p| format!("folio://open/{p}"));
     }
-    if !matches!(b.kind.as_str(), "bookmark" | "embed" | "drive" | "spotify" | "file" | "audio" | "video") {
+    if b.kind == "child_page" {
+        return Some(b.text.trim()).filter(|p| !p.is_empty()).map(|p| format!("folio://open/{p}"));
+    }
+    // A picture that was left where it is, on the web.
+    if b.kind == "image" {
+        return Some(b.text.trim()).filter(|u| u.starts_with("https://") || u.starts_with("http://")).map(str::to_string);
+    }
+    if !matches!(b.kind.as_str(), "bookmark" | "embed" | "spotify" | "systemMedia" | "file" | "audio" | "video") {
         return None;
     }
     b.extra.get("url").and_then(Value::as_str).filter(|u| u.starts_with("https://") || u.starts_with("http://")).map(str::to_string)
@@ -375,27 +209,6 @@ pub fn way_of(b: &Block) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_database_is_read_and_written() {
-        let mut db = Database::empty();
-        assert!(act(&mut db, DataAct::AddRow { title: "Regar".into(), prop: Some("p_status".into()), value: "Hecho".into() }).unwrap());
-        assert!(act(&mut db, DataAct::AddProp { name: "Litros".into(), kind: "number".into() }).unwrap());
-        let d = data(&db, Some("v_board"), "");
-        assert_eq!(d.rows[0].title, "Regar");
-        let row = d.rows[0].id.clone();
-        assert_eq!(d.groups.iter().find(|g| g.key == "Hecho").unwrap().rows, [row.clone()]);
-        let litres = d.props.iter().find(|p| p.name == "Litros").unwrap().id.clone();
-        assert!(act(&mut db, DataAct::Text { row: row.clone(), prop: litres.clone(), text: "2,5".into() }).unwrap());
-        assert!(act(&mut db, DataAct::Text { row: row.clone(), prop: "p_status".into(), text: "Aplazado".into() }).unwrap());
-        let d = data(&db, None, "");
-        assert!(d.props[1].options.contains(&"Aplazado".to_string()), "a new option");
-        assert_eq!(d.rows[0].cells[3].raw, "2.5");
-        assert!(data(&db, None, "nada").rows.is_empty());
-        assert!(act(&mut db, DataAct::DropRow { row }).unwrap());
-        assert!(data(&db, None, "").rows.is_empty());
-        assert!(act(&mut db, DataAct::AddProp { name: "x".into(), kind: "nope".into() }).is_err());
-    }
 
     #[test]
     fn an_equation_is_drawn() {

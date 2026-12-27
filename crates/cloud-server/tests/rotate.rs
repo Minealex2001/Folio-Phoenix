@@ -260,9 +260,18 @@ async fn cut_short_it_is_finished_later() {
     let c = code(&srv, email).await;
     let b = account::sign_in(&srv.base, email, &c, Unlock::Password(pw.as_bytes()), &p2, "b").await.unwrap();
     let first = row(&srv, a.account).identity;
-    a.remove_device(b.device.id()).await.unwrap_err();
-    assert_eq!(row(&srv, a.account).identity, first);
     drop(a);
+    // That Folio is closed, and what it does in the background ends with it: on a runtime of its own. If it went on, it
+    // could finish the removal itself, and the one opened afterwards would still have the keys from before.
+    let (p1, gone) = (p.clone(), b.device.id());
+    tokio::task::spawn_blocking(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async { Account::resume_local(&p1).await.unwrap().unwrap().remove_device(gone).await.unwrap_err() });
+        rt.shutdown_timeout(std::time::Duration::from_secs(5));
+    })
+    .await
+    .unwrap();
+    assert_eq!(row(&srv, b.account).identity, first);
     srv.restart();
     off.store(1, Ordering::Relaxed);
     let a = Account::resume_local(&p).await.unwrap().unwrap();

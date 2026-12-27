@@ -115,20 +115,7 @@ impl Kind {
 /// The `source` of a `from` block rewritten for a `to` block: a table leaves as Markdown pipe
 /// text, and text becomes a table by reading it as one (a pasted Markdown table keeps its cells).
 pub fn convert_source(from: &Kind, to: &Kind, src: &str) -> String {
-    use crate::table::Style;
-    match (matches!(from, Kind::Table), matches!(to, Kind::Table)) {
-        (true, false) => {
-            let mut t = Table::parse(src);
-            t.style = Style::Pipe { lead: true, trail: true, spaced: true, crlf: false, final_newline: false };
-            t.encode()
-        }
-        (false, true) => {
-            let mut t = Table::parse(src.trim());
-            t.style = Style::json();
-            t.encode()
-        }
-        _ => src.to_string(),
-    }
+    Table::converted(src, matches!(from, Kind::Table), matches!(to, Kind::Table))
 }
 
 /// Displayed text of a block plus its formatted runs (see `DocBlock::inline`).

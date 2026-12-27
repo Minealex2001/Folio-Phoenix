@@ -228,7 +228,7 @@ impl FolioApp {
 
     /// Leave the preview and the trash screen (a page is about to be shown).
     pub(crate) fn leave_screens(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.screens.main, MainView::Preview | MainView::Trash | MainView::Graph | MainView::Notebooks | MainView::Settings) {
+        if matches!(self.screens.main, MainView::Preview | MainView::Trash | MainView::Graph | MainView::Notebooks | MainView::Templates | MainView::Music | MainView::Settings) {
             self.show_main(MainView::Page, cx);
         }
     }

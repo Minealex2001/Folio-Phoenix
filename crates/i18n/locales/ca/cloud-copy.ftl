@@ -1,0 +1,19 @@
+# Las copias de seguridad en la nube
+cloud-copy-on = Puja còpies a Folio Cloud
+cloud-copy-daily = Una al dia, si hi ha hagut canvis.
+cloud-copy-not-in-plan = No és al pla { $plan }.
+cloud-copy-now = Puja'n una ara
+cloud-copy-now-btn = Puja ara
+cloud-copy-last = Última: { $date }
+cloud-copy-none = Encara no hi ha còpies.
+cloud-copy-making = Preparant… { $pct } %
+cloud-copy-sending = Pujant… { $pct } %
+cloud-copy-section = Còpies a Folio Cloud
+cloud-copy-locked = Protegida fins al { $date }
+cloud-copy-next-out = S'esborra quan n'arribi una altra
+cloud-copy-err-space = No hi cap: les còpies deixen lliure una part del teu espai.
+cloud-copy-err-locked = Encara està protegida.
+cloud-copy-status-failed = La còpia al núvol ha fallat
+cloud-copy-restore-sub = Es crearà una llibreta nova; no se'n sobreescriu cap.
+cloud-copy-fetching = Baixant la còpia…
+cloud-copy-fetching-sub = Després es comprova cada fitxer.

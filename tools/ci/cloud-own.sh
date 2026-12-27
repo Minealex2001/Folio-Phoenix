@@ -39,6 +39,9 @@ call POST /api/own/password "{\"password\":\"$pw\"}" > /dev/null
 call GET /api/own | grep '"folder":true' > /dev/null
 call POST /api/own/finish '{}' > /dev/null
 
+echo "- it looks for versions in its channel, at GitHub"
+call POST /api/own/version '{}' | grep -E '"state":"(ok|none|new)"' > /dev/null
+
 echo "- Folio's port has https of its own, and nothing without it from outside"
 curl -fsSk --noproxy '*' "https://127.0.0.1:$api/status" | grep '"service":"folio-cloud"' > /dev/null
 if curl -fsS --noproxy '*' "http://127.0.0.1:$api/status" > /dev/null 2>&1; then echo "it answers without https"; exit 1; fi

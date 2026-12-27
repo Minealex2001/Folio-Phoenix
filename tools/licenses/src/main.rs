@@ -29,7 +29,7 @@ struct Bin {
     root: &'static str,
 }
 
-const BINS: [Bin; 3] = [
+const BINS: [Bin; 4] = [
     Bin { name: "folio", about_manifest: "crates/app/Cargo.toml", workspace: "Cargo.toml", lock: "Cargo.lock", root: "folio-app" },
     Bin {
         name: "folio-meeting-worker",
@@ -46,7 +46,11 @@ const BINS: [Bin; 3] = [
         lock: "Cargo.lock",
         root: "folio-llm-worker",
     },
+    // The core of the Android app (what is written in Kotlin, in licenses/extra.json)
+    Bin { name: ANDROID, about_manifest: "crates/mobile/Cargo.toml", workspace: "Cargo.toml", lock: "Cargo.lock", root: "folio-mobile" },
 ];
+
+const ANDROID: &str = "folio-android";
 
 const OUT_NOTICES: &str = "THIRD-PARTY-NOTICES.md";
 const OUT_DATA: &str = "crates/app/assets/third_party.json";
@@ -85,8 +89,11 @@ fn run(check: bool) -> Result<()> {
         let about = cargo_about(&root, bin)?;
         let pkgs = packages(&cargo_metadata(&root, bin.workspace)?)?;
         let mut shipped_all = BTreeSet::new();
-        // The browser only gets the app.
-        for t in targets.iter().filter(|t| bin.name == "folio" || os_of(t) != "web") {
+        // The browser only gets the app, and a phone its own.
+        for t in targets.iter().filter(|t| match os_of(t) {
+            "web" => bin.name == "folio",
+            os => (os == "android") == (bin.name == ANDROID),
+        }) {
             let os = os_of(t);
             // cargo tree applies the real feature resolution per target (cargo metadata's resolve and
             // cargo-about both over-include optional dependencies)
@@ -206,6 +213,8 @@ fn os_of(triple: &str) -> &'static str {
         "macos"
     } else if triple.contains("wasm") {
         "web"
+    } else if triple.contains("android") {
+        "android"
     } else {
         "linux"
     }
@@ -629,15 +638,21 @@ impl Inventory {
         o += "compila en cada binario con las funciones activas (dependencias normales, incluidas las macros de\n";
         o += "procedimiento); las de compilación y las de pruebas van aparte porque no se distribuyen.\n\n";
         o += &format!("Sistemas: {}.\n\n", targets.join(", "));
-        o += "## Recuento\n\n| Binario | Windows | macOS | Linux | Web |\n|---|---|---|---|---|\n";
+        o += "## Recuento\n\n| Binario | Windows | macOS | Linux | Web | Android |\n|---|---|---|---|---|---|\n";
         for b in &BINS {
             let n = |os: &str| self.comps.values().filter(|c| c.kind == "crate" && c.bins.contains(b.name) && c.os.contains(os)).count();
-            // the workers never run in the browser, although they share crates with the app
-            let web = if b.name == "folio" { n("web").to_string() } else { "—".into() };
-            o += &format!("| {} | {} | {} | {} | {} |\n", b.name, n("windows"), n("macos"), n("linux"), web);
+            // each binary only where it runs, although they share crates
+            let cell = |os: &str| {
+                let runs = match os {
+                    "web" => b.name == "folio",
+                    os => (os == "android") == (b.name == ANDROID),
+                };
+                if runs { n(os).to_string() } else { "—".into() }
+            };
+            o += &format!("| {} | {} |\n", b.name, ["windows", "macos", "linux", "web", "android"].map(cell).join(" | "));
         }
         let crates: Vec<&Comp> = self.sorted().into_iter().filter(|c| c.kind == "crate").collect();
-        o += &format!("| total (sin repetir) | | | {} crates |\n\n", crates.len());
+        o += &format!("| total (sin repetir) | | | | | {} crates |\n\n", crates.len());
         o += "## Licencias elegidas (crates)\n\nLa que se aplica cuando el crate ofrece varias (orden de `about.toml`).\n\n| Licencia | Crates |\n|---|---|\n";
         let mut fam: BTreeMap<String, usize> = BTreeMap::new();
         for c in &crates {
@@ -673,11 +688,12 @@ impl Inventory {
     }
 }
 
-const KINDS: [(&str, &str); 6] = [
+const KINDS: [(&str, &str); 7] = [
     ("crate", "RUST CRATES"),
     ("c", "C/C++ LIBRARIES COMPILED INTO FOLIO'S BINARIES"),
     ("binary", "PREBUILT LIBRARIES SHIPPED NEXT TO FOLIO-MEETING-WORKER (AND WHAT THEY CONTAIN)"),
     ("font", "FONTS"),
+    ("data", "DATA"),
     ("icons", "ICONS"),
     ("model", "MODELS DOWNLOADED AT RUN TIME (NOT IN THE INSTALLER)"),
 ];
@@ -696,6 +712,7 @@ fn kind_label(k: &str) -> &'static str {
         "c" => "biblioteca C/C++ compilada dentro",
         "binary" => "biblioteca precompilada junto al worker",
         "font" => "tipografía",
+        "data" => "datos",
         "icons" => "iconos",
         "model" => "modelo descargado",
         _ => "crate",
@@ -703,7 +720,7 @@ fn kind_label(k: &str) -> &'static str {
 }
 
 fn os_cell(os: &BTreeSet<String>) -> String {
-    if os.len() == 4 { "todos".into() } else { os.iter().cloned().collect::<Vec<_>>().join(", ") }
+    if os.len() == 5 { "todos".into() } else { os.iter().cloned().collect::<Vec<_>>().join(", ") }
 }
 
 /// The licence identifiers of an SPDX expression (`WITH` exceptions dropped).
@@ -745,7 +762,7 @@ mod tests {
         // the real file parses and contains the basics
         let real = std::fs::read_to_string(repo().join("about.toml")).unwrap();
         assert!(string_array(&real, "accepted").contains(&"MIT".to_string()));
-        assert_eq!(string_array(&real, "targets").iter().map(|t| os_of(t)).collect::<BTreeSet<_>>().len(), 4);
+        assert_eq!(string_array(&real, "targets").iter().map(|t| os_of(t)).collect::<BTreeSet<_>>().len(), 5);
     }
 
     #[test]

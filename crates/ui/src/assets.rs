@@ -21,7 +21,17 @@ pub fn register_fonts(cx: &App) {
     const MONO: &[&[u8]] = &[include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf")];
     #[cfg(not(target_arch = "wasm32"))]
     const MONO: &[&[u8]] = &[];
-    let fonts = FONT_FILES.iter().chain(MONO).map(|b| Cow::Borrowed(*b)).collect();
+    // There, and on Linux, a variable font is only drawn at its usual weight: bold needs a font of its own (tools/fonts).
+    #[cfg(not(any(windows, target_os = "macos")))]
+    const WEIGHTS: &[&[u8]] = &[
+        include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+        include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+        include_bytes!("../assets/fonts/Inter-Bold.ttf"),
+        include_bytes!("../assets/fonts/Inter-BoldItalic.ttf"),
+    ];
+    #[cfg(any(windows, target_os = "macos"))]
+    const WEIGHTS: &[&[u8]] = &[];
+    let fonts = FONT_FILES.iter().chain(MONO).chain(WEIGHTS).map(|b| Cow::Borrowed(*b)).collect();
     if let Err(e) = cx.text_system().add_fonts(fonts) {
         eprintln!("[folio-ui] could not register the bundled fonts: {e:#}");
     }

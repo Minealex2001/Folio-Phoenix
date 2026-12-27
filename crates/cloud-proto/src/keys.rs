@@ -101,7 +101,7 @@ impl NotebookKeys {
 
     pub(crate) fn key_for(&self, kind: crate::seal::Kind) -> &[u8; 32] {
         match kind {
-            crate::seal::Kind::Batch => &self.batch,
+            crate::seal::Kind::Batch | crate::seal::Kind::Talk => &self.batch,
             crate::seal::Kind::Snapshot => &self.snapshot,
             crate::seal::Kind::Attachment => &self.attachment,
             crate::seal::Kind::Index => &self.index,

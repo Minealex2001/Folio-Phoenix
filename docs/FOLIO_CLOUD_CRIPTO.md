@@ -580,6 +580,18 @@ contador que no baja, para que el servidor no repita una antigua. No se guarda: 
 y la olvida. Se repite cada 20 s y a los 50 s sin noticias se da a alguien por ido. Como los lotes, no la aceptan los demás si no
 viene de un miembro del roster.
 
+## Comentarios y chat (2026-12-26)
+
+`store/src/talk.rs`. Cada persona tiene en la libreta un documento propio (`talk:<miembro>`) con lo que dice: sus mensajes, sus comentarios y lo que da por
+resuelto. Nadie escribe en el de otro, así que nadie puede cambiar ni borrar lo que dijo otra persona, ni firmar por ella.
+
+- Quien edita lo envía en sus lotes de siempre. Quien solo lee, en lotes de otro tipo (`Kind::Talk = 7`, con la clave de los lotes; el tipo va firmado): de quien lee, el servidor
+  no admite otros, y nunca uno de más de 256 KiB.
+- Quien recibe un `Kind::Talk` solo acepta en él el documento de quien lo firma; con cualquier otro dentro, se rechaza entero antes de aplicar nada.
+  Un lector que cambiara su Folio no podría escribir en una página aunque el servidor le ayudara.
+- El servidor ve que alguien ha enviado algo, cuándo y su tamaño, no si es un comentario o el chat, ni lo que dice.
+- Hasta dónde ha leído cada uno se queda en su equipo.
+
 ## Páginas publicadas (C8)
 
 `cloud-proto/src/page.rs`. Una página es un índice (`Manifest`) y sus ficheros. Hay dos formas:

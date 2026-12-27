@@ -1,0 +1,14 @@
+cal-composer-in-progress = En curs
+cal-composer-remove = Treu (les paraules tornen al títol)
+cal-composer-edit-event = Edita l'esdeveniment
+cal-composer-tab-event = Esdeveniment
+cal-composer-tab-task = Tasca
+cal-composer-day = Dia { $day }
+cal-composer-save = Desa
+cal-composer-create-event = Crea l'esdeveniment
+cal-composer-create-task = Crea la tasca
+cal-composer-key-enter = Retorn
+cal-composer-create-hint = crea
+cal-composer-close-hint = tanca
+cal-composer-more = Més opcions
+cal-composer-placeholder = Què i quan: sopar divendres a les 21:00

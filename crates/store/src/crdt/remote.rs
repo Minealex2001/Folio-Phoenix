@@ -23,7 +23,7 @@ use crate::store::{extra_to_sql, log_op, now_ms};
 
 const MAGIC: &[u8] = b"FOLIOCRDT1";
 /// A remote clock may be at most this far ahead of ours; later values are clamped (and logged).
-const MAX_CLOCK_AHEAD_MS: u64 = 10 * 60 * 1000;
+pub(crate) const MAX_CLOCK_AHEAD_MS: u64 = 10 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConflictKind {
@@ -112,7 +112,7 @@ pub struct CrdtImportReport {
     /// a database or canvas document counts for the page of its block): what a view showing one of
     /// them has to read again. Pages deleted for ever are in it too.
     pub pages: BTreeSet<String>,
-    /// The page tree changed (a page created, deleted, moved, renamed, re-iconed or trashed).
+    /// The page tree changed (a page created, deleted, moved, renamed, re-iconed or trashed), or the templates did.
     pub tree: bool,
     /// The own calendars or their events, the calendar accounts or the subscriptions changed.
     pub calendar: bool,
@@ -124,6 +124,8 @@ pub struct CrdtImportReport {
     pub memory: bool,
     /// This person's known voices, or the speakers of their meetings, changed.
     pub voices: bool,
+    /// Somebody said something (`talk.rs`).
+    pub talk: bool,
     /// Calendar accounts deleted elsewhere, and where this device kept their password or token (`config.secret`): the
     /// app forgets it.
     pub accounts_gone: BTreeSet<(String, String)>,
@@ -219,6 +221,11 @@ pub enum ImportAuth<'a> {
     CurrentRoles,
     /// Exactly these members (ids as in the `members` table: account ids once synced).
     Writers(&'a std::collections::HashSet<String>),
+    /// These write the notebook, and those say something in it (`talk.rs`): the sender of a batch only, everyone in a
+    /// snapshot.
+    Shared { writers: &'a std::collections::HashSet<String>, speakers: &'a std::collections::HashSet<String> },
+    /// What this member says, and nothing else: the batches of a reader.
+    Talk(&'a str),
 }
 
 pub fn crdt_envelope_sender(bytes: &[u8]) -> Result<(String, String)> {
@@ -656,7 +663,7 @@ fn assign_sort_keys(kids: &[String], have: &HashMap<String, String>, plain: &Has
 // ------------------------------------------------------------------ Store API
 
 /// The envelope of `docs`, sent by `member` on `device`.
-pub(super) fn envelope(conn: &Connection, member: &str, device: &str, docs: Vec<(String, Vec<u8>)>) -> Result<Vec<u8>> {
+pub(crate) fn envelope(conn: &Connection, member: &str, device: &str, docs: Vec<(String, Vec<u8>)>) -> Result<Vec<u8>> {
         let mut peers: Vec<(u64, String, String)> = Vec::new();
         let wanted: HashSet<u64> = docs.iter().flat_map(|(_, b)| authors(b).unwrap_or_default()).collect();
         for (p, m, d) in io::all_peers(conn)? {
@@ -723,7 +730,7 @@ impl Store {
         let mut ids: Vec<String> = vec![nb::DOC.to_string()];
         let pages: Vec<String> = tx.prepare("SELECT id FROM pages ORDER BY id")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         ids.extend(pages.iter().map(|p| page::doc_id(p)));
-        ids.extend([rec::CAL.to_string(), rec::PREFS.to_string()]);
+        ids.extend(rec::DOCS.map(str::to_string));
         // Documents of a newer version (see the module comment of `mod.rs`).
         let known = |id: &String| id == nb::DOC || id.starts_with("page:") || ext::parse_id(id).is_some() || rec::is(id);
         ids.extend(tx.prepare("SELECT doc_id FROM crdt_docs ORDER BY doc_id")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?.into_iter().filter(|id| !known(id)));
@@ -815,10 +822,10 @@ impl Store {
         }
         // Who wrote what: the peers we know keep their member; new ones are taken from the envelope.
         let mut claimed: HashMap<u64, (String, String)> = HashMap::new();
-        for (p, m, d) in &env.peers {
+        for (p, m, d) in env.peers.iter().filter(|(_, m, _)| !matches!(auth, ImportAuth::Talk(who) if m != who)) {
             claimed.insert(*p, (m.clone(), d.clone()));
         }
-        let may_write = |conn: &Connection, peer: u64| -> Result<bool> {
+        let may_write = |conn: &Connection, id: &str, peer: u64| -> Result<bool> {
             let member = match io::peer_member(conn, peer)? {
                 Some((m, _)) => m,
                 None => match claimed.get(&peer) {
@@ -826,9 +833,19 @@ impl Store {
                     None => return Ok(false),
                 },
             };
+            if let Some(whose) = crate::talk::member_of(id) {
+                return Ok(whose == member
+                    && match auth {
+                        ImportAuth::CurrentRoles => crate::members::role_of(conn, &member)?.is_some(),
+                        ImportAuth::Writers(w) => w.contains(&member),
+                        ImportAuth::Shared { speakers, .. } => speakers.contains(&member),
+                        ImportAuth::Talk(who) => who == member,
+                    });
+            }
             Ok(match auth {
+                ImportAuth::Talk(_) => false,
                 ImportAuth::CurrentRoles => matches!(crate::members::role_of(conn, &member)?, Some(Role::Owner | Role::Editor)),
-                ImportAuth::Writers(w) => w.contains(&member),
+                ImportAuth::Writers(w) | ImportAuth::Shared { writers: w, .. } => w.contains(&member),
             })
         };
         let mut docs: Vec<&(String, Vec<u8>)> = env.docs.iter().collect();
@@ -837,7 +854,8 @@ impl Store {
         let mut nb_created: Vec<String> = Vec::new();
         let mut ext_pages: Vec<String> = Vec::new();
         for (id, b) in docs {
-            if id.is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
+            let not_theirs = matches!(auth, ImportAuth::Talk(who) if crate::talk::member_of(id) != Some(who));
+            if not_theirs || id.is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
                 rep.rejected.push(id.clone());
                 continue;
             }
@@ -850,8 +868,9 @@ impl Store {
                 }
             };
             let mut ok = true;
+            let own = io::own_peers(&tx, id, st.peer)?;
             for p in &who {
-                if *p == st.peer {
+                if own.contains(p) {
                     // Our own peer id in someone else's changes, beyond what we ever had: a copied
                     // notebook file writing as us. (A document we dropped, a page deleted for ever
                     // here, may come back with our old changes: that is fine.)
@@ -865,7 +884,7 @@ impl Store {
                     }
                     continue;
                 }
-                if !may_write(&tx, *p)? {
+                if !may_write(&tx, id, *p)? {
                     folio_log::warn("crdt: remote changes by a member without write rights refused", &[("doc", folio_log::text(id)), ("peer", folio_log::text(format!("{p:x}")))]);
                     ok = false;
                 }
@@ -876,7 +895,7 @@ impl Store {
             }
             for p in &who {
                 if let Some((m, d)) = claimed.get(p) {
-                    if *p != st.peer {
+                    if !own.contains(p) {
                         io::record_peer(&tx, *p, m, d)?;
                     }
                 }
@@ -904,7 +923,6 @@ impl Store {
                         // A page this device does not have yet: keep the document; its rows come
                         // when the notebook document brings the page.
                         let doc = io::new_doc();
-                        doc.set_peer_id(st.peer)?;
                         Loaded { id: id.clone(), doc, generation: 0, new: true, vv_before: VersionVector::default() }
                     }
                 },
@@ -930,6 +948,8 @@ impl Store {
                 }
             };
             rep.pending |= status.pending.is_some();
+            // With what came, it may be written with another peer id.
+            io::write_as(&tx, id, &l.doc, st.peer)?;
             io::save_remote(&tx, &mut l, snapshot)?;
             rep.docs += 1;
             if id == nb::DOC {
@@ -946,11 +966,14 @@ impl Store {
                 }
             } else if id.starts_with("q:") {
                 super::own::materialize(&tx, st, &l.doc, id, &mut rep)?;
+            } else if let Some(m) = crate::talk::member_of(id) {
+                rep.talk |= crate::talk::materialize(&tx, &l.doc, m)?;
             } else if rec::is(id) {
                 let n = rec::materialize(&tx, &l.doc, id, &st.member)?;
                 rep.rows_changed += n;
                 rep.calendar |= n > 0 && id == rec::CAL;
                 rep.settings |= n > 0 && id == rec::PREFS;
+                rep.tree |= n > 0 && id == rec::TPL;
             } else if let Some((_, block)) = ext::parse_id(id) {
                 let page: Option<String> = tx.prepare_cached("SELECT page_id FROM blocks WHERE id = ?1")?.query_row([block], |r| r.get(0)).optional()?;
                 if let Some(p) = page {
@@ -1047,13 +1070,14 @@ impl Store {
             return Ok(Vec::new());
         }
         let names = io::load_plain(&self.conn, nb::DOC)?.map(|d| d.get_map(nb::DEVICES));
-        let name = |p: u64| match names.as_ref()?.get(&format!("{p:016x}"))? {
+        // By device: it may write some documents with another peer id (`io::write_as`).
+        let name = |device: &str| match names.as_ref()?.get(&format!("{:016x}", io::device_peer(device)))? {
             loro::ValueOrContainer::Value(loro::LoroValue::String(s)) => Some(s.to_string()),
             _ => None,
         };
         let who: HashMap<u64, ConflictSide> =
-            io::all_peers(&self.conn)?.into_iter().map(|(p, member, device)| (p, ConflictSide { member, device, name: name(p) })).collect();
-        let me = io::device_peer(&self.actor.device);
+            io::all_peers(&self.conn)?.into_iter().map(|(p, member, device)| (p, ConflictSide { name: name(&device), member, device })).collect();
+        let me = self.actor.device.as_str();
         let mut out = Vec::with_capacity(rows.len());
         for (id, kind, page_id, key, detected_at, peer, data) in rows {
             let mut c = CrdtConflict {
@@ -1088,7 +1112,7 @@ impl Store {
                         c.values.push(ConflictValue {
                             value: s.json(&d.reg),
                             by: peers.iter().filter_map(|p| who.get(p).cloned()).collect(),
-                            here: peers.contains(&me),
+                            here: peers.iter().any(|p| who.get(p).is_some_and(|w| w.device == me)),
                             shown: d.shown == Some(i),
                         });
                     }
@@ -1246,6 +1270,8 @@ impl Store {
             vv.sort();
             let body = if let Some((shape, _)) = ext::parse_id(&id) {
                 serde_json::to_string(&super::json::read_root(&doc.get_map("root"), shape).value)?
+            } else if crate::talk::member_of(&id).is_some() {
+                crate::talk::describe(&doc)
             } else if rec::is(&id) {
                 rec::describe(&doc)
             } else if id == nb::DOC {

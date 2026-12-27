@@ -9,11 +9,15 @@ use std::path::{Path, PathBuf};
 pub mod calendar;
 pub mod database;
 pub mod canvas;
+pub mod emoji;
 pub mod extensions;
 mod inline;
 pub mod meeting;
 mod queue;
+pub mod heard;
+pub mod icon;
 pub mod table;
+pub mod webdav;
 mod vault;
 mod write;
 
@@ -331,10 +335,10 @@ pub fn fold(s: &str) -> String {
     s.chars()
         .flat_map(char::to_lowercase)
         .map(|c| match c {
-            'á' | 'à' | 'ä' | 'â' => 'a',
+            'á' | 'à' | 'ä' | 'â' | 'ã' => 'a',
             'é' | 'è' | 'ë' | 'ê' => 'e',
             'í' | 'ì' | 'ï' | 'î' => 'i',
-            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
             'ú' | 'ù' | 'ü' | 'û' => 'u',
             'ñ' => 'n',
             c => c,

@@ -15,9 +15,9 @@
 use std::rc::Rc;
 use web_time::Duration;
 
-use folio_meeting::proto::VoicePrint;
-use folio_meeting::voices::{Ask, Assignment, KnownVoice, Verdict, recognise};
-use folio_store::{MeetingVoice, NameAs, NewMeetingVoice, Store, VOICE_KNOWN, VOICE_NEW, VOICE_PROPOSED, VOICE_SHORT};
+use folio_meeting::voices::{Assignment, Verdict};
+pub use folio_quill::voices::{apply_known, recognise_in};
+use folio_store::{MeetingVoice, NameAs, Store};
 use gpui::{AppContext as _, Context};
 
 use crate::app::FolioApp;
@@ -76,52 +76,9 @@ pub fn outcome_line(a: &[Assignment]) -> String {
     if parts.is_empty() { folio_i18n::tr!("meet-voices-none-to-compare") } else { parts.join(" · ") }
 }
 
-/// Compare a meeting's prints with the notebook's saved voices and keep the outcome per speaker. Runs on the writer.
-pub fn recognise_in(store: &mut Store, meeting: &str, page: &str, prints: &[VoicePrint], attendees: &[String], attendees_first: bool) -> anyhow::Result<Vec<Assignment>> {
-    let t0 = web_time::Instant::now();
-    let known: Vec<KnownVoice> = store.voices_list()?.into_iter().map(|v| KnownVoice { id: v.id, name: v.name, model: v.model, vector: v.vector }).collect();
-    let a = recognise(prints, &known, &Ask { attendees, attendees_first, rejected: &[] });
-    let rows: Vec<NewMeetingVoice> = prints
-        .iter()
-        .zip(&a)
-        .map(|(p, x)| {
-            let (state, voice_id) = match &x.verdict {
-                Verdict::Known { voice_id, .. } => (VOICE_KNOWN, Some(*voice_id)),
-                Verdict::Proposal { voice_id, .. } => (VOICE_PROPOSED, Some(*voice_id)),
-                Verdict::New => (VOICE_NEW, None),
-                Verdict::TooShort => (VOICE_SHORT, None),
-            };
-            NewMeetingVoice { speaker: p.speaker.clone(), model: p.model.clone(), vector: p.vector.clone(), speech_ms: p.speech_ms, sample: p.sample, state: state.into(), voice_id }
-        })
-        .collect();
-    store.voices_record_meeting(meeting, page, &rows)?;
-    let (k, q, n) = folio_meeting::voices::counts(&a);
-    crate::diag::info(
-        "voices: recognised",
-        &[("speakers", prints.len().into()), ("saved", known.len().into()), ("known", k.into()), ("to_confirm", q.into()), ("new", n.into()), ("attendees", attendees.len().into()), ("ms", crate::diag::since(t0))],
-    );
-    Ok(a)
-}
-
 /// The page's view of a meeting's voices.
 pub fn load(store: &Store, meeting: &str, notebook: &str) -> anyhow::Result<PageVoices> {
     Ok(PageVoices { meeting: meeting.to_string(), rows: store.voice_meeting_rows(meeting)?, saved: store.voices_count()?, notebook: notebook.to_string(), arriving: false })
-}
-
-/// Rename the lines of every recognised speaker to its name. Returns how many speakers were renamed.
-pub fn apply_known(block: &mut folio_core::Block, a: &[Assignment], names: &[(String, String)]) -> usize {
-    let mut n = 0;
-    for x in a {
-        if let Verdict::Known { name, .. } = &x.verdict
-            && let who = names.iter().find(|n| n.0 == x.speaker).map_or(&x.speaker, |n| &n.1)
-            // (a name somebody wrote stays)
-            && folio_meeting::proto::is_generic_speaker(who)
-            && crate::meeting::rename_speaker(block, who, name)
-        {
-            n += 1;
-        }
-    }
-    n
 }
 
 /// A voice change asked by the page.
@@ -368,6 +325,7 @@ impl FolioApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use folio_meeting::proto::VoicePrint;
 
     fn a(speaker: &str, v: Verdict) -> Assignment {
         Assignment { speaker: speaker.into(), verdict: v }

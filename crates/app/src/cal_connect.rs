@@ -36,7 +36,7 @@ use gpui::{
 use crate::cal_account_dialog::{AccountCtx, AccountDialogEvent, AccountRow, CalAccountDialog, load_accounts, provider_icon, provider_name, provider_tile, sync_account};
 use crate::cal_data;
 use crate::calendar_view::cal_color;
-use crate::cal_model::{age_text, unpack_error};
+use crate::cal_model::age_text;
 use crate::clock::Clock;
 use crate::field::{FieldEvent, TextField};
 
@@ -58,72 +58,14 @@ fn intervals() -> [(u32, &'static str); 4] {
     use folio_i18n::tr_static;
     [(30, tr_static!("cal-connect-interval-30")), (60, tr_static!("cal-connect-interval-60")), (360, tr_static!("cal-connect-interval-360")), (0, tr_static!("cal-connect-interval-manual"))]
 }
+pub use folio_accounts::subs::{Health, already_connected, default_name, events_text, host_of, next_color, short_url, status_line};
+
 /// Interval a new subscription starts with.
 const DEFAULT_INTERVAL: u32 = 60;
 /// Longest address shown in a row, in characters.
 const SHORT_URL: usize = 52;
 
 // ------------------------------------------------------------------------------ pure logic
-
-/// Host part of an address ("calendar.google.com"), or "Calendario" when there is none.
-pub fn host_of(url: &str) -> String {
-    url.split("://").nth(1).and_then(|r| r.split(['/', '?']).next()).filter(|h| !h.is_empty()).map(str::to_string).unwrap_or_else(|| tr!("cal-connect-default-host"))
-}
-
-/// The address as shown in a row: without the scheme, and when long reduced to host, `/…/` and the
-/// last path segment (so a secret in the middle of an address is not laid open). A dropped query
-/// string leaves `?…`.
-pub fn short_url(url: &str, max: usize) -> String {
-    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
-    if rest.chars().count() <= max {
-        return rest.to_string();
-    }
-    let (path_part, query) = match rest.split_once('?') {
-        Some((p, _)) => (p, true),
-        None => (rest, false),
-    };
-    let mut parts = path_part.split('/').filter(|s| !s.is_empty());
-    let host = parts.next().unwrap_or(path_part);
-    let segments: Vec<&str> = parts.collect();
-    let mut out = match segments.last() {
-        Some(last) if segments.len() > 1 => format!("{host}/…/{last}"),
-        Some(last) => format!("{host}/{last}"),
-        None => host.to_string(),
-    };
-    if query {
-        out.push_str("?…");
-    }
-    if out.chars().count() > max {
-        let keep: String = out.chars().take(max.saturating_sub(1)).collect();
-        out = format!("{keep}…");
-    }
-    out
-}
-
-/// The name a new subscription starts with: the calendar's own name, else the host of its address.
-pub fn default_name(calendar_name: Option<&str>, url: &str) -> String {
-    match calendar_name.map(str::trim).filter(|n| !n.is_empty()) {
-        Some(n) => n.chars().take(60).collect(),
-        None => host_of(url),
-    }
-}
-
-/// "1 evento" / "N eventos".
-pub fn events_text(n: i64) -> String {
-    tr!("cal-connect-events", n = n)
-}
-
-/// The source that already has this address (compared without case, scheme or a trailing slash).
-pub fn already_connected<'a>(sources: &'a [Source], url: &str) -> Option<&'a Source> {
-    let key = |u: &str| u.split_once("://").map(|(_, r)| r).unwrap_or(u).trim_end_matches('/').to_ascii_lowercase();
-    let wanted = key(url);
-    sources.iter().find(|s| s.config.get("url").and_then(|v| v.as_str()).is_some_and(|u| key(u) == wanted))
-}
-
-/// A palette key for a new subscription: the first not used yet, else round the list.
-pub fn next_color(sources: &[Source]) -> &'static str {
-    PALETTE.iter().copied().find(|c| !sources.iter().any(|s| s.color == *c)).unwrap_or(PALETTE[sources.len() % PALETTE.len()])
-}
 
 /// Spanish name of a palette key.
 pub fn color_name(key: &str) -> &'static str {
@@ -151,31 +93,6 @@ pub fn interval_index(min: u32) -> usize {
         .min_by_key(|(_, (m, _))| (i64::from(*m) - i64::from(min)).abs())
         .map(|(i, _)| i)
         .unwrap_or(1)
-}
-
-/// What a row says about its subscription.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Health {
-    Syncing,
-    Failed,
-    Synced,
-    Never,
-}
-
-/// The status of a row: its state, the line shown, and an extra line (what stays after a failure).
-pub fn status_line(s: &Source, count: i64, refreshing: bool, now: i64) -> (Health, String, Option<String>) {
-    if refreshing {
-        return (Health::Syncing, tr!("cal-connect-syncing"), None);
-    }
-    match (&s.last_error, s.last_ok_ms) {
-        (Some(e), ok) => {
-            let msg = unpack_error(e).1.to_string();
-            let keep = ok.map(|ok| tr!("cal-connect-keep-copy", events = events_text(count), age = age_text(now - ok)));
-            (Health::Failed, msg, keep)
-        }
-        (None, Some(ok)) => (Health::Synced, tr!("cal-connect-synced", age = age_text(now - ok)), None),
-        (None, None) => (Health::Never, tr!("cal-connect-never"), None),
-    }
 }
 
 // ------------------------------------------------------------------------------ state
@@ -1178,7 +1095,7 @@ impl ConnectDialog {
 impl ConnectDialog {
     /// One choice of «Conectar calendarios».
     fn choice(&self, t: &Tokens, provider: &'static str, sub: String, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let soon = matches!(provider, "google");
+        let soon = crate::cal_oauth::Service::of(provider).is_some_and(|s| !s.ready());
         let count = match provider {
             "ics" => self.ics_sources().len(),
             p => self.accounts.iter().filter(|a| a.provider() == p).count(),
@@ -1238,7 +1155,7 @@ impl ConnectDialog {
             .child(self.choice(t, "icloud", tr!("cal-connect-sub-icloud"), 0, cx))
             .child(self.choice(t, "caldav", tr!("cal-connect-sub-caldav"), 1, cx))
             .child(self.choice(t, "microsoft", tr!("cal-connect-sub-microsoft"), 2, cx))
-            .child(self.choice(t, "google", tr!("cal-connect-sub-google"), 3, cx))
+            .child(self.choice(t, "google", if crate::cal_oauth::Service::Google.ready() { tr!("cal-connect-sub-google-ready") } else { tr!("cal-connect-sub-google") }, 3, cx))
             .child(div().my(t.space_1).h(px(1.)).bg(t.border_subtle))
             .child(self.choice(t, crate::syscal::PROVIDER, tr!("cal-connect-sub-system"), 4, cx))
             .child(self.choice(t, "ics", tr!("cal-connect-sub-ics"), 5, cx));

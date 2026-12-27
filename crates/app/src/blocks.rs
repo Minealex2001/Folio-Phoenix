@@ -187,6 +187,12 @@ pub struct RowCtx<'a> {
     pub still: bool,
     /// Other people's cursors in its text.
     pub peers: Vec<crate::peers::Peer>,
+    /// The words of it with a comment.
+    pub remarks: Vec<crate::remarks::Remark>,
+    /// Share of the content width of a picture, a video, a PDF or an embed (live while its handle is dragged).
+    pub factor: f32,
+    /// It has a width of its own: chosen, or being dragged.
+    pub sized: bool,
 }
 
 /// What an image block needs to draw itself.
@@ -216,6 +222,12 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
             return div().flex_1().min_w_0().child(editor).into_any_element();
         }
         let (el, layout, spans) = rich_text_dir(block, theme, muted_strike, rc.dir.as_deref());
+        let el = if rc.remarks.is_empty() {
+            el
+        } else {
+            let (l, s, src, parsed) = (layout.clone(), spans.clone(), block.source.clone(), crate::markup::parse(&block.source));
+            crate::remarks::over(el, &block.source, &rc.remarks, move |head, _| crate::peers::in_layout(l.clone(), &src, &parsed, &s, head))
+        };
         let el = if rc.peers.is_empty() {
             el
         } else {
@@ -323,15 +335,30 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
             .bg(theme.callout_bg)
             .border_1()
             .border_color(theme.callout_border)
-            .child(div().flex_shrink_0().child(match icon.clone() {
-                Some(emoji) => div().child(SharedString::from(emoji)).into_any_element(),
-                None => div()
+            .child({
+                let (page, uid) = (rc.page.clone(), block.uid);
+                let hover = theme.divider;
+                div()
+                    .id(("callout-icon", ix))
+                    .flex_shrink_0()
+                    .min_w(theme.icon_size + px(8.))
                     .h(line_h)
                     .flex()
                     .items_center()
-                    .child(Icon::new(IconName::Info).size(theme.icon_size).color(theme.accent))
-                    .into_any_element(),
-            }))
+                    .justify_center()
+                    .rounded(theme.radius_small)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(match icon.clone() {
+                        Some(emoji) => folio_ui::Glyph::new(emoji).size(theme.icon_size * 1.2).into_any_element(),
+                        None => Icon::new(IconName::Info).size(theme.icon_size).color(theme.accent).into_any_element(),
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |ev, window, cx| {
+                        let at = ev.position();
+                        page.update(cx, |p, cx| p.open_header_pop(crate::page_header::HeaderPop::Callout(uid), at, window, cx)).ok();
+                    })
+            })
             .child(text_el(false))
             .into_any_element(),
         Kind::Divider => div()
@@ -395,23 +422,12 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
     } else {
         body
     };
-    // Blocks that share their content with others (`syncGroupId`) carry a small mark.
-    let synced = block.extra.get("syncGroupId").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty());
     div()
         .relative()
         .w_full()
         .py(theme.block_gap)
         .pl(theme.indent_per_depth * block.depth as f32)
         .child(body)
-        .when(synced, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .top(theme.block_gap + px(2.))
-                    .right(px(-22.))
-                    .child(Icon::new(IconName::RefreshCw).size(theme.icon_size * 0.75).color(theme.text_faint)),
-            )
-        })
         .into_any_element()
 }
 
@@ -719,6 +735,40 @@ fn remote_card(url: &str, uid: u64, rc: &RowCtx<'_>, theme: &Theme) -> AnyElemen
                     page.update(cx, |p, cx| p.allow_remote(u, cx)).ok();
                 }),
         )
+        .into_any_element()
+}
+
+/// A block that can be made narrower from its right edge. `cap`: the widest it is until somebody says.
+pub fn sized(body: AnyElement, uid: u64, rc: &RowCtx<'_>, theme: &Theme, cap: Option<f32>) -> AnyElement {
+    let page = rc.page.clone();
+    let group = SharedString::from(format!("sized{uid}"));
+    let handle = div()
+        .id(("block-resize", uid as usize))
+        .absolute()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .w(px(12.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor(gpui::CursorStyle::ResizeLeftRight)
+        .map(folio_ui::touch::hidden)
+        .group_hover(group.clone(), |s| s.visible())
+        .on_mouse_down(MouseButton::Left, move |ev, _, cx| {
+            cx.stop_propagation();
+            let x = ev.position.x;
+            page.update(cx, |p, cx| p.begin_image_resize(uid, x, cx)).ok();
+        })
+        .child(div().w(px(5.)).h(px(44.)).max_h(relative(0.6)).rounded_full().bg(theme.text_muted).border_1().border_color(theme.bg))
+        .child(folio_ui::touch::direct());
+    div()
+        .group(group)
+        .relative()
+        .w(relative(rc.factor))
+        .when_some(cap.filter(|_| !rc.sized), |d, w| d.max_w(px(w)))
+        .child(body)
+        .child(handle)
         .into_any_element()
 }
 

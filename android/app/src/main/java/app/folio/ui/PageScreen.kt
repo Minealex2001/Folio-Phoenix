@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -51,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -70,6 +73,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
@@ -84,16 +88,20 @@ import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
+import app.folio.Talks
 import app.folio.core.tr
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.abs
+
+/** How wide what is read is. */
+private val TEXT = 760.dp
 
 /** Blocks wider than the screen. */
-private val WIDE = setOf("column_list", "table", "kanban", "database", "equation", "mermaid")
+private val WIDE = setOf("column_list", "table", "kanban", "database", "drive", "equation", "mermaid")
 
 /** What is over a page. */
-private enum class Over { Menu, Insert, Kind, KindAll, MoveAll, Mention }
+private enum class Over { Menu, Insert, Kind, KindAll, MoveAll, Link }
 
 /** The block a finger took, and how far from its place it is. */
 class Dragged {
@@ -115,17 +123,34 @@ fun PageScreen(phone: Phone, page: PageState) {
     val list = remember { LazyListState(spot.first, spot.second) }
     DisposableEffect(Unit) { onDispose { phone.spots[page.id] = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset } }
     var seen by remember { mutableStateOf(false) }
+    val put = putting(phone, page)
     val rest = { focus.clearFocus(); page.focus = null }
     // The keyboard was put away: nothing is being written.
     LaunchedEffect(keyboard) {
-        if (!keyboard && seen && over == null) rest()
+        if (!keyboard && seen && over == null && put.asks == null) rest()
         seen = keyboard
     }
     BackHandler(page.chosen.isNotEmpty()) { page.chosen = emptySet() }
+    LaunchedEffect(page.id) { phone.talks.load() }
     LaunchedEffect(page.whole) { page.whole?.let { page.whole = null; phone.go(Place.Canvas(page.id, it, page.writable)) } }
     BackHandler(page.panel) { page.panel = false }
+    // A link to one of its blocks.
+    val seek = phone.seek
+    LaunchedEffect(seek, page.lines.isEmpty()) {
+        val l = page.lines.firstOrNull { it.id == seek } ?: return@LaunchedEffect
+        phone.seek = null
+        page.unfold(l.id)
+        delay(60)
+        list.animateScrollToItem(page.seen.indexOf(l) + 1)
+    }
     val choosing = page.chosen.isNotEmpty()
-    Box(Modifier.fillMaxSize()) {
+    val shape = LocalShape.current
+    val beside = shape == Shape.Side
+    val onLine = { i: Int -> page.panel = false; page.lines.getOrNull(i)?.let { l -> page.unfold(l.id); scope.launch { list.animateScrollToItem(page.seen.indexOf(l) + 1) } }; Unit }
+    // Beside the page it stays from one page to another.
+    LaunchedEffect(page.panel, beside) { if (page.panel && beside) { page.panel = false; phone.likes.panel(true) } }
+    Row(Modifier.fillMaxSize()) {
+    Box(Modifier.weight(1f).fillMaxHeight()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (choosing) {
@@ -137,8 +162,8 @@ fun PageScreen(phone: Phone, page: PageState) {
                     Trail(phone, page, Modifier.weight(1f))
                     if (page.focus != null) IconBtn("check", tr("mobile-keyboard-hide"), on = true) { rest() }
                     else if (!page.gone) {
-                        Faces(phone)
-                        IconBtn("panel-right", tr("mobile-panel")) { page.panel = true }
+                        if (shape == Shape.Phone) Faces(phone)
+                        if (shape == Shape.Phone) Dotted(phone.talks.news) { IconBtn("panel-right", tr("mobile-panel")) { page.panel = true } }
                         IconBtn("ellipsis", tr("mobile-more")) { over = Over.Menu }
                     }
                 }
@@ -155,37 +180,45 @@ fun PageScreen(phone: Phone, page: PageState) {
                     delay(16)
                 }
             }
-            LazyColumn(Modifier.weight(1f), list, PaddingValues(bottom = 40.dp)) {
-                item("title") { Top(phone, page, title) }
-                items(page.lines, { it.key }) { l ->
+            LazyColumn(Modifier.weight(1f).dropsIn(phone, page, list), list, PaddingValues(bottom = 40.dp)) {
+                item("title") { Top(phone, page, title); Box(Modifier.middle(TEXT)) { Clashes(phone, page, null) } }
+                items(page.seen, { it.key }) { l ->
                     val held = drag.id == l.key
-                    Box((if (held) Modifier.zIndex(2f).graphicsLayer { translationY = drag.by } else Modifier.animateItem(fadeInSpec = null))) {
-                        Handled(phone, page, l, drag, list, { asked = l.id }) { Block(phone, page, l) }
+                    Box(Modifier.middle(TEXT).then(if (held) Modifier.zIndex(2f).graphicsLayer { translationY = drag.by } else Modifier.animateItem(fadeInSpec = null))) {
+                        Handled(phone, page, l, drag, list, { asked = l.id }) { Column { Clashes(phone, page, l.id); Block(phone, page, l) } }
                         if (asked == l.id) BlockMenu(phone, page, l) { asked = null }
                     }
                 }
                 // Where a page of the tree ends, those that hang from it.
                 val below = phone.tree.filter { it.parent == page.id }
                 if (below.isNotEmpty()) item("below") {
-                    Column(Modifier.padding(20.dp, 18.dp, 20.dp, 0.dp)) { Card { below.forEachIndexed { i, p -> if (i > 0) Divide(); Item(p.title.ifBlank { tr("mobile-untitled") }, onClick = { phone.go(Place.Page(p.id)) }, lead = { PageIcon(p.icon); Spacer(Modifier.width(10.dp)) }) } } }
+                    Column(Modifier.middle(TEXT).padding(20.dp, 18.dp, 20.dp, 0.dp)) { Card { below.forEachIndexed { i, p -> if (i > 0) Divide(); Item(p.title.ifBlank { tr("mobile-untitled") }, onClick = { phone.go(Place.Page(p.id)) }, lead = { PageIcon(p.icon); Spacer(Modifier.width(10.dp)) }) } } }
                 }
                 item("tail") { Box(Modifier.fillMaxWidth().height(220.dp).semantics { contentDescription = tr("mobile-block-add"); onClick { page.tail(); true } }.pointerInput(page) { detectTapGestures { if (page.chosen.isEmpty()) page.tail() } }) }
             }
-            AnimatedVisibility(choosing, enter = expandVertically(), exit = shrinkVertically()) { Chosen(page, { over = Over.MoveAll }) { over = Over.KindAll } }
+            AnimatedVisibility(choosing, enter = expandVertically(), exit = shrinkVertically()) { Chosen(phone, page, { over = Over.MoveAll }) { over = Over.KindAll } }
             AnimatedVisibility(page.current != null, enter = expandVertically(), exit = shrinkVertically()) {
-                page.current?.let { l -> Tools(phone, page, l, { over = Over.Insert }, { over = Over.Kind }) { over = Over.Mention } }
+                page.current?.let { l -> Tools(phone, page, l, { over = Over.Insert }, { over = Over.Kind }, { block, words -> rest(); phone.talks.write(Talks.Writing.New(block, words)); page.panel = true }, { over = Over.Link }, { put.put("mention") }, put) }
             }
         }
-        Panel(phone, page, page.panel, { page.panel = false }) { i -> page.panel = false; scope.launch { list.animateScrollToItem(i + 1) } }
+        if (!beside) Panel(phone, page, page.panel, { page.panel = false }, onLine)
     }
+    if (shape != Shape.Phone && !page.gone) Saying(phone, page, beside, onLine)
+    }
+    PastScreen(phone, page)
     val close = { over = null }
+    PropsSheet(page)
+    PutSheets(phone, page, put)
     when (over) {
         Over.Menu -> PageMenu(phone, page, close)
-        Over.Insert -> InsertSheet(phone, page, close)
+        Over.Insert -> InsertSheet(phone, page, put, close)
         Over.Kind -> Kinds(page.current?.row?.kind, close) { k -> page.current?.let { page.kind(it, k) } }
-        Over.KindAll -> Kinds(null, close) { page.kindAll(page.chosen, it) }
+        Over.KindAll -> {
+            val fits by produceState(emptyList<Int>(), page.chosen) { value = page.fits(page.chosen) }
+            Kinds(null, close, { items(fits) { n -> Item(trOf("editor-blocks-group-columns", "n" to n), onClick = { close(); page.group(page.chosen, n) }, lead = { Lead("columns-2") }) } }) { page.kindAll(page.chosen, it) }
+        }
         Over.MoveAll -> PagePick(phone, tr("mobile-move-to"), page.id, close) { page.moveTo(page.chosen, it.id) }
-        Over.Mention -> PagePick(phone, tr("mobile-mention"), page.id, close) { p -> page.current?.let { page.insert(it, "[@${p.title.ifBlank { tr("mobile-untitled") }.replace("[", "").replace("]", "")}](folio://open/${p.id}) ") } }
+        Over.Link -> LinkSheet(close) { to -> page.current?.let { page.link(it, to) } }
         else -> {}
     }
 }
@@ -212,20 +245,45 @@ private fun Trail(phone: Phone, page: PageState, modifier: Modifier) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Top(phone: Phone, page: PageState, title: String) {
-    val icon = page.icon?.takeIf { i -> i.none { it in 'a'..'z' } }
+    val icon = page.icon
+    // Over the edge of the cover, when there is one.
+    val over = page.cover != null
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) Sheet({ choosing = false }) { IconChoice(phone, icon) { choosing = false; page.set { setIcon(page.id, it) } } }
     Column {
         page.cover?.let { CoverBand(phone, it, 118.dp) }
-        Column(Modifier.padding(horizontal = 20.dp)) {
-            if (icon != null) Text(icon, Modifier.offset(y = if (page.cover != null) (-26).dp else 0.dp).height(if (page.cover != null) 30.dp else 56.dp), fontSize = 44.sp, lineHeight = 54.sp, softWrap = false, overflow = TextOverflow.Visible)
+        Column(Modifier.middle(TEXT).padding(horizontal = 20.dp)) {
+            if (icon != null) Box(Modifier.offset(y = if (over) (-26).dp else 0.dp).height(if (over) 30.dp else 56.dp).wrapContentHeight(Alignment.Top, true).then(if (page.writable) Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) { choosing = true } else Modifier)) { iconLook(icon, 52.dp) { Text(it, fontSize = 44.sp, lineHeight = 54.sp, softWrap = false, overflow = TextOverflow.Visible) } }
             Head(page, title)
             val edited = page.edited?.let { trOf("mobile-edited", "when" to ago(it)) }
-            if (page.tags.isNotEmpty() || page.properties.isNotEmpty() || edited != null) FlowRow(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
-                for (t in page.tags) Chip(t, on = true)
-                for (p in page.properties) Chip(p)
+            if (page.description != null || page.describing) Described(page)
+            val shown = page.props.filter { it.shown }
+            if (shown.isNotEmpty() || page.locked || edited != null) FlowRow(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                if (page.locked) Chip(tr("mobile-page-locked"), "lock") { if (page.mayLock) page.set { lockPage(page.id, false) } }
+                for (p in shown) {
+                    val open = { if (page.writable) page.asking = p.id }
+                    if (p.kind == "multi_select") for (v in p.chosen) Chip(v, on = true, onClick = open)
+                    else if (p.kind == "checkbox") Chip("✓ ${p.name}", onClick = open)
+                    else Chip("${p.name}: ${p.said}", onClick = open)
+                }
                 edited?.let { Chip(it) }
             }
         }
     }
+}
+
+/** What the page is about, under its title. */
+@Composable
+private fun Described(page: PageState) = Kept(page.description.orEmpty(), { v -> page.describing = false; page.set { describe(page.id, v) } }) { text, done, change ->
+    val style = MaterialTheme.typography.bodyMedium.copy(color = colors.muted)
+    val r = remember { FocusRequester() }
+    val say = tr("editor-header-add-description-hint")
+    LaunchedEffect(Unit) { if (page.describing) r.requestFocus() }
+    BasicTextField(
+        text, { change(it.replace('\n', ' ')) }, Modifier.fillMaxWidth().padding(bottom = 12.dp).focusRequester(r).semantics { contentDescription = say },
+        enabled = page.writable, textStyle = style, cursorBrush = SolidColor(colors.accent),
+        keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { done() }),
+    ) { inner -> Box { if (text.isEmpty()) Text(say, style = style.copy(color = colors.faint)); inner() } }
 }
 
 @Composable
@@ -273,9 +331,10 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
     val x by animateFloatAsState(slid, label = "slid")
     val writing by rememberUpdatedState(page.focus == l.id)
     val back by animateColorAsState(if (held) colors.raised else if (on || page.focus == l.id && l.row.kind in setOf("todo", "bullet", "numbered", "toggle")) colors.accentSoft else colors.accentSoft.copy(alpha = 0f), label = "on")
+    val count = { n: Int -> trOf("mobile-blocks-count", "n" to n) }
     val (choose, menu, up, down) = listOf(tr("mobile-choose"), tr("mobile-block-menu"), tr("mobile-block-up"), tr("mobile-block-down"))
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp).then(if (held) Modifier.shadow(12.dp, RoundedCornerShape(10.dp)) else Modifier).clip(RoundedCornerShape(10.dp)).background(back)
+        Modifier.fillMaxWidth().rightClick(page.writable, onAsk).padding(horizontal = 10.dp).then(if (held) Modifier.shadow(12.dp, RoundedCornerShape(10.dp)) else Modifier).clip(RoundedCornerShape(10.dp)).background(back)
             .then(
                 if (!page.writable) Modifier else Modifier.semantics {
                     customActions = listOf(
@@ -285,8 +344,8 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
                 }.pointerInput(l) {
                     awaitEachGesture {
                         val start = awaitFirstDown(false, PointerEventPass.Initial)
-                        // A pen on what is being written writes: Android turns it into text.
-                        if (writing && start.type == PointerType.Stylus) return@awaitEachGesture
+                        // A pen on what is being written writes: Android turns it into text. A mouse chooses words.
+                        if (start.isConsumed || writing && (start.type == PointerType.Stylus || start.type == PointerType.Mouse)) return@awaitEachGesture
                         var move = androidx.compose.ui.geometry.Offset.Zero
                         // Before anything: does it move, is it held, or is it only touched?
                         val still = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
@@ -322,6 +381,22 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
                         // Held. In what is being written, the system chooses words.
                         if (writing) return@awaitEachGesture
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        if (l.id in page.chosen) {
+                            // Those chosen go together: to another place of the page, or to another app.
+                            val ids = page.lines.map { it.id }.filter { it in page.chosen }
+                            var text: String? = null
+                            page.markdown(ids.toSet()) { text = it }
+                            var to = 0f
+                            while (true) {
+                                val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == start.id } ?: break
+                                to += c.positionChange().getDistance()
+                                c.consume()
+                                if (!c.pressed) { onAsk(); break }
+                                val said = text
+                                if (to > 10.dp.toPx() && said != null) { lend(view, said, said.trim().ifEmpty { count(ids.size) }, Carried(null, page.id, ids)); break }
+                            }
+                            return@awaitEachGesture
+                        }
                         var far = 0f
                         val top = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == l.key }?.offset ?: 0
                         drag.y = top + start.position.y
@@ -331,7 +406,7 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
                             c.consume()
                             if (!c.pressed) break
                             far += by
-                            if (drag.id == null && abs(far) > 10.dp.toPx()) { page.focus = null; drag.by = 0f; drag.id = l.key }
+                            if (drag.id == null && abs(far) > 10.dp.toPx()) { page.focus = null; page.was = page.lines.map { it.id }; drag.by = 0f; drag.id = l.key }
                             if (drag.id != null) {
                                 drag.by += by
                                 drag.y += by

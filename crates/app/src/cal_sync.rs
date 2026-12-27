@@ -16,6 +16,8 @@ use web_time::Duration;
 use folio_core::calendar::{Registry, Source};
 use gpui::{AppContext as _, Context, EventEmitter, Task};
 
+use folio_accounts::due::{Which, pick};
+
 use crate::clock::Clock;
 use crate::writer::WriterHandle;
 
@@ -44,19 +46,6 @@ struct Batch {
     failed: Vec<(String, String)>,
     /// Only one calendar: the message names it.
     single: Option<String>,
-}
-
-#[derive(Clone)]
-enum Which {
-    /// Opening: everything that refreshes by itself.
-    Opening,
-    /// The minute tick: what is due.
-    Due,
-    /// «Sincronizar»: every calendar shown.
-    Shown,
-    /// What came from another device and was never read here.
-    New,
-    One(String),
 }
 
 pub struct CalSync {
@@ -281,48 +270,9 @@ pub fn may_edit(it: &folio_core::calendar::ExternalItem) -> bool {
     it.editable && !cfg!(target_arch = "wasm32")
 }
 
-/// Whether `which` takes `s` at `now`. Hidden calendars only sync when asked by name.
-fn pick(which: &Which, s: &Source, now: i64) -> bool {
-    if crate::syscal::elsewhere(&s.provider) {
-        return false;
-    }
-    match which {
-        // A subscription refreshed only by hand is left alone once it has been read.
-        Which::Opening => s.visible && (s.interval_min > 0 || s.last_attempt_ms.is_none()),
-        Which::Due => s.visible && s.due(now),
-        Which::Shown => s.visible,
-        Which::New => s.visible && s.last_attempt_ms.is_none(),
-        Which::One(id) => &s.id == id,
-    }
-}
-
 fn report(b: &Batch) -> CalSyncEvent {
-    match (&b.single, b.failed.first()) {
-        (Some(name), None) => CalSyncEvent::Report {
-            ok: true,
-            message: tr!("cal-sync-updated", name = name.as_str()),
-        },
-        (_, Some((name, why))) if b.single.is_some() => CalSyncEvent::Report {
-            ok: false,
-            message: tr!("cal-sync-one-failed", name = name.as_str(), why = why.as_str()),
-        },
-        (None, None) => CalSyncEvent::Report {
-            ok: true,
-            message: tr!("cal-sync-up-to-date"),
-        },
-        (_, Some((name, why))) => {
-            let more = b.failed.len() - 1;
-            let tail = match more {
-                0 => String::new(),
-                1 => format!(" {}", tr!("cal-sync-and-one")),
-                n => format!(" {}", tr!("cal-sync-and-more", n = n)),
-            };
-            CalSyncEvent::Report {
-                ok: false,
-                message: tr!("cal-sync-failed", name = name.as_str(), why = why.as_str(), tail = tail.as_str()),
-            }
-        }
-    }
+    let (ok, message) = folio_accounts::due::report(b.single.as_deref(), &b.failed);
+    CalSyncEvent::Report { ok, message }
 }
 
 #[cfg(test)]

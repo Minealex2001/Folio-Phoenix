@@ -233,7 +233,7 @@ pub fn key_caps_for(os: Os, keys: &str) -> Vec<&'static str> {
         .collect()
 }
 
-fn intern(s: &str) -> &'static str {
+pub(crate) fn intern(s: &str) -> &'static str {
     use std::collections::HashSet;
     use std::sync::Mutex;
     static SEEN: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
@@ -587,7 +587,7 @@ mod tests {
     }
 
     /// The same rule for the translation files: only `shell-wording.ftl` may name the tray, the
-    /// system, its file manager or Ctrl (in either language); everything else asks `crate::wording`.
+    /// system, its file manager or Ctrl (in any language); everything else asks `crate::wording`.
     #[test]
     fn no_ftl_hard_codes_a_system() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../i18n/locales");
@@ -617,6 +617,10 @@ mod tests {
                     let hit = value.contains("Windows")
                         || value.contains("Ctrl")
                         || (code == "es" && ((lower.contains("bandeja") && !value.contains("Bandeja de entrada")) || value.contains("Explorador")))
+                        || (code == "ca" && lower.contains("safata") && !value.contains("Safata d'entrada"))
+                        || (code == "eu" && lower.contains("erretilu"))
+                        || (code == "gl" && lower.contains("bandexa"))
+                        || (code == "pt" && lower.contains("bandeja"))
                         || (code == "en" && (words.contains(&"tray") || words.contains(&"finder") || value.contains("Explorer") || lower.contains("menu bar")));
                     if hit {
                         bad.push(format!("{code}/{name}:{}: {value}", i + 1));

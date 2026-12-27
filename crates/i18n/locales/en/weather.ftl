@@ -1,0 +1,15 @@
+weather-city = City
+weather-none = No such city found.
+weather-change = Change
+weather-failed = The weather could not be read.
+weather-high-low = High { $high } · low { $low }
+weather-credit = Data from { $who }
+weather-sky-clear = Clear
+weather-sky-partly = Partly cloudy
+weather-sky-cloudy = Cloudy
+weather-sky-fog = Fog
+weather-sky-showers = Showers
+weather-sky-rain = Rain
+weather-sky-sleet = Sleet
+weather-sky-snow = Snow
+weather-sky-storm = Storm

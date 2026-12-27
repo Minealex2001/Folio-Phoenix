@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -38,9 +39,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
@@ -54,6 +57,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -149,6 +157,22 @@ fun Field(
     }
 }
 
+/** What is looked for in what is on the screen. */
+@Composable
+fun Seek(text: String, hint: String, modifier: Modifier = Modifier, focus: Boolean = false, onChange: (String) -> Unit) {
+    val r = remember { FocusRequester() }
+    if (focus) LaunchedEffect(Unit) { r.requestFocus() }
+    val style = MaterialTheme.typography.bodyMedium.copy(color = colors.strong)
+    Row(modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).background(colors.sunken).padding(start = 12.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph("search", null, size = 17.dp, tint = colors.faint)
+        BasicTextField(
+            text, onChange, Modifier.weight(1f).padding(horizontal = 10.dp).focusRequester(r).semantics { contentDescription = hint }, textStyle = style, singleLine = true, cursorBrush = SolidColor(colors.accent),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        ) { inner -> Box { if (text.isEmpty()) Text(hint, color = colors.faint, maxLines = 1, style = style.copy(color = colors.faint)); inner() } }
+        if (text.isNotEmpty()) IconBtn("x", tr("mobile-clear"), size = 40.dp) { onChange("") }
+    }
+}
+
 /** A tick that is drawn when it is set. `round`: a task; square: a box in a page. */
 @Composable
 fun Tick(done: Boolean, label: String, modifier: Modifier = Modifier, round: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) {
@@ -183,6 +207,20 @@ fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> U
 @Composable
 fun Divide(start: Dp = 48.dp) = HorizontalDivider(Modifier.padding(start = start), 1.dp, colors.line)
 
+/** The right button of a mouse, for what a finger does by holding. */
+fun Modifier.rightClick(on: Boolean = true, f: () -> Unit): Modifier = composed {
+    val now by rememberUpdatedState(f)
+    if (!on) Modifier else Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                // Before what is inside, which would take it as a touch.
+                val e = awaitPointerEvent(PointerEventPass.Initial)
+                if (e.type == PointerEventType.Press && e.buttons.isSecondaryPressed && e.changes.all { it.type == PointerType.Mouse }) { e.changes.forEach { it.consume() }; now() }
+            }
+        }
+    }
+}
+
 @Composable
 fun Item(title: String, sub: String? = null, onClick: (() -> Unit)? = null, danger: Boolean = false, lead: @Composable () -> Unit = {}, end: @Composable RowScope.() -> Unit = {}) {
     Row(
@@ -208,10 +246,9 @@ fun Heading(text: String, end: String? = null) {
 
 /** The icon of a page: its emoji, or a sheet. */
 @Composable
-fun PageIcon(icon: String?, size: Dp = 20.dp) {
+fun PageIcon(icon: String?, size: Dp = 20.dp, folder: Boolean = false) {
     Box(Modifier.width(size + 6.dp), Alignment.Center) {
-        // Anything that is not an emoji is a name of the desktop's own.
-        if (icon != null && icon.none { it in 'a'..'z' }) Text(icon, style = MaterialTheme.typography.bodyLarge, maxLines = 1) else Glyph("file-text", null, size = size - 2.dp, tint = colors.faint)
+        if (!iconLook(icon, size) { Text(it, style = MaterialTheme.typography.bodyLarge, maxLines = 1) }) Glyph(if (folder) "folder" else "file-text", null, size = size - 2.dp, tint = colors.faint)
     }
 }
 

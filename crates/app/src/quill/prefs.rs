@@ -230,6 +230,10 @@ pub struct QuillPrefs {
     pub web: super::web_tools::WebPrefs,
     /// Quill Cloud: only providers of the European Union. On by default.
     pub cloud_eu: bool,
+    /// «Instrucciones propias»: what the user wants in every answer of the chat, in their words.
+    pub instructions: String,
+    /// Quill may look for things by itself and change them. Off: it only answers with what goes with the question.
+    pub tools: bool,
 }
 
 /// «Quill en la esquina»: on by default; «Ocultar siempre» turns it off, «Ocultar en esta página» lists the page.
@@ -291,6 +295,8 @@ impl Default for QuillPrefs {
             copilot_tools: false,
             web: Default::default(),
             cloud_eu: true,
+            instructions: String::new(),
+            tools: true,
         }
     }
 }
@@ -485,6 +491,8 @@ impl QuillPrefs {
             external: super::ext_mcp::ExtPrefs::from_json(v.get("externalMcp")),
             copilot_tools: b("copilotTools", false),
             web: super::web_tools::WebPrefs::from_json(v.get("web")),
+            instructions: v.get("instructions").and_then(Value::as_str).unwrap_or_default().to_string(),
+            tools: b("tools", d.tools),
             cloud_eu: v.pointer("/cloud/eu").and_then(Value::as_bool).unwrap_or(d.cloud_eu),
         }
     }
@@ -513,6 +521,8 @@ impl QuillPrefs {
             "copilotTools": self.copilot_tools,
             "web": self.web.to_json(),
             "cloud": { "eu": self.cloud_eu },
+            "instructions": self.instructions,
+            "tools": self.tools,
         })
     }
 
@@ -789,67 +799,7 @@ impl QuillPrefs {
 
 // -- the model of each task («Qué usa cada cosa») ---------------------------------------------------
 
-/// What Quill does with a model (owner, 2026-12-15: «que en cada uno puedas elegir un modelo si quieres»).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Task {
-    Chat,
-    Editor,
-    MeetingSummary,
-    MeetingNames,
-    MeetingQuestions,
-    Memory,
-}
-
-impl Task {
-    pub const ALL: [Task; 6] = [Task::Chat, Task::Editor, Task::MeetingSummary, Task::MeetingNames, Task::MeetingQuestions, Task::Memory];
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Task::Chat => "chat",
-            Task::Editor => "editor",
-            Task::MeetingSummary => "meetingSummary",
-            Task::MeetingNames => "meetingNames",
-            Task::MeetingQuestions => "meetingQuestions",
-            Task::Memory => "memory",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|t| t.id() == id)
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Task::Chat => folio_i18n::tr_static!("quillset-task-chat"),
-            Task::Editor => folio_i18n::tr_static!("quillset-task-editor"),
-            Task::MeetingSummary => folio_i18n::tr_static!("quillset-task-meeting-summary"),
-            Task::MeetingNames => folio_i18n::tr_static!("quillset-task-meeting-names"),
-            Task::MeetingQuestions => folio_i18n::tr_static!("quillset-task-meeting-questions"),
-            Task::Memory => folio_i18n::tr_static!("quillset-task-memory"),
-        }
-    }
-
-    pub fn description(self) -> &'static str {
-        match self {
-            Task::Chat => folio_i18n::tr_static!("quillset-task-chat-desc"),
-            Task::Editor => folio_i18n::tr_static!("quillset-task-editor-desc"),
-            Task::MeetingSummary => folio_i18n::tr_static!("quillset-task-meeting-summary-desc"),
-            Task::MeetingNames => folio_i18n::tr_static!("quillset-task-meeting-names-desc"),
-            Task::MeetingQuestions => folio_i18n::tr_static!("quillset-task-meeting-questions-desc"),
-            Task::Memory => folio_i18n::tr_static!("quillset-task-memory-desc"),
-        }
-    }
-
-    /// Only models that run on this computer.
-    pub fn local_only(self) -> bool {
-        self == Task::Memory
-    }
-
-    /// A meeting's transcript goes to the model.
-    pub fn is_meeting(self) -> bool {
-        matches!(self, Task::MeetingSummary | Task::MeetingNames | Task::MeetingQuestions)
-    }
-}
+pub use folio_quill::tasks::Task;
 
 /// The model a task uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1032,7 +982,7 @@ pub fn init(dir: Option<PathBuf>, cx: &mut App) {
         crate::meeting_models::init(d);
     }
     if let Some(d) = &dir {
-        super::usage::init(d);
+        super::usage::init(d, || crate::clock::Clock::now().today());
     }
     cx.set_global(QuillPrefsGlobal { prefs, dir });
 }

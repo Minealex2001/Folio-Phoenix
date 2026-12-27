@@ -728,13 +728,13 @@ fn equations_and_diagrams_in_markdown() {
 fn every_registered_exporter_has_a_writer() {
     let reg = folio_core::extensions::builtin();
     let ids: Vec<&str> = reg.exporters().map(|e| e.id.as_str()).collect();
-    for f in [ExportFormat::Markdown, ExportFormat::Html, ExportFormat::Pdf] {
+    for f in [ExportFormat::Markdown, ExportFormat::Html, ExportFormat::Pdf, ExportFormat::Text] {
         assert_eq!(ExportFormat::of_exporter(f.exporter_id()), Some(f));
         assert!(ids.contains(&f.exporter_id()));
         // The descriptor's extension is the one written.
         assert_eq!(format!(".{}", reg.exporter(f.exporter_id()).unwrap().extension), f.ext());
     }
-    assert_eq!(ids.len(), 3);
+    assert_eq!(ids.len(), 4);
     assert_eq!(ExportFormat::of_exporter("com.ejemplo.github.export"), None);
 }
 
@@ -742,7 +742,7 @@ fn every_registered_exporter_has_a_writer() {
 fn registered_importers_name_what_the_engine_reads() {
     let reg = folio_core::extensions::builtin();
     let md = reg.importer(folio_core::extensions::ids::IMPORT_MARKDOWN).unwrap();
-    for name in ["a.md", "a.markdown", "a.txt"] {
+    for name in ["a.md", "a.markdown", "a.txt", "a.html", "a.htm"] {
         assert!(md.reads_file(name), "{name}");
     }
     assert!(reg.importer(folio_core::extensions::ids::IMPORT_FOLDER).unwrap().folders);
@@ -1157,4 +1157,57 @@ fn onenote_rejects_a_file_that_is_not_onenote() {
     let mut s = store(d, "n.folio");
     assert!(import_from(&mut s, vec![d.join("falso.one")], d).is_err());
     assert!(s.page_tree().unwrap().is_empty());
+}
+
+/// A folder of web pages: titles, links between them, pictures next to them and inside them.
+#[test]
+fn web_pages_import_as_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let web = dir.path().join("web");
+    std::fs::create_dir_all(web.join("img")).unwrap();
+    let png = b"\x89PNG\r\n\x1a\nuno";
+    std::fs::write(web.join("img/foto.png"), png).unwrap();
+    use base64::Engine as _;
+    let inside = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    std::fs::write(
+        web.join("uno.html"),
+        format!("<html><head><title>Página uno</title></head><body><h1>Página uno</h1><p>Va a <a href=\"dos.htm\">la otra</a>.</p><img src=\"img/foto.png\"><img src=\"data:image/png;base64,{}\"><ul><li>a<ul><li>b</li></ul></li></ul></body></html>", inside(b"\x89PNG\r\n\x1a\ndos")),
+    )
+    .unwrap();
+    std::fs::write(web.join("dos.htm"), format!("<p>Suelta</p><img src='data:image/png;base64,{}'>", inside(b"\x89PNG\r\n\x1a\ntres"))).unwrap();
+    let tmp = dir.path().join("tmp");
+    let mut s = store(dir.path(), "h.folio");
+    let r = import_from(&mut s, vec![web.clone()], &tmp).unwrap();
+    assert_eq!((r.pages, r.attachments), (2, 3), "{r:?}");
+    let tree = s.page_tree().unwrap();
+    let id = |t: &str| tree.iter().find(|e| e.meta.title == t).unwrap_or_else(|| panic!("{t}")).meta.id.clone();
+    let uno: Vec<(String, String)> = s.load_blocks(&id("Página uno")).unwrap().into_iter().map(|b| (b.kind, b.text)).collect();
+    assert_eq!(uno.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["paragraph", "image", "image", "bullet", "bullet"], "{uno:?}");
+    assert_eq!(uno[0].1, format!("Va a [la otra](folio://open/{}).", id("dos")));
+    assert!(uno[1].1.starts_with("attachments/") && uno[2].1.starts_with("attachments/") && uno[1].1 != uno[2].1);
+    assert_eq!(std::fs::read_dir(&tmp).map(|d| d.count()).unwrap_or(0), 0, "nothing temporary is left");
+
+    // Next to notes, a web page is a file they link to.
+    std::fs::write(web.join("nota.md"), "[abrir](dos.htm)").unwrap();
+    let mut n = store(dir.path(), "n.folio");
+    let r = import_from(&mut n, vec![web], &tmp).unwrap();
+    assert_eq!((r.pages, r.attachments), (1, 1), "{r:?}");
+}
+
+#[test]
+fn text_export_has_the_words_and_no_marks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = store(dir.path(), "a.folio");
+    fixture(&mut a);
+    let p = dir.path().join("p.txt");
+    let r = export_to(&a, ExportFormat::Text, ExportScope::Page("raiz".into()), &p, false);
+    assert_eq!(r.attachments, 0);
+    let t = std::fs::read_to_string(&p).unwrap();
+    assert!(t.starts_with("Página raíz\n===========\n"), "{t}");
+    for want in ["Hola negrita, cursiva", "- viñeta\n  - anidada", "1. primero\n2. segundo", "informe final.pdf", "println!"] {
+        assert!(t.contains(want), "{want} in {t}");
+    }
+    for not in ["<!--", "**", "folio://", "attachments/", "{\""] {
+        assert!(!t.contains(not), "{not} in {t}");
+    }
 }

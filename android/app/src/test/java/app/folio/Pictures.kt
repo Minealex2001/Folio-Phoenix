@@ -1,79 +1,113 @@
 package app.folio
 
-import app.folio.ui.AssistantWindow
-import app.folio.ui.FolioTheme
-
-import java.time.Duration
-import org.robolectric.shadows.ShadowSystemClock
-import androidx.activity.compose.setContent
-import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.performTextClearance
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.MotionEvent
+import androidx.activity.compose.setContent
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.ViewRootForTest
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.assert
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.isRoot
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
-import app.folio.ui.BoardView
+import app.folio.core.CalHealth
+import app.folio.core.CanvasAct
+import app.folio.core.Clash
+import app.folio.core.ClashChoice
+import app.folio.core.CopyAt
+import app.folio.core.DataAct
+import app.folio.core.DataPart
+import app.folio.core.DrawLook
+import app.folio.core.DriveAct
+import app.folio.core.EventDraft
+import app.folio.core.Face
+import app.folio.core.Folio
+import app.folio.core.InnerAct
+import app.folio.core.Invited
+import app.folio.core.KanbanAct
+import app.folio.core.Lost
+import app.folio.core.MeetCloud
+import app.folio.core.MeetingLook
+import app.folio.core.NewVersion
+import app.folio.core.Notebook
+import app.folio.core.NotebookRow
+import app.folio.core.PageOut
+import app.folio.core.PageSeen
+import app.folio.core.PageWant
+import app.folio.core.PagesOut
+import app.folio.core.Part
+import app.folio.core.Person
+import app.folio.core.PlanLook
+import app.folio.core.PropAct
 import app.folio.core.QuillChoice
 import app.folio.core.QuillCloud
 import app.folio.core.QuillNow
-import app.folio.core.QuillWho
 import app.folio.core.QuillPainter
-import app.folio.core.DrawLook
-import app.folio.core.MeetCloud
-import app.folio.core.Lost
-import app.folio.core.EventDraft
-import app.folio.core.PageSeen
-import app.folio.core.PagesOut
-import app.folio.core.PageOut
-import app.folio.core.PageWant
-import app.folio.core.MeetingLook
-import app.folio.core.CanvasAct
-import app.folio.core.DataAct
-import app.folio.core.InnerAct
-import app.folio.core.KanbanAct
-import app.folio.core.TaskAct
-import app.folio.core.Notebook
+import app.folio.core.QuillWho
+import app.folio.core.Reach
 import app.folio.core.RecordLook
-import app.folio.core.Face
-import app.folio.core.Invited
-import app.folio.core.NewVersion
-import app.folio.core.NotebookRow
-import app.folio.core.Part
-import app.folio.core.Person
+import app.folio.core.Remark
 import app.folio.core.Sent as Pending
 import app.folio.core.Shared
-import app.folio.core.trWith
+import app.folio.core.Spoken
+import app.folio.core.Talk
+import app.folio.core.TaskAct
+import app.folio.core.TaskPick
+import app.folio.core.WriterState
+import app.folio.core.fell
 import app.folio.core.tr
 import app.folio.core.trOf
+import app.folio.core.trWith
+import app.folio.core.weatherCities
+import app.folio.core.weatherSet
+import app.folio.ui.AssistantWindow
+import app.folio.ui.BoardView
+import app.folio.ui.Carried
+import app.folio.ui.FolioTheme
+import app.folio.ui.Shape
+import app.folio.ui.forcedHour
+import app.folio.ui.shownOffset
+import app.folio.ui.system
+import java.io.File
+import java.time.Duration
+import java.time.LocalDate
+import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import androidx.compose.ui.semantics.getOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -81,9 +115,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.time.LocalDate
-import java.util.UUID
+import org.robolectric.shadows.ShadowSystemClock
 
 /** Here nobody starts what works in the background. */
 class PicturesPhone : FolioPhone(), androidx.work.Configuration.Provider {
@@ -142,7 +174,8 @@ class Pictures {
         val garden = nb.createPage(null, "Huerto")
         nb.setIcon(garden, "🪴")
         nb.setCover(garden, "colinas")
-        nb.setTags(garden, listOf("casa", "primavera"))
+        nb.propAct(garden, PropAct.Add("multi_select"))
+        for (t in listOf("casa", "primavera")) nb.propAct(garden, PropAct.Choose(nb.page(garden).props[0].id, t))
         for ((kind, text) in listOf(
             "paragraph" to "Este año las tomateras van **al fondo**, donde da el sol hasta las seis.", "h2" to "Qué plantar", "bullet" to "Tomates de *Barbastro*", "bullet" to "Calabacines", "bullet" to "Albahaca, al lado",
             "h2" to "Antes de abril", "todo" to "Limpiar los bancales", "todo" to "Comprar mantillo", "callout" to "La última helada suele ser a mediados de abril.", "quote" to "Quien tiene un huerto y una biblioteca lo tiene todo.", "code" to "riego: 2 L/día",
@@ -314,6 +347,847 @@ class Pictures {
         assertEquals(1, phone.page!!.chosen.size)
     }
 
+    /** Plans, flows, the memory and the web. */
+    @Test
+    fun quillMore() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val (nb, page) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").let { n -> n to fill(n).first.also {
+            n.quillMemoryAdd("Las tomateras van en el tejado, nunca antes de abril"); n.quillMemoryAdd("Prefiere las reuniones por la mañana")
+            n.quillMemory("", null).facts.first().let { f -> n.quillMemoryPin(f.id, true) }
+        } } } }
+        fun model(m: String) { runBlocking { withContext(app.calls) { app.folio.quillUse("fake", null, m, null) } }; screen.runOnUiThread { phone.quill.look() }; rest(900) }
+        fun until(what: String, f: () -> Boolean) { repeat(80) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        val q = phone.quill
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            screen.runOnUiThread { phone.likes.theme(t); phone.opened(nb); phone.go(Place.Page(page)) }
+            rest(1500)
+            model("fake-say:Lo haría así:\n1. Leer las notas del huerto\n2. Crear la página «Primavera» con lo pendiente\n3. Poner fecha a cada tarea")
+            screen.runOnUiThread { q.fresh(false); q.show(); q.planning = true }
+            rest(1200)
+            // «@» brings a page.
+            screen.onNodeWithContentDescription(tr("mobile-quill-hint")).performTextInput("@")
+            rest(1200)
+            snap("quill-at")
+            screen.onAllNodesWithText("Lecturas").onLast().performClick()
+            until("the page goes with it") { q.pages.isNotEmpty() }
+            rest(900)
+            screen.runOnUiThread { q.ask("Prepara la primavera") }
+            until("it plans") { q.talk.turns.lastOrNull()?.plan != null && !q.talk.busy }
+            snap("quill-plan")
+            screen.onAllNodesWithContentDescription(tr("common-remove"))[1].performClick()
+            until("a step less") { q.talk.turns.last().plan?.steps?.size == 2 }
+            model("fake-tool:plan_step_done:{\"step\":1}")
+            screen.onNodeWithText(tr("quillui-chat-plan-go")).performClick()
+            until("it stops half way") { q.talk.turns.size == 2 && !q.talk.busy }
+            assertEquals(PlanLook.HALTED, q.talk.turns[0].plan?.look)
+            snap("quill-plan-half")
+            screen.onAllNodesWithContentDescription(tr("mobile-more")).onLast().performClick()
+            rest(900)
+            screen.onNodeWithText(tr("quillui-chat-flows")).performClick()
+            rest(1500)
+            snap("quill-flows")
+            if (t == "dark") { screen.onAllNodesWithContentDescription(tr("quillui-chat-flow-add"))[1].performClick(); rest(1200) }
+            screen.onNodeWithContentDescription(tr("quillui-chat-flow-edit")).performClick()
+            rest(1200)
+            snap("quill-flow-edit")
+            screen.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).onLast().performSemanticsAction(SemanticsActions.Dismiss)
+            rest(1200)
+            screen.onNodeWithText("Acta para …").performClick()
+            rest(1200)
+            snap("quill-flow-words")
+            screen.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).onLast().performSemanticsAction(SemanticsActions.Dismiss)
+            rest(900)
+            screen.runOnUiThread { q.hide(); phone.go(Place.QuillMemory) }
+            rest(1500)
+            snap("quill-memory")
+            screen.onNodeWithText("Prefiere las reuniones", substring = true).performClick()
+            rest(1200)
+            snap("quill-memory-one")
+            screen.onNodeWithText(tr("mobile-delete")).performClick()
+            rest(1500)
+            snap("quill-memory-gone")
+            screen.onNodeWithText(tr("mobile-undo")).performClick()
+            rest(900)
+            runBlocking { withContext(app.calls) { app.folio.setQuillWeb(true, "basic", "", null) } }
+            screen.runOnUiThread { phone.go(Place.QuillWeb) }
+            rest(1500)
+            snap("quill-web")
+            screen.onNodeWithText(app.folio.quillWeb().let { w -> w.engines.first { it.id == w.engine }.name }).performClick()
+            rest(1200)
+            snap("quill-web-engines")
+            screen.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).onLast().performSemanticsAction(SemanticsActions.Dismiss)
+            rest(900)
+            screen.runOnUiThread { phone.goBack(); phone.goBack() }
+            rest(900)
+        }
+    }
+
+    /** Every part of Home, its landscapes and choosing them. The weather is of a made-up answer: nobody is asked. */
+    @Test
+    fun homeParts() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        val now = System.currentTimeMillis()
+        val steps = (0 until 120).joinToString(",") { i ->
+            val at = java.time.Instant.ofEpochMilli(now - now % 3_600_000 + i * 3_600_000L)
+            val h = at.atZone(java.time.ZoneId.systemDefault()).hour
+            val sky = if (h in 8..19) listOf("partlycloudy_day", "rain", "clearsky_day", "cloudy")[i / 24 % 4] else "clearsky_night"
+            """{"time":"$at","data":{"instant":{"details":{"air_temperature":${9 + 6 * kotlin.math.sin((h - 9) / 24.0 * 6.283)},"wind_speed":4.2}},"next_1_hours":{"summary":{"symbol_code":"$sky"},"details":{"precipitation_amount":0.2}}}}"""
+        }
+        val place = weatherCities("Vigo").first().place
+        java.io.File(app.filesDir, "weather.json").writeText(org.json.JSONObject(mapOf("place" to org.json.JSONObject(place), "text" to """{"properties":{"timeseries":[$steps]}}""", "changed" to "", "until" to now + 3_600_000)).toString())
+        val likes = phone.likes
+        screen.runOnUiThread {
+            forcedHour = 10.4f
+            likes.weather(weatherSet("", place, false))
+            phone.opened(nb)
+        }
+        rest(2500)
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            screen.runOnUiThread { likes.theme(t); likes.parts(listOf("weather", "clock", "calendar", "capture", "shortcuts", "tip")); phone.go(Place.Home) }
+            rest(2500)
+            snap("home-parts-1")
+            screen.runOnUiThread { likes.parts(listOf("search", "notebook", "cloud", "activity", "roots")) }
+            rest(1500)
+            snap("home-parts-2")
+            screen.runOnUiThread { likes.parts(listOf("repeats", "bookmarks", "databases", "favorites", "news")) }
+            rest(1500)
+            snap("home-parts-3")
+            screen.runOnUiThread { phone.go(Place.Arrange) }
+            rest(2000)
+            snap("home-arrange")
+            screen.onNodeWithText(tr("ui-scene-mountains")).performClick()
+            screen.onNodeWithText(tr("ui-tint-hour")).performClick()
+            rest(1500)
+            assertTrue(likes.scene == "mountains" && likes.tint == "hour")
+            for ((scene, h) in listOf("mountains" to 19.2f, "sea" to 23f, "dunes" to 7.6f)) {
+                screen.runOnUiThread { forcedHour = h; phone.goBack(); likes.parts(listOf("today")); likes.scene(scene) }
+                rest(2000)
+                snap("home-$scene")
+                screen.runOnUiThread { phone.go(Place.Arrange) }
+                rest(800)
+            }
+            screen.runOnUiThread { forcedHour = 10.4f; likes.scene("hills"); likes.tint("accent"); likes.takeParts(""); phone.goBack() }
+            rest(600)
+        }
+        forcedHour = null
+    }
+
+    /** Calendars of an account and at an address, from a small server of the test. */
+    @Test
+    fun calendarLinks() {
+        Keys.begin()
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val day = LocalDate.now()
+        val plain = "$day".replace("-", "")
+        fun ics(uid: String, title: String, from: String, to: String) = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//x//ES\r\nX-WR-CALNAME:Fiestas de Lavapiés\r\nBEGIN:VEVENT\r\nUID:$uid\r\nDTSTAMP:20270101T000000Z\r\nDTSTART$from\r\nDTEND$to\r\nSUMMARY:$title\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        val items = java.util.concurrent.ConcurrentSkipListMap<String, Pair<Int, String>>()
+        items["/cal/work/a.ics"] = 1 to ics("a", "Revisión del trimestre", ":${plain}T100000", ":${plain}T113000")
+        val srv = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/") { x ->
+            val path = x.requestURI.path
+            val body = x.requestBody.readBytes().decodeToString()
+            fun head(n: String) = x.requestHeaders.getFirst(n)
+            fun say(code: Int, text: String = "") { val b = text.toByteArray(); x.sendResponseHeaders(code, if (b.isEmpty()) -1 else b.size.toLong()); if (b.isNotEmpty()) x.responseBody.write(b); x.close() }
+            fun item(p: String, n: Int, d: String?) = "<response><href>$p</href><propstat><prop><getetag>\"$n\"</getetag>${d?.let { "<C:calendar-data>$it</C:calendar-data>" }.orEmpty()}</prop><status>HTTP/1.1 200 OK</status></propstat></response>"
+            fun multi(t: String) = say(207, "<?xml version=\"1.0\"?><multistatus xmlns=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\">$t</multistatus>")
+            when {
+                path == "/fiestas.ics" -> say(200, ics("f", "Verbena", ";VALUE=DATE:$plain", ";VALUE=DATE:${"${day.plusDays(1)}".replace("-", "")}"))
+                head("Authorization") == null -> say(401)
+                x.requestMethod == "PROPFIND" && path.startsWith("/cal/work") -> multi("<response><href>/cal/work/</href><propstat><prop><resourcetype><collection/><C:calendar/></resourcetype><displayname>Trabajo</displayname><current-user-privilege-set><privilege><all/></privilege></current-user-privilege-set></prop><status>HTTP/1.1 200 OK</status></propstat></response>" + if (head("Depth") == "1") items.entries.joinToString("") { item(it.key, it.value.first, null) } else "")
+                x.requestMethod == "REPORT" -> if ("sync-collection" in body) say(403) else multi(items.entries.filter { "calendar-multiget" !in body || it.key in body }.joinToString("") { item(it.key, it.value.first, it.value.second) })
+                x.requestMethod == "PUT" -> {
+                    val was = items[path]?.first
+                    if (head("If-Match").let { it != null && it != "\"$was\"" }) say(412) else { items[path] = (was ?: 0) + 1 to body; x.responseHeaders.add("ETag", "\"${(was ?: 0) + 1}\""); say(201) }
+                }
+                else -> say(404)
+            }
+        }
+        srv.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        srv.start()
+        val at = "http://127.0.0.1:${srv.address.port}"
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest() }
+        fun field(i: Int) = screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[i]
+        fun until(f: () -> Boolean) { repeat(60) { if (!f()) rest(200) }; assertTrue(f()) }
+        ui { phone.likes.theme("dark"); phone.opened(nb) }
+        rest(1500)
+        theme = "dark-"
+        ui { phone.go(Place.CalLinks) }
+        until { phone.linked.links != null }
+        snap("cal-links-none")
+        // An address.
+        screen.onNodeWithText(tr("cal-integ-ics")).performScrollTo().performClick()
+        rest(1200)
+        field(0).performTextInput("$at/fiestas.ics")
+        rest()
+        screen.onNodeWithText(tr("cal-connect-check")).performClick()
+        until { screen.onAllNodesWithText(tr("cal-connect-add")).fetchSemanticsNodes().isNotEmpty() }
+        rest(800)
+        snap("cal-sub-new")
+        screen.onNodeWithText(tr("cal-connect-add")).performClick()
+        until { phone.linked.links?.subs?.size == 1 }
+        rest(1500)
+        // An account.
+        screen.onNodeWithText("CalDAV").performScrollTo().performClick()
+        rest(1200)
+        field(0).performTextInput("$at/cal/work/")
+        field(1).performTextInput("ana")
+        field(2).performTextInput(UUID.randomUUID().toString())
+        rest()
+        snap("cal-sign-in")
+        screen.onAllNodesWithText(tr("cal-acct-connect")).let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        until { screen.onAllNodesWithText(tr("cal-acct-title-pick")).fetchSemanticsNodes().isNotEmpty() }
+        rest(800)
+        snap("cal-pick")
+        screen.onNodeWithText(tr("cal-acct-ok")).performClick()
+        until { phone.linked.links?.accounts?.firstOrNull()?.health == CalHealth.GOOD }
+        rest(1500)
+        val mine = phone.calendars.first { it.service == "caldav" }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t); phone.notice = null }
+            snap("cal-account")
+            ui { phone.goBack() }
+            snap("cal-links")
+            ui { phone.go(Place.CalAccount(phone.linked.links!!.accounts[0].id)) }
+        }
+        // One is made in it: it is on the server at once.
+        ui { while (phone.place != Place.Home) phone.goBack(); phone.section = 2; phone.changeEvents(mine.id) { addEvent(EventDraft(mine.id, "Dentista", "", "", "$day", 720u, "$day", 780u, false, null, listOf(10u))) } }
+        until { items.values.any { "Dentista" in it.second } && phone.linked.busy == 0 }
+        // Changed here and there: theirs stays, and it is said.
+        val (path, v) = items.entries.first { "Dentista" in it.value.second }.toPair()
+        items[path] = v.first + 1 to v.second.replace("SUMMARY:Dentista", "SUMMARY:Dentista (otra hora)")
+        val e = phone.events.first { it.title == "Dentista" }
+        ui { phone.moveEvent(e, EventDraft(mine.id, "Dentista", "", "", "$day", 840u, "$day", 900u, false, null, listOf(10u)), Reach.ALL) }
+        until { phone.linked.clashes.size == 1 && phone.linked.busy == 0 }
+        rest(1000)
+        for (t in listOf("light", "dark")) { theme = "$t-"; ui { phone.likes.theme(t); phone.notice = null }; snap("cal-clash") }
+        screen.onNodeWithText(tr("cal-conflict-view-mine")).performClick()
+        snap("cal-clash-both")
+        screen.onNodeWithText(tr("cal-conflict-recover")).performClick()
+        until { phone.linked.clashes.isEmpty() && phone.linked.busy == 0 && phone.events.any { it.title == "Dentista" && it.minute == 840u } }
+        // Its account can be left.
+        ui { phone.go(Place.CalAccount(phone.linked.links!!.accounts[0].id)) }
+        rest(1200)
+        screen.onNodeWithText(tr("cal-acct-disconnect")).performScrollTo().performClick()
+        rest(1200)
+        screen.onAllNodesWithText(tr("cal-acct-disconnect")).let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        until { phone.linked.links?.accounts?.isEmpty() == true && phone.calendars.none { it.service == "caldav" } }
+        assertTrue(phone.place == Place.Home || phone.place == Place.CalLinks)
+        srv.stop(0)
+    }
+
+    /** A PDF made by hand, of three leaves, with a highlight and a note in the first. */
+    private fun pdf(file: java.io.File) {
+        val leaves = listOf(listOf("Informe de la obra", "La cubierta se cambia en marzo.", "El presupuesto incluye la retirada."), listOf("Materiales", "Teja curva y canalones de cobre.", "La cubierta lleva aislante."), listOf("Plazos", "Seis semanas desde la firma."))
+        val marks = "/Annots [ << /Type /Annot /Subtype /Highlight /Rect [50 640 330 665] /QuadPoints [50 665 330 665 50 640 330 640] /C [1 0.9 0] /Contents (Confirmar fecha) >> << /Type /Annot /Subtype /Text /Rect [300 500 320 520] /Contents (Llamar) >> ]"
+        val all = mutableListOf("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [${leaves.indices.joinToString(" ") { "${4 + it * 2} 0 R" }}] /Count ${leaves.size} >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+        leaves.forEachIndexed { i, l ->
+            val text = "BT /F1 26 Tf 50 720 Td (${l[0]}) Tj /F1 18 Tf " + l.drop(1).joinToString(" ") { "0 -${if (it == l[1]) 75 else 30} Td ($it) Tj" } + " ET"
+            all.add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents ${5 + i * 2} 0 R /Resources << /Font << /F1 3 0 R >> >> ${if (i == 0) marks else ""} >>")
+            all.add("<< /Length ${text.length} >>\nstream\n$text\nendstream")
+        }
+        val out = StringBuilder("%PDF-1.4\n")
+        val at = all.mapIndexed { i, o -> out.length.also { out.append("${i + 1} 0 obj\n$o\nendobj\n") } }
+        val x = out.length
+        out.append("xref\n0 ${all.size + 1}\n0000000000 65535 f \n")
+        at.forEach { out.append("%010d 00000 n \n".format(it)) }
+        out.append("trailer\n<< /Size ${all.size + 1} /Root 1 0 R >>\nstartxref\n$x\n%%EOF")
+        file.writeBytes(out.toString().toByteArray(Charsets.ISO_8859_1))
+    }
+
+    /** Seen in the page: a PDF, a film and a sound. */
+    @Test
+    fun media() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        val page = runBlocking {
+            withContext(app.calls) {
+                nb.createPage(null, "La obra").also { p ->
+                    val f = java.io.File(app.cacheDir, "Informe.pdf").also { pdf(it) }
+                    nb.addFile(p, null, f.path, "doc")
+                    for ((n, i) in listOf("Visita.mp4" to "film", "Nota de voz.m4a" to "voice")) nb.addFile(p, null, java.io.File(app.cacheDir, n).apply { writeBytes(ByteArray(4000)) }.path, i)
+                }
+            }
+        }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest() }
+        fun until(f: () -> Boolean) { repeat(60) { if (!f()) rest(200) }; assertTrue(f()) }
+        fun has(text: String) = screen.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        org.robolectric.shadows.ShadowMediaPlayer.setMediaInfoProvider { org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(84_000, 0) }
+        ui { phone.likes.theme("dark"); phone.opened(nb); phone.go(Place.Page(page)) }
+        rest(1500)
+        theme = "dark-"
+        snap("media-cards")
+        ui { phone.page!!.within { seeInPage(page, "doc", true) } }
+        until { has(trOf("media-pdf-page-of", mapOf("page" to "1", "pages" to "3"))) }
+        rest(1500)
+        snap("media-pdf")
+        screen.onNodeWithContentDescription(tr("media-pdf-next")).performClick()
+        until { has(trOf("media-pdf-page-of", mapOf("page" to "2", "pages" to "3"))) }
+        screen.onNodeWithText("Informe.pdf").assertExists()
+        // It is below, and what is not in sight is not there.
+        val voice = androidx.compose.ui.test.hasText("Nota de voz.m4a")
+        screen.onAllNodes(androidx.compose.ui.test.hasScrollToIndexAction() and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Informe.pdf"))).onLast().performScrollToNode(voice)
+        rest()
+        screen.onNode(voice).performClick()
+        until { screen.onAllNodesWithContentDescription(tr("media-mute")).fetchSemanticsNodes().isNotEmpty() }
+        rest(800)
+        snap("media-sound")
+        ui { phone.go(Place.Paper(page, "doc", phone.page!!.lines.first { it.id == "doc" }.row.file!!, "Informe.pdf")) }
+        until { screen.onNodeWithContentDescription(tr("media-pdf-find")).fetchSemanticsNode().config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Disabled) == null }
+        rest(1500)
+        screen.onNodeWithContentDescription(tr("media-pdf-find")).performClick()
+        rest()
+        screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0].performTextInput("cubierta")
+        until { screen.mainClock.advanceTimeBy(350); has(trOf("media-pdf-hit-of", mapOf("hit" to "1", "hits" to "2"))) }
+        rest(1500)
+        snap("media-pdf-find")
+        screen.onNodeWithContentDescription(tr("mobile-more")).performClick()
+        until { has(tr("media-pdf-bring")) }
+        rest(600)
+        snap("media-pdf-menu")
+        screen.onNodeWithText(tr("media-pdf-bring")).performClick()
+        until { phone.place == Place.Page(page) && phone.page!!.lines.count { it.row.kind == "quote" } == 1 }
+        rest(1200)
+        snap("media-pdf-marks")
+    }
+
+    /** A keyboard and a mouse, as in DeX. */
+    @Test
+    fun keyboard() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun until(what: String, f: () -> Boolean) { repeat(100) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        fun press(code: Int, meta: Int = 0): Boolean {
+            var took = false
+            screen.runOnUiThread { took = screen.activity.dispatchKeyEvent(android.view.KeyEvent(0, 0, android.view.KeyEvent.ACTION_DOWN, code, 0, meta)) }
+            rest(400)
+            return took
+        }
+        val ctrl = android.view.KeyEvent.META_CTRL_ON or android.view.KeyEvent.META_CTRL_LEFT_ON
+        val shift = android.view.KeyEvent.META_SHIFT_ON
+        screen.runOnUiThread { phone.opened(nb) }
+        until("there are pages") { phone.tree.any { !it.section && !it.folder } }
+        assertTrue(press(android.view.KeyEvent.KEYCODE_K, ctrl) && phone.palette)
+        assertTrue(press(android.view.KeyEvent.KEYCODE_ESCAPE) && !phone.palette)
+        assertTrue(press(android.view.KeyEvent.KEYCODE_N, ctrl))
+        until("a new page") { phone.page?.lines?.isNotEmpty() == true || phone.place is Place.Page }
+        val made = (phone.place as Place.Page).id
+        // What is written alone is of the text.
+        assertFalse(phone.key(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_K)))
+        assertTrue(press(android.view.KeyEvent.KEYCODE_W, ctrl) && made !in phone.tabs)
+        assertTrue(press(android.view.KeyEvent.KEYCODE_COMMA, ctrl) && phone.place == Place.Settings)
+        assertTrue(press(android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.META_ALT_ON) && phone.place != Place.Settings)
+
+        // Bold, and undone.
+        val p = phone.tree.first { it.title == "Huerto" }
+        screen.runOnUiThread { phone.go(Place.Page(p.id)) }
+        until("its text") { phone.page?.lines?.any { it.row.kind == "paragraph" && it.text.isNotBlank() } == true }
+        val state = phone.page!!
+        val line = state.lines.first { it.row.kind == "paragraph" && it.text.isNotBlank() }
+        val was = line.text
+        screen.runOnUiThread { state.focus = line.id; line.field = line.field.copy(selection = androidx.compose.ui.text.TextRange(0, 4)) }
+        rest(600)
+        assertTrue(press(android.view.KeyEvent.KEYCODE_B, ctrl))
+        until("it is bold") { state.lines.first { it.id == line.id }.text.startsWith("**") }
+        assertTrue(press(android.view.KeyEvent.KEYCODE_Z, ctrl))
+        until("it is as it was") { state.lines.first { it.id == line.id }.text == was }
+        assertTrue(press(android.view.KeyEvent.KEYCODE_Z, ctrl or shift))
+        until("it is bold again") { state.lines.first { it.id == line.id }.text.startsWith("**") }
+        assertTrue(press(android.view.KeyEvent.KEYCODE_ESCAPE) && state.focus == null)
+
+        // The right button: the menu of the block, which on a phone comes by holding.
+        screen.onNodeWithText("Calabacines").performMouseInput { rightClick() }
+        rest(900)
+        assertTrue(screen.onAllNodesWithText(tr("mobile-duplicate")).fetchSemanticsNodes().isNotEmpty())
+        snap("mouse-block")
+        screen.runOnUiThread { phone.goBack() }
+        rest(900)
+        screen.runOnUiThread { phone.treeOpen = true }
+        rest(900)
+        screen.onAllNodesWithText("Huerto").onLast().performMouseInput { rightClick() }
+        rest(900)
+        assertTrue(screen.onAllNodesWithText(tr("mobile-duplicate")).fetchSemanticsNodes().isNotEmpty())
+        snap("mouse-menu")
+    }
+
+    /** Two people in a meeting, told apart by their voice (here, by how loud they are). */
+    @Test
+    fun voices() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun until(what: String, f: () -> Boolean) { repeat(100) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        fun has(text: String) = screen.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        app.filesDir.resolve("ears.txt").writeText("Vale, entonces las tomateras van al fondo, donde da el sol.\nSí, pero falta decidir quién riega en agosto.\n")
+        app.filesDir.resolve("voices.txt").writeText("")
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        fun tone(ms: Int, by: Int) = ByteArray(ms * 32).also { b -> for (i in 0 until ms * 16) { val v = (kotlin.math.sin(i * .17) * by).toInt(); b[i * 2] = v.toByte(); b[i * 2 + 1] = (v shr 8).toByte() } }
+        fun hold(title: String): Place.Meeting {
+            val r = runBlocking { withContext(app.calls) { nb.meetingRecord(title, null, false) } }
+            for ((ms, by) in listOf(8000 to 9000, 1500 to 0, 7000 to 2500, 1500 to 0)) r.feed(tone(ms, by))
+            until("it is heard") { r.now().heard == 2u }
+            r.stop()
+            until("it ends") { r.now().look == RecordLook.DONE }
+            app.folio.recordingSeen()
+            return Place.Meeting(r.now().page, r.now().block)
+        }
+        screen.runOnUiThread { phone.likes.theme("dark"); phone.opened(nb) }
+        theme = "dark-"
+        val one = hold("El huerto en agosto")
+        screen.runOnUiThread { phone.go(one) }
+        until("who speaks is told") { has("Hablante 2") }
+        rest(1200)
+        snap("voices-new")
+        screen.onAllNodesWithText("Hablante 1")[1].performClick()
+        rest()
+        screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).onLast().performTextInput("Ana Ruiz")
+        rest(900)
+        snap("voices-who")
+        screen.onNodeWithText(tr("common-save")).performClick()
+        until("she has a name") { has("Ana Ruiz") }
+        // Another day, she is known.
+        val two = hold("El huerto en septiembre")
+        screen.runOnUiThread { phone.go(two) }
+        until("she is known") { has(tr("meet-page-voices-st-recognised")) }
+        rest(1200)
+        snap("voices-known")
+        screen.runOnUiThread { phone.go(Place.Voices) }
+        until("she is saved") { has("Ana Ruiz") && has(tr("meet-voices-recognise")) }
+        rest(900)
+        snap("voices-saved")
+        screen.onNodeWithText("Ana Ruiz").performScrollTo().performClick()
+        rest()
+        screen.onNodeWithText(tr("meet-voices-m-forget")).performClick()
+        until("she is not") { has(tr("meet-voices-empty-body")) }
+        snap("voices-forgotten")
+        screen.onNodeWithText(tr("mobile-undo")).performScrollTo().performClick()
+        until("she is back") { has("Ana Ruiz") }
+        screen.runOnUiThread { phone.go(Place.Ears) }
+        until("the switch is there") { has(tr("meet-settings-split-speakers")) }
+        rest(900)
+        screen.onNodeWithText(tr("meet-settings-split-speakers")).performScrollTo()
+        snap("voices-ears")
+    }
+
+    /** Spotify, against one of here (its address, in `build.gradle.kts`). */
+    @Test
+    fun music() {
+        Keys.begin()
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val told = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val songs = listOf("Mareas" to "Lúa Nova", "El faro" to "Costa Norte", "Horas lentas" to "Ana Riego", "Papel y tinta" to "Costa Norte", "Invierno en casa" to "Lúa Nova", "Los tejados" to "Ana Riego")
+        val port = 43219
+        fun pics(n: Int) = """[{"url":"http://127.0.0.1:$port/pic/$n","width":300,"height":300}]"""
+        fun song(n: Int) = """{"uri":"spotify:track:$n","name":"${songs[n].first}","duration_ms":${190_000 + n * 9000},"artists":[{"name":"${songs[n].second}"}],"album":{"name":"Orilla","images":${pics(n)}}}"""
+        fun list(name: String, n: Int) = """{"uri":"spotify:playlist:$n","name":"$name","owner":{"display_name":"Ana Riego"},"images":${pics(n)},"items":{"total":${n * 7 + 6}}}"""
+        fun items(all: List<String>) = all.joinToString(",", """{"next":null,"total":${all.size},"items":[""", "]}")
+        val srv = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", port), 0)
+        var on = true
+        srv.createContext("/") { x ->
+            val path = x.requestURI.path
+            val body = x.requestBody.readBytes().decodeToString()
+            fun raw(code: Int, b: ByteArray) { x.sendResponseHeaders(code, b.size.toLong()); x.responseBody.write(b); x.close() }
+            fun say(text: String) = raw(200, text.toByteArray())
+            if (x.requestMethod != "GET" && path != "/api/token") told.add("${x.requestMethod} ${x.requestURI} $body")
+            when {
+                path == "/api/token" -> say("""{"access_token":"a","refresh_token":"r","expires_in":3600}""")
+                path == "/api/get" -> say("""{"syncedLyrics":"[00:10.00] Sube la marea despacio\n[00:42.00] y el puerto se queda en silencio\n[00:50.00] Nadie pregunta la hora\n[00:58.00] nadie recoge las redes\n[01:10.00] Sube la marea despacio","plainLyrics":""}""")
+                path.startsWith("/pic/") -> {
+                    val n = path.removePrefix("/pic/").toInt()
+                    val b = android.graphics.Bitmap.createBitmap(300, 300, android.graphics.Bitmap.Config.ARGB_8888)
+                    val c = android.graphics.Canvas(b)
+                    c.drawColor(android.graphics.Color.HSVToColor(floatArrayOf(n * 61f % 360, .45f, .45f)))
+                    c.drawCircle(150f, 190f, 90f, android.graphics.Paint().apply { color = android.graphics.Color.HSVToColor(floatArrayOf(n * 61f % 360 + 20, .3f, .85f)) })
+                    raw(200, java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())
+                }
+                x.requestMethod != "GET" -> { if (path.endsWith("/pause")) on = false; if (path.endsWith("/play")) on = true; say("{}") }
+                path == "/v1/me" -> say("""{"display_name":"Ana Riego"}""")
+                path == "/v1/me/player" -> say("""{"device":{"name":"Altavoz del salón","volume_percent":40},"item":${song(0)},"is_playing":$on,"progress_ms":47000,"repeat_state":"off","shuffle_state":true}""")
+                path == "/v1/me/player/devices" -> say("""{"devices":[{"id":"d1","name":"Altavoz del salón","type":"Speaker","is_active":true},{"id":"d2","name":"Portátil","type":"Computer","is_active":false}]}""")
+                path == "/v1/me/player/queue" -> say("""{"queue":[${song(1)},${song(2)},${song(3)}]}""")
+                path == "/v1/me/player/recently-played" -> say(items(listOf(3, 4, 5, 1).map { """{"track":${song(it)}}""" }))
+                path == "/v1/me/tracks" -> say(items(songs.indices.map { """{"track":${song(it)}}""" }))
+                path.startsWith("/v1/playlists/") -> say(items(songs.indices.map { """{"item":${song(it)}}""" }))
+                path == "/v1/me/playlists" -> say(items(listOf(list("Para leer", 1), list("Paseos", 2), list("Domingo por la mañana", 3))))
+                path == "/v1/me/library/contains" -> say("[true]")
+                path == "/v1/search" -> say("""{"tracks":${items(listOf(song(1), song(3)))},"artists":${items(listOf("""{"uri":"spotify:artist:1","name":"Costa Norte","images":${pics(4)}}"""))},"albums":${items(listOf("""{"uri":"spotify:album:1","name":"Orilla","artists":[{"name":"Costa Norte"}],"images":${pics(5)},"total_tracks":6,"release_date":"2024"}"""))},"playlists":${items(emptyList())}}""")
+                else -> raw(404, "{}".toByteArray())
+            }
+        }
+        srv.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        srv.start()
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        val page = runBlocking { withContext(app.calls) { nb.createPage(null, "Escuchar") } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest() }
+        fun field(i: Int) = screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[i]
+        fun until(f: () -> Boolean) { repeat(60) { if (!f()) rest(200) }; assertTrue(f()) }
+        fun has(text: String) = screen.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        fun last(text: String) = screen.onAllNodesWithText(text).let { it[it.fetchSemanticsNodes().size - 1] }
+        ui { phone.likes.theme("dark"); phone.opened(nb) }
+        rest(1500)
+        theme = "dark-"
+        ui { phone.go(Place.Music) }
+        until { phone.music.state != null && has(tr("music-step-app")) }
+        rest(600)
+        snap("music-connect")
+        screen.onNodeWithText(tr("music-sign-in")).performScrollTo()
+        field(0).performTextInput("ab".repeat(16))
+        rest()
+        screen.onNodeWithText(tr("music-sign-in")).performScrollTo().performClick()
+        // What the browser would do.
+        val shadow = org.robolectric.Shadows.shadowOf(app)
+        var sent: android.net.Uri? = null
+        until { shadow.nextStartedActivity?.data?.takeIf { it.path == "/authorize" }?.let { sent = it }; sent != null }
+        val back = java.net.URL("${sent!!.getQueryParameter("redirect_uri")}?code=x&state=${sent!!.getQueryParameter("state")}")
+        val left = Thread { runCatching { back.readText() } }.apply { start() }
+        until { phone.place == Place.Music && has("Para leer") && has("Papel y tinta") }
+        left.join(5000)
+        rest(2500)
+        snap("music-home")
+        screen.onNodeWithText(tr("music-search")).performClick()
+        rest(800)
+        field(0).performTextInput("costa")
+        until { screen.mainClock.advanceTimeBy(400); has("El faro") && has("Orilla") }
+        rest(1500)
+        snap("music-search")
+        screen.onNodeWithText(tr("music-library")).performClick()
+        until { has("Paseos") }
+        rest(1500)
+        snap("music-library")
+        screen.onNodeWithText("Domingo por la mañana").performClick()
+        until { has("Los tejados") }
+        rest(1500)
+        snap("music-list")
+        screen.onNodeWithText("Horas lentas").performClick()
+        until { told.any { "spotify:playlist:3" in it && "spotify:track:2" in it } }
+        rest(1500)
+        // What sounds.
+        ui { phone.go(Place.Player) }
+        until { phone.music.now?.title == "Mareas" }
+        rest(1500)
+        snap("music-player")
+        screen.onNodeWithText(tr("music-words")).performClick()
+        until { phone.music.words?.ready == true }
+        rest(1800)
+        snap("music-words")
+        screen.onNodeWithText(tr("music-queue")).performClick()
+        until { phone.music.queue?.size == 3 }
+        rest(1200)
+        snap("music-queue")
+        screen.onNodeWithText("Altavoz del salón").performScrollTo().performClick()
+        until { has("Portátil") }
+        rest(1200)
+        snap("music-places")
+        last("Portátil").performClick()
+        until { told.any { "d2" in it } }
+        rest(1500)
+        screen.onAllNodesWithContentDescription(tr("music-pause"))[0].performClick()
+        until { told.any { "/pause" in it } && phone.music.now?.on == false }
+        rest(1800)
+        // Its menu, and into a page.
+        ui { phone.go(Place.Page(page)) }
+        rest(1200)
+        ui { phone.go(Place.Player) }
+        rest(1200)
+        screen.onAllNodesWithContentDescription(tr("mobile-more"))[0].performClick()
+        rest(1500)
+        snap("music-song")
+        last(tr("music-into-page")).performClick()
+        until { runBlocking { withContext(app.calls) { nb.page(page) } }.rows.any { it.kind == "spotify" } }
+        ui { phone.go(Place.Page(page)) }
+        rest(2000)
+        snap("music-page")
+        // Home, and the light theme.
+        ui { phone.go(Place.Home) }
+        rest(1000)
+        ui { phone.likes.parts(listOf("music", "links")) }
+        rest(1500)
+        snap("music-part")
+        ui { phone.likes.theme("light"); phone.go(Place.Player) }
+        rest(1500)
+        theme = "light-"
+        snap("music-player")
+        ui { phone.go(Place.MusicSetup) }
+        rest(1200)
+        snap("music-account")
+        screen.onNodeWithText(tr("music-disconnect")).performClick()
+        rest(1200)
+        last(tr("music-disconnect")).performClick()
+        until { phone.music.state?.connected == false && phone.music.now == null }
+        srv.stop(0)
+    }
+
+    /** A board that brings tasks from GitHub, both sides at once, and a channel. */
+    @Test
+    fun links() {
+        Keys.begin()
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val token = UUID.randomUUID().toString()
+        val issues = java.util.concurrent.ConcurrentSkipListMap<Int, org.json.JSONObject>()
+        val told = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val clock = java.util.concurrent.atomic.AtomicInteger()
+        fun put(n: Int, what: org.json.JSONObject): org.json.JSONObject {
+            val now = "2026-12-26T10:00:%02dZ".format(clock.incrementAndGet())
+            val i = org.json.JSONObject((issues[n] ?: org.json.JSONObject("""{"number":$n,"body":null,"state":"open","labels":[],"html_url":"https://github.com/folio/app/issues/$n","created_at":"$now"}""")).toString())
+            for (k in what.keys()) i.put(k, if (k == "labels") org.json.JSONArray(what.getJSONArray(k).let { l -> (0 until l.length()).map { org.json.JSONObject().put("name", l.getString(it)) } }) else what.get(k))
+            i.put("updated_at", now)
+            issues[n] = i
+            return i
+        }
+        put(212, org.json.JSONObject("""{"title":"La búsqueda no encuentra acentos","labels":["bug"]}"""))
+        put(214, org.json.JSONObject("""{"title":"Cambiar el icono de la barra","labels":["doing"]}"""))
+        put(215, org.json.JSONObject("""{"title":"Copiar un enlace a un bloque","labels":[]}"""))
+        val srv = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/") { x ->
+            val path = x.requestURI.path
+            val body = x.requestBody.readBytes().decodeToString()
+            fun say(code: Int, text: String) { val b = text.toByteArray(); x.sendResponseHeaders(code, b.size.toLong()); x.responseBody.write(b); x.close() }
+            val one = path.removePrefix("/repos/folio/app/issues/").toIntOrNull()
+            when {
+                path == "/canal" -> { told.add(org.json.JSONObject(body).getString("text")); say(200, "{}") }
+                x.requestHeaders.getFirst("Authorization") != "Bearer $token" -> say(401, "{}")
+                path == "/user" -> say(200, """{"login":"ana-riego"}""")
+                path == "/user/repos" -> say(200, """[{"full_name":"folio/app"},{"full_name":"folio/web"}]""")
+                path.endsWith("/labels") -> say(200, """[{"name":"doing"},{"name":"bug"}]""")
+                path == "/repos/folio/app/issues" -> {
+                    val since = Regex("since=([^&]+)").find(x.requestURI.query.orEmpty())?.groupValues?.get(1)
+                    say(200, issues.values.filter { if (since == null) it.getString("state") == "open" else it.getString("updated_at") >= since }.joinToString(",", "[", "]"))
+                }
+                one != null && x.requestMethod == "PATCH" -> say(200, put(one, org.json.JSONObject(body)).toString())
+                one != null -> say(200, issues[one].toString())
+                else -> say(404, "{}")
+            }
+        }
+        srv.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        srv.start()
+        val at = "http://127.0.0.1:${srv.address.port}"
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        val page = runBlocking { withContext(app.calls) { nb.createPage(null, "Folio").also { nb.add(it, null, "kanban", "", null, "board") } } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest() }
+        fun field(i: Int) = screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[i]
+        fun until(f: () -> Boolean) { repeat(60) { if (!f()) rest(200) }; assertTrue(f()) }
+        fun has(text: String) = screen.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        fun last(text: String) = screen.onAllNodesWithText(text).let { it[it.fetchSemanticsNodes().size - 1] }
+        ui { phone.likes.theme("dark"); phone.opened(nb) }
+        rest(1500)
+        theme = "dark-"
+        ui { phone.go(Place.Links) }
+        until { phone.desk.links != null }
+        rest(600)
+        snap("links-none")
+        screen.onNodeWithText("GitHub").performClick()
+        rest(1200)
+        field(0).performTextInput(UUID.randomUUID().toString())
+        field(1).performTextInput(at)
+        rest()
+        last(tr("connect-done")).performClick()
+        until { has(tr("connect-err-key")) }
+        rest(400)
+        snap("links-key")
+        field(0).performTextReplacement(token)
+        rest()
+        last(tr("connect-done")).performClick()
+        until { phone.desk.links?.conns?.size == 1 }
+        rest(1500)
+        // The board.
+        ui { phone.go(Place.Kanban(page, "board", true)) }
+        rest(1500)
+        screen.onNodeWithContentDescription(tr("mobile-kanban-look")).performClick()
+        rest(1200)
+        screen.onNodeWithText(tr("connect-menu")).performClick()
+        until { has(tr("connect-panel-choose")) }
+        rest(800)
+        last(tr("connect-panel-choose")).performClick()
+        rest(1200)
+        last("folio/app").performClick()
+        val bring = trOf("connect-panel-bring-n", mapOf("n" to "3"))
+        until { has(bring) }
+        rest(1000)
+        snap("links-bring")
+        last(bring).performClick()
+        until { has("Cambiar el icono de la barra") && phone.desk.pills["board"]?.running == false }
+        rest(1200)
+        // Changed here and there.
+        val card = runBlocking { withContext(app.calls) { nb.kanban(page, "board", LocalDate.now().toString()) } }.lanes.flatMap { it.cards }.first { "acentos" in it.title }
+        put(212, org.json.JSONObject("""{"title":"Buscar sin mirar los acentos"}"""))
+        ui { phone.change { taskAct(page, card.block, TaskAct.Title("Acentos en la búsqueda")) } }
+        rest(800)
+        ui { phone.desk.sync(page, "board") }
+        until { has(tr("connect-clash")) }
+        rest(1200)
+        snap("links-board")
+        screen.onNodeWithText(tr("connect-clash-keep-here")).performClick()
+        until { !has(tr("connect-clash")) }
+        ui { phone.desk.sync(page, "board") }
+        until { issues[212]!!.getString("title") == "Acentos en la búsqueda" }
+        // A channel.
+        ui { phone.goBack(); phone.go(Place.Links) }
+        until { phone.desk.links != null }
+        rest(800)
+        screen.onNodeWithText("Slack").performScrollTo().performClick()
+        rest(1200)
+        field(0).performTextInput("$at/canal")
+        rest()
+        last(tr("connect-done")).performClick()
+        until { phone.place is Place.LinkChan && told.size == 1 }
+        rest(1500)
+        screen.onNodeWithText(tr("connect-chan-test")).performClick()
+        until { has(tr("connect-chan-sent")) && told.size == 2 }
+        rest(500)
+        snap("links-channel")
+        ui { phone.goBack() }
+        rest(1000)
+        snap("links-some")
+        screen.onAllNodesWithText("Slack")[0].performClick()
+        rest(1000)
+        screen.onNodeWithText(tr("connect-remove")).performScrollTo().performClick()
+        rest(1200)
+        last(tr("connect-remove")).performClick()
+        until { phone.desk.links?.chans?.isEmpty() == true }
+        assertEquals(Place.Links, phone.place)
+        srv.stop(0)
+    }
+
+    /** Several keys, how much context, and tools of other apps, from a small server of the test. */
+    @Test
+    fun quillApps() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val srv = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/mcp") { x ->
+            val m = org.json.JSONObject(x.requestBody.readBytes().decodeToString().ifEmpty { "{}" })
+            fun tool(n: String, t: String, about: String, hints: String) = """{"name":"$n","title":"$t","description":"$about","inputSchema":{"type":"object"},"annotations":{$hints}}"""
+            val r = when (m.optString("method")) {
+                "initialize" -> """{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"prueba","version":"1"}}"""
+                "tools/list" -> """{"tools":[${tool("buscar", "Buscar incidencias", "Busca por texto o proyecto", "\"readOnlyHint\":true")},${tool("crear", "Crear incidencia", "Crea una incidencia nueva", "\"readOnlyHint\":false")},${tool("borrar", "Borrar incidencia", "La quita del proyecto", "\"destructiveHint\":true")}]}"""
+                "tools/call" -> """{"content":[{"type":"text","text":"FOL-12: pintar la valla"}]}"""
+                else -> null
+            }
+            val said = when { !m.has("id") -> ""; r != null -> """{"jsonrpc":"2.0","id":${m.get("id").let { if (it is String) "\"$it\"" else it }},"result":$r}"""; else -> """{"jsonrpc":"2.0","id":${m.get("id").let { if (it is String) "\"$it\"" else it }},"error":{"code":-32601,"message":"no"}}""" }.toByteArray()
+            x.responseHeaders.add("Content-Type", "application/json")
+            x.sendResponseHeaders(if (said.isEmpty()) 202 else 200, if (said.isEmpty()) -1 else said.size.toLong())
+            if (said.isNotEmpty()) x.responseBody.write(said)
+            x.close()
+        }
+        srv.start()
+        fun <T> core(f: Folio.() -> T): T = runBlocking { withContext(app.calls) { app.folio.f() } }
+        val (nb, page) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").let { n -> n to fill(n).first } } }
+        // (there is no Keystore here: written as it would be)
+        fun conn(id: String, name: String) = """"$id":{"id":"$id","provider":"mistral","name":"$name","region":"eu","url":"","models":[]}"""
+        java.io.File(app.filesDir, "quill.json").writeText("""{"provider":"mistral","connections":{${conn("a", "Casa")},${conn("b", "Trabajo")}},"picks":{"mistral":"b"},"models":{"a":"mistral-large","b":"mistral-small"}}""")
+        val q = phone.quill
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            screen.runOnUiThread { phone.likes.theme(t); phone.opened(nb); phone.go(Place.Page(page)); q.look(); phone.go(Place.Quill) }
+            rest(1500)
+            screen.onNodeWithText(tr("quillset-conn-add")).performScrollTo()
+            snap("quill-conns")
+            screen.runOnUiThread { phone.go(Place.QuillApps) }
+            rest(1200)
+            if (t == "dark") {
+                screen.onNodeWithText(tr("quillset-extset-add-server")).performClick()
+                rest(1200)
+                screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0].performTextInput("http://127.0.0.1:${srv.address.port}/mcp")
+                screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[1].performTextInput("Tablero")
+                rest(600)
+                snap("quill-app-new")
+                screen.onNodeWithText(tr("quillset-extset-add-test")).performClick()
+                repeat(60) { if (nb.quillApps().firstOrNull()?.tools?.size != 3) rest(200) }
+                rest(1500)
+                assertTrue(nb.quillApps().first().let { it.on && it.tools.size == 3 })
+            } else { screen.onNodeWithText("Tablero").performClick(); rest(1500) }
+            snap("quill-app")
+            screen.runOnUiThread { phone.goBack() }
+            rest(1200)
+            snap("quill-apps")
+            core { quillUse("fake", null, "fake-tool:Tablero__crear:{\"titulo\":\"Pintar la valla\",\"proyecto\":\"FOL\"}", null) }
+            screen.runOnUiThread { q.look(); q.fresh(false); q.show(); q.ask("Apunta en el tablero que hay que pintar la valla") }
+            repeat(60) { if (q.talk.turns.lastOrNull()?.card == null) rest(200) }
+            assertNotNull(q.talk.turns.last().card)
+            rest(900)
+            snap("quill-app-card")
+            screen.onAllNodesWithText(tr("quillset-perm-once")).onLast().performClick()
+            repeat(60) { if (q.talk.busy) rest(200) }
+            rest(900)
+            screen.runOnUiThread { q.hide(); phone.goBack(); phone.goBack() }
+            rest(900)
+        }
+        srv.stop(0)
+    }
+
+    /** Quill inside a page: what is asked, what it proposes and what is written. */
+    @Test
+    fun quillPen() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val (nb, page) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").let { it to fill(it).first } } }
+        fun until(what: String, f: () -> Boolean) { repeat(80) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        val q = phone.quill
+        runBlocking { withContext(app.calls) { app.folio.quillUse("fake", null, "fake", null) } }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            screen.runOnUiThread { phone.likes.theme(t); phone.opened(nb); phone.go(Place.Page(page)) }
+            until("the page") { phone.page?.lines?.isNotEmpty() == true }
+            rest(1200)
+            val l = phone.page!!.lines.first { it.row.kind == "paragraph" && it.text.length > 20 }
+            val was = l.text
+            screen.runOnUiThread { q.pen(phone.page!!, listOf(l.id)) }
+            rest(1500)
+            snap("pen-ask")
+            screen.onNodeWithText(tr("quillui-inline-translate")).performClick()
+            rest(1200)
+            snap("pen-languages")
+            screen.onNodeWithText("Inglés").performClick()
+            until("it proposes") { q.pen?.now?.state == WriterState.DONE }
+            snap("pen-proposal")
+            screen.onNodeWithText(tr("quillui-inline-adjust")).performClick()
+            rest(1200)
+            snap("pen-adjust")
+            screen.onNodeWithText(tr("quillui-inline-replace")).performClick()
+            until("it is written") { q.pen == null && phone.page!!.lines.first { it.id == l.id }.text == "[EN] $was" }
+            screen.runOnUiThread { phone.page!!.undo(false) }
+            until("it is undone") { phone.page!!.lines.first { it.id == l.id }.text == was }
+            screen.runOnUiThread { q.pen(phone.page!!, listOf(l.id), blank = true) }
+            until("ideas") { q.pen?.ideas?.isNotEmpty() == true }
+            rest(1200)
+            snap("pen-write")
+            screen.runOnUiThread { q.penAway(); q.allow { q.ask("¿Qué planto?") } }
+            until("it answers") { q.talk.turns.isNotEmpty() && !q.talk.busy }
+            screen.runOnUiThread { phone.go(Place.QuillTasks) }
+            rest(1200)
+            snap("tasks-quill")
+            screen.onNodeWithText(tr("quillset-task-editor")).performClick()
+            rest(1200)
+            snap("tasks-quill-pick")
+            screen.onNodeWithText(tr("quillset-tasks-dont-use")).performClick()
+            rest(1200)
+            screen.runOnUiThread { phone.go(Place.QuillUsage) }
+            rest(1200)
+            snap("usage-quill")
+            runBlocking { withContext(app.calls) { app.folio.setQuillTask("editor", TaskPick.Same) } }
+        }
+    }
+
     /** Quill, with the provider of the tests: a question, a change it asks for, its settings. */
     /** Sharing, as if there were an account: what the server says is put by hand. */
     @Test
@@ -324,8 +1198,10 @@ class Pictures {
         val crew = app.folio.core.Crew("1", "Cometa", "rocket", true,
             listOf(mate("Ana", app.folio.core.Duty.ADMIN, true), mate("Leo", app.folio.core.Duty.EDITOR), mate("Eva", app.folio.core.Duty.READER)),
             listOf(app.folio.core.CrewSent("2", "nora@example.com", app.folio.core.Duty.EDITOR, "x", false)),
-            listOf(app.folio.core.CrewBook("3", "Estudio Cometa", false, false), app.folio.core.CrewBook("4", "Clientes", true, false)), 6_300_000_000uL, 20_000_000_000uL)
+            listOf(app.folio.core.CrewBook("3", "Estudio Cometa", false, false, app.folio.core.Enter.CHOSEN, listOf(app.folio.core.CrewOwn("Ana", true), app.folio.core.CrewOwn("Eva", false)), false, 640_000_000uL), app.folio.core.CrewBook("4", "Clientes", true, false, app.folio.core.Enter.EVERYBODY, emptyList(), true, 0uL)),
+            6_300_000_000uL, 20_000_000_000uL, 10_000_000_000uL, 2u, 5u, true)
         val invited = app.folio.core.CrewInvited("9", "Taller", "leaf", "Leo", "leo@example.com", app.folio.core.Duty.EDITOR, 4u, 2u, false)
+        fun away() { screen.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss), true).onLast().performSemanticsAction(SemanticsActions.Dismiss); rest(1200) }
         fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
         for (t in listOf("dark", "light")) {
             theme = "$t-"
@@ -334,10 +1210,55 @@ class Pictures {
             snap("crews")
             screen.onAllNodesWithText("Leo").onLast().performClick(); rest(1200)
             snap("crews-one")
-            screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }; rest(1200)
+            away()
+            screen.onNodeWithText("Estudio Cometa").performScrollTo().performClick(); rest(1200)
+            snap("crews-book")
+            away()
+            ui { phone.crews.shown(listOf(app.folio.core.CrewCould("7", "Recetas", false)), "1", (1..7).map { app.folio.core.CrewEvent(1_766_000_000_000L - it * 90_000_000L, "Leo pasó «Clientes» al equipo", "Leo") }) }
+            screen.onNodeWithText(tr("cloud-team-bring")).performScrollTo()
+            snap("crews-more")
+            screen.onNodeWithText(tr("cloud-team-bring")).performClick(); rest(1200)
+            screen.onNodeWithText("Recetas").performClick(); rest(1200)
+            snap("crews-bring")
+            ui { phone.crews.proof = {} }
+            snap("crews-proof")
+            away()
+            screen.onNodeWithText(tr("cloud-team-create")).performScrollTo().performClick(); rest(1200)
+            snap("crews-new")
+            away()
             ui { phone.crews.answer(invited) }
             snap("crews-invited")
             ui { phone.crews.answering = null; phone.goBack() }
+        }
+    }
+
+    /** The account in the cloud, as if the server had said it. */
+    @Test
+    fun cloud() {
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val ms = 1_766_000_000_000L
+        fun device(n: String, me: Boolean = false) = app.folio.core.CloudDevice(n, n, ms, me)
+        val home = app.folio.core.CloudHome("ana@example.com", "Ana", "2,1 GB", "10 GB", .21f, ms, listOf(device("Pixel 9", true), device("PC de casa"), device("Galaxy Tab")))
+        val takes = listOf(
+            app.folio.core.CloudTakes("1", "Casa", "1,6 GB", .76f, "12 MB", "640 MB", "82 MB", "910 MB", "24 MB", "41 MB", true),
+            app.folio.core.CloudTakes("2", "Trabajo", "500 MB", .24f, "8 MB", "492 MB", null, null, null, null, false),
+        )
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        fun tap(t: String) { screen.onAllNodesWithText(t).onLast().performScrollTo().performClick(); rest(1200) }
+        fun away() { screen.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss), true).onLast().performSemanticsAction(SemanticsActions.Dismiss); rest(1200) }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t); phone.cloudHome = home; phone.cloudTakes = takes; phone.go(Place.Cloud) }
+            snap("cloud")
+            tap("Casa"); snap("cloud-space"); screen.onNodeWithText(tr("cloud-space-empty")).performClick(); rest(1200); snap("cloud-history"); away()
+            tap("PC de casa"); snap("cloud-device"); away()
+            tap(tr("cloud-set-password")); snap("cloud-password"); away()
+            tap(tr("cloud-set-recovery-key")); snap("cloud-key"); away()
+            tap(tr("cloud-yours-export-title")); snap("cloud-take"); away()
+            ui { phone.guest = app.folio.core.CloudGuest("1", "Portátil") }
+            snap("cloud-guest")
+            ui { phone.guest = null; phone.goBack() }
         }
     }
 
@@ -406,6 +1327,371 @@ class Pictures {
         }
     }
 
+    /** A page from a template, one kept as a template, and a copy of a page. */
+    /** What the desktop had and the phone did not: a toggle shut, a page locked, a synced block, a link to a block, and a task with everything. */
+    @Test
+    fun levelled() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa") } }
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun id() = UUID.randomUUID().toString()
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        val (one, two) = with { nb.createPage(null, "Obra del salón") to nb.createPage(null, "Otra página") }
+        val (shut, inside, last) = Triple(id(), id(), id())
+        with {
+            nb.add(one, null, "toggle", "Presupuestos", null, shut)
+            nb.add(one, shut, "paragraph", "Pintura: 420 €", null, inside)
+            nb.indent(one, inside, 1)
+            nb.add(one, inside, "paragraph", "Lo que <u>no se puede olvidar</u>", null, last)
+            nb.deleteBlock(one, nb.page(one).rows.first().id)
+            nb.syncBlock(one, last, two, id())
+        }
+        ui { phone.opened(nb); phone.goTo(nb.id(), one) }
+        assertEquals(listOf(shut, inside, last), phone.page!!.seen.map { it.id })
+        assertEquals(2u, phone.page!!.lines.last().row.twins)
+        press("mobile-fold")
+        rest(900)
+        assertEquals(listOf(shut, last), phone.page!!.seen.map { it.id })
+        snap("nivel-1-plegado")
+        // What is shut goes with what it has inside.
+        ui { phone.page!!.run { was = lines.map { it.id }; lines.add(lines.removeAt(0)); placed(lines.last()) } }
+        assertEquals(listOf(last, shut, inside), with { nb.page(one).rows.map { it.id } })
+        assertEquals(listOf(0u, 0u, 1u), with { nb.page(one).rows.map { it.depth } })
+        // A link opens it.
+        ui { phone.go(Place.Page(two)) }
+        ui { phone.follow(with { nb.outside(one, inside) }) }
+        assertEquals(one, phone.page!!.id)
+        assertEquals(null, phone.seek)
+        ui { phone.page!!.set { lockPage(one, true) } }
+        assertTrue(phone.page!!.locked && !phone.page!!.writable)
+        snap("nivel-2-bloqueada")
+        ui { phone.page!!.set { lockPage(one, false) } }
+
+        // Somebody changed the same thing somewhere else.
+        val value = Clash(1, one, "Obra del salón", last, "Fecha de «Pintar»", "«Fecha» se cambió en dos sitios a la vez.", listOf(ClashChoice("Aquí", "mar 23 dic"), ClashChoice("Portátil", "sáb 27 dic")))
+        ui { phone.pretend(listOf(value, Clash(2, one, "Obra del salón", null, "Página borrada en Portátil", "Esta página se borró en Portátil.", emptyList()))) }
+        snap("nivel-3-conflictos")
+        ui { phone.pretend(emptyList()) }
+
+        with { nb.catchTask("Pintar mañana", "${LocalDate.now()}", null) }
+        val t = with { nb.tasks(false, "${LocalDate.now()}") }.first()
+        with {
+            for (a in listOf(TaskAct.AddStep("Lijar"), TaskAct.AddStep("Dar la imprimación"), TaskAct.StepDue(1u, "Dar la imprimación", "${LocalDate.now().plusDays(2)}"), TaskAct.StepPriority(1u, "Dar la imprimación", "highest"), TaskAct.Remind(true), TaskAct.Repeat("FREQ=WEEKLY"), TaskAct.Start("${LocalDate.now()}"), TaskAct.Estimate("1h30"), TaskAct.Points("3"))) nb.taskAct(t.page, t.block, a)
+        }
+        ui { phone.look(); phone.home(); phone.section = 1 }
+        // It is for tomorrow: it is not among those of today.
+        screen.onAllNodesWithText("Todas").onFirst().performClick()
+        rest(900)
+        screen.onAllNodesWithText("Pintar", substring = true).onFirst().performClick()
+        rest(1500)
+        snap("nivel-4-tarea")
+        screen.onAllNodesWithText("Dar la imprimación").onFirst().performScrollTo().performClick()
+        rest(1200)
+        snap("nivel-5-paso")
+        screen.onAllNodesWithText(tr("views-kanban-sheet-start")).onLast().performScrollTo()
+        rest(900)
+        snap("nivel-6-mas")
+    }
+
+    /** The day to day of a notebook: its tree, the properties of a page, and how a block is painted. */
+    @Test
+    fun everyday() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        fun tap(t: String) { screen.onAllNodesWithText(t).onLast().performClick(); rest(1200) }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with {
+            val p = fill(nb).first
+            for (k in listOf("date", "status", "checkbox")) nb.propAct(p, PropAct.Add(k))
+            val props = nb.page(p).props
+            nb.propAct(p, PropAct.Day(props[1].id, "${LocalDate.now().plusDays(9)}"))
+            nb.propAct(p, PropAct.Choose(props[2].id, props[2].options[1]))
+            nb.describe(p, "Lo que se planta y cuándo")
+            val rows = nb.page(p).rows
+            nb.blockLook(p, rows[1].id, "tertiary", null, 1.15f)
+            nb.blockLook(p, rows[3].id, null, "primary", 1f)
+            nb.createFolder(null, "Recetas").let { f -> nb.movePageTo(nb.createPage(null, "Gazpacho"), f) }
+            p
+        }
+        ui { phone.opened(nb); phone.goTo(nb.id(), page) }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t); phone.treeOpen = false }
+            snap("dia-1-pagina")
+            ui { phone.page!!.asking = "" }
+            snap("dia-2-propiedades")
+            tap("Selección múltiple")
+            snap("dia-3-una")
+            ui { phone.page!!.asking = null }
+            ui { phone.treeOpen = true }
+            snap("dia-4-arbol")
+            screen.onAllNodesWithText("Recetas").onLast().performTouchInput { longClick() }
+            rest(1200)
+            snap("dia-5-carpeta")
+            tap(tr("mobile-delete-page"))
+            snap("dia-6-quitar")
+            tap(tr("shell-chrome-delete-only-the-folder-its-contents-move"))
+            assertEquals(false, phone.tree.any { it.title == "Recetas" })
+            assertEquals(null, phone.tree.first { it.title == "Gazpacho" }.parent)
+            if (t == "dark") with { nb.createFolder(null, "Recetas").let { f -> nb.movePageTo(nb.tree().first { it.title == "Gazpacho" }.id, f) } }
+            ui { phone.look() }
+        }
+        theme = ""
+    }
+
+    /** What is put in a page: from its sheet, with a `/` or an `@`, and how it looks. */
+    @Test
+    fun put() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        fun id() = UUID.randomUUID().toString()
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with {
+            val garden = fill(nb).first
+            val p = nb.createPage(garden, "Riego")
+            fun last() = nb.page(p).rows.last().id
+            nb.add(p, last(), "breadcrumb", "", null, id())
+            nb.add(p, last(), "toc", "", null, id())
+            nb.add(p, last(), "h1", "Por goteo", null, id())
+            nb.add(p, last(), "paragraph", "El caudal es \\(Q = \\frac{V}{t}\\) en litros por hora.", null, id())
+            nb.addWeb(p, last(), "bookmark", "https://es.wikipedia.org/wiki/Riego_por_goteo", id())
+            nb.add(p, last(), "h2", "Lo del huerto", null, id())
+            nb.addPageEmbed(p, last(), garden, id())
+            p
+        }
+        ui { phone.opened(nb); phone.goTo(nb.id(), page) }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t) }
+            snap("pon-1-pagina")
+        }
+        theme = ""
+        ui { phone.page!!.tail() }
+        fun write(t: String) = ui { phone.page!!.current!!.let { l -> l.put(t, t.length) } }
+        write("/mar")
+        snap("pon-2-barra")
+        write("Mira @sem")
+        snap("pon-3-mencion")
+        // The first: the tree, out of sight, has one too.
+        screen.onAllNodesWithText("Semillas").onFirst().performClick()
+        rest(1200)
+        assertEquals("Mira [@Semillas](folio://open/${phone.tree.first { it.title == "Semillas" }.id}) ", phone.page!!.current!!.text)
+        // An empty paragraph turns into what is asked for.
+        ui { phone.page!!.tail() }
+        write("")
+        write("/lista")
+        screen.onAllNodesWithText(tr("shell-ext-block-numbered-label")).onLast().performClick()
+        rest(1200)
+        assertEquals("numbered" to "", phone.page!!.lines.last().let { it.row.kind to it.text })
+        ui { phone.page!!.child() }
+        assertEquals("Riego", phone.tree.first { it.id == phone.tree.first { p -> p.id == phone.page!!.id }.parent }.title)
+    }
+
+    @Test
+    fun code() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with { fill(nb); nb.createPage(null, "Bomba de riego") }
+        ui { phone.opened(nb); phone.goTo(nb.id(), page) }
+        fun p() = phone.page!!
+        ui { p().tail() }
+        // Pasted: it takes the place of the empty paragraph.
+        val md = "> Se abre de noche\n\n```python\n# El caudal, en litros\ndef riega(minutos=10):\n    caudal = 4.5\n    if minutos > 60:\n        return None\n    return \"Listo: \" + str(caudal * minutos)\n```\n\n| Zona | Día |\n| --- | --- |\n| Tomates | Lunes |"
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.isFocused()).performTextReplacement(md)
+        rest(1500)
+        assertEquals(listOf("quote", "code", "table"), p().lines.map { it.row.kind })
+        with { nb.setKind(page, p().lines[0].id, "callout"); nb.setBlockIcon(page, p().lines[0].id, "🌙"); nb.setIcon(page, "💧") }
+        ui { p().focus = null; phone.goTo(nb.id(), page) }
+        ui { p().within { setLanguage(page, p().lines[1].id, "python") } }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t) }
+            snap("codigo-1-pagina")
+        }
+        theme = ""
+        screen.onNodeWithText("Python").performClick()
+        snap("codigo-2-lenguajes")
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasContentDescription(tr("editor-blocks-menu-language"))).performTextReplacement("rust")
+        rest(800)
+        screen.onNodeWithText("Rust").performClick()
+        rest(1200)
+        assertEquals("rust", p().lines[1].row.language)
+        // Its icon, among all of them.
+        screen.onNodeWithText("💧").performClick()
+        snap("codigo-3-iconos")
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasContentDescription(tr("mobile-page-icon"))).performTextReplacement("cohete")
+        rest(1200)
+        snap("codigo-4-busca")
+        screen.onNodeWithText("🚀").performClick()
+        rest(1200)
+        assertEquals("🚀", p().icon)
+        assertEquals(listOf("🚀"), phone.likes.icons)
+    }
+
+    /** Backups, the password of the notebook, and what goes out of Folio and comes in. */
+    @Test
+    fun copies() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1500) }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with { fill(nb).first }
+        ui { phone.opened(nb) }
+        ui { phone.go(Place.Copies) }
+        val now = tr("data-backup-now-row")
+        screen.onNodeWithText(now).performClick()
+        rest(3000)
+        assertEquals(1, with { nb.copies(CopyAt.HERE) }.size)
+        phone.notice = null
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t) }
+            snap("copias-1")
+        }
+        theme = ""
+        screen.onAllNodesWithText(tr("mobile-task-today"), substring = true).onLast().performClick()
+        rest(1200)
+        snap("copias-2-una")
+        screen.onNodeWithText(tr("data-backup-restore-as-new")).performClick()
+        rest(2500)
+        snap("copias-3-restaurar")
+        screen.onNodeWithText(tr("data-backup-restore-short")).performClick()
+        rest(2500)
+        screen.onNodeWithText(tr("data-backup-open-now")).performClick()
+        rest(2500)
+        assertEquals(Place.Home, phone.place)
+        assert(phone.notebook!!.id() != nb.id())
+
+        // Its password: put, and asked for by what goes out.
+        ui { phone.go(Place.Lockup) }
+        screen.onNodeWithText(tr("shell-settings-encrypt")).performClick()
+        rest(1200)
+        snap("clave-1-poner")
+        val secret = java.util.UUID.randomUUID().toString()
+        fun type(label: String, text: String) { screen.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasContentDescription(tr(label))).performTextReplacement(text); rest(600) }
+        type("mobile-notebook-password", secret)
+        type("mobile-password-again", secret)
+        screen.onAllNodesWithText(tr("data-security-dlg-encrypt-title")).onLast().performClick()
+        rest(6000)
+        snap("clave-2-clave")
+        screen.onNodeWithText(tr("mobile-key-saved")).performClick()
+        rest(2000)
+        assertEquals(true, phone.secret)
+        ui { phone.go(Place.Lockup) }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t) }
+            snap("clave-3")
+        }
+        theme = ""
+        ui { phone.go(Place.Page(page)) }
+        assertEquals("Huerto", phone.page!!.title?.take(6))
+        ui { phone.go(Place.Settings) }
+        screen.onNodeWithText(tr("data-impex-export-title")).performScrollTo()
+        snap("ajustes-libreta")
+        screen.onNodeWithText(tr("data-impex-export-title")).performClick()
+        rest(1000)
+        snap("exportar-1")
+        type("data-impex-export-pw", secret)
+        screen.onAllNodesWithText(tr("data-impex-export-title")).onLast().performClick()
+        rest(3000)
+        snap("exportar-2-hecho")
+    }
+
+    /** Files in their folders, and the tasks looked for and by page. */
+    @Test
+    fun drive() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1500) }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with {
+            fill(nb)
+            val p = nb.createPage(null, "Papeles")
+            nb.add(p, null, "drive", "", null, "d")
+            for (n in listOf("Facturas", "Seguros")) nb.driveAct(p, "d", DriveAct.Folder(null, n))
+            val bills = nb.drive(p, "d", null, "").folders[0].id
+            nb.driveAct(p, "d", DriveAct.Paint(bills, "#81C784"))
+            for ((to, n) in listOf(null to "presupuesto cocina.pdf", null to "notas de voz.m4a", bills to "luz enero.pdf", bills to "luz febrero.pdf")) {
+                val f = java.io.File(app.cacheDir, n).apply { writeBytes(ByteArray(48_000)) }
+                nb.driveAdd(p, "d", to, f.path)
+            }
+            p
+        }
+        ui { phone.opened(nb) }
+        ui { phone.go(Place.Page(page)) }
+        snap("archivos-1-pagina")
+        ui { phone.go(Place.Drive(page, "d", true)) }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t) }
+            snap("archivos-2")
+        }
+        theme = ""
+        screen.onNodeWithText("Facturas").performClick()
+        rest(1500)
+        snap("archivos-3-carpeta")
+        screen.onNodeWithText("luz enero.pdf").performTouchInput { longClick() }
+        rest(1200)
+        snap("archivos-4-opciones")
+        screen.onNodeWithText(tr("mobile-delete")).performClick()
+        rest(2000)
+        assertEquals(1, with { nb.drive(page, "d", null, "") }.folders[0].files.toInt())
+        screen.onNodeWithContentDescription(tr("mobile-undo")).performClick()
+        rest(2000)
+        assertEquals(2, with { nb.drive(page, "d", null, "") }.folders[0].files.toInt())
+        ui { phone.go(Place.Home); phone.section = 1 }
+        screen.onNodeWithContentDescription(tr("views-tasks-by-date")).performClick()
+        rest(1200)
+        snap("tareas-por-pagina")
+        screen.onNodeWithContentDescription(tr("mobile-tasks-search")).performTextInput("zzz")
+        rest(1200)
+        screen.onNodeWithText(tr("views-tasks-no-match")).assertIsDisplayed()
+    }
+
+    @Test
+    fun stencils() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val (nb, page) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").let { it to fill(it).first } } }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
+        ui { phone.opened(nb) }
+        runBlocking { withContext(app.calls) { nb.saveTemplate(page, "Mi huerto") } }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            ui { phone.likes.theme(t); phone.stencils = true }
+            snap("stencils")
+            // (the page of the turn before is behind, with the same name)
+            screen.onAllNodesWithText("Mi huerto").onLast().performClick()
+            rest(1500)
+            assertEquals(false, phone.stencils)
+            assertEquals("Mi huerto", phone.page?.title)
+            assertEquals(true, phone.page!!.id != page && phone.page!!.lines.size > 5)
+            snap("stencils-page")
+        }
+        theme = ""
+        ui { phone.duplicatePage(page) }
+        assertEquals("Huerto (copia)", phone.page?.title)
+        snap("stencils-copy")
+    }
+
     @Test
     fun people() {
         val app = screen.activity.application as FolioPhone
@@ -422,8 +1708,28 @@ class Pictures {
         fun tap(t: String) { screen.onAllNodesWithText(t).onLast().performClick(); rest(1200) }
         for (t in listOf("dark", "light")) {
             theme = "$t-"
-            ui { phone.likes.theme(t); phone.people.invitations = listOf(invited); phone.people.faces = listOf(Face("Leo", 1u, page), Face("Eva", 2u, null)) }
+            ui { phone.likes.theme(t); phone.people.invitations = listOf(invited); phone.people.faces = listOf(Face("Leo", 1u, page, null, 0u), Face("Eva", 2u, null, null, 0u)) }
             snap("people-home")
+            // What is said of the page, and the chat.
+            val now = System.currentTimeMillis()
+            fun word(id: String, who: String, text: String, min: Int, color: UInt = 1u, edited: Boolean = false) = Spoken(id, who, color, text, now - min * 60_000L, edited)
+            val talk = Talk(
+                true,
+                listOf(Remark(word("1", "Leo", "¿No era a las 9:35?", 20), "x", "El tren es a las 9:05.", listOf(word("2", "", "Lo han adelantado", 12, 0u, true)), false), Remark(word("3", "Eva", "Falta el presupuesto", 5, 2u), "", "", emptyList(), false), Remark(word("4", "Leo", "Hecho", 90), "", "", emptyList(), true)),
+                listOf(word("5", "Leo", "He cambiado la hora del tren, mirad arriba", 9), word("6", "Leo", "Y llevo toallas", 8), word("7", "", "Visto. ¿Quién lleva las sábanas?", 3, 0u), word("8", "Eva", "Yo", 1, 2u)),
+                1u, 0u, 0u, now, null,
+            )
+            ui { phone.go(Place.Page(page)) }
+            ui { phone.talks.show(false); phone.talks.now = talk; phone.page!!.panel = true }
+            screen.onNodeWithContentDescription(tr("cloud-talk-title")).performClick()
+            rest(1200)
+            snap("talk-comments")
+            // (read: showing what is not makes Folio ask its notebook, where nobody said anything)
+            ui { phone.talks.now = talk.copy(newChat = 0u) }
+            tap(tr("cloud-talk-chat"))
+            snap("talk-chat")
+            ui { phone.page!!.panel = false }
+            ui { phone.home() }
             ui { phone.people.show() }
             ui { phone.people.now = mine; phone.people.failed = null }
             snap("people-share")
@@ -557,8 +1863,11 @@ class Pictures {
         val painter = QuillPainter("Quill Cloud", "46 gotas · quedan 1.412", "Si la paras, gasta igual sus 46 gotas.", true, who.takeLast(1))
         fun paint() { screen.runOnUiThread { phone.quill.painter = painter }; rest(900) }
         paint()
-        press("quillui-draw-menu")
-        rest(900)
+        press("mobile-quill-plus")
+        rest(1200)
+        snap("quill-plus")
+        screen.onNodeWithText(tr("quillui-draw-menu")).performClick()
+        rest(1200)
         screen.onNodeWithContentDescription(tr("quillui-draw-what")).performTextInput("Un huerto en un tejado, con acuarela")
         snap("quill-draw-what")
         press("mobile-quill-send")
@@ -851,6 +2160,227 @@ class Pictures {
         service.destroy()
     }
 
+    /** What Quill helps with while it is recorded, and what is done with it afterwards. */
+    @Test
+    fun meetingMore() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun until(what: String, f: () -> Boolean) { repeat(100) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        fun close() = screen.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.Dismiss)).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.Dismiss)
+        app.filesDir.resolve("ears.txt").writeText("Las tomateras van al fondo, donde da el sol.\nFalta decidir quién riega en agosto.\nPues que Luis busque a alguien para el lunes.\n¿Y el mantillo?\n")
+        val said = "{\"suggestions\":[\"¿Quién riega en agosto?\",\"Nadie ha dicho cuánto cuesta el mantillo\"],\"actions\":[{\"title\":\"Buscar quien riegue\",\"owner\":\"Marta\"}]}"
+        val point = UUID.randomUUID().toString()
+        val (nb, page) = runBlocking { withContext(app.calls) {
+            val nb = app.folio.createNotebook("Casa")
+            val page = nb.createPage(null, "El huerto")
+            nb.add(page, null, "h2", "Orden del día", null, UUID.randomUUID().toString())
+            nb.add(page, nb.page(page).rows.last().id, "bullet", "Qué va dónde", null, point)
+            nb.add(page, point, "bullet", "Quién riega", null, UUID.randomUUID().toString())
+            app.folio.quillUse("fake", null, "fake-say:$said", null)
+            nb to page
+        } }
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        screen.runOnUiThread { phone.opened(nb); phone.record("El huerto en agosto", page) }
+        until("it records") { phone.place == Place.Recording && phone.meets.going != null }
+        val r = phone.meets.going!!
+        fun loud(ms: Int, by: Int) = ByteArray(ms * 32).also { b -> for (i in 0 until ms * 16) { val v = (kotlin.math.sin(i * .17) * by).toInt(); b[i * 2] = v.toByte(); b[i * 2 + 1] = (v shr 8).toByte() } }
+        for (i in 0 until 4) { r.feed(loud(1800, 12000)); r.feed(loud(if (i == 1) 9000 else 900, 0)); rest(400) }
+        until("it hears") { phone.meets.lines.size >= 4 }
+        screen.onNodeWithContentDescription(tr("mobile-mark-note")).performTextInput("Mirar el riego por goteo")
+        screen.onNodeWithContentDescription(tr("mobile-mark-note")).performImeAction()
+        until("the note is there") { phone.meets.now?.marks == 1u }
+        snap("meet-note")
+        press("meet-page-help")
+        rest(900)
+        snap("meet-help")
+        screen.onNodeWithText(tr("meet-page-help-ask")).performClick()
+        until("it helps") { r.help().commitments.size == 1 }
+        rest(900)
+        screen.onNodeWithText(tr("mobile-meet-make-task")).performClick()
+        until("it is a task") { r.help().commitments[0].made }
+        screen.onNodeWithText("Qué va dónde").performClick()
+        until("it is done") { r.help().agenda[0].done }
+        rest(900)
+        snap("meet-helped")
+        close()
+        rest(900)
+        press("mobile-record-stop")
+        until("its page opens") { phone.place is Place.Meeting }
+        val at = phone.place as Place.Meeting
+        val names = "{\"summary\":\"Las tomateras van al fondo.\",\"points\":[],\"decisions\":[],\"actions\":[],\"speakers\":[{\"label\":\"Hablante 2\",\"name\":\"Luis\",\"reason\":\"Marta le llama así\"}]}"
+        runBlocking { withContext(app.calls) {
+            listOf("Marta", "Hablante 2", "Marta", "Hablante 2").forEachIndexed { i, w -> nb.meetingSaidBy(at.page, at.block, i.toUInt(), w) }
+            app.folio.quillUse("fake", null, "fake-say:$names", null)
+        } }
+        screen.runOnUiThread { phone.quill.look(); phone.goBack() }
+        rest(900)
+        screen.runOnUiThread { phone.go(at) }
+        rest(1200)
+        snap("meet-quiet")
+        screen.onNodeWithText(tr("mobile-meet-sum")).performClick()
+        until("there is a guess") { runBlocking { withContext(app.calls) { nb.meetingHints(at.page, at.block).size == 1 } } }
+        rest(1500)
+        snap("meet-talk")
+        screen.onNode(androidx.compose.ui.test.hasScrollToIndexAction()).performScrollToNode(androidx.compose.ui.test.hasText(tr("meet-page-accept")))
+        rest()
+        snap("meet-hint")
+        screen.onNodeWithText(tr("meet-page-accept")).performClick()
+        until("it is Luis") { runBlocking { withContext(app.calls) { nb.meetingTalk(at.page, at.block).any { it.speaker == "Luis" } } } }
+        press("meet-page-ph-search")
+        rest()
+        screen.onAllNodesWithContentDescription(tr("meet-page-ph-search")).onLast().performTextInput("QUIEN")
+        rest()
+        snap("meet-search")
+        screen.onNodeWithText("Falta decidir quién riega en agosto.").performTouchInput { longClick() }
+        rest(900)
+        snap("meet-turn")
+        close()
+        rest(900)
+        press("meet-page-ph-search")
+        rest(900)
+        press("mobile-more")
+        rest()
+        snap("meet-menu")
+        screen.onNodeWithText(tr("meet-page-export")).performClick()
+        rest(900)
+        snap("meet-export")
+        close()
+        rest(900)
+        press("mobile-more")
+        rest()
+        screen.onNodeWithText(tr("meet-page-trim-menu")).performClick()
+        rest(900)
+        snap("meet-cut")
+        close()
+        rest(900)
+        screen.onNode(androidx.compose.ui.test.hasScrollToIndexAction()).performScrollToIndex(0)
+        rest()
+        screen.onNodeWithText(tr("meet-page-add-marker")).performClick()
+        rest(900)
+        snap("meet-marker")
+        screen.onNodeWithText(tr("common-save")).performClick()
+        until("one more") { runBlocking { withContext(app.calls) { nb.meeting(at.page, at.block).marks.size == 2 } } }
+        screen.runOnUiThread { phone.home(); phone.section = 3 }
+        rest(1200)
+        snap("meet-filters")
+        screen.onNodeWithText(tr("meet-hub-person")).performClick()
+        rest(900)
+        snap("meet-person")
+        screen.onNodeWithText("Luis").performClick()
+        rest(900)
+        assertEquals(1, screen.onAllNodesWithText("El huerto en agosto").fetchSemanticsNodes().size)
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("tejado"); screen.mainClock.advanceTimeBy(400)
+        until("none has it") { screen.onAllNodesWithText(tr("meet-page-no-hits")).fetchSemanticsNodes().size == 1 }
+        screen.runOnUiThread { phone.go(Place.Ears) }
+        rest(1200)
+        snap("meet-keep")
+    }
+
+    /** Where the others are in the text, with and without its marks. */
+    @Test
+    fun cursors() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        assertEquals(listOf(0, 2, 2, 3, 4, 4, 5, 6), listOf(0, 2, 4, 5, 6, 8, 9, 11).map { shownOffset("a **bc** é", "a bc é", it) })
+        val (nb, p) = runBlocking { withContext(app.calls) {
+            val nb = app.folio.createNotebook("Casa")
+            val p = nb.createPage(null, "Compra")
+            nb.add(p, null, "paragraph", "Leche, **pan de pueblo** y café para toda la semana", null, java.util.UUID.randomUUID().toString())
+            nb to p
+        } }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(p)) }
+        rest(1500)
+        val l = phone.page!!.lines.first { it.text.startsWith("Leche") }
+        phone.people.faces = listOf(Face("Leo", 1u, p, l.id, 12u), Face("Nora", 2u, p, l.id, 52u))
+        rest(400)
+        snap("cursors")
+        screen.runOnUiThread { phone.page!!.focus = l.id }
+        rest(400)
+        snap("cursors-write")
+    }
+
+    /** Colour, size, what others wrote, and what is kept when Folio fails. */
+    @Test
+    fun about() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun close() = screen.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.Dismiss)).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.Dismiss)
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        fell(app.filesDir.path, system(), android.util.Log.getStackTraceString(IllegalStateException("prueba")))
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Settings) }
+        rest(1500)
+        screen.onNodeWithContentDescription(tr("data-prefs-accent-own")).performScrollTo()
+        snap("look")
+        screen.onNodeWithContentDescription(tr("data-prefs-accent-own")).performClick()
+        rest(900)
+        snap("look-own")
+        close()
+        rest(900)
+        screen.runOnUiThread { phone.likes.accent("#c2410c"); phone.go(Place.About) }
+        rest(1200)
+        snap("about")
+        screen.onNodeWithText(tr("data-crash-latest")).performClick()
+        rest(900)
+        snap("about-fall")
+        assertEquals(true, runBlocking { withContext(app.calls) { app.folio.falls().last!!.text } }.contains("IllegalStateException"))
+        close()
+        rest(900)
+        screen.onNodeWithText(tr("shell-about-licenses")).performClick()
+        rest(2500)
+        snap("licenses")
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("sqlcipher")
+        rest()
+        screen.onAllNodesWithText("SQLCipher").onFirst().performClick()
+        rest(1500)
+        snap("license")
+        close()
+        rest(900)
+        // Everything larger, screens made again.
+        phone.likes.size("large")
+        screen.activityRule.scenario.recreate()
+        rest(1500)
+        snap("large")
+    }
+
+    /** A web, a file, and what is taken from the canvas and put again. */
+    @Test
+    fun boardCards() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val block = UUID.randomUUID().toString()
+        val (nb, page) = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").let { nb -> nb to nb.createPage(null, "Bocetos").also { nb.add(it, null, "canvas", "", null, block) } } } }
+        val paper = java.io.File(app.cacheDir, "Presupuesto.pdf").apply { writeBytes(ByteArray(48_000)) }
+        runBlocking { withContext(app.calls) {
+            nb.canvasDo(page, block, CanvasAct.AddLink("web", "https://ejemplo.org/reformas", -160f, -140f))
+            nb.canvasFile(page, block, "paper", paper.path, 160f, -140f)
+            nb.canvasDo(page, block, CanvasAct.Add("note", "text", "Pedir **dos** presupuestos", 0f, 90f, null))
+        } }
+        fun cards() = runBlocking { withContext(app.calls) { nb.canvas(page, block).nodes } }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Canvas(page, block, true)) }
+        rest(1500)
+        fun board(v: android.view.View): BoardView? = v as? BoardView ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { board(g.getChildAt(it)) } }
+        val view = board(screen.activity.window.decorView)!!
+        press("mobile-canvas-pick"); rest(300)
+        screen.runOnUiThread { view.fit() }; rest(600)
+        snap("canvas-cards")
+        screen.runOnUiThread { view.onChoose(setOf("paper", "note")) }; rest(400)
+        press("mobile-copy"); rest(600)
+        press("mobile-done"); rest(300)
+        press("mobile-canvas-add"); rest(500)
+        snap("canvas-add-more")
+        screen.onNodeWithText(tr("common-paste")).performClick(); rest(800)
+        assertEquals(5, cards().size)
+        press("common-cut"); rest(800)
+        assertEquals(3, cards().size)
+        press("mobile-canvas-add"); rest(500)
+        screen.onNodeWithText(tr("views-canvas-kind-link")).performClick(); rest(600)
+        snap("canvas-link")
+    }
+
     /** With a pen: how hard it is pressed, its button held down (as Samsung says it), and the fingers beside it. */
     @Test
     fun drawing() {
@@ -975,9 +2505,9 @@ class Pictures {
         press("mobile-canvas-turn"); rest(900)
         assertEquals(135f, look().nodes.single().turned, 3f)
         snap("cards-turned")
-        press("views-canvas-lock"); rest(900)
+        screen.onAllNodesWithContentDescription(tr("views-canvas-lock")).onFirst().performScrollTo().performClick(); rest(900)
         assertEquals(true, look().nodes.single().locked)
-        press("views-canvas-unlock"); rest(900)
+        screen.onAllNodesWithContentDescription(tr("views-canvas-unlock")).onFirst().performScrollTo().performClick(); rest(900)
         press("mobile-canvas-remove"); rest(900)
         press("mobile-canvas-add"); rest(900)
         screen.onNodeWithText(tr("views-canvas-templates")).performClick(); rest(900)
@@ -1039,7 +2569,7 @@ class Pictures {
             add("mermaid", "flow")
             nb.writeText(page, "flow", "", "graph LR; Pozo-->Bomba; Bomba-->Tomates; Bomba-->Calabacines")
             add("database", "data")
-            for ((t, st) in listOf("Comprar goteros" to "Hecho", "Montar la bomba" to "En curso", "Probar la presión" to "Pendiente")) nb.dataAct(page, "data", DataAct.AddRow(t, "p_status", st))
+            for ((t, st) in listOf("Comprar goteros" to "Hecho", "Montar la bomba" to "En curso", "Probar la presión" to "Pendiente")) nb.dataAct(page, "data", DataAct.AddRow(t, "p_status", st, null))
         }
         screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(page)) }
         rest(4000)
@@ -1066,6 +2596,139 @@ class Pictures {
         screen.runOnUiThread { phone.goBack(); phone.page!!.asked = "sum" }
         rest(2500)
         snap("things-source")
+    }
+
+    /** A database seen in every way, filtered, put in order, and with a file and a formula. */
+    @Test
+    fun database() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun until(what: String, f: () -> Boolean) { repeat(100) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with { nb.createPage(null, "Riego") }
+        val today = java.time.LocalDate.now()
+        fun act(a: DataAct) = with { nb.dataAct(page, "data", a) }
+        fun close() = screen.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.Dismiss)).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.Dismiss)
+        fun data() = with { nb.data(page, "data", null, "") }
+        with { nb.add(page, nb.page(page).rows.last().id, "database", "", null, "data") }
+        act(DataAct.AddProp("Acaba", "date"))
+        act(DataAct.AddProp("Fotos", "files"))
+        act(DataAct.AddProp("En grande", "formula"))
+        val ids = data().props.associate { it.name to it.id }
+        val date = data().props.first { it.kind == "date" }.id
+        act(DataAct.Formula(ids["En grande"]!!, "upper(Nombre)"))
+        listOf(Triple("Comprar goteros", 0L, 2L), Triple("Montar la bomba", 1L, 6L), Triple("Probar la presión", 6L, 6L), Triple("Regar", -1L, -1L)).forEachIndexed { i, (t, a, b) ->
+            act(DataAct.AddRow(t, "p_status", listOf("Hecho", "En curso", "Pendiente", "Pendiente")[i], null))
+            val row = data().rows.last().id
+            if (t != "Regar") { act(DataAct.Text(row, date, "${today.plusDays(a)}")); act(DataAct.Text(row, ids["Acaba"]!!, "${today.plusDays(b)}")) }
+        }
+        val shot = java.io.File(app.cacheDir, "Bomba.png").apply { android.graphics.Bitmap.createBitmap(300, 200, android.graphics.Bitmap.Config.ARGB_8888).also { it.eraseColor(0xFF6E8F5A.toInt()); outputStream().use { o -> it.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o) } } }
+        with { nb.dataFile(page, "data", nb.data(page, "data", null, "").rows[1].id, ids["Fotos"]!!, shot.path) }
+        assertEquals("Bomba.png", data().rows[1].cells.first { it.files.isNotEmpty() }.files[0].name)
+        for (k in listOf("gallery", "timeline")) act(DataAct.AddView(k))
+        act(DataAct.Look(data().view, DataPart.END, ids["Acaba"]))
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(page)); phone.go(Place.Data(page, "data", true)) }
+        rest(3000)
+        snap("data-timeline")
+        screen.onNodeWithText(tr("editor-db-ui-view")).performClick()
+        rest(1500)
+        snap("data-view")
+        screen.onAllNodesWithText(tr("editor-db-zoom-day")).onLast().performScrollTo().performClick()
+        until("the scale is that of the days") { data().look.zoom == "day" }
+        close()
+        rest(1500)
+        snap("data-days")
+        screen.onNodeWithText("Calendario").performClick()
+        rest(1500)
+        snap("data-calendar")
+        screen.onNodeWithText("Galería").performScrollTo().performClick()
+        rest(2000)
+        snap("data-gallery")
+        screen.onNodeWithText("Montar la bomba").performClick()
+        rest(1500)
+        snap("data-row")
+        close()
+        rest(1000)
+        // Those to be done, and nothing else.
+        screen.onNodeWithText(tr("editor-db-ui-filter")).performClick()
+        rest(1000)
+        screen.onNodeWithText(tr("editor-db-ui-add-filter")).performClick()
+        rest(1000)
+        screen.onAllNodesWithText("Nombre").onLast().performClick()
+        rest(1000)
+        screen.onAllNodesWithText("Estado").onLast().performClick()
+        rest(1000)
+        screen.onAllNodesWithText("Pendiente").onLast().performClick()
+        val gallery = data().views.first { it.kind == "gallery" }.id
+        until("the filter is there") { with { nb.data(page, "data", gallery, "") }.rows.size == 2 }
+        rest(1000)
+        snap("data-filter")
+        close()
+        rest(1000)
+        screen.onNodeWithText(tr("editor-db-ui-properties"), substring = true).performClick()
+        rest(1000)
+        snap("data-props")
+        screen.onAllNodesWithText("En grande").onLast().performClick()
+        rest(1500)
+        snap("data-formula")
+        close()
+        rest(1000)
+        screen.onNodeWithText("Tabla").performScrollTo().performClick()
+        rest(1500)
+        snap("data-table")
+    }
+
+    /** How a page was: seen, compared, named and restored; and what joins it to the others. */
+    @Test
+    fun past() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with { nb.createPage(null, "Riego del huerto") }
+        with {
+            val first = nb.page(page).rows.last()
+            nb.writeText(page, first.id, first.text, "Regar por la mañana, cada tres días.")
+            nb.add(page, null, "bullet", "Comprar goteros", null, "a")
+            nb.add(page, null, "bullet", "Montar la bomba", null, "b")
+            nb.add(page, null, "bullet", "Pedir presupuesto", null, "c")
+            nb.saveVersion(page, "Antes de la visita")
+            nb.writeText(page, "a", "Comprar goteros", "Comprar doce goteros")
+            nb.deleteBlock(page, "c")
+            nb.add(page, "b", "bullet", "Probar la presión", null, "d")
+            val other = nb.createPage(null, "Compras")
+            nb.add(other, null, "paragraph", "Lo de [@x](folio://open/$page) va primero", null, "l")
+            val third = nb.createPage(null, "Diario")
+            nb.add(third, null, "paragraph", "Hoy he pensado en el riego del huerto otra vez", null, "m")
+            nb.add(page, null, "paragraph", "Está en [@Compras](folio://open/$other) y en [@Nada](folio://open/${UUID.randomUUID()})", null, "n")
+        }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(page)) }
+        rest(3000)
+        screen.runOnUiThread { phone.page!!.panel = true }
+        rest(1200)
+        screen.onNodeWithContentDescription(tr("mobile-links")).performClick()
+        rest(1500)
+        snap("past-links")
+        screen.onNodeWithText(tr("views-links-link")).performClick()
+        rest(1500)
+        assertEquals(2, with { nb.ties(page) }.here.size)
+        screen.onNodeWithContentDescription(tr("mobile-history")).performClick()
+        rest(1500)
+        snap("past-list")
+        screen.onNodeWithText("Antes de la visita", substring = true).performClick()
+        rest(1500)
+        snap("past-version")
+        screen.onNodeWithText(tr("mobile-history-to-now")).performClick()
+        rest(1500)
+        screen.onNodeWithContentDescription(tr("views-history-next-change")).performClick()
+        rest(1200)
+        snap("past-changes")
+        screen.onNodeWithText(tr("mobile-history-restore")).performClick()
+        rest(2000)
+        assertEquals("Pedir presupuesto", with { nb.page(page) }.rows.first { it.id == "c" }.text)
     }
 
     /** Columns and the template button: written in their sheet, and pressed. */
@@ -1134,6 +2797,15 @@ class Pictures {
         press("views-graph-include-orphans")
         rest(1500)
         snap("graph-look")
+        screen.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.Dismiss)).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.Dismiss)
+        rest(1000)
+        screen.onNodeWithText("Viajes").performClick()
+        screen.onNodeWithContentDescription(tr("mobile-search")).performClick()
+        rest(800)
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextReplacement("CON")
+        rest(2000)
+        screen.onNodeWithText(trOf("views-graph-matches", mapOf("count" to "1"))).assertExists()
+        snap("graph-find")
     }
 
     /** The board of a page: a card held down goes to another column, a column is changed, and all a task has. */
@@ -1187,6 +2859,14 @@ class Pictures {
         // Its steps are there: it is the sheet of the task.
         screen.onNodeWithText("Pedirlos").assertExists()
         snap("kanban-task")
+        // What it is about, with blocks.
+        screen.onNodeWithContentDescription(tr("mobile-format")).performScrollTo().performClick()
+        rest(1500)
+        screen.onNodeWithText(tr("editor-blocks-comp-add-block")).assertExists()
+        val fields = screen.onAllNodes(androidx.compose.ui.test.hasSetTextAction())
+        fields[fields.fetchSemanticsNodes().size - 1].performTextInput("De los de 4 litros por hora.")
+        rest(1500)
+        snap("kanban-about")
     }
 
     /** The six widgets: each one as it was asked to be, what is ticked in them, and nothing of a notebook with a password. */
@@ -1526,6 +3206,9 @@ class Pictures {
         // Held down, it goes to another time.
         ui { phone.see(day) }
         rest(1200)
+        // (at night the day opens far above it)
+        texts("Mercado de San Fernando").onFirst().performScrollTo()
+        rest(600)
         texts("Mercado de San Fernando").onFirst().performTouchInput { down(center); advanceEventTime(900); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(0f, 20f)); advanceEventTime(16) }; up() }
         rest(1500)
         val moved = runBlocking { withContext(app.calls) { nb.events("$day", "${day.plusDays(1)}").first { it.title == "Mercado de San Fernando" } } }
@@ -1541,6 +3224,96 @@ class Pictures {
         texts(tr("mobile-keep-task")).onFirst().performClick()
         rest(1500)
         assertEquals("Viaje a Lisboa", phone.open.first { it.text == "Cambiar dinero" }.pageTitle)
+    }
+
+    /** The phone's own calendars, as its other apps give them. */
+    class Agendas : android.content.ContentProvider() {
+        override fun onCreate() = true
+        override fun query(uri: android.net.Uri, what: Array<String>?, sel: String?, args: Array<String>?, order: String?) = android.database.MatrixCursor(what).apply {
+            when (uri.pathSegments.first()) {
+                "calendars" -> { addRow(arrayOf<Any?>("1", "Peña", "vera@ejemplo.es", 0xFFFF2968.toInt())); addRow(arrayOf<Any?>("2", "Festivos", "Festivos", 0xFF63DA38.toInt())) }
+                "attendees" -> if (args!![0] == "1") addRow(arrayOf<Any?>(7L, "Ada", null))
+                "instances" -> if (args!![0] == "1") {
+                    val now = LocalDate.now().atTime(21, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    for (i in 0..2) addRow(arrayOf<Any?>(7L, now + i * 7 * 86_400_000L, now + i * 7 * 86_400_000L + 5_400_000, "Cena de la peña", "", "Bar Sol", 0, 1))
+                    addRow(arrayOf<Any?>(8L, now, now, "Anulada", "", "", 0, 2))
+                }
+            }
+        }
+        override fun getType(uri: android.net.Uri) = null
+        override fun insert(uri: android.net.Uri, v: android.content.ContentValues?) = null
+        override fun delete(uri: android.net.Uri, s: String?, a: Array<String>?) = 0
+        override fun update(uri: android.net.Uri, v: android.content.ContentValues?, s: String?, a: Array<String>?) = 0
+    }
+
+    @Test
+    fun diary() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        org.robolectric.Robolectric.buildContentProvider(Agendas::class.java).create("com.android.calendar")
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(Diary.MAY)
+        rest(2000)
+        val day = LocalDate.now()
+        val nb = runBlocking { withContext(app.calls) {
+            app.folio.createNotebook("Casa").also { n ->
+                fill(n)
+                val (a, b) = n.calendars().map { it.id }
+                fun put(c: String, title: String, from: Int, to: Int, on: LocalDate, all: Boolean = false, last: LocalDate = on) = n.addEvent(EventDraft(c, title, "", "", "$on", from.toUInt(), "$last", to.toUInt(), all, null, emptyList()))
+                put(a, "Mercado de San Fernando", 600, 690, day)
+                put(b, "Reunión de equipo", 990, 1035, day.plusDays(1))
+                put(a, "Escapada", 0, 0, day.plusDays(9), true, day.plusDays(11))
+            }
+        } }
+        screen.runOnUiThread { phone.opened(nb) }
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest() }
+        fun texts(t: String) = screen.onAllNodesWithText(t)
+        rest(1500)
+        ui { phone.likes.theme("dark"); phone.section = 2 }
+        rest(1000)
+        press("mobile-calendars")
+        texts(tr("mobile-cal-system")).onLast().performClick()
+        rest(1000)
+        screen.onAllNodesWithContentDescription("Peña").onLast().performClick()
+        rest(1200)
+        snap("90-device")
+        assertEquals(3, runBlocking { withContext(app.calls) { nb.events("$day", "${day.plusDays(30)}").count { it.title == "Cena de la peña" } } })
+        assertEquals(false, phone.events.any { it.title == "Anulada" })
+        repeat(2) { screen.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.Dismiss)).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.Dismiss); rest(800) }
+        press("cal-view-agenda")
+        rest(800)
+        for (t in listOf("dark", "light")) { theme = "$t-"; ui { phone.likes.theme(t) }; snap("91-agenda") }
+        theme = "dark-"
+        ui { phone.likes.theme("dark") }
+        press("mobile-event-new")
+        rest()
+        texts(tr("cal-sheet-rep-none")).onFirst().performClick()
+        rest()
+        texts(tr("cal-sheet-custom")).onFirst().performClick()
+        rest()
+        texts(tr("cal-sheet-unit-month-one").replaceFirstChar(Char::uppercase)).onLast().performClick()
+        rest()
+        screen.onAllNodesWithContentDescription(tr("cal-sheet-every") + " +").onLast().performClick()
+        texts(tr("cal-sheet-end-after")).onLast().performClick()
+        rest()
+        snap("92-repeat")
+        texts(tr("mobile-done")).onLast().performClick()
+        rest()
+        snap("93-repeated")
+        texts(tr("mobile-cancel")).onFirst().performClick()
+        rest()
+        ui { phone.palette = true }
+        rest()
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasContentDescription(tr("mobile-search"))).performTextInput("peña")
+        screen.mainClock.advanceTimeBy(400)
+        rest(1500)
+        snap("94-found")
+        assertEquals(1, runBlocking { withContext(app.calls) { nb.findEvents("peña").size } })
+        // (in the agenda behind, and in what was found)
+        assertEquals(true, texts(tr("shell-home-legend-events")).fetchSemanticsNodes().size == 2)
+        texts("Cena de la peña").onLast().performClick()
+        rest(1000)
+        assertEquals(false, phone.palette)
+        assertEquals(2, phone.section)
     }
 
     @Test
@@ -1604,5 +3377,157 @@ class Pictures {
             ui { phone.go(Place.Notebooks) }
             snap("19-notebooks")
         }
+    }
+
+    /** A tablet, a foldable and a window of DeX: the window grows and shrinks, and the page and its cursor are still there. */
+    @Test
+    fun wide() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest() }
+        fun until(what: String, f: () -> Boolean) { repeat(60) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        fun window(w: Int, h: Int) {
+            org.robolectric.RuntimeEnvironment.setQualifiers("+w${w}dp-h${h}dp-keysexposed-qwerty")
+            screen.runOnUiThread {
+                val a = screen.activity
+                val c = android.content.res.Configuration(a.application.resources.configuration)
+                @Suppress("DEPRECATION") a.resources.updateConfiguration(c, a.application.resources.displayMetrics)
+                a.onConfigurationChanged(c)
+                val d = a.window.decorView
+                d.dispatchConfigurationChanged(c)
+                val k = a.resources.displayMetrics.density
+                val (x, y) = (w * k).toInt() to (h * k).toInt()
+                d.measure(android.view.View.MeasureSpec.makeMeasureSpec(x, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(y, android.view.View.MeasureSpec.EXACTLY))
+                d.layout(0, 0, x, y)
+            }
+            rest(900)
+        }
+        lateinit var garden: String
+        lateinit var trip: String
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { n -> fill(n).let { garden = it.first; trip = it.second } } } }
+        ui { phone.opened(nb) }
+        rest(1500)
+        assertEquals(Shape.Phone, phone.shape)
+        window(1280, 800)
+        assertEquals(Shape.Side, phone.shape)
+        snap("wide-home")
+        ui { phone.section = 1 }
+        snap("wide-tasks")
+        ui { phone.section = 2 }
+        snap("wide-calendar")
+        ui { phone.section = 3 }
+        snap("wide-meetings")
+        ui { phone.go(Place.Page(trip)); phone.elsewhere = true; phone.go(Place.Page(garden)) }
+        until("its text") { phone.page?.lines?.isNotEmpty() == true }
+        assertEquals(2, phone.tabs.size)
+        snap("wide-page")
+        press("mobile-outline")
+        rest(900)
+        assertTrue(phone.likes.panel)
+        snap("wide-panel")
+
+        // Another app lets words go between two blocks, and then a page of the tree.
+        val state = phone.page!!
+        val root = (screen.onAllNodes(isRoot()).fetchSemanticsNodes().first().root as ViewRootForTest).view
+        fun drop(x: Float, y: Float, clip: android.content.ClipData, local: Any?) {
+            for (a in listOf(android.view.DragEvent.ACTION_DRAG_STARTED, android.view.DragEvent.ACTION_DRAG_ENTERED, android.view.DragEvent.ACTION_DRAG_LOCATION, android.view.DragEvent.ACTION_DROP, android.view.DragEvent.ACTION_DRAG_ENDED)) {
+                screen.runOnUiThread { root.dispatchDragEvent(org.robolectric.shadows.DragEventBuilder.newBuilder().setAction(a).setX(x).setY(y).setClipDescription(clip.description).setClipData(clip).setLocalState(local).setResult(true).build()) }
+                if (a == android.view.DragEvent.ACTION_DRAG_LOCATION) snap("wide-drop")
+            }
+            rest(1200)
+        }
+        val at = screen.onAllNodesWithText("Calabacines").onFirst().fetchSemanticsNode().boundsInRoot
+        drop(at.left + 40, at.bottom - 4, android.content.ClipData.newPlainText("", "Pimientos del *Bierzo*"), null)
+        fun after(t: String) = state.lines.indexOfFirst { it.text == t }.let { state.lines[it + 1].text }
+        until("what was dropped") { state.lines.any { it.text.startsWith("Pimientos") } }
+        assertEquals("Pimientos del *Bierzo*", after("Calabacines"))
+        drop(at.left + 40, at.bottom - 4, android.content.ClipData.newPlainText("", "x"), Carried(phone.tree.first { it.id == trip }))
+        until("the link") { after("Calabacines").contains("folio://open/$trip") }
+        // Blocks of the page, to another place of it.
+        val herb = state.lines.first { it.text.startsWith("Albahaca") }.id
+        drop(at.left + 40, at.bottom - 4, android.content.ClipData.newPlainText("", "x"), Carried(null, garden, listOf(herb)))
+        until("the block moved") { after("Calabacines").startsWith("Albahaca") }
+        // Taken from the tree, with the mouse or held: it is on its way, so its menu does not open.
+        val row = { screen.onAllNodesWithText("Lecturas").onFirst() }
+        row().performMouseInput { press(); moveBy(androidx.compose.ui.geometry.Offset(90f, 30f)); moveBy(androidx.compose.ui.geometry.Offset(90f, 30f)); release() }
+        rest()
+        row().performTouchInput { down(center); advanceEventTime(900); moveBy(androidx.compose.ui.geometry.Offset(0f, 2f)); moveBy(androidx.compose.ui.geometry.Offset(90f, 90f)); up() }
+        rest()
+        assertTrue(screen.onAllNodesWithText(tr("mobile-duplicate")).fetchSemanticsNodes().isEmpty())
+        // Held and let go, its menu.
+        row().performTouchInput { down(center); advanceEventTime(900); moveBy(androidx.compose.ui.geometry.Offset(0f, 2f)); up() }
+        rest()
+        assertTrue(screen.onAllNodesWithText(tr("mobile-duplicate")).fetchSemanticsNodes().isNotEmpty())
+        screen.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).fetchSemanticsNodes().lastOrNull()?.let { n -> screen.runOnUiThread { n.config[SemanticsActions.Dismiss].action?.invoke() } }
+        rest(900)
+        // Outside the page, it is asked where it goes.
+        drop(60f, 1500f, android.content.ClipData.newPlainText("", "Comprar semillas"), null)
+        assertEquals("Comprar semillas", phone.sent?.text)
+        ui { phone.sent = null }
+
+        ui { phone.quill.show() }
+        rest(900)
+        snap("wide-quill")
+        // Folded and opened again while it is being written.
+        ui { phone.quill.hide() }
+        val line = state.lines.first { it.text.startsWith("Calabacines") }
+        ui { state.focus = line.id; line.field = line.field.copy(selection = androidx.compose.ui.text.TextRange(4)) }
+        snap("wide-writing")
+        for ((w, h) in listOf(832 to 748, 411 to 891, 1340 to 786)) {
+            window(w, h)
+            assertTrue(phone.page === state && state.focus == line.id && line.field.selection.start == 4)
+            assertEquals("Calabacines", state.lines.first { it.id == line.id }.text)
+        }
+        ui { state.focus = null }
+        ui { phone.palette = true }
+        snap("wide-palette")
+        ui { phone.palette = false }
+        press("mobile-menu")
+        rest()
+        snap("wide-menu")
+        screen.onAllNodesWithText(tr("mobile-settings")).onLast().performClick()
+        rest()
+        assertEquals(Place.Settings, phone.place)
+        screen.onAllNodesWithText(tr("mobile-look")).onFirst().performClick()
+        snap("wide-settings")
+        ui { phone.go(Place.Graph) }
+        snap("wide-graph")
+
+        // Upright, or a foldable open: the icons, with the tree over the page.
+        window(800, 1280)
+        assertEquals(Shape.Rail, phone.shape)
+        ui { phone.home() }
+        ui { phone.section = 0 }
+        snap("rail-home")
+        ui { phone.go(Place.Page(garden)) }
+        until("the page") { phone.page?.lines?.isNotEmpty() == true }
+        snap("rail-page")
+        press("mobile-history")
+        rest(900)
+        snap("rail-panel")
+        ui { phone.page!!.panel = false; phone.showTree() }
+        rest(900)
+        snap("rail-tree")
+        ui { phone.treeOpen = false; phone.quill.show() }
+        rest(900)
+        snap("rail-quill")
+        ui { phone.quill.hide() }
+        // The bar can be put away on a wide one too.
+        ui { phone.likes.side(false) }
+        window(1100, 700)
+        snap("wide-narrow-side")
+        ui { phone.likes.side(true); phone.likes.theme("light") }
+        ui { phone.go(Place.Home) }
+        snap("wide-light")
+        ui { phone.go(Place.Page(garden)) }
+        // Closing the tab that is seen shows the one beside.
+        val here = (phone.place as Place.Page).id
+        val other = phone.tabs.first { it != here }
+        ui { phone.shutTab(here) }
+        assertEquals(Place.Page(other), phone.place)
+        ui { phone.shutTab(other) }
+        assertEquals(Place.Home, phone.place)
+        assertTrue(phone.tabs.isEmpty())
     }
 }

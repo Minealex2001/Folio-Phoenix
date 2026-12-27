@@ -81,7 +81,7 @@ antes de nada. Se firma (Authenticode) **después** de empaquetar: la carga qued
 | `--relaunch` | Al terminar, abre `folio.exe --updated` |
 | `--dir <ruta>` | Carpeta de instalación (por defecto `%LOCALAPPDATA%\Programs\<Título>`) |
 | `--desktop-shortcut` / `--no-start-menu` | Accesos directos |
-| `--lang es\|en` | Idioma del instalador |
+| `--lang es\|en\|ca\|eu\|gl\|pt` | Idioma del instalador |
 | `--log <fichero>` | Registro (en inglés, sin datos del usuario) |
 | `--uninstall` | Desinstalar (lo que lanza `uninstall.exe`) |
 
@@ -92,7 +92,7 @@ Compatibilidad: las versiones de Folio instaladas con Inno Setup actualizan lanz
 ### Lo que deja instalado
 
 - `<dir>\` con lo de la carga, `uninstall.exe` (el mismo programa sin la carga) e `install.json`:
-  `{"version": "...", "channel": "main|nightly", "lang": "es|en", "files": [...], "shortcuts": [...]}`.
+  `{"version": "...", "channel": "main|nightly", "lang": "es", "files": [...], "shortcuts": [...]}`.
 - Menú Inicio: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\<Título>.lnk`. Escritorio, si se pide.
 - Aplicaciones de Windows: `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<AppId>` con los mismos GUID que
   Inno sin `_is1` (`{6F0B1C6E-3C1B-4B7B-9E5E-F0110B4C0001}` Folio, `…0002` Nightly): `DisplayName`, `DisplayVersion`,

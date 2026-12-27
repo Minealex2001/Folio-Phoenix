@@ -108,11 +108,12 @@ impl FolioApp {
     }
 
     /// A sticky toast that goes when its button is pressed.
-    pub(crate) fn toast_until_pressed(&mut self, message: impl Into<SharedString>, icon: IconName, label: impl Into<SharedString>, f: ToastFn, show: Duration, cx: &mut Context<Self>) {
+    pub(crate) fn toast_until_pressed(&mut self, message: impl Into<SharedString>, icon: IconName, label: impl Into<SharedString>, f: ToastFn, show: Duration, cx: &mut Context<Self>) -> u64 {
         let id = self.toast_sticky(message, icon, label, f, show, cx);
         if let Some(t) = self.toasts.items.iter_mut().find(|t| t.id == id) {
             t.answered = true;
         }
+        id
     }
 
     /// The window is under the lock or the first use: only the sticky toasts show, over it.

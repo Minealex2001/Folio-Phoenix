@@ -41,7 +41,7 @@ class SharedActivity : Activity() {
             Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java))
             Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
             else -> return null
-        }.filter { theirs(it) }
+        }.filter { theirs(it, packageName) }
         val text = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         val about = i.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty().replace(Regex("[\\[\\]\\s]+"), " ")
         val link = Regex("https?://\\S+").matches(text)
@@ -49,14 +49,14 @@ class SharedActivity : Activity() {
         return Sent(all.take(200_000), files.take(MOST)).takeIf { it.text.isNotEmpty() || it.files.isNotEmpty() }
     }
 
-    /** Another app's: never a file by its path, nor one of Folio's own, that whoever shares could name to have it read. */
-    private fun theirs(u: Uri) = u.scheme == "content" && u.authority?.substringAfterLast('@')?.startsWith(packageName) == false
-
     companion object {
         const val ACTION = "app.folio.SENT"
         private const val MOST = 30
     }
 }
+
+/** Another app's: never a file by its path, nor one of Folio's own ([mine]), that whoever shares could name to have it read. */
+fun theirs(u: Uri, mine: String) = u.scheme == "content" && u.authority?.substringAfterLast('@')?.startsWith(mine) == false
 
 /** What `SharedActivity` gave to the window. */
 fun sentIn(i: Intent): Sent? {

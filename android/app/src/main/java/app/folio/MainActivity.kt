@@ -15,6 +15,8 @@ import app.folio.ui.FolioTheme
 class MainActivity : ComponentActivity() {
     private val phone: Phone by viewModels()
 
+    override fun attachBaseContext(c: android.content.Context) = super.attachBaseContext(sized(c))
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -35,7 +37,7 @@ class MainActivity : ComponentActivity() {
     /** A notice was touched, or another app shared something. */
     private fun follow(intent: Intent) {
         if (intent.action == Intent.ACTION_VIEW) {
-            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) intent.dataString?.let(phone.people::link)
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) intent.dataString?.let { if (it.startsWith("folio:", true)) phone.follow(it) else phone.people.link(it) }
             return
         }
         if (intent.action == UPDATE) { if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) phone.renew.show(); return }
@@ -48,6 +50,8 @@ class MainActivity : ComponentActivity() {
         app.folio.ui.PenButton.right(ev)
         return super.dispatchTouchEvent(ev)
     }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean = phone.key(event) || super.dispatchKeyEvent(event)
 
     override fun onStop() {
         super.onStop()

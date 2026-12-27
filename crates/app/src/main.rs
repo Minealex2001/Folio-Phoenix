@@ -9,6 +9,8 @@ mod app_menu;
 mod ask;
 mod app_menu_ui;
 mod crash;
+mod deep_link;
+mod far;
 mod crash_ui;
 mod desktop_only;
 mod formula_view;
@@ -33,6 +35,8 @@ mod field;
 mod textarea;
 mod quill;
 mod pc_load;
+mod keymap;
+mod keys_view;
 mod keys;
 mod quick_unlock;
 mod lock;
@@ -63,6 +67,12 @@ mod notebook_prefs;
 mod overview;
 mod screens;
 mod tasks;
+mod templates;
+#[cfg(not(target_arch = "wasm32"))]
+mod music;
+#[cfg(target_arch = "wasm32")]
+#[path = "music/none.rs"]
+mod music;
 mod meeting;
 mod meet_far;
 mod engine;
@@ -89,14 +99,17 @@ mod capture_into;
 mod acct_secrets;
 mod cal_account_dialog;
 mod cal_accounts;
+mod icon_pic;
+mod sys_accent;
 mod syscal;
-mod ms_oauth;
+mod cal_oauth;
 mod cal_alarms;
 mod cal_locked;
 mod cal_meet;
 mod call_detect;
 mod cal_snapshot;
 mod cal_sync;
+mod links;
 mod cal_composer;
 mod cal_connect;
 mod cal_data;
@@ -118,11 +131,12 @@ mod database;
 use folio_interop::kanban;
 mod kanban_board;
 mod kanban_view;
-mod drive_data;
+use folio_interop::drive_data;
 mod drive_view;
 mod drive_glue;
+mod page_agenda;
 mod page_embed;
-mod page_embed_data;
+use folio_interop::page_embed as page_embed_data;
 mod page_embed_glue;
 mod drive_extra;
 mod drive_viewer;
@@ -134,6 +148,9 @@ mod canvas_view;
 mod canvas_paint;
 mod canvas_ui;
 mod canvas_host;
+mod media_host;
+mod movie_view;
+mod pdf_view;
 mod canvas_export;
 mod canvas_clip;
 mod canvas_raster;
@@ -141,8 +158,10 @@ mod canvas_preview;
 mod canvas_cards;
 use folio_interop::task_block;
 mod task_view;
+mod task_move;
+mod task_repeat;
 mod task_when;
-mod code;
+use folio_interop::code;
 mod mention;
 mod paste;
 mod web_save;
@@ -154,11 +173,14 @@ mod emoji_pop;
 mod page_header;
 mod page_live;
 mod peers;
+mod remarks;
 mod page_header_pop;
 mod page_props;
 mod page_quill;
+mod page_synced;
 mod page_float;
 mod registry;
+mod rescue;
 mod slash;
 use folio_core::table;
 mod chrome;
@@ -182,12 +204,12 @@ mod heights;
 mod history;
 mod history_model;
 mod history_view;
+mod global_keys;
 mod graph_canvas;
 use folio_store::{graph_layout, graph_model};
 mod graph_preview;
 mod graph_view;
 mod links_view;
-mod maintenance;
 mod side_resize;
 mod side_screens;
 mod threads;
@@ -236,6 +258,7 @@ const USAGE: &str = "usage: folio [--notebook ID_OR_NAME] [--open-largest] [--da
   folio --stress N                       in-memory synthetic page, nothing is stored
   folio --open-largest                   also open the page with the most blocks
   folio BACKUP.foliobackup               open Folio on the restore flow for that backup
+  folio folio://open/PAGE                open Folio on that page
   folio --autostart on|off|status        start Folio with the session or not (as in Ajustes), print the
                                          state and quit (exit code 1 if it is not what was asked)
   folio --bench-open [N]                 in-memory synthetic page of N blocks (default 10000): print load and
@@ -300,6 +323,8 @@ fn parse_args() -> Result<(Startup, Option<PathBuf>), String> {
             "--data-dir" => data_dir = Some(PathBuf::from(args.next().ok_or("--data-dir needs a directory")?)),
             "-h" | "--help" => return Err(USAGE.into()),
             // A backup file (double-clicked in the file manager, or given by hand): the restore flow opens.
+            // An address of ours from another program: like a backup, it goes to the running Folio if there is one.
+            s if deep_link::is_link(s) => open_backup = Some(PathBuf::from(s)),
             s if file_assoc::backup_arg(s).is_some() => open_backup = file_assoc::backup_arg(s),
             s => return Err(format!("unknown argument: {s}
 {USAGE}")),
@@ -427,7 +452,7 @@ fn main() {
         eprintln!("[folio] process {pid} did not end in 30 s; going on");
     }
     let settings_dir = startup.data_dir.clone().or_else(|| paths::data_dir().ok());
-    let background = std::env::args().any(|a| a == "--background");
+    let background = autostart::started_by_the_system();
     // One Folio per data folder: a second start shows the running one and exits. Its other arguments
     // are not forwarded (see `instance.rs`). In-memory runs (--stress, --bench-open) are not instances.
     let instance_key = settings_dir.as_deref().filter(|_| !matches!(startup.source, Source::Stress(_))).map(instance::key_for);
@@ -508,7 +533,10 @@ fn main() {
     // A notebook opened by a newer Folio's format change is backed up first (folio_store calls this).
     folio_store::set_migration_backup_hook(backups::backup_before_migration);
     if let Some(p) = open_backup {
-        file_assoc::queue_open(p);
+        match p.to_str().filter(|s| deep_link::is_link(s)) {
+            Some(link) => deep_link::queue(link),
+            None => file_assoc::queue_open(p),
+        }
     }
     // Double-clicking a backup in Explorer opens Folio on it (Windows; see file_assoc.rs for the others).
     // Never during cargo test: this is the real program only.
@@ -540,6 +568,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
         // Tokens first (they register the bundled fonts); the Theme adapter follows them.
         let settings = settings_dir.as_deref().map(prefs::Settings::load).unwrap_or_default();
         folio_ui::init(cx, folio_ui::Appearance::Dark);
+        icon_pic::init(cx);
         settings.apply(folio_ui::Appearance::Dark, cx);
         theme::install(cx);
         cx.set_global(prefs::PrefsGlobal(settings));
@@ -547,10 +576,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
             let theme = cx.global::<theme::Theme>();
             diag::info("startup: fonts", &[("headings", diag::text(theme.heading.to_string())), ("text", diag::text(theme.sans.to_string())), ("mono", diag::text(theme.mono.to_string()))]);
         }
-        editor::bind_keys(cx);
-        page::bind_keys(cx);
-        canvas_view::bind_keys(cx);
-        app::bind_keys(cx);
+        keymap::bind_all(cx);
 
         crate::app_menu::install(cx);
 
@@ -589,6 +615,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
                 crash::set_gpu(window.gpu_specs());
                 let sys = prefs::system_appearance(window.appearance());
                 cx.global::<prefs::PrefsGlobal>().0.clone().apply(sys, cx);
+                prefs::follow_accent(cx);
                 window
                     .observe_window_appearance(|window, cx| {
                         let s = cx.global::<prefs::PrefsGlobal>().0.clone();
@@ -604,6 +631,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
                     cx.observe_window_activation(window, |_, window, cx| {
                         if window.is_window_active() {
                             shell::show_if_hidden(cx);
+                            prefs::follow_accent(cx);
                         }
                         // The title bar dims with the window.
                         cx.notify();
@@ -670,6 +698,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
                     g.shutdown();
                 }
                 cloud::boxes::on_quit(cx);
+                movie_view::drop_copies();
                 crash::clean_exit();
                 cx.quit();
             }
@@ -682,6 +711,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
                 g.shutdown();
             }
             cloud::boxes::on_quit(cx);
+                movie_view::drop_copies();
             crash::clean_exit();
             async {}
         })

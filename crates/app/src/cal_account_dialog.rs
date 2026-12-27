@@ -37,7 +37,7 @@ use zeroize::Zeroizing;
 use crate::acct_secrets;
 use crate::cal_accounts::{self, Chosen, Found};
 use crate::cal_connect::color_name;
-use crate::cal_model::{age_text, unpack_error};
+use crate::cal_model::unpack_error;
 use crate::calendar_view::cal_color;
 use crate::clock::Clock;
 use crate::field::{FieldEvent, TextField};
@@ -173,12 +173,7 @@ pub fn failed_step(kind: FetchErrorKind) -> usize {
     }
 }
 
-/// The calendar new events go to at first: the server's main one, else the first that can be
-/// written to, among those that are shown.
-pub fn default_pick(cals: &[(bool, bool, bool)]) -> Option<usize> {
-    // (shown, writable, primary)
-    cals.iter().position(|&(on, w, p)| on && w && p).or_else(|| cals.iter().position(|&(on, w, _)| on && w))
-}
+pub use folio_accounts::default_pick;
 
 /// "1 calendario" / "N calendarios".
 pub fn calendars_text(n: usize) -> String {
@@ -246,47 +241,23 @@ pub fn account_health(row: &AccountRow, syncing: bool, now: i64) -> (AcctHealth,
     if syncing {
         return (AcctHealth::Syncing, tr!("cal-acct-syncing"), None);
     }
-    if row.stored.status == AccountStatus::Reauth {
-        return (AcctHealth::Reauth, tr!("cal-acct-reauth"), None);
-    }
-    if let Some(d) = no_access_detail(row) {
+    if row.stored.status != AccountStatus::Reauth
+        && let Some(d) = no_access_detail(row)
+    {
         return (AcctHealth::NoAccess, no_access_title().into(), Some(d));
     }
-    let last_ok = row.sources.iter().filter_map(|s| s.last_ok_ms).max();
-    let err = row
-        .sources
-        .iter()
-        .filter(|s| s.visible)
-        .find_map(|s| s.last_error.as_deref())
-        .map(|e| unpack_error(e).1.to_string())
-        .or_else(|| (row.stored.status == AccountStatus::Error).then(|| row.stored.last_error.clone().unwrap_or_default()));
-    if let Some(e) = err {
-        let when = row.sources.iter().filter_map(|s| s.last_attempt_ms).max().map(|a| format!(" · {}", age_text(now - a))).unwrap_or_default();
-        return (AcctHealth::Error, tr!("cal-acct-sync-failed", when = when.as_str()), Some(e).filter(|e| !e.is_empty()));
-    }
-    match last_ok {
-        Some(ok) => (AcctHealth::Ok, tr!("cal-acct-up-to-date", age = age_text(now - ok)), None),
-        // Its computer has to be on to read it.
-        None if crate::syscal::is_far(row.provider()) => (AcctHealth::Never, tr!("cal-view-web-waits"), None),
-        None => (AcctHealth::Never, tr!("cal-acct-never"), None),
-    }
+    let (state, line, error) = folio_accounts::state(&row.stored, &row.sources, now);
+    let health = match state {
+        AcctState::Ok => AcctHealth::Ok,
+        AcctState::Never => AcctHealth::Never,
+        AcctState::Reauth => AcctHealth::Reauth,
+        AcctState::Error => AcctHealth::Error,
+    };
+    (health, line, error)
 }
 
-/// Whether `new` (just signed in) is an account this notebook already has: the same kind of
-/// account, the same user and the same server address. Connecting it twice would show every
-/// event twice.
-pub fn already_connected(existing: &[Account], new: &Account) -> bool {
-    if crate::syscal::is_system(&new.provider) {
-        // There is one system: connecting it twice would show every event twice.
-        return existing.iter().any(|a| crate::syscal::is_system(&a.provider));
-    }
-    let key = |a: &Account| {
-        let url = a.config.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().trim_end_matches('/').to_lowercase();
-        (a.provider.clone(), cal_accounts::account_user(a).trim().to_lowercase(), url)
-    };
-    let k = key(new);
-    existing.iter().any(|a| key(a) == k)
-}
+use folio_accounts::State as AcctState;
+pub use folio_accounts::already_connected;
 
 /// Why the system calendar could not be read when connecting it (or checking it again).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -706,12 +677,13 @@ impl CalAccountDialog {
     /// browser and wait for it in the background; then list the calendars (or, when signing in
     /// again, keep the new session of the same account).
     fn ms_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(service) = crate::cal_oauth::Service::of(&self.provider) else { return };
         self.stop_browser();
         self.error = None;
         self.failed_at = None;
         self.token += 1;
         let token = self.token;
-        let lb = match crate::ms_oauth::Loopback::bind() {
+        let lb = match crate::cal_oauth::Loopback::bind() {
             Ok(lb) => lb,
             Err(e) => {
                 crate::diag::error("accounts: could not open the local port for sign-in", &[("error", crate::diag::err(&e))]);
@@ -726,11 +698,11 @@ impl CalAccountDialog {
             _ => None,
         };
         let reauth_flag = hint.is_some();
-        let redirect = lb.redirect_uri();
-        let pkce = crate::ms_oauth::Pkce::new();
-        let state = crate::ms_oauth::random_state();
-        let url = crate::ms_oauth::authorize_url(&redirect, &state, &pkce.challenge, hint.as_deref());
-        crate::diag::info("accounts: opening the browser to sign in to Microsoft", &[("reauthenticating", reauth_flag.into())]);
+        let redirect = lb.redirect_uri(service);
+        let pkce = crate::cal_oauth::Pkce::new();
+        let state = crate::cal_oauth::random_state();
+        let url = crate::cal_oauth::authorize_url(service, &redirect, &state, &pkce.challenge, hint.as_deref());
+        crate::diag::info("accounts: opening the browser to sign in", &[("service", service.word().into()), ("reauthenticating", reauth_flag.into())]);
         crate::kinds::open_url(cx, &url);
         self.ms_url = Some(url);
         let stop = Arc::new(AtomicBool::new(false));
@@ -745,10 +717,10 @@ impl CalAccountDialog {
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
-                    use crate::ms_oauth::SignInError as E;
-                    let code = lb.wait(&state, &stop, crate::ms_oauth::WAIT)?;
+                    use crate::cal_oauth::SignInError as E;
+                    let code = lb.wait(service, &state, &stop, crate::cal_oauth::WAIT)?;
                     let now = Clock::now().now_ms;
-                    let tokens = crate::ms_oauth::exchange_code(cal_accounts::http(), &code, &pkce.verifier, &redirect, now)
+                    let tokens = crate::cal_oauth::exchange_code(service, cal_accounts::http(), &code, &pkce.verifier, &redirect, now)
                         .map_err(|e| E::Failed(cal_accounts::sign_in_message(&provider, &e)))?;
                     if let Some(account) = reauth {
                         cal_accounts::reauth_oauth(&reg, &writer, &db, &account, tokens).map_err(|e| E::Failed(cal_accounts::sign_in_message(&provider, &e)))?;
@@ -765,27 +737,27 @@ impl CalAccountDialog {
                 }
                 this.ms_stop = None;
                 match &res {
-                    Ok(None) => crate::diag::info("accounts: Microsoft session renewed", &[]),
-                    Ok(Some((f, _, _))) => crate::diag::info("accounts: Microsoft session started", &[("calendars", f.calendars.len().into())]),
-                    Err(e) => crate::diag::debug("accounts: the Microsoft flow ended without a session", &[("result", crate::diag::text(format!("{e:?}")))]),
+                    Ok(None) => crate::diag::info("accounts: session renewed", &[("service", service.word().into())]),
+                    Ok(Some((f, _, _))) => crate::diag::info("accounts: session started", &[("service", service.word().into()), ("calendars", f.calendars.len().into())]),
+                    Err(e) => crate::diag::debug("accounts: the browser flow ended without a session", &[("service", service.word().into()), ("result", crate::diag::text(format!("{e:?}")))]),
                 }
                 match res {
                     Ok(None) => this.reauth_done(cx),
                     Ok(Some((found, _, existing))) if already_connected(&existing, &found.account) => {
-                        crate::ms_oauth::forget_access(&found.account.id);
+                        crate::cal_oauth::forget_access(&found.account.id);
                         drop(found);
                         this.error = Some(tr!("cal-acct-err-already"));
                         this.error_epoch += 1;
                         this.go(Step::Form, true, cx);
                     }
                     Ok(Some((found, used, _))) => this.signed_in(found, used, cx),
-                    Err(crate::ms_oauth::SignInError::AdminApproval) => {
+                    Err(crate::cal_oauth::SignInError::AdminApproval) => {
                         this.copied = false;
                         this.go(Step::Admin, false, cx);
                     }
-                    Err(crate::ms_oauth::SignInError::Stopped) => this.go(Step::Form, true, cx),
+                    Err(crate::cal_oauth::SignInError::Stopped) => this.go(Step::Form, true, cx),
                     Err(e) => {
-                        this.error = Some(e.message());
+                        this.error = Some(e.message(service));
                         this.error_epoch += 1;
                         this.go(Step::Form, true, cx);
                     }
@@ -1298,7 +1270,7 @@ impl CalAccountDialog {
             (Purpose::Configure, _) => provider_name(&self.provider).into(),
             (_, Step::Pick | Step::Saving) if self.is_system() => tr!("cal-acct-sub-system-pick", provider = provider_name(&self.provider)),
             (Purpose::Reauth(_), _) if self.provider == "icloud" => tr!("cal-acct-sub-icloud-reauth"),
-            (Purpose::Reauth(s), _) if self.provider == "microsoft" => s.account.display.clone(),
+            (Purpose::Reauth(s), _) if cal_accounts::is_oauth(&self.provider) => s.account.display.clone(),
             (Purpose::Reauth(_), _) => tr!("cal-acct-sub-server-reauth"),
             (_, Step::Pick | Step::Saving) => {
                 let who = self.found.as_ref().map(|f| f.account.display.clone()).unwrap_or_default();
@@ -1306,6 +1278,7 @@ impl CalAccountDialog {
             }
             _ if self.provider == "icloud" => tr!("cal-acct-sub-icloud"),
             _ if self.provider == "microsoft" => tr!("cal-acct-sub-microsoft"),
+            _ if self.provider == "google" => tr!("cal-acct-google-sub"),
             _ if self.is_system() => tr!("cal-acct-readonly"),
             _ => tr!("cal-acct-sub-caldav"),
         }
@@ -1323,14 +1296,14 @@ impl CalAccountDialog {
         let mut col = div().flex().flex_col().gap(t.space_3);
         if reauth {
             col = col.child(Callout::new().tone(CalloutTone::Warning).icon(IconName::TriangleAlert).text(
-                folio_i18n::tr_static!("cal-acct-ms-reauth"),
+                if self.provider == "google" { folio_i18n::tr_static!("cal-acct-google-reauth") } else { folio_i18n::tr_static!("cal-acct-ms-reauth") },
             ));
         }
         col = col.child(
             div()
                 .text_size(t.text_sm)
                 .text_color(t.text_secondary)
-                .child(folio_i18n::tr_static!("cal-acct-ms-intro")),
+                .child(if self.provider == "google" { folio_i18n::tr_static!("cal-acct-google-intro") } else { folio_i18n::tr_static!("cal-acct-ms-intro") }),
         );
         let perms = [
             tr!("cal-acct-ms-perm-read"),
@@ -1349,9 +1322,14 @@ impl CalAccountDialog {
                 .child(div().min_w_0().child(text));
             ul = ul.child(stagger(li, replay_id(format!("acct-perm-{i}"), self.step_epoch), t, i, Duration::from_millis(60), t.motion_base));
         }
-        let go = Button::new("acct-ms-go", if reauth { folio_i18n::tr_static!("cal-acct-ms-go-reauth") } else { folio_i18n::tr_static!("cal-acct-ms-go") })
+        let go = Button::new("acct-ms-go", match (reauth, self.provider == "google") {
+            (true, true) => folio_i18n::tr_static!("cal-acct-google-go-reauth"),
+            (true, false) => folio_i18n::tr_static!("cal-acct-ms-go-reauth"),
+            (false, true) => folio_i18n::tr_static!("cal-acct-google-go"),
+            (false, false) => folio_i18n::tr_static!("cal-acct-ms-go"),
+        })
             .primary()
-            .icon(IconName::BrandMicrosoft)
+            .icon(provider_icon(&self.provider))
             .on_click(cx.listener(|this, _, window, cx| this.ms_go(window, cx)));
         col.child(ul).child(div().pt(t.space_1).flex().justify_center().child(go)).children(self.error_note(t)).into_any_element()
     }
@@ -1431,7 +1409,7 @@ impl CalAccountDialog {
             .variant(if self.copied { ButtonVariant::Primary } else { ButtonVariant::Outline })
             .icon(if self.copied { IconName::Check } else { IconName::Copy })
             .on_click(cx.listener(|this, _, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::ms_oauth::admin_consent_url()));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::cal_oauth::admin_consent_url()));
                 this.copied = true;
                 cx.notify();
             }));
@@ -1568,7 +1546,7 @@ impl CalAccountDialog {
                 IconName::RefreshCw,
                 t.info,
                 tr!("cal-acct-browser-title"),
-                tr!("cal-acct-browser-text"),
+                if self.provider == "google" { tr!("cal-acct-google-browser") } else { tr!("cal-acct-browser-text") },
             ),
             _ if self.is_system() && !crate::wording::system_calendar_prompt().is_empty() => (
                 IconName::RefreshCw,
@@ -1920,13 +1898,18 @@ impl CalAccountDialog {
                 let sw = Switch::new("acct-share", on).on_change(move |v, _, cx| me.update(cx, |this, cx| this.set_share(v, cx)));
                 d.child(div().h(px(1.)).bg(t.border_subtle)).child(setting(folio_i18n::tr_static!("cal-acct-share"), folio_i18n::tr_static!("cal-acct-share-desc"), sw.into_any_element()))
             })
-            .when(self.provider == "microsoft", |d| {
+            .when(cal_accounts::is_oauth(&self.provider), |d| {
+                let (what, about) = if self.provider == "google" {
+                    (folio_i18n::tr_static!("cal-acct-google-meet"), folio_i18n::tr_static!("cal-acct-google-meet-desc"))
+                } else {
+                    (folio_i18n::tr_static!("cal-acct-teams"), folio_i18n::tr_static!("cal-acct-teams-desc"))
+                };
                 let on = teams_on(&row.stored.account);
                 let me = cx.entity();
                 let check = Checkbox::new("acct-teams", on).on_change(move |v, _, cx| me.update(cx, |this, cx| this.set_teams(v, cx)));
                 d.child(div().h(px(1.)).bg(t.border_subtle)).child(setting(
-                    folio_i18n::tr_static!("cal-acct-teams"),
-                    folio_i18n::tr_static!("cal-acct-teams-desc"),
+                    what,
+                    about,
                     check.into_any_element(),
                 ))
             });

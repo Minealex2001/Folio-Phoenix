@@ -1,4 +1,4 @@
-//! Export a page, a page with its subpages, or the whole notebook as Markdown, HTML or PDF, into a
+//! Export a page, a page with its subpages, or the whole notebook as Markdown, HTML, PDF or plain text, into a
 //! folder or a ZIP. The folder tree mirrors the page tree: a page with subpages is `Name.md` plus a
 //! folder `Name/` holding the subpages; attachments go to `adjuntos/` (`attachments/` in English) at the top.
 //!
@@ -25,6 +25,7 @@ pub enum ExportFormat {
     Markdown,
     Html,
     Pdf,
+    Text,
 }
 
 impl ExportFormat {
@@ -35,6 +36,7 @@ impl ExportFormat {
             ids::EXPORT_MARKDOWN => Some(ExportFormat::Markdown),
             ids::EXPORT_HTML => Some(ExportFormat::Html),
             ids::EXPORT_PDF => Some(ExportFormat::Pdf),
+            ids::EXPORT_TEXT => Some(ExportFormat::Text),
             _ => None,
         }
     }
@@ -46,6 +48,7 @@ impl ExportFormat {
             ExportFormat::Markdown => ids::EXPORT_MARKDOWN,
             ExportFormat::Html => ids::EXPORT_HTML,
             ExportFormat::Pdf => ids::EXPORT_PDF,
+            ExportFormat::Text => ids::EXPORT_TEXT,
         }
     }
 
@@ -54,6 +57,7 @@ impl ExportFormat {
             ExportFormat::Markdown => ".md",
             ExportFormat::Html => ".html",
             ExportFormat::Pdf => ".pdf",
+            ExportFormat::Text => ".txt",
         }
     }
 }
@@ -533,8 +537,8 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
             let bytes: Vec<u8> = match opts.format {
                 ExportFormat::Markdown => {
                     let mut fm: Vec<(String, Value)> = vec![("title".into(), Value::String(e.title.clone())), ("id".into(), Value::String(e.id.clone()))];
-                    if let Some(em) = &e.emoji {
-                        fm.push(("emoji".into(), Value::String(em.clone())));
+                    if let Some(em) = folio_core::icon::text(e.emoji.as_deref()) {
+                        fm.push(("emoji".into(), Value::String(em.to_string())));
                     }
                     let (c, u) = page_times(e, times.get(&e.id));
                     if let Some(c) = c {
@@ -571,6 +575,7 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
                     s.into_bytes()
                 }
                 ExportFormat::Html => crate::html::page(&e.title, e.emoji.as_deref(), &blocks, &mut links).into_bytes(),
+                ExportFormat::Text => crate::txt::page(&e.title, &crate::mdout::render(&blocks, &mut links)).into_bytes(),
                 ExportFormat::Pdf => {
                     if pdf_fonts.is_none() {
                         pdf_fonts = Some(crate::pdf::Fonts::load()?);
@@ -594,6 +599,10 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
             progress.step();
         }
         // Attachments, streamed (decrypted on the fly for encrypted notebooks).
+        // (plain text names them and does not bring them)
+        if opts.format == ExportFormat::Text {
+            assets.chosen.clear();
+        }
         let chosen: Vec<(String, Vec<String>)> = assets.chosen.iter().map(|(h, p)| (h.clone(), p.clone())).collect();
         progress.stage(&tr!("store-export-stage-attachments"), chosen.len());
         for (h, p) in chosen {
@@ -640,6 +649,7 @@ fn note_kinds(blocks: &[Block], f: ExportFormat, t: &mut Tally) {
             (ExportFormat::Markdown, "callout") => tr!("store-export-kind-callout-md"),
             (_, "kanban") => tr!("store-export-kind-kanban-other"),
             (_, "meeting_note") => tr!("store-export-kind-meeting-other"),
+            (ExportFormat::Text, "image" | "file" | "audio" | "video" | "drive") => tr!("store-export-kind-files-text"),
             (ExportFormat::Pdf, "audio" | "video") => tr!("store-export-kind-media-pdf"),
             (ExportFormat::Html | ExportFormat::Pdf, "toc" | "breadcrumb") => tr!("store-export-kind-toc-omitted"),
             _ => continue,

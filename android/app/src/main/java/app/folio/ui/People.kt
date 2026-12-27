@@ -61,7 +61,7 @@ import kotlinx.coroutines.launch
 
 /** The colour of a person of the notebook, by its order in it: those of the desktop. */
 @Composable
-private fun personColor(i: Int): Color {
+internal fun personColor(i: Int): Color {
     val all = Colors.accents(colors.content.red < .5f)
     return listOf(all.getValue("violet"), colors.info, colors.warning, colors.accent, colors.danger)[i % 5]
 }

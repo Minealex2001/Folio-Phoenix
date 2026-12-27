@@ -107,6 +107,8 @@ const MAX_SNAPSHOT_PLAIN: usize = 2 * 1024 * 1024 * 1024 - 1;
 /// Bytes of documents that go in at a time in a notebook being made.
 // (in the browser it shares the thread with the screen, and a phone is slow)
 const JOIN_PART: usize = if cfg!(target_arch = "wasm32") { 32 * 1024 } else { 128 * 1024 };
+/// Bytes of what a reader says that go at a time (`crates/cloud-server`, `MAX_TALK`).
+const TALK_PART: usize = 64 * 1024;
 const MAX_BLOB_PLAIN: usize = 512 * 1024 * 1024;
 
 /// How long attachments go up before changes and the other notebooks have their turn.
@@ -450,6 +452,8 @@ pub enum SyncEvent {
         memory: bool,
         /// This account's known voices, or the speakers of its meetings, changed.
         voices: bool,
+        /// Somebody said something: a comment or the chat.
+        talk: bool,
         /// Calendar accounts deleted on another device: their id, and where this one kept their password or token.
         accounts_gone: BTreeSet<(String, String)>,
     },
@@ -515,6 +519,8 @@ pub struct Engine {
     tickets: AtomicU64,
     status: watch::Receiver<SyncStatus>,
     events: broadcast::Sender<SyncEvent>,
+    /// Listening since before it began, until [`Engine::first_events`] takes it.
+    first: Mutex<Option<broadcast::Receiver<SyncEvent>>>,
     /// For the work on a notebook that needs no connection ([`crate::mailbox`]).
     pub(crate) device: Arc<Device>,
     pub(crate) cfg: Arc<EngineConfig>,
@@ -524,7 +530,7 @@ impl Engine {
     pub fn start<T: Transport>(transport: T, device: Arc<Device>, cfg: EngineConfig) -> Engine {
         let (cmd, rx) = mpsc::unbounded_channel();
         let (status_tx, status) = watch::channel(SyncStatus { state: SyncState::Connecting, conflicts: 0, notebooks: BTreeMap::new() });
-        let (events, _) = broadcast::channel(EVENTS_BUFFER);
+        let (events, first) = broadcast::channel(EVENTS_BUFFER);
         let (urgent, waiting) = watch::channel(0);
         let urgent = Arc::new(urgent);
         let (device2, cfg2) = (device.clone(), Arc::new(cfg.clone()));
@@ -553,7 +559,7 @@ impl Engine {
             posts: HashMap::new(),
         };
         rt::spawn(core.run(rx));
-        Engine { cmd, urgent, tickets: AtomicU64::new(0), status, events, device: device2, cfg: cfg2 }
+        Engine { cmd, urgent, tickets: AtomicU64::new(0), status, events, first: Mutex::new(Some(first)), device: device2, cfg: cfg2 }
     }
 
     fn send(&self, c: Cmd) -> Result<()> {
@@ -602,6 +608,13 @@ impl Engine {
 
     pub fn status(&self) -> watch::Receiver<SyncStatus> {
         self.status.clone()
+    }
+
+    /// Events since the engine began, for whoever started it: it may be connected, and have said so, before anyone
+    /// listens. Only once; then, [`Engine::events`].
+    pub fn first_events(&self) -> broadcast::Receiver<SyncEvent> {
+        let first = self.first.lock().unwrap_or_else(|e| e.into_inner()).take();
+        first.unwrap_or_else(|| self.events())
     }
 
     /// Events from now on. The receiver ends (`RecvError::Closed`) when the engine stops; it does
@@ -938,6 +951,8 @@ struct InFlight {
     upto_seq: i64,
     /// Only a part of that entry ([`folio_store::OutboxBatch::part`]).
     part: Option<Vec<u8>>,
+    /// What a reader says ([`folio_store::Store::talk_out`]).
+    talk: bool,
     sealed: Vec<u8>,
     sent: bool,
 }
@@ -1346,7 +1361,7 @@ impl Nb {
             let rep = blocking(&self.store, move |s| s.sync_own_after(*key, before)).await?;
             self.events_at = None;
             if rep.memory || rep.calendar || rep.voices || !rep.chats.is_empty() {
-                ctx.emit(SyncEvent::Applied { notebook: id, pages: BTreeSet::new(), tree: false, calendar: rep.calendar, settings: false, chats: rep.chats, memory: rep.memory, voices: rep.voices, accounts_gone: rep.accounts_gone });
+                ctx.emit(SyncEvent::Applied { notebook: id, pages: BTreeSet::new(), tree: false, calendar: rep.calendar, settings: false, chats: rep.chats, memory: rep.memory, voices: rep.voices, talk: rep.talk, accounts_gone: rep.accounts_gone });
             }
         }
         Ok(())
@@ -1372,7 +1387,7 @@ impl Nb {
         Some(match &self.verified {
             None => true,
             Some(v) => {
-                let late = v.device(&h.device).is_some_and(|(_, d)| d.last_counter.is_some_and(|l| h.kind == Kind::Batch && h.counter > l));
+                let late = v.device(&h.device).is_some_and(|(_, d)| d.last_counter.is_some_and(|l| h.kind.is_batch() && h.counter > l));
                 let ahead = h.kind == Kind::Snapshot && h.counter > v.head;
                 v.device(&h.device).is_none() || late || ahead || (!self.keyring.contains_key(&h.epoch) && h.epoch > v.roster.epoch())
             }
@@ -1385,12 +1400,12 @@ impl Nb {
         if h.kind != kind || h.notebook != self.id {
             return Err("sealed for another kind or notebook".into());
         }
-        if kind == Kind::Batch && h.device == ctx.device.id() && !self.joining {
+        if kind.is_batch() && h.device == ctx.device.id() && !self.joining {
             return Ok(Opened::Own);
         }
         let v = self.verified.as_ref().ok_or("no verified roster")?;
         let Some((account, device)) = v.device(&h.device) else { return Err("sealed by a device that is not in a member's signed device list".into()) };
-        if kind == Kind::Batch && device.last_counter.is_some_and(|l| h.counter > l) {
+        if kind.is_batch() && device.last_counter.is_some_and(|l| h.counter > l) {
             return Err("sealed by a device after it was removed from its account".into());
         }
         let r = &v.roster;
@@ -1398,7 +1413,7 @@ impl Nb {
         match kind {
             Kind::Attachment if role.is_none() => return Err("sealed by an account that was not a member in that epoch".into()),
             Kind::Attachment => {}
-            Kind::Presence if role.is_some() => {}
+            Kind::Presence | Kind::Talk if role.is_some() => {}
             _ if !role.is_some_and(Role::may_write) => return Err("sealed by an account that could not write in that epoch".into()),
             _ => {}
         }
@@ -1444,14 +1459,20 @@ impl Nb {
         if seq <= self.cursor || self.seen.contains(&seq) {
             return Ok(());
         }
-        match self.check_and_open(ctx, sealed, Kind::Batch, Some(seq), MAX_BATCH_PLAIN).await? {
+        let kind = seal::parse(sealed).ok().map(|p| p.header.kind).filter(|k| k.is_batch()).unwrap_or(Kind::Batch);
+        match self.check_and_open(ctx, sealed, kind, Some(seq), MAX_BATCH_PLAIN).await? {
             Ok(Opened::Own) => {}
             Ok(Opened::Plain { device, counter, epoch, plain }) => match self.counters.check(device, counter) {
                 Err(r) => folio_log::warn("sync: batch refused", &[("seq", (seq as i64).into()), ("reason", folio_log::text(r.to_string()))]),
                 Ok(()) => {
                     let n = plain.len();
                     let writers = member_ids(self.verified.as_ref().map(|v| v.roster.writers_at(epoch)).unwrap_or_default());
-                    let rep = blocking(&self.store, move |s| s.crdt_import_with(&plain, ImportAuth::Writers(&writers))).await?;
+                    let sender = self.verified.as_ref().and_then(|v| v.device(&device)).map(|(a, _)| a.to_string()).unwrap_or_default();
+                    let rep = blocking(&self.store, move |s| {
+                        let speakers = HashSet::from([sender.clone()]);
+                        s.crdt_import_with(&plain, if kind == Kind::Talk { ImportAuth::Talk(&sender) } else { ImportAuth::Shared { writers: &writers, speakers: &speakers } })
+                    })
+                    .await?;
                     if !rep.rejected.is_empty() {
                         folio_log::warn("sync: documents refused by the store", &[("seq", (seq as i64).into()), ("docs", rep.rejected.len().into())]);
                     }
@@ -1464,8 +1485,8 @@ impl Nb {
                         self.events_at = None;
                     }
                     self.versions.hear();
-                    if rep.tree || rep.calendar || rep.settings || rep.memory || rep.voices || !rep.chats.is_empty() || !rep.pages.is_empty() {
-                        ctx.emit(SyncEvent::Applied { notebook: self.id, pages: rep.pages.clone(), tree: rep.tree, calendar: rep.calendar, settings: rep.settings, chats: rep.chats, memory: rep.memory, voices: rep.voices, accounts_gone: rep.accounts_gone });
+                    if rep.talk || rep.tree || rep.calendar || rep.settings || rep.memory || rep.voices || !rep.chats.is_empty() || !rep.pages.is_empty() {
+                        ctx.emit(SyncEvent::Applied { notebook: self.id, pages: rep.pages.clone(), tree: rep.tree, calendar: rep.calendar, settings: rep.settings, chats: rep.chats, memory: rep.memory, voices: rep.voices, talk: rep.talk, accounts_gone: rep.accounts_gone });
                     }
                     folio_log::debug("sync: batch applied", &[("seq", (seq as i64).into()), ("bytes", n.into()), ("rows", rep.rows_changed.into())]);
                 }
@@ -1487,6 +1508,7 @@ impl Nb {
         match self.check_and_open(ctx, &sealed, Kind::Snapshot, None, MAX_SNAPSHOT_PLAIN).await? {
             Ok(Opened::Plain { plain, epoch, .. }) => {
                 let writers = member_ids(self.verified.as_ref().map(|v| v.roster.writers_up_to(epoch)).unwrap_or_default());
+                let speakers = member_ids(self.verified.as_ref().map(|v| v.roster.members_up_to(epoch)).unwrap_or_default());
                 let mut parts = vec![plain];
                 if self.joining {
                     // A browser has one thread for this and for what is on the screen. What is made here is thrown
@@ -1509,18 +1531,22 @@ impl Nb {
                 };
                 for part in parts {
                     tell(part.len());
-                    let w = writers.clone();
-                    docs += blocking(&self.store, move |s| s.crdt_import_with(&part, ImportAuth::Writers(&w))).await?.docs;
+                    let (w, sp) = (writers.clone(), speakers.clone());
+                    docs += blocking(&self.store, move |s| s.crdt_import_with(&part, ImportAuth::Shared { writers: &w, speakers: &sp })).await?.docs;
                 }
                 tell(last.len());
+                let joining = self.joining;
                 let (rep, mut pages) = blocking(&self.store, move |s| {
-                    let rep = s.crdt_import_with(&last, ImportAuth::Writers(&writers))?;
+                    let rep = s.crdt_import_with(&last, ImportAuth::Shared { writers: &writers, speakers: &speakers })?;
+                    if joining {
+                        s.talk_mark_all_read()?;
+                    }
                     let all: BTreeSet<String> = s.page_tree()?.into_iter().map(|e| e.meta.id).collect();
                     Ok((rep, all))
                 })
                 .await?;
                 pages.extend(rep.pages.iter().cloned());
-                ctx.emit(SyncEvent::Applied { notebook: self.id, pages, tree: true, calendar: rep.calendar, settings: rep.settings, chats: rep.chats, memory: rep.memory, voices: rep.voices, accounts_gone: rep.accounts_gone });
+                ctx.emit(SyncEvent::Applied { notebook: self.id, pages, tree: true, calendar: rep.calendar, settings: rep.settings, chats: rep.chats, memory: rep.memory, voices: rep.voices, talk: rep.talk, accounts_gone: rep.accounts_gone });
                 self.conflicts = rep.conflicts;
                 self.want_blobs = true;
                 self.events_at = None;
@@ -1894,7 +1920,7 @@ impl Nb {
         };
         if took > 0 {
             folio_log::debug("sync: calendars read by another device", &[("calendars", took.into()), ("ms", folio_log::since(started))]);
-            ctx.emit(SyncEvent::Applied { notebook: self.id, pages: BTreeSet::new(), tree: false, calendar: true, settings: false, chats: BTreeSet::new(), memory: false, voices: false, accounts_gone: BTreeSet::new() });
+            ctx.emit(SyncEvent::Applied { notebook: self.id, pages: BTreeSet::new(), tree: false, calendar: true, settings: false, chats: BTreeSet::new(), memory: false, voices: false, talk: false, accounts_gone: BTreeSet::new() });
         }
         r?;
         self.joint(ctx, writes, started).await?;
@@ -1939,7 +1965,7 @@ impl Nb {
             }
         }
         if changed {
-            ctx.emit(SyncEvent::Applied { notebook: self.id, pages: BTreeSet::new(), tree: false, calendar: true, settings: false, chats: BTreeSet::new(), memory: false, voices: false, accounts_gone: BTreeSet::new() });
+            ctx.emit(SyncEvent::Applied { notebook: self.id, pages: BTreeSet::new(), tree: false, calendar: true, settings: false, chats: BTreeSet::new(), memory: false, voices: false, talk: false, accounts_gone: BTreeSet::new() });
         }
         lost?;
         while writes && started.elapsed() < BLOB_TURN {
@@ -2372,9 +2398,9 @@ impl Nb {
         self.calendars(ctx, writes).await?;
         self.quill_index(ctx, writes).await?;
         self.list_versions(ctx).await?;
-        // A reader's device takes the attachments (above) and sends nothing.
+        // A reader's device takes the attachments (above) and sends only what its person says.
         if !writes {
-            return Ok(());
+            return self.push_talk(ctx, tx, limits).await;
         }
         let sweep = self.sweep.is_some() || self.blob_retry.map_or(!self.swept, |t| Instant::now() >= t);
         if sweep {
@@ -2420,7 +2446,28 @@ impl Nb {
         }
         ctx.send(tx, ClientMsg::Push { notebook: self.id, batch: sealed.clone() }).await?;
         folio_log::debug("sync: batch pushed", &[("entries", b.entries.into()), ("bytes", sealed.len().into()), ("counter", (counter as i64).into()), ("part", b.part.is_some().into())]);
-        self.in_flight = Some(InFlight { counter, upto_seq: b.upto_seq, part: b.part, sealed, sent: true });
+        self.in_flight = Some(InFlight { counter, upto_seq: b.upto_seq, part: b.part, talk: false, sealed, sent: true });
+        Ok(())
+    }
+
+    async fn push_talk<T: Transport>(&mut self, ctx: &Ctx<'_, T>, tx: &mpsc::Sender<ClientMsg>, limits: &Limits) -> Result<()> {
+        let member = self.verified.as_ref().is_some_and(|v| v.roster.member(&ctx.account).is_some_and(|m| m.role_now(&v.roster).is_some()));
+        if ctx.server_minor < wire::MINOR_TALK || !member {
+            return Ok(());
+        }
+        let Some((env, upto_seq)) = blocking(&self.store, |s| s.talk_out(TALK_PART)).await? else {
+            self.went_well(Step::Push);
+            return Ok(());
+        };
+        let Some(keys) = self.current_keys() else { return Ok(()) };
+        let counter = ctx.device.next_counter()?;
+        let sealed = ctx.seal(Kind::Talk, keys, counter, Vec::new(), env).await?;
+        if sealed.len() as u64 > limits.max_batch_bytes {
+            return Ok(());
+        }
+        ctx.send(tx, ClientMsg::Push { notebook: self.id, batch: sealed.clone() }).await?;
+        folio_log::debug("sync: talk pushed", &[("bytes", sealed.len().into())]);
+        self.in_flight = Some(InFlight { counter, upto_seq, part: None, talk: true, sealed, sent: true });
         Ok(())
     }
 
@@ -2916,8 +2963,9 @@ impl<T: Transport> Core<T> {
                     let nb = &mut self.nbs[i];
                     if let Some(f) = nb.in_flight.take_if(|f| f.counter == *counter) {
                         nb.mark_seen(*seq);
-                        let (upto, part) = (f.upto_seq, f.part);
+                        let (upto, part, talk) = (f.upto_seq, f.part, f.talk);
                         let r = blocking(&nb.store, move |s| match &part {
+                            _ if talk => s.talk_out_acked(upto),
                             Some(p) => s.sync_outbox_part_acked(upto, p),
                             None => s.sync_outbox_acked(upto).map(|_| ()),
                         })
@@ -3182,7 +3230,7 @@ mod tests {
                 break ev;
             }
         };
-        assert_eq!(ev, SyncEvent::Applied { notebook: nb, pages: BTreeSet::from([page.clone()]), tree: false, calendar: false, settings: false, chats: BTreeSet::new(), memory: false, voices: false, accounts_gone: BTreeSet::new() });
+        assert_eq!(ev, SyncEvent::Applied { notebook: nb, pages: BTreeSet::from([page.clone()]), tree: false, calendar: false, settings: false, chats: BTreeSet::new(), memory: false, voices: false, talk: false, accounts_gone: BTreeSet::new() });
         // A new page on A: a tree change on B.
         let p2 = sa.lock().unwrap().create_page(None, "Second").unwrap().id;
         ea.nudge();

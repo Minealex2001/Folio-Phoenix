@@ -46,6 +46,7 @@
 //! - pagemeta.rs: `set_page_field`, `create_folder`, `dissolve_folder`
 //! - sections.rs: `ensure_sections` (only when it has something to do), `create_section`, `delete_section`
 //! - links.rs: `link_unlinked_mention`
+//! - templates.rs: `put_template`, `rename_template`, `delete_template`, `use_template`
 //! - attachments.rs: `add_attachment_bytes`, `add_attachment_file`, `add_attachment_ref`,
 //!   `remove_attachment_ref`, `remove_block_attachment_refs`, `import_v1_attachments`
 //! - trashops.rs: `restore_trashed_page`
@@ -79,6 +80,8 @@
 //!
 //! **ManageMembers** (owner): `add_member`, `set_role`, `remove_member`, `transfer_ownership`
 //! (members.rs). **Leave** (editor, reader): `leave`.
+//!
+//! **Comment** (every member): `talk_say`, `talk_edit`, `talk_delete`, `talk_put_back`, `talk_settle` (talk.rs)
 //!
 //! **QuillData** (everyone: a reader may ask Quill; changes Quill makes to pages go through the
 //! page methods above and are checked there):
@@ -162,7 +165,7 @@ impl fmt::Display for Role {
 pub enum Action {
     /// Read pages, search, export.
     Read,
-    /// Comment (when comments exist).
+    /// Comment and write in the chat.
     Comment,
     /// Create, edit, move and trash pages and blocks (and the rest of the notebook's content).
     Edit,
@@ -295,7 +298,8 @@ mod tests {
     /// method cannot be added without classifying it here.
     #[test]
     fn every_writing_method_checks() {
-        const EXEMPT: &[&str] = &["set_actor", "set_key_jitter"];
+        // (`mend_search` only builds an index again from what the notebook holds)
+        const EXEMPT: &[&str] = &["set_actor", "set_key_jitter", "mend_search", "take_synced"];
         let files: &[(&str, &str)] = &[
             ("attachments.rs", include_str!("attachments.rs")),
             ("backup.rs", include_str!("backup.rs")),
@@ -321,6 +325,8 @@ mod tests {
             ("readable.rs", include_str!("readable.rs")),
             ("search.rs", include_str!("search.rs")),
             ("secrets.rs", include_str!("secrets.rs")),
+            ("synced.rs", include_str!("synced.rs")),
+            ("templates.rs", include_str!("templates.rs")),
             ("sections.rs", include_str!("sections.rs")),
             ("store.rs", include_str!("store.rs")),
             ("trash.rs", include_str!("trash.rs")),

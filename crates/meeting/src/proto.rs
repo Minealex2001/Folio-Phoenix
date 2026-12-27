@@ -49,17 +49,22 @@ pub fn speaker_label(n: usize) -> String {
 /// language they were written in).
 pub fn is_generic_speaker(name: &str) -> bool {
     let name = name.trim();
-    ["Hablante ", "Speaker "].iter().any(|p| name.strip_prefix(p).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+    let n = name.chars().filter(char::is_ascii_digit).collect::<String>().parse::<usize>();
+    n.is_ok_and(|n| {
+        let mut a = folio_i18n::__FluentArgs::new();
+        a.set("n", folio_i18n::__arg(n));
+        folio_i18n::Lang::ALL.iter().any(|l| folio_i18n::tr_in(*l, "meet-lib-speaker", Some(&a)) == name)
+    })
 }
 
 /// «Tú» / “You”: the microphone track's name, in whichever language the transcript was written.
 pub fn is_you(name: &str) -> bool {
-    matches!(name.trim(), "Tú" | "You")
+    folio_i18n::Lang::ALL.iter().any(|l| folio_i18n::tr_in(*l, "meet-lib-lane-you", None) == name.trim())
 }
 
 /// «Otros» / “Others”: the system track's name when speakers are not separated.
 pub fn is_others(name: &str) -> bool {
-    matches!(name.trim(), "Otros" | "Others")
+    folio_i18n::Lang::ALL.iter().any(|l| folio_i18n::tr_in(*l, "meet-lib-lane-others", None) == name.trim())
 }
 
 /// Which track a line or a level comes from. The microphone is "Tú", the system output "Otros".

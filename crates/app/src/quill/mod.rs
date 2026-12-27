@@ -35,6 +35,9 @@ pub mod mascot;
 pub mod meeting;
 mod dictation;
 pub mod draw;
+pub mod plan_view;
+pub mod flows_view;
+pub mod live_help;
 // Several connections and models: the chip's menu, using and removing connections.
 mod cloud_ui;
 mod connections;
@@ -70,8 +73,7 @@ pub(crate) mod settings_usage;
 pub(crate) mod setup;
 mod setup_copilot;
 mod temporary;
-pub mod prices;
-pub mod usage;
+pub use folio_quill::usage;
 pub mod suggest;
 // Quill inside the editor (proposals on a selection, an empty line, `/quill`): logic and its hub glue.
 pub mod inline;
@@ -121,6 +123,7 @@ impl Quill {
         let settings = mk(Place::Settings, cx);
         cx.set_global(SettingsPane(settings.clone()));
         let (mcp, mcp_dialogs) = mcp_glue::create(hub.clone(), cx);
+        ext_mcp::install();
         settings_ext_mcp::install(hub.clone(), cx);
         settings_web::install(hub.clone(), cx);
         Self { hub, panel, full, overlays, corner, settings, mcp, mcp_dialogs }

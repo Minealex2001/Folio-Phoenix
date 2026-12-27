@@ -1,0 +1,12 @@
+shell-browser-filter-placeholder = Cerca un cercador…
+shell-browser-more = Més cercadors
+shell-browser-more-summary = Europa, regionals, amb IA
+shell-browser-none-found = Cap cercador es diu així.
+shell-browser-more-note = Europeus, regionals i cercadors que responen amb IA.
+shell-browser-choose = Tria…
+shell-browser-server-address = L'adreça del teu servidor SearXNG.
+shell-browser-server-invalid = Sense una adreça vàlida (http o https), el botó «Cerca a SearXNG» queda desactivat.
+shell-browser-row-title = Cerca al web amb
+shell-browser-row-detail = Els botons «Cerca a…» de Quill obren la cerca al navegador amb aquest cercador. Folio no veu els resultats.
+shell-browser-section = Cerques al navegador
+shell-browser-chosen = · triat: { $name }

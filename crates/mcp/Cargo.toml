@@ -23,6 +23,8 @@ httparse = "1.10"
 getrandom = "0.4"
 # `Mcp-Name: =?base64?…?=` header values (MCP 2026-07-28). MIT OR Apache-2.0. Already in the tree.
 base64 = "0.22"
+# What other apps send in version 2 of the local contract (`bridge`). MIT OR Apache-2.0. The version folio-store uses.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 
 # --- client (`client` module): Quill using other MCP servers ---
 # HTTPS client with rustls, the same ureq the rest of Folio uses (≥ 3.5 for `Agent::shutdown`, which cancels a request

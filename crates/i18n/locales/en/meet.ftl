@@ -108,6 +108,4 @@ meet-ret-90-explain = Audio older than 90 days is deleted; the transcript is kep
 meet-ret-30-explain = Audio older than 30 days is deleted; the transcript is kept.
 meet-ret-after-summary-explain = Audio is deleted once Quill writes the summary. The transcript is kept.
 meet-lang-auto = Automatic
-meet-lang-es = Spanish
-meet-lang-en = English
 meet-pop-note-placeholder = What do you want to note

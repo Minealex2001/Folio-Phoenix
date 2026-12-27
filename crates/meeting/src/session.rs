@@ -39,6 +39,9 @@ pub enum Ctl {
     Stop,
 }
 
+/// Whose voices are told apart, and with what: what the computer plays, or the only track of a phone.
+pub type Split = (Lane, DiarLoader);
+
 pub struct Config {
     pub dir: PathBuf,
     pub resume: bool,
@@ -49,7 +52,7 @@ pub struct Config {
     pub mic: bool,
     pub system: bool,
     /// Speaker separation at the end (`None`: off).
-    pub speakers: Option<DiarLoader>,
+    pub speakers: Option<Split>,
     /// The source can wait (audio recorded before): take no more while the transcription is behind, instead of holding
     /// it all in memory.
     pub patient: bool,
@@ -79,7 +82,7 @@ struct Core {
     last_text: [String; 2],
     finals_sent: u64,
     finals_done: u64,
-    diar: Option<DiarLoader>,
+    diar: Option<Split>,
     far: bool,
     /// Lines somebody else heard: they keep their words, whoever speaks.
     whole: bool,
@@ -163,14 +166,14 @@ impl Core {
         self.wait_all();
         let mut lines = std::mem::take(&mut self.lines);
         let mut voices = Vec::new();
-        match self.diar.take().filter(|_| lines.iter().any(|l| l.lane == Lane::System)) {
-            Some(load) => {
+        match self.diar.take().filter(|(on, _)| lines.iter().any(|l| l.lane == *on)) {
+            Some((on, load)) => {
                 (self.emit)(Event::Progress { step: Step::Speakers, done: 0, total: 100 });
                 let _ = self.journal.add(&Rec::Speakers, true);
                 let t0 = Instant::now();
                 let keep = lines.clone();
                 // never lose or block a recording over this: any failure (or panic) keeps "Otros"
-                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.separate(load, keep, duration_ms, segs))) {
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.separate(on, load, keep, duration_ms, segs))) {
                     Ok(Ok((l, v))) => {
                         (self.emit)(Event::Log { message: format!("speakers: {} in {} ms", count_speakers(&l), t0.elapsed().as_millis()) });
                         lines = l;
@@ -201,10 +204,10 @@ impl Core {
 }
 
 impl Core {
-    /// Name the system track's voices: diarize it in blocks, cut the lines where the speaker changes and
+    /// Name the voices of a track: diarize it in blocks, cut the lines where the speaker changes and
     /// transcribe the pieces again (cleaner than cutting the text at Whisper's word times, ±0.3–0.5 s).
     /// Progress 0–80 % for the voices, 80–100 % for the pieces.
-    fn separate(&mut self, load: DiarLoader, lines: Vec<Line>, duration_ms: i64, segs: &[(u32, i64, u32)]) -> Result<(Vec<Line>, Vec<crate::proto::VoicePrint>), String> {
+    fn separate(&mut self, on: Lane, load: DiarLoader, lines: Vec<Line>, duration_ms: i64, segs: &[(u32, i64, u32)]) -> Result<(Vec<Line>, Vec<crate::proto::VoicePrint>), String> {
         let emit = self.emit.clone();
         let mut last = 0;
         let mut step = move |p: u32| {
@@ -220,7 +223,7 @@ impl Core {
         if let Some(note) = d.take_note() {
             (self.emit)(Event::Log { message: format!("speakers: {note}") });
         }
-        let mut read = |a: i64, b: i64| read_track(&dir, segs, Lane::System, a, b);
+        let mut read = |a: i64, b: i64| read_track(&dir, segs, on, a, b);
         let sep = match speakers::separate(d.as_mut(), duration_ms, speakers::BLOCK_MS, expected, &speakers::Tuning::default(), &mut read, &mut |f| step((f * 80.0) as u32)) {
             Ok(s) => s,
             // the preferred engine failed: the block engine, once, before giving up on names
@@ -239,11 +242,11 @@ impl Core {
         if turns.is_empty() {
             return Err(folio_i18n::tr!("meet-lib-no-voices"));
         }
-        let plans: Vec<Vec<speakers::Piece>> = lines.iter().map(|l| if l.lane == Lane::System { speakers::plan_line(l.start_ms, l.end_ms, &turns) } else { Vec::new() }).collect();
+        let plans: Vec<Vec<speakers::Piece>> = lines.iter().map(|l| if l.lane == on { speakers::plan_line(l.start_ms, l.end_ms, &turns) } else { Vec::new() }).collect();
         let mut asked = 0usize;
         for p in plans.iter().filter(|p| p.len() > 1 && !self.whole).flatten() {
-            let audio = read_track(&self.dir, segs, Lane::System, p.start_ms, p.end_ms);
-            self.queue.submit(Request { lane: Lane::System, start_ms: p.start_ms, end_ms: p.end_ms, audio, partial: false, prompt: None, language: self.language.clone() });
+            let audio = read_track(&self.dir, segs, on, p.start_ms, p.end_ms);
+            self.queue.submit(Request { lane: on, start_ms: p.start_ms, end_ms: p.end_ms, audio, partial: false, prompt: None, language: self.language.clone() });
             asked += 1;
         }
         let mut texts: HashMap<(i64, i64), String> = HashMap::new();
@@ -606,7 +609,7 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
 
 /// Finish a session from its folder alone (the worker or Folio died while it recorded or processed, or somebody else
 /// heard it: only what they did not is transcribed).
-pub fn recover(dir: &Path, loader: Loader, language: Option<String>, model_name: String, speakers: Option<DiarLoader>, emit: Emit) {
+pub fn recover(dir: &Path, loader: Loader, language: Option<String>, model_name: String, speakers: Option<Split>, emit: Emit) {
     let st = match journal::read(dir) {
         Ok(s) if s.started => s,
         Ok(_) => {

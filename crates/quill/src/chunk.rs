@@ -152,6 +152,7 @@ pub fn day_loc(day: i64) -> String {
     match folio_i18n::lang() {
         folio_i18n::Lang::Es => day_es(day),
         folio_i18n::Lang::En => day_en(day),
+        _ => format!("{}, {}", folio_i18n::tr(&format!("common-weekday-{}", weekday(day) + 1)), folio_i18n::date(day)),
     }
 }
 
@@ -172,10 +173,7 @@ pub fn date_en(day: i64) -> String {
 
 /// [`date_es`] in the interface language («March 3, 2025» in English).
 pub fn date_loc(day: i64) -> String {
-    match folio_i18n::lang() {
-        folio_i18n::Lang::Es => date_es(day),
-        folio_i18n::Lang::En => date_en(day),
-    }
+    folio_i18n::date(day)
 }
 
 /// A time of day as «a las 10:30» / «at 10:30» after a day.

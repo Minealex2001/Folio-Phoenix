@@ -179,8 +179,9 @@ impl QuillHub {
     fn render_turn(&mut self, turn: &UiTurn, last: bool, surface: Surface, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         // The question just sent rises from the composer into the conversation.
         let att = self.render_question_attachments(turn, t, cx);
-        let q = slide_in(div().flex().flex_col().gap(t.space_1_5).children(att).child(ChatBubble::new(turn.question.clone())), replay_id("quill-q", turn.id as usize), t, Edge::Bottom, px(if last { 14. } else { 6. }), t.motion_slow);
+        let q = slide_in(div().flex().flex_col().gap(t.space_1_5).children(att).child(self.question_row(turn, t, cx)), replay_id("quill-q", turn.id as usize), t, Edge::Bottom, px(if last { 14. } else { 6. }), t.motion_slow);
         let mut answer = div().flex().flex_col().gap(t.space_2_5);
+        answer = answer.children(self.render_thought(turn, t, cx));
         // actions: what Quill read and wants to change, with its permission cards
         if let Some(steps) = self.render_steps(turn, t, cx) {
             answer = answer.child(steps);
@@ -231,6 +232,12 @@ impl QuillHub {
                                     .child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillui-chat-no-sources"))),
                             ),
                     );
+                } else if let Some(card) = self.render_plan(turn, last, surface, t, cx) {
+                    let before = folio_quill::plan::parse(&turn.text).map(|(b, _)| b).unwrap_or_default();
+                    if !before.is_empty() {
+                        answer = answer.child(self.render_text(turn, &before, citations, false, t, cx));
+                    }
+                    answer = answer.child(card);
                 } else if !turn.text.is_empty() {
                     answer = answer.child(self.render_text(turn, &turn.text, citations, false, t, cx));
                 } else if turn.drawn.is_empty() {
@@ -275,6 +282,20 @@ impl QuillHub {
             .child(q)
             .child(fade_in(answer, replay_id("quill-a", turn.id as usize), t))
             .into_any_element()
+    }
+
+    /// The question, with «Guardar como flujo» beside it.
+    fn question_row(&mut self, turn: &UiTurn, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let bubble = ChatBubble::new(turn.question.clone());
+        if turn.plan.carries() || self.chat.temporary {
+            return bubble.into_any_element();
+        }
+        let group = SharedString::from(format!("quill-q-row-{}", turn.id));
+        let q = turn.question.clone();
+        let keep = folio_ui::touch::hidden(div().flex_none())
+            .group_hover(group.clone(), |s| s.visible())
+            .child(IconButton::new(("quill-q-flow", turn.id as usize), IconName::Zap).sm().tooltip(tr_static!("quillui-chat-flow-from")).on_click(cx.listener(move |this, _, window, cx| this.flow_from(&q, window, cx))));
+        div().group(group).w_full().flex().items_center().justify_end().gap(t.space_1).child(keep).child(bubble).into_any_element()
     }
 
     /// The answer's paragraphs, with `[n]` markers that open their source. While streaming, a caret.
@@ -1008,6 +1029,7 @@ impl QuillHub {
                     .on_click(cx.listener(move |this, _, window, cx| this.toggle_mention(surface, window, cx))),
             )
             .child(mic)
+            .child(self.plan_chip(surface, t, cx))
             .child(div().flex_1())
             // context.rs: how full the model's context is (a ring, no numbers; the card on hover says it all)
             .children(self.render_ctx_meter(surface, t, cx))
@@ -1548,7 +1570,7 @@ fn remove_x(id: SharedString, group: SharedString, tip: &'static str, t: &folio_
 fn page_icon(info: Option<&PageHit>, accent: bool, size: gpui::Pixels, radius: gpui::Pixels, t: &folio_ui::Tokens) -> AnyElement {
     let (bg, fg) = if accent { (t.accent_soft, t.accent_text) } else { (t.surface_hover, t.text_secondary) };
     let inner: AnyElement = match info.and_then(|i| i.emoji.clone()) {
-        Some(e) => div().text_size(size * 0.5).child(e).into_any_element(),
+        Some(e) => div().text_size(size * 0.5).child(folio_ui::Glyph::new(e).size(size * 0.6)).into_any_element(),
         None => Icon::new(if info.is_some_and(|i| i.meeting) { IconName::Video } else { IconName::FileText }).size(if size > px(30.) { t.icon_md } else { t.icon_sm }).color(fg).into_any_element(),
     };
     div().flex_none().size(size).rounded(radius).bg(bg).flex().items_center().justify_center().child(inner).into_any_element()

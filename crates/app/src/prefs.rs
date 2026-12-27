@@ -17,6 +17,8 @@ pub enum AppearancePref {
     System,
     Dark,
     Light,
+    /// Dark on pure black.
+    Oled,
 }
 
 /// Where the text format bar (Quill, bold, italic, code, link) lives in the editor. Floating by default: the
@@ -161,6 +163,12 @@ pub fn nav_layout_label(layout: NavLayout) -> &'static str {
 /// The sizes of the interface, as offered in Ajustes and as the file names them.
 pub const DENSITIES: [(Density, &str); 3] = [(Density::Compact, "compact"), (Density::Normal, "normal"), (Density::Large, "large")];
 
+/// The next size up (`1`) or down (`-1`), staying at the ends.
+pub fn density_step(from: Density, by: i32) -> Density {
+    let at = DENSITIES.iter().position(|(d, _)| *d == from).unwrap_or(1) as i32;
+    DENSITIES[(at + by).clamp(0, DENSITIES.len() as i32 - 1) as usize].0
+}
+
 pub fn density_label(density: Density) -> &'static str {
     match density {
         Density::Compact => folio_i18n::tr_static!("data-prefs-density-compact"),
@@ -174,48 +182,105 @@ pub fn nav_layout(cx: &App) -> NavLayout {
     cx.try_global::<PrefsGlobal>().map(|g| g.0.nav).unwrap_or_default()
 }
 
-/// The four accents offered (each is a semantic hue of the tokens, so it reads well in both looks).
+/// The accent colours: eleven of Folio, the system's and one's own. The first four of the old list are hues of the
+/// tokens; the others are made readable in each look ([`Tokens::readable`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Accent {
     Green,
-    Amber,
+    Forest,
+    Sea,
     Blue,
+    Indigo,
     Violet,
+    Plum,
+    Rose,
+    Brick,
+    Amber,
+    Graphite,
+    System,
+    /// `0xRRGGBB`.
+    Own(u32),
 }
 
 impl Accent {
-    pub const ALL: [Accent; 4] = [Accent::Green, Accent::Amber, Accent::Blue, Accent::Violet];
+    pub const ALL: [Accent; 11] = [
+        Accent::Green,
+        Accent::Forest,
+        Accent::Sea,
+        Accent::Blue,
+        Accent::Indigo,
+        Accent::Violet,
+        Accent::Plum,
+        Accent::Rose,
+        Accent::Brick,
+        Accent::Amber,
+        Accent::Graphite,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Accent::Green => folio_i18n::tr_static!("data-prefs-accent-green"),
-            Accent::Amber => folio_i18n::tr_static!("data-prefs-accent-amber"),
+            Accent::Forest => folio_i18n::tr_static!("data-prefs-accent-forest"),
+            Accent::Sea => folio_i18n::tr_static!("data-prefs-accent-sea"),
             Accent::Blue => folio_i18n::tr_static!("data-prefs-accent-blue"),
+            Accent::Indigo => folio_i18n::tr_static!("data-prefs-accent-indigo"),
             Accent::Violet => folio_i18n::tr_static!("data-prefs-accent-violet"),
+            Accent::Plum => folio_i18n::tr_static!("data-prefs-accent-plum"),
+            Accent::Rose => folio_i18n::tr_static!("data-prefs-accent-rose"),
+            Accent::Brick => folio_i18n::tr_static!("data-prefs-accent-brick"),
+            Accent::Amber => folio_i18n::tr_static!("data-prefs-accent-amber"),
+            Accent::Graphite => folio_i18n::tr_static!("data-prefs-accent-graphite"),
+            Accent::System => folio_i18n::tr_static!("data-prefs-accent-system"),
+            Accent::Own(_) => folio_i18n::tr_static!("data-prefs-accent-own"),
         }
     }
 
-    fn key(self) -> &'static str {
+    pub fn key(self) -> String {
         match self {
-            Accent::Green => "green",
-            Accent::Amber => "amber",
-            Accent::Blue => "blue",
-            Accent::Violet => "violet",
+            Accent::Own(c) => format!("#{c:06x}"),
+            Accent::Green => "green".into(),
+            Accent::Forest => "forest".into(),
+            Accent::Sea => "sea".into(),
+            Accent::Blue => "blue".into(),
+            Accent::Indigo => "indigo".into(),
+            Accent::Violet => "violet".into(),
+            Accent::Plum => "plum".into(),
+            Accent::Rose => "rose".into(),
+            Accent::Brick => "brick".into(),
+            Accent::Amber => "amber".into(),
+            Accent::Graphite => "graphite".into(),
+            Accent::System => "system".into(),
         }
     }
 
-    fn from_key(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|a| a.key() == s)
+    pub fn from_key(s: &str) -> Option<Self> {
+        match s.strip_prefix('#') {
+            Some(h) if h.len() == 6 => u32::from_str_radix(h, 16).ok().map(Accent::Own),
+            Some(_) => None,
+            None => Self::ALL.into_iter().chain([Accent::System]).find(|a| a.key() == s),
+        }
     }
 
-    /// The colour in the given tokens (their hue for this appearance).
+    /// The colour in the given tokens (for this appearance).
     pub fn color(self, t: &Tokens) -> Hsla {
-        match self {
-            Accent::Green => t.success,
-            Accent::Amber => t.warning,
-            Accent::Blue => t.info,
-            Accent::Violet => t.violet,
-        }
+        t.readable(match self {
+            Accent::Green => return t.success,
+            Accent::Amber => return t.warning,
+            Accent::Blue => return t.info,
+            Accent::Violet => return t.violet,
+            Accent::Forest => 0x2f6b4f,
+            Accent::Sea => 0x1f7a80,
+            Accent::Indigo => 0x4a5bb0,
+            Accent::Plum => 0x93437f,
+            Accent::Rose => 0xb8476a,
+            Accent::Brick => 0xb0492f,
+            Accent::Graphite => 0x55574f,
+            Accent::System => match crate::sys_accent::known() {
+                Some(c) => c,
+                None => return t.success,
+            },
+            Accent::Own(c) => c,
+        })
     }
 }
 
@@ -259,6 +324,10 @@ pub struct Settings {
     pub drive_delete_originals: bool,
     /// Where the editor's format bar goes: at the top, floating over the selection, or both.
     pub format_bar: FormatBar,
+    /// Enter starts a new block (default); off: it breaks the line and Shift+Enter starts the block.
+    pub enter_new_block: bool,
+    /// Notify the tasks that are due.
+    pub task_alerts: bool,
     /// «Páginas incrustadas» (Ajustes › Editor): shown as a link card instead of the page inside
     /// (default: the page inside, like Obsidian). Each block can override it.
     pub page_embeds_as_link: bool,
@@ -276,11 +345,18 @@ pub struct Settings {
     pub phone_pull: PhonePull,
     /// The head of Home: landscape, colours, motion or the user's picture.
     pub home: crate::home_header::HomeHeaderPrefs,
+    /// The parts of Home shown, in order.
+    pub home_parts: crate::home::parts::HomeParts,
+    pub home_look: crate::home::more::HomeLook,
+    pub home_weather: crate::home::weather::WeatherPrefs,
     /// «Abrir búsquedas en el navegador con» (Ajustes › General): `folio_web::engines::BrowserEngine::id`; `None`:
     /// not chosen yet.
     pub browser_search: Option<String>,
     /// The user's SearXNG address, when that is the browser search engine.
     pub browser_search_server: Option<String>,
+    /// The shortcuts changed (`keymap.rs`), and the ones for any application (`global_keys.rs`).
+    pub shortcuts: crate::keymap::Keys,
+    pub global_shortcuts: crate::global_keys::Keys,
     /// Interface language chosen by the user (`"es"`, `"en"`); `None`: the system's (`folio_i18n::resolve`).
     pub language: Option<String>,
     /// «Ahora no» of the screen that offers to put Folio in Applications (macOS) or in the apps menu (Linux):
@@ -369,6 +445,8 @@ impl Default for Settings {
             crash_reports: false,
             drive_delete_originals: false,
             format_bar: FormatBar::Float,
+            enter_new_block: true,
+            task_alerts: true,
             page_embeds_as_link: false,
             // Who opens Folio in a browser may not know it: names, not only icons.
             nav: if cfg!(target_arch = "wasm32") { NavLayout::List } else { NavLayout::Row },
@@ -379,8 +457,13 @@ impl Default for Settings {
             phone_bar: PhoneTool::BAR.to_vec(),
             phone_pull: PhonePull::Search,
             home: Default::default(),
+            home_parts: Default::default(),
+            home_look: Default::default(),
+            home_weather: Default::default(),
             browser_search: None,
             browser_search_server: None,
+            shortcuts: Default::default(),
+            global_shortcuts: Default::default(),
             language: None,
             relocate_declined: None,
             names_language: None,
@@ -395,6 +478,7 @@ impl Settings {
                 AppearancePref::System => "system",
                 AppearancePref::Dark => "dark",
                 AppearancePref::Light => "light",
+                AppearancePref::Oled => "oled",
             },
             "accent": self.accent.key(),
             "titleFont": match self.title_font { TitleFont::Serif => "serif", TitleFont::Sans => "sans" },
@@ -414,6 +498,8 @@ impl Settings {
             "driveDeleteOriginalsOnUpload": self.drive_delete_originals,
             // (a new name: every file from before has the old default «both» in `formatBar`, chosen or not)
             "textBar": self.format_bar.key(),
+            "enterNewBlock": self.enter_new_block,
+            "taskAlerts": self.task_alerts,
             "pageEmbeds": if self.page_embeds_as_link { "link" } else { "inside" },
             "phoneBar": self.phone_bar.iter().map(|t| t.key()).collect::<Vec<_>>(),
             "phonePull": PhonePull::ALL.iter().find(|(p, _)| *p == self.phone_pull).map(|(_, k)| *k),
@@ -423,8 +509,13 @@ impl Settings {
             "sidebarWidth": self.sidebar_width,
             "panelWidth": self.panel_width,
             "homeHeader": self.home.to_json(),
+            "homeParts": self.home_parts.to_json(),
+            "homeLook": self.home_look.to_json(),
+            "homeWeather": self.home_weather.to_json(),
             "browserSearch": self.browser_search,
             "browserSearchServer": self.browser_search_server,
+            "shortcuts": self.shortcuts,
+            "globalShortcuts": crate::global_keys::to_json(&self.global_shortcuts),
             "language": self.language,
             "relocateDeclined": self.relocate_declined,
             "namesLanguage": self.names_language,
@@ -437,6 +528,7 @@ impl Settings {
         match v.get("appearance").and_then(Value::as_str) {
             Some("dark") => s.appearance = AppearancePref::Dark,
             Some("light") => s.appearance = AppearancePref::Light,
+            Some("oled") => s.appearance = AppearancePref::Oled,
             _ => {}
         }
         if let Some(a) = v.get("accent").and_then(Value::as_str).and_then(Accent::from_key) {
@@ -453,7 +545,7 @@ impl Settings {
         if let Some(b) = v.get("lockOnMinimize").and_then(Value::as_bool) {
             s.lock_on_minimize = b;
         }
-        for (key, field) in [("cloudCopies", &mut s.cloud_copies), ("linksOpen", &mut s.links_open), ("closeToTray", &mut s.close_to_tray), ("minimizeToTray", &mut s.minimize_to_tray), ("trayNoticeShown", &mut s.tray_notice_shown), ("crashReports", &mut s.crash_reports), ("driveDeleteOriginalsOnUpload", &mut s.drive_delete_originals)] {
+        for (key, field) in [("enterNewBlock", &mut s.enter_new_block), ("taskAlerts", &mut s.task_alerts), ("cloudCopies", &mut s.cloud_copies), ("linksOpen", &mut s.links_open), ("closeToTray", &mut s.close_to_tray), ("minimizeToTray", &mut s.minimize_to_tray), ("trayNoticeShown", &mut s.tray_notice_shown), ("crashReports", &mut s.crash_reports), ("driveDeleteOriginalsOnUpload", &mut s.drive_delete_originals)] {
             if let Some(b) = v.get(key).and_then(Value::as_bool) {
                 *field = b;
             }
@@ -497,9 +589,14 @@ impl Settings {
             s.phone_pull = p;
         }
         s.home = v.get("homeHeader").map(crate::home_header::HomeHeaderPrefs::from_json).unwrap_or_default();
+        s.home_look = v.get("homeLook").map(crate::home::more::HomeLook::from_json).unwrap_or_default();
+        s.home_weather = v.get("homeWeather").map(crate::home::weather::WeatherPrefs::from_json).unwrap_or_default();
+        s.home_parts = v.get("homeParts").map(crate::home::parts::HomeParts::from_json).unwrap_or_default();
         s.browser_search_server = v.get("browserSearchServer").and_then(Value::as_str).map(str::trim).filter(|u| !u.is_empty()).map(str::to_string);
         s.browser_search = v.get("browserSearch").and_then(Value::as_str).filter(|e| folio_web::engines::BrowserEngine::from_id(e).is_some()).map(str::to_string);
         s.first_run = v.get("onboarding").and_then(FirstRunMark::from_json);
+        s.shortcuts = crate::keymap::from_json(v.get("shortcuts"));
+        s.global_shortcuts = crate::global_keys::from_json(v.get("globalShortcuts"));
         s.language = v
             .get("language")
             .and_then(Value::as_str)
@@ -546,7 +643,7 @@ impl Settings {
     pub fn resolved(&self, system: Appearance) -> Appearance {
         match self.appearance {
             AppearancePref::System => system,
-            AppearancePref::Dark => Appearance::Dark,
+            AppearancePref::Dark | AppearancePref::Oled => Appearance::Dark,
             AppearancePref::Light => Appearance::Light,
         }
     }
@@ -560,11 +657,68 @@ impl Settings {
         t.set_widths(self.sidebar_width.map(|w| w as f32), self.panel_width.map(|w| w as f32));
         t.set_rail_names(self.rail_names);
         t.set_phone(cx.try_global::<Tokens>().and_then(|t| t.phone));
+        if self.appearance == AppearancePref::Oled {
+            t.set_oled();
+        }
         let accent = self.accent.color(&t);
         t.set_accent(accent);
+        show(t, cx);
+        crate::keymap::set(&self.shortcuts, cx);
+        crate::global_keys::set(&self.global_shortcuts, cx);
+    }
+}
+
+/// «Del sistema»: look at its colour again, and show it if it is another.
+pub fn follow_accent(cx: &mut App) {
+    if cx.try_global::<PrefsGlobal>().is_some_and(|g| g.0.accent == Accent::System) {
+        crate::sys_accent::ask(cx, |cx| {
+            let s = cx.global::<PrefsGlobal>().0.clone();
+            s.apply(system_appearance(cx.window_appearance()), cx);
+        });
+    }
+}
+
+/// The change of theme on its way (a new one takes its place).
+#[derive(Default)]
+struct Arriving(Option<gpui::Task<()>>);
+impl gpui::Global for Arriving {}
+
+/// Put the tokens in force. Other colours (theme, accent) arrive little by little, but for the first ones and with
+/// «Reducir movimiento».
+fn show(t: Tokens, cx: &mut App) {
+    let first = !cx.has_global::<Arriving>();
+    let from = cx.try_global::<Tokens>().cloned().filter(|f| !first && !t.reduce_motion && (f.bg_content != t.bg_content || f.accent != t.accent));
+    // What was on its way stops: this is newer.
+    cx.set_global(Arriving(None));
+    let Some(from) = from else {
         cx.set_global(t);
         cx.refresh_windows();
-    }
+        return;
+    };
+    cx.set_global(t.arriving(&from, 0.));
+    let task = cx.spawn(async move |cx| {
+        let (start, long) = (web_time::Instant::now(), t.motion_slow.as_secs_f32());
+        loop {
+            cx.background_executor().timer(web_time::Duration::from_millis(16)).await;
+            let k = (start.elapsed().as_secs_f32() / long).min(1.);
+            // Slows down as it gets there.
+            let now = if k < 1. { t.arriving(&from, 1. - (1. - k) * (1. - k)) } else { t.clone() };
+            cx.update(|cx| {
+                // What changed meanwhile and is not a colour (the phone's width) stays.
+                let phone = cx.global::<Tokens>().phone;
+                let mut now = now;
+                if now.phone != phone {
+                    now.set_phone(phone);
+                }
+                cx.set_global(now);
+                cx.refresh_windows();
+            });
+            if k >= 1. {
+                return;
+            }
+        }
+    });
+    cx.set_global(Arriving(Some(task)));
 }
 
 /// Dark or light, from the window appearance the platform reports.
@@ -612,8 +766,8 @@ mod tests {
 
     #[test]
     fn json_round_trip_keeps_every_choice() {
-        for appearance in [AppearancePref::System, AppearancePref::Dark, AppearancePref::Light] {
-            for accent in Accent::ALL {
+        for appearance in [AppearancePref::System, AppearancePref::Dark, AppearancePref::Light, AppearancePref::Oled] {
+            for accent in Accent::ALL.into_iter().chain([Accent::System, Accent::Own(0x12ab00)]) {
                 for title_font in [TitleFont::Serif, TitleFont::Sans] {
                     for reduce_motion in [false, true] {
                         let s = Settings { appearance, accent, title_font, reduce_motion, remote_images: reduce_motion, ..Settings::default() };
@@ -690,6 +844,10 @@ mod tests {
             let s = Settings { density, rail_names: true, sidebar_width: Some(310), panel_width: Some(420), ..Settings::default() };
             assert_eq!(Settings::from_json(&s.to_json()), s);
         }
+        assert_eq!((density_step(Density::Normal, 1), density_step(Density::Large, 1), density_step(Density::Compact, -1)), (Density::Large, Density::Large, Density::Compact));
+        let s = Settings { enter_new_block: false, task_alerts: false, ..Settings::default() };
+        assert_eq!(Settings::from_json(&s.to_json()), s);
+        assert!(Settings::from_json(&json!({})).enter_new_block);
         let odd = Settings::from_json(&json!({"density": "huge", "sidebarWidth": 5, "panelWidth": "wide"}));
         assert_eq!((odd.density, odd.sidebar_width, odd.panel_width), (Density::Normal, Some(200), None));
     }

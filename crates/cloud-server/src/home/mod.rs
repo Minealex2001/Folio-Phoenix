@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use folio_cloud_proto::Uuid;
+use folio_update::UpdateError;
 use rusqlite::params;
 
 use crate::App;
@@ -297,22 +298,46 @@ fn look_for_versions(app: &App) -> Result<()> {
     if now_ms() - last < DAY_MS {
         return Ok(());
     }
-    find_version(app).map(drop)
+    Ok(find_version(app)?)
 }
 
-fn find_version(app: &App) -> Result<Option<String>> {
-    let v = web::latest_version();
+/// Asks now, and notes down when and what: the version, `=` (this is the last one), `-` (nothing published) or nothing
+/// (it could not be known).
+fn find_version(app: &App) -> Result<(), UpdateError> {
+    let found = web::look(&app.cfg.data_dir, crate::version(), None);
+    let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
+    let known = match &found {
+        Ok(web::Found::Newer(v)) => v.clone(),
+        Ok(web::Found::Latest) => "=".into(),
+        Ok(web::Found::Nothing) => "-".into(),
+        // One already known is still there.
+        Err(_) => known_version(&db).ok().and_then(|k| k.latest).unwrap_or_default(),
+    };
     // Also when it failed: once a day is enough.
-    let known = v.as_ref().ok().cloned().flatten();
-    app.db.lock().unwrap_or_else(|e| e.into_inner()).set_setting(VERSION, &format!("{} {}", now_ms(), known.as_deref().unwrap_or("")))?;
-    v
+    db.set_setting(VERSION, &format!("{} {known}", now_ms())).map_err(|e| UpdateError::Io(std::io::Error::other(e)))?;
+    found.map(drop)
 }
 
-/// When it was last asked, and the version published that is later than this one.
-fn known_version(db: &Db) -> Result<(Option<i64>, Option<String>)> {
-    let Some(v) = db.setting(VERSION)? else { return Ok((None, None)) };
+#[derive(Default)]
+struct Known {
+    checked: Option<i64>,
+    /// The version published that is later than this one.
+    latest: Option<String>,
+    /// `new`, `ok`, `none` or `failed`; without it, it was never asked.
+    state: Option<&'static str>,
+}
+
+fn known_version(db: &Db) -> Result<Known> {
+    let Some(v) = db.setting(VERSION)? else { return Ok(Known::default()) };
     let (at, v) = v.split_once(' ').unwrap_or((&v, ""));
-    Ok((at.parse().ok(), Some(v.to_string()).filter(|v| web::newer(v, env!("CARGO_PKG_VERSION")))))
+    let latest = Some(v.to_string()).filter(|v| web::newer(v, crate::version()));
+    let state = match v {
+        _ if latest.is_some() => "new",
+        "" => "failed",
+        "-" => "none",
+        _ => "ok",
+    };
+    Ok(Known { checked: at.parse().ok(), latest, state: Some(state) })
 }
 
 /// On a blocking thread, with the rest of what the server does every few minutes.
@@ -358,7 +383,7 @@ pub(crate) fn own_problems(app: &App, s: &Settings, mut problems: Vec<String>) -
         _ => true,
     });
     let db = app.db.lock().unwrap_or_else(|e| e.into_inner());
-    if a.version && known_version(&db)?.1.is_some() {
+    if a.version && known_version(&db)?.latest.is_some() {
         problems.push("version".into());
     }
     let bad = db.setting(BAD_LOGINS)?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);

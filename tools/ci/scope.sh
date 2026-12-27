@@ -34,7 +34,7 @@ known=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sy
 # Folio Cloud (folio-cloud-proto, folio-cloud and folio-sync: the server binary on 127.0.0.1) too.
 # Names that are not a package of the workspace are dropped, so this list may run ahead of the code.
 pure=""
-for p in folio-core folio-store folio-update folio-sign folio-secrets folio-llm folio-llm-worker folio-quill folio-setup folio-cloud-proto folio-cloud folio-sync folio-mobile; do
+for p in folio-core folio-store folio-pdf folio-media folio-update folio-sign folio-secrets folio-llm folio-llm-worker folio-quill folio-setup folio-cloud-proto folio-cloud folio-sync folio-mobile; do
   if printf ' %s ' "$known" | grep -q " $p "; then pure="$pure $p"; fi
 done
 

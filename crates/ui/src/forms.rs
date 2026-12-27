@@ -365,6 +365,7 @@ pub struct Slider {
     max: u32,
     value: u32,
     disabled: bool,
+    hues: bool,
     scale: Vec<(u32, SharedString)>,
     label: Option<ValueLabel>,
     on_change: Option<ValueHandler>,
@@ -373,7 +374,7 @@ pub struct Slider {
 impl Slider {
     /// A slider over `min..=max` showing `value`.
     pub fn new(id: impl Into<ElementId>, min: u32, max: u32, value: u32) -> Self {
-        Self { id: id.into(), min, max, value: value.clamp(min, max.max(min)), disabled: false, scale: Vec::new(), label: None, on_change: None }
+        Self { id: id.into(), min, max, value: value.clamp(min, max.max(min)), disabled: false, hues: false, scale: Vec::new(), label: None, on_change: None }
     }
     /// Labels under the track, each under its own value (`(25, "25")` sits where the thumb is at 25).
     pub fn scale(mut self, labels: impl IntoIterator<Item = (u32, impl Into<SharedString>)>) -> Self {
@@ -383,6 +384,11 @@ impl Slider {
     /// How the bubble over the thumb writes a value while dragging ("15 min"); by default, the number alone.
     pub fn value_label(mut self, f: impl Fn(u32) -> SharedString + 'static) -> Self {
         self.label = Some(Rc::new(f));
+        self
+    }
+    /// The track shows the colours of the wheel, to choose one of them.
+    pub fn hues(mut self) -> Self {
+        self.hues = true;
         self
     }
     /// Dim the slider and ignore input.
@@ -520,8 +526,12 @@ impl RenderOnce for Slider {
             .bottom_0()
             .left(reach + t.space_1_5)
             .right(reach + t.space_1_5)
-            .child(bar().left(-reach).w(reach + t.slider_track).bg(t.accent))
-            .child(bar().left_0().w(place).bg(t.accent))
+            .when(!self.hues, |d| d.child(bar().left(-reach).w(reach + t.slider_track).bg(t.accent)).child(bar().left_0().w(place).bg(t.accent)))
+            .when(self.hues, |d| {
+                let hue = |i: u8| gpui::hsla(f32::from(i) / 6., 0.62, 0.55, 1.);
+                let part = |i: u8| div().flex_1().h_full().bg(gpui::linear_gradient(90., gpui::linear_color_stop(hue(i), 0.), gpui::linear_color_stop(hue(i + 1), 1.)));
+                d.child(div().absolute().top_1_2().mt(-t.slider_track).left_0().right_0().h(t.slider_track * 2.).flex().children((0..6).map(part)))
+            })
             .children(marks.into_iter().flatten().map(|(f, m)| {
                 div().absolute().left(relative(f)).top_1_2().ml(-(m / 2.)).mt(-(m / 2.)).size(m).rounded(t.radius_full).bg(if f <= at + 0.001 { t.accent } else { t.border_strong })
             }))

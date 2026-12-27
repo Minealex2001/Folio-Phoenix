@@ -82,3 +82,5 @@ quillcore-actions-kind-callout = Callout
 quillcore-actions-kind-toggle = Toggle
 quillcore-actions-kind-code = Code
 quillcore-actions-kind-block = Block
+quillcore-actions-duplicate-page = Duplicate the page { $page }
+quillcore-actions-create-folder = Create the folder { $page }

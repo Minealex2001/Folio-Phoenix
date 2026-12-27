@@ -1,0 +1,10 @@
+shell-search-graph-view = Vista de grafo
+shell-search-failed = A busca fallou: { $error }
+shell-search-placeholder = Buscar páxinas e bloques…
+shell-search-footer = ↑ ↓ para moverte · Enter para abrir · Esc para pechar
+shell-search-type-to-search = Escribe para buscar en páxinas e bloques
+shell-search-command = Comando
+shell-search-section = Sección
+shell-search-folder = Cartafol
+shell-search-ask-quill = Preguntar a Quill
+shell-search-ask-quill-typed = Preguntar a Quill: «{ $text }»

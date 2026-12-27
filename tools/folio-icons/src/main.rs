@@ -1,5 +1,6 @@
 //! `cargo run -p folio-icons -- <folder>`: writes Folio's icon files into <folder> (see `folio_icons::write_all`).
 //! `cargo run -p folio-icons -- web <folder>`: the icons of Folio's page (tools/web/build.sh).
+//! `cargo run -p folio-icons -- store <folder>`: the logos of the Microsoft Store package (tools/windows/msix.ps1).
 //! `cargo run -p folio-icons --features dmg -- dmg-background <folder> [--version <text>]`: the macOS disk
 //! image's background (`background.png` 660x420 and `background@2x.png` 1320x840, see `folio_icons::dmg`).
 
@@ -13,12 +14,13 @@ fn main() {
         dmg_background(args.collect());
         return;
     }
-    let done = if first == "web" {
+    let done = if first == "web" || first == "store" {
         let Some(out) = args.next() else {
-            eprintln!("usage: folio-icons web <output folder>");
+            eprintln!("usage: folio-icons web|store <output folder>");
             std::process::exit(2);
         };
-        folio_icons::write_web(std::path::Path::new(&out))
+        let out = std::path::Path::new(&out);
+        if first == "web" { folio_icons::write_web(out) } else { folio_icons::write_store(out) }
     } else {
         folio_icons::write_all(std::path::Path::new(&first))
     };

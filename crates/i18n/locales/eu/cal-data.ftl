@@ -1,0 +1,12 @@
+cal-data-gone = egutegi hori ez dago jada
+cal-data-no-provider = Egutegi mota hau ez dago erabilgarri ({ $provider })
+cal-data-http-only = http eta https helbideak soilik onartzen dira
+cal-data-too-big = Fitxategia handiegia da egutegi bat izateko
+cal-data-read-failed = Ezin izan da fitxategia irakurri (handiegia?): { $detail }
+cal-data-gone-url = { $code } errorea: helbidea ez dago jada
+cal-data-private = { $code } errorea: egutegia ez da publikoa edo helbidea iraungi da
+cal-data-server-error = Zerbitzariaren { $code } errorea
+cal-data-bad-url = Helbidea ez da baliozkoa
+cal-data-timeout = Zerbitzariak ez du garaiz erantzun
+cal-data-offline = Ez dago konexiorik zerbitzariarekin
+cal-data-download-failed = Ezin izan da deskargatu: { $detail }

@@ -1,0 +1,19 @@
+# Las copias de seguridad en la nube
+cloud-copy-on = Igo kopiak Folio Cloud-era
+cloud-copy-daily = Egunean bat, aldaketak egon badira.
+cloud-copy-not-in-plan = Ez dago { $plan } planean.
+cloud-copy-now = Igo bat orain
+cloud-copy-now-btn = Igo orain
+cloud-copy-last = Azkena: { $date }
+cloud-copy-none = Oraindik ez dago kopiarik.
+cloud-copy-making = Prestatzen… % { $pct }
+cloud-copy-sending = Igotzen… % { $pct }
+cloud-copy-section = Folio Cloud-eko kopiak
+cloud-copy-locked = Babestuta { $date } arte
+cloud-copy-next-out = Beste bat iristean ezabatzen da
+cloud-copy-err-space = Ez da sartzen: kopiek zure lekuaren zati bat libre uzten dute.
+cloud-copy-err-locked = Babestuta dago oraindik.
+cloud-copy-status-failed = Hodeiko kopiak huts egin du
+cloud-copy-restore-sub = Koaderno berri bat sortuko da; ez da bat ere gainidazten.
+cloud-copy-fetching = Kopia jaisten…
+cloud-copy-fetching-sub = Gero fitxategi bakoitza egiaztatzen da.

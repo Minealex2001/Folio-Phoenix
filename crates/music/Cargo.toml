@@ -1,0 +1,34 @@
+[package]
+name = "folio-music"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Spotify, Spotify Soloist, lyrics and whatever plays on the computer"
+
+# Not for the browser: there the app does without music. No GPUI here: the app calls it from background threads.
+[dependencies]
+folio-i18n.workspace = true
+folio-log.workspace = true
+serde_json.workspace = true
+zeroize = "1"
+sha2 = "0.11"
+getrandom = "0.4"
+base64 = "0.22"
+url = "2"
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+# The socket of Soloist, always on this machine: no TLS.
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+# What Spotify gives Soloist in.
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Media_Control", "Storage_Streams"] }
+
+[dev-dependencies]
+tempfile = "3"

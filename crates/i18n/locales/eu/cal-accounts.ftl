@@ -1,0 +1,24 @@
+cal-accounts-http-only = http eta https helbideak soilik onartzen dira
+cal-accounts-bad-url = Helbidea ez da baliozkoa
+cal-accounts-timeout = Zerbitzariak ez du garaiz erantzun
+cal-accounts-no-host = Ez da zerbitzaria aurkitzen
+cal-accounts-offline = Ez dago konexiorik zerbitzariarekin
+cal-accounts-cut-off = Zerbitzariaren erantzuna eten egin da edo handiegia da
+cal-accounts-apple-password = Apple-k ez du pasahitz hori onartzen. Ziurtatu aplikazio-pasahitz bat erabiltzen duzula, ez zure Apple ID-arena.
+cal-accounts-ms-denied = Microsoft-ek ez du kontu honen egutegietarako sarbiderik eman.
+cal-accounts-server-denied = Zerbitzariak ez du erabiltzaile edo pasahitz hori onartzen.
+cal-accounts-connect-failed = Ezin izan da konektatu: { $detail }
+cal-accounts-no-calendars = Ez da egutegirik aurkitu helbide horretan: { $detail }
+cal-accounts-no-account-type = Kontu mota hau ez dago erabilgarri
+cal-accounts-ms-no-session = Microsoft-ek ez du saioa irekita mantentzen utzi
+cal-accounts-other-account = { $now } kontuarekin hasi duzu saioa. Kontu hau { $was } da: saiatu berriro harekin.
+cal-accounts-no-answer = koadernoak ez du erantzun
+cal-accounts-read-secret-failed = Ezin izan da gordetako sarbidea irakurri: { $detail }
+cal-accounts-save-secret-failed = Ezin izan da sarbidea gorde: { $detail }
+cal-accounts-no-source-account = Egutegi hau ez da inongo kontutakoa
+cal-accounts-account-gone = Kontua ez dago jada
+cal-accounts-sign-in-again = Berriro hasi behar da saioa
+cal-accounts-no-stored-access = ez dago sarbiderik gordeta
+
+cal-accounts-google-denied = Googlek ez du kontu honen egutegietarako sarbiderik eman.
+cal-accounts-google-no-session = Googlek ez du saioa irekita mantentzen utzi

@@ -189,7 +189,7 @@ fn drive(b: &Block, links: &mut PageLinks) -> String {
 /// The whole HTML document of one page.
 pub fn page(title: &str, emoji: Option<&str>, blocks: &[Block], links: &mut PageLinks) -> String {
     let body = blocks_html(blocks, links);
-    let heading = match emoji {
+    let heading = match folio_core::icon::text(emoji) {
         Some(e) if !e.is_empty() => format!("{} {}", esc(e), esc(title)),
         _ => esc(title),
     };
@@ -253,7 +253,7 @@ pub(crate) fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
                 format!("<div class=\"{}\"><span class=\"m\">{}</span><span{}>{}</span></div>", and("li"), if done { "☑" } else { "☐" }, if done { " class=\"done\"" } else { "" }, t(links))
             }
             "quote" => format!("<blockquote{indent}>{}</blockquote>", t(links)),
-            "callout" => format!("<div class=\"{}\"><span>{}</span><div>{}</div></div>", and("callout"), esc(if s(b, "icon").is_empty() { "💡" } else { s(b, "icon") }), t(links)),
+            "callout" => format!("<div class=\"{}\"><span>{}</span><div>{}</div></div>", and("callout"), esc(folio_core::icon::text(Some(s(b, "icon"))).unwrap_or("💡")), t(links)),
             "divider" => "<hr>".into(),
             "code" => format!("<pre{indent}><code>{}</code></pre>", esc(&b.text)),
             // Drawn as SVG in an <img> (nothing in it can run); the source is the alternative text.

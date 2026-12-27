@@ -44,10 +44,9 @@ if [ "$NOW" != "$GITHUB_SHA" ]; then
     echo "Sin firma de código: Windows avisa de editor desconocido; en macOS, ver docs/INSTALAR_EN_MAC.md."
     echo "Comprueba las descargas con \`SHA256SUMS\`."
     echo "Cada sistema se añade a esta versión cuando termina de compilarse: si falta el tuyo, aún no ha terminado."
-    echo "\`folio-cloud-*\` es el servidor, no la aplicación."
-    if [ "$CHANNEL" = nightly ] && [ "${ANDROID_SIGNED:-}" != true ]; then
-      echo "Android: para instalar esta Nightly hay que desinstalar antes la anterior, y se pierde lo que no esté sincronizado."
-    fi
+    echo "\`folio-cloud-*\` es el servidor, no la aplicación:"
+    echo "- Con Docker (un NAS): importa \`folio-cloud-docker-amd64.tar\` (o \`-arm64\`) y pega \`folio-cloud-docker-propio-compose.yml\`."
+    echo "- Sin Docker, como servicio: \`folio-cloud-linux-*.tar.gz\` y \`folio-cloud-windows-x64.zip\`. No son imágenes de Docker."
     [ -z "$KEPT" ] || echo "Sin compilar en esta versión, se quedan los de la Nightly anterior:$KEPT."
     echo
     if [ -n "$PREV" ] && [ "$CHANNEL" = nightly ]; then
@@ -84,4 +83,6 @@ else
   (cd dist && gh release upload "$TAG" $MINE SHA256SUMS --clobber)
 fi
 
-bash tools/ci/update-index.sh
+# The server's files have no version in their name: only the run that made them says that they are of this one.
+case "$MINE" in *folio-cloud-*) SERVER=true ;; *) SERVER=false ;; esac
+SERVER=$SERVER bash tools/ci/update-index.sh

@@ -21,15 +21,31 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.captionBar
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,10 +76,27 @@ fun step(forward: Boolean, still: Boolean): ContentTransform {
 }
 
 @Composable
-fun App(phone: Phone) {
+fun App(phone: Phone) = CompositionLocalProvider(LocalPhone provides phone) { Everything(phone) }
+
+@Composable
+private fun Everything(phone: Phone) {
     BackHandler(phone.canGoBack) { phone.goBack() }
     val still = still()
-    Box(Modifier.fillMaxSize().background(colors.content)) {
+    val shape = shapeNow()
+    SideEffect { phone.shape = shape }
+    // Before there is a notebook there is nothing to put at the side.
+    val wide = shape != Shape.Phone && phone.notebook != null && phone.place !in BARE
+    val side = wide && shape == Shape.Side
+    val sideways = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+    CompositionLocalProvider(LocalShape provides if (wide) shape else Shape.Phone, LocalCrease provides creaseNow()) {
+    // The bar of a window of DeX is over Folio: the tabs go in it, or it is left alone.
+    Box(Modifier.fillMaxSize().background(if (wide) colors.chrome else colors.content).then(if (wide) Modifier.windowInsetsPadding(sideways) else Modifier.windowInsetsPadding(WindowInsets.captionBar)).droppedOn(phone)) {
+        Column(Modifier.fillMaxSize()) {
+        if (wide) Strip(phone)
+        // The page is always the same one, whatever is around it: folding the screen loses neither its text nor its cursor.
+        Row(Modifier.fillMaxWidth().weight(1f).then(if (wide) Modifier.consumeWindowInsets(WindowInsets.statusBars.union(WindowInsets.captionBar)) else Modifier).then(if (side) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
+        if (wide) Aside(phone, side && phone.likes.side)
+        Box(Modifier.weight(1f).fillMaxHeight().background(colors.content)) {
         AnimatedContent(
             if (phone.place.framed) Place.Home else phone.place,
             transitionSpec = { step(phone.forward, still) },
@@ -76,35 +109,80 @@ fun App(phone: Phone) {
                 Place.Notebooks -> Notebooks(phone)
                 Place.Settings -> SettingsScreen(phone)
                 Place.Bars -> BarsScreen(phone)
+                Place.Arrange -> ArrangeScreen(phone)
                 Place.Trash -> TrashScreen(phone)
                 Place.Crews -> CrewsScreen(phone)
+                Place.Cloud -> CloudScreen(phone)
                 Place.Published -> PagesScreen(phone)
+                Place.Copies -> CopiesScreen(phone)
+                Place.Lockup -> LockupScreen(phone)
                 Place.Synced -> SyncedScreen(phone)
                 Place.Quill -> QuillSettings(phone)
+                Place.QuillTasks -> QuillTasksScreen(phone)
+                Place.CalLinks -> CalLinksScreen(phone)
+                is Place.CalAccount -> CalAccountScreen(phone, p.id)
+                Place.Links -> LinksScreen(phone)
+                Place.Voices -> VoicesScreen(phone)
+                is Place.Paper -> PaperScreen(phone, p)
+                Place.Music -> MusicScreen(phone)
+                Place.MusicSetup -> MusicSetupScreen(phone)
+                Place.Player -> PlayerScreen(phone)
+                is Place.Shelf -> ShelfScreen(phone, p.of)
+                is Place.LinkChan -> LinkChanScreen(phone, p.id)
+                Place.QuillApps -> QuillAppsScreen(phone)
+                is Place.QuillApp -> QuillAppScreen(phone, p.id)
+                Place.QuillUsage -> QuillUsageScreen(phone)
+                Place.QuillWeb -> QuillWebScreen(phone)
+                Place.QuillMemory -> MemoryScreen(phone)
                 Place.Assistant -> AssistantSettings(phone)
                 is Place.Canvas -> BoardScreen(phone, p)
                 Place.Recording -> RecordScreen(phone)
                 is Place.Meeting -> MeetingScreen(phone, p)
+                Place.About -> AboutScreen(phone)
+                Place.Licenses -> LicensesScreen(phone)
                 Place.Ears -> EarsScreen(phone)
+                is Place.Drive -> DriveScreen(phone, p)
                 is Place.Data -> DataScreen(phone, p)
                 is Place.Graph -> GraphScreen(phone)
                 is Place.Kanban -> KanbanScreen(phone, p)
                 else -> Frame(phone)
             }
         }
+        if (wide) QuillButton(phone, Modifier.align(Alignment.BottomEnd))
         Going(phone, Modifier.align(Alignment.BottomCenter))
-        if (phone.quill.open) QuillSheet(phone)
+        if (wide && !side) QuillBeside(phone, Modifier.align(Alignment.CenterEnd), true)
+        }
+        if (side) QuillBeside(phone, Modifier, false)
+        }
+        if (side) Foot(phone)
+        }
+        if (wide) WidePalette(phone)
+        if (!wide && phone.quill.open) QuillSheet(phone)
+        if (phone.notebook != null && phone.place != Place.Opening) {
+            if (phone.catching) CatchSheet(phone)
+            if (phone.stencils) StencilSheet(phone)
+            phone.meeting?.let { MeetingSheet(phone, it) }
+        }
+        // What it used is counted by now, and the ink is less.
+        LaunchedEffect(phone.quill.talk.busy) { if (!phone.quill.talk.busy && phone.quill.talk.turns.isNotEmpty()) phone.quill.look() }
+        phone.quill.pen?.let { PenSheet(phone, it) }
         phone.quill.asked?.let { CloudAsk(phone, it) }
         SharedSheet(phone)
         Doors(phone)
         PeopleSheets(phone)
         RenewSheet(phone.renew)
+        FallOffer(phone)
         PagesSheets(phone)
         Here(phone)
         AskNotices(phone)
+        HelpSheet(phone)
         Notice(phone, Modifier.align(Alignment.BottomCenter))
     }
+    }
 }
+
+/** Where there is no notebook yet. */
+private val BARE = setOf(Place.Opening, Place.Welcome, Place.SignIn)
 
 /** The others see on which page this person is, and where they write. */
 @Composable

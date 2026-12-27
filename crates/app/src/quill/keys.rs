@@ -16,12 +16,7 @@ use zeroize::Zeroizing;
 use crate::acct_secrets::{KeyringState, probe_keyring};
 
 /// Where a connection's key is kept.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeyPlace {
-    Keyring,
-    /// No keyring: in memory until Folio closes.
-    Session,
-}
+pub use folio_quill::ext_mcp::KeyPlace;
 
 /// Which key: the connection's id, its provider and whether it may still be in the old per-provider entry.
 #[derive(Clone, Debug, PartialEq, Eq)]

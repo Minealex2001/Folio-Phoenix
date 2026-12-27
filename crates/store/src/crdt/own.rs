@@ -346,7 +346,7 @@ pub(crate) fn flush(conn: &Connection, st: &mut CrdtState, done: &mut Vec<Loaded
             Some(l) => l,
             None => {
                 let doc = io::new_doc();
-                doc.set_peer_id(st.peer)?;
+                io::write_as(conn, &id, &doc, st.peer)?;
                 Loaded { id: id.clone(), doc, generation: 0, new: true, vv_before: VersionVector::default() }
             }
         };

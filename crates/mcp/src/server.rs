@@ -22,6 +22,8 @@ const READ_TIMEOUT: Duration = Duration::from_secs(60);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) struct Shared {
+    /// `/mcp` is answered here (otherwise only the pages other apps send).
+    mcp: bool,
     pub config: McpConfig,
     pub host: Arc<dyn McpHost>,
     pub port: u16,
@@ -48,6 +50,15 @@ impl McpServer {
             folio_log::warn("mcp: server did not start: invalid access key", &[("length", config.token.len().into())]);
             return Err(StartError::InvalidToken);
         }
+        Self::run(config, host, true)
+    }
+
+    /// Only for the pages other apps send (`bridge`), at its fixed port: `/mcp` is not there.
+    pub fn start_bridge() -> Result<McpServer, StartError> {
+        Self::run(McpConfig::new(""), Arc::new(crate::bridge::Nobody), false)
+    }
+
+    fn run(config: McpConfig, host: Arc<dyn McpHost>, mcp: bool) -> Result<McpServer, StartError> {
         let want = SocketAddrV4::new(Ipv4Addr::LOCALHOST, config.port);
         let listener = TcpListener::bind(want).map_err(|e| {
             folio_log::warn("mcp: server could not open its port", &[("port", config.port.into()), ("io_error", folio_log::text(format!("{:?}: {e}", e.kind())))]);
@@ -60,6 +71,7 @@ impl McpServer {
         })?;
         let addr = listener.local_addr().map_err(StartError::Io)?;
         let shared = Arc::new(Shared {
+            mcp,
             config,
             host,
             port: addr.port(),
@@ -276,6 +288,31 @@ fn handle(
     }
     // 3. Endpoint.
     if head.path != "/mcp" {
+        // The contract of the pages other apps send is only at its port, and never for a web page.
+        if shared.port == crate::DEFAULT_PORT
+            && head.header("origin").is_none()
+            && let Some(b) = crate::bridge::current()
+        {
+            let max = crate::bridge::MAX_BODY;
+            let body = match http::declared_length(head, max) {
+                Ok(l) => {
+                    if head.header("expect").is_some_and(|e| e.eq_ignore_ascii_case("100-continue")) && http::write_continue(writer).is_err() {
+                        return done(Response::empty(400).closing());
+                    }
+                    http::read_body(reader, l, max)
+                }
+                Err(e) => Err(e),
+            };
+            let (status, v) = match body {
+                Ok(body) => b.answer(&head.method, &head.path, &head.query, &|n| head.header(n), &body),
+                Err(BodyError::TooLarge) => return done(Response::json(413, &crate::bridge::no("PAYLOAD_TOO_LARGE", "Payload exceeds the maximum allowed size.")).closing()),
+                Err(_) => return done(Response::empty(400).closing()),
+            };
+            return done(Response::json(status, &v));
+        }
+        return done(Response::empty(404).closing());
+    }
+    if !shared.mcp {
         return done(Response::empty(404).closing());
     }
     // CORS preflight for an allowed browser origin (no token: browsers never send one in a preflight).

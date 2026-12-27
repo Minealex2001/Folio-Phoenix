@@ -81,9 +81,9 @@ pub(crate) fn web_saving() -> String {
     tr!("editor-blocks-web-saving")
 }
 
-/// Whether `text` is the progress line (written in either language).
+/// Whether `text` is the progress line (written in any language).
 pub(crate) fn is_web_saving(text: &str) -> bool {
-    text == folio_i18n::tr_in(folio_i18n::Lang::Es, "editor-blocks-web-saving", None) || text == folio_i18n::tr_in(folio_i18n::Lang::En, "editor-blocks-web-saving", None)
+    folio_i18n::Lang::ALL.iter().any(|l| text == folio_i18n::tr_in(*l, "editor-blocks-web-saving", None))
 }
 
 /// What the menu under the caret is for.
@@ -178,6 +178,7 @@ pub struct PageExt {
     /// The attachments that came from other devices, seen so far.
     pub arrivals: attach::Arrivals,
     pub pending_images: RefCell<Vec<(String, Source)>>,
+    pub synced: crate::page_synced::Counts,
     pub slash: Option<SlashState>,
     pub slash_presence: Presence,
     pub slash_anchor: Point<Pixels>,
@@ -228,6 +229,7 @@ impl PageExt {
             images: RefCell::new(HashMap::new()),
             arrivals: attach::Arrivals::now(),
             pending_images: RefCell::new(Vec::new()),
+            synced: Default::default(),
             slash: None,
             slash_presence: Presence::new(false),
             slash_anchor: point(px(0.), px(0.)),
@@ -292,6 +294,10 @@ pub fn column_geometry(m: &Metrics, left: f32, vp_w: f32) -> (f32, f32) {
 pub fn drop_depth(x: f32, col_left: f32, indent: f32, max_depth: u32) -> u32 {
     let d = ((x - col_left) / indent.max(1.)).round();
     (d.max(0.) as u32).min(max_depth)
+}
+
+fn is_embed(b: &crate::model::DocBlock) -> bool {
+    matches!(&b.kind, Kind::Other(n) if matches!(&**n, "embed" | "spotify"))
 }
 
 impl PageView {
@@ -359,6 +365,7 @@ impl PageView {
         editor.update(cx, |e, cx| {
             e.set_code(None);
             e.set_smart_paste(false);
+            e.set_in_cell();
             e.load(cell, off..off, window, cx);
             if drag {
                 e.begin_drag();
@@ -393,6 +400,19 @@ impl PageView {
         let (rows, cols) = (t.row_count(), t.cols);
         match ev {
             EditorEvent::Edited { before, command, .. } => self.cell_edited(before.clone(), *command, cx),
+            EditorEvent::PasteCells { grid } => {
+                let mut t: Table = (*t).clone();
+                if t.paste(r, c, grid) {
+                    let (uid, now) = (self.doc.blocks[ix].uid, self.now_ms());
+                    self.doc.history.seal();
+                    self.doc.set_table(ix, &t, 0..0, 0..0, false, now);
+                    self.doc.history.seal();
+                    self.remeasure_block(ix);
+                    self.note_table_changed(ix);
+                    self.content_changed(cx);
+                    self.start_cell_editing(uid, r, c, None, false, window, cx);
+                }
+            }
             EditorEvent::Enter => {
                 if r + 1 < rows {
                     self.cell_to(r + 1, c, true, window, cx);
@@ -592,7 +612,7 @@ impl PageView {
                     (tr!("editor-blocks-menu-dup"), tr!("editor-blocks-menu-del"))
                 };
                 menu = menu.entry(MenuLabel::new(tr!("editor-blocks-menu-block"))).entry(
-                    folio_ui::overlays::MenuItem::new(dup).icon(IconName::Copy).shortcut(crate::wording::shortcut("Mod+D")).on_click(cx.listener(
+                    folio_ui::overlays::MenuItem::new(dup).icon(IconName::Copy).shortcut(crate::keymap::text("duplicate")).on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.close_block_menu(cx);
                             if group {
@@ -613,13 +633,26 @@ impl PageView {
                         },
                     )));
                 }
+                if n == 1 && !self.doc.blocks[ix].id.is_empty() {
+                    menu = self.synced_menu(menu, uid, cx);
+                }
+                if n == 1 && crate::task_view::is_task(&self.doc.blocks[ix].kind) {
+                    menu = menu.entry(folio_ui::overlays::MenuItem::new(tr!("views-tasks-move")).icon(IconName::ArrowRight).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.close_block_menu(cx);
+                            if let Some(id) = this.doc.index_of(uid).map(|ix| this.doc.blocks[ix].id.clone()) {
+                                this.ask_move_task(&id, cx);
+                            }
+                        },
+                    )));
+                }
                 // Quill on these blocks (the same as Ctrl+J on the selection): only on a run of text blocks.
                 let quill_ok = if group { self.quill_sel_blocks().is_some() } else { self.doc.blocks[ix].kind.is_text() };
                 if crate::quill::inline_view::status(cx).on() {
                     menu = menu.entry(
                         folio_ui::overlays::MenuItem::new(if n > 1 { tr!("editor-blocks-menu-quill-n", n = n as i64) } else { "Quill".to_string() })
                             .icon(IconName::Quill)
-                            .shortcut(crate::wording::shortcut("Mod+J"))
+                            .shortcut(crate::keymap::text("quill"))
                             .disabled(!quill_ok)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.close_block_menu(cx);
@@ -1018,6 +1051,7 @@ impl PageView {
             }
             Some(trailing_paragraph(doc, last?, now))
         });
+        self.ask_how_seen(cx, &refs.iter().map(|r| r.1.clone()).collect::<Vec<_>>());
         for (hash, id) in refs {
             attach::record_ref(writer, hash, page.clone(), id);
         }
@@ -1026,7 +1060,9 @@ impl PageView {
     /// Set an image block's width share (menu, resize drop). One undo step.
     pub(crate) fn set_image_width(&mut self, uid: u64, factor: f32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.doc.index_of(uid) else { return };
-        let stored = image::width_to_store(factor).map(Value::from);
+        // An embed is narrower than the page until somebody says: «as wide as the page» has to be said too.
+        let embed = is_embed(&self.doc.blocks[ix]);
+        let stored = image::width_to_store(factor).or(embed.then_some(1.)).map(Value::from);
         let now = self.now_ms();
         if self.doc.set_extra(ix, "imageWidth", stored, now) {
             self.rows_dirty = true;
@@ -1042,12 +1078,14 @@ impl PageView {
         let m = self.page_metrics(cx);
         let vp = self.list_state.viewport_bounds();
         let (_, col_w) = column_geometry(&m, f32::from(vp.left()), f32::from(vp.size.width));
-        let start = image::width_factor(&b.extra);
+        let col_w = (col_w - m.indent_per_depth * b.depth as f32).max(40.);
+        let free = is_embed(b) && !b.extra.contains_key("imageWidth");
+        let start = if free { (crate::embed_preview::THUMB_W / col_w).min(1.) } else { image::width_factor(&b.extra) };
         self.ext.resize = Some(Resize {
             uid,
             start_x: f32::from(x),
             start,
-            col_w: (col_w - m.indent_per_depth * b.depth as f32).max(40.),
+            col_w,
             current: start,
         });
         cx.notify();
@@ -1087,7 +1125,7 @@ impl PageView {
         cx.emit(if new_tab { PageEvent::OpenPageInNewTab { page_id } } else { PageEvent::OpenPage { page_id } });
     }
 
-    /// «Copiar enlace al bloque»: `folio://open/<page>#<block>` goes to the clipboard; pasted in Folio it becomes
+    /// «Copiar enlace al bloque»: `folio://open/<page>#<block>` goes to the clipboard, with the notebook (`deep_link`); pasted in Folio it becomes
     /// a link labelled «Página › start of the block…» ([`LastBlockLink`]).
     pub(crate) fn copy_block_link(&mut self, uid: u64, cx: &mut Context<Self>) {
         let (Some(page), Some(ix)) = (self.page_id().map(str::to_string), self.doc.index_of(uid)) else { return };
@@ -1095,7 +1133,7 @@ impl PageView {
         if b.id.is_empty() {
             return;
         }
-        let uri = mention::block_uri(&page, &b.id);
+        let uri = crate::deep_link::outside(&page, Some(&b.id));
         let text = if b.kind.is_text() { b.display().to_string() } else { String::new() };
         let label = mention::block_label(&self.title, &text);
         cx.set_global(LastBlockLink { uri: uri.clone(), label });
@@ -1320,10 +1358,7 @@ impl PageView {
                     .iter()
                     .map(|h| {
                         let t = if h.title.trim().is_empty() { tr!("common-untitled") } else { h.title.trim().to_string() };
-                        let label = match &h.emoji {
-                            Some(e) => format!("{e} {t}"),
-                            None => t.to_string(),
-                        };
+                        let label = folio_core::icon::named(h.emoji.as_deref(), &t);
                         PopItem { label, icon: IconName::FileText, act: PopAct::Mention { id: h.id.clone(), title: h.title.clone() } }
                     })
                     .collect();
@@ -1337,6 +1372,7 @@ impl PageView {
                 .into_iter()
                 .map(|c| match c {
                     paste::Choice::Link => PopItem { label: tr!("editor-blocks-menu-paste-link"), icon: IconName::Link, act: PopAct::Url(c) },
+                    paste::Choice::Titled => PopItem { label: tr!("editor-blocks-menu-paste-titled"), icon: IconName::Link, act: PopAct::Url(c) },
                     paste::Choice::Image => PopItem { label: tr!("editor-blocks-menu-paste-image"), icon: IconName::Image, act: PopAct::Url(c) },
                     paste::Choice::Bookmark => PopItem { label: tr!("editor-blocks-menu-paste-bookmark"), icon: IconName::Link, act: PopAct::Url(c) },
                     paste::Choice::Embed => PopItem { label: tr!("editor-blocks-menu-paste-embed"), icon: IconName::Play, act: PopAct::Url(c) },
@@ -1398,7 +1434,12 @@ impl PageView {
                     return;
                 }
                 match paste::text_for(choice, &url) {
-                    Some(md) => self.replace_trigger_text(md, window, cx),
+                    Some(md) => {
+                        self.replace_trigger_text(md.clone(), window, cx);
+                        if choice == paste::Choice::Titled {
+                            self.title_of_link(md, url, window, cx);
+                        }
+                    }
                     None if choice == paste::Choice::Bookmark => self.url_to_bookmark(url, window, cx),
                     None if choice == paste::Choice::Embed => self.url_to_embed(url, window, cx),
                     None if choice == paste::Choice::Page => self.url_to_page(url, window, cx),
@@ -1424,6 +1465,45 @@ impl PageView {
             doc.edit_text(ix, &new, sel, pos..pos, false, now);
             Some(Edited { caret: Caret { uid, sel: pos..pos } })
         });
+    }
+
+    /// A link just pasted says the name of its web once it is known, unless the user has touched it.
+    fn title_of_link(&mut self, md: String, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(uid) = self.editing else { return };
+        cx.spawn_in(window, async move |this, cx| {
+            let asked = url.clone();
+            let Some(title) = cx.background_spawn(async move { crate::embed_preview::title(&asked) }).await else { return };
+            this.update_in(cx, |p, window, cx| {
+                let Some(ix) = p.doc.index_of(uid) else { return };
+                let text = p.doc.blocks[ix].source.clone();
+                let Some(at) = text.find(&md) else { return };
+                let named = paste::link_markdown(&title, &url);
+                let new = format!("{}{named}{}", &text[..at], &text[at + md.len()..]);
+                let writing = p.editing == Some(uid);
+                let sel = p.editor_state(cx).filter(|_| writing).map_or(0..0, |s| s.1);
+                let moved = |i: usize| if i >= at + md.len() { i - md.len() + named.len() } else { i.min(at) };
+                let (old_sel, new_sel) = (sel.clone(), moved(sel.start)..moved(sel.end));
+                let edit = move |doc: &mut Doc, now: u64| {
+                    let ix = doc.index_of(uid)?;
+                    doc.edit_text(ix, &new, old_sel, new_sel.clone(), false, now);
+                    Some(Edited { caret: Caret { uid, sel: new_sel } })
+                };
+                if writing {
+                    p.structural(window, cx, edit);
+                } else {
+                    let old = p.visible_uids();
+                    let now = p.now_ms();
+                    if edit(&mut p.doc, now).is_some() {
+                        p.sync_rows(&old);
+                        p.remeasure_uid(uid);
+                        p.content_changed(cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// «Guardar como página»: the block shows a progress line while a background thread downloads the article and
@@ -1487,6 +1567,38 @@ impl PageView {
             doc.convert_to(ix, Kind::Image, url, now)?;
             Some(trailing_paragraph(doc, ix, now))
         });
+    }
+
+    /// `/subpágina`: a new page under this one, its link where the command was typed, and the page opened to name it.
+    fn create_child_page(&mut self, uid: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(writer), Some(parent)) = (self.writer.clone(), self.page_id.clone()) else { return };
+        let rx = writer.create_page(Some(&parent), "");
+        cx.spawn_in(window, async move |this, cx| {
+            let reply = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
+            this.update_in(cx, |p, window, cx| {
+                let meta = match reply {
+                    Ok(Ok(m)) => m,
+                    Ok(Err(e)) => return cx.emit(PageEvent::Notice { message: tr!("shell-app-page-create-failed", error = e.to_string()), error: true, open: None }),
+                    Err(_) => return cx.emit(PageEvent::Notice { message: tr!("shell-app-page-create-timeout"), error: true, open: None }),
+                };
+                // The user may have gone to another page meanwhile: the new one is in the tree all the same.
+                if p.page_id.as_deref() == Some(parent.as_str()) {
+                    let id = meta.id.clone();
+                    p.structural(window, cx, move |doc, now| {
+                        let ix = doc.index_of(uid)?;
+                        let j = if text::is_blank(&doc.blocks[ix].source) {
+                            crate::kinds::replace_with(doc, ix, "child_page", id, &|_| {}, now)?
+                        } else {
+                            crate::kinds::insert_kind(doc, Some(ix), "child_page", id, &|_| {}, now)?
+                        };
+                        Some(trailing_paragraph(doc, j, now))
+                    });
+                }
+                cx.emit(PageEvent::ChildCreated { page_id: meta.id });
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// "Crear página «x»": make the page (top level), then write the mention where the `@x` was.
@@ -1564,6 +1676,36 @@ impl PageView {
             SlashAction::Toggle => Some(Kind::Toggle),
             _ => None,
         };
+        match action {
+            SlashAction::MentionPage => {
+                // The `/query` becomes an `@`, and that opens its menu.
+                let new = format!("{}@{}", &text[..start], &text[end..]);
+                let pos = start + 1;
+                self.structural(window, cx, move |doc, now| {
+                    doc.edit_text(ix, &new, sel, pos..pos, false, now);
+                    Some(Edited { caret: Caret { uid, sel: pos..pos } })
+                });
+                self.refresh_slash(cx);
+                return;
+            }
+            SlashAction::Convert | SlashAction::ChildPage | SlashAction::Synced => {
+                let new = rest.clone();
+                self.structural(window, cx, move |doc, now| {
+                    doc.edit_text(ix, &new, sel, start..start, false, now);
+                    Some(Edited { caret: at0 })
+                });
+                if action == SlashAction::Convert {
+                    let at = self.ext.slash_anchor;
+                    self.open_block_menu(uid, MenuKind::Convert, at, cx);
+                } else if action == SlashAction::Synced {
+                    self.sync_block(uid, cx);
+                } else {
+                    self.create_child_page(uid, window, cx);
+                }
+                return;
+            }
+            _ => {}
+        }
         let now_text = rest.clone();
         self.structural(window, cx, move |doc, now| match action {
             _ if text_kind.is_some() => doc.convert(ix, text_kind.unwrap(), false, Some(now_text), caret_start, at0, now),

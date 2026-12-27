@@ -1,42 +1,18 @@
 package app.folio.ui
 
-import androidx.compose.foundation.layout.Spacer
-import kotlinx.coroutines.flow.first
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
-import app.folio.core.canvasTemplates
-import app.folio.core.BoardLine
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.PersistableBundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.displayCutoutPadding
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.material3.Slider
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
-import app.folio.core.BoardNode
-import app.folio.core.CanvasAct
-import java.util.UUID
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,10 +20,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -56,10 +38,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -70,30 +57,54 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import app.folio.Lent
 import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
 import app.folio.Said
 import app.folio.core.Board
+import app.folio.core.BoardLine
+import app.folio.core.BoardNode
+import app.folio.core.CanvasAct
 import app.folio.core.Problem
+import app.folio.core.canvasAddress
+import app.folio.core.canvasTaken
+import app.folio.core.canvasTemplates
 import app.folio.core.tr
 import app.folio.said
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val BLACK = "#000000"
+/** Where the clipboard keeps what was taken from a canvas. */
+private const val CLIP = "app.folio.canvas"
+private val PICTURES = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
 private val MARKS = listOf("#FFEB3B", "#A5D6A7", "#90CAF9", "#F48FB1", "#FFCC80")
 private val FILLS = listOf("#FFF9C4", "#C8E6C9", "#BBDEFB", "#E1BEE7", "#FFCCBC", "#FFFFFF")
 private val THICK = listOf(1.5f, 2.5f, 5f)
@@ -142,7 +153,7 @@ fun BoardCard(phone: Phone, page: PageState, block: String) {
 }
 
 /** What is open over the canvas. */
-private enum class On { Add, Page, Words, Color, Thick, Line, Templates, More }
+private enum class On { Add, Page, Link, Words, Color, Thick, Line, Templates, More }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -204,6 +215,50 @@ fun BoardScreen(phone: Phone, at: Place.Canvas) {
         hold = Hold.Pick
         step { nb.canvasPicture(at.page, at.block, id, bytes, name, x, y, maxOf(o.outWidth * k, 40f), maxOf(o.outHeight * k, 40f)); scope.launch { chosen = setOf(id) } }
     }
+    val c = LocalContext.current
+    val clips = remember { c.getSystemService(ClipboardManager::class.java) }
+    val file = file(phone) { f ->
+        // A picture is seen; the rest is a card that opens it.
+        if (f.extension.lowercase() in PICTURES) picture(f.readBytes(), f.name)
+        else {
+            val (x, y) = middle()
+            val id = UUID.randomUUID().toString()
+            hold = Hold.Pick
+            step { nb.canvasFile(at.page, at.block, id, f.path, x, y); scope.launch { chosen = setOf(id) } }
+        }
+    }
+    val unseen = tr("views-canvas-err-preview")
+    fun ask(id: String) = scope.launch {
+        val said = withContext(phone.calls) { runCatching { nb.canvasLink(at.page, at.block, id) }.getOrDefault(false) }
+        if (said) read() else phone.notice = unseen
+    }
+    fun link(url: String) {
+        val (x, y) = middle()
+        val id = UUID.randomUUID().toString()
+        hold = Hold.Pick
+        step { nb.canvasDo(at.page, at.block, CanvasAct.AddLink(id, url, x, y)); scope.launch { chosen = setOf(id); ask(id) } }
+    }
+    fun take(cut: Boolean) {
+        val ids = chosen.toList()
+        scope.launch {
+            val t = withContext(phone.calls) { runCatching { nb.canvasTake(at.page, at.block, ids) }.getOrNull() } ?: return@launch
+            // Outside of Folio it reads as text; here it comes back as it was.
+            clips.setPrimaryClip(ClipData("Folio", arrayOf("text/plain"), ClipData.Item(t.text)).apply { description.extras = PersistableBundle().apply { putString(CLIP, t.clip) } })
+            phone.notice = if (cut) tr("views-canvas-flash-cut") else trOf("views-canvas-flash-copied", "count" to ids.size)
+            if (cut) { chosen = emptySet(); make(CanvasAct.Remove(ids)) }
+        }
+    }
+    fun paste() {
+        val was = clips.primaryClip
+        val text = was?.getItemAt(0)?.coerceToText(c)?.toString().orEmpty()
+        val clip = was?.description?.extras?.getString(CLIP) ?: text.takeIf(::canvasTaken)
+        val (x, y) = middle()
+        hold = Hold.Pick
+        if (clip != null) step { nb.canvasPut(at.page, at.block, clip, x, y).let { ids -> scope.launch { chosen = ids.toSet() } } }
+        else if (text.isBlank()) phone.notice = tr("views-canvas-flash-nothing-paste")
+        else canvasAddress(text)?.let(::link) ?: put("text", text)
+    }
+    fun out(svg: Boolean) = phone.call(f = { nb.canvasOut(at.page, at.block, svg, Lent.out(c, "x").parentFile!!.path) }, then = { f -> phone.notice = if (f == null) tr("views-canvas-export-empty") else if (Lent.show(c, File(f), true)) null else tr("mobile-file-no-app") })
     val pick = photo(::picture)
     val shoot = camera(phone, ::picture)
 
@@ -230,7 +285,7 @@ fun BoardScreen(phone: Phone, at: Place.Canvas) {
                     val ids = { chosen.toList() }
                     Chosen(
                         one, cards, board?.lines?.firstOrNull { setOf(it.id) == chosen }?.let { { on = On.Line } },
-                        { by -> make(CanvasAct.Turn(ids(), by)) }, { v -> make(CanvasAct.Group(ids(), v)) }, { v -> make(CanvasAct.Lock(ids(), v)) }, { chosen = emptySet(); joining = null }, { writing = one; on = On.Words }, { make(CanvasAct.Copy(chosen.toList())) },
+                        { by -> make(CanvasAct.Turn(ids(), by)) }, { v -> make(CanvasAct.Group(ids(), v)) }, { v -> make(CanvasAct.Lock(ids(), v)) }, { chosen = emptySet(); joining = null }, { writing = one; on = On.Words }, { make(CanvasAct.Copy(chosen.toList())) }, ::take,
                         { joining = one?.id; phone.notice = say0 }, { f -> make(CanvasAct.Layer(chosen.toList(), f)) },
                         { val ids = chosen.toList(); chosen = emptySet(); make(CanvasAct.Remove(ids)) }, { on = On.Color }, { c -> make(CanvasAct.Paint(chosen.toList(), c)) },
                     )
@@ -280,7 +335,9 @@ fun BoardScreen(phone: Phone, at: Place.Canvas) {
                 v.onOpen = { n ->
                     val page = n.page
                     val url = n.url
+                    val f = n.file
                     if (page != null) phone.go(Place.Page(page))
+                    else if (f != null) { val late = tr("mobile-picture-coming"); phone.call(f = { if (nb.file(f)?.here == true) Lent.out(c, n.name).also { nb.fileOut(f, it.path) } else null }, then = { to -> if (to == null) phone.notice = late else if (!Lent.show(c, to, false)) phone.notice = tr("mobile-file-no-app") }) }
                     else if (url != null) open(phone, url)
                     else if (at.writable && hold == Hold.Pick && n.words != null) { chosen = setOf(n.id); writing = n; on = On.Words }
                 }
@@ -324,6 +381,9 @@ fun BoardScreen(phone: Phone, at: Place.Canvas) {
                 one("frame", "mobile-canvas-frame") { put("frame") }
             }
             Spacer(Modifier.height(8.dp))
+            Item(tr("views-canvas-kind-link"), onClick = { on = On.Link }, lead = { Lead("globe") })
+            Item(tr("views-canvas-kind-file"), onClick = { on = null; file() }, lead = { Lead("paperclip") })
+            Item(tr("common-paste"), onClick = { on = null; paste() }, lead = { Lead("clipboard-paste") })
             Item(tr("views-canvas-templates"), onClick = { on = On.Templates }, lead = { Lead("square-stack") })
         }
         On.Templates -> Sheet(close) {
@@ -344,6 +404,7 @@ fun BoardScreen(phone: Phone, at: Place.Canvas) {
             hold = Hold.Pick
             make(CanvasAct.AddPage(UUID.randomUUID().toString(), p.id, p.title, x, y))
         }
+        On.Link -> WebSheet(close) { on = null; link(it) }
         On.Words -> Words(writing?.words.orEmpty(), close) { t ->
             val n = writing
             if (n != null) make(CanvasAct.Write(n.id, t)) else if (t.isNotBlank()) put("text", t)
@@ -362,6 +423,8 @@ fun BoardScreen(phone: Phone, at: Place.Canvas) {
         On.More -> Sheet(close) {
             val whole = board?.whole == true
             Item(tr("mobile-canvas-fit"), onClick = { on = null; view?.fit() }, lead = { Lead("maximize-2") })
+            Item(tr("views-canvas-export-png"), tr("views-canvas-export-note"), { on = null; out(false) }, lead = { Lead("image") })
+            Item(tr("views-canvas-export-svg"), onClick = { on = null; out(true) }, lead = { Lead("share-2") })
             if (at.writable) {
                 Item(tr("mobile-canvas-whole"), lead = { Lead("file-text") }) { Toggle(whole, tr("mobile-canvas-whole")) { v -> act { nb.canvasWhole(at.page, at.block, v) } } }
                 Item(tr("mobile-canvas-finger"), lead = { Lead("hand") }) { Toggle(likes.fingers, tr("mobile-canvas-finger"), likes::fingers) }
@@ -433,12 +496,14 @@ private fun Tray(
 @Composable
 private fun RowScope.Chosen(
     one: BoardNode?, cards: List<BoardNode>, onLine: (() -> Unit)?, onTurn: (Float) -> Unit, onGroup: (Boolean) -> Unit, onLock: (Boolean) -> Unit,
-     onDone: () -> Unit, onWrite: () -> Unit, onCopy: () -> Unit, onJoin: () -> Unit, onLayer: (Boolean) -> Unit, onRemove: () -> Unit, onMore: () -> Unit, onColor: (String?) -> Unit,
+     onDone: () -> Unit, onWrite: () -> Unit, onCopy: () -> Unit, onTake: (Boolean) -> Unit, onJoin: () -> Unit, onLayer: (Boolean) -> Unit, onRemove: () -> Unit, onMore: () -> Unit, onColor: (String?) -> Unit,
 ) {
     IconBtn("x", tr("mobile-done"), onClick = onDone)
     if (one?.words != null) IconBtn("type", tr("mobile-canvas-write"), onClick = onWrite)
     IconBtn("palette", tr("mobile-canvas-colors"), onClick = onMore)
     IconBtn("copy", tr("mobile-duplicate"), onClick = onCopy)
+    IconBtn("clipboard-paste", tr("mobile-copy")) { onTake(false) }
+    IconBtn("scissors", tr("common-cut")) { onTake(true) }
     if (one != null) IconBtn("spline", tr("mobile-canvas-join"), onClick = onJoin)
     onLine?.let { IconBtn("spline", tr("views-canvas-edge-arrow"), onClick = it) }
     IconBtn("trash-2", tr("mobile-canvas-remove"), onClick = onRemove)
@@ -467,6 +532,20 @@ private fun LineSheet(l: BoardLine, onClose: () -> Unit, onName: (String) -> Uni
         Item(tr("mobile-canvas-tip-to"), lead = { Lead("arrow-right") }) { Toggle(l.toArrow, tr("mobile-canvas-tip-to")) { onChange(l.style, l.fromArrow, it) } }
         Field(name, tr("views-canvas-edge-label"), Modifier.padding(top = 8.dp), onDone = ::shut) { name = it }
         Btn(tr("mobile-done"), Modifier.fillMaxWidth().padding(top = 14.dp), onClick = ::shut)
+    }
+}
+
+/** The address of a web. */
+@Composable
+private fun WebSheet(onClose: () -> Unit, onKeep: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var wrong by remember { mutableStateOf(false) }
+    fun keep() { canvasAddress(text)?.let(onKeep) ?: run { wrong = true } }
+    Sheet(onClose) {
+        Heading(tr("views-canvas-kind-link"))
+        Field(text, tr("mobile-canvas-link"), focus = true, onDone = ::keep) { text = it; wrong = false }
+        Failed(if (wrong) tr("views-canvas-err-url") else null)
+        Btn(tr("mobile-done"), Modifier.fillMaxWidth().padding(top = 14.dp), enabled = text.isNotBlank()) { keep() }
     }
 }
 

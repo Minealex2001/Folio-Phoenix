@@ -1,5 +1,6 @@
 //! What a notebook holds besides its pages, as CRDT documents (Folio Cloud C3e): the own calendars and their
-//! events (document `cal`) and each person's «Solo esta libreta» settings (document `prefs`).
+//! events (document `cal`), each person's «Solo esta libreta» settings (document `prefs`) and the page templates
+//! (document `tpl`, `templates.rs`).
 //!
 //! **Shape.** A document is one flat Loro map (`r`) with an entry per field: `kind`, record id and field joined by
 //! U+001F. Fields merge one by one, last writer wins; what only makes sense together is one field (`when`: the
@@ -31,6 +32,9 @@ use crate::store::LOCAL_MEMBER;
 
 pub(crate) const CAL: &str = "cal";
 pub(crate) const PREFS: &str = "prefs";
+pub(crate) const TPL: &str = "tpl";
+/// All of them.
+pub(crate) const DOCS: [&str; 3] = [CAL, PREFS, TPL];
 
 pub(crate) const KV_PREFS: &str = "settings.notebook";
 pub(crate) const KV_SEEDED: &str = "cal.seeded";
@@ -48,7 +52,7 @@ type Fields = BTreeMap<String, Value>;
 
 /// Is `id` one of these documents?
 pub(crate) fn is(id: &str) -> bool {
-    id == CAL || id == PREFS
+    DOCS.contains(&id)
 }
 
 /// The document of a kind of record (`crdt_dirty_recs.kind`).
@@ -56,6 +60,7 @@ fn doc_of(kind: &str) -> Result<&'static str> {
     Ok(match kind {
         "calendar" | "event" | "flag" | "joint" => CAL,
         "pref" => PREFS,
+        "template" => TPL,
         _ => bail!("unknown kind of record"),
     })
 }
@@ -177,6 +182,19 @@ fn row(conn: &Connection, kind: &str, id: &str) -> Result<Option<Fields>> {
                 ]))
             })
             .optional()?,
+        "template" => conn
+            .prepare_cached("SELECT name, emoji, category, description, created_at, body FROM templates WHERE id = ?1")?
+            .query_row([id], |r| {
+                Ok(Fields::from([
+                    ("name".into(), json!(r.get::<_, String>(0)?)),
+                    ("emoji".into(), json!(r.get::<_, String>(1)?)),
+                    ("category".into(), json!(r.get::<_, String>(2)?)),
+                    ("description".into(), json!(r.get::<_, String>(3)?)),
+                    ("created".into(), json!(r.get::<_, i64>(4)?)),
+                    ("body".into(), json!(r.get::<_, String>(5)?)),
+                ]))
+            })
+            .optional()?,
         "flag" => kv(conn, id)?.map(|_| Fields::from([("on".into(), json!(true))])),
         "pref" => stored_prefs(conn)?.map(|o| o.into_iter().filter(|(k, _)| !LOCAL_PREFS.contains(&k.as_str())).collect()),
         _ => None,
@@ -189,6 +207,12 @@ fn rows(conn: &Connection, doc: &str, me: &str) -> Result<Vec<(&'static str, Str
     if doc == PREFS {
         if me != LOCAL_MEMBER && stored_prefs(conn)?.is_some() {
             out.push(("pref", me.to_string()));
+        }
+        return Ok(out);
+    }
+    if doc == TPL {
+        for id in conn.prepare_cached("SELECT id FROM templates ORDER BY id")?.query_map([], |r| r.get::<_, String>(0))? {
+            out.push(("template", id?));
         }
         return Ok(out);
     }
@@ -266,7 +290,7 @@ fn build(conn: &Connection, st: &CrdtState, id: &str) -> Result<Option<Loaded>> 
         return Ok(None);
     }
     let doc = io::new_doc();
-    doc.set_peer_id(st.peer)?;
+    io::write_as(conn, id, &doc, st.peer)?;
     let vv_before = doc.oplog_vv();
     for (kind, rid) in recs {
         if let Some(f) = row(conn, kind, &rid)? {
@@ -305,6 +329,7 @@ pub(crate) enum Change {
     Calendar { id: String, f: Fields },
     Event { id: String, calendar: String, data: Box<ItemData> },
     Joint { id: String, f: Fields },
+    Template { id: String, f: Fields },
     Delete { kind: &'static str, id: String },
     Seeded,
     Prefs(Map<String, Value>),
@@ -348,6 +373,7 @@ impl Change {
             Change::Calendar { id, .. } => format!("calendar {id}"),
             Change::Event { id, .. } => format!("event {id}"),
             Change::Joint { id, .. } => format!("joint {id}"),
+            Change::Template { id, .. } => format!("template {id}"),
             Change::Delete { kind, id } => format!("{kind} {id} (deleted)"),
             Change::Seeded => KV_SEEDED.into(),
             Change::Prefs(_) => KV_PREFS.into(),
@@ -382,9 +408,9 @@ pub(crate) fn plan(conn: &Connection, doc: &LoroDoc, id: &str, me: &str) -> Resu
         let have = row(conn, kind, rid)?;
         let same = have.as_ref().is_some_and(|h| h.iter().all(|(k, v)| r.fields.get(k).unwrap_or(&Value::Null) == v));
         match kind.as_str() {
-            "calendar" | "event" | "joint" if !live => {
+            "calendar" | "event" | "joint" | "template" if !live => {
                 if have.is_some() {
-                    let kind = ["event", "joint"].into_iter().find(|k| k == kind).unwrap_or("calendar");
+                    let kind = ["event", "joint", "template"].into_iter().find(|k| k == kind).unwrap_or("calendar");
                     out.push(Change::Delete { kind, id: rid.clone() });
                 }
             }
@@ -404,6 +430,11 @@ pub(crate) fn plan(conn: &Connection, doc: &LoroDoc, id: &str, me: &str) -> Resu
                 let who = r.fields.get("member").and_then(Value::as_str);
                 if rid == crate::calendar::JOINT_ALLOWED || by.is_some_and(|(m, _)| Some(m.as_str()) == who) {
                     out.push(Change::Joint { id: rid.clone(), f: r.fields.clone() });
+                }
+            }
+            "template" => {
+                if ["name", "body"].iter().all(|k| r.fields.get(*k).is_some_and(Value::is_string)) {
+                    out.push(Change::Template { id: rid.clone(), f: r.fields.clone() });
                 }
             }
             "flag" if rid == KV_SEEDED && have.is_none() => out.push(Change::Seeded),
@@ -439,6 +470,7 @@ pub(crate) fn materialize(conn: &Connection, doc: &LoroDoc, id: &str, me: &str) 
                 let sql = match *kind {
                     "event" => "DELETE FROM cal_events WHERE id = ?1",
                     "joint" => "DELETE FROM cal_joint WHERE id = ?1",
+                    "template" => "DELETE FROM templates WHERE id = ?1",
                     _ => "DELETE FROM cal_calendars WHERE id = ?1",
                 };
                 conn.execute(sql, [id])?;
@@ -451,6 +483,14 @@ pub(crate) fn materialize(conn: &Connection, doc: &LoroDoc, id: &str, me: &str) 
                      ON CONFLICT(id) DO UPDATE SET member = ?2, name = ?3, color = ?4, digest = ?5, at = ?6",
                 )?
                 .execute(params![id, text("member"), text("name"), text("color"), is[0].as_str().unwrap_or_default(), is[1].as_i64().unwrap_or(0)])?;
+            }
+            Change::Template { id, f } => {
+                let text = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or_default();
+                conn.prepare_cached(
+                    "INSERT INTO templates(id, name, emoji, category, description, created_at, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT(id) DO UPDATE SET name = ?2, emoji = ?3, category = ?4, description = ?5, created_at = ?6, body = ?7",
+                )?
+                .execute(params![id, text("name"), text("emoji"), text("category"), text("description"), f.get("created").and_then(Value::as_i64).unwrap_or(0), text("body")])?;
             }
             Change::Seeded => {
                 conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![KV_SEEDED, b"1".as_slice()])?;

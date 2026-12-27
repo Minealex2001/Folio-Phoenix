@@ -225,6 +225,8 @@ pub enum TasksEvent {
     AddTask(NewTask),
     /// The board changed a task block (`item` as it was; the app writes the edits).
     Edit { item: TaskItem, edits: Vec<crate::task_block::Edit> },
+    /// «Mover a otra página».
+    Move(TaskItem),
     /// New settings of the board (its config JSON), to be remembered per notebook.
     BoardConfig(String),
 }
@@ -792,7 +794,7 @@ impl TasksView {
                 Some(crate::kanban::Card { key: t.block_id.clone(), data, page: Some((t.page_id.clone(), t.page_title.clone())) })
             })
             .collect();
-        BoardData { config: crate::kanban::parse_config(&self.board_cfg), cards, clock: self.clock, title: folio_i18n::tr_static!("views-kanban-board").into(), subtitle: None }
+        BoardData { config: crate::kanban::parse_config(&self.board_cfg), cards, clock: self.clock, title: folio_i18n::tr_static!("views-kanban-board").into(), subtitle: None, link: None }
     }
 
     fn sync_board(&mut self, cx: &mut Context<Self>) {
@@ -831,6 +833,11 @@ impl TasksView {
             // Order inside a lane is the order of the notebook: only what the drop writes counts.
             BoardEvent::Drop(plan) => self.edit_item(&plan.key, &plan.edits, cx),
             BoardEvent::OpenPage { key } => self.open(key, cx),
+            BoardEvent::Move { key } => {
+                if let Some(item) = self.items.iter().find(|t| t.block_id == *key).cloned() {
+                    cx.emit(TasksEvent::Move(item));
+                }
+            }
             _ => {}
         }
     }

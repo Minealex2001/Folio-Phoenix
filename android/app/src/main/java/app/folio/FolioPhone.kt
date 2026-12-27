@@ -38,10 +38,16 @@ sealed interface Said {
     data object SignedOut : Said
     data class Invitations(val said: List<String>) : Said
     data object People : Said
+    /** The cursor of somebody else. */
+    data object Moved : Said
+    /** A comment, or something in the chat. */
+    data object Talked : Said
     /** Settings of the person's changed in another device, and are here already. */
     class Liked(val language: Boolean) : Said
     /** How sharing them goes. */
     data object Synced : Said
+    /** Another device wants the keys, or no longer does. */
+    data object Asking : Said
     class Ticked(val it: app.folio.Ticked) : Said
 }
 
@@ -74,6 +80,11 @@ open class FolioPhone : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching { app.folio.core.fell(filesDir.path, app.folio.ui.system(), android.util.Log.getStackTraceString(e)) }
+            before?.uncaughtException(t, e)
+        }
         Meanwhile.often(this)
         Lent.clear(this)
     }
@@ -114,8 +125,11 @@ private class Ears(private val said: MutableSharedFlow<Said>, private val liked:
     override fun signedOut() { said.tryEmit(Said.SignedOut) }
     override fun invitations(said: List<String>) { this.said.tryEmit(Said.Invitations(said)) }
     override fun people() { said.tryEmit(Said.People) }
+    override fun moved() { said.tryEmit(Said.Moved) }
+    override fun said() { said.tryEmit(Said.Talked) }
     override fun settings(came: List<app.folio.core.Setting>) = liked(came)
     override fun settingsState() { said.tryEmit(Said.Synced) }
+    override fun asking() { said.tryEmit(Said.Asking) }
 }
 
 /** Android's own answer about a server's certificates, those the person added included. Its name is looked at by the core. */

@@ -1,0 +1,14 @@
+cal-composer-in-progress = Martxan
+cal-composer-remove = Kendu (hitzak izenburura itzultzen dira)
+cal-composer-edit-event = Editatu gertaera
+cal-composer-tab-event = Gertaera
+cal-composer-tab-task = Zeregina
+cal-composer-day = { $day }. eguna
+cal-composer-save = Gorde
+cal-composer-create-event = Sortu gertaera
+cal-composer-create-task = Sortu zeregina
+cal-composer-key-enter = Intro
+cal-composer-create-hint = sortu
+cal-composer-close-hint = itxi
+cal-composer-more = Aukera gehiago
+cal-composer-placeholder = Zer eta noiz: afaria ostiralean 21:00etan

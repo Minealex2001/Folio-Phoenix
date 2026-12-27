@@ -226,7 +226,6 @@ impl DatabaseView {
             .bg(t.surface_raised)
             .border_1()
             .border_color(t.border_subtle)
-            .shadow(t.shadow_raised())
             .cursor_pointer()
             .hover(|s| s.border_color(t.border_strong))
             .when(dragging, |d| d.opacity(0.35))

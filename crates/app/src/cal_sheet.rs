@@ -36,7 +36,7 @@ use gpui::{
     div, point, prelude::*, px, relative,
 };
 
-use crate::cal_model::{day_short, day_title, hm, months_short, weekdays, weekdays_short};
+use crate::cal_model::{day_short, day_title, hm, weekdays};
 use folio_i18n::tr;
 use crate::calendar_view::cal_color;
 use crate::field::{FieldEvent, TextField};
@@ -311,84 +311,7 @@ pub fn alarm_label(v: u32, all_day: bool) -> String {
     }
 }
 
-/// Which week of its month a day falls in (1..=4); the fifth counts as the last one (-1).
-pub fn nth_of(day: i64) -> i32 {
-    let (_, _, d) = civil_from_days(day);
-    let k = (d as i32 + 6) / 7;
-    if k >= 5 { -1 } else { k }
-}
-
-/// «primer», «segundo», «tercer», «cuarto», «último».
-pub fn ordinal_word(n: i32) -> &'static str {
-    use folio_i18n::tr_static;
-    match n {
-        1 => tr_static!("cal-sheet-ord-1"),
-        2 => tr_static!("cal-sheet-ord-2"),
-        3 => tr_static!("cal-sheet-ord-3"),
-        4 => tr_static!("cal-sheet-ord-4"),
-        5 => tr_static!("cal-sheet-ord-5"),
-        _ => tr_static!("cal-sheet-ord-last"),
-    }
-}
-
-/// The two monthly choices for a series starting on `day`: «el día 10» and «el segundo jueves».
-pub fn month_mode_labels(day: i64) -> (String, String) {
-    let (_, _, d) = civil_from_days(day);
-    (tr!("cal-sheet-month-day", day = d), tr!("cal-sheet-month-nth", ordinal = ordinal_word(nth_of(day)), weekday = weekdays()[weekday(day) as usize]))
-}
-
-/// The custom rule a series starts with when none fits: every week on the start's weekday, for ever.
-pub fn default_custom(start_day: i64) -> Repeat {
-    Repeat { freq: Freq::Weekly, interval: 1, weekdays: vec![weekday(start_day)], month_day: MonthDay::SameDay, ends: Ends::Never }
-}
-
-/// Change the unit of a custom rule, keeping it valid (weekly needs at least one weekday).
-pub fn set_freq(r: &mut Repeat, freq: Freq, start_day: i64) {
-    r.freq = freq;
-    if freq == Freq::Weekly && r.weekdays.is_empty() {
-        r.weekdays = vec![weekday(start_day)];
-    }
-}
-
-/// Toggle a weekday (Monday = 0) of a weekly rule; the last one left cannot be removed.
-pub fn toggle_weekday(r: &mut Repeat, wd: u32) {
-    if let Some(i) = r.weekdays.iter().position(|&d| d == wd) {
-        if r.weekdays.len() > 1 {
-            r.weekdays.remove(i);
-        }
-    } else {
-        r.weekdays.push(wd);
-        r.weekdays.sort_unstable();
-    }
-}
-
-/// «La primera vez será el vie 11 dic.» when a weekly rule does not include the start's weekday.
-pub fn first_time_hint(r: &Repeat, start_day: i64) -> Option<String> {
-    if r.freq != Freq::Weekly || r.weekdays.is_empty() || r.weekdays.contains(&weekday(start_day)) {
-        return None;
-    }
-    let first = (start_day..start_day + 7).find(|d| r.weekdays.contains(&weekday(*d)))?;
-    Some(tr!("cal-sheet-first-time", day = day_short(first)))
-}
-
-/// «día»/«días», «semana»/«semanas», …
-pub fn unit_label(freq: Freq, n: u32) -> &'static str {
-    // The plural is chosen by the message itself; the two forms are cached per language.
-    use folio_i18n::tr_static;
-    let one = n == 1;
-    match freq {
-        Freq::Daily => if one { tr_static!("cal-sheet-unit-day-one") } else { tr_static!("cal-sheet-unit-day-other") },
-        Freq::Weekly => if one { tr_static!("cal-sheet-unit-week-one") } else { tr_static!("cal-sheet-unit-week-other") },
-        Freq::Monthly => if one { tr_static!("cal-sheet-unit-month-one") } else { tr_static!("cal-sheet-unit-month-other") },
-        Freq::Yearly => if one { tr_static!("cal-sheet-unit-year-one") } else { tr_static!("cal-sheet-unit-year-other") },
-    }
-}
-
-/// «jue 10 dic 2026».
-pub fn date_label(day: i64) -> String {
-    let (y, m, d) = civil_from_days(day);
-    tr!("cal-sheet-date-label", weekday = weekdays_short()[weekday(day) as usize], day = d, month = months_short()[m as usize - 1], year = y)
-}
+pub use folio_interop::cal::{date_label, default_custom, first_time_hint, month_mode_labels, nth_of, set_freq, toggle_weekday, unit_label};
 
 /// The repetition being edited.
 #[derive(Clone, Debug, PartialEq)]
@@ -1097,7 +1020,7 @@ fn form_row(label: String, t: &Tokens, content: impl IntoElement) -> impl IntoEl
 }
 
 /// A − N + stepper.
-fn stepper(id: &'static str, value: u32, t: &Tokens, on: impl Fn(i32, &mut Window, &mut gpui::App) + 'static) -> impl IntoElement {
+pub fn stepper(id: &'static str, value: u32, t: &Tokens, on: impl Fn(i32, &mut Window, &mut gpui::App) + 'static) -> impl IntoElement {
     let on = Rc::new(on);
     let (dec, inc) = (on.clone(), on);
     div()
@@ -1117,7 +1040,7 @@ fn stepper(id: &'static str, value: u32, t: &Tokens, on: impl Fn(i32, &mut Windo
 }
 
 /// Two or more choices as joined pills (used where the labels are too long for `Segmented`).
-fn choice_pill(id: impl Into<gpui::ElementId>, label: String, on: bool, t: &Tokens) -> folio_ui::Tap {
+pub fn choice_pill(id: impl Into<gpui::ElementId>, label: String, on: bool, t: &Tokens) -> folio_ui::Tap {
     let hover = t.surface_hover;
     folio_ui::tap(id)
         .flex()

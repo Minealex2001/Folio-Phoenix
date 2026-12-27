@@ -280,18 +280,159 @@ pub fn rename_speaker(block: &mut Block, old: &str, new: &str) -> bool {
     changed
 }
 
-/// Speakers in order of first appearance, with their share of the words (0..=1).
+/// Speakers in order of first appearance, with their share of the talk (0..=1), as in [`talk`].
 pub fn speaker_shares(segs: &[Segment]) -> Vec<(String, f32)> {
-    let mut v: Vec<(String, usize)> = Vec::new();
-    for s in segs.iter().filter(|s| !s.speaker.is_empty()) {
-        let w = s.text.split_whitespace().count().max(1);
-        match v.iter_mut().find(|(n, _)| *n == s.speaker) {
-            Some(e) => e.1 += w,
-            None => v.push((s.speaker.clone(), w)),
+    let mut v = talk(segs);
+    v.sort_by_key(|t| segs.iter().position(|s| s.speaker == t.speaker));
+    v.into_iter().map(|t| (t.speaker, t.share)).collect()
+}
+
+/// How much one person talked in a meeting. Counts and times only: nothing is guessed about anybody.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Talk {
+    pub speaker: String,
+    /// `None`: the transcript has no minutes (made by the old app).
+    pub ms: Option<i64>,
+    /// Of what everybody talked (0..=1): of the time, or of the words without minutes.
+    pub share: f32,
+    pub words: usize,
+    /// Times they took the floor: lines in a row are one.
+    pub turns: usize,
+    /// The longest of those.
+    pub longest_ms: Option<i64>,
+    pub questions: usize,
+}
+
+impl Talk {
+    /// Words a minute; not from a few seconds, where it says nothing.
+    pub fn pace(&self) -> Option<u32> {
+        self.ms.filter(|ms| *ms >= 20_000).map(|ms| (self.words as f64 * 60_000. / ms as f64).round() as u32)
+    }
+
+    /// The figures under a name: those there are.
+    pub fn facts(&self) -> String {
+        use folio_i18n::tr;
+        let mut f = vec![tr!("meet-page-talk-turns", count = self.turns as i64)];
+        f.extend(self.longest_ms.filter(|_| self.turns > 1).map(|ms| tr!("meet-page-talk-longest", time = clock(ms))));
+        f.extend((self.questions > 0).then(|| tr!("meet-page-talk-questions", count = self.questions as i64)));
+        f.extend(self.pace().map(|n| tr!("meet-page-talk-pace", count = n as i64)));
+        f.join(" · ")
+    }
+
+    /// «12:03 · 45 %».
+    pub fn much(&self) -> String {
+        let share = folio_i18n::tr!("meet-page-talk-share", pct = (self.share * 100.).round() as i64);
+        self.ms.map_or(share.clone(), |ms| format!("{} · {share}", clock(ms)))
+    }
+}
+
+/// How long the audio of a meeting is kept (the transcript always stays).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Retention {
+    #[default]
+    Always,
+    Year,
+    Days90,
+    Days30,
+    /// Delete the audio once the summary exists.
+    AfterSummary,
+}
+
+impl Retention {
+    pub const ALL: [Retention; 5] = [Self::Always, Self::Year, Self::Days90, Self::Days30, Self::AfterSummary];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Always => folio_i18n::tr_static!("meet-ret-always"),
+            Self::Year => folio_i18n::tr_static!("meet-ret-year"),
+            Self::Days90 => folio_i18n::tr_static!("meet-ret-90"),
+            Self::Days30 => folio_i18n::tr_static!("meet-ret-30"),
+            Self::AfterSummary => folio_i18n::tr_static!("meet-ret-after-summary"),
         }
     }
-    let total: usize = v.iter().map(|e| e.1).sum();
-    v.into_iter().map(|(n, w)| (n, if total == 0 { 0. } else { w as f32 / total as f32 })).collect()
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::Year => "year",
+            Self::Days90 => "days90",
+            Self::Days30 => "days30",
+            Self::AfterSummary => "afterSummary",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.key() == k)
+    }
+
+    /// Days the audio is kept; `None` = not deleted by age (Always; AfterSummary deletes it once Quill writes the
+    /// summary, `quill/meeting.rs`).
+    pub fn keep_days(self) -> Option<i64> {
+        match self {
+            Self::Year => Some(365),
+            Self::Days90 => Some(90),
+            Self::Days30 => Some(30),
+            Self::Always | Self::AfterSummary => None,
+        }
+    }
+
+    /// What the rule does, in the sentence under the control.
+    pub fn explain(self) -> &'static str {
+        match self {
+            Self::Always => folio_i18n::tr_static!("meet-ret-always-explain"),
+            Self::Year => folio_i18n::tr_static!("meet-ret-year-explain"),
+            Self::Days90 => folio_i18n::tr_static!("meet-ret-90-explain"),
+            Self::Days30 => folio_i18n::tr_static!("meet-ret-30-explain"),
+            Self::AfterSummary => folio_i18n::tr_static!("meet-ret-after-summary-explain"),
+        }
+    }
+}
+
+/// Whether `s` is the heading of the agenda of a meeting, in any language whatever the interface has.
+pub fn is_agenda(s: &str) -> bool {
+    use folio_i18n::{Lang, tr_in};
+    let s = s.trim().trim_end_matches(':').to_lowercase();
+    Lang::ALL.into_iter().any(|l| tr_in(l, "cal-meet-agenda", None).to_lowercase() == s)
+}
+
+/// Who talked, from most to least.
+pub fn talk(segs: &[Segment]) -> Vec<Talk> {
+    let lines: Vec<(&Segment, Option<(i64, i64)>)> = if segs.iter().all(|s| s.start_ms.is_some()) {
+        timed(segs).into_iter().map(|(s, a, b)| (s, Some((a, b)))).collect()
+    } else {
+        segs.iter().map(|s| (s, None)).collect()
+    };
+    let mut out: Vec<Talk> = Vec::new();
+    let (mut last, mut run) = ("", 0);
+    for (s, at) in lines {
+        if s.speaker.is_empty() {
+            last = "";
+            continue;
+        }
+        let k = out.iter().position(|t| t.speaker == s.speaker).unwrap_or_else(|| {
+            out.push(Talk { speaker: s.speaker.clone(), ms: at.map(|_| 0), share: 0., words: 0, turns: 0, longest_ms: at.map(|_| 0), questions: 0 });
+            out.len() - 1
+        });
+        let t = &mut out[k];
+        if last != s.speaker {
+            (last, run) = (&s.speaker, 0);
+            t.turns += 1;
+        }
+        t.words += s.text.split_whitespace().count();
+        t.questions += s.text.split_whitespace().filter(|w| w.trim_end_matches(['"', '»', '”', ')']).ends_with('?')).count();
+        if let Some((a, b)) = at {
+            run += b - a;
+            t.ms = t.ms.map(|m| m + b - a);
+            t.longest_ms = t.longest_ms.map(|l| l.max(run));
+        }
+    }
+    let of = |t: &Talk| t.ms.map_or(t.words as f64, |ms| ms as f64);
+    let total: f64 = out.iter().map(of).sum();
+    for t in &mut out {
+        t.share = if total > 0. { (of(t) / total) as f32 } else { 0. };
+    }
+    out.sort_by(|a, b| b.share.total_cmp(&a.share));
+    out
 }
 
 /// The "who spoke" fingerprint: `bins` slots across the meeting, each the index (into
@@ -335,18 +476,22 @@ const SILENCE_LEAD_MS: i64 = 300;
 /// Speaking rate used to guess where a turn without an end (older recordings) stops.
 const MS_PER_WORD: i64 = 450;
 
-/// The stretches of the recording where someone speaks, merged, from the turns' times. A turn with no end
-/// (recorded before ends were kept) is given one from its words, never past the next turn.
-pub fn speech_spans(segs: &[Segment]) -> Vec<(i64, i64)> {
+/// Each turn that has a minute, with where it begins and ends. A turn with no end (recorded before ends were
+/// kept) is given one from its words, never past the next turn.
+fn timed(segs: &[Segment]) -> Vec<(&Segment, i64, i64)> {
     let timed: Vec<&Segment> = segs.iter().filter(|s| s.start_ms.is_some()).collect();
-    let mut spans: Vec<(i64, i64)> = Vec::new();
-    for (k, s) in timed.iter().enumerate() {
+    let span = |(k, s): (usize, &&Segment)| {
         let a = s.start_ms.unwrap_or(0);
         let next = timed.get(k + 1).and_then(|n| n.start_ms);
         let guess = a + s.text.split_whitespace().count().max(1) as i64 * MS_PER_WORD + 600;
-        let b = s.end_ms.unwrap_or_else(|| next.map_or(guess, |n| guess.min(n))).max(a);
-        spans.push((a, b));
-    }
+        a.max(s.end_ms.unwrap_or_else(|| next.map_or(guess, |n| guess.min(n))))
+    };
+    timed.iter().enumerate().map(|(k, s)| (*s, s.start_ms.unwrap_or(0), span((k, s)))).collect()
+}
+
+/// The stretches of the recording where someone speaks, merged, from the turns' times.
+pub fn speech_spans(segs: &[Segment]) -> Vec<(i64, i64)> {
+    let mut spans: Vec<(i64, i64)> = timed(segs).into_iter().map(|(_, a, b)| (a, b)).collect();
     spans.sort();
     let mut out: Vec<(i64, i64)> = Vec::new();
     for (a, b) in spans {
@@ -1513,5 +1658,25 @@ mod tests {
         store_recording(&mut b, &[], 1_000, 5_000, "");
         let m = Meeting::from_block(&b).unwrap();
         assert!(m.recorder.is_none() && !m.unfinished());
+    }
+
+    #[test]
+    fn how_much_each_one_talked() {
+        let seg = |who: &str, a: i64, b: Option<i64>, text: &str| Segment { start_ms: Some(a), end_ms: b, speaker: who.into(), text: text.into() };
+        let t = talk(&[
+            seg("Ana", 0, Some(10_000), "¿Empezamos? Sí."),
+            seg("Ana", 10_000, Some(30_000), "uno dos tres (¿cuatro?)"),
+            seg("Luis", 30_000, Some(40_000), "vale"),
+            seg("Ana", 41_000, Some(51_000), "bien"),
+            seg("", 51_000, Some(90_000), "ruido"),
+        ]);
+        assert_eq!(t.iter().map(|t| (t.speaker.as_str(), t.ms, t.turns, t.longest_ms, t.questions, t.words)).collect::<Vec<_>>(), [("Ana", Some(40_000), 2, Some(30_000), 2, 7), ("Luis", Some(10_000), 1, Some(10_000), 0, 1)]);
+        assert!((t[0].share - 0.8).abs() < 1e-6);
+        assert_eq!((t[0].pace(), t[1].pace()), (Some(11), None));
+        // Without minutes, by words; without an end, up to the next line.
+        let old = talk(&parse_transcript("Ana: uno dos tres\nLuis: cuatro"));
+        assert_eq!((old[0].ms, old[0].share, old[0].longest_ms), (None, 0.75, None));
+        assert_eq!(talk(&[seg("Ana", 0, None, &"a ".repeat(100)), seg("Luis", 5_000, Some(9_000), "b")])[0].ms, Some(5_000));
+        assert!(talk(&[]).is_empty());
     }
 }

@@ -109,7 +109,8 @@
 //!   the page's meta and the version of its document. The conflict is listed on the device that
 //!   changed the page (the deleter no longer has it) until a person keeps or deletes it there.
 //!   Documents dropped with their pages are remembered (`crdt_dropped`) so this device's own old
-//!   changes in them, coming back from others, are not taken for a copied file.
+//!   changes in them, coming back from others, are not taken for a copied file, and so it never numbers
+//!   new changes like old ones the document comes back without (`io::write_as`).
 //! - A page moved into a trashed page goes to the trash with it (the trash stamp is inherited).
 //! - An empty side never wipes a full one: before importing into a document that does not exist
 //!   yet, it is built from the local rows; an import only removes what its operations delete.
@@ -125,7 +126,7 @@ pub(crate) mod nb;
 pub(crate) mod own;
 pub(crate) mod page;
 pub(crate) mod rec;
-mod remote;
+pub(crate) mod remote;
 mod sync;
 pub(crate) mod text;
 pub(crate) mod values;
@@ -163,13 +164,13 @@ impl CrdtState {
         CrdtState { peer: io::device_peer(device), member: member.to_string(), device: device.to_string(), cache: Cache::default(), peer_recorded: false, own: None, parsed: fast::ParseCache::default(), last_flush: std::time::Duration::ZERO, place_hint: None }
     }
 
-    fn install(&mut self, docs: Vec<Loaded>) {
+    pub(crate) fn install(&mut self, docs: Vec<Loaded>) {
         for l in docs {
             self.cache.put(l.id, l.generation, l.doc);
         }
     }
 
-    fn record_peer(&mut self, conn: &Connection) -> Result<()> {
+    pub(crate) fn record_peer(&mut self, conn: &Connection) -> Result<()> {
         if !self.peer_recorded {
             io::record_peer(conn, self.peer, &self.member, &self.device)?;
             self.peer_recorded = true;
@@ -238,7 +239,7 @@ fn load_or_build_page(conn: &Connection, st: &mut CrdtState, page: &str, dirty: 
     }
     let rows = page::rows_before(conn, page, dirty)?;
     let doc = page::genesis(page, &rows)?;
-    doc.set_peer_id(st.peer)?;
+    io::write_as(conn, &id, &doc, st.peer)?;
     let vv_before = doc.oplog_vv();
     Ok(Loaded { id, doc, generation: 0, new: true, vv_before })
 }
@@ -249,7 +250,7 @@ fn load_or_build_nb(conn: &Connection, st: &mut CrdtState, dirty: &[io::DirtyPag
     }
     let rows = nb::rows_before(conn, dirty)?;
     let doc = nb::genesis(&rows)?;
-    doc.set_peer_id(st.peer)?;
+    io::write_as(conn, nb::DOC, &doc, st.peer)?;
     let vv_before = doc.oplog_vv();
     Ok(Loaded { id: nb::DOC.to_string(), doc, generation: 0, new: true, vv_before })
 }
@@ -584,7 +585,7 @@ pub(crate) fn ensure(conn: &Connection, st: &mut CrdtState, id: &str) -> Result<
         page::genesis(pid, &io::block_rows(conn, pid)?)?
     };
     st.record_peer(conn)?;
-    doc.set_peer_id(st.peer)?;
+    io::write_as(conn, id, &doc, st.peer)?;
     let vv_before = doc.oplog_vv();
     let mut l = Loaded { id: id.to_string(), doc, generation: 0, new: true, vv_before };
     io::save_local(conn, &mut l)?;

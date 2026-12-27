@@ -40,6 +40,8 @@ pub mod models;
 pub mod player;
 pub mod proto;
 pub mod session;
+#[cfg(feature = "sherpa")]
+pub mod sherpa;
 pub mod source;
 pub mod speakers;
 pub mod sys;

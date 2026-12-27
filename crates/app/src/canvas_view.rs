@@ -8,7 +8,6 @@
 //! change goes out as [`CanvasEvent::Changed`] with the block's new text (the page writes it,
 //! and the writer coalesces text changes for a few hundred ms before they reach the disk).
 
-use folio_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::cell::Cell;

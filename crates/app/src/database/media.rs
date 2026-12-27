@@ -50,33 +50,7 @@ pub struct Media {
 /// Decrypted copies made to open an attachment older than this are deleted.
 const TEMP_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 
-/// One entry of a files cell: what it shows and the address it opens. Entries added in this app
-/// are `[name](attachments/<hash>.<ext>)`; older ones are a bare path or address.
-pub fn file_entry(s: &str) -> (String, String) {
-    let spans = folio_core::parse_inline(s);
-    if let [one] = spans.as_slice()
-        && let Some(link) = &one.link
-    {
-        let name = if one.text.trim().is_empty() { super::cells::file_name(link) } else { one.text.clone() };
-        return (name, link.clone());
-    }
-    (super::cells::file_name(s), s.trim().to_string())
-}
-
-/// The stored form of an attachment entry.
-pub fn attachment_entry(name: &str, path: &str) -> String {
-    let span = folio_core::Span { text: name.to_string(), marks: Default::default(), link: Some(path.to_string()) };
-    folio_interop::inline_to_folio(&[span])
-}
-
-const PICTURE_EXT: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
-
-/// Whether an address names a picture (by its extension; attachments keep theirs).
-pub fn is_picture(addr: &str) -> bool {
-    let clean = addr.split(['?', '#']).next().unwrap_or(addr);
-    let ext = Path::new(clean).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    PICTURE_EXT.contains(&ext.as_str())
-}
+pub use folio_interop::cell_files::{attachment_entry, file_entry, is_picture};
 
 /// A file path of this computer (`/…`, `C:\…`, `file://…`).
 fn is_local_path(s: &str) -> bool {
@@ -200,14 +174,7 @@ impl DatabaseView {
     /// (a files cell, or a URL / text cell holding an address).
     pub(super) fn card_picture(&self, row: &Row, p: &Property) -> Option<String> {
         let v = folio_core::database::resolve(self.db(), row, p, self.ctx).ok()?;
-        let items: Vec<String> = match &v {
-            Value::Array(_) => value::list_of(&v),
-            other => vec![value::display(other)],
-        };
-        items.into_iter().map(|s| file_entry(&s).1).find(|a| {
-            let a = a.strip_prefix("file://").unwrap_or(a);
-            !a.is_empty() && (is_picture(a) || attach::is_http_url(a) && p.ty != PropType::Files)
-        })
+        folio_interop::cell_files::picture_of(&v, p.ty)
     }
 
     // ------------------------------------------------------------------ files cells

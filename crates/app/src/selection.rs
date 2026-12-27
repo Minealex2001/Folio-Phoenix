@@ -15,7 +15,7 @@ use std::ops::Range;
 use crate::model::{DocBlock, Kind};
 
 mod glue;
-pub(crate) use glue::{SelState, bind_keys, clip_blocks, is_block_clip, port};
+pub(crate) use glue::{SelState, bind_keys, clip_blocks, copy_synced_block, is_block_clip, port};
 
 /// How deep the blocks are; lets the model work on plain numbers in tests and on
 /// `DocBlock`s in the app.

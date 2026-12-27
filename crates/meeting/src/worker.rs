@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-use crate::proto::{Command, Event, Gpu, PROTOCOL, ProblemKind, Source, SpeakerModels, WorkerStatus};
-use crate::session::{self, Config, Ctl, Emit};
+use crate::proto::{Command, Event, Gpu, Lane, PROTOCOL, ProblemKind, Source, SpeakerModels, WorkerStatus};
+use crate::session::{self, Config, Ctl, Emit, Split};
 use crate::source::{AudioSource, FileSource};
 use crate::speakers::DiarLoader;
 use crate::transcribe::Loader;
@@ -229,9 +229,9 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
 }
 
 /// The speaker models' loader when asked for and the files are there.
-fn diar(backend: &Backend, m: Option<SpeakerModels>) -> Option<DiarLoader> {
+fn diar(backend: &Backend, m: Option<SpeakerModels>) -> Option<Split> {
     let m = m.filter(|m| m.segmentation.is_file() && m.embedding.is_file())?;
-    backend.diarizer.as_ref().map(|f| f(m))
+    backend.diarizer.as_ref().map(|f| (Lane::System, f(m)))
 }
 
 fn send(run: &Running, c: Ctl) {

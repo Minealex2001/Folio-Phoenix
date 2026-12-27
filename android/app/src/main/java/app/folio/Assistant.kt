@@ -251,7 +251,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
                     app.said.tryEmit(Said.Changed(setOf(t.page), true))
                     seen = Seen.Card(icon, t.title, sub(t), tr("mobile-assist-done"), glad = true, undo = Deed(tr("mobile-undo")) {
                         scope.launch {
-                            withContext(app.calls) { runCatching { if (rule == "tasks") n.deleteBlock(t.page, t.id) else n.deleteEvent(Moment(t.id, t.day!!, t.minute ?: 0u), Reach.ALL) } }
+                            withContext(app.calls) { runCatching { if (rule == "tasks") n.deleteBlock(t.page, t.id) else n.deleteEvent(Moment(t.id, "", t.day!!, t.minute ?: 0u), Reach.ALL) } }
                             app.said.tryEmit(Said.Changed(setOf(t.page), true))
                             seen = Seen.Card(says = tr("mobile-assist-undone"))
                         }

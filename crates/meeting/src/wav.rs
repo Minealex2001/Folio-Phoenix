@@ -287,6 +287,41 @@ pub fn read_i16(path: &Path) -> io::Result<(u16, u32, Vec<i16>)> {
     Ok((channels, rate, s))
 }
 
+/// Write `from_ms..to_ms` of the 16-bit WAV in `src` to a new WAV at `dest`. Returns the new length in
+/// milliseconds. The ends are clamped to the recording; an empty stretch is an error.
+pub fn cut_wav(mut src: impl Read + Seek, from_ms: i64, to_ms: i64, dest: &Path) -> io::Result<i64> {
+    let l = layout(&mut src)?;
+    if l.tag != 1 || l.bits != 16 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, folio_i18n::tr!("meet-audio-only-wav16")));
+    }
+    let frame = u64::from(l.channels) * 2;
+    let end = src.seek(SeekFrom::End(0))?;
+    let data_len = if l.data_len == 0 || l.data_start + l.data_len > end { end.saturating_sub(l.data_start) } else { l.data_len };
+    let frames = data_len / frame;
+    let at = |ms: i64| ((ms.max(0) as u64) * u64::from(l.rate) / 1000).min(frames);
+    let (a, b) = (at(from_ms), at(to_ms));
+    if b <= a {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, folio_i18n::tr!("meet-audio-empty-range")));
+    }
+    src.seek(SeekFrom::Start(l.data_start + a * frame))?;
+    let mut out = WavWriter::create(dest, l.channels, l.rate)?;
+    let mut left = (b - a) * frame;
+    /// How much is copied at once.
+    const PIECE: usize = 256 * 1024;
+    let mut buf = vec![0u8; PIECE];
+    let mut samples: Vec<i16> = Vec::with_capacity(PIECE / 2);
+    while left > 0 {
+        let n = (left as usize).min(PIECE);
+        src.read_exact(&mut buf[..n])?;
+        samples.clear();
+        samples.extend(buf[..n].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])));
+        out.write(&samples)?;
+        left -= n as u64;
+    }
+    out.finish()?;
+    Ok(((b - a) * 1000 / u64::from(l.rate)) as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

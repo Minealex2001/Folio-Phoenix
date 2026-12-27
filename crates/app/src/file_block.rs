@@ -12,10 +12,7 @@ use serde_json::Value;
 use crate::model::DocBlock;
 
 /// Last path segment of an address or path (query and fragment dropped).
-pub fn name_of(addr: &str) -> String {
-    let a = addr.split(['?', '#']).next().unwrap_or("");
-    a.rsplit(['/', '\\']).next().unwrap_or("").to_string()
-}
+pub use folio_interop::drive_data::name_of;
 
 /// Lowercase extension of a file name, without the dot.
 pub fn extension(name: &str) -> String {

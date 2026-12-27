@@ -1,6 +1,5 @@
 //! Small pieces the database views share: menu rows, popover panels, chips and their colours.
 
-use folio_i18n::tr;
 use folio_ui::{Icon, IconName, Tokens, mix};
 use gpui::{AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Point, SharedString, Styled, anchored, deferred, div, prelude::*, px};
 

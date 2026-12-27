@@ -1,5 +1,6 @@
 package app.folio.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,12 +59,24 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import app.folio.Phone
 import app.folio.Place
+import app.folio.core.CalEvent
 import app.folio.core.Found
 import app.folio.core.tr
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private class Command(val icon: String, val name: String, val does: () -> Unit)
+
+/** The same over the whole window: nothing pulls it, it is asked for. */
+@Composable
+fun WidePalette(phone: Phone) {
+    val scope = rememberCoroutineScope()
+    val still = still()
+    val pull = remember { Pull(scope, 1f, { false }) {} }
+    LaunchedEffect(phone.palette) { if (still) pull.at.snapTo(if (phone.palette) 1f else 0f) else pull.to(if (phone.palette) 1f else 0f) }
+    BackHandler(phone.palette) { phone.palette = false }
+    Palette(phone, pull)
+}
 
 /** What is looked for or asked for, coming down from above. */
 @Composable
@@ -75,21 +88,24 @@ fun Palette(phone: Phone, pull: Pull) {
     var text by remember { mutableStateOf("") }
     var only by remember { mutableIntStateOf(0) }
     var found by remember { mutableStateOf<List<Found>>(emptyList()) }
+    var events by remember { mutableStateOf<List<CalEvent>>(emptyList()) }
     val ask = text.trim()
     val field = remember { FocusRequester() }
     LaunchedEffect(phone.palette) { if (phone.palette) runCatching { field.requestFocus() } else { focus.clearFocus(); phone.elsewhere = false } }
     LaunchedEffect(ask) {
-        if (ask.isEmpty()) { found = emptyList(); return@LaunchedEffect }
+        if (ask.isEmpty()) { found = emptyList(); events = emptyList(); return@LaunchedEffect }
         delay(140)
-        phone.notebook?.let { n -> phone.call(f = { n.search(ask) }, then = { if (ask == text.trim()) found = it }) }
+        phone.notebook?.let { n -> phone.call(f = { n.search(ask) }, then = { if (ask == text.trim()) found = it }); phone.call({}, { n.findEvents(ask) }) { if (ask == text.trim()) events = it } }
     }
     val dark = colors.content.red < .5f
-    val commands = listOf(
+    val narrow = LocalShape.current == Shape.Phone
+    val commands = listOfNotNull(
         Command("file-plus", tr("mobile-cmd-page")) { phone.palette = false; phone.newPage(null) },
         Command("circle-check", tr("mobile-cmd-task")) { phone.palette = false; phone.catching = true },
+        Command("layout-grid", tr("tpl-from")) { phone.palette = false; phone.stencils = true },
         Command("mic", tr("mobile-record")) { phone.palette = false; phone.newMeeting() },
         Command("quill", tr("mobile-quill-ask")) { phone.palette = false; phone.quill.show() },
-        Command("square-stack", tr("mobile-tabs")) { phone.go(Place.Tabs); phone.palette = false },
+        Command("square-stack", tr("mobile-tabs")) { phone.go(Place.Tabs); phone.palette = false }.takeIf { narrow },
         Command(if (dark) "sun" else "moon", tr(if (dark) "mobile-cmd-light" else "mobile-cmd-dark")) { phone.likes.theme(if (dark) "light" else "dark") },
         Command("git-branch", tr("views-graph-title")) { phone.palette = false; phone.go(Place.Graph) },
         Command("trash-2", tr("mobile-trash")) { phone.go(Place.Trash) },
@@ -97,8 +113,8 @@ fun Palette(phone: Phone, pull: Pull) {
     )
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = (p * 1.4f).coerceAtMost(1f) }.background(Color.Black.copy(alpha = .55f)).pointerInput(Unit) { detectTapGestures { phone.palette = false } })
     Box(Modifier.fillMaxSize().imePadding()) {
-        val shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
-        Column(Modifier.fillMaxWidth().heightIn(max = 660.dp).padding(bottom = 10.dp).graphicsLayer { translationY = -size.height * (1 - p).coerceAtLeast(0f) }.clip(shape).background(colors.raised).pointerInput(Unit) { detectTapGestures { } }.statusBarsPadding()) {
+        val shape = if (narrow) RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp) else RoundedCornerShape(20.dp)
+        Column(Modifier.then(if (narrow) Modifier else Modifier.middle(640.dp).padding(top = 56.dp)).fillMaxWidth().heightIn(max = 660.dp).padding(bottom = 10.dp).graphicsLayer { translationY = if (narrow) -size.height * (1 - p).coerceAtLeast(0f) else -24.dp.toPx() * (1 - p); alpha = if (narrow) 1f else p.coerceIn(0f, 1f) }.clip(shape).background(colors.raised).then(if (narrow) Modifier else Modifier.border(1.dp, colors.lineStrong, shape)).pointerInput(Unit) { detectTapGestures { } }.then(if (narrow) Modifier.statusBarsPadding() else Modifier.padding(top = 4.dp))) {
             Row(Modifier.padding(12.dp, 8.dp, 12.dp, 10.dp).fillMaxWidth().height(46.dp).clip(RoundedCornerShape(14.dp)).background(colors.content).border(1.dp, colors.accent, RoundedCornerShape(14.dp)).padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                 Glyph("search", null, size = 18.dp, tint = colors.second)
                 Spacer(Modifier.width(10.dp))
@@ -117,7 +133,7 @@ fun Palette(phone: Phone, pull: Pull) {
                 items(minOf(6, phone.recent.size)) { i -> phone.recent[i].let { r -> PageRow0(r.icon, AnnotatedString(r.title.ifBlank { tr("mobile-untitled") }), null, ago(r.atMs)) { phone.go(Place.Page(r.page)) } } }
             } else {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp)) {
-                    listOf("mobile-tasks-all", "mobile-pages", "mobile-tasks", "mobile-found-text", "mobile-commands").forEachIndexed { i, n -> Chip(tr(n), on = only == i) { only = i } }
+                    listOf("mobile-tasks-all", "mobile-pages", "mobile-tasks", "mobile-found-text", "shell-home-legend-events", "mobile-commands").forEachIndexed { i, n -> Chip(tr(n), on = only == i) { only = i } }
                 }
                 val pages = found.filter { it.block == null }
                 val tasks = (phone.open + phone.done).distinctBy { it.block }.filter { it.text.contains(ask, true) }.take(12)
@@ -137,16 +153,20 @@ fun Palette(phone: Phone, pull: Pull) {
                         item { Said(tr("mobile-found-text")) }
                         items(inside.size) { i -> inside[i].let { f -> PageRow0(f.icon, AnnotatedString(f.title.ifBlank { tr("mobile-untitled") }), marked(f.around, ask), null) { phone.go(Place.Page(f.page)) } } }
                     }
-                    if (shown(4) && does.isNotEmpty()) {
+                    if (shown(4) && events.isNotEmpty()) {
+                        item { Said(tr("shell-home-legend-events")) }
+                        items(minOf(events.size, if (only == 4) 30 else 6)) { i -> events[i].let { e -> Row0("calendar", marked(e.title.ifBlank { tr("cal-alarms-event-untitled") }, ask), dayText(e.day) + if (e.allDay) "" else " " + timeText(e.minute)) { phone.palette = false; phone.home(); phone.section = 2; phone.see(java.time.LocalDate.parse(e.day)) } } }
+                    }
+                    if (shown(5) && does.isNotEmpty()) {
                         item { Said(tr("mobile-commands")) }
                         items(does.size) { Row0(does[it].icon, marked(does[it].name, ask)) { does[it].does() } }
                     }
                     if (only == 0 && phone.notebook != null) item { Row0("quill", AnnotatedString(trOf("mobile-quill-ask-about", "what" to ask))) { phone.palette = false; phone.quill.show(ask, true) } }
-                    if (pages.isEmpty() && tasks.isEmpty() && inside.isEmpty() && does.isEmpty()) item { Text(tr("mobile-search-none"), Modifier.padding(6.dp, 18.dp), colors.faint) }
+                    if (pages.isEmpty() && tasks.isEmpty() && inside.isEmpty() && events.isEmpty() && does.isEmpty()) item { Text(tr("mobile-search-none"), Modifier.padding(6.dp, 18.dp), colors.faint) }
                 }
             }
             // Pushed up, it goes.
-            Box(Modifier.fillMaxWidth().height(28.dp).pointerInput(Unit) {
+            if (narrow) Box(Modifier.fillMaxWidth().height(28.dp).pointerInput(Unit) {
                 var y = 0f
                 detectVerticalDragGestures({ y = 0f }, { if (y < -40.dp.toPx()) phone.palette = false else scope.launch { pull.to(1f) } }) { c, by -> c.consume(); y += by; scope.launch { pull.at.snapTo((1f + y / size.width).coerceIn(0f, 1f)) } }
             }, Alignment.Center) { Box(Modifier.size(38.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(colors.lineStrong)) }

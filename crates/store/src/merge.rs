@@ -314,8 +314,9 @@ impl Store {
             .query_row(params![page_id, block_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?;
         let Some((seq, kind, now)) = row else { return Ok(false) };
-        update_text(&tx, &actor, seq, page_id, block_id, &merge_block_text(&kind, base, &now, text))?;
+        let synced = update_text(&tx, &actor, seq, page_id, block_id, &merge_block_text(&kind, base, &now, text))?;
         crate::crdt::commit(tx, &mut self.crdt)?;
+        self.synced.extend(synced);
         Ok(true)
     }
 
@@ -335,8 +336,9 @@ impl Store {
             let now = now.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
             patch.extra = Some(merge_extra(base, &now, e));
         }
-        update_fields(&tx, &actor, seq, page_id, block_id, &patch)?;
+        let synced = update_fields(&tx, &actor, seq, page_id, block_id, &patch)?;
         crate::crdt::commit(tx, &mut self.crdt)?;
+        self.synced.extend(synced);
         Ok(true)
     }
 }

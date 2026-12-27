@@ -10,7 +10,9 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import app.folio.core.CalWhich
 import app.folio.core.SyncLook
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -26,6 +28,8 @@ class Meanwhile(context: Context, params: WorkerParameters) : CoroutineWorker(co
         val app = applicationContext as FolioPhone
         app.renew.meanwhile()
         if (app.taken || app.meets.going != null) return Result.success()
+        // Those that are locked, sealed as they are.
+        if (app.folio.cloudLockedSync()) withContext(app.calls) { if (!app.taken && app.folio.resume() != null) app.folio.deliverLocked() }
         // Those of the widgets too, one after another.
         val all = withContext(app.calls) {
             if (app.taken || app.folio.resume() == null) emptyList()
@@ -38,6 +42,10 @@ class Meanwhile(context: Context, params: WorkerParameters) : CoroutineWorker(co
     private suspend fun one(app: FolioPhone, id: String, last: Boolean) {
         val notebook = withContext(app.calls) { if (app.taken) null else runCatching { app.folio.visit(id) }.getOrNull() } ?: return
         withContext(app.calls) { runCatching { app.widgets.write(notebook) } }
+        // Calendars of accounts and subscriptions, those that are due.
+        withContext(Dispatchers.IO) { runCatching { notebook.calRead(CalWhich.DUE) } }
+        // Boards of Jira, GitHub… and what the channels are told.
+        withContext(Dispatchers.IO) { runCatching { notebook.linkDesk().use { it.look(false) } } }
         // Not at the first «done»: that is from before asking the server.
         var calm = 0
         for (i in 0 until 90) {

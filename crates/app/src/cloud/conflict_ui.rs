@@ -10,7 +10,8 @@ use folio_ui::Tokens;
 use gpui::prelude::*;
 use gpui::{AnimationExt as _, AnyElement, App, Context, FontWeight, MouseButton, div, px};
 
-use super::conflicts::{Answer, Choice, Conflicts, Shown, answer, of_page};
+use super::conflicts::{Answer, Conflicts, Shown, answer, of_page};
+use folio_interop::conflicts::Choice;
 use crate::page::PageView;
 
 const MAX_W: f32 = 560.;

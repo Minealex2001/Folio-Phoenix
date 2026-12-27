@@ -24,12 +24,15 @@ impl Certificates for Nobody {
 impl Listener for Nobody {
     fn settings(&self, _: Vec<folio_mobile::Setting>) {}
     fn settings_state(&self) {}
+    fn asking(&self) {}
+    fn said(&self) {}
     fn changed(&self, _: Vec<String>, _: bool) {}
     fn files(&self) {}
     fn sync(&self, _: SyncNow) {}
     fn signed_out(&self) {}
     fn invitations(&self, _: Vec<String>) {}
     fn people(&self) {}
+    fn moved(&self) {}
 }
 
 fn folio(at: &std::path::Path) -> Arc<Folio> {
@@ -116,6 +119,29 @@ fn a_meeting_is_recorded_heard_and_kept() {
     assert_eq!((m.title.as_str(), m.turns[1].text.as_str(), m.marks.len()), ("Junta", "El informe, para el jueves.", 0));
     assert_eq!(nb.page(page.clone()).unwrap().title, "Junta");
 
+    // Marks, who said it, what comes out of it, and only a part of it.
+    let at = || (page.clone(), block.clone());
+    nb.meeting_mark(at().0, at().1, 2_000, "question".into(), " ¿Y el jardín? ".into()).unwrap();
+    let k = nb.meeting(at().0, at().1).unwrap().marks[0].clone();
+    assert_eq!((k.at_ms, k.kind.as_str(), k.label.as_str()), (2_000, "question", "¿Y el jardín?"));
+    nb.meeting_remark(at().0, at().1, k.id, "decision".into(), "Jardín".into()).unwrap();
+    assert!(nb.meeting_talk(at().0, at().1).unwrap().is_empty(), "nobody was told apart");
+    nb.meeting_said_by(at().0, at().1, 0, "Marta".into()).unwrap();
+    nb.meeting_said_by(at().0, at().1, 1, "Luis".into()).unwrap();
+    let talk = nb.meeting_talk(at().0, at().1).unwrap();
+    assert_eq!(talk.len(), 2);
+    assert!((talk.iter().map(|t| t.share).sum::<f32>() - 1.).abs() < 0.01 && !talk[0].facts.is_empty());
+    let find = |a: MeetingAsk| nb.meetings_find(a).unwrap().len();
+    let ask = |text: &str| MeetingAsk { text: text.into(), open_actions: false, marks: false, person: None, tag: None };
+    assert_eq!((find(ask("INFORME")), find(ask("tejado"))), (1, 0));
+    assert_eq!((find(MeetingAsk { person: Some("Luis".into()), marks: true, ..ask("") }), find(MeetingAsk { open_actions: true, ..ask("") })), (1, 0));
+    assert_eq!(nb.meetings_keys().unwrap().people, ["Luis", "Marta"]);
+    let md = nb.meeting_markdown(at().0, at().1, Some("hoy".into())).unwrap();
+    assert!(md.starts_with("## Junta\n\nhoy") && md.contains("**Marta:** Buenos días a todos.") && md.contains("Jardín"), "{md}");
+    let wav = d.path().join("fuera.wav");
+    nb.meeting_sound(at().0, at().1, wav.to_string_lossy().into_owned()).unwrap();
+    assert!(std::fs::read(&wav).unwrap().starts_with(b"RIFF"));
+
     // Heard again from what is kept, and then without its audio.
     let r = nb.clone().meeting_hear(page.clone(), block.clone(), false).unwrap();
     wait("heard again", || r.now().look == RecordLook::Done);
@@ -129,11 +155,19 @@ fn a_meeting_is_recorded_heard_and_kept() {
     assert_eq!(lost.len(), 1);
     assert_eq!((lost[0].title.as_str(), lost[0].recorded_ms), ("Vecinos", 10_000));
     nb.trash_page(page).unwrap();
-    let r = nb.clone().meeting_recover(lost[0].id.clone(), false).unwrap();
-    wait("recovered", || r.now().look == RecordLook::Done);
-    let list = nb.meetings().unwrap();
-    assert_eq!((list.len(), list[0].duration_ms, list[0].look), (1, 10_000, MeetingLook::Heard));
-    assert_eq!(nb.meeting(list[0].page.clone(), list[0].block.clone()).unwrap().marks.len(), 1);
+    let other = nb.clone().meeting_recover(lost[0].id.clone(), false).unwrap();
+    wait("recovered", || other.now().look == RecordLook::Done);
+    assert_eq!(nb.meetings().unwrap().iter().map(|m| (m.duration_ms, m.look)).filter(|m| *m == (10_000, MeetingLook::Heard)).count(), 1);
+    assert_eq!(nb.meeting(other.now().page, other.now().block).unwrap().marks.len(), 1);
+    f.recording_seen();
+    let (p2, b2) = (other.now().page, other.now().block);
+    nb.meeting_cut(p2.clone(), b2.clone(), 1_000, 6_000).unwrap();
+    let cut = nb.meeting(p2.clone(), b2.clone()).unwrap();
+    assert_eq!((cut.duration_ms, nb.meeting_audio(p2.clone(), b2.clone()).unwrap().length_ms()), (5_000, 5_000));
+    assert_eq!(nb.meetings_tidy("days30".into()).unwrap(), 0, "it is of today");
+    assert_eq!(nb.meetings_tidy("always".into()).unwrap(), 0);
+    nb.meeting_delete(p2, b2).unwrap();
+    assert!(nb.meetings().unwrap().is_empty());
     assert!(nb.meetings_lost().unwrap().is_empty());
 }
 
@@ -196,4 +230,70 @@ fn whisper_hears_a_sample() {
     let m = nb.meeting(one.page.clone(), one.block.clone()).unwrap();
     println!("{:?} {:?} {:?}", t.elapsed(), r.now(), m.turns);
     assert_eq!(m.look, MeetingLook::Heard);
+}
+
+/// Two people, a loud one and one who is not: each has their name when it ends, and is known the next time.
+#[test]
+fn who_speaks_is_told_by_the_voice() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("voices.txt"), "").unwrap();
+    std::fs::write(d.path().join("ears.txt"), "Buenos días.\nHola a todos.\n").unwrap();
+    let f = folio(d.path());
+    assert!(!f.ear_voices().ready && f.ear_voices().bytes > 30_000_000);
+    let nb = f.create_notebook("Casa".into()).unwrap();
+    let say = |ms: usize, by: f32| -> Vec<u8> { (0..ms * 16).flat_map(|i| (((i as f32 * 0.17).sin() * by) as i16).to_le_bytes()).collect() };
+    let hold = |title: &str| {
+        let r = nb.clone().meeting_record(title.into(), None, false).unwrap();
+        for (ms, by) in [(7_000, 9_000.0), (1_500, 0.0), (7_000, 2_500.0), (1_500, 0.0)] {
+            r.feed(say(ms, by));
+        }
+        wait("it is on the disk", || r.now().elapsed_ms == 17_000 && r.now().heard == 2);
+        r.stop();
+        wait("it ends", || matches!(r.now().look, RecordLook::Done | RecordLook::Failed));
+        f.recording_seen();
+        let (page, block) = (r.now().page, r.now().block);
+        (page.clone(), block.clone(), nb.meeting(page, block).unwrap())
+    };
+    let who = |m: &MeetingSeen| m.turns.iter().map(|t| t.speaker.clone()).collect::<Vec<_>>();
+    let (page, block, m) = hold("Vecinos");
+    assert_eq!(who(&m), ["Hablante 1", "Hablante 2"]);
+    assert_eq!(m.voices.iter().map(|v| (v.label.as_str(), v.look)).collect::<Vec<_>>(), [("Hablante 1", VoiceLook::New), ("Hablante 2", VoiceLook::New)]);
+    nb.voice_name(page.clone(), block.clone(), "Hablante 1".into(), "Ana".into(), true).unwrap();
+    nb.voice_name(page.clone(), block.clone(), "Hablante 2".into(), "Luis".into(), false).unwrap();
+    let m = nb.meeting(page.clone(), block.clone()).unwrap();
+    assert_eq!(who(&m), ["Ana", "Luis"]);
+    let saved = nb.voices().unwrap();
+    assert_eq!(saved.iter().map(|v| (v.name.as_str(), v.learning)).collect::<Vec<_>>(), [("Ana", true)]);
+    assert!(saved[0].page.as_deref() == Some(page.as_str()) && saved[0].to_ms > saved[0].from_ms);
+    nb.voice_back(page.clone(), block.clone(), "Hablante 2".into()).unwrap();
+    assert_eq!(who(&nb.meeting(page.clone(), block.clone()).unwrap()), ["Ana", "Hablante 2"]);
+
+    // The next one knows Ana, and takes no for an answer.
+    let (p2, b2, m) = hold("Vecinos otra vez");
+    assert_eq!(who(&m), ["Ana", "Hablante 2"]);
+    assert_eq!((m.voices[0].look, m.voices[0].name.as_deref()), (VoiceLook::Known, Some("Ana")));
+    nb.voice_no(p2.clone(), b2.clone(), "Hablante 1".into()).unwrap();
+    assert_eq!(who(&nb.meeting(p2, b2).unwrap()), ["Hablante 1", "Hablante 2"]);
+    // Transcribed again, the names somebody put stay.
+    let r = nb.clone().meeting_hear(page.clone(), block.clone(), false).unwrap();
+    wait("it is heard again", || matches!(r.now().look, RecordLook::Done | RecordLook::Failed));
+    f.recording_seen();
+    let m = nb.meeting(page.clone(), block.clone()).unwrap();
+    assert_eq!(who(&m), ["Ana", "Hablante 2"]);
+    assert_eq!(m.voices[0].label, "Ana");
+
+    // One that is not wanted any more, brought back, and all of them.
+    let id = nb.voices().unwrap()[0].id;
+    nb.voice_rename(id, "Ana Ruiz".into()).unwrap();
+    let back = nb.voice_forget(id).unwrap();
+    assert!(nb.voices().unwrap().is_empty());
+    nb.voices_restore(back).unwrap();
+    assert_eq!(nb.voices().unwrap()[0].name, "Ana Ruiz");
+    nb.voices_forget_all().unwrap();
+    assert!(nb.voices().unwrap().is_empty());
+
+    // Turned off, everybody is nobody.
+    f.settings_say(vec![Setting { key: "meet/speakers".into(), value: "false".into() }]);
+    let (_, _, m) = hold("Sin separar");
+    assert!(who(&m).iter().all(|w| w.is_empty()) && m.voices.is_empty());
 }

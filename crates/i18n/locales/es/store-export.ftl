@@ -19,6 +19,7 @@ store-export-kind-callout-md = Avisos escritos como «> [!NOTE]»
 store-export-kind-kanban-other = Tableros Kanban mostrados como nota (las tarjetas aparecen como tareas)
 store-export-kind-meeting-other = Reuniones: resumen y transcripción en texto (sin audio)
 store-export-kind-media-pdf = Audio y vídeo: solo el nombre del archivo (copiado en adjuntos/)
+store-export-kind-files-text = Imágenes y archivos: solo su nombre
 store-export-kind-toc-omitted = Índices y rutas de página omitidos
 store-export-task-due = vence { $date }
 store-export-task-priority = prioridad { $level ->

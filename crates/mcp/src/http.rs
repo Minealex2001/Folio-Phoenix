@@ -15,6 +15,8 @@ pub(crate) struct Head {
     pub method: String,
     /// Path without the query string.
     pub path: String,
+    /// What comes after the `?`.
+    pub query: String,
     /// `1` for HTTP/1.1, `0` for HTTP/1.0.
     pub minor: u8,
     pub headers: Vec<(String, String)>,
@@ -92,14 +94,15 @@ pub(crate) fn read_head(r: &mut BufReader<TcpStream>) -> Result<Head, HeadError>
     }
     let method = req.method.ok_or(HeadError::Malformed)?.to_string();
     let target = req.path.ok_or(HeadError::Malformed)?;
-    let path = target.split('?').next().unwrap_or("").to_string();
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let (path, query) = (path.to_string(), query.to_string());
     let minor = req.version.ok_or(HeadError::Malformed)?;
     let headers = req
         .headers
         .iter()
         .map(|h| (h.name.to_string(), String::from_utf8_lossy(h.value).trim().to_string()))
         .collect();
-    Ok(Head { method, path, minor, headers })
+    Ok(Head { method, path, query, minor, headers })
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -225,8 +228,10 @@ fn reason(status: u16) -> &'static str {
         404 => "Not Found",
         405 => "Method Not Allowed",
         406 => "Not Acceptable",
+        409 => "Conflict",
         413 => "Content Too Large",
         415 => "Unsupported Media Type",
+        423 => "Locked",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         501 => "Not Implemented",

@@ -307,14 +307,67 @@ fn fetch_inner(source: &Source, writer: Option<&WriterHandle>) -> Result<Loaded>
 pub const REMOTE_MAX_BYTES: u64 = 20 * 1024 * 1024;
 /// The whole request (connect, redirects, body) must finish in this time.
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(20);
-const REMOTE_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// A small file can unpack into a huge picture: more pixels than this are not decoded.
+const REMOTE_MAX_PIXELS: u64 = 100_000_000;
+/// What the remembered pictures take on disk, at most; the ones not seen for longest go first.
+const CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
+/// And none is kept this long without being seen.
+const CACHE_MAX_AGE: Duration = Duration::from_secs(90 * 86_400);
 
-/// `http://` or `https://` and nothing else (no `file:`, `ftp:`, ...).
-pub fn is_http_url(url: &str) -> bool {
-    let u = url.trim();
-    let l = u.get(..8).unwrap_or(u).to_ascii_lowercase();
-    (l.starts_with("http://") || l.starts_with("https://")) && !u.chars().any(char::is_whitespace)
+/// The cache is a plain folder beside the notebooks: what an encrypted notebook shows is not remembered in it.
+static REMEMBER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Where remote pictures are remembered in the data folder.
+pub fn remote_cache(data: &Path) -> std::path::PathBuf {
+    data.join("cache").join("pictures")
 }
+
+/// A notebook opened: whether its remote pictures may be remembered on disk.
+pub fn remember_remote(data: &Path, on: bool) {
+    REMEMBER.store(on, std::sync::atomic::Ordering::Relaxed);
+    // The cache of before did not tell encrypted notebooks apart.
+    let _ = folio_store::fs::remove_dir_all(data.join("cache").join("remote-images"));
+}
+
+/// The files of the cache: path, size and when it was last seen, since 1970 (the web's files have std's dates, and its
+/// clock another type). (Only plain files: a link is not followed.)
+fn cached_files(dir: &Path) -> Vec<(std::path::PathBuf, u64, Duration)> {
+    let Ok(rd) = folio_store::fs::read_dir(dir) else { return Vec::new() };
+    rd.flatten()
+        .filter_map(|e| {
+            let m = folio_store::fs::symlink_metadata(e.path()).ok().filter(|m| m.is_file())?;
+            Some((e.path(), m.len(), m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?))
+        })
+        .collect()
+}
+
+/// What the cache takes.
+pub fn cache_size(dir: &Path) -> u64 {
+    cached_files(dir).iter().map(|f| f.1).sum()
+}
+
+/// «Vaciar».
+pub fn empty_cache(dir: &Path) {
+    trim_cache(dir, 0, Duration::ZERO);
+}
+
+fn trim_cache(dir: &Path, max: u64, age: Duration) {
+    let mut files = cached_files(dir);
+    files.sort_by_key(|f| std::cmp::Reverse(f.2));
+    let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).unwrap_or_default();
+    let mut kept = 0u64;
+    for (p, len, seen) in files {
+        let old = now.checked_sub(seen).is_some_and(|e| e >= age);
+        if old || kept + len > max {
+            // (another window or Folio may have been first)
+            let _ = folio_store::fs::remove_file(&p);
+        } else {
+            kept += len;
+        }
+    }
+}
+
+pub use folio_web::preview::is_http_url;
 
 /// File name of `url` in the cache: two independent 64-bit FNV-1a style hashes of the address.
 pub fn cache_name(url: &str) -> String {
@@ -332,6 +385,7 @@ pub fn cache_name(url: &str) -> String {
 /// What comes back must be a picture by its first bytes, whatever the server claims.
 /// Blocking: run it off the UI thread.
 pub fn fetch_remote(url: &str, cache_dir: Option<&Path>) -> Result<Loaded> {
+    let cache_dir = cache_dir.filter(|_| REMEMBER.load(std::sync::atomic::Ordering::Relaxed));
     fetch_remote_with(url, cache_dir, REMOTE_MAX_BYTES, REMOTE_TIMEOUT)
 }
 
@@ -346,11 +400,7 @@ fn fetch_remote_with(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Dur
     let t0 = web_time::Instant::now();
     let r = fetch_remote_inner(url, cache_dir, max, timeout);
     if let Err(e) = &r {
-        let status = e.chain().find_map(|c| c.downcast_ref::<ureq::Error>()).and_then(|u| match u {
-            ureq::Error::StatusCode(c) => Some(*c),
-            _ => None,
-        });
-        crate::diag::warn("image: could not fetch a remote image", &[("host", crate::diag::text(host_of(url.trim()))), ("http_status", status.into()), ("error", crate::diag::err(e)), ("ms", crate::diag::since(t0))]);
+        crate::diag::warn("image: could not fetch a remote image", &[("host", crate::diag::text(host_of(url.trim()))), ("error", crate::diag::err(e)), ("ms", crate::diag::since(t0))]);
     }
     r
 }
@@ -368,27 +418,17 @@ fn fetch_remote_inner(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Du
         && let Ok(bytes) = folio_store::fs::read(p)
         && let Ok(l) = loaded_from_bytes(bytes)
     {
+        // Seen now: it is the last one to go.
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = std::fs::File::options().append(true).open(p).and_then(|f| f.set_modified(std::time::SystemTime::now()));
         crate::diag::debug("image: remote image from cache", &[("host", crate::diag::text(host_of(url))), ("bytes", meta.len().into())]);
         return Ok(l);
     }
-    let agent = ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .timeout_global(Some(timeout))
-            .timeout_connect(Some(REMOTE_CONNECT_TIMEOUT))
-            .max_redirects(4)
-            .user_agent("Folio")
-            .build(),
-    );
-    let resp = agent.get(url).header("Accept", "image/*").call().map_err(|e| anyhow!("download failed: {e}"))?;
-    if resp.body().content_length().is_some_and(|n| n > max) {
-        bail!("the picture is larger than {} MiB", max / (1024 * 1024));
+    // Never this computer nor the local network, not even through a redirect (`folio_web::guard`).
+    let bytes = folio_web::fetch::picture(url, max, timeout, cfg!(test)).map_err(|e| anyhow!("download failed: {e:?}"))?;
+    if image::natural_size(&bytes).is_some_and(|(w, h)| w as u64 * h as u64 > REMOTE_MAX_PIXELS) {
+        bail!("the picture has too many pixels");
     }
-    let bytes = resp
-        .into_body()
-        .with_config()
-        .limit(max)
-        .read_to_vec()
-        .map_err(|e| anyhow!("download failed or the picture is too large: {e}"))?;
     let loaded = loaded_from_bytes(bytes.clone())?;
     crate::diag::debug("image: remote image downloaded", &[("host", crate::diag::text(host_of(url))), ("bytes", bytes.len().into()), ("ms", crate::diag::since(t0))]);
     if let Some(p) = cached {
@@ -400,6 +440,7 @@ fn fetch_remote_inner(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Du
             if folio_store::fs::write(&tmp, &bytes).is_ok() && folio_store::fs::rename(&tmp, &p).is_err() {
                 let _ = folio_store::fs::remove_file(&tmp);
             }
+            trim_cache(dir, CACHE_MAX_BYTES, CACHE_MAX_AGE);
         }
     }
     Ok(loaded)
@@ -551,6 +592,36 @@ mod tests {
         let (url, h) = serve(big, "image/png");
         assert!(fetch_remote_with(&url, None, 1000, Duration::from_secs(5)).is_err());
         h.join().unwrap();
+    }
+
+    #[test]
+    fn a_remote_picture_with_too_many_pixels_is_refused() {
+        let (url, h) = serve(png(60_000, 60_000), "image/png");
+        assert!(fetch_remote_with(&url, None, 1 << 20, Duration::from_secs(5)).is_err());
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn the_cache_forgets_what_was_seen_longest_ago() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = std::time::SystemTime::now();
+        for (name, days) in [("old", 100), ("a", 3), ("b", 2), ("c", 1)] {
+            let f = std::fs::File::create(dir.path().join(name)).unwrap();
+            f.set_len(100).unwrap();
+            f.set_modified(now - Duration::from_secs(days * 86_400)).unwrap();
+        }
+        let left = || {
+            let mut v: Vec<String> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            v.sort();
+            v
+        };
+        trim_cache(dir.path(), 1000, CACHE_MAX_AGE);
+        assert_eq!(left(), ["a", "b", "c"]);
+        trim_cache(dir.path(), 250, CACHE_MAX_AGE);
+        assert_eq!(left(), ["b", "c"]);
+        assert_eq!(cache_size(dir.path()), 200);
+        empty_cache(dir.path());
+        assert!(left().is_empty());
     }
 
     #[test]

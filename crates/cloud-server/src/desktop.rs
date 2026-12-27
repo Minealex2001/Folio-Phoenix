@@ -279,7 +279,8 @@ pub(crate) enum Lang {
 
 impl Lang {
     fn of(s: &str) -> Lang {
-        if s.to_ascii_lowercase().starts_with("es") { Lang::Es } else { Lang::En }
+        // (who reads Folio in Catalan, Basque or Galician reads Spanish)
+        if ["es", "ca", "eu", "gl"].iter().any(|l| s.to_ascii_lowercase().starts_with(l)) { Lang::Es } else { Lang::En }
     }
 
     pub(crate) fn code(self) -> &'static str {

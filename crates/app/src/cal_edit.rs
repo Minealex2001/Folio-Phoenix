@@ -174,8 +174,11 @@ impl CalendarScreen {
             (Some(_), None) => self.data.as_ref().map(|d| d.calendars.clone()).unwrap_or_default(),
             (None, _) => self.target_calendars(),
         };
-        let repeat_note = (id.is_some() && account.as_ref().is_some_and(|s| s.provider == "microsoft"))
-            .then_some(folio_i18n::tr_static!("cal-edit-repeat-note"));
+        let repeat_note = match account.as_ref().filter(|_| id.is_some()).map(|s| s.provider.as_str()) {
+            Some("microsoft") => Some(folio_i18n::tr_static!("cal-edit-repeat-note")),
+            Some("google") => Some(folio_i18n::tr_static!("cal-edit-repeat-note-google")),
+            _ => None,
+        };
         let one_alarm = self.data.as_ref().map(|d| d.sources.iter().filter(|s| s.provider == "microsoft").map(|s| s.id.clone()).collect()).unwrap_or_default();
         let services = self.data.as_ref().map(|d| d.sources.iter().filter(|s| crate::cal_accounts::writable(s)).map(|s| (s.id.clone(), service_of(&s.provider).to_string())).collect()).unwrap_or_default();
         self.edit.account = if id.is_some() { account.map(|s| s.id) } else { None };
@@ -355,28 +358,16 @@ impl CalendarScreen {
             Pending::Delete { .. } => tr!("cal-edit-deleted-scope", what = what.as_str()),
         };
         if let Pending::Save { account: Some(src), .. } | Pending::Delete { account: Some(src), .. } = &p {
-            // An account's series: the same split as an own one, sent as changes to the server (a
-            // time taken out of the series becomes an event of its own).
             let (db, src) = (self.db.clone(), src.clone());
             self.change_account(
                 src.clone(),
                 message,
                 move |w| {
-                    let Some(master) = crate::cal_accounts::cached_item(&db, &src, &id)? else { return Ok(vec![]) };
-                    let edit = match p {
-                        Pending::Save { data, occ, .. } => series::edit_occurrence(&master.data, occ, &data, scope, &cal_data::offset_at),
-                        Pending::Delete { occ, .. } => series::delete_occurrence(&master.data, occ, scope, &cal_data::offset_at),
+                    let (occ, to) = match p {
+                        Pending::Save { data, occ, .. } => (occ, Some(data)),
+                        Pending::Delete { occ, .. } => (occ, None),
                     };
-                    let mut undo = Vec::new();
-                    if let Some(extra) = edit.extra {
-                        undo.extend(crate::cal_accounts::local_change(w, &src, WriteOp::Create { id: crate::ids::uuid_v4(), data: extra })?);
-                    }
-                    let op = match edit.master {
-                        Some(data) => WriteOp::Update { id: master.external_id.clone(), etag: None, data, scope: Scope::All },
-                        None => WriteOp::Delete { id: master.external_id.clone(), etag: None, scope: Scope::All },
-                    };
-                    undo.extend(crate::cal_accounts::local_change(w, &src, op)?);
-                    Ok(undo)
+                    crate::cal_accounts::change_series(w, &db, &src, &id, occ, to, scope)
                 },
                 cx,
             );
@@ -403,14 +394,14 @@ impl CalendarScreen {
     }
 
     /// An event (or occurrence of a series) was dragged or stretched to `start`..`end`. A series asks
-    /// «Solo este / Este y los siguientes / Todos» first (cancelling changes nothing); Microsoft changes one
+    /// «Solo este / Este y los siguientes / Todos» first (cancelling changes nothing); Microsoft and Google change one
     /// occurrence on its own, without asking. `title` heads the question and `message` is what «Deshacer» offers.
     pub(super) fn commit_drag(&mut self, it: CalItem, start: Wall, end: Wall, keep_open: bool, title: String, message: String, cx: &mut Context<Self>) {
         let account = (it.origin == Origin::External).then(|| self.account_source(&it.group)).flatten();
         if it.origin == Origin::External && account.is_none() {
             return;
         }
-        let one_by_one = account.as_ref().is_some_and(|s| s.provider == "microsoft");
+        let one_by_one = account.as_ref().is_some_and(|s| crate::cal_accounts::is_oauth(&s.provider));
         if !it.recurring || one_by_one {
             self.change_one(&it, account.map(|s| s.id), start, end, keep_open, message, cx);
             return;

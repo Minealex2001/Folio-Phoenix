@@ -111,6 +111,9 @@ pub struct CloudSettings {
     /// «Propio» is chosen (its address may not be saved yet).
     own: bool,
     f_server: Entity<TextField>,
+    f_name: Entity<TextField>,
+    /// What the server last said of the name: what is written goes over it only if it changed there.
+    said_name: Option<String>,
     at: Own,
     /// Changes with `at`, for the animations.
     at_epoch: usize,
@@ -171,7 +174,21 @@ impl CloudSettings {
         if let Server::Own(b) = &server {
             f_server.update(cx, |f, cx| f.set_value(find::shown(b), cx));
         }
+        let said_name = cloud.read(cx).info.as_ref().and_then(|i| i.name.clone());
+        let f_name = cx.new(|cx| TextField::plain("cset-name", &tr!("cloud-set-name-hint"), cx).max_chars(60));
+        if let Some(n) = &said_name {
+            f_name.update(cx, |f, cx| f.set_value(n, cx));
+        }
         let subs = vec![
+            cx.subscribe(&f_name, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit => this.save_name(cx),
+                FieldEvent::Changed => cx.notify(),
+                FieldEvent::Escape => {
+                    let n = this.said_name.clone().unwrap_or_default();
+                    this.f_name.update(cx, |f, cx| f.set_value(&n, cx));
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&f_server, |this, _, ev: &FieldEvent, cx| match ev {
                 FieldEvent::Submit => this.try_server(cx),
                 FieldEvent::Changed => {
@@ -184,6 +201,7 @@ impl CloudSettings {
                 FieldEvent::Escape => {}
             }),
             cx.subscribe(&cloud, |this, cloud, ev: &CloudEvent, cx| {
+                this.name_came(cx);
                 match ev {
                     CloudEvent::Account if cloud.read(cx).account().is_none() => {
                         this.page = CloudPage::Account;
@@ -210,6 +228,8 @@ impl CloudSettings {
             cloud,
             page: CloudPage::Account,
             f_server,
+            f_name,
+            said_name,
             at: Own::Chosen(None),
             at_epoch: 0,
             find_task: None,
@@ -613,12 +633,55 @@ impl CloudSettings {
         });
     }
 
+    fn name_came(&mut self, cx: &mut Context<Self>) {
+        let now = self.cloud.read(cx).info.as_ref().and_then(|i| i.name.clone());
+        if now != self.said_name {
+            self.said_name = now;
+            let n = self.said_name.clone().unwrap_or_default();
+            self.f_name.update(cx, |f, cx| f.set_value(&n, cx));
+        }
+    }
+
+    fn save_name(&mut self, cx: &mut Context<Self>) {
+        let name = self.f_name.read(cx).value().trim().to_string();
+        let Some(a) = self.cloud.read(cx).account().filter(|_| Some(&name) != self.said_name.as_ref()) else { return };
+        let done = self.cloud.update(cx, |c, cx| c.run(async move { a.set_name(&name).await }, cx));
+        cx.spawn(async move |this, cx| {
+            let r = done.await;
+            this.update(cx, |this, cx| match r {
+                Ok(()) => this.cloud.update(cx, |c, cx| c.refresh_info(cx)),
+                Err(e) => {
+                    crate::diag::warn("cloud: could not keep the account's name", &[("error", crate::diag::err(&e))]);
+                    let text = super::sync_dialog::error_text(&e);
+                    this.app(cx, move |a, cx| a.toast_error(text, cx));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Another address, a copy of everything, and deleting the account.
     fn yours(&self, email: String, cx: &mut Context<Self>) -> impl IntoElement {
         let last = self.cloud.read(cx).exported_ms();
         let what = last.map_or_else(|| tr!("cloud-yours-export-row-sub"), |ms| tr!("cloud-yours-export-last", date = super::account_dialog::day(ms).as_str()));
+        let name = self.said_name.as_ref().map(|said| {
+            let changed = self.f_name.read(cx).value().trim() != said;
+            SettingsRow::new(tr!("cloud-set-name")).description(tr!("cloud-set-name-sub")).control(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(tokens(cx).space_2)
+                    .child(div().w(gpui::px(180.)).child(self.f_name.clone()))
+                    .when(changed, |d| d.child(Button::new("cset-name-save", tr!("common-save")).on_click(cx.listener(|this, _, _, cx| this.save_name(cx))))),
+            )
+        });
+        let g = match name {
+            Some(n) => SettingsGroup::new().row(n),
+            None => SettingsGroup::new(),
+        };
         SettingsSection::new(tr!("cloud-yours-section")).child(
-            SettingsGroup::new()
+            g
                 .row(
                     SettingsRow::new(tr!("cloud-acct-email"))
                         .description(email)
@@ -684,7 +747,7 @@ impl CloudSettings {
         let warn = full.then(|| Callout::new().tone(CalloutTone::Danger).icon(IconName::CloudOff).text(tr!("cloud-set-full")));
         let mut col = div().flex().flex_col().gap(t.space_6).children(warn).child(SettingsSection::new(tr!("cloud-set-page-account")).child(g));
         if let Some(row) = self.sync_row(false, cx) {
-            col = col.child(SettingsSection::new(tr!("cloud-set-this-notebook")).child(SettingsGroup::new().row(row)));
+            col = col.child(SettingsSection::new(tr!("cloud-set-this-notebook")).child(self.to_settle(cx).into_iter().fold(SettingsGroup::new().row(row), |g, r| g.row(r))));
         }
         col.child(SettingsSection::new(tr!("cloud-set-notebooks")).child(SettingsGroup::new().row(SettingsRow::new(tr!("cloud-set-list-title")).description(count).control(see))))
             .child(self.yours(email, cx))
@@ -1042,10 +1105,23 @@ impl CloudSettings {
         Some(row.description(line).control(div().flex().items_center().gap_2().children(unlock).child(sw)))
     }
 
+    /// What two devices changed at once in the open notebook: a row for each.
+    fn to_settle(&self, cx: &mut Context<Self>) -> Vec<SettingsRow> {
+        let all = self.app.read_with(cx, |a, cx| a.cloud_conflicts(cx)).unwrap_or_default();
+        all.into_iter()
+            .map(|c| {
+                let id = c.id;
+                SettingsRow::new(c.title).description(c.detail).control(
+                    Button::new(("cset-settle", id as u64), tr!("cloud-set-settle")).outline().on_click(cx.listener(move |this, _, _, cx| this.app(cx, move |a, cx| a.cloud_open_conflict(id, cx)))),
+                )
+            })
+            .collect()
+    }
+
     /// The section of Ajustes › Libreta y seguridad.
     pub fn notebook_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let row = self.sync_row(true, cx)?;
-        Some(SettingsSection::new(tr!("shell-settings-cat-cloud")).child(SettingsGroup::new().row(row)).into_any_element())
+        Some(SettingsSection::new(tr!("shell-settings-cat-cloud")).child(self.to_settle(cx).into_iter().fold(SettingsGroup::new().row(row), |g, r| g.row(r))).into_any_element())
     }
 }
 

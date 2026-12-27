@@ -13,7 +13,6 @@ use std::path::Path;
 use web_time::Duration;
 
 use folio_llm::{CancelToken, Embedder, ProviderKind};
-use folio_quill::Source;
 use folio_quill::memory::{MAX_MEMORY_CHARS, MemorySourceKind};
 use folio_store::{MEMORY_SRC_CHAT, MEMORY_SRC_MANUAL, MEMORY_SRC_MEETING, MEMORY_SRC_PAGE, QuillMemory, QuillMemoryFilter, QuillNewMemory, Store};
 use folio_ui::motion::{Edge, Presence, anim, blend, fade_in, leave, present, replay_id, slide_in};
@@ -29,7 +28,7 @@ use crate::field::{FieldEvent, TextField};
 use crate::opener::open_reader;
 
 /// `quill_memories.source_kind` of a memory imported from another AI (`source_label` = the AI's name).
-pub const MEMORY_SRC_IMPORT: &str = "import";
+pub use folio_store::MEMORY_SRC_IMPORT;
 /// Memories drawn at first; «Mostrar más» adds as many again.
 pub const PAGE: usize = 100;
 /// Memories read from the notebook at most (the screen filters and searches in the store).
@@ -388,6 +387,7 @@ impl QuillHub {
         if self.nb.is_none() {
             return;
         }
+        self.flows_close();
         self.mem.shown = true;
         self.mem.epoch += 1;
         self.mem.focus = focus;
@@ -415,6 +415,10 @@ impl QuillHub {
     }
 
     pub(crate) fn memory_close(&mut self, cx: &mut Context<Self>) {
+        if self.flows.shown {
+            self.flows_close();
+            cx.notify();
+        }
         if self.mem.shown {
             self.mem.options.set(false, Duration::ZERO, cx);
             self.mem.shown = false;

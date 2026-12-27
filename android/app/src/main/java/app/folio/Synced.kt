@@ -32,6 +32,18 @@ fun Likes.said(): List<Setting> {
         Setting("app/accent", word(accent, "green")),
         Setting("app/titleFont", word(if (serif) "serif" else "sans", "serif")),
         Setting("app/language", word(language, "")),
+        Setting("meet/retention", word(keepSound, "always")),
+        Setting("meet/skipSilence", if (skipSilence) "true" else ""),
+        Setting("meet/speakers", flag(splitVoices)),
+        Setting("meet/voicesRecognise", flag(knowVoices)),
+        Setting("meet/voicesRemember", flag(keepVoices)),
+        Setting("meet/voicesAttendeesFirst", flag(guestsFirst)),
+        Setting("app/homeHeader/scene", word(scene, "hills")),
+        Setting("app/homeHeader/tint", word(tint, "accent")),
+        Setting("app/homeHeader/motion", flag(moving)),
+        Setting("app/homeLook", clock),
+        Setting("app/homeWeather", weather),
+        Setting("phone/homeParts", word(partsSaid, "")),
         Setting("phone/tools", word(toolsSaid(), "")),
         Setting("phone/pull", flag(pull)),
         Setting("phone/slideBar", flag(slideBar)),
@@ -46,10 +58,22 @@ fun Likes.take(came: List<Setting>): Boolean {
         for (s in came) {
             val word = s.value.removeSurrounding("\"")
             when (s.key) {
-                "app/appearance" -> theme(word.takeIf { it == "light" || it == "dark" } ?: "auto")
-                "app/accent" -> accent(word.takeIf { it in listOf("green", "amber", "blue", "violet") } ?: "green")
+                "app/appearance" -> theme(word.takeIf { it in listOf("light", "dark", "oled") } ?: "auto")
+                "app/accent" -> accent(word.ifEmpty { "green" })
                 "app/titleFont" -> serif(word != "sans")
-                "app/language" -> language(word.takeIf { it == "es" || it == "en" } ?: "")
+                "app/language" -> language(word.takeIf { l -> app.folio.ui.LANGUAGES.any { it.first == l } } ?: "")
+                "meet/retention" -> keepSound(word.takeIf { k -> app.folio.ui.KEPT.any { it.first == k } } ?: "always")
+                "meet/skipSilence" -> skipSilence(word == "true")
+                "meet/speakers" -> splitVoices(word != "false")
+                "meet/voicesRecognise" -> knowVoices(word != "false")
+                "meet/voicesRemember" -> keepVoices(word != "false")
+                "meet/voicesAttendeesFirst" -> guestsFirst(word != "false")
+                "app/homeHeader/scene" -> scene(word.takeIf { it in app.folio.ui.SCENES } ?: "hills")
+                "app/homeHeader/tint" -> tint(word.takeIf { it in app.folio.ui.TINTS } ?: "accent")
+                "app/homeHeader/motion" -> moving(word != "false")
+                "app/homeLook" -> clock(s.value)
+                "app/homeWeather" -> weather(s.value)
+                "phone/homeParts" -> takeParts(word)
                 "phone/tools" -> takeTools(word)
                 "phone/pull" -> pull(word != "false")
                 "phone/slideBar" -> slideBar(word != "false")

@@ -84,7 +84,6 @@ views-history-tab-version = Version
 views-history-title-before = The title used to be “{ $title }”
 views-history-title-now = The title is now “{ $title }”
 views-history-total = { $count } in total
-views-history-unknown-block = Block “{ $name }”
 views-history-unpin = Unpin
 views-history-viewing = You’re viewing the version from { $when }
 views-history-elsewhere = Another computer

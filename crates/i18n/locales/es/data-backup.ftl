@@ -85,7 +85,6 @@ data-backup-section = Copias de seguridad
 data-backup-status-failed = La última copia falló
 data-backup-status-folder = Carpeta de copias no disponible
 data-backup-open-error = No se pudo abrir la libreta
-data-backup-err-restore = Restaurar desde una copia…
 data-backup-err-new = Nueva libreta
 data-backup-purge-confirm = Eliminar definitivamente
 data-backup-checking-title = Comprobando la copia…
@@ -115,3 +114,45 @@ data-backup-keep-detail = { $count ->
         [one] Se guarda la última copia de esta libreta; la más antigua se borra solo después de comprobar la nueva.
        *[other] Se guardan las últimas { $count } de esta libreta; la más antigua se borra solo después de comprobar la nueva.
     }
+data-backup-far-section = Servidor o NAS
+data-backup-far-set = Copias en un servidor o NAS
+data-backup-far-set-detail = Con WebDAV o en una carpeta de red. Los archivos adjuntos solo se envían una vez.
+data-backup-far-set-btn = Configurar…
+data-backup-far-webdav = WebDAV
+data-backup-far-address = Dirección
+data-backup-far-address-hint = nas.local:5005/copias
+data-backup-far-user = Usuario
+data-backup-far-password = Contraseña
+data-backup-far-choose = Elegir…
+data-backup-far-no-folder = Ninguna carpeta elegida
+data-backup-far-connect = Conectar
+data-backup-far-connecting = Probando…
+data-backup-far-on = Copiar esta libreta
+data-backup-far-plain = Esta libreta no tiene contraseña: quien entre en el servidor podrá leerla.
+data-backup-far-sealed = Va cifrada, como la libreta.
+data-backup-far-last = Última: { $date }
+data-backup-far-none = Todavía no hay ninguna.
+data-backup-far-now = Enviar una ahora
+data-backup-far-now-btn = Enviar ahora
+data-backup-far-sending = Enviando… { $pct } %
+data-backup-far-stop = Dejar de usar
+data-backup-far-stop-ask = ¿Dejar de usar este servidor?
+data-backup-far-stop-detail = Las copias que ya tiene se quedan allí.
+data-backup-far-here = Copias en el servidor
+data-backup-far-others = { $count ->
+    [one] Ver la de otra libreta
+   *[other] Ver las de otras { $count } libretas
+}
+data-backup-far-others-hide = Ocultar las de otras libretas
+data-backup-far-status = No se pudo copiar en el servidor
+data-backup-far-err-address = Esa dirección no es válida.
+data-backup-far-err-insecure = Fuera de tu red, la dirección tiene que empezar por https://
+data-backup-far-err-password = Falta la contraseña del servidor. Vuelve a configurarlo.
+data-backup-far-err-auth = El usuario o la contraseña no son correctos, o no puede escribir ahí.
+data-backup-far-err-full = No queda espacio en el servidor.
+data-backup-far-err-not-dav = Ahí no hay una carpeta WebDAV.
+data-backup-far-err-server = El servidor ha fallado (código { $code }).
+data-backup-far-err-cert = El certificado del servidor no es de confianza.
+data-backup-far-err-offline = No se puede conectar con el servidor.
+data-backup-far-err-denied = No hay permiso para escribir en esa carpeta.
+data-backup-far-err-folder = La carpeta no está disponible.

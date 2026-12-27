@@ -26,7 +26,7 @@ No viable con cuentas personales (outlook.com).
 
 1. Botón «Traer nombres de Teams» solo en reuniones vinculadas a un evento de Teams de una cuenta de trabajo.
 2. Consentimiento aparte (no se toca el del calendario). Sin aprobación de TI: «Tu administrador tiene que aprobar
-   este permiso», con el enlace de consentimiento (`ms_oauth.rs` ya reconoce `AADSTS90094` / `AADSTS65001`).
+   este permiso», con el enlace de consentimiento (`cal_oauth.rs` ya reconoce `AADSTS90094` / `AADSTS65001`).
 3. Bajar el VTT, cruzar por tiempo con las líneas de Folio y **proponer** el nombre de cada «Hablante N»
    (el usuario confirma). Los nombres confirmados alimentan «Voces conocidas».
 4. En la libreta cifrada solo los nombres (y el VTT si el usuario lo acepta). El permiso es amplio (todas las

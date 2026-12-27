@@ -111,6 +111,9 @@ pub fn full_scene(m: &GraphModel, hier_on: bool, on: Vec<bool>) -> Scene {
 }
 
 
+/// The legend, against the width of the side bar.
+const LEGEND_W: f32 = 0.8125;
+
 impl GraphScreen {
     pub fn new(db: PathBuf, cx: &mut Context<Self>) -> Self {
         let canvas = cx.new(|cx| {
@@ -365,7 +368,7 @@ impl GraphScreen {
             .absolute()
             .left(t.space_4)
             .bottom(t.space_4)
-            .w(t.sidebar_width * 0.8125)
+            .w(t.sidebar_width * LEGEND_W)
             .flex()
             .flex_col()
             .gap(t.space_0_5)
@@ -547,10 +550,7 @@ impl GraphScreen {
                     .line_height(gpui::relative(1.25))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_strong)
-                    .child(SharedString::from(match &n.emoji {
-                        Some(e) if !e.trim().is_empty() => format!("{e} {}", n.display_title()),
-                        _ => n.display_title().to_string(),
-                    })),
+                    .child(SharedString::from(folio_core::icon::named(n.emoji.as_deref(), n.display_title()))),
             )
             .child(
                 div()
@@ -761,14 +761,19 @@ impl Render for GraphScreen {
                             this.hier_on = !this.hier_on;
                             this.apply_filter(cx);
                         }));
-                    stage = stage.child(bar).child(self.legend(&m, &t, cx)).child(self.zoom_buttons(&t, right));
+                    // (Quill's button floats in that corner)
+                    let quill = if preview_open || phone { 0. } else { crate::quill::inline_view::hub(cx).map_or(0., |h| h.read(cx).look.button_width()) };
+                    let quill = px(quill);
+                    stage = stage.child(bar).child(self.legend(&m, &t, cx)).child(self.zoom_buttons(&t, right + quill));
                     if !preview_open && let Some(i) = self.hovered.or(self.selected) {
                         stage = stage.child(self.card(&m, i, &t, hovered_pinned));
                     }
                     if !preview_open && window.viewport_size().width > px(1180.) {
                         stage = stage.child(
-                            div().absolute().left_0().right_0().bottom(t.space_4 + px(2.)).flex().justify_center().child(
+                            div().absolute().left(t.space_4 + LEGEND_W * t.sidebar_width + t.space_3).right(right + quill + t.space_10 + t.space_3).bottom(t.space_4 + px(2.)).flex().justify_center().child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .px(t.space_3)
                                     .py(t.space_1)
                                     .rounded(t.radius_full)

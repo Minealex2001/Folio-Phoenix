@@ -54,6 +54,18 @@ pub struct BoardData {
     pub title: String,
     /// Under the title in the full-screen board (the page the board belongs to).
     pub subtitle: Option<String>,
+    /// The board is one that can bring tasks from a service.
+    pub link: Option<BoardLink>,
+}
+
+/// Which block it is, and what it is linked to (`links/board.rs`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoardLink {
+    pub page: String,
+    pub block: String,
+    pub link: Option<folio_connect::linked::Link>,
+    /// The other half of the cards that have one.
+    pub exts: HashMap<String, folio_connect::linked::Ext>,
 }
 
 /// A change the board asks its host for.
@@ -69,6 +81,14 @@ pub enum BoardEvent {
     /// folio_i18n::tr_static!("views-kanban-add-task"): a new empty task in the first lane; the host opens its sheet.
     AddTask,
     Delete { key: String },
+    /// «Traer tareas de…».
+    Link,
+    /// The pill: bring and send now.
+    Sync,
+    /// A card both sides changed: what is here stays, or what is there.
+    Settle { key: String, here: bool },
+    /// To another page.
+    Move { key: String },
     OpenPage { key: String },
     /// folio_i18n::tr_static!("views-canvas-fullscreen") (`true`) or folio_i18n::tr_static!("views-canvas-back-to-page") (`false`).
     Fullscreen(bool),
@@ -78,6 +98,8 @@ pub enum BoardEvent {
 #[derive(Default)]
 pub struct Geo {
     pub root: Bounds<Pixels>,
+    /// Where the columns go: what the header and the filters leave, however high they are.
+    area: Bounds<Pixels>,
     pub lanes: HashMap<String, Bounds<Pixels>>,
     pub bodies: HashMap<String, Bounds<Pixels>>,
     pub cards: HashMap<(String, String), Bounds<Pixels>>,
@@ -194,6 +216,14 @@ pub fn to_argb(c: Hsla) -> u32 {
 
 impl BoardView {
     pub fn new(host: Host, data: BoardData, cx: &mut Context<Self>) -> Self {
+        if let Some(l) = crate::links::links(cx).filter(|_| host == Host::Page) {
+            cx.observe(&l, |this: &mut Self, _, cx| {
+                if this.data.link.as_ref().is_some_and(|l| l.link.is_some()) {
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         Self {
             host,
             data,
@@ -352,6 +382,10 @@ impl BoardView {
             let moved = ((ev.position.x - p.origin.x).abs()).max((ev.position.y - p.origin.y).abs());
             if moved >= px(DRAG_SLOP) {
                 let p = self.press.take().unwrap();
+                // A blocked task stays where it is until it is unblocked (its red mark says why).
+                if self.card(&p.key).is_some_and(|c| c.data.blocked) {
+                    return;
+                }
                 self.begin_drag(p, ev.position, cx);
             }
         }
@@ -584,6 +618,10 @@ impl BoardView {
 
     /// Alt + arrow on a card: move it to the next lane or one place up or down.
     pub fn key_move(&mut self, key: &str, dir: Dir, cx: &mut Context<Self>) -> bool {
+        // A blocked card stays where it is, as with the mouse.
+        if self.card(key).is_some_and(|c| c.data.blocked) {
+            return false;
+        }
         let day = self.data.clock.today();
         let today = self.data.clock.today_iso();
         let week_end = folio_store::queries::iso_date(day + (6 - crate::clock::weekday(day) as i64));
@@ -831,11 +869,13 @@ impl BoardView {
         bar.into_any_element()
     }
 
-    fn render_header(&self, t: &Tokens, cx: &Context<Self>) -> AnyElement {
+    fn render_header(&self, t: &Tokens, narrow: bool, cx: &Context<Self>) -> AnyElement {
         let open = self.data.cards.iter().filter(|c| !c.data.done()).count();
         let done = self.data.cards.len() - open;
         let counts = tr!("views-kanban-counts", open = open, done = done);
         let full = self.full;
+        // (in a narrow one there is no room for both)
+        let linked = self.data.link.as_ref().is_some_and(|l| l.link.is_some());
         let mut head = div().flex().items_center().gap(t.space_2_5).pb(t.space_3).min_h(t.control_lg);
         head = head
             .child(
@@ -867,7 +907,8 @@ impl BoardView {
                         d.child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(format!("{s} · {counts}"))))
                     }),
             )
-            .when(!full, |d| d.child(div().text_size(t.text_meta).text_color(t.text_faint).child(SharedString::from(counts.clone()))))
+            .when(!full && !(narrow && linked), |d| d.child(div().text_size(t.text_meta).text_color(t.text_faint).child(SharedString::from(counts.clone()))))
+            .children(self.link_pill(t, cx))
             .child(div().flex_1());
         if self.host == Host::Page {
             let (label, icon) = if full { (folio_i18n::tr_static!("views-canvas-back-to-page"), IconName::ArrowLeft) } else { (folio_i18n::tr_static!("views-canvas-fullscreen"), IconName::Maximize2) };
@@ -1088,6 +1129,7 @@ impl BoardView {
             tags = tags.child(div().flex_none().ml_auto().child(Avatar::new(a.clone()).size(ControlSize::Sm).diameter(px(20.)).ring(t.surface)));
         }
 
+        let (ext_line, clash) = self.ext_els(t, card, ghost, cx);
         let settled = self.settled.as_ref().filter(|(k, _)| *k == key).map(|(_, e)| *e);
         let mut el = folio_ui::tap(SharedString::from(format!("kcard-{lane}-{key}-{}", ghost as u8)))
             .group(SharedString::from(format!("kg-{lane}-{key}")))
@@ -1103,7 +1145,9 @@ impl BoardView {
             .bg(if done { mix(t.surface, t.surface_sunken, 0.7) } else { t.surface })
             .child(div().flex().gap(t.space_2_5).items_start().child(check).child(title))
             .when(has_meta, |d| d.child(meta))
-            .when(has_tags, |d| d.child(tags));
+            .children(ext_line)
+            .when(has_tags, |d| d.child(tags))
+            .children(clash);
         if selected {
             el = el.shadow(vec![gpui::BoxShadow {
                 color: mix(t.accent, t.bg_content, 0.18).into(),
@@ -1537,14 +1581,15 @@ impl Render for BoardView {
         self.ensure_lanes();
         let t = tokens(cx).clone();
         let theme = cx.global::<Theme>();
-        let (root_w, root_h) = {
+        let (root_w, root_h, area_h) = {
             let g = self.geo.borrow();
-            (f32::from(g.root.size.width), f32::from(g.root.size.height))
+            (f32::from(g.root.size.width), f32::from(g.root.size.height), f32::from(g.area.size.height))
         };
         let narrow = root_w > 1. && root_w < NARROW_W;
         let full = self.full;
         let root_h = if root_h > 1. { root_h } else { BLOCK_H };
-        let max_h = (root_h - CHROME_H).max(200.);
+        // (measured: with the header in two lines, or with a bigger text, the last card was cut)
+        let max_h = if area_h > 1. { (area_h - 12.).max(120.) } else { (root_h - CHROME_H).max(200.) };
         let view_cx: &Context<Self> = cx;
 
         let mut lanes = div()
@@ -1627,6 +1672,23 @@ impl Render for BoardView {
         .absolute()
         .size_full();
 
+        let weak = cx.entity().downgrade();
+        let geo = self.geo.clone();
+        let area = canvas(
+            |_, _, _| (),
+            move |bounds, _, _, cx| {
+                let was = std::mem::replace(&mut geo.borrow_mut().area, bounds);
+                if (f32::from(was.size.height) - f32::from(bounds.size.height)).abs() > 0.5 {
+                    let w = weak.clone();
+                    cx.defer(move |cx| {
+                        w.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            },
+        )
+        .absolute()
+        .size_full();
+
         let ghost = self.drag.as_ref().and_then(|d| {
             let card = self.card(&d.key)?;
             let el = self.render_card(&t, theme, card, &d.from, true, view_cx);
@@ -1659,13 +1721,14 @@ impl Render for BoardView {
             root.h(px(BLOCK_H)).my(px(4.))
         };
         root = root
-            .child(self.render_header(&t, view_cx))
+            .child(self.render_header(&t, narrow, view_cx))
             .child(self.render_bar(&t, narrow, view_cx))
-            .child(div().relative().flex_1().min_h_0().child(lanes).children(self.h_scroll_indicator(&t)))
+            .child(div().relative().flex_1().min_h_0().child(area).child(lanes).children(self.h_scroll_indicator(&t)))
             .child(listeners)
             .children(self.render_sheet(&t, theme, narrow, window, view_cx))
             .children(self.render_menu(&t, view_cx))
             .children(self.render_when(view_cx))
+            .children(self.render_repeat(view_cx))
             .children(ghost);
         crate::trace!("board render: {} cards, {} lanes, dragging {}: {:.2} ms", self.data.cards.len(), self.lanes.len(), self.drag.is_some(), started.elapsed().as_secs_f64() * 1000.);
         root

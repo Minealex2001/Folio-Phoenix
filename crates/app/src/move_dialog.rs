@@ -43,6 +43,7 @@ pub enum MoveEvent {
 
 pub struct MoveDialog {
     page_title: SharedString,
+    subtitle: String,
     field: Entity<TextField>,
     all: Vec<Candidate>,
     /// Indices into `all` that match the search.
@@ -72,9 +73,9 @@ pub fn filter(all: &[Candidate], q: &str) -> Vec<usize> {
 }
 
 impl MoveDialog {
-    pub fn new(page_title: SharedString, all: Vec<Candidate>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(page_title: SharedString, all: Vec<Candidate>, cx: &mut Context<Self>) -> Self {
         let field = cx.new(|cx| TextField::plain("move-search", &folio_i18n::tr!("data-notebooks-move-search"), cx).icon(IconName::Search).max_chars(80));
-        let sub = cx.subscribe_in(&field, window, |this, _, ev: &FieldEvent, _, cx| match ev {
+        let sub = cx.subscribe(&field, |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Changed => this.refilter(cx),
             FieldEvent::Submit => this.pick_selected(cx),
             FieldEvent::Escape => this.close(cx),
@@ -84,6 +85,7 @@ impl MoveDialog {
         let sel = shown.iter().position(|&i| all[i].current).unwrap_or(0);
         let mut me = Self {
             page_title,
+            subtitle: folio_i18n::tr!("data-notebooks-move-sub"),
             field,
             all,
             shown,
@@ -97,6 +99,11 @@ impl MoveDialog {
         let hold = tokens(cx).motion_base;
         me.presence.set(true, hold, cx);
         me
+    }
+
+    pub fn subtitle(mut self, text: String) -> Self {
+        self.subtitle = text;
+        self
     }
 
     fn refilter(&mut self, cx: &mut Context<Self>) {
@@ -177,7 +184,7 @@ impl Render for MoveDialog {
                 .items_center()
                 .gap(t.space_1_5)
                 .min_w_0()
-                .children(c.emoji.clone().map(|e| div().flex_none().child(e)))
+                .children(c.emoji.clone().map(|e| div().flex_none().child(folio_ui::Glyph::new(e).size(t.icon_md))))
                 .child(div().min_w_0().truncate().child(label));
             let mut row = ListRow::new("").id(SharedString::from(format!("move-to-{pos}"))).rich_title(title);
             // A page with its own emoji shows it instead of the generic icon.
@@ -224,7 +231,7 @@ impl Render for MoveDialog {
         let go =
             DialogButton::new(folio_i18n::tr!("data-notebooks-move-here")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.pick_selected(cx)));
         Dialog::new(folio_i18n::tr!("data-notebooks-move-title", title = self.page_title.as_str()))
-            .subtitle(folio_i18n::tr!("data-notebooks-move-sub"))
+            .subtitle(self.subtitle.clone())
             .width(px(400.))
             .layer(true)
             .beside()

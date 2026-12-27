@@ -88,7 +88,7 @@ impl Render for PagePreview {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let lead: AnyElement = match &self.emoji {
-            Some(e) => div().flex_none().text_size(t.text_xl).child(SharedString::from(e.clone())).into_any_element(),
+            Some(e) => div().flex_none().text_size(t.text_xl).child(folio_ui::Glyph::new(e.clone()).size(t.icon_lg)).into_any_element(),
             None => Icon::new(IconName::FileText).size(t.icon_lg).color(t.text_faint).into_any_element(),
         };
         let header = div()

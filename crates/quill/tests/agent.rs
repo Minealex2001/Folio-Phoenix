@@ -282,6 +282,17 @@ fn a_cut_answer_goes_on_by_itself() {
 }
 
 #[test]
+fn the_users_own_instructions_reach_the_model() {
+    let (_d, mut s) = store();
+    let script = Script::new(vec![Step::Searched("Vale.")]);
+    let mut host = Host::new(&mut s, true);
+    let opts = AskOptions { own: "Trátame de usted.".into(), ..AskOptions::default() };
+    answer_with_tools(&script, "¿Novedades?", &[], &[], today(), &opts, &tools::specs(), &mut host, &CancelToken::new(), &mut |_| {}, &mut |_| {}).unwrap();
+    let sys = &script.requests()[0].messages[0].content;
+    assert_eq!(sys.matches("<instructions>\nTrátame de usted.\n</instructions>").count(), 1);
+}
+
+#[test]
 fn the_providers_own_search_is_cited_and_taints_the_turn() {
     let (_d, mut s) = store();
     let script = Script::new(vec![Step::Searched("Según la web, sí.")]);

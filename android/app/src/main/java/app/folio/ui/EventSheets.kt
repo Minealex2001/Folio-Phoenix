@@ -52,7 +52,6 @@ import app.folio.core.CalendarRow
 import app.folio.core.EventDraft
 import app.folio.core.Reach
 import app.folio.core.calendarColors
-import app.folio.core.repeatChoices
 import app.folio.core.tr
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -90,17 +89,17 @@ fun EventSheet(phone: Phone, e: CalEvent, onEdit: () -> Unit, onClose: () -> Uni
             Fact("clock", if (e.day == e.lastDay) "${dayText(e.day)} · ${spanText(e)}" else spanText(e), e.repeats)
             if (e.place.isNotBlank()) Fact("target", e.place)
             if (e.alarms.isNotEmpty()) Fact("bell", e.alarms.joinToString(" · ") { alarmText(it.toInt(), e.allDay) })
-            Fact("calendar", e.calendarName, if (e.own) null else tr("cal-acct-readonly")) { Box(Modifier.padding(top = 6.dp)) { Dot(e.color) } }
+            Fact("calendar", e.calendarName, if (e.changes) null else tr("cal-acct-readonly")) { Box(Modifier.padding(top = 6.dp)) { Dot(e.color) } }
             if (e.notes.isNotBlank()) SelectionContainer { Fact("align-left", e.notes) }
             if (e.joinUrl != null) Box(Modifier.padding(top = 8.dp)) { JoinChip(phone, e) }
         }
-        if (e.own && phone.writes) Row(Modifier.padding(top = 16.dp), Arrangement.spacedBy(10.dp)) {
+        if (e.changes) Row(Modifier.padding(top = 16.dp), Arrangement.spacedBy(10.dp)) {
             Btn(tr("mobile-delete"), Modifier.weight(1f), "trash-2", primary = false) { deleting = true }
             Btn(tr("mobile-edit"), Modifier.weight(1f), "pencil", onClick = onEdit)
         }
     }
     if (deleting) {
-        fun gone(r: Reach) { deleting = false; onClose(); phone.change { deleteEvent(e.at(), r) } }
+        fun gone(r: Reach) { deleting = false; onClose(); phone.changeEvents(e.calendar) { deleteEvent(e.at(), r) } }
         if (e.rule != null) ReachSheet(tr("mobile-event-delete"), { deleting = false }, onPick = ::gone)
         else Sheet({ deleting = false }) {
             Text(tr("mobile-event-delete"), color = colors.strong, style = MaterialTheme.typography.titleLarge)
@@ -136,7 +135,6 @@ fun EditSheet(phone: Phone, e: Editing, onClose: () -> Unit) {
     /** Which day is being chosen, and which time: 1 the start, 2 the end. */
     var picking by remember { mutableIntStateOf(0) }
     var timing by remember { mutableIntStateOf(0) }
-    var repeating by remember { mutableStateOf(false) }
     var reach by remember { mutableStateOf(false) }
     fun at(x: EventDraft) = LocalDate.parse(x.day).toEpochDay() * 1440 + if (x.allDay) 0 else x.minute.toLong()
     fun end(x: EventDraft) = LocalDate.parse(x.lastDay).toEpochDay() * 1440 + if (x.allDay) 0 else x.endMinute.toLong()
@@ -151,7 +149,7 @@ fun EditSheet(phone: Phone, e: Editing, onClose: () -> Unit) {
         onClose()
         phone.likes.calendar(d.calendar)
         phone.kept = d
-        phone.change { if (was == null) addEvent(d) else changeEvent(was.at(), d, r) }
+        phone.changeEvents(d.calendar) { if (was == null) addEvent(d) else changeEvent(was.at(), d, r) }
         LocalDate.parse(d.day).let { if (it != phone.day) phone.see(it) }
     }
     fun save() = if (!right) Unit else if (e.was?.rule != null) reach = true else keep(Reach.ALL)
@@ -179,21 +177,23 @@ fun EditSheet(phone: Phone, e: Editing, onClose: () -> Unit) {
                 }
             }
             Failed(if (right) null else tr("mobile-event-backwards"))
-            val own = phone.calendars.filter { it.own }
+            // One that is there already stays with its account, and one of the notebook in the notebook.
+            val own = phone.calendars.filter { if (e.was == null) it.makes else if (e.was.own) it.own else it.id == e.was.calendar }
+            val service = phone.calendars.firstOrNull { it.id == d.calendar }?.service
             if (own.size > 1) {
                 Label(tr("cal-sheet-row-calendar"))
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(7.dp)) { for (c in own) Pick(c, c.id == d.calendar) { d = d.copy(calendar = c.id) } }
             }
             Label(tr("cal-sheet-row-repeat"))
-            val choices = remember(d.day, d.rule) { repeatChoices(d.day, d.rule) }
-            Chip(choices.firstOrNull { it.rule == d.rule }?.name ?: tr("cal-sheet-rep-none"), "refresh-cw", d.rule != null) { repeating = !repeating }
-            AnimatedVisibility(repeating) { Column { for (c in choices) Item(c.name, onClick = { d = d.copy(rule = c.rule); repeating = false }) { if (c.rule == d.rule) Glyph("check", null, size = 17.dp, tint = colors.accent) } } }
+            // These say each time of a series by itself.
+            if (e.was != null && (service == "microsoft" || service == "google")) Text(tr(if (service == "google") "cal-edit-repeat-note-google" else "cal-edit-repeat-note"), color = colors.muted, style = MaterialTheme.typography.bodySmall)
+            else Repeats(d.day, d.rule) { d = d.copy(rule = it) }
             Label(tr("cal-sheet-row-alarms"))
             val usual = if (d.allDay) listOf(0, 1440, 2880, 10080) else listOf(0, 10, 30, 60, 1440)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 for (m in (usual + d.alarms.map { it.toInt() }).distinct().sorted()) {
                     val on = m.toUInt() in d.alarms
-                    Chip(alarmText(m, d.allDay), if (on) "bell" else null, on) { d = d.copy(alarms = if (on) d.alarms - m.toUInt() else d.alarms + m.toUInt()) }
+                    Chip(alarmText(m, d.allDay), if (on) "bell" else null, on) { d = d.copy(alarms = if (on) d.alarms - m.toUInt() else if (service == "microsoft") listOf(m.toUInt()) else d.alarms + m.toUInt()) }
                 }
             }
             Spacer(Modifier.height(18.dp))
@@ -247,7 +247,8 @@ fun CalendarsSheet(phone: Phone, onClose: () -> Unit) {
             val others = phone.calendars.filter { it.of != null }
             if (others.isNotEmpty()) Text(tr("cal-joint-title"), Modifier.padding(top = 16.dp, bottom = 6.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
             for (c in others) Item(c.name, names[c.of], lead = { Box(Modifier.width(26.dp)) { Dot(c.color, 12) } }) { Toggle(c.shown, c.name) { phone.change { showCalendar(c.id, it) } } }
-            if (phone.writes) Item(tr("mobile-calendar-new"), onClick = { editing = CalendarRow("", "", calendarColors().firstOrNull { k -> phone.calendars.none { it.color == k } } ?: "accent", true, true, null, null) }, lead = { Box(Modifier.width(26.dp)) { Glyph("plus", null, size = 17.dp, tint = colors.muted) } })
+            if (phone.writes) Item(tr("mobile-calendar-new"), onClick = { editing = CalendarRow("", "", calendarColors().firstOrNull { k -> phone.calendars.none { it.color == k } } ?: "accent", true, true, true, null, null, null) }, lead = { Box(Modifier.width(26.dp)) { Glyph("plus", null, size = 17.dp, tint = colors.muted) } })
+            CalendarsMore(phone)
         }
     }
     editing?.let { was ->

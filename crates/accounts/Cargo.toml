@@ -1,0 +1,35 @@
+[package]
+name = "folio-accounts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Accounts of calendars and subscriptions: signing in, keeping them and syncing them"
+
+[dependencies]
+folio-core.workspace = true
+folio-interop = { path = "../interop" }
+folio-secrets = { path = "../secrets" }
+folio-store = { path = "../store" }
+folio-i18n.workspace = true
+# Folio's log (crates/log): read its crate comment before adding an entry.
+folio-log.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+web-time.workspace = true
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
+sha2 = "0.11"
+base64 = "0.22"
+iana-time-zone = "0.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+getrandom = "0.4"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ureq = { version = "3", default-features = false, features = [] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+[dev-dependencies]
+tempfile = "3"

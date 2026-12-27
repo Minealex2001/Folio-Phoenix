@@ -5,6 +5,7 @@ import android.media.MediaPlayer
 import android.text.format.Formatter
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,15 +47,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -70,13 +76,16 @@ import app.folio.Lent
 import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
+import app.folio.Place
 import app.folio.core.BlockRow
+import app.folio.core.Embedded
 import app.folio.core.FileLook
 import app.folio.core.Grid
 import app.folio.core.GridAct
 import app.folio.core.Inks
 import app.folio.core.Problem
 import app.folio.core.drawSource
+import app.folio.core.musicAddress
 import app.folio.core.tr
 import app.folio.said
 import kotlinx.coroutines.Dispatchers
@@ -85,10 +94,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What a block that is only shown says of itself, without its kind. */
-private val BlockRow.name get() = label.substringAfter(" · ", "").ifBlank { label }
+internal val BlockRow.name get() = label.substringAfter(" · ", "").ifBlank { label }
 
 @Composable
-private fun Modifier.box() = RoundedCornerShape(14.dp).let { s -> fillMaxWidth().padding(vertical = 6.dp).clip(s).background(colors.surface).border(1.dp, colors.line, s) }
+internal fun Modifier.box() = RoundedCornerShape(14.dp).let { s -> fillMaxWidth().padding(vertical = 6.dp).clip(s).background(colors.surface).border(1.dp, colors.line, s) }
 
 @Composable
 private fun Face(icon: String) = Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(colors.accentSoft), Alignment.Center) { Glyph(icon, null, size = 18.dp, tint = colors.accentText) }
@@ -102,8 +111,9 @@ fun FileCard(phone: Phone, r: BlockRow) {
     val scope = rememberCoroutineScope()
     val look by produceState<FileLook?>(null, r.file, phone.files) { value = r.file?.let { h -> withContext(phone.calls) { runCatching { phone.notebook?.file(h) }.getOrNull() } } }
     var busy by remember { mutableStateOf(false) }
-    var sound by remember { mutableStateOf<Sound?>(null) }
-    DisposableEffect(Unit) { onDispose { sound?.end() } }
+    val (s, ask) = movieOf(phone, r)
+    // «Como archivo»: with the application the person has for it.
+    val plays = r.kind == "audio" && r.seen != false
     val none = tr("mobile-file-no-app")
     val here = look?.here == true
     fun out(then: (java.io.File) -> Unit) {
@@ -122,37 +132,18 @@ fun FileCard(phone: Phone, r: BlockRow) {
             }
         }
     }
-    fun open() = if (r.kind == "audio") sound?.toggle() ?: out { f -> sound = runCatching { Sound(f) }.getOrNull()?.also { it.toggle() }; if (sound == null && !Lent.show(c, f, false)) phone.notice = none }
-    else out { if (!Lent.show(c, it, false)) phone.notice = none }
-    val s = sound
-    LaunchedEffect(s?.playing) { while (s?.playing == true) { s.look(); delay(200) } }
+    fun open() = if (plays) ask { it.toggle() } else out { if (!Lent.show(c, it, false)) phone.notice = none }
     Column(Modifier.box().clickable(role = Role.Button) { open() }.padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Face(if (r.kind == "audio") (if (s?.playing == true) "pause" else "play") else if (r.kind == "video") "video" else "file-text")
+            Face(if (plays) (if (s?.playing == true) "pause" else "play") else if (r.kind == "video") "video" else "file-text")
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(r.name, color = colors.strong, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 Text(if (here) Formatter.formatShortFileSize(c, look!!.bytes.toLong()) else tr("mobile-picture-coming"), color = colors.faint, maxLines = 1, style = MaterialTheme.typography.bodySmall)
             }
             if (here) IconBtn("share-2", tr("mobile-file-share"), size = 40.dp) { out { Lent.show(c, it, true) } }
         }
-        AnimatedVisibility(s != null) {
-            val at by animateFloatAsState(s?.part ?: 0f, label = "at")
-            Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(colors.chip)) { Box(Modifier.fillMaxWidth(at).fillMaxHeight().background(colors.accent)) }
-        }
+        AnimatedVisibility(s != null) { s?.let { SoundBar(it) } }
     }
-}
-
-/** A sound of a page. */
-private class Sound(file: java.io.File) {
-    private val p = MediaPlayer().apply { setDataSource(file.path); prepare(); setOnCompletionListener { playing = false; part = 0f; it.seekTo(0) } }
-    var playing by mutableStateOf(false)
-        private set
-    var part by mutableFloatStateOf(0f)
-        private set
-
-    fun toggle() { if (playing) p.pause() else p.start(); playing = !playing }
-    fun look() { if (playing) part = p.currentPosition.toFloat() / p.duration.coerceAtLeast(1) }
-    fun end() { playing = false; p.release() }
 }
 
 /** A way to somewhere: an address, or a page of Folio's. */
@@ -161,13 +152,69 @@ fun Way(phone: Phone, r: BlockRow) {
     val way = r.way ?: return
     val inside = phone.tree.firstOrNull { "folio://open/${it.id}" == way }
     val host = if (way.startsWith("folio:")) null else android.net.Uri.parse(way).host?.removePrefix("www.")
-    Row(Modifier.box().clickable(role = Role.Button) { open(phone, way) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Face(if (host == null) "file-text" else if (r.kind == "embed" || r.kind == "video") "play" else "link")
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(inside?.title?.ifBlank { tr("mobile-untitled") } ?: r.name, color = colors.strong, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-            Text(host ?: r.label.substringBefore(" · "), color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+    val picture = pictureOf(phone, r.picture)
+    val badge = pictureOf(phone, r.badge)
+    Column(Modifier.box().clickable(role = Role.Button) { open(phone, way) }) {
+        picture?.let { Image(it, null, Modifier.fillMaxWidth().height(132.dp), contentScale = ContentScale.Crop) }
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (badge != null) Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(colors.chip), Alignment.Center) { Image(badge, null, Modifier.size(20.dp)) }
+            else Face(if (host == null) "file-text" else if (r.kind == "embed" || r.kind == "video") "play" else if (r.kind == "spotify") "music" else "link")
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(inside?.title?.ifBlank { tr("mobile-untitled") } ?: r.name, color = colors.strong, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                r.detail?.let { Text(it, color = colors.second, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall) }
+                Text(host ?: r.label.substringBefore(" · "), color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            }
+            if (phone.music.connected && remember(way) { musicAddress(way) }) IconBtn("play", tr("music-play"), on = true, size = 44.dp) { phone.music.play { playAddress(way) } }
+            else Glyph(if (host == null) "chevron-right" else "external-link", null, size = 16.dp, tint = colors.faint)
         }
-        Glyph(if (host == null) "chevron-right" else "external-link", null, size = 16.dp, tint = colors.faint)
+    }
+}
+
+/** Another page, inside this one. Touched, it opens. */
+@Composable
+fun PageInside(phone: Phone, page: PageState, l: Line) {
+    val now by produceState<Embedded?>(null, l.id, l.row, page.edited, phone.files, phone.edits) { value = withContext(phone.calls) { runCatching { phone.notebook?.embedded(page.id, l.id) }.getOrNull() } }
+    val e = now ?: return if (l.row.way != null) Way(phone, l.row) else Text(tr("mobile-page-gone"), Modifier.box().padding(14.dp), colors.faint, style = MaterialTheme.typography.bodyMedium)
+    val name = tr(if (e.expanded) "mobile-fold" else "mobile-unfold")
+    val turn by animateFloatAsState(if (e.expanded) 180f else 0f, label = "open")
+    val back = colors.surface
+    Column(Modifier.box().animateContentSize()) {
+        Row(Modifier.clickable(role = Role.Button) { phone.go(Place.Page(e.page)) }.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            PageIcon(e.icon, size = 18.dp)
+            Text(listOfNotNull(e.title.ifBlank { tr("mobile-untitled") }, e.part).joinToString(" · "), Modifier.weight(1f).padding(horizontal = 10.dp), colors.strong, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            Box(Modifier.size(48.dp).clickable(role = Role.Button) { page.within { expandEmbed(page.id, l.id, !e.expanded) } }.semantics { contentDescription = name }, Alignment.Center) { Glyph("chevron-down", null, Modifier.rotate(turn), size = 16.dp, tint = colors.faint) }
+        }
+        Box(Modifier.then(if (e.expanded) Modifier else Modifier.heightIn(max = 190.dp)).clipToBounds()) {
+            Column(Modifier.padding(14.dp, 0.dp, 14.dp, 10.dp)) { for (b in e.rows.take(if (e.expanded) 60 else 10)) key(b.id) { Block(phone, page, remember(b) { Line(b) }, true) } }
+            if (!e.expanded) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(28.dp).background(Brush.verticalGradient(listOf(back.copy(alpha = 0f), back))))
+        }
+        if (e.expanded && e.more) TextBtn(tr("mobile-open-page")) { phone.go(Place.Page(e.page)) }
+    }
+}
+
+/** The headings of this page. */
+@Composable
+fun Index(phone: Phone, page: PageState) = Column(Modifier.box().padding(horizontal = 14.dp, vertical = 10.dp)) {
+    Text(tr("editor-blocks-card-toc-title"), color = colors.faint, style = MaterialTheme.typography.labelSmall)
+    val heads = page.lines.filter { it.row.kind in HEADS && it.text.isNotBlank() }
+    if (heads.isEmpty()) Text(tr("editor-blocks-card-toc-empty"), Modifier.padding(top = 6.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+    for (h in heads) key(h.id) {
+        Text(rich(h.text), Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button) { phone.seek = h.id }.padding(start = (HEADS.indexOf(h.row.kind) * 14).dp, top = 8.dp, bottom = 8.dp), colors.second, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+private val HEADS = listOf("h1", "h2", "h3")
+
+/** The pages this one is in. */
+@Composable
+fun Crumbs(phone: Phone, page: PageState) {
+    val by = phone.tree.associateBy { it.id }
+    val way = generateSequence(by[page.id]) { it.parent?.let(by::get) }.take(20).toList().reversed()
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        way.forEachIndexed { i, p ->
+            if (i > 0) Glyph("chevron-right", null, size = 12.dp, tint = colors.faint)
+            Text(p.title.ifBlank { tr("mobile-untitled") }, Modifier.clip(RoundedCornerShape(6.dp)).then(if (p.section || p.id == page.id) Modifier else Modifier.clickable(role = Role.Button) { phone.go(Place.Page(p.id)) }).padding(horizontal = 5.dp, vertical = 8.dp), colors.second, maxLines = 1, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
@@ -180,10 +227,10 @@ private fun inksOf(): Inks {
 }
 
 /** What became of a source: the drawing and its width, or what is wrong with it. */
-private class Drew(val image: ImageBitmap?, val width: Float, val height: Float, val wrong: String?)
+internal class Drew(val image: ImageBitmap?, val width: Float, val height: Float, val wrong: String?)
 
 @Composable
-private fun drawing(diagram: Boolean, source: String): Drew? {
+internal fun drawing(diagram: Boolean, source: String): Drew? {
     val inks = inksOf()
     val scale = LocalDensity.current.density
     val d by produceState<Drew?>(null, diagram, source, inks) {

@@ -9,6 +9,7 @@ use axum::Json;
 use axum::extract::{ConnectInfo, Extension, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use folio_update::UpdateError;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -352,13 +353,13 @@ fn state(app: &App, host: &str) -> anyhow::Result<Value> {
         o["mail"]["has_password"] = json!(!s.mail.password.is_empty());
         o["mail"].as_object_mut().map(|m| m.remove("password"));
     }
-    let (checked, latest) = known_version(&db)?;
+    let known = known_version(&db)?;
     let mut all = json!({
         "settings": v,
         "disk": { "total": space.total, "free": space.free, "folio": db.all_used()? },
         "backup": { "folder": app.copies.is_some(), "same_disk": same, "last": last.as_ref().map(|b| b.at_ms), "bytes": last.map(|b| b.bytes) },
         "sessions": db.admin_sessions()?,
-        "version": { "current": crate::version(), "latest": latest, "checked": checked },
+        "version": { "current": crate::version(), "latest": known.latest, "checked": known.checked, "state": known.state },
     });
     let Some(h) = &app.home else {
         // The mail of the options, which the panel's comes before.
@@ -580,7 +581,11 @@ pub async fn version(State(a): State<Arc<Admin>>, headers: HeaderMap) -> Res {
         return Err(AdminErr::new(StatusCode::TOO_MANY_REQUESTS, "wait", "too many tries"));
     }
     let app = a.app.clone();
-    blocking(move || super::find_version(&app)).await.map_err(|_| AdminErr::new(StatusCode::BAD_GATEWAY, "offline", "no answer"))?;
+    blocking(move || Ok(super::find_version(&app))).await?.map_err(|e| {
+        folio_log::warn("home: could not look for versions", &[("error", folio_log::err(&e))]);
+        let code = if matches!(e, UpdateError::Network(_) | UpdateError::Http(_)) { "offline" } else { "bad_list" };
+        AdminErr::new(StatusCode::BAD_GATEWAY, code, "no list of versions")
+    })?;
     get(State(a), headers).await
 }
 

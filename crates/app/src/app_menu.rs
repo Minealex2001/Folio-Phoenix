@@ -37,10 +37,15 @@ actions!(
         BackupNow,
         PanelOutline,
         PanelHistory,
+        PanelTalk,
         ThemeSystem,
         ThemeLight,
         ThemeDark,
+        ThemeOled,
         ToggleFullScreen,
+        SizeUp,
+        SizeDown,
+        SizeReset,
         GoHome,
         GoTasks,
         GoCalendar,
@@ -88,8 +93,17 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
         ]);
     } else {
-        cx.bind_keys([KeyBinding::new("f10", ToggleAppMenu, Some(ROOT_CONTEXT))]);
+        cx.bind_keys([KeyBinding::new("f10", ToggleAppMenu, Some(ROOT_CONTEXT)), KeyBinding::new("shift-f11", ToggleFullScreen, Some(ROOT_CONTEXT))]);
     }
+    // The size of the interface, with the keys of a browser («=» is the key of «+» where it needs Shift). The first
+    // of each is the one the menu shows.
+    cx.bind_keys([
+        KeyBinding::new(crate::keys::cmd!("+"), SizeUp, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("="), SizeUp, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("shift-+"), SizeUp, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("-"), SizeDown, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("0"), SizeReset, Some(ROOT_CONTEXT)),
+    ]);
 }
 
 // -- the definition -------------------------------------------------------------------------------
@@ -171,6 +185,8 @@ pub struct State {
     pub tab: bool,
     /// The right panel's open section.
     pub panel: Option<usize>,
+    /// The notebook is shared: there is somebody to talk to.
+    pub talk: bool,
     pub theme: AppearancePref,
     pub zen: bool,
     pub back: bool,
@@ -204,7 +220,8 @@ impl State {
             current: app.notebook_id.clone(),
             notebook: unlocked && !app.in_memory,
             page,
-            tab: app.tabs.active_index().is_some() || matches!(app.screens.main, crate::screens::MainView::Notebooks | crate::screens::MainView::Settings),
+            tab: app.tabs.active_index().is_some() || matches!(app.screens.main, crate::screens::MainView::Notebooks | crate::screens::MainView::Templates | crate::screens::MainView::Music | crate::screens::MainView::Settings),
+            talk: app.talk_here(),
             panel: (app.panel.is_open() && app.page_chrome()).then_some(app.panel_tab),
             theme: app.settings.appearance,
             zen: app.zen.is_some(),
@@ -228,14 +245,15 @@ pub fn menus(s: &State) -> Vec<Top> {
     let panel = |label: &'static str, tab: usize, a: Box<dyn Action>| {
         Entry::Item(Item { label: label.into(), action: a, os: None, checked: s.panel == Some(tab), disabled: !s.page })
     };
+    let mut side = vec![
+        panel(folio_i18n::tr_static!("shell-menu-outline"), 0, Box::new(PanelOutline)),
+        panel(folio_i18n::tr_static!("shell-menu-history"), crate::side_screens::TAB_HISTORY, Box::new(PanelHistory)),
+    ];
+    if s.talk {
+        side.push(panel(folio_i18n::tr_static!("cloud-talk-title"), crate::cloud::talk::TAB_TALK, Box::new(PanelTalk)));
+    }
     let mut view = vec![
-        sub(
-            folio_i18n::tr_static!("shell-menu-right-panel"),
-            vec![
-                panel(folio_i18n::tr_static!("shell-menu-outline"), 0, Box::new(PanelOutline)),
-                panel(folio_i18n::tr_static!("shell-menu-history"), crate::side_screens::TAB_HISTORY, Box::new(PanelHistory)),
-            ],
-        ),
+        sub(folio_i18n::tr_static!("shell-menu-right-panel"), side),
         Entry::Sep,
         sub(
             folio_i18n::tr_static!("shell-menu-theme"),
@@ -243,14 +261,19 @@ pub fn menus(s: &State) -> Vec<Top> {
                 it(folio_i18n::tr_static!("shell-menu-like-the-system"), ThemeSystem).checked(s.theme == AppearancePref::System),
                 it(folio_i18n::tr_static!("shell-menu-light"), ThemeLight).checked(s.theme == AppearancePref::Light),
                 it(folio_i18n::tr_static!("shell-menu-dark"), ThemeDark).checked(s.theme == AppearancePref::Dark),
+                it(folio_i18n::tr_static!("shell-settings-theme-oled"), ThemeOled).checked(s.theme == AppearancePref::Oled),
             ],
         ),
         Entry::Sep,
         it(folio_i18n::tr_static!("shell-menu-zen-mode"), crate::app::ToggleZen).checked(s.zen).off(!s.page && !s.zen),
     ];
-    if s.mac {
-        view.push(it(folio_i18n::tr_static!("shell-menu-full-screen"), ToggleFullScreen));
-    }
+    view.extend([
+        it(folio_i18n::tr_static!("shell-menu-full-screen"), ToggleFullScreen),
+        Entry::Sep,
+        it(folio_i18n::tr_static!("shell-menu-size-up"), SizeUp),
+        it(folio_i18n::tr_static!("shell-menu-size-down"), SizeDown),
+        it(folio_i18n::tr_static!("shell-menu-size-reset"), SizeReset),
+    ]);
     let meeting = match &s.meeting {
         Some(m) => vec![
             if m.paused { it(folio_i18n::tr_static!("shell-menu-resume-recording"), ResumeMeeting) } else { it(folio_i18n::tr_static!("shell-menu-pause-recording"), PauseMeeting) },
@@ -423,7 +446,13 @@ pub fn shortcut_of(keymap: &Keymap, action: &dyn Action, mac: bool) -> Option<St
     }
 }
 
-fn keys_text(k: &Keystroke, mac: bool) -> String {
+pub(crate) fn keys_text(k: &Keystroke, mac: bool) -> String {
+    let os = if mac { crate::wording::Os::MacOs } else { crate::wording::Os::Windows };
+    crate::wording::shortcut_for(os, &key_names(k, mac))
+}
+
+/// `Mod+Mayús+T`, as `wording` reads it.
+pub(crate) fn key_names(k: &Keystroke, mac: bool) -> String {
     let m = &k.modifiers;
     let mut parts: Vec<String> = Vec::new();
     if m.control {
@@ -454,8 +483,19 @@ fn keys_text(k: &Keystroke, mac: bool) -> String {
         }
     };
     parts.push(key);
-    let os = if mac { crate::wording::Os::MacOs } else { crate::wording::Os::Windows };
-    crate::wording::shortcut_for(os, &parts.join("+"))
+    parts.join("+")
+}
+
+/// The shortcuts are others: the menus say them too.
+pub fn rebuild(cx: &mut App) {
+    cx.defer(|cx| {
+        let Some(main) = crate::shell::main_window(cx) else { return };
+        main.update(cx, |app, _, cx| {
+            app.app_menu.shown = None;
+            cx.notify();
+        })
+        .ok();
+    });
 }
 
 // -- the «≡» menu's state -------------------------------------------------------------------------
@@ -626,6 +666,10 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
         }
     };
     let theme = |app: &mut FolioApp, p: AppearancePref, window: &mut Window, cx: &mut Context<FolioApp>| app.update_settings(window, |s| s.appearance = p, cx);
+    // Compacto, Normal, Grande: one step, or back to the usual one.
+    let size = |app: &mut FolioApp, by: Option<i32>, window: &mut Window, cx: &mut Context<FolioApp>| {
+        app.update_settings(window, |s| s.density = by.map_or_else(Default::default, |by| crate::prefs::density_step(s.density, by)), cx)
+    };
     if let Some(s) = any.downcast_ref::<SwitchNotebook>() {
         if app.notebook_id.as_deref() != Some(s.id.as_str()) {
             app.switch_notebook(&s.id, cx);
@@ -648,14 +692,24 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
         panel(app, 0, cx);
     } else if on!(PanelHistory) {
         panel(app, crate::side_screens::TAB_HISTORY, cx);
+    } else if on!(PanelTalk) {
+        panel(app, crate::cloud::talk::TAB_TALK, cx);
     } else if on!(ThemeSystem) {
         theme(app, AppearancePref::System, window, cx);
     } else if on!(ThemeLight) {
         theme(app, AppearancePref::Light, window, cx);
     } else if on!(ThemeDark) {
         theme(app, AppearancePref::Dark, window, cx);
+    } else if on!(ThemeOled) {
+        theme(app, AppearancePref::Oled, window, cx);
     } else if on!(ToggleFullScreen) {
         window.toggle_fullscreen();
+    } else if on!(SizeUp) {
+        size(app, Some(1), window, cx);
+    } else if on!(SizeDown) {
+        size(app, Some(-1), window, cx);
+    } else if on!(SizeReset) {
+        size(app, None, window, cx);
     } else if on!(GoHome) {
         go(app, MainView::Home, window, cx);
     } else if on!(GoTasks) {
@@ -748,7 +802,7 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
 macro_rules! window_actions {
     ($m:ident) => {
         $m!(SwitchNotebook, NewNotebook, ImportPages, ImportNotebook, RestoreBackup, ExportPage, BackupNow, PanelOutline,
-            PanelHistory, ThemeSystem, ThemeLight, ThemeDark, ToggleFullScreen, GoHome, GoTasks,
+            PanelHistory, PanelTalk, ThemeSystem, ThemeLight, ThemeDark, ThemeOled, ToggleFullScreen, SizeUp, SizeDown, SizeReset, GoHome, GoTasks,
             GoCalendar, GoMeetings, RecordMeeting, PauseMeeting, ResumeMeeting, ToggleMicMute, ShowMeetingPopup,
             OpenMeetingPage, StopMeeting, ReleaseNotes, ReportBug, RequestFeature, OpenLogs, About, InstallWeb, CheckUpdates, Minimize,
             Zoom, ToggleAppMenu)
@@ -832,6 +886,7 @@ pub fn install(cx: &mut App) {
             page: false,
             tab: false,
             panel: None,
+            talk: false,
             theme: AppearancePref::System,
             zen: false,
             back: false,
@@ -892,6 +947,7 @@ mod tests {
             page: true,
             tab: true,
             panel: Some(0),
+            talk: true,
             theme: AppearancePref::Dark,
             zen: false,
             back: true,

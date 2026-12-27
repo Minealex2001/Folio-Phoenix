@@ -17,7 +17,7 @@ use anyhow::{Context as _, Result as Res, ensure};
 use folio_core::Block;
 use folio_core::meeting::{self, Bookmark, BookmarkType, Meeting, Segment};
 use folio_llm::CancelToken;
-use folio_meeting::proto::{Event, Mark, ProblemKind};
+use folio_meeting::proto::{Event, Mark, ProblemKind, Step, VoicePrint};
 use folio_meeting::session::{self, Config, Ctl, Emit};
 use folio_meeting::source::{AudioSource, Feed, StoredSource};
 use folio_meeting::transcribe::Loader;
@@ -29,24 +29,21 @@ use folio_store::attachments::{ReadSeek, attachment_hash_from_path};
 use folio_store::{BlockPatch, Store};
 use serde_json::{Value, json};
 
-use crate::notebook::Notebook;
+use crate::notebook::{Notebook, now_ms};
+use crate::voices::{self, MeetingVoice};
 use crate::{Folio, Inner, Problem, Result, lock, tr};
 
 /// The ones a phone can run (`models::CATALOG`).
 const MODELS: [&str; 3] = ["base-q8_0", "small-q5_1", "tiny"];
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
-}
-
-fn uuid() -> String {
+pub(crate) fn uuid() -> String {
     folio_cloud_proto::Uuid::new_v4().to_string()
 }
 
 // ------------------------------------------------------------------ what hears
 
 /// Whether this processor is one Whisper was compiled for (`android/app/build.gradle.kts`).
-fn able() -> bool {
+pub(crate) fn able() -> bool {
     #[cfg(all(target_arch = "aarch64", target_os = "android"))]
     return std::arch::is_aarch64_feature_detected!("dotprod") && std::arch::is_aarch64_feature_detected!("fp16");
     #[cfg(not(all(target_arch = "aarch64", target_os = "android")))]
@@ -80,7 +77,7 @@ pub struct Ears {
 /// The downloads, and the recording that goes on.
 #[derive(Default)]
 pub(crate) struct Hearing {
-    gets: Mutex<Vec<models::Download>>,
+    pub(crate) gets: Mutex<Vec<models::Download>>,
     live: Mutex<Option<Arc<Recording>>>,
 }
 
@@ -109,7 +106,7 @@ impl Inner {
 }
 
 impl Inner {
-    fn models(&self) -> PathBuf {
+    pub(crate) fn models(&self) -> PathBuf {
         self.data.join("models")
     }
 
@@ -323,6 +320,8 @@ pub struct RecordNow {
     pub level: f32,
     /// It is being transcribed here.
     pub hears: bool,
+    /// The voices are being told apart.
+    pub voices: bool,
     /// Lines written so far.
     pub heard: u32,
     /// Of what is left to transcribe, 0 to 1.
@@ -348,12 +347,13 @@ pub struct Turn {
 /// A recording that goes on, or an old one being transcribed.
 #[derive(uniffi::Object)]
 pub struct Recording {
-    nb: Arc<Notebook>,
+    pub(crate) nb: Arc<Notebook>,
     dir: PathBuf,
     feed: Option<Feed>,
     ctl: Mutex<Option<Sender<Ctl>>>,
     now: Mutex<RecordNow>,
     lines: Mutex<Vec<Segment>>,
+    prints: Mutex<Vec<VoicePrint>>,
     marks: Mutex<Vec<Mark>>,
     started_ms: i64,
     model: String,
@@ -363,6 +363,7 @@ pub struct Recording {
     dropped: AtomicBool,
     far: bool,
     hearing: Mutex<Option<hearing::Hearing>>,
+    pub(crate) help: Mutex<crate::meeting_more::Help>,
 }
 
 #[uniffi::export]
@@ -491,7 +492,11 @@ impl Recording {
                 all.push(segment(l));
                 lock(&self.now).heard = all.len() as u32;
             }
-            Event::Progress { step: folio_meeting::proto::Step::Transcribe, done, total } => lock(&self.now).done = done as f32 / total.max(1) as f32,
+            Event::Progress { step, done, total } if step == Step::Transcribe || (step == Step::Speakers && total > 1) => {
+                let mut n = lock(&self.now);
+                (n.voices, n.done) = (step == Step::Speakers, done as f32 / total.max(1) as f32);
+            }
+            Event::Voices { voices } => *lock(&self.prints) = voices,
             // With no model, that there is none was already known.
             Event::Problem { kind: ProblemKind::ModelLoad, message, .. } if message.is_empty() => {}
             Event::Problem { kind, message, .. } => {
@@ -529,6 +534,8 @@ impl Recording {
     fn keep(&self, mut segs: Vec<Segment>, audio: Option<PathBuf>, duration_ms: i64) -> Res<()> {
         let (page, block) = { let n = lock(&self.now); (n.page.clone(), n.block.clone()) };
         let marks = lock(&self.marks).clone();
+        let prints = std::mem::take(&mut *lock(&self.prints));
+        let (recognises, guests_first) = self.nb.inner().map_or((true, true), |me| (me.recognises(), me.guests_first()));
         folio_log::info("phone: meetings: keeping it", &[("lines", segs.len().into()), ("ms", duration_ms.into()), ("again", self.again.into()), ("marks", marks.len().into())]);
         let path = match audio.filter(|_| !self.again) {
             Some(a) => {
@@ -540,12 +547,20 @@ impl Recording {
         self.nb
             .write(|s| {
                 let mut b = block_of(s, &page, &block)?;
-                if self.again {
-                    // the names somebody gave to who speaks
-                    let was = Meeting::from_block(&b).map(|m| m.segments).unwrap_or_default();
-                    meeting::keep_names(&was, &mut segs);
+                // the names somebody gave to who speaks
+                let was = Meeting::from_block(&b).map(|m| m.segments).unwrap_or_default();
+                let names = if self.again { meeting::keep_names(&was, &mut segs) } else { Vec::new() };
+                // Again, and nothing heard: what there was stays.
+                if !segs.is_empty() || was.is_empty() {
+                    meeting::store_recording(&mut b, &segs, self.started_ms, duration_ms, &self.model);
                 }
-                meeting::store_recording(&mut b, &segs, self.started_ms, duration_ms, &self.model);
+                if !prints.is_empty() {
+                    let r = if recognises { voices::recognise(s, &page, &mut b, &prints, &names, guests_first) } else { voices::only_kept(s, &page, &block, &prints) };
+                    // They stay «Hablante 1», «Hablante 2»…
+                    if let Err(e) = r {
+                        folio_log::warn("phone: meetings: the voices were not compared", &[("error", folio_log::err(&e))]);
+                    }
+                }
                 for m in &marks {
                     let id = meeting::new_bookmark_id(&b, m.at_ms);
                     meeting::add_bookmark(&mut b, &Bookmark { id, at_ms: m.at_ms, kind: BookmarkType::parse(Some(&m.kind)), label: m.label.clone(), created_at_ms: Some(now_ms()) });
@@ -629,20 +644,19 @@ fn plain(p: Problem) -> anyhow::Error {
     anyhow::anyhow!("{p:?}")
 }
 
-fn block_of(s: &Store, page: &str, block: &str) -> Res<Block> {
+pub(crate) fn block_of(s: &Store, page: &str, block: &str) -> Res<Block> {
     s.load_blocks(page)?.into_iter().find(|b| b.id == block && b.kind == "meeting_note").context("the meeting is gone")
 }
 
-fn put(s: &mut Store, page: &str, b: Block) -> Res<()> {
+pub(crate) fn put(s: &mut Store, page: &str, b: Block) -> Res<()> {
     s.update_block_fields(page, &b.id, &BlockPatch { text: Some(b.text), extra: Some(b.extra), ..Default::default() })?;
     Ok(())
 }
 
-/// The folder of the meetings, with its name in either language.
+/// The folder of the meetings, with its name in any language.
 fn folder(s: &mut Store) -> Res<String> {
-    use folio_i18n::Lang::*;
     let name = folio_i18n::tr!("meet-glue-folder");
-    for n in [name.clone(), folio_i18n::tr_in(Es, "meet-glue-folder", None), folio_i18n::tr_in(En, "meet-glue-folder", None)] {
+    for n in std::iter::once(name.clone()).chain(folio_i18n::Lang::ALL.iter().map(|l| folio_i18n::tr_in(*l, "meet-glue-folder", None))) {
         if let Some(f) = s.find_root_page_by_title(&n)? {
             return Ok(f);
         }
@@ -689,7 +703,7 @@ pub struct Lost {
 }
 
 impl Notebook {
-    fn inner(&self) -> Res<Arc<Inner>> {
+    pub(crate) fn inner(&self) -> Res<Arc<Inner>> {
         self.folio().context("folio is closed")
     }
 
@@ -714,7 +728,7 @@ impl Notebook {
             How::Recover | How::Far => (None, None),
         };
         let look = if feed.is_some() { RecordLook::Recording } else { RecordLook::Working };
-        let now = RecordNow { look, title, notebook: self.id(), page: at.0, block: at.1, elapsed_ms: 0, level: 0.0, hears: !model.is_empty() && !far, heard: 0, done: 0.0, marks: 0, trouble: None, far, part: 0, parts: 0 };
+        let now = RecordNow { look, title, notebook: self.id(), page: at.0, block: at.1, elapsed_ms: 0, level: 0.0, hears: !model.is_empty() && !far, voices: false, heard: 0, done: 0.0, marks: 0, trouble: None, far, part: 0, parts: 0 };
         let r = Arc::new(Recording {
             nb: self.clone(),
             dir: dir.clone(),
@@ -724,11 +738,13 @@ impl Notebook {
             ctl: Mutex::new(Some(tx)),
             now: Mutex::new(now.clone()),
             lines: Mutex::default(),
+            prints: Mutex::default(),
             marks: Mutex::default(),
             started_ms,
             model: model.clone(),
             far,
             hearing: Mutex::default(),
+            help: Mutex::default(),
         });
         let patient = r.again;
         if rest {
@@ -739,10 +755,12 @@ impl Notebook {
         }
         let emit = r.ear();
         let language = me.language();
+        // Quill Cloud says itself who speaks.
+        let speakers = me.split().filter(|_| !far);
         let meta = meta(&now, started_ms, far);
         std::thread::Builder::new().name("folio-meeting".into()).spawn(move || match source {
-            Some(s) => session::record(Config { dir, resume: false, language, live: false, model_name: model, meta, mic: true, system: false, speakers: None, patient, far }, s, loader, rx, emit),
-            None => session::recover(&dir, loader, language, model, None, emit),
+            Some(s) => session::record(Config { dir, resume: false, language, live: false, model_name: model, meta, mic: true, system: false, speakers, patient, far }, s, loader, rx, emit),
+            None => session::recover(&dir, loader, language, model, speakers, emit),
         })?;
         *live = Some(r.clone());
         Ok(r)
@@ -938,6 +956,8 @@ pub struct MeetingSeen {
     pub by: Option<String>,
     pub marks: Vec<MeetingMark>,
     pub turns: Vec<Turn>,
+    /// Who speaks, when it was told by the voice.
+    pub voices: Vec<MeetingVoice>,
 }
 
 fn look(m: &Meeting, me: &str) -> MeetingLook {
@@ -961,6 +981,8 @@ fn title_of(m: &Meeting, page: &str) -> String {
 /// A stretch of the audio of a meeting, read as it plays.
 #[derive(uniffi::Object)]
 pub struct MeetingAudio {
+    /// Where somebody speaks.
+    spoken: Vec<(i64, i64)>,
     from: Mutex<Box<dyn ReadSeek>>,
     at: wav::Layout,
 }
@@ -977,6 +999,11 @@ impl MeetingAudio {
 
     pub fn length_ms(&self) -> i64 {
         (self.at.frames() * 1000 / u64::from(self.at.rate)) as i64
+    }
+
+    /// Skipping silences: where to go from `ms`, when nobody speaks there for a while.
+    pub fn quiet(&self, ms: i64) -> Option<i64> {
+        meeting::skip_silence(&self.spoken, ms)
     }
 
     /// 16-bit samples from a frame on; fewer at the end, none past it.
@@ -1069,6 +1096,7 @@ impl Notebook {
                     .collect(),
                 by: m.summary_by.as_ref().map(|b| b.label.clone()),
                 marks: m.bookmarks.iter().map(|b| MeetingMark { id: b.id.clone(), at_ms: b.at_ms, kind: b.kind.stored().into(), name: b.kind.label().into(), label: b.label.clone() }).collect(),
+                voices: voices::of_meeting(s, &block, &m.segments)?,
                 turns: m.segments.iter().cloned().map(turn).collect(),
             })
         })
@@ -1081,7 +1109,7 @@ impl Notebook {
             let mut from = s.open_attachment_seekable(&h)?;
             let at = wav::layout(&mut from)?;
             ensure!(at.tag == 1 && at.bits == 16, "not 16-bit audio");
-            Ok(Arc::new(MeetingAudio { from: Mutex::new(from), at }))
+            Ok(Arc::new(MeetingAudio { spoken: meeting::speech_spans(&m.segments), from: Mutex::new(from), at }))
         })
     }
 
@@ -1129,7 +1157,9 @@ impl Notebook {
 
     /// The name of a speaker, everywhere.
     pub fn meeting_speaker(&self, page: String, block: String, old: String, new: String) -> Result<()> {
-        self.edit_meeting(&page, &block, |b| meeting::rename_speaker(b, &old, new.trim()))
+        let new = new.trim().to_string();
+        self.edit_meeting(&page, &block, |b| meeting::rename_speaker(b, &old, &new))?;
+        self.write(|s| Ok(s.voice_meeting_relabel(&block, &old, &new).map(|_| ())?))
     }
 
     /// What was agreed becomes a task of its page, once.
@@ -1140,16 +1170,8 @@ impl Notebook {
             let a = m.summary.actions.get(action as usize).context("no such action")?;
             let id = format!("{page}_{}", uuid());
             ensure!(meeting::set_action_task(&mut b, action as usize, &id), "it was one already");
-            let mut t = json!({ "v": 4, "title": a.title, "status": "todo" });
-            if let Some(d) = a.due.as_deref().and_then(folio_store::queries::normalize_due) {
-                t["dueDate"] = d.into();
-            }
-            if let Some(w) = a.assignee.as_deref().filter(|w| !w.is_empty()) {
-                t["assignee"] = w.into();
-            }
-            t["createdFromBlockId"] = block.clone().into();
-            t["aiContextPageId"] = page.clone().into();
-            crate::page::put(s, &page, Some(&block), "task", &t.to_string(), &id)?;
+            let t = crate::meeting_more::task_text(&a.title, a.assignee.as_deref(), a.due.as_deref(), &page, &block);
+            crate::page::put(s, &page, Some(&block), "task", &t, &id)?;
             put(s, &page, b)
         })
     }
@@ -1157,11 +1179,7 @@ impl Notebook {
     /// Only the audio goes; what was said stays.
     pub fn meeting_silence(&self, page: String, block: String) -> Result<()> {
         self.write(|s| {
-            let mut b = block_of(s, &page, &block)?;
-            let Some(h) = meeting::remove_audio(&mut b, now_ms()).as_deref().and_then(attachment_hash_from_path) else { return Ok(()) };
-            put(s, &page, b)?;
-            s.remove_attachment_ref(&h, &page, &block)?;
-            Ok(())
+            crate::meeting_more::silence(s, &page, &block)
         })
     }
 
@@ -1178,13 +1196,17 @@ impl Notebook {
         })?;
         self.edit_meeting(&page, &block, |b| {
             meeting::set_summary(b, &folio_quill::meeting_ai::summary_of(&out), &by);
+            // Who the generic ones may be: it is asked, never put by itself.
+            if let Some(m) = Meeting::from_block(b) {
+                meeting::set_speaker_hints(b, &folio_quill::meeting_ai::hints_of(&out, &m));
+            }
             true
         })
     }
 }
 
 impl Notebook {
-    fn edit_meeting(&self, page: &str, block: &str, f: impl FnOnce(&mut Block) -> bool) -> Result<()> {
+    pub(crate) fn edit_meeting(&self, page: &str, block: &str, f: impl FnOnce(&mut Block) -> bool) -> Result<()> {
         self.change(page, None, |s| {
             let mut b = block_of(s, page, block)?;
             if f(&mut b) {

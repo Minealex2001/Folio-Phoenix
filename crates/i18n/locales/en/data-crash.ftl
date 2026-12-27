@@ -30,3 +30,5 @@ data-crash-latest = Latest report
 data-crash-clear-detail = Empties the log and deletes all saved reports.
 data-crash-reports = Crash reports
 data-crash-reports-off = Off: reports are still saved on your computer, but Folio doesn't offer them to you.
+data-crash-mine = Reports you have sent
+data-crash-mine-see = See on GitHub

@@ -474,12 +474,7 @@ impl Setup {
         }
     }
 
-    fn set_lang(&mut self, cx: &mut Context<Self>) {
-        let next = if folio_i18n::lang() == Lang::Es {
-            Lang::En
-        } else {
-            Lang::Es
-        };
+    fn set_lang(&mut self, next: Lang, cx: &mut Context<Self>) {
         folio_i18n::set_lang(next);
         self.plan.lang = next;
         folio_log::info("setup: language changed", &[("lang", next.code().into())]);
@@ -873,26 +868,14 @@ impl Setup {
                 window.start_window_move()
             })
         };
-        let lang = tap("bar-lang")
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .h(px(26.))
-            .px(px(9.))
-            .mr(px(6.))
-            .rounded(px(7.))
-            .text_color(t.text_secondary)
-            .text_size(t.text_xs)
-            .hover(|s| s.bg(t.surface_hover).text_color(t.text_strong))
-            .tooltip(Tooltip::text(tr!("installer-lang-tip")))
-            .on_click(cx.listener(|s, _, _, cx| s.set_lang(cx)))
-            .child(
-                Icon::new(IconName::Languages)
-                    .size(px(14.))
-                    .color(t.text_secondary),
-            )
-            .child(folio_i18n::lang().native_name());
+        let me = cx.entity();
+        let now = Lang::ALL.iter().position(|l| *l == folio_i18n::lang()).unwrap_or(0);
+        let lang = div().flex_none().mr(px(6.)).child(
+            folio_ui::Dropdown::new("bar-lang", Lang::ALL.iter().map(|l| l.native_name().into()).collect(), now)
+                .quiet()
+                .icon(IconName::Languages)
+                .on_select(move |i, _, cx| me.update(cx, |s, cx| s.set_lang(Lang::ALL[i], cx))),
+        );
         let ctl = |id: &'static str, icon: IconName, close: bool, area: WindowControlArea| {
             let b = tap(id)
                 .flex_none()

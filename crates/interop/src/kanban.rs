@@ -419,6 +419,11 @@ pub struct Card {
 /// The column a card sits in, as an index into `columns` (an unknown column falls back to the
 /// status' column, then to the first one: a card is never lost).
 pub fn column_of(card: &Card, columns: &[Column]) -> usize {
+    column_index(card.data.column.as_deref(), card.data.status, columns)
+}
+
+/// [`column_of`] from what the task stores.
+pub fn column_index(column: Option<&str>, status: Status, columns: &[Column]) -> usize {
     let by_alias = |id: &str| -> Option<usize> {
         if let Some(i) = columns.iter().position(|c| c.id == id) {
             return Some(i);
@@ -426,12 +431,7 @@ pub fn column_of(card: &Card, columns: &[Column]) -> usize {
         let st = task_block::column_status(id)?;
         columns.iter().position(|c| task_block::column_status(&c.id) == Some(st))
     };
-    card.data
-        .column
-        .as_deref()
-        .and_then(by_alias)
-        .or_else(|| by_alias(card.data.status.stored()))
-        .unwrap_or(0)
+    column.and_then(by_alias).or_else(|| by_alias(status.stored())).unwrap_or(0)
 }
 
 /// The column that stands for `status` on this board, if there is one.

@@ -1,0 +1,15 @@
+weather-city = Hiria
+weather-none = Ez dut hiri hori aurkitzen.
+weather-change = Aldatu
+weather-failed = Ezin izan da eguraldia jakin.
+weather-high-low = Max. { $high } · min. { $low }
+weather-credit = Datuak: { $who }
+weather-sky-clear = Oskarbi
+weather-sky-partly = Ostarteak
+weather-sky-cloudy = Hodeitsu
+weather-sky-fog = Lainoa
+weather-sky-showers = Zaparradak
+weather-sky-rain = Euria
+weather-sky-sleet = Elur-bustia
+weather-sky-snow = Elurra
+weather-sky-storm = Ekaitza

@@ -141,7 +141,7 @@ pub fn trigger(text: &str, caret: usize) -> Option<(usize, String)> {
 }
 
 /// `Uri.encodeComponent` of Dart: everything but `A-Z a-z 0-9 - _ . ! ~ * ' ( )` is escaped.
-fn encode_component(s: &str) -> String {
+pub(crate) fn encode_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
@@ -153,7 +153,7 @@ fn encode_component(s: &str) -> String {
     out
 }
 
-fn decode_component(s: &str) -> Option<String> {
+pub(crate) fn decode_component(s: &str) -> Option<String> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -288,7 +288,7 @@ pub fn substitute(
                 let entry = dir.and_then(|d| d.get(id));
                 match (dir, entry) {
                     (Some(_), Some(_)) if r.block.is_some() => out.push_str(&display[r.range.clone()]),
-                    (Some(_), Some(e)) => match &e.emoji {
+                    (Some(_), Some(e)) => match folio_core::icon::text(e.emoji.as_deref()) {
                         Some(em) => out.push_str(&format!("{em} {}", e.display_title())),
                         None => out.push_str(&format!("@{}", e.display_title())),
                     },

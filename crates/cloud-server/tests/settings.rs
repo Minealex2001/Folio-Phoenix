@@ -18,12 +18,6 @@ async fn settings_are_kept_sealed_one_revision_after_another() {
     assert_eq!(a.acct.settings().await.unwrap(), Some((0, Doc::default())));
     let engine = a.acct.start_engine(a.acct.engine_config());
     let mut events = engine.events();
-    assert_eq!(a.acct.put_settings(0, &doc("\"blue\"")).await.unwrap(), Some(1));
-    // Who did not see it does not write over it.
-    assert_eq!(a.acct.put_settings(0, &doc("\"red\"")).await.unwrap(), None);
-    assert_eq!(a.acct.put_settings(7, &doc("\"red\"")).await.unwrap(), None);
-    assert_eq!(a.acct.settings().await.unwrap(), Some((1, doc("\"blue\""))));
-    assert_eq!(b.acct.settings().await.unwrap(), Some((0, Doc::default())));
     // The devices are told when they connect, and with each change.
     let wait = async |events: &mut tokio::sync::broadcast::Receiver<SyncEvent>| loop {
         if let SyncEvent::SettingsChanged { rev } = events.recv().await.unwrap() {
@@ -32,6 +26,13 @@ async fn settings_are_kept_sealed_one_revision_after_another() {
     };
     let t = std::time::Duration::from_secs(20);
     assert_eq!(tokio::time::timeout(t, wait(&mut events)).await.unwrap(), None);
+    assert_eq!(a.acct.put_settings(0, &doc("\"blue\"")).await.unwrap(), Some(1));
+    assert_eq!(tokio::time::timeout(t, wait(&mut events)).await.unwrap(), Some(1));
+    // Who did not see it does not write over it.
+    assert_eq!(a.acct.put_settings(0, &doc("\"red\"")).await.unwrap(), None);
+    assert_eq!(a.acct.put_settings(7, &doc("\"red\"")).await.unwrap(), None);
+    assert_eq!(a.acct.settings().await.unwrap(), Some((1, doc("\"blue\""))));
+    assert_eq!(b.acct.settings().await.unwrap(), Some((0, Doc::default())));
     assert_eq!(a.acct.put_settings(1, &doc("\"violet\"")).await.unwrap(), Some(2));
     assert_eq!(tokio::time::timeout(t, wait(&mut events)).await.unwrap(), Some(2));
     engine.shutdown().await;

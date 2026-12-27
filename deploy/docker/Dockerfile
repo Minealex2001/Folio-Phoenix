@@ -26,14 +26,15 @@ FROM ${RUST_IMAGE} AS tunnel
 ARG TARGETARCH
 ARG CLOUDFLARED=2026.12.2
 RUN set -eu; \
+    get() { for n in 1 2 3 4 5; do wget -qO "$1" "$2" && return 0; sleep $((n * 4)); done; return 1; }; \
     case "$TARGETARCH" in \
       amd64) sum=758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2 ;; \
       arm64) sum=4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947 ;; \
       *) echo "no cloudflared for $TARGETARCH"; exit 1 ;; \
     esac; \
     mkdir -p /out/usr/local/bin /out/usr/share/licenses/cloudflared /out/etc/ssl/certs; \
-    wget -qO /out/usr/local/bin/cloudflared "https://github.com/cloudflare/cloudflared/releases/download/$CLOUDFLARED/cloudflared-linux-$TARGETARCH"; \
-    wget -qO /out/usr/share/licenses/cloudflared/LICENSE "https://raw.githubusercontent.com/cloudflare/cloudflared/$CLOUDFLARED/LICENSE"; \
+    get /out/usr/local/bin/cloudflared "https://github.com/cloudflare/cloudflared/releases/download/$CLOUDFLARED/cloudflared-linux-$TARGETARCH"; \
+    get /out/usr/share/licenses/cloudflared/LICENSE "https://raw.githubusercontent.com/cloudflare/cloudflared/$CLOUDFLARED/LICENSE"; \
     echo "$sum  /out/usr/local/bin/cloudflared" | sha256sum -c -; \
     echo "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd  /out/usr/share/licenses/cloudflared/LICENSE" | sha256sum -c -; \
     chmod 755 /out/usr/local/bin/cloudflared; \

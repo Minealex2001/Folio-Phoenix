@@ -1,40 +1,45 @@
 package app.folio
 
-import android.os.SystemClock
 import android.app.Activity
 import android.app.Application
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import app.folio.core.Reach
-import app.folio.core.Moment
+import app.folio.core.CalEvent
+import app.folio.core.CalendarRow
+import app.folio.core.Clash
+import app.folio.core.ClashAnswer
+import app.folio.core.EventDraft
+import app.folio.core.Folio
 import app.folio.core.Lost
 import app.folio.core.MeetingItem
-import app.folio.core.RecordLook
-import app.folio.core.Recording
-import app.folio.core.EventDraft
-import app.folio.core.CalendarRow
-import app.folio.core.CalEvent
-import app.folio.core.Folio
 import app.folio.core.Notebook
 import app.folio.core.NotebookRow
 import app.folio.core.PageRow
 import app.folio.core.Problem
+import app.folio.core.Reach
 import app.folio.core.Recent
+import app.folio.core.RecordLook
+import app.folio.core.Recording
+import app.folio.core.Stencil
 import app.folio.core.SyncLook
 import app.folio.core.SyncNow
 import app.folio.core.Task
+import app.folio.core.linkTarget
 import app.folio.core.tr
 import app.folio.core.trOf
+import app.folio.ui.Shape
+import app.folio.ui.at
+import java.time.LocalDate
+import java.time.LocalTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
-import java.time.LocalTime
 
 /** Where the person is. */
 sealed interface Place {
@@ -48,17 +53,40 @@ sealed interface Place {
     data object Tabs : Place
     data object Settings : Place
     data object Bars : Place
+    data object Arrange : Place
     data object Crews : Place
+    data object Cloud : Place
     data object Published : Place
     data object Synced : Place
+    data object Copies : Place
+    data object Lockup : Place
     data object Quill : Place
+    data object QuillWeb : Place
+    data object QuillTasks : Place
+    data object QuillApps : Place
+    data object CalLinks : Place
+    data class CalAccount(val id: String) : Place
+    data object Links : Place
+    data object Voices : Place
+    data class Paper(val page: String, val block: String, val hash: String, val name: String) : Place
+    data object Music : Place
+    data object MusicSetup : Place
+    data object Player : Place
+    data class Shelf(val of: app.folio.core.MusicShelf) : Place
+    data class LinkChan(val id: String) : Place
+    data class QuillApp(val id: String) : Place
+    data object QuillUsage : Place
+    data object QuillMemory : Place
     data object Assistant : Place
     data object Trash : Place
     data object Graph : Place
     data object Recording : Place
     data class Meeting(val page: String, val block: String) : Place
     data object Ears : Place
+    data object About : Place
+    data object Licenses : Place
     data class Kanban(val page: String, val block: String, val writable: Boolean) : Place
+    data class Drive(val page: String, val block: String, val writable: Boolean) : Place
     data class Data(val page: String, val block: String, val writable: Boolean) : Place
 
     /** With the bar at the bottom, the tree at the side and the palette above. */
@@ -70,8 +98,10 @@ val Problem.said: String
     get() = when (this) {
         is Problem.Offline -> text
         is Problem.NeedsPassword -> text
+        is Problem.Confirm -> text
         is Problem.WrongSecret -> text
         is Problem.Deleting -> text
+        is Problem.Damaged -> text
         is Problem.Other -> text
     }
 
@@ -85,6 +115,9 @@ class Starting(val on: String?)
 class Phone(app: Application) : AndroidViewModel(app) {
     private val phone = app as FolioPhone
     val calls = phone.calls
+
+    /** For what waits for another machine, out of the row of [calls]. */
+    val core get() = phone.folio
 
     var place: Place by mutableStateOf(Place.Opening)
         private set
@@ -102,6 +135,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
     var tree: List<PageRow> by mutableStateOf(emptyList())
         private set
     var recent: List<Recent> by mutableStateOf(emptyList())
+        private set
+    /** What was changed on two devices at once. */
+    var clashes: List<Clash> by mutableStateOf(emptyList())
         private set
     var open: List<Task> by mutableStateOf(emptyList())
         private set
@@ -149,14 +185,21 @@ class Phone(app: Application) : AndroidViewModel(app) {
     var elsewhere = false
     /** A task is being caught in a line. */
     var catching by mutableStateOf(false)
+    /** The templates are being looked at. */
+    var stencils by mutableStateOf(false)
     /** A meeting about to be recorded. */
     var meeting: Starting? by mutableStateOf(null)
     /** Shared from another app: it is asked where it goes as soon as there is a notebook open. */
     var sent: Sent? by mutableStateOf(null)
+    /** How the window is laid out now. */
+    var shape by mutableStateOf(Shape.Phone)
+    /** The part of the settings being seen, where they have two columns. */
+    var settingsAt by mutableIntStateOf(0)
     /** Where each page was left. */
     val spots = HashMap<String, Pair<Int, Int>>()
     val likes = phone.likes
     val synced = Synced(this)
+    val copies = Copies(this)
     val quill = QuillState(this, phone, viewModelScope)
 
     var page: PageState? by mutableStateOf(null)
@@ -183,6 +226,10 @@ class Phone(app: Application) : AndroidViewModel(app) {
     val people = People(this)
     val crews = Crews(this)
     val pages = Pages(this)
+    val talks = Talks(this)
+    val linked = Linked(this)
+    val desk = Desk(this)
+    val music = Music(this) { phone.folio.tunes() }
     /** The server of the account lets this app use its passkeys. */
     var passkeys by mutableStateOf(false)
     /** The open notebook is only of this phone because this person left it. */
@@ -205,20 +252,24 @@ class Phone(app: Application) : AndroidViewModel(app) {
                         look()
                     }
                     Said.Files -> files++
-                    is Said.Sync -> { heard++; sync = it.now }
+                    is Said.Sync -> { heard++; if (it.now.look == SyncLook.FAILED && sync.look != SyncLook.FAILED) desk.trouble(false); sync = it.now }
                     is Said.Ticked -> change { it.it.on(this) }
                     is Said.Invitations -> { people.heard(it.said); crews.heard() }
-                    Said.People -> people.changed()
+                    Said.Moved -> people.see()
+                    Said.People -> { people.changed(); talks.load() }
+                    Said.Talked -> talks.load()
                     is Said.Liked -> { synced.load(); quill.look(); if (it.language) respeak() }
                     Said.Synced -> synced.load()
+                    Said.Asking -> call({}, { cloudAsking() }) { l -> if (guest == null || l.none { it.link == guest?.link }) guest = l.firstOrNull() }
                     Said.SignedOut -> {
                         people.signedOut(); crews.signedOut()
-                        email = null
+                        email = null; cloudHome = null; cloudTakes = emptyList(); guest = null
                         notice = tr("mobile-signed-out")
                     }
                 }
             }
         }
+        viewModelScope.launch { while (true) { kotlinx.coroutines.delay(60_000); copies.look() } }
         viewModelScope.launch {
             val nb = withContext(calls) {
                 val f = phone.folio
@@ -249,11 +300,20 @@ class Phone(app: Application) : AndroidViewModel(app) {
         phone.reminders.asked()
     }
 
-    /** From a notice: the page of its task. */
-    /** To a [page], or if there is none to a [day] of the calendar. */
+    /** From a notice: the page of its task. To a [page], or if there is none to a [day] of the calendar. */
     fun goTo(notebook: String, page: String, day: String? = null) {
         wanted = Wanted(notebook, page, day)
         arrive()
+    }
+
+    /** The block to go to once its page is there. */
+    var seek: String? by mutableStateOf(null)
+
+    /** A `folio://` address, from here or from another app: it only ever goes somewhere. */
+    fun follow(link: String) {
+        val t = linkTarget(link) ?: return
+        seek = t.block
+        if (t.notebook == null && notebook != null) go(Place.Page(t.page)) else goTo(t.notebook.orEmpty(), t.page)
     }
 
     /** Asked for from the icon or the widget; it waits for the notebook. */
@@ -306,7 +366,8 @@ class Phone(app: Application) : AndroidViewModel(app) {
 
     private fun arrive() {
         val w = wanted ?: return
-        val nb = w.notebook
+        // Of the notebook that is open, whichever it is.
+        val nb = w.notebook.ifEmpty { if (place == Place.Opening) return; notebook?.id() ?: return run { wanted = null } }
         if (notebook?.id() == nb) {
             wanted = null
             if (w.only) return
@@ -371,6 +432,17 @@ class Phone(app: Application) : AndroidViewModel(app) {
         ahead.removeAll { it == Place.Page(id) }
     }
 
+    /** Closed from its own cross: if it was the one being seen, the one beside comes. */
+    fun shutTab(id: String) {
+        if ((place as? Place.Page)?.id != id) return closeTab(id)
+        val i = tabs.indexOf(id)
+        val next = tabs.getOrNull(i + 1) ?: tabs.getOrNull(i - 1)
+        leavePage()
+        forward = false
+        enter(if (next != null) Place.Page(next) else Place.Home)
+        closeTab(id)
+    }
+
     fun closeTabs() {
         keepTabs(emptyList())
         behind.removeAll { it is Place.Page }
@@ -384,6 +456,12 @@ class Phone(app: Application) : AndroidViewModel(app) {
         forward = by > 0
         leavePage()
         enter(Place.Page(id))
+    }
+
+    /** The tree, over the page: from anywhere. */
+    fun showTree() {
+        if (!place.framed) home()
+        treeOpen = true
     }
 
     /** To the start, from anywhere. */
@@ -451,8 +529,12 @@ class Phone(app: Application) : AndroidViewModel(app) {
         if (page != null) pages.freshen(0)
         if (people.faces.isNotEmpty() || people.read > 0) tellHere(false)
         leftAt = SystemClock.elapsedRealtime()
+        linked.rest()
+        desk.rest()
+        music.rest()
         val n = notebook ?: return
         // The setting may have come from another device.
+        if (secret && meets.going == null) viewModelScope.launch(calls) { runCatching { phone.folio.outOfSight(true) } }
         if (secret) viewModelScope.launch { shutsAfter = withContext(calls) { runCatching { n.shutsAfter() }.getOrNull() } }
     }
 
@@ -463,6 +545,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
         quill.leave()
         people.leave()
         pages.leave()
+        talks.leave()
+        linked.leave()
+        desk.leave()
         catching = false
         meeting = null
         treeOpen = false
@@ -605,16 +690,51 @@ class Phone(app: Application) : AndroidViewModel(app) {
         call(f = { n.quickDrop() }, then = { old?.let(finger::drop) })
     }
 
+    /** It opened with the password there was. */
+    fun fingerGone() {
+        quick?.let(finger::drop)
+        quick = null
+    }
+
+    /** [how] closes the open notebook and opens it another way: whoever was asking it lets go. */
+    fun <T> turn(work: Work, failed: (String) -> Unit, how: Folio.() -> T, then: (T) -> Unit) {
+        page?.flush()
+        looking?.cancel()
+        quill.leave()
+        people.leave()
+        pages.leave()
+        talks.leave()
+        linked.leave()
+        desk.leave()
+        fingerGone()
+        work.go(failed, { how() }, then)
+    }
+
+    /** What was to turn did not: the notebook is the one it was, opened again. */
+    fun lookAgain() = call({}, { current() }) { if (it != null) { notebook = it; look() } }
+
+    fun listAgain() { viewModelScope.launch { listNotebooks() } }
+
+    /** A notebook just made, which was not opened yet. */
+    fun openNew(id: String) {
+        page?.flush()
+        call({ if (it !is Problem.NeedsPassword) notice = it.said; viewModelScope.launch { listNotebooks(); if (place != Place.Notebooks) go(Place.Notebooks) } }, { open(id, null) }, ::opened)
+    }
+
     /** The app is in front again. */
     fun back() {
         noticesLooked++
+        music.follow()
         renew.look()
         val after = shutsAfter
         shutsAfter = null
         if (after != null && meets.going == null && SystemClock.elapsedRealtime() - leftAt >= after.toLong() * 60_000) return shut()
         if (notebook != null) {
-            viewModelScope.launch(Dispatchers.IO) { phone.folio.online(true) }
+            viewModelScope.launch(calls) { phone.folio.outOfSight(false); phone.folio.online(true) }
             look()
+            readDiary()
+            linked.follow()
+            desk.follow()
         }
     }
 
@@ -628,6 +748,17 @@ class Phone(app: Application) : AndroidViewModel(app) {
             if (failed != null) failed(e) else notice = e.said
         }
     }
+
+    /** The account, and what takes its space, as they were last read. */
+    var cloudHome by mutableStateOf<app.folio.core.CloudHome?>(null)
+    var cloudTakes by mutableStateOf(emptyList<app.folio.core.CloudTakes>())
+
+    fun lockedSync() = phone.folio.cloudLockedSync()
+
+    /** The device that asks for the keys. */
+    var guest by mutableStateOf<app.folio.core.CloudGuest?>(null)
+
+    fun readEmail() = call({}, { email() }) { email = it }
 
     fun signedIn() {
         call(f = { email() }, then = { email = it; people.follow() })
@@ -644,7 +775,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         then()
     }
 
-    fun signOut() = call(f = { signOut() }, then = { email = null; people.signedOut(); crews.signedOut(); pages.leave() })
+    fun signOut() = call(f = { signOut() }, then = { email = null; cloudHome = null; cloudTakes = emptyList(); people.signedOut(); crews.signedOut(); pages.leave() })
 
     /** Read again the list, if it is on the screen. */
     fun relist() { if (place == Place.Notebooks) viewModelScope.launch { listNotebooks() } }
@@ -688,6 +819,9 @@ class Phone(app: Application) : AndroidViewModel(app) {
         quill.leave()
         people.leave()
         pages.leave()
+        talks.leave()
+        linked.leave()
+        desk.leave()
         // What was written with no connection.
         pages.freshen(15_000)
         call(f = { staysOut() }, then = { out = it })
@@ -696,19 +830,51 @@ class Phone(app: Application) : AndroidViewModel(app) {
         answer()
         viewModelScope.launch(calls) { phone.widgets.shortcuts() }
         look()
+        readDiary()
+        linked.follow()
+        desk.follow()
+        linked.look()
     }
+
+    /** For the pictures of the screens. */
+    internal fun pretend(all: List<Clash>) { clashes = all }
+
+    fun settle(c: Clash, how: ClashAnswer) {
+        val n = notebook ?: return
+        page?.flush()
+        call(failed = { notice = tr("cloud-conflict-failed") }, f = { n.settle(c.id, how) }) { clashes = clashes.filter { it.id != c.id }; page?.reload(); look() }
+    }
+
+    /** The phone's own calendars that are seen here, read again. */
+    fun readDiary() {
+        val n = notebook ?: return
+        if (!Diary.may(phone)) return
+        call(failed = { }, f = {
+            // A few months back and a year ahead, as on a computer.
+            n.deviceShown().calendars.count { id -> runCatching { n.deviceEvents(id, Diary.events(phone, id, 180, 400)) }.getOrDefault(false) }
+        }, then = { look() })
+    }
+
+    /** The one whose old recordings were looked at already. */
+    private var tidied: Notebook? = null
 
     /** Read again what the screens list. */
     fun look() {
         val n = notebook ?: return
+        desk.soon()
         looking?.cancel()
         looking = viewModelScope.launch {
             val today = LocalDate.now().toString()
             val before = heard
             val r = withContext(calls) { runCatching { Lists(n.tree(), n.favorites(), n.recent(12u), n.tasks(false, today), n.tasks(true, today), phone.folio.state()) } }
+            if (tidied !== n) {
+                tidied = n
+                withContext(calls) { runCatching { n.meetingsTidy(likes.keepSound) } }
+            }
             val met = withContext(calls) { runCatching { n.meetings() to n.meetingsLost() } }.getOrNull()
             if (met != null && notebook === n) { meetings = met.first; lost = met.second }
             readEvents(n)
+            withContext(calls) { runCatching { n.clashes() } }.getOrNull()?.let { if (notebook === n) clashes = it }
             r.getOrNull()?.let {
                 tree = it.tree
                 favorites = it.favorites
@@ -753,7 +919,16 @@ class Phone(app: Application) : AndroidViewModel(app) {
     /** At once, and as it is told afterwards. */
     fun moveEvent(e: CalEvent, to: EventDraft, reach: Reach) {
         events = events.map { if (it.key == e.key) it.copy(day = to.day, minute = to.minute, lastDay = to.lastDay, endMinute = to.endMinute) else it }
-        change { changeEvent(Moment(e.id, e.day, e.minute), to, reach) }
+        changeEvents(e.calendar) { changeEvent(e.at(), to, reach) }
+    }
+
+    /** One of an account goes to its server at once. */
+    fun changeEvents(calendar: String, f: Notebook.() -> Unit) {
+        val n = notebook ?: return
+        call(f = { n.f() }, then = {
+            look()
+            if (calendars.any { it.id == calendar && !it.own }) linked.send(calendar)
+        })
     }
 
     private class Lists(val tree: List<PageRow>, val favorites: List<PageRow>, val recent: List<Recent>, val open: List<Task>, val done: List<Task>, val sync: SyncNow)
@@ -767,6 +942,17 @@ class Phone(app: Application) : AndroidViewModel(app) {
             go(Place.Page(it))
             page?.fresh = true
         })
+    }
+
+    fun fromTemplate(t: Stencil, day: String) {
+        val n = notebook ?: return
+        stencils = false
+        call(f = { n.useTemplate(t.id, t.mine, null, day) }, then = { look(); go(Place.Page(it)) })
+    }
+
+    fun duplicatePage(id: String) {
+        val n = notebook ?: return
+        call(f = { n.duplicatePage(id) }, then = { look(); go(Place.Page(it)) })
     }
 
     fun trashPage(id: String) {

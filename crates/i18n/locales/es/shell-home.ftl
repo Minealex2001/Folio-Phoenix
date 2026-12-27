@@ -81,3 +81,105 @@ shell-home-quick-capture = Captura rápida
 shell-home-empty-title = Tu libreta está vacía
 shell-home-empty-detail = Crea tu primera nota o añade una tarea con la captura rápida.
 shell-home-create-note = Crear una nota
+shell-home-part-calendar = Calendario
+shell-home-part-favorites = Favoritas
+shell-home-part-roots = Páginas principales
+shell-home-part-search = Buscar
+shell-home-part-clock = Reloj
+shell-home-part-notebook = Estado de la libreta
+shell-home-part-news = Novedades de la versión
+shell-home-part-tip = Consejo del día
+shell-home-part-up = Subir
+shell-home-part-remove = Quitar
+shell-home-arrange = Personalizar Inicio
+shell-home-arrange-reset = Como venía
+shell-home-arrange-add = Añadir
+shell-home-arrange-all = Ya están todos.
+shell-home-favorites-none = Añádelas desde el menú de cada página.
+shell-home-search-notebook = Buscar en la libreta
+shell-home-notebook-pages = { $count ->
+    [one] { $count } página
+   *[other] { $count } páginas
+}
+shell-home-notebook-tasks = { $count ->
+    [one] { $count } tarea abierta
+   *[other] { $count } tareas abiertas
+}
+shell-home-notebook-locked = Con contraseña
+shell-home-notebook-plain = Sin contraseña
+shell-home-notebook-cloud = En Folio Cloud
+shell-home-notebook-backup = Última copia: { $when }
+shell-home-news-title = Novedades de Folio { $version }
+shell-home-news-1 = Plantillas y bloques sincronizados.
+shell-home-news-2 = Los PDF, los vídeos y el audio se ven dentro de la página.
+shell-home-news-3 = Más colores de acento, el tuyo y un tema OLED.
+shell-home-news-4 = Inicio a tu gusto.
+shell-home-news-all = Todas las novedades
+shell-home-tip-1 = Escribe «/» en una línea vacía para ver todos los bloques.
+shell-home-tip-2 = Escribe «@» para enlazar otra página.
+shell-home-tip-3 = [search] busca desde cualquier pantalla.
+shell-home-tip-4 = «Llamar a Ana mañana a las 10» crea la tarea con su fecha y su hora.
+shell-home-tip-5 = Arrastra una página del árbol al texto y se queda como enlace.
+shell-home-tip-6 = Abre Quill con [quill] y pregúntale por algo de tu libreta.
+shell-home-tip-7 = Cualquier página se puede guardar como plantilla desde su menú.
+shell-home-tip-8 = Un bloque sincronizado se cambia a la vez en todas sus páginas.
+shell-home-tip-9 = El historial de cada página está en el panel derecho.
+shell-home-tip-10 = Selecciona texto para ver la barra de formato.
+shell-home-tip-11 = [zen] deja solo el texto en pantalla.
+shell-home-tip-12 = Los atajos se cambian en Ajustes › Atajos.
+shell-home-part-shortcuts = Accesos
+shell-home-part-music = Música
+shell-home-part-repeats = Se repite
+shell-home-part-bookmarks = Marcadores
+shell-home-part-databases = Bases de datos
+shell-home-part-activity = Actividad
+shell-home-go-graph = Grafo
+shell-home-go-templates = Plantillas
+shell-home-go-folder = Carpeta
+shell-home-go-import = Importar
+shell-home-go-sync = Sincronizar
+shell-home-go-lock = Bloquear
+shell-home-go-settings = Ajustes
+shell-home-quill-tasks = ¿Por qué tarea empiezo?
+shell-home-quill-week = Resume mi semana
+shell-home-quill-notes = ¿Qué dejé a medias?
+shell-home-quill-open = Otra pregunta
+shell-home-music-open = Elegir música
+shell-home-music-connect = Conectar Spotify
+shell-home-cloud-why = Tus libretas en todos tus equipos, cifradas.
+shell-home-cloud-in = Entrar
+shell-home-cloud-here = Esta libreta solo está aquí
+shell-home-cloud-conflict = Dos cambios a la vez
+shell-home-cloud-open = Cuenta
+shell-home-repeats-none = Ninguna tarea se repite.
+shell-home-bookmarks-none = Aún no hay marcadores.
+shell-home-databases-none = Aún no hay bases de datos.
+shell-home-activity-none = Aún no ha pasado nada.
+shell-home-did-edit = Editada
+shell-home-did-create = Creada
+shell-home-did-trash = A la papelera
+shell-home-did-task = Tarea hecha
+shell-home-columns = Columnas
+shell-home-columns-auto = Automático
+shell-home-columns-one = Una
+shell-home-columns-two = Dos
+shell-home-clock-twelve = 12 horas
+shell-home-clock-seconds = Segundos
+shell-home-clock-zone = Zona horaria
+shell-home-clock-am = a. m.
+shell-home-clock-pm = p. m.
+shell-home-database-rows = { $count ->
+        [one] { $count } fila
+       *[other] { $count } filas
+    }
+shell-home-part-links = Conexiones
+shell-home-part-weather = El tiempo
+shell-home-links-connect = Conectar Jira, GitHub…
+shell-home-notebook-folders = { $count ->
+    [one] { $count } carpeta
+   *[other] { $count } carpetas
+}
+shell-home-notebook-done = { $count ->
+    [one] { $count } tarea hecha
+   *[other] { $count } tareas hechas
+}

@@ -1,0 +1,10 @@
+shell-search-graph-view = Vista de graf
+shell-search-failed = La cerca ha fallat: { $error }
+shell-search-placeholder = Busca pàgines i blocs…
+shell-search-footer = ↑ ↓ per moure't · Retorn per obrir · Esc per tancar
+shell-search-type-to-search = Escriu per buscar a les pàgines i els blocs
+shell-search-command = Ordre
+shell-search-section = Secció
+shell-search-folder = Carpeta
+shell-search-ask-quill = Pregunta a Quill
+shell-search-ask-quill-typed = Pregunta a Quill: «{ $text }»

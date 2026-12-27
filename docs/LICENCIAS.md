@@ -11,7 +11,7 @@ completo, avisos) no se edita a mano: ver «Cómo se mantiene».
     cada texto, los ficheros NOTICE y de terceros de los crates, y secciones aparte para bibliotecas C/C++,
     bibliotecas precompiladas, tipografías, iconos y modelos. Va junto al ejecutable en los instaladores.
   - `crates/app/assets/third_party.json`: lo mismo, embebido en `folio` al compilar (Ajustes › Acerca de ›
-    Licencias de terceros). La app muestra solo lo del sistema en el que corre.
+    Licencias de terceros). La app muestra solo lo del sistema en el que corre. La de Android lee el mismo.
   - `licenses/INVENTARIO.md`: qué crate va en qué binario y en qué sistema, con versión, SPDX y fuente; y,
     aparte, lo que solo sirve para compilar o probar (no se distribuye).
 - Herramientas: `cargo-about` 0.9.3 (MIT OR Apache-2.0, `cargo install --locked cargo-about --features cli`;
@@ -109,6 +109,8 @@ licencia y el origen junto a cada modelo (se leen de los avisos embebidos).
    `option-ext` y `webpki-roots`. Si prefiere que cualquier MPL nueva pare la compilación, se quita de la
    lista y se admite solo para esos crates.
 6. **CAM++ y VoxCeleb** (arriba): aceptarlo, o cambiar a otro modelo de huellas de voz.
+7. **Condiciones de Google** (2026-12-27): la app de Android lleva ML Kit (Gemini Nano) y Google Play services (passkeys antes de
+   Android 14), que no son código abierto: van con las condiciones de Google (`Google-APIs-ToS` en `licenses/extra.json`).
 
 ## No verificado
 

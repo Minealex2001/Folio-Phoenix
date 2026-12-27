@@ -1,0 +1,10 @@
+cal-capture-today-at = Avui { $time }
+cal-capture-prio-highest = Màxima
+cal-capture-prio-high = Alta
+cal-capture-prio-medium = Mitjana
+cal-capture-prio-low = Baixa
+cal-capture-in-progress = En curs
+cal-capture-remove = Treu (les paraules tornen al títol)
+cal-capture-into = Va a «{ $page }». Canvia
+cal-capture-into-search = Cerca una pàgina
+cal-capture-into-none = Cap pàgina es diu així

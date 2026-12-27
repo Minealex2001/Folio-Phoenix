@@ -302,6 +302,9 @@ impl SettingsView {
                             .description(latest_desc)
                             .control(div().flex().gap(t.space_2).child(save).child(copy)),
                     )
+                    .row(SettingsRow::new(folio_i18n::tr!("data-crash-mine")).control(
+                        Button::new("set-crash-mine", folio_i18n::tr!("data-crash-mine-see")).outline().sm().icon(IconName::ExternalLink).on_click(|_, _, cx| crate::kinds::open_url(cx, crash::MINE_URL)),
+                    ))
                     .row(SettingsRow::new(folio_i18n::tr!("data-crash-clear")).description(folio_i18n::tr!("data-crash-clear-detail")).control(clear)),
             )
             .when_some(note, |s, n| s.child(n))

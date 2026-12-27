@@ -1,0 +1,22 @@
+### Una libreta que no se abre, o cuyo archivo está dañado (`rescue.rs`).
+data-rescue-title = No s'ha pogut obrir «{ $name }»
+data-rescue-damaged = El fitxer de la llibreta està malmès.
+data-rescue-hint = No s'hi esborra ni s'hi canvia res.
+data-rescue-go = Rescata el que es pugui
+data-rescue-go-detail = En una llibreta nova.
+data-rescue-latest = Restaura l'última còpia
+data-rescue-other-copy = Una altra còpia…
+data-rescue-retry = Torna-ho a provar
+data-rescue-folder = Obre la carpeta
+data-rescue-running = Rescatant la llibreta
+data-rescue-running-detail = Llegint tot el que es pot llegir…
+data-rescue-done = Llibreta rescatada
+data-rescue-pages = Pàgines
+data-rescue-untitled = Sense el seu títol
+data-rescue-some-lost = Una part no es podia llegir. La llibreta malmesa continua on era.
+data-rescue-all = S'ha pogut llegir tot.
+data-rescue-failed = No s'ha pogut rescatar res: { $error }
+data-rescue-name = { $name } (rescatada)
+data-rescue-lost-page = Pàgina recuperada
+data-rescue-found = El fitxer d'aquesta llibreta té danys.
+data-rescue-found-go = Rescata

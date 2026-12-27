@@ -14,8 +14,9 @@ use crate::quill::mascot::Mascot;
 /// Widest a sample gets.
 pub const WIDTH: f32 = 430.;
 
-/// Three lines of a meeting in the language being chosen.
+/// Three lines of a meeting in the language being chosen, or the interface's.
 fn lines(language: &str) -> [&'static str; 3] {
+    let language = if language.is_empty() || language == "auto" { folio_i18n::lang().code() } else { language };
     match language {
         "ca" => ["Doncs ho ensenyem dijous.", "D’acord, jo preparo la demo.", "Perfecte."],
         "gl" => ["Entón ensinámolo o xoves.", "Vale, eu preparo a demo.", "Perfecto."],
@@ -25,7 +26,6 @@ fn lines(language: &str) -> [&'static str; 3] {
         "de" => ["Dann zeigen wir es am Donnerstag.", "Gut, ich bereite die Demo vor.", "Perfekt."],
         "it" => ["Allora lo mostriamo giovedì.", "Va bene, preparo io la demo.", "Perfetto."],
         "pt" => ["Então mostramos na quinta-feira.", "Está bem, eu preparo a demo.", "Perfeito."],
-        _ if folio_i18n::lang() == folio_i18n::Lang::En => ["So we show it on Thursday.", "OK, I’ll get the demo ready.", "Perfect."],
         _ => ["Entonces lo enseñamos el jueves.", "Vale, yo preparo la demo.", "Perfecto."],
     }
 }

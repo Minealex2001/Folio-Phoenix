@@ -27,19 +27,25 @@ const DEBOUNCE: Duration = Duration::from_millis(120);
 pub enum Command {
     /// The notebook graph.
     Graph,
+    /// The gallery of templates.
+    Templates,
+    /// Not in a browser.
+    Music,
 }
 
 /// Commands offered for what has been typed (all of them while it is empty).
 fn commands_for(query: &str) -> Vec<(Command, &'static str, IconName)> {
     let q = crate::graph_model::fold(query.trim());
-    let all = [(Command::Graph, folio_i18n::tr_static!("shell-search-graph-view"), IconName::GitBranch)];
+    let all = [(Command::Graph, "shell-search-graph-view", folio_i18n::tr_static!("shell-search-graph-view"), IconName::GitBranch), (Command::Templates, "tpl-title", folio_i18n::tr_static!("tpl-title"), IconName::LayoutGrid), (Command::Music, "music-title", folio_i18n::tr_static!("music-title"), IconName::Music)];
     // Matches the name in both languages («grafo» finds it in English too).
     all.into_iter()
-        .filter(|(_, label, _)| {
+        .filter(|c| c.0 != Command::Music || !cfg!(target_arch = "wasm32"))
+        .filter(|(_, id, label, _)| {
             q.is_empty()
                 || crate::graph_model::fold(label).contains(&q)
-                || folio_i18n::Lang::ALL.iter().any(|l| crate::graph_model::fold(&folio_i18n::tr_in(*l, "shell-search-graph-view", None)).contains(&q))
+                || folio_i18n::Lang::ALL.iter().any(|l| crate::graph_model::fold(&folio_i18n::tr_in(*l, id, None)).contains(&q))
         })
+        .map(|(c, _, label, icon)| (c, label, icon))
         .collect()
 }
 
@@ -78,6 +84,8 @@ pub enum SearchEvent {
 struct Hit {
     page_id: String,
     block_id: Option<String>,
+    /// What matched is the page's description, tags or properties: shown like the text of a block.
+    about: bool,
     title: String,
     snippet: String,
     emoji: Option<SharedString>,
@@ -262,6 +270,7 @@ impl SearchView {
                                 is_section: look.is_section,
                                 page_id: h.page_id,
                                 block_id: h.block_id,
+                                about: h.about,
                                 snippet: h.snippet,
                             }})
                             .collect();
@@ -310,7 +319,7 @@ impl Render for SearchView {
         if !empty_query {
             for (i, h) in self.hits.iter().enumerate() {
                 let i = i + off;
-                let (detail, hits) = if h.block_id.is_some() { folio_store::search::split_hits(&crate::composite_view::tidy_snippet(&h.snippet).unwrap_or_else(|| h.snippet.clone()).replace('\n', " ")) } else { (String::new(), Vec::new()) };
+                let (detail, hits) = if h.block_id.is_some() || h.about { folio_store::search::split_hits(&crate::composite_view::tidy_snippet(&h.snippet).unwrap_or_else(|| h.snippet.clone()).replace('\n', " ")) } else { (String::new(), Vec::new()) };
                 let look = PageLook { title: String::new(), emoji: h.emoji.clone(), folder: h.folder, section: None, is_section: h.is_section };
                 let (icon, emoji) = hit_icon(h.block_id.is_some(), &look);
                 let mut item = PaletteItem::new(icon, SharedString::from(h.title.clone()))

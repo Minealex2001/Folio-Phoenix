@@ -277,7 +277,10 @@ class Recorder : Service() {
 }
 
 /** What was recorded, heard a piece at a time: an encrypted one is never whole anywhere. */
-class Player(c: Context, private val audio: MeetingAudio) {
+class Player(c: Context, private val audio: MeetingAudio, skip: Boolean = false) {
+    /** Where nobody speaks for a while is not heard. */
+    var skip by mutableStateOf(skip)
+    private val main = Handler(Looper.getMainLooper())
     val length = audio.lengthMs()
     var playing by mutableStateOf(false)
         private set
@@ -340,6 +343,11 @@ class Player(c: Context, private val audio: MeetingAudio) {
                     if (track.write(b, 0, b.size) < 0) break
                     next += b.size / 2 / channels
                     look()
+                    val on = if (skip) audio.quiet(at)?.takeIf { it > at + 400 } else null
+                    if (on != null) {
+                        main.post { if (mine == turn && playing) seek(on) }
+                        return@thread
+                    }
                 }
                 track.stop()
                 var last = -1

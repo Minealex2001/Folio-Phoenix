@@ -12,7 +12,7 @@ Android primero (C6 de `PLAN_FOLIO_CLOUD.md`); iOS después, con el mismo núcle
 | `tools/ci/android.sh` | Recorre la app entera en un emulador contra un Folio Cloud de verdad |
 
 - Todas las llamadas del núcleo bloquean: en la app van por `Phone.calls`, una detrás de otra, nunca en el hilo de la interfaz.
-- Un texto nuevo de la app va en `mobile.ftl`, en los dos idiomas, y se pide con `tr("mobile-…")`; la prueba de `folio-i18n` lee también los `.kt`.
+- Un texto nuevo de la app va en `mobile.ftl`, en los seis idiomas, y se pide con `tr("mobile-…")`; la prueba de `folio-i18n` lee también los `.kt`.
 - **Escribir:** lo que se escribe se guarda con el texto del que se partía (`write_text(base, text)`), y lo que llega de otro equipo en la misma
   línea se junta con lo que aún no se ha guardado (`merge`). Un bloque nuevo lleva el identificador que le da la app.
 - **Secretos:** cada uno en un fichero cifrado con una clave del Keystore del teléfono, que no sale de él. Nada va a las copias de Google.
@@ -46,7 +46,14 @@ Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y 
 pantalla se enseña con su nombre y no se puede cambiar.
 
 **Sin hacer:** iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
-los del resaltado: Folio no tiene color de bloque.
+los del resaltado. Color, fondo y tamaño del bloque: «Apariencia», en el menú del bloque.
+
+## Inicio
+
+`ui/Home.kt` (la cabecera), `ui/HomeParts.kt` (los módulos y «Personalizar Inicio»), `ui/Landscape.kt` (el paisaje) y `crates/mobile/src/home.rs`. Qué módulos hay, cómo
+se llaman y qué listan es común con el escritorio (`folio_interop::home`). El orden es solo de los teléfonos (`phone/homeParts`); la escena, el color, el
+movimiento, el reloj y la ciudad se comparten con el ordenador. La imagen propia es una copia en este teléfono. El tiempo se pide a MET Norway solo con Inicio
+delante, y la respuesta se guarda en `weather.json`. Para verlo: `Pictures.homeParts`.
 
 ## Compartir
 
@@ -56,9 +63,9 @@ los del resaltado: Folio no tiene color de bloque.
 - El teléfono del propietario también deja entrar a quien ha aceptado (`Inner::settle`), con la app abierta o en su sincronización de fondo.
 - Una libreta aceptada aparece en la lista y se baja al tocarla. Una abandonada se queda en el teléfono y no vuelve a subir sola (fichero `alone` en
   su carpeta; Ajustes › «Sincronizar esta libreta»).
-- De los demás se ven las caras, no los cursores; el teléfono sí dice dónde escribe. Pruebas: `--test two_phones sharing` y `Pictures.people`.
+- De los demás se ven las caras y, en la página, sus cursores. Pruebas: `--test two_phones sharing` y `Pictures.people`.
 - Equipos: Ajustes › «Equipo» (`crates/mobile/src/team.rs`, `Crews.kt`, `ui/Crews.kt`): quién está, invitar, papeles, quitar, salir, responder a una
-  invitación (también por enlace) y elegir la contraseña propia de una libreta. Crear un equipo, pasarle libretas y elegir quién ve cada una, en el ordenador.
+  invitación (también por enlace) y elegir la contraseña propia de una libreta. También crearlo, pasarle libretas y elegir quién ve cada una.
 - Calendario conjunto: se enciende en «Compartir» y cada calendario propio se enseña desde la hoja «Calendarios».
 
 ## Publicar páginas
@@ -106,7 +113,9 @@ cambie el formato en un sitio lo cambia en el otro**.
   a Google datos de uso (nunca el contenido). Lo segundo se dice en Ajustes › Quill; lo primero lo decide el dueño antes de publicar.
 - **Buscar en la libreta** es por palabras: el teléfono no hace vectores.
 - **Antes de enviar nada a la nube**, cada libreta lo permite una vez por proveedor (`settings.notebook`, viaja con la libreta).
-- **No está:** buscar en la web, Copilot, servidores MCP, archivos (una foto sí, con modelos que las ven), «@», aprender recuerdos por su cuenta (usa los que ya hay y guarda los que se le piden).
+- **Varias conexiones** del mismo proveedor, el nivel de contexto de cada una (`folio_quill::levels`) y **herramientas de otras apps** por MCP
+  (`folio_quill::ext_mcp`, `quill/{conns,apps}.rs`, `ui/QuillApps.kt`): solo servidores con dirección, cada uso con permiso y el secreto en el Keystore.
+- **No está:** Copilot, los programas MCP del ordenador y aprender recuerdos por su cuenta (usa los que ya hay y guarda los que se le piden).
 - **Pruebas:** `cargo test -p folio-mobile --test quill` (sin red) y `Pictures.quill` (pantallas). Gemini Nano de verdad solo se puede probar en un
   teléfono que lo tenga: **sin probar**.
 
@@ -139,6 +148,17 @@ El núcleo está en `crates/mobile/src/rich.rs`; la interfaz, en `ui/Things.kt` 
 - **Ecuaciones y diagramas** (`folio-formula`): dibujados con los colores del tema; al tocarlos, su código con el dibujo al lado.
 - **Columnas y botón de plantilla** (`inner.rs`, `ui/Inner.kt`): las columnas se ven una debajo de otra; al tocar una se escribe en su hoja. El botón pone lo que tiene
   debajo, en un solo paso de deshacer, y con el lápiz se cambia. Marcadores, contenido web y páginas incrustadas llevan a su sitio.
+
+### Dentro de la página (2026-12-27)
+
+`crates/mobile/src/pdf.rs` y `ui/Media.kt`. «Ver en la página» y «Como archivo», en el menú del bloque, como en el escritorio
+(campo `inPage`): el vídeo y el audio se ven ahí de serie, el PDF no.
+
+- **Vídeo y audio**: el reproductor de Android sobre una copia prestada (`Lent`), que se hace al tocar «Reproducir» y se borra al
+  dejar de verse. Suena uno solo a la vez. Velocidad, silencio y pantalla completa.
+- **PDF**: en la página, una hoja y las flechas; entero (`Place.Paper`), con zoom, buscar, elegir texto manteniendo pulsado y
+  copiarlo, y traer a la página los subrayados o todo el texto. Lo dibuja `folio-pdf`, el mismo del escritorio.
+- Probado con las pantallas simuladas (`Pictures.media`) y la prueba del núcleo; ningún vídeo se ha visto en un teléfono.
 
 ## Compartir hacia Folio y fotos
 
@@ -188,7 +208,34 @@ mueve la carpeta de una libreta abierta.
 - Se crean y cambian los eventos de los calendarios de la libreta, con repetición (este, este y los siguientes, todos) y avisos. Los de cuentas y
   suscripciones llegan de los otros equipos y aquí solo se ven. «Unirse» abre Teams, Zoom, Meet… «Unirse y grabar» no está: el micrófono de una llamada es de la otra app.
 - Repeticiones: las habituales; una hecha a medida en el escritorio se respeta, pero aquí no se edita por partes.
+- **Cuentas y suscripciones** (2026-12-27): «Conectar calendarios», desde la hoja «Calendarios» y desde Ajustes. iCloud, CalDAV, Microsoft y Google (cuando esté
+  registrado), y calendarios por dirección ICS. Lo que decide es de `crates/accounts` (`folio-accounts`), el mismo crate que usa el escritorio;
+  `crates/mobile/src/accounts.rs` lo da a Kotlin y `Linked.kt` lo mantiene al día: al abrir la libreta, cada minuto lo que toca (solo con Folio delante), tras
+  cada cambio y, sin Folio delante, cuando corre `Meanwhile.kt`. Los eventos de una cuenta se crean, mueven y borran como los de la libreta; si el servidor
+  tenía otra versión, gana la suya y se avisa encima del calendario («Recuperarla»). El acceso se guarda cifrado con el Keystore y **no viaja**: en cada
+  aparato se inicia sesión. Los calendarios de otra persona o de otro equipo siguen siendo solo para ver.
+- Pruebas de cuentas: `crates/mobile/tests/accounts.rs` (servidor de imitación; con `FOLIO_TEST_CALDAV`, `_USER` y `_PASSWORD`, contra uno de verdad) y
+  `Pictures.calendarLinks`. Entrar con Microsoft o Google desde el teléfono, sin probar.
 - Prueba: `two_phones::a_calendar` y `Pictures.calendar`.
+
+## Integraciones
+
+- Jira, GitHub, GitLab, Trello y YouTrack en los dos sentidos, y avisos a Slack, Teams y Discord, como en el escritorio: Ajustes › Integraciones y, en un tablero,
+  «Traer tareas de…» (`ui/Links.kt`). Lo que decide es de `folio_connect::desk`, común a los dos; `crates/mobile/src/links.rs` (`LinkDesk`) lo da a Kotlin.
+- La conexión va en la libreta y la clave, solo en este teléfono: una conexión hecha en otro equipo pide aquí la suya. A un canal avisa un solo aparato, el último
+  en el que se conectó.
+- `Desk.kt` mira lo que toca al abrir la libreta, cada 20 s con Folio delante y 4 s después de un cambio; en segundo plano, con lo demás (`Meanwhile.kt`).
+- Probado contra un GitHub y un canal de imitación (`crates/mobile/tests/links.rs`, `Pictures.links`). Con cuentas de verdad, sin probar.
+
+## Música
+
+Spotify, con la aplicación propia de cada persona allí (`crates/mobile/src/music.rs`, sobre `folio-music`; `Music.kt`; `ui/Music.kt`): elegir, reproductor, cola,
+letra (LRCLIB), dónde suena, módulo de Inicio y «Reproducir» en los bloques `spotify`. Todo es de este teléfono (`<datos>/music.json`; el permiso, en el
+almacén de claves). Nada de esto llega a Quill ni al asistente: lo prohíben las normas de Spotify.
+
+Folio no hace sonar nada: manda en la aplicación de Spotify, del teléfono o de otro equipo. Lo que suena en otras aplicaciones necesita el acceso a los
+avisos de Android (`Hears`, un servicio vacío que no mira ninguno), apagado hasta que se pide. En una APK instalada a mano, Android 13 o posterior puede pedir
+antes «Permitir ajustes restringidos» en la ficha de la aplicación. Sin probar con una cuenta de verdad ni en un teléfono.
 
 ## Reuniones
 
@@ -198,14 +245,42 @@ mueve la carpeta de una libreta abierta.
 - **Solo el micrófono**, 16 kHz mono. `Recorder` es un servicio en primer plano de tipo `microphone` (`dataSync` si solo transcribe): sigue con la pantalla
   apagada, con pausa y parar en su aviso, que nunca dice el título. En pausa suelta el micrófono. Si otra app lo tiene, Android da silencio y se dice.
 - **Modelos** Base (81 MB), Small (190 MB) y Tiny (77 MB) en Ajustes › Reuniones, los oficiales y comprobados por SHA-256. Sin modelo se graba igual y se
-  transcribe después. Procesadores sin `dotprod` y `fp16` solo graban. No separa hablantes (sherpa-onnx no está en el móvil).
+  transcribe después. Procesadores sin `dotprod` y `fp16` solo graban.
+- **Hablantes** (2026-12-27, `crates/mobile/src/voices.rs`): al acabar, las voces del micrófono se separan con sherpa-onnx, como en el PC
+  las del sistema (`folio_meeting::sherpa`, común; `session::Split` dice de qué pista). Sus dos modelos (36 MB) se descargan en Ajustes ›
+  Reuniones. En la reunión, tarjeta «Voces»: oír unos segundos, poner nombre (y recordar la voz), «¿Es Ana?» y deshacer. «Voces conocidas»
+  (`Place.Voices`): cambiar nombre, fusionar, olvidar. Lo que decide es de `folio_quill::voices`. Los cuatro interruptores se comparten
+  entre equipos (`meet/speakers`, `meet/voices…`). Las dos bibliotecas pesan unos 29 MB por procesador sin comprimir; las trae el
+  guion de `sherpa-onnx-sys` y Gradle las copia. Quill Cloud, si transcribe, dice él quién habla.
 - El audio y el texto se guardan en la libreta al acabar; mientras, en `<datos>/meetings/<id>`. **Ese audio en curso no va cifrado** (como en el escritorio):
   se borra al guardarse. Una libreta con contraseña no se cierra sola mientras se graba.
 - El resumen es siempre con el botón, con el modelo que use Quill en el teléfono.
 - Whisper para Android se compila con `android/cmake/android.toolchain.cmake`: la caja `cmake` no pasa las variables `ANDROID_*`.
-- Pruebas: `--test meetings` (las palabras salen de `<datos>/ears.txt`), `Pictures.meetings` y, con Whisper de verdad,
+- Pruebas: `--test meetings` (las palabras salen de `<datos>/ears.txt`; con `<datos>/voices.txt`, quién habla se sabe por el volumen), `Pictures.meetings`, `Pictures.voices` y, con Whisper de verdad,
   `FOLIO_EAR_SAMPLE=<wav de 16 kHz mono> cargo test -p folio-mobile --features whisper --test meetings whisper`. **Sin probar en un teléfono:** el micrófono,
   la velocidad y la batería.
+
+## Teclado, ratón y ventanas (2026-12-27)
+
+`Keys.kt`: los atajos del escritorio (Ctrl+K, N, J, W, D, B, I, E, Z, Y, L, coma y Tab; Ctrl+Mayús+T, H, S, Z y Tab; Alt+flechas; Esc). Van antes que el texto
+que se escribe. Los cambiados en el PC no se leen. Botón derecho: `Modifier.rightClick`, junto a cada `onLongClick`. El manifiesto declara
+los cambios de densidad y de tamaño, para que pasar a DeX no reinicie Folio. Prueba: `Pictures.keyboard`.
+
+## Tableta, plegables y ventanas (2026-12-27)
+
+Maqueta aprobada: `crates/ui/mockup/tableta/`. `shapeOf` (`ui/Wide.kt`) decide con el tamaño de la ventana, nunca con el aparato:
+
+- **Menos de 600 de ancho, o de 480 de alto:** el teléfono, también tumbado.
+- **De 600 a 840:** riel de iconos; el árbol, el panel de la página y Quill salen por encima.
+- **Desde 840:** barra lateral entera (se puede recoger), panel y Quill al lado, barra de estado. Si no caben los dos y la página, el panel espera a Quill.
+
+En una pantalla nueva, `shapeNow()` dice cuál toca y `Modifier.middle(max)` pone su ancho máximo. Pestañas y «≡» en `Strip`: en una ventana de DeX van en
+su barra (Android 15 o posterior). Un plegable medio doblado parte la pantalla por el pliegue (`creaseNow`). Al cambiar de tamaño nada se vuelve a cargar.
+
+Arrastrar (`ui/Drag.kt`): entre bloques cae donde marca la línea; fuera de una página, se pregunta dónde. Una página del árbol se suelta como enlace y sale a otra
+aplicación como texto. Los ficheros, con el permiso que presta la otra aplicación.
+
+Prueba: `Pictures.wide` (1280×800, 800×1280, 832×748, 1340×786 y vuelta al teléfono). Sin probar en una tableta, un plegable ni DeX.
 
 ## Bandeja de entrada
 
@@ -235,8 +310,8 @@ cd android
 La de depuración es **Folio Nightly** (`app.folio.nightly`): otra app, con sus datos y el servidor de pruebas. `release` es `app.folio`.
 
 - Pruebas del núcleo: `cargo build -p folio-cloud` y `cargo test -p folio-mobile` (dos teléfonos contra un servidor de verdad).
-- Release: cada Nightly, Beta y Estable lleva `…-android-arm64.apk` (Actions › Release; «Sistemas» `android` para solo esto). Sin la clave de
-  abajo, cada Nightly va firmada con otra y hay que desinstalar la anterior; una Beta o una Estable no se publica para Android.
+- Release: cada Nightly, Beta y Estable lleva `…-android-arm64.apk` (Actions › Release; «Sistemas» `android` para solo esto). Todas,
+  también la Nightly, van firmadas con la clave de abajo: sin ella no se publica nada para Android, y se comprueba que es esa (`tools/ci/android-signed.sh`).
 - CI: Actions › CI con «Sistemas» `android`. Deja el APK (`folio-android`) y las capturas (`android-pictures`).
 
 ## Passkeys y enlaces
@@ -246,7 +321,7 @@ la PRF se saca de la respuesta en Rust y no llega al servidor. Android solo deja
 firma dice ese dominio en `/.well-known/assetlinks.json`; el servidor, además, solo acepta el origen `android:apk-key-hash:…` de esa firma. Si falta
 algo de eso, la app no enseña las passkeys (`folio_sync::passkey::for_android`), y el enlace de una invitación abre el navegador.
 
-Lo que hace falta, una vez creada la clave (abajo):
+Lo que hace falta (la clave se creó el 2026-12-27 y su huella ya está en el paso 1):
 
 1. La huella, que es pública: `keytool -list -keystore folio.p12`, la línea SHA-256. Va en `crates/cloud-server/android-cert.txt`.
 2. Una imagen nueva del servidor. Uno propio de pruebas puede añadir otra con `--android-cert <huella>`.
@@ -261,7 +336,7 @@ La clave de las versiones es una y para siempre: Android no actualiza una app fi
 Actions, nunca en el repositorio. Gradle la toma de `FOLIO_ANDROID_KEYSTORE` (ruta del fichero, alias `folio`) y `FOLIO_ANDROID_KEYSTORE_PASSWORD`.
 Sin ella, solo se puede instalar la de depuración, que se firma con una clave de cada máquina: para poner encima la de otra hay que desinstalar antes.
 
-Crearla, una sola vez, en el PC del dueño (`keytool` viene con cualquier Java; pide la contraseña, que no se escribe en la orden):
+Creada por el dueño el 2026-12-27, con los dos secretos puestos. Así se hizo, una sola vez, en su PC (`keytool` viene con cualquier Java; pide la contraseña, que no se escribe en la orden):
 
 ```
 keytool -genkeypair -storetype PKCS12 -keystore folio.p12 -alias folio -keyalg RSA -keysize 4096 -validity 10950 -dname "CN=Folio"
@@ -290,3 +365,8 @@ Maqueta: `crates/ui/mockup/asistente/`. Quill se abre con el botón del asistent
 - **Libreta:** la que está abierta en Folio o la última; con contraseña y cerrada, pide abrir Folio.
 - **Probado** con capturas (`Pictures.assistant`) y pruebas del núcleo. **Sin probar en un teléfono:** el botón lateral de Samsung,
   la voz, el teléfono bloqueado y cada acción de verdad. No hay «Hey Quill».
+
+## Comentarios y chat (2026-12-26)
+
+`crates/mobile/src/talk.rs`, `Talks.kt` y `ui/Talk.kt`: los comentarios de la página y el chat, en el panel de la página, con el punto de lo no leído y
+«Comentar» en la barra del editor. Las palabras comentadas no se marcan en el texto y con Folio cerrado no hay aviso. Sin probar en un teléfono.

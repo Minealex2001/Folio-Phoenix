@@ -1,0 +1,19 @@
+# Las copias de seguridad en la nube
+cloud-copy-on = Subir copias a Folio Cloud
+cloud-copy-daily = Unha ao día, se houbo cambios.
+cloud-copy-not-in-plan = Non está no plan { $plan }.
+cloud-copy-now = Subir unha agora
+cloud-copy-now-btn = Subir agora
+cloud-copy-last = Última: { $date }
+cloud-copy-none = Aínda non hai copias.
+cloud-copy-making = Preparando… { $pct } %
+cloud-copy-sending = Subindo… { $pct } %
+cloud-copy-section = Copias en Folio Cloud
+cloud-copy-locked = Protexida ata o { $date }
+cloud-copy-next-out = Bórrase ao chegar outra
+cloud-copy-err-space = Non cabe: as copias deixan libre unha parte do teu espazo.
+cloud-copy-err-locked = Aínda está protexida.
+cloud-copy-status-failed = A copia na nube fallou
+cloud-copy-restore-sub = Crearase unha libreta nova; non se sobrescribe ningunha.
+cloud-copy-fetching = Baixando a copia…
+cloud-copy-fetching-sub = Logo compróbase cada ficheiro.

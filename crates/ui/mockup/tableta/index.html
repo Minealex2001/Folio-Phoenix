@@ -58,6 +58,15 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;str
 .cam{position:absolute;z-index:90;background:#111;border-radius:50%;width:7px;height:7px;box-shadow:0 0 0 2px #0a0a0a}
 .homebar{position:absolute;z-index:81;bottom:7px;left:50%;transform:translateX(-50%);width:170px;height:5px;border-radius:3px;background:var(--t-strong);opacity:.75;pointer-events:none}
 .android .homebar{width:120px;height:4px;opacity:.5}
+.dev.dex{padding:0;border-radius:10px}.dex .screen{border-radius:10px}
+.desk{position:absolute;inset:0;background:linear-gradient(150deg,#31425c,#6a5876 55%,#b98169)}
+.win{position:absolute;left:130px;top:34px;width:1340px;height:786px;border-radius:14px;overflow:hidden;display:flex;flex-direction:column;background:var(--bg-content);box-shadow:0 0 0 1px #0006,0 40px 80px -20px #000c}
+.win.narrow{left:1090px;width:420px}
+.taskbar{position:absolute;left:0;right:0;bottom:0;height:52px;display:flex;align-items:center;justify-content:center;gap:12px;background:#10131acc;color:#fff}
+.taskbar i{width:34px;height:34px;border-radius:10px;background:#ffffff24;display:grid;place-items:center}.taskbar .fo{background:#20261a;color:var(--ac)}.taskbar .on{box-shadow:0 0 0 2px var(--ac)}
+.taskbar span{position:absolute;right:20px;display:flex;gap:8px;align-items:center;font-size:13px}.taskbar span svg{width:15px}
+.winb{display:flex;align-items:center;margin-left:6px}.winb i{font-style:normal;width:40px;text-align:center;color:var(--t-2);font-size:13px}
+.dex .tr:hover{background:var(--ac-soft)}
 .devlabel{color:var(--t-faint);font-size:12px}
 
 /* barra del sistema */
@@ -415,7 +424,7 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;str
 </defs></svg>
 
 <div class="bar">
-  <b>Aparato</b><button data-dev="ipad" class="on">iPad</button><button data-dev="android">Tableta Android</button>
+  <b>Aparato</b><button data-dev="ipad" class="on">iPad</button><button data-dev="android">Tableta Android</button><button data-dev="fold">Plegable</button><button data-dev="dex">Samsung DeX</button>
   <b>Posición</b><button data-or="h" class="on">Horizontal</button><button data-or="v">Vertical</button>
   <b>El ratón hace de</b><button data-in="pen" class="on" title="Pinta como un lápiz">Lápiz</button><button data-in="finger" title="Arrastra y desplaza como un dedo">Dedo</button>
   <b>Tema</b><button data-theme="dark" class="on">Oscuro</button><button data-theme="light">Claro</button>
@@ -438,13 +447,20 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;str
 
 <div class="notes">
   <h3>Estado</h3>
-  <ul><li><b>Propuesta, 2026-12-20.</b> Falta que el dueño la valide. No cambia la app; es maqueta y plan (<code>docs/PLAN_WEB_MOVIL.md</code>, § «Tableta» y § «Lápiz»).</li></ul>
+  <ul><li><b>Aprobada por el dueño el 2026-12-27</b> y hecha en Android. El bloque «Dibujo» con lápiz sigue sin hacer (<code>docs/PLAN_WEB_MOVIL.md</code>, § «Tableta» y § «Lápiz»).</li></ul>
   <h3>La tableta no es un teléfono grande</h3>
   <ul>
     <li><b>En horizontal es el escritorio con los dedos</b>: barra lateral con el menú de cuatro en iconos (Inicio, Tareas, Calendario, Reuniones), tira de pestañas arriba, panel derecho con su barra de iconos, barra de estado y Quill en su botón flotante. Los controles crecen a 36–44 px para el dedo.</li>
     <li><b>En vertical</b> la barra lateral se queda en un <b>riel de iconos</b> (las cuatro secciones y el árbol, que sale encima) y el panel derecho se abre por encima de la página.</li>
-    <li><b>Con poco sitio</b> (pantalla dividida a un tercio, Slide Over, ventanas de Stage Manager o de Android) Folio usa la interfaz del teléfono. Se decide por el ancho de la ventana, no por el aparato: <b>teléfono por debajo de ~700 px</b> (el mismo corte que la app antigua), tableta por encima.</li>
+    <li><b>Con poco sitio</b> (pantalla dividida a un tercio, Slide Over, ventanas de Stage Manager o de Android) Folio usa la interfaz del teléfono. Se decide por el ancho de la ventana, no por el aparato: <b>por debajo de 600, el teléfono; de 600 a 840, el riel de iconos; desde 840, la barra lateral entera</b>. Son los <a href="https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes">cortes de Android</a> (la app antigua usaba 700).</li>
     <li>Arrastrar texto o una página a otra app (y al revés) funciona como en el sistema. Con teclado, los atajos del escritorio con Cmd o Ctrl; en iPadOS el menú de Folio (<code>app_menu.rs</code>) va en la barra de menús del sistema, en Android en el botón «≡» como en Windows y Linux.</li>
+  </ul>
+  <h3>Plegables y Samsung DeX (2026-12-27)</h3>
+  <ul>
+    <li><b>Plegable</b>: cerrado, el teléfono; abierto, el riel de iconos. Al abrirlo o cerrarlo se sigue en la misma página, con lo escrito y el cursor en su sitio. <a href="https://developer.android.com/develop/ui/compose/layouts/adaptive/foldables/make-your-app-fold-aware">Medio doblado</a>, ningún botón cae en el pliegue.</li>
+    <li><b>DeX y las ventanas de Android</b>: el escritorio de Folio en una ventana que se estira. Las pestañas van en la <a href="https://developer.android.com/develop/ui/compose/layouts/adaptive/support-desktop-windowing">barra de la ventana</a>, como en el PC. Estrecha, es el teléfono. Pasar del teléfono a DeX <a href="https://developer.samsung.com/samsung-dex/modify-optimizing.html">no reinicia</a> Folio.</li>
+    <li><b>Ratón y teclado</b>: clic derecho abre el menú de siempre (pruébalo en el árbol y en la página), lo que sale al pasar el ratón también sale aquí, la rueda desplaza (con Ctrl, acerca el lienzo), se arrastran archivos desde otra ventana y valen los atajos del PC.</li>
+    <li>Una sola ventana de Folio, como en el PC.</li>
   </ul>
   <h3>Lápiz, en tableta y teléfono</h3>
   <ul>
@@ -713,29 +729,34 @@ const COLORS=['ink','#e5735f','#8fb6d9','acc','#e0b25c'];
 const WIDTHS=[1.6,3,5.5];
 const TOOLS=[['pen','Pluma'],['pencil','Lápiz'],['marker','Rotulador'],['eraser','Borrador'],['lasso','Lazo']];
 const SCREENS=[
- ['inicio','Inicio',{screen:'inicio'},'La tableta en horizontal es el escritorio con los dedos: barra lateral con el menú de cuatro, pestañas arriba, barra de estado y Quill en su botón.'],
+ ['inicio','Inicio',{screen:'inicio'},'Elige el aparato arriba; en DeX y en el plegable, también la ventana estrecha. La tableta en horizontal es el escritorio con los dedos: barra lateral con el menú de cuatro, pestañas arriba, barra de estado y Quill en su botón.'],
  ['pagina','Página',{screen:'pagina'},'Con el panel derecho abierto. <b>Pinta encima del dibujo</b> (el ratón hace de lápiz): no hay modo dibujo. Toca el hueco de abajo con el lápiz para crear otro.'],
  ['dibujo','Dibujar',{screen:'dibujo'},'El dibujo activo y la paleta: herramientas, colores y grosor. Mantén el trazo quieto al final para enderezarlo. La mano deja dibujar con el dedo.'],
  ['lazo','Lazo',{screen:'lazo'},'Rodea trazos con el lazo: muévelos, cámbiales el color, bórralos, conviértelos en texto o pídeselo a Quill.'],
  ['escribir','Escribir a mano',{screen:'escribir'},'Con el lápiz sobre el texto se escribe a mano y se vuelve letra; tachar borra. Es la escritura a mano del sistema dentro del editor de Folio.'],
  ['lienzo','Lienzo',{screen:'lienzo'},'El lienzo a pantalla completa: el lápiz dibuja, el dedo mueve (pon «El ratón hace de: Dedo» y arrastra). Paleta pegada al borde.'],
- ['dividida','Pantalla dividida',{screen:'dividida',or:'h'},'Folio a un tercio: con menos de ~700 px usa la interfaz del teléfono. Arrastrar texto de la otra app lo pega en Folio.'],
+ ['dividida','Pantalla dividida',{screen:'dividida',or:'h'},'Folio a un tercio: con menos de 600 usa la interfaz del teléfono. Arrastrar texto de la otra app lo pega en Folio.'],
  ['teclado','Teclado y menú',{screen:'teclado'},'Con teclado: el menú de Folio en la barra de menús de iPadOS (en Android, el «≡») y los atajos del escritorio.'],
  ['ajustes','Ajustes del lápiz',{screen:'ajustes'},'Ajustes › Lápiz y escritura, con un recuadro para probar. Los gestos del Apple Pencil siguen lo elegido en el sistema.'],
 ];
-const DEV={ipad:{h:[1180,820],v:[820,1180],label:'iPad Air 11″ · iPadOS 26',pen:'Apple Pencil'},android:{h:[1280,800],v:[800,1280],label:'Tableta Android 16',pen:'el lápiz'}};
+const DEV={ipad:{h:[1180,820],v:[820,1180],label:'iPad Air 11″ · iPadOS 26',pen:'Apple Pencil'},android:{h:[1280,800],v:[800,1280],label:'Tableta Android 16',pen:'el lápiz'},
+ fold:{h:[832,748],v:[400,860],label:'Plegable · Android 16',pen:'el lápiz'},dex:{h:[1600,900],v:[1600,900],label:'Samsung DeX',pen:'el lápiz'}};
+// Abierto o ventana grande / cerrado o ventana estrecha: lo decide el ancho, no el aparato.
+const ORS={fold:['Abierto','Cerrado'],dex:['Ventana grande','Ventana estrecha']};
+const small=()=>S.or==='v'&&!!ORS[S.dev];
 const TABS=[['🧭','Plan de viaje a Lisboa'],['📚','Lecturas 2027'],['🗺️','Mapa de ideas']];
 
 const resolve=c=>c==='ink'?getComputedStyle(document.documentElement).getPropertyValue('--ink').trim():c==='acc'?getComputedStyle($('#wrap')).getPropertyValue('--ac').trim()||'#a9c06a':c;
-const portrait=()=>S.or==='v';
+const portrait=()=>S.or==='v'||S.dev==='fold';
 
 /* --- piezas --- */
-const sys=()=>`<div class="sys"><span>${S.dev==='ipad'?'9:41 sáb 20 dic':'9:41'}</span><span class="ic">${I('wifi')}${I('batt')}</span></div>`;
+const sys=()=>S.dev==='dex'?'':`<div class="sys"><span>${S.dev==='ipad'?'9:41 sáb 20 dic':'9:41'}</span><span class="ic">${I('wifi')}${I('batt')}</span></div>`;
+const WINB=`<span class="winb"><i title="Minimizar">–</i><i title="Maximizar">▢</i><i title="Cerrar">✕</i></span>`;
 function tabstrip(active=0){
   return `<div class="tabstrip"><button class="ib" data-act="side" title="Barra lateral">${I('side')}</button>
    ${TABS.map(([e,t],i)=>`<button class="tab ${i===active?'on':''}" data-go="${i===0?'pagina':'inicio'}"><span>${e} ${t}</span>${I('x')}</button>`).join('')}
    <button class="ib">${I('plus')}</button><span class="sp"></span>
-   ${S.dev==='android'?`<button class="ib" data-go="teclado" title="Menú">${I('menu')}</button>`:''}</div>`;
+   ${S.dev!=='ipad'?`<button class="ib" data-go="teclado" title="Menú">${I('menu')}</button>`:''}${S.dev==='dex'?WINB:''}</div>`;
 }
 function sidebar(sec){
   const nav=[['home','Inicio','inicio'],['tasks','Tareas'],['cal','Calendario'],['mic','Reuniones']].map(([ic,l,go],i)=>`<button class="sn ${i===sec?'on':''}" title="${l}" ${go?`data-go="${go}"`:''}>${I(ic)}</button>`).join('');
@@ -833,10 +854,10 @@ function lienzo(){
    ${palette(true)}</div>`;
 }
 function phoneLayout(){
-  return `<div class="pane phl" style="width:400px"><div class="hd"><span class="leaf">${I('leaf')}</span><b style="color:var(--t-strong);font-size:15px">Personal</b><span style="flex:1"></span></div>
+  return `<div class="pane phl" style="width:${small()?'100%':'400px'}">${S.dev==='dex'?`<div class="tabstrip" style="height:34px"><span class="sp"></span>${WINB}</div>`:''}<div class="hd"><span class="leaf">${I('leaf')}</span><b style="color:var(--t-strong);font-size:15px">Personal</b><span style="flex:1"></span></div>
    <div class="secs"><button class="on">${I('home')}Inicio</button><button>${I('tasks')}Tareas</button><button>${I('cal')}Calendario</button><button>${I('mic')}Reuniones</button></div>
    <div style="padding:12px 14px;overflow:hidden;flex:1"><div class="card" style="padding:12px 14px"><h4>Hoy</h4><div class="li"><span class="ck"></span><div class="m">Reservar el tranvía 28</div></div><div class="li"><span class="ck"></span><div class="m">Devolver el libro</div></div></div>
-   <div class="card" style="margin-top:12px;border:1.5px dashed var(--ac);background:var(--ac-soft);color:var(--ac-text);text-align:center;padding:18px">Suelta aquí para guardar en Folio</div></div>
+   ${small()?'':`<div class="card" style="margin-top:12px;border:1.5px dashed var(--ac);background:var(--ac-soft);color:var(--ac-text);text-align:center;padding:18px">Suelta aquí para guardar en Folio</div>`}</div>
    <nav class="nav"><span class="nb">${I('side')}</span><span class="nb">${I('search')}</span><span class="nb plus">${I('plus')}</span><span class="nb">${I('tabsbox')}</span><span class="nb q">${I('quill')}</span></nav></div>`;
 }
 function settings(){
@@ -883,7 +904,13 @@ function teclado(){
 
 /* --- pantalla entera --- */
 function screenHTML(){
+  if(S.dev!=='dex') return inside();
+  return `<div class="desk"><div class="win ${small()?'narrow':''}" id="win">${inside()}</div>
+   <div class="taskbar"><i></i><i class="fo on">${I('leaf')}</i><i></i><i></i><span>${I('wifi')}${I('batt')}9:41</span></div></div>`;
+}
+function inside(){
   const sc=S.screen;
+  if(small()) return sys()+phoneLayout();
   if(sc==='dividida') return `${sys()}<div class="split">${phoneLayout()}<span class="divider"><i></i></span><div class="pane" style="flex:1"><div class="webpane"><div class="u">${I('lock')}&nbsp;revista-de-viajes.example/lisboa-48-horas</div><h3>Lisboa en 48 horas, sin prisa</h3><p>Empieza temprano en el mirador de Santa Luzia, baja por Alfama y deja que el tranvía haga el resto. Por la tarde, cruza a Cacilhas en barco para ver la ciudad desde el otro lado del río…</p></div><div class="dragging" style="right:80px;top:200px">${I('globe')}Lisboa en 48 horas, sin prisa</div></div></div>`;
   if(sc==='lienzo') return `${sys()}${tabstrip(2)}<div class="main">${lienzo()}</div>`;
   if(sc==='ajustes') return `${sys()}${tabstrip(0)}<div class="main">${settings()}</div>`;
@@ -900,8 +927,9 @@ function render(anim){
   const TW=W+pad*2,TH=H+pad*2,avail=Math.min(1320,document.body.clientWidth-36);
   const k=Math.min(1,avail/TW,Math.max(.55,(innerHeight-170)/TH));
   const wrap=$('#wrap');wrap.style.width=TW*k+'px';wrap.style.height=TH*k+'px';
-  wrap.innerHTML=`<div class="dev ${S.dev} ${portrait()?'portrait':''} ${anim?'e-fade':''}" style="width:${TW}px;height:${TH}px;transform:scale(${k})"><div class="screen" id="scr">${screenHTML()}</div>${S.dev==='ipad'?`<i class="cam" style="${portrait()?'top:6px;left:50%':'left:6px;top:50%'}"></i>`:`<i class="cam" style="${portrait()?'top:4px;left:50%':'left:4px;top:50%'}"></i>`}<div class="homebar"></div></div>`;
-  $('#devlabel').textContent=`${d.label} · ${portrait()?'vertical':'horizontal'} · ${W} × ${H} puntos`;
+  wrap.innerHTML=`<div class="dev ${S.dev==='fold'?'android fold':S.dev==='dex'?'android dex':S.dev} ${portrait()?'portrait':''} ${anim?'e-fade':''}" style="width:${TW}px;height:${TH}px;transform:scale(${k})"><div class="screen" id="scr">${screenHTML()}</div>${S.dev==='ipad'?`<i class="cam" style="${portrait()?'top:6px;left:50%':'left:6px;top:50%'}"></i>`:S.dev==='dex'?'':`<i class="cam" style="${portrait()?'top:4px;left:50%':'left:4px;top:50%'}"></i>`}${S.dev==='dex'?'':'<div class="homebar"></div>'}</div>`;
+  $('#devlabel').textContent=`${d.label} · ${(ORS[S.dev]||['horizontal','vertical'])[S.or==='v'?1:0].toLowerCase()} · ${S.dev==='dex'?(S.or==='v'?'ventana de 420':'ventana de 1340'):W+' × '+H} puntos`;
+  $$('[data-or]').forEach((b,i)=>b.textContent=(ORS[S.dev]||['Horizontal','Vertical'])[i]);
   mountInks();
   if(S.screen==='lazo'&&LIVE.ruta&&!S.lassoDone){S.lassoDone=true;LIVE.ruta.selectAll(s=>s.word);}
   if(S.screen==='dibujo'||S.screen==='lazo'){const b=$('#scr [data-scroll]');const dr=$('#scr [data-draw="ruta"]');if(b&&dr)b.scrollTop=dr.offsetTop-90;}
@@ -995,6 +1023,13 @@ function syncBar(){
   $$('[data-in]').forEach(x=>x.classList.toggle('on',x.dataset.in===S.input));
 }
 $('#screens').innerHTML=SCREENS.map(([k,l])=>`<button data-s="${k}">${l}</button>`).join('');
+// Clic derecho: el mismo menú que «…» o que mantener pulsado.
+addEventListener('contextmenu',e=>{const t=e.target.closest('#scr .tr, #scr .pg');if(!t)return;e.preventDefault();$$('#scr .ctx').forEach(x=>x.remove());
+  const scr=$('#scr'),b=scr.getBoundingClientRect(),k=b.width/scr.offsetWidth,m=document.createElement('div');m.className='dropdown ctx';
+  const row=t.classList.contains('tr');
+  m.innerHTML=(row?[['pages','Abrir en pestaña nueva'],['pencil','Renombrar'],['link','Copiar enlace']]:[['copy','Copiar'],['link','Copiar enlace al bloque'],['quill','Preguntar a Quill']]).map(([i,l])=>`<button>${I(i)}${l}</button>`).join('');
+  m.style.left=Math.min((e.clientX-b.left)/k,scr.offsetWidth-300)+'px';m.style.top=(e.clientY-b.top)/k+'px';scr.appendChild(m)});
+addEventListener('pointerdown',e=>{if(e.button===0&&!e.target.closest('.ctx'))$$('#scr .ctx').forEach(x=>x.remove())});
 $('#screens').addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(b.dataset.s)});
 $$('[data-dev]').forEach(b=>b.onclick=()=>{S.dev=b.dataset.dev;syncBar();render('fade')});
 $$('[data-or]').forEach(b=>b.onclick=()=>{S.or=b.dataset.or;if(S.or==='v'&&S.screen==='dividida')S.screen='inicio';syncBar();render('fade')});

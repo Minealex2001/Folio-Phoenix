@@ -1,0 +1,15 @@
+weather-city = Ciutat
+weather-none = No trobo aquesta ciutat.
+weather-change = Canvia
+weather-failed = No s’ha pogut saber el temps.
+weather-high-low = Màx. { $high } · mín. { $low }
+weather-credit = Dades de { $who }
+weather-sky-clear = Serè
+weather-sky-partly = Núvols i clarianes
+weather-sky-cloudy = Ennuvolat
+weather-sky-fog = Boira
+weather-sky-showers = Ruixats
+weather-sky-rain = Pluja
+weather-sky-sleet = Aiguaneu
+weather-sky-snow = Neu
+weather-sky-storm = Tempesta

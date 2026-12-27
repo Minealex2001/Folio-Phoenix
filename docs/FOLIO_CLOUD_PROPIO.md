@@ -59,7 +59,7 @@ En `"folio"` las rutas `/api/own/…` contestan 404.
 | `DELETE /api/own/cloudflare` | sesión | Deja de llevarlo Folio y quita lo que hizo |
 | `DELETE /api/own/cloudflare/left` | sesión | Quita el aviso de lo que quedó en Cloudflare |
 | `POST /api/own/mail-test` `{mail, to}` | sesión | Prueba esos datos sin guardarlos. `{ok, detail}` |
-| `POST /api/own/version` | sesión | Mira ahora si hay versión nueva; contesta como el `GET`. `502 offline` |
+| `POST /api/own/version` | sesión | Mira ahora si hay versión nueva; contesta como el `GET`. `state`: `new`, `ok`, `none` (nada publicado en su canal) o `failed`. `502 offline` o `bad_list` |
 | `GET /api/own/key` | sesión, con confirmación (menos en el asistente) | La llave del servidor, como fichero `folio-server.key` |
 | `GET /api/own/diagnostics` | sesión | Fichero de texto sin nombres, correos ni direcciones |
 | `GET /api/own/license` | sesión | Para quién es: `state` (`family`, `good`, `stopped`), `why`, `license`, `editors`, `who`, `days_left`, `asking`. Con un código pendiente, pregunta a Folio |
@@ -89,7 +89,7 @@ En `"folio"` las rutas `/api/own/…` contestan 404.
   "address": {"url": "192.168.1.20:23650", "connect": "192.168.1.20:23650#K7QM-…", "fingerprint": "K7QM-…", "cert_until": null,
     "cloudflare": {"by": null, "has_token": false, "ip": null, "problem": null, "left": []}},
   "sessions": 2, "seats": 6, "people": 3, "key_saved": true,
-  "version": {"current": "1.0.0", "latest": null, "checked": null}
+  "version": {"current": "1.0.0", "latest": null, "checked": null, "state": null}
 }
 ```
 

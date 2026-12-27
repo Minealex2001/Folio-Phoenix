@@ -267,6 +267,9 @@ pub enum Edit {
     StoryPoints(Option<f64>),
     /// An iCalendar RRULE; `None` removes it.
     RecurringRule(Option<String>),
+    /// How the task repeats, as one RRULE (`None`: it does not). Stored as `recurrence` when it is one of the
+    /// four words the old app knows and as `recurringRule` otherwise, never both.
+    Repeat(Option<String>),
     /// A new subtask at the end (the caller makes the unique `id`).
     SubAdd { id: String, title: String },
     SubTitle(usize, String),
@@ -434,6 +437,12 @@ pub fn apply(raw: &str, edit: &Edit) -> Option<String> {
         Edit::Estimate(n) => put(&mut m, "estimatedMinutes", n.map(Value::from)),
         Edit::StoryPoints(n) => put(&mut m, "storyPoints", n.and_then(serde_json::Number::from_f64).map(Value::Number)),
         Edit::RecurringRule(r) => put(&mut m, "recurringRule", r.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(Value::from)),
+        Edit::Repeat(rule) => {
+            let rule = rule.as_deref().map(str::trim).filter(|r| !r.is_empty());
+            let word = rule.and_then(|r| WORDS.iter().find(|(_, full)| *full == r)).map(|(w, _)| *w);
+            put(&mut m, "recurrence", word.map(Value::from));
+            put(&mut m, "recurringRule", if word.is_some() { None } else { rule.map(Value::from) });
+        }
         Edit::SubAdd { id, title } => {
             let subs = m.entry("subtasks").or_insert_with(|| Value::Array(Vec::new())).as_array_mut()?;
             let mut s = Map::new();
@@ -470,6 +479,93 @@ pub fn apply(raw: &str, edit: &Edit) -> Option<String> {
         Edit::SubTime(n, t) => put(sub_mut(&mut m, *n)?, "timeSpentMinutes", t.map(Value::from)),
     }
     serde_json::to_string(&Value::Object(m)).ok()
+}
+
+/// The `recurrence` words of the old app and the rule each one is.
+const WORDS: [(&str, &str); 4] =
+    [("daily", "FREQ=DAILY"), ("weekly", "FREQ=WEEKLY"), ("monthly", "FREQ=MONTHLY"), ("yearly", "FREQ=YEARLY")];
+
+impl TaskData {
+    /// How the task repeats, as an RRULE. The word wins over a stored rule, as in the old app.
+    pub fn repeat_rule(&self) -> Option<String> {
+        let word = self.recurrence.as_deref().and_then(|w| WORDS.iter().find(|(k, _)| *k == w)).map(|(_, r)| r.to_string());
+        word.or_else(|| self.recurring_rule.clone())
+    }
+
+    /// The day the repetition counts from: the due date, or `today` for a task without one.
+    pub fn repeat_day(&self, today: i64) -> i64 {
+        self.due_date().as_deref().and_then(parse_iso).unwrap_or(today)
+    }
+}
+
+/// A repeating task that was just completed, moved on to its next date.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rolled {
+    pub text: String,
+    /// The new due day (days since 1970-01-01).
+    pub day: i64,
+}
+
+/// The first day after `base`, not before `today`, on which `rule` happens, and the rule from there on (a `COUNT`
+/// loses the ones gone by). `None` when the series is over or the rule cannot be expanded.
+fn next_day(rule: &str, base: i64, today: i64) -> Option<(i64, String)> {
+    use folio_core::calendar::recur::{occurrences, parse_rrule};
+    let parsed = parse_rrule(rule).ok()?;
+    let start = folio_core::calendar::Wall { day: base, min: 0 };
+    let from = today.max(base + 1);
+    // Most rules answer within a year; the wider windows are for «every 10 years» and the 29th of February.
+    let next = [400, 4_000, 40_000].into_iter().find_map(|span| occurrences(&parsed, start, from, from + span, &[]).first().map(|w| w.day))?;
+    let Some(count) = parsed.count else { return Some((next, rule.to_string())) };
+    let gone = occurrences(&parsed, start, base, next, &[]).len() as u32;
+    let left = count.saturating_sub(gone).max(1);
+    let parts = rule.split(';').map(|p| if p.trim().to_ascii_uppercase().starts_with("COUNT=") { format!("COUNT={left}") } else { p.to_string() });
+    Some((next, parts.collect::<Vec<_>>().join(";")))
+}
+
+/// When going from `before` to `after` completes a repeating task: the same task open again on its next date, with
+/// its start date and its subtasks moved along. `None` for any other change, and for the last one of a series (the
+/// task then simply stays done).
+pub fn rolled(before: &str, after: &str, today: i64) -> Option<Rolled> {
+    let (old, new) = (parse(before)?, parse(after)?);
+    if old.done() || !new.done() {
+        return None;
+    }
+    let base = new.repeat_day(today);
+    let rule = new.repeat_rule()?;
+    let (day, rest) = next_day(&rule, base, today)?;
+    let by = day - base;
+    let shift = |raw: &str| {
+        let (d, time) = split_stamp(Some(raw));
+        Some(join_stamp(&iso_date(parse_iso(&d?)? + by), time.as_deref()))
+    };
+    let mut text = apply(after, &Edit::Status(Status::Todo))?;
+    let mut edits = vec![Edit::Due(Some(iso_date(day)))];
+    if rest != rule {
+        edits.push(Edit::RecurringRule(Some(rest)));
+    }
+    if let Some(s) = new.start.as_deref().and_then(shift) {
+        edits.push(Edit::Start(Some(s)));
+    }
+    for (i, sub) in new.subtasks.iter().enumerate() {
+        if sub.done {
+            edits.push(Edit::Subtask(i));
+        }
+        if let Some(d) = sub.start.as_deref().and_then(shift) {
+            edits.push(Edit::SubStart(i, Some(d)));
+        }
+        if let Some(d) = sub.due.as_deref().and_then(shift) {
+            edits.push(Edit::SubDue(i, Some(d)));
+        }
+    }
+    for e in &edits {
+        text = apply(&text, e)?;
+    }
+    Some(Rolled { text, day })
+}
+
+/// `after`, or the next date of the task when that change completes a repeating one.
+pub fn or_rolled(before: &str, after: String, today: i64) -> String {
+    rolled(before, &after, today).map_or(after, |r| r.text)
 }
 
 /// Toggle done: `todo` <-> `done` (a task in progress becomes done).
@@ -559,7 +655,7 @@ pub fn parse_when_input(input: &str, today: i64) -> Option<(Option<String>, Opti
         return Some((None, Some(t)));
     }
     let (d, t) = s.rsplit_once(char::is_whitespace)?;
-    let d = d.trim().trim_end_matches(" a las").trim_end_matches(" at").trim();
+    let d = d.trim().trim_end_matches(" a las").trim_end_matches(" at").trim_end_matches(" a les").trim_end_matches(" ás").trim_end_matches(" às").trim();
     Some((Some(parse_date_input(d, today)?), Some(timed(t)?)))
 }
 
@@ -578,9 +674,9 @@ pub fn next_week(today: i64) -> String {
 pub fn parse_date_input(input: &str, today: i64) -> Option<String> {
     let s = folio_core::fold(input.trim());
     match s.as_str() {
-        "hoy" | "today" => return Some(iso_in(today, 0)),
-        "manana" | "tomorrow" => return Some(iso_in(today, 1)),
-        "pasado manana" | "day after tomorrow" => return Some(iso_in(today, 2)),
+        "hoy" | "today" | "avui" | "hoxe" | "hoje" | "gaur" => return Some(iso_in(today, 0)),
+        "manana" | "tomorrow" | "dema" | "mana" | "amanha" | "bihar" => return Some(iso_in(today, 1)),
+        "pasado manana" | "day after tomorrow" | "dema passat" | "pasado mana" | "depois de amanha" | "etzi" => return Some(iso_in(today, 2)),
         _ => {}
     }
     if let Some(n) = s.strip_prefix('+').and_then(|n| n.trim().parse::<i64>().ok()) {
@@ -611,6 +707,16 @@ pub fn parse_date_input(input: &str, today: i64) -> Option<String> {
         parse_iso(&iso_date(day)).map(|_| iso_date(day))
     };
     build(false).or_else(|| build(true))
+}
+
+pub fn recurrence_label(r: &str) -> &'static str {
+    match r {
+        "daily" => folio_i18n::tr_static!("views-tasks-rec-daily"),
+        "weekly" => folio_i18n::tr_static!("views-tasks-rec-weekly"),
+        "monthly" => folio_i18n::tr_static!("views-tasks-rec-monthly"),
+        "yearly" => folio_i18n::tr_static!("views-tasks-rec-yearly"),
+        _ => folio_i18n::tr_static!("views-tasks-rec-repeats"),
+    }
 }
 
 /// Minutes typed by the user: `90`, `45m`, `1h`, `1h30`, `1h 30m`, `1:30`. `None` when not a duration.
@@ -902,6 +1008,9 @@ mod tests {
         assert_eq!(p("hoy").as_deref(), Some("2026-12-10"));
         assert_eq!(p("Mañana").as_deref(), Some("2026-12-11"));
         assert_eq!(p("pasado mañana").as_deref(), Some("2026-12-12"));
+        for (s, day) in [("demà", "2026-12-11"), ("mañá", "2026-12-11"), ("amanhã", "2026-12-11"), ("bihar", "2026-12-11"), ("depois de amanhã", "2026-12-12"), ("demà passat", "2026-12-12"), ("gaur", "2026-12-10")] {
+            assert_eq!(p(s).as_deref(), Some(day), "{s}");
+        }
         assert_eq!(p("+3").as_deref(), Some("2026-12-13"));
         assert_eq!(p("2027-01-05").as_deref(), Some("2027-01-05"));
         assert_eq!(p("24/12").as_deref(), Some("2026-12-24"));
@@ -914,5 +1023,63 @@ mod tests {
         assert_eq!(next_week(today), "2026-12-14");
         assert_eq!(next_week(today + 4), "2026-12-21"); // Monday -> the Monday after
         assert_eq!(next_week(today + 3), "2026-12-14");
+    }
+
+    fn day(s: &str) -> i64 {
+        parse_iso(s).unwrap()
+    }
+
+    fn complete(raw: &str, today: &str) -> Option<TaskData> {
+        rolled(raw, &apply(raw, &Edit::Status(Status::Done)).unwrap(), day(today)).map(|r| parse(&r.text).unwrap())
+    }
+
+    #[test]
+    fn completing_a_repeating_task_moves_it_to_its_next_date() {
+        let t = complete(RAW, "2026-03-05").unwrap();
+        assert_eq!((t.status, t.due.as_deref(), t.column.as_deref()), (Status::Todo, Some("2026-03-12T10:30"), Some("col_todo")));
+        assert!(t.subtasks.iter().all(|s| !s.done), "the subtasks start again");
+        assert_eq!((t.title.as_str(), t.reminder), ("Hacer **algo**", true));
+        // Late: the first one from today on, not one still in the past.
+        assert_eq!(complete(RAW, "2026-03-20").unwrap().due.as_deref(), Some("2026-03-26T10:30"));
+        assert_eq!(complete(r#"{"title":"x","recurrence":"daily","dueDate":"2026-03-05"}"#, "2026-03-06").unwrap().due.as_deref(), Some("2026-03-06"));
+        // Done before its day: the one after that day.
+        assert_eq!(complete(RAW, "2026-03-01").unwrap().due.as_deref(), Some("2026-03-12T10:30"));
+    }
+
+    #[test]
+    fn rules_move_dates_along_and_end() {
+        let raw = r#"{"title":"x","recurringRule":"FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3","startDate":"2026-03-01","dueDate":"2026-03-02","subtasks":[{"id":"a","title":"a","dueDate":"2026-03-01"}]}"#;
+        let t = complete(raw, "2026-03-02").unwrap();
+        assert_eq!((t.due.as_deref(), t.start.as_deref(), t.subtasks[0].due.as_deref()), (Some("2026-03-04"), Some("2026-03-03"), Some("2026-03-03")));
+        assert_eq!(t.recurring_rule.as_deref(), Some("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=2"));
+        for last in ["FREQ=DAILY;COUNT=1", "FREQ=DAILY;UNTIL=20260302", "FREQ=NONSENSE"] {
+            let raw = format!(r#"{{"title":"x","recurringRule":"{last}","dueDate":"2026-03-02"}}"#);
+            assert!(complete(&raw, "2026-03-02").is_none(), "{last}");
+        }
+        // A leap day waits for the next one.
+        assert_eq!(complete(r#"{"title":"x","recurrence":"yearly","dueDate":"2028-02-29"}"#, "2028-02-29").unwrap().due.as_deref(), Some("2032-02-29"));
+        // Without a date it counts from today.
+        assert_eq!(complete(r#"{"title":"x","recurrence":"daily"}"#, "2026-03-02").unwrap().due.as_deref(), Some("2026-03-03"));
+    }
+
+    #[test]
+    fn only_completing_moves_a_task() {
+        let today = day("2026-03-05");
+        assert!(rolled(RAW, &apply(RAW, &Edit::Title("otro".into())).unwrap(), today).is_none());
+        let done = r#"{"title":"x","status":"done","recurrence":"daily","dueDate":"2026-03-05"}"#;
+        assert!(rolled(done, &apply(done, &Edit::Title("y".into())).unwrap(), today).is_none());
+        let plain = r#"{"title":"x","dueDate":"2026-03-05"}"#;
+        assert!(complete(plain, "2026-03-05").is_none());
+    }
+
+    #[test]
+    fn repeat_is_stored_one_way_only() {
+        let word = apply(r#"{"title":"x","recurringRule":"FREQ=DAILY;INTERVAL=2"}"#, &Edit::Repeat(Some("FREQ=WEEKLY".into()))).unwrap();
+        let t = parse(&word).unwrap();
+        assert_eq!((t.recurrence.as_deref(), t.recurring_rule.as_deref(), t.repeat_rule().as_deref()), (Some("weekly"), None, Some("FREQ=WEEKLY")));
+        let t = parse(&apply(&word, &Edit::Repeat(Some("FREQ=WEEKLY;INTERVAL=2".into()))).unwrap()).unwrap();
+        assert_eq!((t.recurrence.as_deref(), t.repeat_rule().as_deref()), (Some("rule"), Some("FREQ=WEEKLY;INTERVAL=2")));
+        let t = parse(&apply(&word, &Edit::Repeat(None)).unwrap()).unwrap();
+        assert_eq!((t.recurrence, t.recurring_rule), (None, None));
     }
 }

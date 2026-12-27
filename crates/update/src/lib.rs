@@ -9,11 +9,13 @@ pub mod apply;
 pub mod channel;
 pub mod download;
 pub mod error;
+#[cfg(feature = "backups")]
 pub mod gate;
 pub mod index;
 pub mod page;
 pub mod policy;
 pub mod state;
+pub mod store;
 pub mod updater;
 pub mod version;
 
@@ -23,6 +25,7 @@ mod testserver;
 pub use apply::{Applied, InstallKind};
 pub use channel::{Channel, Edition, Identity, identity};
 pub use error::UpdateError;
+#[cfg(feature = "backups")]
 pub use gate::GateNotebook;
 pub use index::{ReleaseIndex, SecretKey, TrustedKeys};
 pub use policy::{Decision, Offer};

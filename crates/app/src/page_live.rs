@@ -170,6 +170,7 @@ impl PageView {
             return;
         }
         self.live.running = true;
+        self.synced_changed();
         let base = self.doc.blocks_snapshot();
         let opened = self.doc_epoch;
         let rx = w.run_job("remote changes", {

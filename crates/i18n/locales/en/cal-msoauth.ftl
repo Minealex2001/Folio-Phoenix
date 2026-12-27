@@ -13,3 +13,10 @@ cal-msoauth-page-admin-text = Go back to Folio: you will see what to do there.
 cal-msoauth-page-fail-title = Not signed in
 cal-msoauth-page-fail-text = Go back to Folio to try again.
 cal-msoauth-page-404 = This address is only used for signing in.
+
+cal-msoauth-google-cancelled = Sign-in with Google was cancelled.
+cal-msoauth-google-incomplete = Google did not complete the sign-in ({ $err }).
+cal-msoauth-google-no-access = Google did not return an access token
+cal-msoauth-google-signed-out = Google signed the session out
+cal-msoauth-google-throttled = Google asks to wait a little
+cal-msoauth-google-rejected = Google rejected the access (HTTP { $status }{ $sep }{ $code })

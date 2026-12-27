@@ -173,56 +173,7 @@ pub fn lasso_pick(rect: (f32, f32, f32, f32), items: &[(String, (f32, f32, f32, 
 
 // ---------------------------------------------------------------- «Desde la libreta»
 
-/// A file of the notebook that can be added to the drive (old app: «Importar de la libreta»).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Candidate {
-    pub page_id: String,
-    pub page_title: String,
-    pub block_id: String,
-    /// file | image | video | audio
-    pub kind: String,
-    pub url: String,
-    pub name: String,
-}
-
-/// Where a file, image, audio or video block keeps its address, as the old app reads it: images
-/// in `text` (or `url` for a Notion import with a caption), the others in `url`.
-pub fn block_address(b: &folio_core::Block) -> Option<String> {
-    let url = b.extra.get("url").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
-    let addr = match b.kind.as_str() {
-        "image" => {
-            let r = crate::image::resolve(&b.text, &b.extra);
-            if r.caption.is_empty() { b.text.trim().to_string() } else { url.to_string() }
-        }
-        "file" | "video" | "audio" => url.to_string(),
-        _ => return None,
-    };
-    (!addr.is_empty()).then_some(addr)
-}
-
-/// Every file block of the notebook (pages in tree order) that the drive does not hold yet.
-pub fn candidates(pages: &[(String, String, Vec<folio_core::Block>)], drive: &DriveData) -> Vec<Candidate> {
-    let mut out = Vec::new();
-    for (pid, title, blocks) in pages {
-        for b in blocks {
-            let Some(url) = block_address(b) else { continue };
-            if drive.entries.iter().any(|e| e.source_page.as_deref() == Some(pid) && e.source_block.as_deref() == Some(&b.id)) {
-                continue;
-            }
-            let shown = b.text.trim();
-            let name = if b.kind != "image" && !shown.is_empty() && !shown.contains('/') { shown.to_string() } else { crate::file_block::name_of(&url) };
-            out.push(Candidate {
-                page_id: pid.clone(),
-                page_title: if title.trim().is_empty() { folio_i18n::tr!("common-untitled").into() } else { title.clone() },
-                block_id: b.id.clone(),
-                kind: b.kind.clone(),
-                url,
-                name: if name.is_empty() { "archivo".into() } else { name },
-            });
-        }
-    }
-    out
-}
+pub use crate::drive_data::{Candidate, candidates};
 
 // ---------------------------------------------------------------- «Guardar copias»
 

@@ -112,7 +112,7 @@ impl Onboarding {
         } else if let Some(text) = self.download_trouble(cx) {
             col = col.child(parts::warn(t, text));
         }
-        let langs = [("auto", folio_i18n::tr_static!("onb-lang-auto")), ("es", "Español"), ("en", "English")].map(|(code, label)| {
+        let langs = std::iter::once(("auto", folio_i18n::tr_static!("onb-lang-auto"))).chain(folio_i18n::Lang::ALL.map(|l| (l.code(), l.native_name()))).map(|(code, label)| {
             parts::Choice::new(t, label)
                 .selected(p.language == code)
                 .on_click(

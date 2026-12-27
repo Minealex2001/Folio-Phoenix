@@ -22,3 +22,4 @@ shell-misc-quit-recording = Hay una grabación de reunión en curso.
 shell-misc-quit-processing = Folio está terminando de procesar una reunión.
     
     ¿Salir cuando termine de guardarla?
+shell-misc-link-missing = La página del enlace no está en esta libreta

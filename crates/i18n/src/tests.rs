@@ -156,6 +156,17 @@ fn formats_with_arguments_and_plurals() {
     assert_eq!(Lang::from_code("en-GB"), Some(Lang::En));
     assert_eq!(Lang::from_code("fr"), None);
     assert_eq!(resolve(Some("en")), Lang::En);
+    assert_eq!(["ca_ES.UTF-8", "eu", "gl-ES", "pt-BR", "ca@valencia"].map(Lang::from_code), [Some(Lang::Ca), Some(Lang::Eu), Some(Lang::Gl), Some(Lang::Pt), Some(Lang::Ca)]);
+    assert_eq!(Lang::ALL.map(|l| l as usize), [0, 1, 2, 3, 4, 5]);
+    assert_eq!(decimal_in(Lang::Ca, 1.5, 1), "1,5");
+    assert_eq!(tr_in(Lang::Ca, "common-pages", Some(&args(1))), "1 pàgina");
+    assert_eq!(tr_in(Lang::Pt, "common-pages", Some(&args(3))), "3 páginas");
+}
+
+#[test]
+fn a_kept_text_is_found_again_in_another_language() {
+    assert_eq!(again("Cancelar", Lang::Es, Lang::En).as_deref(), Some("Cancel"));
+    assert_eq!(again("Nothing says this", Lang::Es, Lang::En), None);
 }
 
 #[test]

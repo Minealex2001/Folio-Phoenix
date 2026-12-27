@@ -80,3 +80,4 @@ store-import-wrapper-title = Importado · { $name }
 # Follow-up pass
 store-import-note-obsidian-comments = Comentarios %%…%% de Obsidian quitados
 store-import-note-canvas-unreadable = Lienzos (.canvas) que no se pudieron leer
+store-import-err-no-notes = no se encontró ninguna nota (archivos .md, .txt, .html o .csv)

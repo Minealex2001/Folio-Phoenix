@@ -5,7 +5,7 @@ use std::fmt;
 
 /// A SemVer version: `0.2.0`, `0.2.0-beta.1`, `0.2.0-nightly.202612110400`.
 /// Pre-releases sort before their release (`0.2.0-beta.1 < 0.2.0`); build metadata is ignored.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Version(semver::Version);
 
 impl Version {
@@ -17,6 +17,15 @@ impl Version {
         !self.0.pre.is_empty()
     }
 }
+
+// As `cmp` says: the server's own version carries its commit, and the list's does not.
+impl PartialEq for Version {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Version {}
 
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> Ordering {
@@ -62,6 +71,7 @@ mod tests {
         assert!(v("0.1.0-nightly.202612110400") < v("0.1.0-nightly.202612120400"));
         assert_eq!(v("v1.2.3"), v("1.2.3"));
         assert_eq!(v("1.2.3+abc").cmp(&v("1.2.3+def")), Ordering::Equal);
+        assert_eq!(v("0.1.0-nightly.202612110400+abc1234"), v("0.1.0-nightly.202612110400"));
         assert!(Version::parse("1.2").is_none());
         assert!(v("0.2.0-beta.1").is_prerelease());
         let _ = current_version();

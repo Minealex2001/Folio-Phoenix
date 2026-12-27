@@ -14,6 +14,7 @@ mod motion_fx;
 mod tokens;
 
 pub mod data;
+pub mod dropdown;
 pub mod emoji;
 pub mod forms;
 pub mod guide;
@@ -26,10 +27,12 @@ pub mod primitives;
 pub mod surfaces;
 pub mod touch;
 
+pub use dropdown::Dropdown;
+pub use emoji::Glyph;
 pub use assets::{Assets, register_fonts};
 pub use icon::{Icon, IconName};
 pub use interact::{Tap, tap};
-pub use tokens::{Appearance, Density, PANEL_RANGE, SIDEBAR_RANGE, TitleFont, Tokens, init, mix, set_appearance, set_reduce_motion, tokens};
+pub use tokens::{Appearance, Density, PANEL_RANGE, SIDEBAR_RANGE, TitleFont, Tokens, contrast, init, mix, set_appearance, set_reduce_motion, tokens};
 
 /// The components most screens need, in one import: `use folio_ui::prelude::*;`.
 pub mod prelude {

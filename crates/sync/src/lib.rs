@@ -36,6 +36,7 @@ pub mod bootstrap;
 pub mod dev;
 pub mod device;
 pub mod engine;
+pub mod far;
 pub mod find;
 pub mod ink;
 pub mod link;

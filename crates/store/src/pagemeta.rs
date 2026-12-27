@@ -28,7 +28,7 @@ use serde_json::{Map, Value};
 use crate::store::{Store, extra_from_sql, log_op};
 
 /// The `extra` keys `set_page_field` accepts.
-pub const PAGE_FIELDS: &[&str] = &["description", "cover", "isFolder", "isSection", "properties", "tags", "fullWidth", "propsCollapsed", "locked"];
+pub const PAGE_FIELDS: &[&str] = &["description", "cover", "isFolder", "isSection", "properties", "tags", "fullWidth", "propsCollapsed", "locked", "lastImportInfo"];
 
 /// Property types of the previous Folio, in its order.
 pub const PROPERTY_TYPES: &[&str] = &["text", "number", "date", "select", "status", "url", "checkbox", "multi_select"];
@@ -60,6 +60,8 @@ fn check(key: &str, v: &Value) -> Result<()> {
                     && p.get("visibility").is_none_or(|v| v.as_str().is_some_and(|v| PROPERTY_VISIBILITY.contains(&v)))
             })
         }),
+        // Which app of this computer sent the page (as the previous Folio wrote it).
+        "lastImportInfo" => v.is_object(),
         "tags" => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
         _ => bail!("unknown page field `{key}`"),
     };

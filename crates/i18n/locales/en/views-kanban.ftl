@@ -51,10 +51,7 @@ views-kanban-preset-overdue = Overdue
 views-kanban-preset-this-week = This week
 views-kanban-pts-ph = E.g. 3
 views-kanban-reason-ph = What is blocking it?
-views-kanban-rec-none = Doesn’t repeat
 views-kanban-remind-due = Remind me on the due date
-views-kanban-rrule = Custom rule (RRULE)
-views-kanban-rule-ph = E.g. FREQ=WEEKLY;BYDAY=MO
 views-kanban-sheet-assignee = Assignee
 views-kanban-sheet-blocked = Blocked
 views-kanban-sheet-due = Due date

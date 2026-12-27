@@ -226,6 +226,46 @@ fn cancel_leaves_nothing() {
     }
 }
 
+/// The icons the old app imported live in its own folder, not in the notebook.
+#[test]
+fn imported_icons_come_with_the_notebook() {
+    let png = b"\x89PNG\r\n\x1a\n an icon";
+    for there in [true, false] {
+        let home = TempDir::new().unwrap();
+        let nb = home.path().join("folio_vaults/v0-plain");
+        fs::create_dir_all(&nb).unwrap();
+        for e in fs::read_dir(fixtures().join("folio_vaults/v0-plain")).unwrap().flatten().filter(|e| e.path().is_file()) {
+            let b = fs::read(e.path()).unwrap();
+            let b = match String::from_utf8(b.clone()) {
+                Ok(t) => t.replace("🌊", "custom_icon:ic-1").into_bytes(),
+                Err(_) => b,
+            };
+            fs::write(nb.join(e.file_name()), b).unwrap();
+        }
+        if there {
+            fs::create_dir_all(home.path().join("custom_icons")).unwrap();
+            fs::write(home.path().join("custom_icons/ic-1.png"), png).unwrap();
+        }
+        let v = probe_old_vault(&nb).unwrap();
+        let d = TempDir::new().unwrap();
+        let (mut s, _) = import(&v, None, Store::create(d.path().join("nb.folio"), StoreOptions::default()).unwrap());
+        let icon = s.page_tree().unwrap()[1].meta.emoji.clone();
+        if !there {
+            assert_eq!(icon, None);
+            continue;
+        }
+        let hash = s.list_attachments().unwrap()[0].hash.clone();
+        assert_eq!(icon, Some(format!("attachments/{hash}.png")));
+        assert_eq!(s.read_attachment(&hash).unwrap(), png);
+        assert_eq!(s.picture_icons().unwrap(), [icon.unwrap()]);
+        // nothing but the icon names it: it is kept, and other devices are sent it
+        s.gc_attachments_at(i64::MAX, std::time::Duration::ZERO).unwrap();
+        assert_eq!(s.sync_attachments_referenced().unwrap(), [hash.clone()]);
+        assert!(s.read_attachment(&hash).is_ok());
+        assert!(s.check_consistency().unwrap().is_empty());
+    }
+}
+
 /// Time and memory for a large old notebook (made with `tools/old-vault-fixtures/make.ps1
 /// -Large 2000`): `FOLIO_OLD_LARGE=<its folio_vaults/v0-large> cargo test --release -- --ignored`.
 #[test]

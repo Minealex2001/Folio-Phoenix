@@ -26,7 +26,7 @@ sha2 = "0.11"
 # Apache-2.0.
 # The same as the worker's.
 whisper-rs = { version = "=0.16.0", features = ["log_backend", "raw-api"], optional = true }
-sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"], optional = true }
+sherpa-onnx = { version = "=2.0.4", default-features = false, optional = true }
 # pyannote community-1 pipeline in native Rust (segmentation 3.0 + WeSpeaker ResNet34 + PLDA + VBx): the
 # worker's preferred speaker separation (`community1`, src/community1.rs) and the real-recording bench
 # (`--features diar-eval --example diareval`). Apache-2.0. `cpu` only: no ONNX Runtime, no CUDA, no
@@ -66,7 +66,11 @@ libc = "0.2"
 
 [features]
 whisper = ["dep:whisper-rs"]
-diar-spike = ["dep:sherpa-onnx"]
+# How it is linked is for whoever makes the program: `static` or `shared` of sherpa-onnx.
+sherpa = ["dep:sherpa-onnx"]
+# Voices told apart by how loud they are: the tests of others.
+fake-voices = []
+diar-spike = ["sherpa", "sherpa-onnx/shared"]
 community1 = ["dep:speakrs"]
 diar-eval = ["diar-spike", "community1"]
 

@@ -315,7 +315,18 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
         pen.strokeWidth = 1.2f
         c.drawPath(outline, pen)
         val b = n.picture?.let(picture)
-        if (b != null) {
+        // A web shows its picture over what it says of itself.
+        val half = n.kind == "link" && b != null
+        if (half) {
+            c.save()
+            c.clipPath(outline)
+            val t = RectF(r.left, r.top, r.right, r.top + r.height() * .56f)
+            c.clipRect(t)
+            val k = max(t.width() / b!!.width, t.height() / b.height)
+            c.drawBitmap(b, null, RectF(t.centerX() - b.width * k / 2, t.centerY() - b.height * k / 2, t.centerX() + b.width * k / 2, t.centerY() + b.height * k / 2), photo)
+            c.restore()
+        }
+        if (b != null && !half) {
             c.save()
             c.clipPath(outline)
             val k = max(r.width() / b.width, r.height() / b.height)
@@ -325,10 +336,10 @@ class BoardView(c: Context, private val still: Boolean) : View(c) {
             val bright = own?.let { (.2126f * Color.red(it) + .7152f * Color.green(it) + .0722f * Color.blue(it)) / 255f }
             val l = texts.getOrPut(n) {
                 StaticLayout.Builder.obtain(n.text, 0, n.text.length, TextPaint(words).apply { textSize = if (frame) 13f else 14f }, max(1, (n.width - 20).toInt()))
-                    .setAlignment(if (n.look == "rectangle") Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER).setMaxLines(max(1, ((n.height - 14) / 17).toInt())).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+                    .setAlignment(if (n.look == "rectangle") Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER).setMaxLines(max(1, (((if (n.kind == "link" && n.picture != null) n.height * .44f else n.height) - 14) / 17).toInt())).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
             }
             l.paint.color = if (bright == null || frame) paints.text else if (bright > .5f) 0xFF1F2420.toInt() else Color.WHITE
-            c.translate(n.x + 10, if (frame) n.y + 8 else if (n.look == "rectangle") n.y + 9 else n.y + (n.height - l.height) / 2)
+            c.translate(n.x + 10, if (frame) n.y + 8 else if (half) n.y + n.height * .56f + 7 else if (n.look == "rectangle") n.y + 9 else n.y + (n.height - l.height) / 2)
             l.draw(c)
         }
         c.restore()

@@ -185,6 +185,25 @@ pub fn write_web(out: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// The logos of the Microsoft Store package, by the names Windows looks for
+/// (https://learn.microsoft.com/windows/apps/design/iconography/app-icon-construction): each at its scales, and the one of
+/// the taskbar at its exact sizes, without the plate Windows would put behind it.
+pub fn write_store(out: &Path) -> Result<(), Error> {
+    std::fs::create_dir_all(out)?;
+    for (name, side) in [("Square44x44Logo", 44), ("Square150x150Logo", 150), ("StoreLogo", 50)] {
+        for scale in [100, 125, 150, 200, 400] {
+            std::fs::write(out.join(format!("{name}.scale-{scale}.png")), png((side * scale + 50) / 100)?)?;
+        }
+    }
+    for n in [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256] {
+        let data = png(n)?;
+        for plate in ["", "_altform-unplated", "_altform-lightunplated"] {
+            std::fs::write(out.join(format!("Square44x44Logo.targetsize-{n}{plate}.png")), &data)?;
+        }
+    }
+    Ok(())
+}
+
 /// Writes into `out`:
 /// - `folio.ico` (Windows: the installer's own icon);
 /// - `folio.png` (256 px: the AppImage's top-level icon);

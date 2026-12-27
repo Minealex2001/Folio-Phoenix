@@ -137,24 +137,16 @@ impl Onboarding {
 
     // -- the language, on the first screen -----------------------------------------------------------
 
-    /// «Sistema (…) | Español | English» in the corner of the welcome screen. Choosing one applies it at once
-    /// (this screen is drawn again in it) and is kept in the settings; the first one follows the system.
+    /// The language in the corner of the welcome screen: the system's, or one of Folio's. Choosing one applies it at
+    /// once (this screen is drawn again in it) and is kept in the settings; the first one follows the system.
     pub(super) fn language_picker(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.step != Step::Welcome || self.mode != Mode::FirstRun {
             return None;
         }
-        let mut options = vec![(folio_i18n::tr!("language-system", name = folio_i18n::system_lang().native_name()).into(), Some(IconName::Languages))];
-        options.extend(folio_i18n::Lang::ALL.iter().map(|l| (SharedString::from(l.native_name()), None)));
-        let chosen = match self.settings.language.as_deref().and_then(folio_i18n::Lang::from_code) {
-            None => 0,
-            Some(l) => 1 + folio_i18n::Lang::ALL.iter().position(|x| *x == l).unwrap_or(0),
-        };
-        // (a phone has no room for the system's: it is the one that comes chosen)
-        let all = usize::from(self.phone.is_none());
-        let chosen = if all == 1 { chosen } else { folio_i18n::Lang::ALL.iter().position(|x| *x == folio_i18n::lang()).unwrap_or(0) };
-        let options = options.split_off(1 - all);
-        let seg = Segmented::new("onb-language", options, chosen).on_select(parts::select(cx, move |this, i: usize, cx| {
-            let i = i + 1 - all;
+        let mut options: Vec<SharedString> = vec![folio_i18n::tr!("language-system", name = folio_i18n::system_lang().native_name()).into()];
+        options.extend(folio_i18n::Lang::ALL.iter().map(|l| SharedString::from(l.native_name())));
+        let chosen = self.settings.language.as_deref().and_then(folio_i18n::Lang::from_code).and_then(|l| folio_i18n::Lang::ALL.iter().position(|x| *x == l)).map_or(0, |i| i + 1);
+        let seg = folio_ui::Dropdown::new("onb-language", options, chosen).icon(IconName::Languages).on_select(parts::select(cx, move |this, i: usize, cx| {
             let code = i.checked_sub(1).and_then(|n| folio_i18n::Lang::ALL.get(n)).map(|l| l.code());
             this.choose_language(code, cx);
         }));

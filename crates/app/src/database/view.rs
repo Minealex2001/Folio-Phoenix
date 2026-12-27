@@ -736,19 +736,7 @@ impl DatabaseView {
 
     /// Values a new row gets in the shown view (what its filter asks for, when simple).
     pub(super) fn defaults_for_view(&self) -> Vec<(String, Value)> {
-        let mut out = Vec::new();
-        let Some(f) = self.db.as_ref().and_then(|d| d.active_view().filter.as_ref()) else { return out };
-        if f.logical != folio_core::database::Logic::And {
-            return out;
-        }
-        for c in &f.conditions {
-            if c.op == folio_core::database::FilterOp::Equals
-                && let Some(v) = &c.value
-            {
-                out.push((c.property_id.clone(), v.clone()));
-            }
-        }
-        out
+        self.db.as_ref().map(|d| d.active_view().defaults()).unwrap_or_default()
     }
 
     /// After &tr!("editor-db-ui-new"): the table edits the title; other views open the row.

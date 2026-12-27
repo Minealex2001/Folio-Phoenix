@@ -76,7 +76,7 @@ Options:
   --dir <path>          installation folder (default %LOCALAPPDATA%\\Programs\\<name>)
   --desktop-shortcut    also a shortcut on the desktop
   --no-start-menu       no Start menu shortcut
-  --lang es|en          language of the installer
+  --lang <code>         es, en, ca, eu, gl or pt: language of the installer
   --log <file>          write the log there (English, no personal data)
 
 Inno Setup's /VERYSILENT, /SILENT, /FOLIORELAUNCH=1 and /LOG=<file> are accepted; its other switches are ignored.

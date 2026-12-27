@@ -16,14 +16,22 @@ folio-cloud-proto = { path = "../cloud-proto" }
 folio-secrets = { path = "../secrets" }
 folio-llm = { path = "../llm" }
 folio-quill = { path = "../quill" }
+folio-mcp = { path = "../mcp" }
 folio-meeting = { path = "../meeting" }
+folio-connect = { path = "../connect" }
+folio-music = { path = "../music" }
+folio-pdf = { path = "../pdf" }
+folio-accounts = { path = "../accounts" }
 folio-interop = { path = "../interop" }
+folio-web = { path = "../web" }
+folio-weather = { path = "../weather" }
 folio-formula = { path = "../formula" }
 folio-update = { path = "../update" }
 folio-i18n.workspace = true
 folio-log.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 thiserror = "2"
 zeroize = "1"
@@ -34,10 +42,16 @@ uniffi = "0.33"
 
 # On a computer only when asked for (`--features whisper`): it takes long to compile.
 [target.'cfg(target_os = "android")'.dependencies]
-folio-meeting = { path = "../meeting", features = ["whisper"] }
+folio-meeting = { path = "../meeting", features = ["whisper", "sherpa"] }
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+folio-meeting = { path = "../meeting", features = ["fake-voices"] }
 
 [features]
 whisper = ["folio-meeting/whisper"]
+# With `--features whisper,sherpa` who speaks is told by sherpa-onnx here too.
+sherpa = ["folio-meeting/diar-spike"]
 
 [dev-dependencies]
 # The settings of the server, as its panel leaves them (`tests/cloud_quill.rs`).

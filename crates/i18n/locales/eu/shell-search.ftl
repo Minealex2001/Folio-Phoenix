@@ -1,0 +1,10 @@
+shell-search-graph-view = Grafo-ikuspegia
+shell-search-failed = Bilaketak huts egin du: { $error }
+shell-search-placeholder = Bilatu orriak eta blokeak…
+shell-search-footer = ↑ ↓ mugitzeko · Enter irekitzeko · Esc ixteko
+shell-search-type-to-search = Idatzi orrietan eta blokeetan bilatzeko
+shell-search-command = Komandoa
+shell-search-section = Atala
+shell-search-folder = Karpeta
+shell-search-ask-quill = Galdetu Quilli
+shell-search-ask-quill-typed = Galdetu Quilli: «{ $text }»

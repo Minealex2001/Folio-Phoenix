@@ -14,9 +14,16 @@ folio-i18n.workspace = true
 folio-log.workspace = true
 folio-core.workspace = true
 folio-store = { path = "../store" }
+# What a meeting recorded, for Quill Cloud to hear it (`hearing.rs`), and whose voice is whose (`voices.rs`).
+folio-meeting = { path = "../meeting" }
 folio-llm = { path = "../llm" }
+# Other apps' tools (`ext_mcp.rs`).
+folio-mcp = { path = "../mcp" }
 # Quill Cloud: the account it is asked with.
 folio-sync = { path = "../sync" }
+# Searching and reading the web (`web_turn.rs`).
+folio-web = { path = "../web" }
+zeroize = "1"
 folio-cloud-proto = { path = "../cloud-proto" }
 # Markdown from the model or an MCP client → blocks: the same reader as Markdown import (owner, 2026-12-15: one
 # importer, not two).
@@ -26,10 +33,6 @@ serde_json.workspace = true
 anyhow.workspace = true
 # Chunk hashes (already in the workspace lockfile through folio-store).
 sha2 = "0.11"
-
-# What a meeting recorded, for Quill Cloud to hear it (`hearing.rs`).
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-folio-meeting = { path = "../meeting" }
 
 [dev-dependencies]
 tempfile = "3"

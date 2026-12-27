@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android reads these itself, for its list of widgets: their names and the examples (w_s_). -->
+    <string name="w_today">Zereginak</string>
+    <string name="w_today_what">Zureak: koadernoka, egunka edo taula batekoak</string>
+    <string name="w_quill">Quill</string>
+    <string name="w_quill_what">Galdetu idatziz, argazki batekin edo hitz eginez</string>
+    <string name="w_make">Sortu</string>
+    <string name="w_make_what">Orria, zeregina, diktaketa, bilera edo argazkia</string>
+    <string name="w_agenda">Agenda</string>
+    <string name="w_agenda_what">Hurrengo egunetako gertaerak eta zereginak</string>
+    <string name="w_page">Orria</string>
+    <string name="w_page_what">Zure orri bat, beti begi-bistan, bere laukitxoekin</string>
+    <string name="w_full">Folio</string>
+    <string name="w_full_what">Zure eguna pantaila oso batean</string>
+    <string name="w_s_today">Gaur</string>
+    <string name="w_s_home">Etxea</string>
+    <string name="w_s_ask">Galdetu Quilli…</string>
+    <string name="w_s_new_page">Orria</string>
+    <string name="w_s_new_task">Zeregina</string>
+    <string name="w_s_dictate">Diktatu</string>
+    <string name="w_s_meeting">Bilera</string>
+    <string name="w_s_photo">Argazkia</string>
+    <string name="w_s_day">Ostirala 25</string>
+    <string name="w_s_count">2 gertaera · zeregin 1</string>
+    <string name="w_s_t1">Landareak ureztatu</string>
+    <string name="w_s_t2">Dentistari deitu</string>
+    <string name="w_s_t3">Bidaia-txartelak erosi</string>
+    <string name="w_s_e1">Familia-bazkaria</string>
+    <string name="w_s_e2">Leorekin deia</string>
+    <string name="w_s_page">Erosketa-zerrenda</string>
+    <string name="w_s_p1">Tomateak</string>
+    <string name="w_s_p2">Ogia</string>
+    <string name="w_s_p3">Kafea</string>
+    <string name="w_s_hello">Egun on</string>
+    <string name="w_s_hello2">Gaur 3 zeregin eta 2 gertaera dituzu</string>
+</resources>

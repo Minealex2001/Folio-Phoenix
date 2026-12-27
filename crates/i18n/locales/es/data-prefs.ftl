@@ -1,7 +1,16 @@
 data-prefs-bar-top = Arriba
 data-prefs-bar-float = Flotante
 data-prefs-bar-both = Las dos
-data-prefs-accent-green = Lima
+data-prefs-accent-green = Musgo
+data-prefs-accent-forest = Bosque
+data-prefs-accent-sea = Mar
+data-prefs-accent-indigo = Índigo
+data-prefs-accent-plum = Ciruela
+data-prefs-accent-rose = Rosa
+data-prefs-accent-brick = Teja
+data-prefs-accent-graphite = Grafito
+data-prefs-accent-system = Del sistema
+data-prefs-accent-own = Personalizado
 data-prefs-accent-amber = Ámbar
 data-prefs-accent-blue = Azul
 data-prefs-accent-violet = Violeta

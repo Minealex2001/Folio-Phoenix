@@ -245,7 +245,7 @@ impl Density {
 /// How narrow and how wide the user can make the sidebar.
 pub const SIDEBAR_RANGE: (f32, f32) = (200., 480.);
 /// The same for the side panel.
-pub const PANEL_RANGE: (f32, f32) = (280., 640.);
+pub const PANEL_RANGE: (f32, f32) = (280., 900.);
 
 const SERIF: &[&str] = &["Source Serif 4", "Source Serif 4 Variable", "Literata", "Newsreader", "Charter", "Georgia", "Cambria"];
 const SANS: &[&str] = &["Inter Variable Text", "Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Helvetica Neue", "Arial"];
@@ -279,7 +279,47 @@ pub fn mix(a: Hsla, base: Hsla, t: f32) -> Hsla {
     Rgba { r: l(a.r, b.r), g: l(a.g, b.g), b: l(a.b, b.b), a: 1. }.into()
 }
 
+/// How much `a` and `b` differ, from 1 to 21 (WCAG 2).
+pub fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let light = |c: Hsla| {
+        let c: Rgba = c.into();
+        let l = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * l(c.r) + 0.7152 * l(c.g) + 0.0722 * l(c.b)
+    };
+    let (a, b) = (light(a), light(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// `t` of the way from `a` to `b`, the alpha included.
+fn blend(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let (a, b): (Rgba, Rgba) = (a.into(), b.into());
+    let l = |x: f32, y: f32| x + (y - x) * t;
+    Rgba { r: l(a.r, b.r), g: l(a.g, b.g), b: l(a.b, b.b), a: l(a.a, b.a) }.into()
+}
+
 impl Tokens {
+    /// These tokens with their colours `t` of the way (0 to 1) from those of `from`: a change of theme or accent on
+    /// its way. All else (sizes, fonts) is already the new.
+    pub fn arriving(&self, from: &Tokens, t: f32) -> Tokens {
+        let mut n = self.clone();
+        macro_rules! colours {
+            ($($f:ident),*) => { $( n.$f = blend(from.$f, self.$f, t); )* };
+        }
+        colours!(
+            bg_window, bg_chrome, bg_content, surface_sunken, surface, surface_raised,
+            surface_hover, surface_raised_hover, chip, border_subtle, border, border_strong,
+            backdrop, text_strong, text, text_secondary, text_muted, text_faint,
+            accent, on_accent, accent_soft, accent_faint, accent_border, accent_highlight,
+            selection, accent_text, danger, danger_soft, danger_border, danger_text,
+            warning, warning_soft, warning_border, info, info_soft, info_border,
+            success, violet, focus_ring
+        );
+        for (n, (a, b)) in n.highlighters.iter_mut().zip(from.highlighters.iter().zip(&self.highlighters)) {
+            *n = blend(*a, *b, t);
+        }
+        n
+    }
+
     /// The sizes of what has a width of its own, for a phone `w` wide (`None`: those of a computer).
     pub fn set_phone(&mut self, w: Option<Pixels>) {
         self.phone = w;
@@ -535,6 +575,33 @@ impl Tokens {
         self.info_border = mix(self.info, base, 0.35);
     }
 
+    /// `rgb` (`0xRRGGBB`) as it reads here: lightened over dark and darkened over light, so that what is written with it
+    /// and over it can be read (4.5 to 1).
+    pub fn readable(&self, rgb: u32) -> Hsla {
+        let dark = self.appearance == Appearance::Dark;
+        let mut c = if dark { mix(hex(rgb), hex(0xffffff), 0.58) } else { hex(rgb) };
+        let over = hex(if dark { 0x161a0c } else { 0xffffff });
+        let by = if dark { 0.01 } else { -0.01 };
+        while contrast(c, over).min(contrast(c, self.bg_content)) < 4.5 && c.l + by > 0. && c.l + by < 1. {
+            c.l += by;
+        }
+        c
+    }
+
+    /// «OLED»: the dark look with its background off. What is raised over it still shows its edge.
+    pub fn set_oled(&mut self) {
+        self.bg_window = hex(0);
+        self.bg_chrome = hex(0);
+        self.bg_content = hex(0);
+        self.surface_sunken = hex(0x0a0a09);
+        self.surface = hex(0x0e0e0d);
+        self.surface_raised = hex(0x151614);
+        self.surface_hover = hex(0x1b1c19);
+        self.surface_raised_hover = hex(0x242522);
+        self.chip = hex(0x1e1f1c);
+        self.set_accent(self.accent);
+    }
+
     /// Family for page titles and headings, per the user's preference.
     pub fn title_family(&self) -> SharedString {
         match self.title_font {
@@ -592,6 +659,20 @@ pub fn set_reduce_motion(cx: &mut App, reduce: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_colour_can_be_read() {
+        for look in [Appearance::Light, Appearance::Dark] {
+            let t = Tokens::with_fonts(look, &[]);
+            for rgb in [0x000000, 0xffffff, 0xffee00, 0x0000ff, 0x5e7a2e, 0x55574f, 0xff0000] {
+                let mut t = t.clone();
+                let c = t.readable(rgb);
+                t.set_accent(c);
+                assert!(contrast(c, t.bg_content) >= 4.4 && contrast(c, t.on_accent) >= 4.4, "{rgb:06x}");
+            }
+        }
+        assert!((contrast(hex(0), hex(0xffffff)) - 21.).abs() < 0.01);
+    }
 
     #[test]
     fn sizes_grow_together() {

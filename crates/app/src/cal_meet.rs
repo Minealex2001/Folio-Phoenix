@@ -41,7 +41,7 @@ const LATE_MS: i64 = 5 * 60_000;
 /// «Seguir 15 min».
 const SNOOZE_MS: i64 = 15 * 60_000;
 /// The provider of Folio's own events.
-pub const PROVIDER_OWN: &str = "folio";
+pub use folio_quill::voices::{PROVIDER_OWN, attendees};
 
 // ------------------------------------------------------------------------------ the event
 
@@ -254,6 +254,8 @@ pub struct Links {
     /// The occurrence being recorded ([`EventRef::key`]), when the recording came from one.
     pub recording: Option<String>,
     pub calendars: Vec<CalChoice>,
+    /// Quill can be asked.
+    pub quill: bool,
 }
 
 impl Global for Links {}
@@ -267,9 +269,6 @@ pub fn links(cx: &App) -> Links {
 pub fn notes_dest(cx: &App) -> Dest {
     if crate::meeting_prefs::get(cx).cal_notes_new_tab { Dest::NewTab } else { Dest::Current }
 }
-
-/// How far from its old time a moved occurrence is looked for.
-const MOVED_DAYS: i64 = 60;
 
 /// A time taken out of a series with «Solo este» (moved or changed) becomes an event of its own, with a
 /// new id: the note made for that time follows it. Among `candidates` (calendar, id, data: events that
@@ -285,7 +284,7 @@ pub fn replacement<'a>(master: &ItemData, was: Wall, candidates: impl IntoIterat
         .into_iter()
         .filter(|(_, _, d)| d.rrule.is_none() && d.title.trim() == title)
         .map(|(cal, id, d)| (cal.to_string(), id.to_string(), d.start.to_wall(offset_at)))
-        .filter(|(_, _, start)| (start.day - was.day).abs() <= MOVED_DAYS)
+        .filter(|(_, _, start)| (start.day - was.day).abs() <= folio_quill::voices::MOVED_DAYS)
         .min_by_key(|(_, _, start)| (start.to_ms() - was.to_ms()).abs())
 }
 
@@ -299,7 +298,7 @@ fn note_index(store: &folio_store::Store) -> Result<NoteIndex> {
     for (page_id, m) in &metas {
         let Some(e) = &m.external else { continue };
         let Some(was) = e.start_ms.map(Wall::from_ms) else { continue };
-        let (from, to) = (was.day - MOVED_DAYS, was.day + MOVED_DAYS + 1);
+        let (from, to) = (was.day - folio_quill::voices::MOVED_DAYS, was.day + folio_quill::voices::MOVED_DAYS + 1);
         let found = if e.provider == PROVIDER_OWN {
             let Some(master) = store.cal_get_event(&e.id)? else { continue };
             let events = store.cal_events_between(from, to)?;
@@ -316,20 +315,6 @@ fn note_index(store: &folio_store::Store) -> Result<NoteIndex> {
         }
     }
     Ok(ix)
-}
-
-/// The people invited to the event a meeting came from (names to offer for its speakers). Folio's own
-/// events have none; an event no longer in the calendar gives none. Blocking.
-pub fn attendees(store: &folio_store::Store, e: &External) -> Vec<String> {
-    if e.provider == PROVIDER_OWN {
-        return Vec::new();
-    }
-    let Some(cal) = e.calendar.as_deref() else { return Vec::new() };
-    let items = match e.start_ms.map(Wall::from_ms) {
-        Some(w) => store.cal_source_items_between(w.day - MOVED_DAYS, w.day + MOVED_DAYS + 1),
-        None => store.cal_source_items_all(),
-    };
-    items.ok().into_iter().flatten().find(|(sid, it)| sid == cal && it.external_id == e.id).map(|(_, it)| it.data.attendees).unwrap_or_default()
 }
 
 // ------------------------------------------------------------------------------ what falls due
@@ -780,6 +765,18 @@ impl FolioApp {
 
     /// «Unirse y grabar» (with `join`) or «Grabar reunión»: one gesture opens the link, makes (or takes)
     /// the note and records. Without a model or devices the sheet opens instead, already filled in.
+    /// «Preparar con Quill»: a question of a chat of its own, with what the event says.
+    pub(crate) fn cal_meet_prepare(&mut self, ev: &EventRef, cx: &mut Context<Self>) {
+        let when = if ev.all_day { crate::clock::long_date(ev.start.day) } else { format!("{}, {}", crate::clock::long_date(ev.start.day), hm(ev.start.min)) };
+        let people = self.db.as_ref().and_then(|db| crate::opener::open_reader(db).ok()).map(|s| attendees(&s, &ev.external())).unwrap_or_default();
+        let mut q = tr!("cal-meet-prepare-ask", title = ev.title_text().as_str(), when = when.as_str());
+        if !people.is_empty() {
+            q = format!("{q}\n{}", tr!("cal-meet-prepare-people", people = people.join(", ").as_str()));
+        }
+        self.quill.hub.update(cx, |h, cx| h.new_chat(cx));
+        self.quill_ask(q, cx);
+    }
+
     pub(crate) fn cal_meet_record(&mut self, ev: EventRef, join: bool, cx: &mut Context<Self>) {
         if self.meet.busy() {
             self.toast_info(tr!("cal-meet-busy"), cx);
@@ -1053,8 +1050,10 @@ impl FolioApp {
 
     /// Put the links where the calendar and Ajustes read them; repaint the calendar when they changed.
     fn cal_meet_publish(&mut self, cx: &mut Context<Self>) {
+        let quill = self.quill_available(cx);
         let c = &mut self.calmeet;
         c.shown.busy = self.meet.busy();
+        c.shown.quill = quill;
         c.shown.recording = c.rec.as_ref().filter(|_| c.shown.busy).map(EventRef::key);
         if cx.try_global::<Links>() == Some(&c.shown) {
             return;

@@ -18,8 +18,11 @@ pub struct Bookmark {
     pub host: Option<String>,
     /// The address as stored.
     pub url: String,
-    /// `image` field: a remote picture to show beside the text.
+    /// `image` field: the picture to show beside the text, kept in the notebook when the bookmark was made here, or an
+    /// address (the old app).
     pub image: Option<String>,
+    /// `icon` field: the web's own, kept in the notebook.
+    pub icon: Option<String>,
 }
 
 impl Bookmark {
@@ -39,7 +42,7 @@ pub fn read(b: &DocBlock) -> Bookmark {
     let host = host_of(&url).map(|h| h.trim_start_matches("www.").to_string()).filter(|h| !h.is_empty());
     let text = b.source.trim();
     let title = if !text.is_empty() { text.to_string() } else { host.clone().unwrap_or_else(|| url.clone()) };
-    Bookmark { title, description: field(b, "description"), host, url, image: field(b, "image") }
+    Bookmark { title, description: field(b, "description"), host, url, image: field(b, "image"), icon: field(b, "icon") }
 }
 
 #[cfg(test)]

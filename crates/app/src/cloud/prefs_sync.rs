@@ -33,9 +33,9 @@ use crate::quill::keys::{self, KeyRef};
 use crate::quill::prefs::{CLOUD_ID, Connection, ENGINE_ID, QuillPrefs};
 
 /// Of `settings.json`.
-const APP: [&str; 20] = [
-    "appearance", "accent", "titleFont", "reduceMotion", "remoteImages", "linksOpen", "weekStart", "textBar", "pageEmbeds", "phoneBar", "phonePull", "sidebarNav", "railNames",
-    "browserSearch", "browserSearchServer", "language", "driveDeleteOriginalsOnUpload", "homeHeader/scene", "homeHeader/tint", "homeHeader/motion",
+const APP: [&str; 25] = [
+    "appearance", "accent", "titleFont", "reduceMotion", "remoteImages", "linksOpen", "weekStart", "textBar", "enterNewBlock", "pageEmbeds", "phoneBar", "phonePull", "sidebarNav", "railNames",
+    "browserSearch", "browserSearchServer", "language", "shortcuts", "driveDeleteOriginalsOnUpload", "homeHeader/scene", "homeHeader/tint", "homeHeader/motion", "homeParts", "homeLook", "homeWeather",
 ];
 /// Of `meetings.json`.
 const MEET: [&str; 17] = [
@@ -43,7 +43,7 @@ const MEET: [&str; 17] = [
     "calPrepMin", "calEndAsk", "calNotesNewTab", "callDetect", "callMuted",
 ];
 /// Of `quill.json`, those that are one value.
-const QUILL: [&str; 7] = ["enabled", "cloud/eu", "corner/shown", "corner/inRail", "web/enabled", "web/engine", "web/searxngUrl"];
+const QUILL: [&str; 9] = ["enabled", "tools", "instructions", "cloud/eu", "corner/shown", "corner/inRail", "web/enabled", "web/engine", "web/searxngUrl"];
 
 pub const LOOK: &str = "look";
 pub const AI: &str = "quill";
@@ -815,7 +815,9 @@ pub fn name_of(k: &str, v: &str, w: &str) -> String {
         "app/sidebarNav" => tr!("shell-settings-nav"),
         "app/railNames" => tr!("shell-settings-rail-names"),
         "app/browserSearch" | "app/browserSearchServer" => tr!("cloud-prefs-search"),
+        "app/enterNewBlock" => tr!("shell-settings-enter"),
         "app/language" => tr!("language-title"),
+        "app/shortcuts" => tr!("shell-settings-cat-shortcuts"),
         "app/driveDeleteOriginalsOnUpload" => tr!("cloud-prefs-drive"),
         "meet/retention" => tr!("meet-settings-keep-audio"),
         "meet/language" => tr!("meet-settings-language"),
@@ -828,10 +830,14 @@ pub fn name_of(k: &str, v: &str, w: &str) -> String {
         "meet/calNotesNewTab" => tr!("meet-settings-notes-tab"),
         "meet/callDetect" => tr!("meet-settings-detect"),
         "quill/enabled" => tr!("quillset-set-enable"),
+        "quill/tools" => tr!("quillset-set-tools"),
         "quill/corner/shown" => tr!("quillset-set-corner"),
         "quill/corner/inRail" => tr!("quillset-set-corner-where"),
         "quill/cloud/eu" => tr!("quillset-cloud-eu"),
+        "quill/instructions" => tr!("quillset-set-own"),
         "quill/active" => tr!("cloud-prefs-model"),
+        "app/homeWeather" => tr!("shell-home-part-weather"),
+        "app/homeParts" | "app/homeLook" => tr!("shell-home-arrange"),
         _ if k.starts_with("app/homeHeader/") => tr!("shell-settings-home-header"),
         _ if k.starts_with("meet/") => tr!("cloud-prefs-meetings"),
         _ if k.starts_with("quill/web/") => tr!("cloud-prefs-web"),
@@ -857,6 +863,7 @@ pub fn value_of(k: &str, v: &str) -> Option<String> {
             crate::prefs::AppearancePref::System => folio_i18n::tr_static!("shell-settings-theme-system"),
             crate::prefs::AppearancePref::Dark => folio_i18n::tr_static!("shell-settings-theme-dark"),
             crate::prefs::AppearancePref::Light => folio_i18n::tr_static!("shell-settings-theme-light"),
+            crate::prefs::AppearancePref::Oled => folio_i18n::tr_static!("shell-settings-theme-oled"),
         }),
         "app/accent" => words(app().accent.label()),
         "app/titleFont" => words(if app().title_font == folio_ui::TitleFont::Serif { "Serif" } else { "Sans" }),
@@ -867,6 +874,8 @@ pub fn value_of(k: &str, v: &str) -> Option<String> {
         "app/pageEmbeds" => words(if app().page_embeds_as_link { folio_i18n::tr_static!("shell-settings-embed-link") } else { folio_i18n::tr_static!("shell-settings-embed-inside") }),
         "app/homeHeader/scene" => words(app().home.scene.label()),
         "app/homeHeader/tint" => words(app().home.tint.label()),
+        "app/homeParts" => Some(app().home_parts.0.iter().map(|p| p.label()).collect::<Vec<_>>().join(" · ")),
+        "app/homeWeather" => app().home_weather.place.map(|p| p.name),
         "app/language" => Some(app().language.as_deref().and_then(folio_i18n::Lang::from_code).map_or_else(|| tr!("shell-settings-theme-system"), |l| l.native_name().to_string())),
         "app/browserSearch" => app().browser_engine().map(|b| b.name().to_string()),
         "meet/retention" => with_meet(&MeetingPrefs::default(), &one).map(|m| m.retention.label().to_string()),

@@ -30,6 +30,9 @@ zip = { version = "9.9", default-features = false, features = ["deflate-flate2-z
 printpdf = { version = "0.13", default-features = false, features = ["text_layout", "png", "jpeg", "gif", "webp", "bmp"] }
 # Pictures embedded in HTML as data: URIs. MIT OR Apache-2.0 (already in the lockfile).
 base64 = "0.22"
+# HTML files read as Markdown (the one `folio-web` uses). Apache-2.0. Old pages are not UTF-8: encoding_rs.
+htmd = "0.8"
+encoding_rs = "0.8"
 # Canvas blocks: SVG rasterised for PDF and PNG export. The resvg / tiny-skia gpui already brings in
 # (Cargo.lock), same features. resvg: Apache-2.0 OR MIT; tiny-skia: BSD-3-Clause.
 resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }

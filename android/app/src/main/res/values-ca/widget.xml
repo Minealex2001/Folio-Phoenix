@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android reads these itself, for its list of widgets: their names and the examples (w_s_). -->
+    <string name="w_today">Tasques</string>
+    <string name="w_today_what">Les teves: per llibreta, per dies o d’un tauler</string>
+    <string name="w_quill">Quill</string>
+    <string name="w_quill_what">Pregunta escrivint, amb una foto o parlant</string>
+    <string name="w_make">Crea</string>
+    <string name="w_make_what">Pàgina, tasca, dictat, reunió o foto</string>
+    <string name="w_agenda">Agenda</string>
+    <string name="w_agenda_what">Esdeveniments i tasques dels pròxims dies</string>
+    <string name="w_page">Pàgina</string>
+    <string name="w_page_what">Una de les teves, sempre a la vista, amb les seves caselles</string>
+    <string name="w_full">Folio</string>
+    <string name="w_full_what">El teu dia en una pantalla sencera</string>
+    <string name="w_s_today">Avui</string>
+    <string name="w_s_home">Casa</string>
+    <string name="w_s_ask">Pregunta a Quill…</string>
+    <string name="w_s_new_page">Pàgina</string>
+    <string name="w_s_new_task">Tasca</string>
+    <string name="w_s_dictate">Dicta</string>
+    <string name="w_s_meeting">Reunió</string>
+    <string name="w_s_photo">Foto</string>
+    <string name="w_s_day">Divendres 25</string>
+    <string name="w_s_count">2 esdeveniments · 1 tasca</string>
+    <string name="w_s_t1">Regar les plantes</string>
+    <string name="w_s_t2">Trucar al dentista</string>
+    <string name="w_s_t3">Comprar els bitllets</string>
+    <string name="w_s_e1">Dinar en família</string>
+    <string name="w_s_e2">Trucada amb en Leo</string>
+    <string name="w_s_page">Llista de la compra</string>
+    <string name="w_s_p1">Tomàquets</string>
+    <string name="w_s_p2">Pa</string>
+    <string name="w_s_p3">Cafè</string>
+    <string name="w_s_hello">Bon dia</string>
+    <string name="w_s_hello2">Avui tens 3 tasques i 2 esdeveniments</string>
+</resources>

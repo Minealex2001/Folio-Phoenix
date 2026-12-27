@@ -73,7 +73,7 @@ impl<'a> ExtSink<'a> {
                 };
                 let seeded = built.is_some();
                 let doc = built.unwrap_or_else(io::new_doc);
-                doc.set_peer_id(self.peer)?;
+                io::write_as(self.conn, id, &doc, self.peer)?;
                 let vv_before = doc.oplog_vv();
                 (Loaded { id: id.to_string(), doc, generation: 0, new: true, vv_before }, seeded)
             }
@@ -105,7 +105,7 @@ pub(crate) fn ensure(conn: &Connection, cache: &mut Cache, peer: u64, id: &str) 
         .query_row([block, if shape == Shape::Database { "database" } else { "canvas" }], |r| r.get(0))
         .ok();
     let Some(doc) = text.as_deref().map(|t| genesis(id, shape, t)).transpose()?.flatten() else { return Ok(None) };
-    doc.set_peer_id(peer)?;
+    io::write_as(conn, id, &doc, peer)?;
     let vv_before = doc.oplog_vv();
     let mut l = Loaded { id: id.to_string(), doc, generation: 0, new: true, vv_before };
     io::save_local(conn, &mut l)?;

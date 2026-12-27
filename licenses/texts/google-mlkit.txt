@@ -1,0 +1,5 @@
+ML Kit and Google Play services are distributed by Google under their own terms:
+
+https://developers.google.com/ml-kit/terms
+https://developer.android.com/studio/terms
+https://developers.google.com/terms

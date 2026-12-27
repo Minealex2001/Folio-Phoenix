@@ -5,6 +5,8 @@
 
 pub mod attachments;
 pub mod backup;
+pub mod backup_far;
+pub mod backup_prefs;
 mod bulk;
 mod calendar;
 mod crdt;
@@ -12,15 +14,18 @@ pub mod crypto;
 pub mod dateparse;
 pub mod fs;
 pub mod history;
+pub mod history_diff;
 pub mod graph_layout;
 pub mod graph_model;
 pub mod hlc;
 pub mod links;
+pub mod maintenance;
 pub mod order;
 pub mod queries;
 pub mod schema;
 pub mod search;
 pub mod readable;
+pub mod rescue;
 pub mod roles;
 pub mod synth;
 
@@ -36,6 +41,12 @@ mod quill_share;
 mod history_share;
 mod secrets;
 mod sections;
+mod synced;
+mod talk;
+mod templates;
+pub use synced::{SYNC_GROUP, new_sync_group};
+pub use talk::{About, QUOTE_MAX, Said, TALK_MAX, Thread, Unread};
+pub use templates::{TEMPLATE_PAGES_MAX, TemplateBody, TemplateInfo, TemplatePage, template_from_file, template_to_file};
 pub use sections::{FIRST_SECTION, first_section_name};
 mod store;
 mod trash;
@@ -65,7 +76,7 @@ pub use quill::{
 pub use history_share::{CloudVersion, CloudVersionChange, KV_VERSION_DAYS};
 pub use quill_share::{INDEX_HOLD_MS, IndexPage};
 pub use quill_memory::{
-    CHANGE_APPLIED, CHANGE_CONFLICT, CHANGE_UNDONE, MEMORY_DELETED_KEEP_MS, MEMORY_SRC_CHAT, MEMORY_SRC_MANUAL, MEMORY_SRC_MEETING, MEMORY_SRC_PAGE, QuillChange,
+    CHANGE_APPLIED, CHANGE_CONFLICT, CHANGE_UNDONE, MEMORY_DELETED_KEEP_MS, MEMORY_SRC_CHAT, MEMORY_SRC_IMPORT, MEMORY_SRC_MANUAL, MEMORY_SRC_MEETING, MEMORY_SRC_PAGE, QuillChange,
     QuillMemory, QuillMemoryFilter, QuillNewChange, QuillNewMemory, QuillPageInfo,
 };
 pub use voices::{LEARNING_MEETINGS, MeetingVoice, NameAs, Named, NewMeetingVoice, VOICE_KNOWN, VOICE_NAMED, VOICE_NEW, VOICE_PROPOSED, VOICE_SHORT, Voice, VoicesUndo};

@@ -8,6 +8,8 @@ description = "Folio Cloud sync engine without UI: accounts and keys, outbox, se
 [dependencies]
 folio-cloud-proto = { path = "../cloud-proto" }
 folio-store = { path = "../store" }
+# The WebDAV of the backups (far.rs).
+folio-core = { path = "../core" }
 # The system keychain (account key, session, device key, member keys).
 folio-secrets = { path = "../secrets" }
 # The language the server writes to the person in.
@@ -60,7 +62,6 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
-folio-core = { path = "../core" }
 tempfile = "3"
 rcgen = { version = "0.14", default-features = false, features = ["pem", "aws_lc_rs"] }
 

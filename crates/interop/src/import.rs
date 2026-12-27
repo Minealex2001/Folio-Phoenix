@@ -117,6 +117,7 @@ pub struct Prepared {
     pub(crate) under_parent: bool,
     _unpacked: Unpacked,
     _onenote: crate::onenote::Converted,
+    _inline: Option<TempDir>,
     fixups: Vec<Fixup>,
     /// Blocks (page, index) with links to a block or a heading still as placeholders, and the `^id` marks
     /// they may point at: (page, lower-case id) → block index.
@@ -159,6 +160,7 @@ const PENDING: &str = "folio-pending-asset:";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileKind {
+    /// Markdown, plain text or a web page (`htmlin.rs`).
     Md,
     Csv,
     /// A JSON Canvas file (`.canvas`): a page with a canvas block.
@@ -168,7 +170,7 @@ pub(crate) enum FileKind {
 
 pub(crate) fn kind_of(name: &str) -> FileKind {
     let l = name.to_ascii_lowercase();
-    if l.ends_with(".md") || l.ends_with(".markdown") || l.ends_with(".txt") {
+    if l.ends_with(".md") || l.ends_with(".markdown") || l.ends_with(".txt") || crate::htmlin::is_html(&l) {
         FileKind::Md
     } else if l.ends_with(".csv") {
         FileKind::Csv
@@ -233,7 +235,21 @@ pub(crate) fn scan(root: &Path, limits: &Limits, notes: &mut Tally) -> Result<So
             }
         }
     }
+    // Among notes, a web page is a file they link to (an attachment of Notion or Obsidian), not a note.
+    let web = |p: &[String]| p.last().is_some_and(|n| crate::htmlin::is_html(n));
+    if src.obsidian.is_some() || src.files.iter().any(|(p, k)| *k != FileKind::Other && !web(p)) {
+        for (p, k) in &mut src.files {
+            if web(p) {
+                *k = FileKind::Other;
+            }
+        }
+    }
     Ok(src)
+}
+
+/// A page of the import by its name alone (a web page may be a file next to the notes).
+fn note_name(name: &str) -> bool {
+    kind_of(name) != FileKind::Other && !crate::htmlin::is_html(name)
 }
 
 /// `Title 0123456789abcdef0123456789abcdef` → `Title` (Notion's file and folder names).
@@ -289,6 +305,9 @@ struct Index {
     by_stem: HashMap<String, usize>,
     by_name: HashMap<String, (usize, Vec<String>)>,
     old_ids: HashMap<String, String>,
+    /// Pictures that were inside web pages, as files of `inline_dir`.
+    inline: Vec<PathBuf>,
+    inline_dir: Option<TempDir>,
 }
 
 /// The tags of a front-matter value: a list (items as text) or a string of tags separated by
@@ -347,11 +366,14 @@ struct Planner<'a> {
     transparent: Vec<(usize, Vec<String>)>,
     /// Notes already added as the page of their folder (a note named like its folder).
     done: std::collections::HashSet<String>,
+    /// Where temporary files go.
+    temp: Option<&'a Path>,
 }
 
 impl Planner<'_> {
     fn read_text(&mut self, abs: &Path, name: &str) -> Option<String> {
         match crate::zipx::read_limited(abs, self.limits.max_text_bytes) {
+            Ok(b) if crate::htmlin::is_html(name) => Some(crate::htmlin::decode(&b)),
             Ok(b) => Some(String::from_utf8_lossy(&b).into_owned()),
             Err(_) => {
                 self.report.skipped.add(&tr!("store-import-note-text-too-big"), Some(name));
@@ -360,12 +382,39 @@ impl Planner<'_> {
         }
     }
 
+    fn save_pictures(&mut self, pictures: Vec<(&'static str, Vec<u8>)>, first: usize) -> std::io::Result<Vec<PathBuf>> {
+        if self.index.inline_dir.is_none() {
+            let d = self.temp.map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir).join(format!("folio-import-{}", uuid::Uuid::new_v4().simple()));
+            fs::create_dir_all(&d)?;
+            self.index.inline_dir = Some(TempDir(d));
+        }
+        let dir = self.index.inline_dir.as_ref().map(|d| d.0.clone()).unwrap_or_default();
+        crate::htmlin::save(pictures, &dir, first)
+    }
+
     fn add_md(&mut self, s: usize, src: &Source, rel: &[String], parent: Option<usize>) -> Option<usize> {
         let name = rel.last()?.clone();
         let mut abs = src.root.clone();
         abs.extend(rel);
-        let text = self.read_text(&abs, &name)?;
-        let (fm, body) = frontmatter::split(&text);
+        let mut text = self.read_text(&abs, &name)?;
+        let mut html_title = None;
+        if crate::htmlin::is_html(&name) {
+            let page = crate::htmlin::read(&text);
+            html_title = page.title;
+            text = page.markdown;
+            // (their numbers in this page, after those of the pages before it)
+            let first = self.index.inline.len();
+            for n in (0..page.pictures.len()).rev() {
+                text = text.replace(&format!("({}{n})", crate::htmlin::INLINE), &format!("({}{})", crate::htmlin::INLINE, first + n));
+            }
+            if !page.pictures.is_empty() {
+                match self.save_pictures(page.pictures, first) {
+                    Ok(v) => self.index.inline.extend(v),
+                    Err(e) => folio_log::warn("import: could not keep the pictures of a web page", &[("error", folio_log::err(&e))]),
+                }
+            }
+        }
+        let (fm, body) = if html_title.is_some() || crate::htmlin::is_html(&name) { (Default::default(), text.as_str()) } else { frontmatter::split(&text) };
         let vault = src.obsidian.is_some();
         let mut inline_tags = Vec::new();
         // Excalidraw (`X.excalidraw.md`): its JSON is not readable without the plugin; the page shows the
@@ -400,7 +449,7 @@ impl Planner<'_> {
         };
         let (stem, notion) = strip_notion_id(stem_of(&name));
         self.report.notion |= notion;
-        let fm_title = fm.get("title").and_then(Value::as_str).map(str::to_string);
+        let fm_title = html_title.or_else(|| fm.get("title").and_then(Value::as_str).map(str::to_string));
         let mut extra = match fm.get("folio") {
             Some(Value::Object(m)) => m.clone(),
             _ => Map::new(),
@@ -460,7 +509,8 @@ impl Planner<'_> {
             src: s,
             dir: rel[..rel.len() - 1].to_vec(),
             body: Body::Md(body.into_owned()),
-            has_fm_title: fm_title.is_some(),
+            // (a web page says its title twice, as `<title>` and as its first heading)
+            has_fm_title: fm_title.is_some() && !crate::htmlin::is_html(&name),
             notion,
             fm_props,
         });
@@ -809,6 +859,10 @@ impl Links<'_> {
         if !canon.starts_with(&self.src.root_canon) {
             return None;
         }
+        Some(self.keep(canon))
+    }
+
+    fn keep(&mut self, canon: PathBuf) -> Target {
         let n = match self.assets.by_path.get(&canon) {
             Some(&n) => n,
             None => {
@@ -817,7 +871,7 @@ impl Links<'_> {
                 self.assets.list.len() - 1
             }
         };
-        Some(Target::Asset { address: format!("{PENDING}{n};"), hash: Some(format!("pending:{n}")) })
+        Target::Asset { address: format!("{PENDING}{n};"), hash: Some(format!("pending:{n}")) }
     }
 
     fn lookup(&mut self, parts: Vec<String>) -> Option<Target> {
@@ -835,7 +889,7 @@ impl Links<'_> {
             }
             // A Notion page that is not imported is not a file to attach, nor is a canvas that was
             // not imported (a Folio export's: the page carries it).
-            if (self.notion || p.last().is_some_and(|n| kind_of(n) == FileKind::Canvas)) && p.last().is_some_and(|n| kind_of(n) != FileKind::Other) {
+            if (self.notion || p.last().is_some_and(|n| kind_of(n) == FileKind::Canvas)) && p.last().is_some_and(|n| note_name(n)) {
                 continue;
             }
             if let Some(t) = self.asset(p) {
@@ -847,7 +901,7 @@ impl Links<'_> {
 
     /// Why a link to `parts` (a page file of a Notion export) leads nowhere.
     fn missing(&self, parts: &[String], outside: bool) -> Target {
-        if !self.notion || parts.last().is_none_or(|n| kind_of(n) == FileKind::Other) {
+        if !self.notion || parts.last().is_none_or(|n| !note_name(n)) {
             return Target::Drop;
         }
         let mut abs = self.src.root.clone();
@@ -920,6 +974,9 @@ impl Links<'_> {
                 Some(new) => Target::Page(new.clone()),
                 None => Target::Url(d.to_string()),
             };
+        }
+        if let Some(p) = d.strip_prefix(crate::htmlin::INLINE).and_then(|n| self.index.inline.get(n.parse::<usize>().ok()?)).cloned() {
+            return self.keep(p);
         }
         let scheme = d.find(':').is_some_and(|i| d[..i].chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)) && i > 1);
         if scheme || d.starts_with(['/', '\\']) || d.get(1..2) == Some(":") || d.is_empty() {
@@ -1062,10 +1119,10 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     }
     let total: usize = sources.iter().map(|s| s.files.iter().filter(|f| f.1 != FileKind::Other).count()).sum();
     if total == 0 {
-        bail!("no se encontró ninguna nota (archivos .md, .markdown, .txt o .csv)");
+        bail!("{}", tr!("store-import-err-no-notes"));
     }
     progress.stage(&tr!("store-import-stage-reading"), total);
-    let mut pl = Planner { plans: Vec::new(), index: Index::default(), limits: &opts.limits, report: &mut report, skip: Vec::new(), transparent: Vec::new(), done: Default::default() };
+    let mut pl = Planner { plans: Vec::new(), index: Index::default(), limits: &opts.limits, report: &mut report, skip: Vec::new(), transparent: Vec::new(), done: Default::default(), temp: opts.temp_dir.as_deref() };
     let mut wrappers: Vec<usize> = Vec::new();
     let mut add_wrapper = |pl: &mut Planner, origin: &Path| {
         let title = match (&opts.wrapper_title, wrappers.is_empty()) {
@@ -1329,7 +1386,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
         }
     }
     let wrappers = wrappers.iter().map(|&w| plans[w].id.clone()).collect();
-    Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, _onenote: onenote, fixups, link_fixups, anchors, t0 })
+    Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, _onenote: onenote, _inline: index.inline_dir, fixups, link_fixups, anchors, t0 })
 }
 
 /// A canvas of a Folio export: its page cards point at the pages' new ids.

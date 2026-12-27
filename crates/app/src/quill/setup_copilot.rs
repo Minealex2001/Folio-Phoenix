@@ -24,7 +24,6 @@ use gpui::{AnyElement, Context, FontWeight, div};
 use super::backend;
 use super::service::QuillHub;
 use super::setup::{busy_line, line};
-use super::view::run_blocking;
 
 /// Where Copilot's install is explained (read 2026-12-15).
 const INSTALL_DOCS: &str = "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli";

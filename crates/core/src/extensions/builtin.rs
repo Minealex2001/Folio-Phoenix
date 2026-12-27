@@ -102,9 +102,9 @@ fn block_types(lang: Lang) -> Vec<BlockTypeDesc> {
         block(lang, "column_list", &[], "columns columnas", caps("cu", Json)),
         block(lang, "template_button", &[], "template plantilla", caps("cu", Json)),
         block(lang, "meeting_note", &[], "meeting reunion", caps("", Json)),
-        block(lang, "child_page", &[], "page subpagina", caps("", Opaque)),
-        block(lang, "toc", &[], "toc indice", caps("u", None)),
-        block(lang, "breadcrumb", &[], "breadcrumb ruta", caps("u", None)),
+        block(lang, "child_page", &[], "page subpagina", caps("c", Opaque)),
+        block(lang, "toc", &[], "toc indice", caps("cu", None)),
+        block(lang, "breadcrumb", &[], "breadcrumb ruta", caps("cu", None)),
         block(lang, "spotify", &[], "spotify", caps("", Link)),
         block(lang, "systemMedia", &[], "media musica", caps("", Opaque)),
     ]
@@ -157,9 +157,15 @@ fn commands(lang: Lang) -> Vec<CommandDesc> {
         command(lang, "drive", "drive archivos files carpetas folders adjuntos almacenamiento", Advanced, insert("drive")),
         command(lang, "columns", "columns columnas column_list layout lado", Advanced, insert("column_list")),
         command(lang, "template-button", "template button plantilla boton insertar repetir", Advanced, insert("template_button")),
+        command(lang, "child-page", "page subpagina subpage pagina nueva hija", Advanced, insert("child_page")),
+        command(lang, "synced", "synced sync sincronizado sincronizar bloque block mismo varias paginas copia", Advanced, CommandTarget::Action),
+        command(lang, "toc", "toc indice contents contenidos tabla titulos", Advanced, insert("toc")),
+        command(lang, "breadcrumb", "breadcrumb migas ruta navegacion path", Advanced, insert("breadcrumb")),
+        command(lang, "mention-page", "mention mencionar pagina page enlace link", Inline, CommandTarget::Action),
         command(lang, "insert-date", "date fecha hoy today", Inline, CommandTarget::Inline),
         command(lang, "inline-equation", "inline equation ecuacion linea formula latex math matematicas tex katex", Inline, CommandTarget::Inline),
         command(lang, "duplicate-previous", "duplicate duplicar copiar", Inline, CommandTarget::Action),
+        command(lang, "convert", "convert turn convertir cambiar tipo", Inline, CommandTarget::Action),
         // Quill inside the editor: the host offers them only while Quill is on.
         command(lang, "quill", "quill ia ai asistente escribir redactar", Advanced, CommandTarget::Action),
         command(lang, "quill-image", "quill imagen image crear create dibujar draw picture foto ia ai", Media, CommandTarget::Action),
@@ -181,8 +187,8 @@ fn importers(lang: Lang) -> Vec<ImporterDesc> {
             ids::IMPORT_MARKDOWN,
             &msg(lang, "shell-ext-import-markdown-label"),
             &msg(lang, "shell-ext-import-markdown-desc"),
-            &["md", "markdown", "txt", "canvas"],
-            &["text/markdown", "text/plain"],
+            &["md", "markdown", "txt", "html", "htm", "canvas"],
+            &["text/markdown", "text/plain", "text/html"],
             false,
         ),
         imp(
@@ -238,6 +244,7 @@ fn exporters(lang: Lang) -> Vec<ExporterDesc> {
         ),
         exp(ids::EXPORT_HTML, &msg(lang, "shell-ext-export-html-label"), &msg(lang, "shell-ext-export-html-desc"), "html", "text/html"),
         exp(ids::EXPORT_PDF, &msg(lang, "shell-ext-export-pdf-label"), &msg(lang, "shell-ext-export-pdf-desc"), "pdf", "application/pdf"),
+        exp(ids::EXPORT_TEXT, &msg(lang, "shell-ext-export-text-label"), &msg(lang, "shell-ext-export-text-desc"), "txt", "text/plain"),
     ]
 }
 
