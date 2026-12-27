@@ -310,8 +310,8 @@ cd android
 La de depuración es **Folio Nightly** (`app.folio.nightly`): otra app, con sus datos y el servidor de pruebas. `release` es `app.folio`.
 
 - Pruebas del núcleo: `cargo build -p folio-cloud` y `cargo test -p folio-mobile` (dos teléfonos contra un servidor de verdad).
-- Release: cada Nightly, Beta y Estable lleva `…-android-arm64.apk` (Actions › Release; «Sistemas» `android` para solo esto). Sin la clave de
-  abajo, cada Nightly va firmada con otra y hay que desinstalar la anterior; una Beta o una Estable no se publica para Android.
+- Release: cada Nightly, Beta y Estable lleva `…-android-arm64.apk` (Actions › Release; «Sistemas» `android` para solo esto). Todas,
+  también la Nightly, van firmadas con la clave de abajo: sin ella no se publica nada para Android, y se comprueba que es esa (`tools/ci/android-signed.sh`).
 - CI: Actions › CI con «Sistemas» `android`. Deja el APK (`folio-android`) y las capturas (`android-pictures`).
 
 ## Passkeys y enlaces
@@ -321,7 +321,7 @@ la PRF se saca de la respuesta en Rust y no llega al servidor. Android solo deja
 firma dice ese dominio en `/.well-known/assetlinks.json`; el servidor, además, solo acepta el origen `android:apk-key-hash:…` de esa firma. Si falta
 algo de eso, la app no enseña las passkeys (`folio_sync::passkey::for_android`), y el enlace de una invitación abre el navegador.
 
-Lo que hace falta, una vez creada la clave (abajo):
+Lo que hace falta (la clave se creó el 2026-12-27 y su huella ya está en el paso 1):
 
 1. La huella, que es pública: `keytool -list -keystore folio.p12`, la línea SHA-256. Va en `crates/cloud-server/android-cert.txt`.
 2. Una imagen nueva del servidor. Uno propio de pruebas puede añadir otra con `--android-cert <huella>`.
@@ -336,7 +336,7 @@ La clave de las versiones es una y para siempre: Android no actualiza una app fi
 Actions, nunca en el repositorio. Gradle la toma de `FOLIO_ANDROID_KEYSTORE` (ruta del fichero, alias `folio`) y `FOLIO_ANDROID_KEYSTORE_PASSWORD`.
 Sin ella, solo se puede instalar la de depuración, que se firma con una clave de cada máquina: para poner encima la de otra hay que desinstalar antes.
 
-Crearla, una sola vez, en el PC del dueño (`keytool` viene con cualquier Java; pide la contraseña, que no se escribe en la orden):
+Creada por el dueño el 2026-12-27, con los dos secretos puestos. Así se hizo, una sola vez, en su PC (`keytool` viene con cualquier Java; pide la contraseña, que no se escribe en la orden):
 
 ```
 keytool -genkeypair -storetype PKCS12 -keystore folio.p12 -alias folio -keyalg RSA -keysize 4096 -validity 10950 -dname "CN=Folio"

@@ -47,9 +47,6 @@ if [ "$NOW" != "$GITHUB_SHA" ]; then
     echo "\`folio-cloud-*\` es el servidor, no la aplicación:"
     echo "- Con Docker (un NAS): importa \`folio-cloud-docker-amd64.tar\` (o \`-arm64\`) y pega \`folio-cloud-docker-propio-compose.yml\`."
     echo "- Sin Docker, como servicio: \`folio-cloud-linux-*.tar.gz\` y \`folio-cloud-windows-x64.zip\`. No son imágenes de Docker."
-    if [ "$CHANNEL" = nightly ] && [ "${ANDROID_SIGNED:-}" != true ]; then
-      echo "Android: para instalar esta Nightly hay que desinstalar antes la anterior, y se pierde lo que no esté sincronizado."
-    fi
     [ -z "$KEPT" ] || echo "Sin compilar en esta versión, se quedan los de la Nightly anterior:$KEPT."
     echo
     if [ -n "$PREV" ] && [ "$CHANNEL" = nightly ]; then

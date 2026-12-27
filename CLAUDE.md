@@ -236,8 +236,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Android con el marco de la maqueta (2026-12-24): secciones, árbol, paleta, pestañas, panel, editor y gestos; ajustes del teléfono en `Likes.kt`. Las pantallas se ven sin
   emulador con `Pictures.kt` (`docs/FOLIO_MOVIL.md`). `dateparse` vive ahora en `folio-store`; las favoritas, en los ajustes de la libreta (`notebook_prefs::favorites`).
   Avisos de tareas y sincronizar en segundo plano: `Reminders.kt` y `Meanwhile.kt`.
-  Actualizador de Android (dueño, 2026-12-26; `crates/mobile/src/update.rs`, `Renew.kt`; `docs/ACTUALIZACIONES.md`, «Android»): el mismo índice firmado; no avisa hasta que exista
-  la clave de firma `FOLIO_ANDROID_KEY`. Sin probar en un teléfono.
+  Actualizador de Android (dueño, 2026-12-26; `crates/mobile/src/update.rs`, `Renew.kt`; `docs/ACTUALIZACIONES.md`, «Android»): el mismo índice firmado; la
+  clave de firma `FOLIO_ANDROID_KEY` la creó el dueño el 2026-12-27; todas las versiones, también la Nightly, van con ella (`tools/ci/android-signed.sh`). Sin probar en un teléfono.
   Lienzo con lápiz (2026-12-24, `BoardView.kt`, `crates/mobile/src/draw.rs`): presión, goma, botón del S Pen; el grosor sale de `Stroke::widths`. Desde el móvil también se
   añaden y cambian tarjetas (`CanvasAct`), con paletas y color a medida. Sin «Nota» en el «+»: solo Página y Tarea (dueño, 2026-12-24).
   En un campo de texto nada propio dentro de lo que se escribe: descoloca la escritura a mano de Samsung (`Pictures.handwriting`).
@@ -289,8 +289,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   **Asistente del teléfono** (dueño, 2026-12-24, maqueta `crates/ui/mockup/asistente/`): `Assistant.kt`, `Hands.kt`, `ui/Assistant.kt`; lo que se dice lo entiende
   `crates/mobile/src/orders.rs` sin modelo (linterna, llamar, alarma…). No puede servir solo para la libreta: también maneja el teléfono. Sin probar en un teléfono.
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de
-  invitación que abren la app (`passkey.rs`, `Passkeys.kt`): solo cuando el servidor conoce la firma de Folio (`crates/cloud-server/android-cert.txt`, vacío hasta
-  que el dueño cree la clave; pasos en `docs/FOLIO_MOVIL.md`). Sin probar en un teléfono.
+  invitación que abren la app (`passkey.rs`, `Passkeys.kt`): solo cuando el servidor conoce la firma de Folio (`crates/cloud-server/android-cert.txt`, con su
+  huella desde el 2026-12-27; pasos en `docs/FOLIO_MOVIL.md`). Sin probar en un teléfono.
   **Clave de cuenta nueva al quitar un equipo** (dueño, 2026-12-25; `cloud-proto/src/renew.rs`, `sync/src/ring.rs`, `cloud-server/src/rotate.rs`, migración 19): lo
   que se selle con la clave de cuenta se abre con `Ring::keys` (la de ahora y las anteriores) y se sella solo con la de ahora; una identidad ajena se compara
   siguiendo su cadena (`Lines`), nunca a secas.

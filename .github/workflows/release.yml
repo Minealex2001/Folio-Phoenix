@@ -683,10 +683,8 @@ jobs:
           if [ -n "$KEY" ]; then
             printf %s "$KEY" | base64 -d > "$RUNNER_TEMP/folio.p12"
             export FOLIO_ANDROID_KEYSTORE="$RUNNER_TEMP/folio.p12"
-          elif [ "$FOLIO_CHANNEL" = nightly ]; then
-            echo "::warning::No FOLIO_ANDROID_KEY: signed with a key of this machine, so the next nightly will not install over this one (docs/FOLIO_MOVIL.md, «Firma»)."
           elif [ "$GITHUB_REF" = refs/heads/master ]; then
-            echo "::error::No FOLIO_ANDROID_KEY: a beta or a stable for Android cannot be published without it (docs/FOLIO_MOVIL.md, «Firma»)."
+            echo "::error::No FOLIO_ANDROID_KEY: nothing for Android is published without it, not even a nightly: it would not install over the one people have (docs/FOLIO_MOVIL.md, «Firma»)."
             exit 1
           fi
           unset KEY
@@ -708,9 +706,7 @@ jobs:
           id=app.folio; [ "$FOLIO_CHANNEL" != nightly ] || id=app.folio.nightly
           grep -q "^package: name='$id' versionCode='$FOLIO_VERSION_CODE' versionName='${{ needs.meta.outputs.shown }}'" "$RUNNER_TEMP/badging.txt" || fail "the APK says another name or version"
           unzip -l "$A" | grep -q "lib/arm64-v8a/libfolio_mobile.so" || fail "the APK has no core"
-          if "$tools/apksigner" verify --print-certs "$A"; then echo "ok: signed"
-          elif [ "$GITHUB_REF" = refs/heads/master ]; then fail "the APK is not signed"
-          else echo "::notice::The APK is not signed."; fi
+          if [ "$ANDROID_SIGNED" = true ]; then tools/ci/android-signed.sh "$A"; else echo "::notice::Not signed with Folio's key."; fi
       - uses: actions/upload-artifact@v7
         with:
           name: android

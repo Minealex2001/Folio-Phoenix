@@ -456,6 +456,7 @@ jobs:
           unset KEY
           ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest -Pfolio.abis=arm64-v8a,x86_64
           rm -f "$RUNNER_TEMP/folio.p12"
+          if [ -n "${FOLIO_ANDROID_KEYSTORE:-}" ]; then ../tools/ci/android-signed.sh app/build/outputs/apk/debug/app-debug.apk; fi
       - name: Folio Cloud
         run: cargo build --locked -p folio-cloud
       - name: The whole way, on the emulator

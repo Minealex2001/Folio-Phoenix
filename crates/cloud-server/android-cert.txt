@@ -1,1 +1,2 @@
 # SHA-256 of the certificate Folio for Android is signed with (docs/FOLIO_MOVIL.md, «Firmar»). It is public.
+46:E5:E2:66:3A:2F:90:43:A0:CC:43:4A:4B:64:8A:A1:57:25:01:59:65:F3:D9:C5:4F:91:7F:E3:11:B0:20:4E
