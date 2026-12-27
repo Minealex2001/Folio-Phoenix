@@ -977,6 +977,18 @@ impl QuillPrefs {
         target.filter(|(c, _)| !t.local_only() || is_local_connection(c))
     }
 
+    /// The models of Folio's engine some task uses (`engine`: the ones on disk). Not only the chat's: with a cloud
+    /// chat, Memory still loads one.
+    pub fn engine_models_used(&self, engine: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (c, m) in Task::ALL.into_iter().filter_map(|t| self.task_target_with(t, engine)) {
+            if c.id == ENGINE_ID && !out.contains(&m) {
+                out.push(m);
+            }
+        }
+        out
+    }
+
     /// The task runs with the chat's connection and model.
     pub fn task_is_chat(&self, t: Task) -> bool {
         t == Task::Chat || self.task_target(t).is_some_and(|(c, m)| self.is_active(&c.id, &m))
@@ -1385,6 +1397,20 @@ mod tests {
         // Quill off: nothing runs
         r.enabled = false;
         assert!(Task::ALL.iter().all(|t| r.task_target_with(*t, &[]).is_none()));
+    }
+
+    #[test]
+    fn the_engine_is_in_use_with_a_cloud_chat_while_memory_learns_with_it() {
+        let disk = ["gemma".to_string()];
+        let mut p = pair();
+        assert_eq!(p.engine_models_used(&disk), vec!["gemma".to_string()], "memory's, with the chat in the cloud");
+        assert!(p.engine_models_used(&[]).is_empty(), "its model was deleted");
+        assert!(p.set_task(Task::Memory, TaskChoice::Off));
+        assert!(p.engine_models_used(&disk).is_empty(), "«No aprender»: nothing loads it");
+        assert!(p.set_task(Task::Editor, TaskChoice::Use(Active { connection: ENGINE_ID.into(), model: "gemma".into() })));
+        assert_eq!(p.engine_models_used(&disk), vec!["gemma".to_string()]);
+        p.enabled = false;
+        assert!(p.engine_models_used(&disk).is_empty());
     }
 
     #[test]

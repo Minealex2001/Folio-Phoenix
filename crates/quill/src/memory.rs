@@ -846,6 +846,12 @@ fn embed_one(e: &dyn Embedder, text: &str, query: bool, cancel: &CancelToken) ->
     e.embed(&[t], query, cancel).ok().and_then(|mut v| v.pop()).filter(|v| v.len() == e.dim())
 }
 
+/// Whether `source` is as it was when Quill last learnt from it, so there is nothing to ask a model. The caller
+/// checks it before preparing the provider: Folio's engine takes gigabytes to load.
+pub fn already_learnt(store: &Store, source: &LearnSource) -> anyhow::Result<bool> {
+    Ok(store.quill_learnt_get(source.kind.id(), &source.id)?.as_deref() == Some(source_hash(&source.text).as_str()))
+}
+
 /// Learn from one source: skip it if unchanged since last time; per piece, find similar memories (store
 /// locked), ask the model (not locked), embed the new facts (not locked), then dedupe and write (locked); finally
 /// record the source's hash. Returns what changed; a cancel or a provider error stops it (what was written
@@ -862,8 +868,8 @@ pub fn learn<A: StoreAccess + ?Sized>(
     let hash = source_hash(&source.text);
     let (kind, id) = (source.kind.id().to_string(), source.id.clone());
     {
-        let (k, i, h) = (kind.clone(), id.clone(), hash.clone());
-        if access.with_store(Box::new(move |s| Ok(s.quill_learnt_get(&k, &i)?.as_deref() == Some(h.as_str())))).map_err(store_err)? {
+        let src = source.clone();
+        if access.with_store(Box::new(move |s| already_learnt(s, &src))).map_err(store_err)? {
             rep.already_learnt = true;
             folio_log::debug("quill: memory: source unchanged, skipping", &[("source", source.kind.id().into()), ("id", folio_log::text(&source.id)), ("text_chars", source.text.chars().count().into())]);
             return Ok(rep);
