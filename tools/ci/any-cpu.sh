@@ -6,6 +6,7 @@ found=0
 while IFS= read -r c; do
   found=1
   grep -qi '^GGML_NATIVE:[A-Z]*=OFF' "$c" || { echo "::error::whisper.cpp was built for the runner's own processor ($c)"; exit 1; }
-done < <(find "$1" -path '*whisper-rs-sys-*' -name CMakeCache.txt)
+  # `build/whisper-rs-sys-<hash>/out`, and since Rust 1.101 `build/whisper-rs-sys/<hash>/out`.
+done < <(find "$1" -path '*/build/whisper-rs-sys*' -name CMakeCache.txt)
 [ $found = 1 ] || { echo "::error::no whisper.cpp under $1"; exit 1; }
 echo "ok: whisper.cpp for any computer"
