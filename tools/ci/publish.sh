@@ -14,7 +14,8 @@ set -eu
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 if [ "$CHANNEL" = nightly ]; then TAG=nightly; elif [ "$CHANNEL" = beta ]; then TAG="v$VERSION-beta"; else TAG="v$VERSION"; fi
 MINE=$(cd dist && ls)
-NOW=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" -q .sha 2>/dev/null || true)
+# Without that tag, gh writes GitHub's error where the commit would go.
+NOW=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" -q .sha 2>/dev/null) || NOW=""
 
 if [ -n "$NOW" ] && [ "$NOW" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$GITHUB_SHA" "$NOW" 2>/dev/null; then
   echo "::notice::$TAG already points to a newer commit: this build is not published"

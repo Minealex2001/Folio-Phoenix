@@ -48,8 +48,8 @@ Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla 
 
 - [x] Inicio: módulos a elegir, los cuatro paisajes con su color y su movimiento, imagen propia y el tiempo (`ui/{Home,HomeParts,Landscape}.kt`; lo común, en
   `folio_interop::home`).
-- [x] Música: Spotify, lo que suena en otras aplicaciones, letra (`crates/mobile/src/music.rs`, `Music.kt`, `ui/Music.kt`). Probado contra un Spotify de imitación;
-  sin una cuenta de verdad, y lo de otras aplicaciones, solo compila. Sin Soloist: suena en la aplicación de Spotify o en otro equipo.
+- [x] Música: Spotify y letra (`crates/mobile/src/music.rs`, `Music.kt`, `ui/Music.kt`). Probado contra un Spotify de imitación;
+  sin una cuenta de verdad. Sin lo que suena en otras aplicaciones (Play Protect bloquea la APK, 2026-12-27) ni Soloist: suena en la aplicación de Spotify o en otro equipo.
 - [x] Cuentas de calendario: ICS, iCloud, CalDAV, Google y Microsoft (`crates/accounts`, común con el escritorio; `crates/mobile/src/accounts.rs`, `Linked.kt`,
   `ui/CalendarLinks.kt`). CalDAV, probado contra Radicale; Microsoft y Google, sin probar en el teléfono (Google, además, espera al registro del dueño).
 - [x] Integraciones: Jira, GitHub, GitLab, Trello, YouTrack, y avisos a un canal (`folio_connect::desk`, común con el escritorio; `crates/mobile/src/links.rs`,

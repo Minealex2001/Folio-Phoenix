@@ -79,7 +79,7 @@ pub fn provider_where(p: &str) -> &'static str {
     }
 }
 
-/// The glyph of a kind of account (own drawings, not the services' logos).
+/// The glyph of a kind of account, of one colour: where its logo ([`provider_tile`]) does not go.
 pub fn provider_icon(p: &str) -> IconName {
     match p {
         "icloud" => IconName::BrandIcloud,
@@ -1224,6 +1224,9 @@ fn color_button(t: &Tokens, id: SharedString, key: &str) -> folio_ui::Tap {
 
 /// The tinted tile of a kind of account.
 pub fn provider_tile(t: &Tokens, provider: &str, size: gpui::Pixels) -> gpui::Div {
+    if let Some(tile) = folio_ui::service_tile(t, provider, size) {
+        return tile;
+    }
     let tint = provider_tint(t, provider);
     div()
         .flex_none()

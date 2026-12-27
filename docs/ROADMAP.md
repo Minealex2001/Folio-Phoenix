@@ -729,7 +729,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 29 | Microsoft Teams: avisos con tarjetas | Hecho | Con Workflows | |
 | 29 | Spotify: reproductor, buscador y listas | Hecho | Con Spotify Soloist, cola y letra; sin probar con una cuenta de verdad | 1.0 |
 | 29 | YouTube Music | Después | Más adelante (dueño, 2026-12-26); no tiene API oficial | |
-| 29 | Controles multimedia del sistema | Hecho | Pestaña Música: ver y controlar lo que suene en otras aplicaciones |
+| 29 | Controles multimedia del sistema | Hecho | Pestaña Música: ver y controlar lo que suene en otras aplicaciones (en Android no: Play Protect bloquea la APK) |
 | 29 | Puente HTTP local | Hecho | Mismo contrato; sin el catálogo de emojis por app | |
 | 29 | Comandos entrantes desde servicios conectados | No se migra | De momento (dueño, 2026-12-26) | |
 | 29 | Conversión de formato entre Folio y Slack, Discord, Teams | Hecho | De Markdown a Jira y al revés; los avisos son una línea de texto con enlace | |

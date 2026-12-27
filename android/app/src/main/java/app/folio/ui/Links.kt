@@ -73,24 +73,24 @@ fun LinksScreen(phone: Phone) {
     Screen(tr("cal-integ-title"), phone::goBack) {
         val l = desk.links ?: return@Screen
         val pages = phone.tree.associateBy { it.id }
-        Card { Item("Spotify", phone.music.state?.takeIf { it.connected }?.let { if (it.out) tr("music-signed-out") else it.name.ifBlank { null } } ?: tr("music-card"), { phone.go(Place.MusicSetup) }, lead = { Lead("music") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) } }
+        Card { Item("Spotify", phone.music.state?.takeIf { it.connected }?.let { if (it.out) tr("music-signed-out") else it.name.ifBlank { null } } ?: tr("music-card"), { phone.go(Place.MusicSetup) }, lead = { ServiceLead("spotify", "music") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) } }
         Heading(tr("connect-tasks"))
         Card {
-            for (c in l.conns) { Item(c.service, c.name.ifBlank { null }, { conn = c }, lead = { Lead(iconOf(c.kind)) }) { if (c.missing) Missing() else Glyph("circle-check", null, size = 16.dp, tint = colors.accent) }; Divide() }
+            for (c in l.conns) { Item(c.service, c.name.ifBlank { null }, { conn = c }, lead = { ServiceLead(c.kind, iconOf(c.kind)) }) { if (c.missing) Missing() else Glyph("circle-check", null, size = 16.dp, tint = colors.accent) }; Divide() }
             val all = l.kinds.filter { it.tasks }
-            all.forEachIndexed { i, k -> Item(k.name, k.about, { adding = k }, lead = { Lead(iconOf(k.id)) }) { Glyph("plus", null, size = 16.dp, tint = colors.faint) }; if (i < all.lastIndex) Divide() }
+            all.forEachIndexed { i, k -> Item(k.name, k.about, { adding = k }, lead = { ServiceLead(k.id, iconOf(k.id)) }) { Glyph("plus", null, size = 16.dp, tint = colors.faint) }; if (i < all.lastIndex) Divide() }
         }
         Heading(tr("connect-notices"))
         Card {
             for (c in l.chans) {
-                Item(c.name, if (c.here) c.page?.let { pages[it]?.title?.ifBlank { null } } ?: c.scope else tr("connect-chan-elsewhere"), { phone.go(Place.LinkChan(c.id)) }, lead = { Lead("bell") }) {
+                Item(c.name, if (c.here) c.page?.let { pages[it]?.title?.ifBlank { null } } ?: c.scope else tr("connect-chan-elsewhere"), { phone.go(Place.LinkChan(c.id)) }, lead = { ServiceLead(c.kind, "bell") }) {
                     if (c.missing) Missing() else if (c.error != null) Glyph("circle-alert", null, size = 16.dp, tint = colors.danger)
                     Glyph("chevron-right", null, size = 16.dp, tint = colors.faint)
                 }
                 Divide()
             }
             val all = l.kinds.filter { !it.tasks }
-            all.forEachIndexed { i, k -> Item(k.name, k.about, { adding = k }, lead = { Lead(iconOf(k.id)) }) { Glyph("plus", null, size = 16.dp, tint = colors.faint) }; if (i < all.lastIndex) Divide() }
+            all.forEachIndexed { i, k -> Item(k.name, k.about, { adding = k }, lead = { ServiceLead(k.id, iconOf(k.id)) }) { Glyph("plus", null, size = 16.dp, tint = colors.faint) }; if (i < all.lastIndex) Divide() }
         }
         Spacer(Modifier.size(12.dp))
         Card { Item(tr("cal-connect-connect-title"), onClick = { phone.go(Place.CalLinks) }, lead = { Lead("calendar") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) } }

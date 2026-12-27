@@ -827,9 +827,6 @@ mobile-quill-apps-left-out = { $count ->
     }
 mobile-music-nowhere = Abre Spotify neste teléfono ou noutro equipo.
 mobile-music-phone = Este teléfono
-mobile-music-others = Soa noutras aplicacións
-mobile-music-others-text = YouTube Music, pódcasts… Android pide permiso para ver os avisos: Folio só mira que soa.
-mobile-music-allow = Dar permiso
 mobile-music-open = Abrir Spotify neste teléfono
 mobile-music-step-tip = Mellor desde un ordenador: faise unha soa vez.
 mobile-menu = Menú

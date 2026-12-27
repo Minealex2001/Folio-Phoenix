@@ -1,23 +1,15 @@
 package app.folio
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.MediaMetadata
-import android.media.session.MediaController
-import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
 import android.os.SystemClock
-import android.service.notification.NotificationListenerService
 import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.viewModelScope
 import app.folio.core.MusicNow
 import app.folio.core.MusicOrder
@@ -36,29 +28,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Android only says what sounds in other applications to who may see the notifications. Folio looks at none of them. */
-class Hears : NotificationListenerService()
-
-/** What sounds, whoever plays it. */
+/** What sounds. */
 data class Sounds(
-    /** Another application's, not the account's. */
-    val other: Boolean,
     val title: String,
     val by: String,
-    val track: MusicTrack?,
-    val art: ImageBitmap?,
+    val track: MusicTrack,
     val on: Boolean,
     val atMs: Long,
     /** 0: not known. */
     val ms: Long,
-    val next: Boolean = true,
-    val previous: Boolean = true,
-    val seek: Boolean = ms > 0,
 )
 
 /**
- * Spotify, with the person's own application there, and what sounds in the other applications of the phone. It is of this
- * phone, not of a notebook. Spotify's rules: nothing of this goes to Quill nor to the assistant.
+ * Spotify, with the person's own application there. It is of this phone, not of a notebook. Spotify's rules: nothing of this goes to Quill nor to the assistant.
  */
 class Music(private val phone: Phone, private val core: () -> Tunes) {
     private val tunes by lazy(core)
@@ -73,8 +55,6 @@ class Music(private val phone: Phone, private val core: () -> Tunes) {
     private var farAt = 0L
     var now by mutableStateOf<Sounds?>(null)
         private set
-    private var other: MediaController? = null
-    private var art: Pair<Bitmap, ImageBitmap>? = null
     /** A song and whether the person likes it. */
     var liked by mutableStateOf<Pair<String, Boolean>?>(null)
         private set
@@ -133,7 +113,6 @@ class Music(private val phone: Phone, private val core: () -> Tunes) {
             }
             if (asked == 0L || SystemClock.elapsedRealtime() - asked >= every * 1000) look()
         } else far = null
-        other = if (state?.others == true) sessions() else null
         show()
     }
 
@@ -178,41 +157,8 @@ class Music(private val phone: Phone, private val core: () -> Tunes) {
         scope.launch { ask({}) { queue() }?.let { if (queueOf == t.uri) queue = it } }
     }
 
-    // -- the other applications
-
-    val allowed get() = context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context)
-
-    private fun sessions(): MediaController? {
-        if (!allowed) return null
-        val m = context.getSystemService(MediaSessionManager::class.java) ?: return null
-        val all = runCatching { m.getActiveSessions(ComponentName(context, Hears::class.java)) }.getOrDefault(emptyList())
-        return all.filter { it.packageName != context.packageName && !(connected && it.packageName == SPOTIFY) && title(it).isNotEmpty() }
-            // The same one while it is as good as the others.
-            .minByOrNull { (if (sounding(it)) 0 else 2) + (if (it.packageName == other?.packageName) 0 else 1) }
-    }
-
-    private fun title(c: MediaController) = c.metadata?.let { it.getString(MediaMetadata.METADATA_KEY_TITLE) ?: it.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) }.orEmpty()
-    private fun sounding(c: MediaController) = c.playbackState?.state.let { it == PlaybackState.STATE_PLAYING || it == PlaybackState.STATE_BUFFERING }
-
     private fun show() {
-        val f = far
-        val mine = f?.let { Sounds(false, it.track.name, it.track.artist, it.track, null, it.on, place(), it.track.ms) }
-        val his = other?.let { c ->
-            val m = c.metadata
-            val p = c.playbackState
-            val can = p?.actions ?: 0
-            val name = runCatching { context.packageManager.run { getApplicationLabel(getApplicationInfo(c.packageName, 0)).toString() } }.getOrDefault("")
-            val artist = m?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
-            val ms = (m?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0).coerceAtLeast(0)
-            val on = sounding(c)
-            val at = p?.let { if (on && it.lastPositionUpdateTime > 0) it.position + ((SystemClock.elapsedRealtime() - it.lastPositionUpdateTime) * it.playbackSpeed).toLong() else it.position } ?: 0
-            val pic = m?.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            if (pic == null) art = null else if (art?.first !== pic) art = pic to pic.asImageBitmap()
-            Sounds(true, title(c), listOf(artist, name).filter { it.isNotBlank() }.joinToString(" · "), null, art?.second, on, at.coerceAtLeast(0).let { if (ms > 0) it.coerceAtMost(ms) else it }, ms,
-                can and PlaybackState.ACTION_SKIP_TO_NEXT != 0L, can and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L, ms > 0 && can and PlaybackState.ACTION_SEEK_TO != 0L)
-        }
-        // What sounds; if nothing does, what is paused. The account goes first.
-        now = if (mine != null && his != null && his.on && !mine.on) his else mine ?: his
+        now = far?.let { Sounds(it.track.name, it.track.artist, it.track, it.on, place(), it.track.ms) }
     }
 
     // -- orders
@@ -236,23 +182,18 @@ class Music(private val phone: Phone, private val core: () -> Tunes) {
 
     fun toggle() {
         val n = now ?: return
-        if (n.other) { other?.transportControls?.let { if (n.on) it.pause() else it.play() }; return soon() }
         tell(if (n.on) MusicOrder.Pause else MusicOrder.Play) { copy(on = !n.on) }
     }
 
     fun skip(forward: Boolean) {
-        val n = now ?: return
-        if (n.other) { other?.transportControls?.let { if (forward) it.skipToNext() else it.skipToPrevious() }; return soon() }
+        if (now == null) return
         tell(if (forward) MusicOrder.Next else MusicOrder.Previous)
     }
 
     fun seek(ms: Long) {
-        val n = now ?: return
-        if (n.other) { other?.transportControls?.seekTo(ms); return soon() }
+        if (now == null) return
         tell(MusicOrder.Seek(ms)) { copy(atMs = ms) }
     }
-
-    private fun soon() { scope.launch { delay(250); show() } }
 
     fun shuffle(on: Boolean) { queueOf = ""; tell(MusicOrder.Shuffle(on)) { copy(shuffle = on) } }
     fun repeat(how: MusicRepeat) = tell(MusicOrder.Repeat(how)) { copy(repeat = how) }
@@ -286,7 +227,6 @@ class Music(private val phone: Phone, private val core: () -> Tunes) {
     // -- the account
 
     fun lyrics(on: Boolean) { scope.launch { ask({}) { setLyrics(on) }; load(); if (on) wantWords() else words = null } }
-    fun others(on: Boolean) { scope.launch { ask({}) { setOthers(on) }; load(); tick() } }
 
     suspend fun entered() {
         load()

@@ -1,8 +1,8 @@
 name: CI
 
 # Folio on Windows, macOS and Linux. Every push to master or ci/** builds the app and runs the tests
-# that can run on a runner without anyone at it. The meeting worker (whisper.cpp) is heavy and only
-# built on request: Actions > CI > Run workflow > "worker".
+# that can run on a runner without anyone at it. The meeting worker (whisper.cpp) is heavy: built
+# when what it is made with changes, or on request: Actions > CI > Run workflow > "worker".
 # To test only some packages or systems ("paquetes", "sistemas" when run by hand, or [ci: core store] and
 # [ci-sistemas: linux] in the commit message outside master), see tools/ci/scope.sh.
 # folio-setup (the Windows installer, crates/setup) is one more package of the workspace: it builds and
@@ -69,6 +69,7 @@ jobs:
       android: ${{ steps.s.outputs.android }}
       icon: ${{ steps.icon.outputs.icon }}
       cloud: ${{ steps.icon.outputs.cloud }}
+      worker: ${{ steps.icon.outputs.worker }}
     steps:
       - uses: actions/checkout@v7
       - id: s
@@ -80,19 +81,33 @@ jobs:
         run: bash tools/ci/scope.sh
       # Whether this push touches what macOS shows as Folio's icon (job macos-icon). Runs by hand always
       # check it; so does a push whose earlier commit is unknown (a new branch, a forced push). The same for the
-      # server's image (job cloud-image).
+      # server's image (job cloud-image) and the meetings' engine as Release builds it (worker-macos, worker-linux).
       - id: icon
         env:
           BEFORE: ${{ github.event.before }}
         run: |
-          icon=true cloud=true
+          icon=true cloud=true worker=${{ inputs.worker || false }}
+          [ "$GITHUB_EVENT_NAME" != push ] || worker=true
           if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
              && git fetch --quiet --depth=1 origin "$BEFORE" 2>/dev/null; then
             git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/changed.txt"
             grep -qE '^(assets/icon/|tools/macos/|tools/folio-icons/|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || icon=false
             grep -qE '^(crates/(cloud-server|cloud-proto|log)/|deploy/|\.dockerignore$|Cargo\.lock$|tools/ci/cloud-(image|own|files|service)\.sh$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || cloud=false
+            grep -qE '^(crates/(meeting|meeting-worker)/|tools/ci/(any-cpu|sherpa-prebuilt)\.sh$|\.github/workflows/(ci|release)\.yml$)' "$RUNNER_TEMP/changed.txt" || worker=false
           fi
-          printf 'icon=%s\ncloud=%s\n' "$icon" "$cloud" | tee -a "$GITHUB_OUTPUT"
+          printf 'icon=%s\ncloud=%s\nworker=%s\n' "$icon" "$cloud" "$worker" | tee -a "$GITHUB_OUTPUT"
+
+  # What Release does at its end, when it is late to find out: publishing the five systems, their lists and signatures.
+  release-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - run: tools/ci/release-check.sh
 
   windows:
     needs: scope
@@ -515,7 +530,9 @@ jobs:
 
   worker-macos:
     needs: scope
-    if: github.event_name == 'workflow_dispatch' && inputs.worker && needs.scope.outputs.macos == 'true'
+    if: needs.scope.outputs.worker == 'true' && needs.scope.outputs.macos == 'true'
+    env:
+      GGML_NATIVE: "OFF" # as in release.yml
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -523,7 +540,9 @@ jobs:
       - name: Build folio-meeting-worker (Metal)
         run: cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --no-default-features --features metal --target-dir target/worker
       - name: It answers --status
-        run: target/worker/release/folio-meeting-worker --status
+        run: |
+          tools/ci/any-cpu.sh target/worker
+          target/worker/release/folio-meeting-worker --status
       # sherpa-onnx is inside it (crates/meeting-worker/Cargo.toml): nothing of its own has to go beside it.
       - name: It needs only what macOS has
         run: |
@@ -537,7 +556,9 @@ jobs:
 
   worker-linux:
     needs: scope
-    if: github.event_name == 'workflow_dispatch' && inputs.worker && needs.scope.outputs.linux == 'true'
+    if: needs.scope.outputs.worker == 'true' && needs.scope.outputs.linux == 'true'
+    env:
+      GGML_NATIVE: "OFF" # as in release.yml
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -550,7 +571,9 @@ jobs:
       - name: Build folio-meeting-worker (Vulkan)
         run: cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --target-dir target/worker
       - name: It answers --status
-        run: target/worker/release/folio-meeting-worker --status
+        run: |
+          tools/ci/any-cpu.sh target/worker
+          target/worker/release/folio-meeting-worker --status
       # sherpa-onnx's prebuilt static libraries use the old libstdc++ string ABI; linked into the worker they
       # replaced whisper.cpp's std::regex code and transcribing aborted (`free(): invalid pointer`). The worker
       # links them as shared libraries next to it: none of their old-ABI code may end up inside it.

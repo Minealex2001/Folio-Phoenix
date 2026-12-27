@@ -22,14 +22,6 @@ use super::{CHANNEL, CONN, Ctx, conns};
 use crate::field::{FieldEvent, TextField};
 use crate::quill::mcp_glue::McpGlue;
 
-fn icon(k: Kind) -> IconName {
-    match k {
-        Kind::Tasks(Service::GitHub | Service::GitLab) => IconName::GitBranch,
-        Kind::Tasks(_) => IconName::LayoutGrid,
-        Kind::Notices(_) => IconName::Bell,
-    }
-}
-
 /// The card that is asking for its key.
 struct Form {
     kind: Kind,
@@ -435,7 +427,6 @@ impl LinkCards {
                 div().flex().when(!on, |d| d.justify_end()).child(b.on_click(cx.listener(move |this, _, window, cx| this.open_form(kind, None, window, cx)))).into_any_element()
             }
         };
-        let tint = if on { t.accent } else { t.text_secondary };
         let card = div()
             .flex_1()
             .min_w_0()
@@ -452,19 +443,7 @@ impl LinkCards {
                     .flex()
                     .items_start()
                     .gap(t.space_3)
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(38.))
-                            .rounded(t.radius_md)
-                            .bg(tint.opacity(0.12))
-                            .border_1()
-                            .border_color(tint.opacity(0.24))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Icon::new(icon(kind)).size(px(19.)).color(tint)),
-                    )
+                    .children(folio_ui::service_tile(t, kind.id(), px(38.)))
                     .child(
                         div()
                             .flex_1()

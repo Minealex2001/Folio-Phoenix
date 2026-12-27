@@ -278,7 +278,6 @@ impl MusicCard {
             Account::Out => (tr!("music-signed-out"), t.warning),
             _ => (tr!("cal-integ-connected"), t.accent),
         };
-        let tint = if on { t.accent } else { t.text_secondary };
         let text = if on && !m.prefs.name.is_empty() { m.prefs.name.clone() } else { tr!("music-card") };
         let b = if on { Button::new("mc-open", tr!("cal-integ-configure")).outline() } else { Button::new("mc-open", tr!("cal-acct-connect")).primary() };
         div()
@@ -298,7 +297,7 @@ impl MusicCard {
                     .border_1()
                     .border_color(t.border)
                     .bg(t.surface)
-                    .child(div().flex_none().size(px(38.)).rounded(t.radius_md).bg(tint.opacity(0.12)).border_1().border_color(tint.opacity(0.24)).flex().items_center().justify_center().child(Icon::new(IconName::Music).size(px(19.)).color(tint)))
+                    .children(folio_ui::service_tile(t, "spotify", px(38.)))
                     .child(
                         div()
                             .flex_1()

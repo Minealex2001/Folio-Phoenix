@@ -233,9 +233,13 @@ Spotify, con la aplicación propia de cada persona allí (`crates/mobile/src/mus
 letra (LRCLIB), dónde suena, módulo de Inicio y «Reproducir» en los bloques `spotify`. Todo es de este teléfono (`<datos>/music.json`; el permiso, en el
 almacén de claves). Nada de esto llega a Quill ni al asistente: lo prohíben las normas de Spotify.
 
-Folio no hace sonar nada: manda en la aplicación de Spotify, del teléfono o de otro equipo. Lo que suena en otras aplicaciones necesita el acceso a los
-avisos de Android (`Hears`, un servicio vacío que no mira ninguno), apagado hasta que se pide. En una APK instalada a mano, Android 13 o posterior puede pedir
-antes «Permitir ajustes restringidos» en la ficha de la aplicación. Sin probar con una cuenta de verdad ni en un teléfono.
+Folio no hace sonar nada: manda en la aplicación de Spotify, del teléfono o de otro equipo. Sin probar con una cuenta de verdad ni en un teléfono.
+
+### Play Protect
+
+Bloquea al instalar cualquier APK descargada de internet que nombre `RECEIVE_SMS`, `READ_SMS`, el acceso a los avisos o el de accesibilidad
+([normas](https://developers.google.com/android/play-protect/warning-dev-guidance)). Folio pedía el de los avisos para «Suena en otras aplicaciones»: se quitó
+el 2026-12-27, en el teléfono solo está Spotify. `tools/ci/android-signed.sh` no deja publicar una APK con ninguno.
 
 ## Reuniones
 

@@ -3,12 +3,14 @@ package app.folio.ui
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.os.PersistableBundle
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -501,6 +505,17 @@ private fun NotebooksTrash(phone: Phone, all: List<Shelved>, onClose: () -> Unit
 @Composable
 fun Lead(icon: String) {
     Glyph(icon, null, tint = colors.muted)
+    Spacer(Modifier.width(13.dp))
+}
+
+/** The logo of a service (`crates/ui/assets/services`), as on the desktop; `icon` where there is none. */
+@Composable
+fun ServiceLead(id: String, icon: String) {
+    val assets = LocalContext.current.assets
+    val file = if (id == "github" && colors.content.luminance() < .5f) "github-light" else id
+    val pic = remember(file) { runCatching { assets.open("services/$file.png").use(BitmapFactory::decodeStream) }.getOrNull()?.asImageBitmap() }
+    if (pic == null) return Lead(icon)
+    Image(pic, null, Modifier.size(22.dp))
     Spacer(Modifier.width(13.dp))
 }
 

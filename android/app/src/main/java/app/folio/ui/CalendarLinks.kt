@@ -105,7 +105,7 @@ fun CalLinksScreen(phone: Phone) {
             Card {
                 l.accounts.forEachIndexed { i, a ->
                     if (i > 0) Divide()
-                    Item(a.name, a.kindName + " · " + a.line, { phone.go(Place.CalAccount(a.id)) }, lead = { Lead(iconOf(a.kind)) }) {
+                    Item(a.name, a.kindName + " · " + a.line, { phone.go(Place.CalAccount(a.id)) }, lead = { ServiceLead(a.kind, iconOf(a.kind)) }) {
                         if (a.health == CalHealth.SIGN_IN || a.health == CalHealth.FAILED) Glyph("triangle-alert", null, size = 16.dp, tint = if (a.health == CalHealth.FAILED) colors.danger else colors.warning)
                         Glyph("chevron-right", null, size = 16.dp, tint = colors.faint)
                     }
@@ -125,7 +125,7 @@ fun CalLinksScreen(phone: Phone) {
         if (may) {
             Heading(tr("cal-acct-connect"))
             Card {
-                for (k in l.kinds) { Item(k.name, k.note, { adding = k }, lead = { Lead(iconOf(k.id)) }) { Glyph("plus", null, size = 16.dp, tint = colors.faint) }; Divide() }
+                for (k in l.kinds) { Item(k.name, k.note, { adding = k }, lead = { ServiceLead(k.id, iconOf(k.id)) }) { Glyph("plus", null, size = 16.dp, tint = colors.faint) }; Divide() }
                 Item(tr("cal-integ-ics"), tr("cal-integ-ics-desc"), { subscribing = true }, lead = { Lead("link") }) { Glyph("plus", null, size = 16.dp, tint = colors.faint) }
             }
         }

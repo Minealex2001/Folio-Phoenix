@@ -475,10 +475,10 @@ Bloque 5 hecho (2026-12-26): acentos, OLED, módulos de Inicio (`home/parts.rs`)
 Bloque 7 hecho (2026-12-26): «Quién habló», instrucciones propias, Plan (`quill/plan_view.rs`; «Hacerlo» da permiso para todos los pasos, menos los borrados
 permanentes), flujos (`quill/flows_view.rs`, en `settings.notebook` como `flow.<id>`) y ayuda en la reunión (`quill/live_help.rs`). Bloque 8 hecho (2026-12-26): tareas de Jira, GitHub,
 GitLab, Trello y YouTrack en los dos sentidos (`crates/connect`, `crates/app/src/links/`), avisos a Slack, Teams y Discord (`links/notices.rs`) y páginas que envían otras apps
-(`folio_mcp::bridge`, `links/apps.rs`). La conexión va en la libreta (`link.<id>`, `chan.<id>`); la clave, solo en el llavero de cada equipo. Un servicio nuevo es otro `Tracker`.
+(`folio_mcp::bridge`, `links/apps.rs`). La conexión va en la libreta (`link.<id>`, `chan.<id>`); la clave, solo en el llavero de cada equipo. Un servicio nuevo es otro `Tracker`, con su logo en `crates/ui/assets/services` (`folio_ui::service_tile`; en Android, `ServiceLead`).
 Sin probar con cuentas de verdad. Bloque 9 (2026-12-26): comentarios y chat (`store/src/talk.rs`, `cloud/talk.rs`, `remarks.rs`; un documento por persona, `Kind::Talk` para quien solo lee) y repaso de pantallas (Linux). Un grosor de letra nuevo necesita su fuente en Linux y en la web (`tools/fonts/weights.py`). **Música** (dueño, 2026-12-26): Spotify y Spotify Soloist con
 pantalla propia, letra, etc.; maqueta aprobada (`crates/ui/mockup/musica/`) y hecha (2026-12-26): `crates/music`, `crates/app/src/music/`. Todo es de cada equipo (`<datos>/music.json`, permiso en el llavero) y **nada de Spotify
-puede llegar a Quill** (sus normas lo prohíben). La letra, de LRCLIB, encendida (dueño, 2026-12-26). Sin probar con una cuenta de verdad; pruebas con `FOLIO_TEST_SPOTIFY=http://127.0.0.1:<puerto>` y `FOLIO_TEST_PICK_SOLOIST=<fichero>` (debug). En Android (2026-12-26): `crates/mobile/src/music.rs`, `Music.kt`, `ui/Music.kt`; sin Soloist. Las órdenes `/folio` de Slack y Teams, fuera de momento.
+puede llegar a Quill** (sus normas lo prohíben). La letra, de LRCLIB, encendida (dueño, 2026-12-26). Sin probar con una cuenta de verdad; pruebas con `FOLIO_TEST_SPOTIFY=http://127.0.0.1:<puerto>` y `FOLIO_TEST_PICK_SOLOIST=<fichero>` (debug). En Android (2026-12-26): `crates/mobile/src/music.rs`, `Music.kt`, `ui/Music.kt`; sin Soloist ni lo que suena en otras aplicaciones: en Android, nunca un permiso de avisos, SMS o accesibilidad (Play Protect bloquea la APK; `docs/FOLIO_MOVIL.md`). Las órdenes `/folio` de Slack y Teams, fuera de momento.
 Huecos del inventario cerrados (2026-12-26, plan, «Los huecos del inventario»): lo que queda está en `docs/ROADMAP.md` como «Por decidir», «Después» o con su porqué. El nombre de una persona sale de
 `cloud::share::called` (nombre de la cuenta, o el correo); las plantillas de Folio, de `folio_interop::builtin` (también en Android).
 
@@ -554,6 +554,9 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   Release de solo algunos sistemas (dueño, 2026-12-20): Actions › Release › Run workflow con «Sistemas» (`windows`,
   `macos linux`, `android`, `web`, `cloud`…). Con «todo», en cualquier canal (dueño, 2026-12-26): instaladores, APK, web e imagen
   de Docker con los ficheros del servidor. Sobre un commit nuevo, la Nightly conserva los instaladores de los otros sistemas de la anterior.
+- **Lo que solo hace la Release se ensaya en la CI** (2026-12-27, tras un día de Nightlies que no salían): `tools/ci/release-check.sh` publica los cinco sistemas contra un
+  GitHub de mentira, en cada CI. Un paso nuevo de publicar, firmar o comprobar entra también ahí. Antes de decir al dueño que lance una Release, esa CI en verde.
+  Fusionar algo que cambie `.github/workflows` con una Release en marcha impide publicarla (403 de GitHub).
 - Caché de GitHub (2026-12-14): 10 GB por repositorio y se borra lo más viejo. Solo `master` guarda caché
   (`save-if`); las demás ramas leen la suya. La CI compila con `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
   whisper.cpp se compila para cualquier PC (`GGML_NATIVE=OFF` en `release.yml` y `x.ps1`, comprobado con `tools/ci/any-cpu.sh`): si no, sale a la medida del
