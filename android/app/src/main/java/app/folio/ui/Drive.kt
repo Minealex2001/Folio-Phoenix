@@ -251,7 +251,7 @@ private val PAINTS = listOf(
 @Composable
 private fun Tile(name: String, sub: String?, modifier: Modifier, onClick: () -> Unit, onHold: () -> Unit, face: @Composable () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
-    Column(modifier.clip(shape).background(colors.surface).border(1.dp, colors.line, shape).combinedClickable(role = Role.Button, onLongClick = onHold, onClick = onClick)) {
+    Column(modifier.clip(shape).background(colors.surface).border(1.dp, colors.line, shape).rightClick(f = onHold).combinedClickable(role = Role.Button, onLongClick = onHold, onClick = onClick)) {
         Box(Modifier.fillMaxWidth().height(96.dp).background(colors.sunken), Alignment.Center) { face() }
         Column(Modifier.padding(12.dp, 9.dp)) {
             Text(name, color = colors.strong, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelLarge)

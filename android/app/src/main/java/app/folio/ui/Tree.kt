@@ -78,7 +78,7 @@ fun Tree(phone: Phone) {
             }
             items(rows, { it.id }) { p ->
                 val turn = { fold(p.id) }
-                if (p.section) Group(p.title, null, Modifier.animateItem().combinedClickable(onLongClick = { asked = p }, onClick = turn)) { IconBtn("plus", tr("mobile-new-page"), size = 36.dp) { phone.newPage(p.id) } }
+                if (p.section) Group(p.title, null, Modifier.animateItem().rightClick { asked = p }.combinedClickable(onLongClick = { asked = p }, onClick = turn)) { IconBtn("plus", tr("mobile-new-page"), size = 36.dp) { phone.newPage(p.id) } }
                 else Leaf(p, (p.depth.toInt() - if (sections) 1 else 0).coerceAtLeast(0), p.id in shut, p.id == here, Modifier.animateItem(), if (p.children) turn else null, { asked = p }) { if (p.folder) turn() else phone.go(Place.Page(p.id)) }
             }
         }
@@ -187,7 +187,7 @@ private fun Leaf(p: PageRow, depth: Int, shut: Boolean, here: Boolean, modifier:
     val feel = LocalHapticFeedback.current
     Row(
         modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(10.dp)).background(if (here) colors.surface else colors.chrome)
-            .combinedClickable(onLongClick = { feel.performHapticFeedback(HapticFeedbackType.LongPress); onAsk() }, onClick = onOpen).padding(start = (depth.coerceAtMost(8) * 15).dp, end = 8.dp),
+            .rightClick(f = onAsk).combinedClickable(onLongClick = { feel.performHapticFeedback(HapticFeedbackType.LongPress); onAsk() }, onClick = onOpen).padding(start = (depth.coerceAtMost(8) * 15).dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(30.dp, 42.dp).then(if (onFold != null) Modifier.clickable(onClickLabel = p.title, onClick = onFold) else Modifier), Alignment.Center) { if (onFold != null) Glyph("chevron-right", null, Modifier.rotate(turn), 15.dp, colors.faint) }

@@ -67,8 +67,10 @@ Preguntado por el dueño el 2026-12-26. Hoy la pantalla es la del teléfono a cu
 y, desde el 2026-12-27, también plegable y DeX (una sola ventana de Folio, como en el PC). **Falta que el dueño la apruebe.**
 
 - [ ] Tableta en horizontal (barra lateral, pestañas, panel derecho) y en vertical (riel de iconos).
-- [ ] DeX y ventanas libres: cambiar de tamaño sin perder nada, y que un plegable pase de una vista a otra al abrirse.
-- [ ] Ratón y teclado: botón derecho, pasar por encima, rueda, atajos del escritorio, y arrastrar texto, ficheros y páginas entre aplicaciones.
+- [x] DeX y ventanas libres: cambiar de tamaño, de densidad o de pantalla sin que Android reinicie Folio (manifiesto, 2026-12-27). Solo compila: sin probar en DeX.
+- [ ] Que un plegable pase de una vista a otra al abrirse (con la vista de tableta).
+- [x] Atajos del escritorio (`Keys.kt`) y botón derecho en bloques, árbol, reuniones y Drive (`rightClick`), 2026-12-27. Probado con pantallas simuladas (`Pictures.keyboard`).
+- [ ] Arrastrar texto, ficheros y páginas entre aplicaciones.
 
 ## No tiene sentido en un teléfono
 

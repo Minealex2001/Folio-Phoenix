@@ -255,6 +255,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Archivos, tablas, bases de datos, ecuaciones y Mermaid en Android (2026-12-24, `crates/mobile/src/rich.rs`, `ui/Things.kt`, `ui/Data.kt`); las tablas viven ahora en
   `folio_core::table` y las tareas y tableros en `folio_interop::{task_block, kanban}` (tablero de página: `crates/mobile/src/kanban.rs`, `ui/Kanban.kt`); el modelo y la colocación del grafo, en `folio_store::{graph_model, graph_layout}` (`ui/Graph.kt`). Lo que sale de la libreta hacia otra aplicación, siempre con `Lent` (copia que se borra).
   PDF, vídeo y audio dentro de la página en Android (2026-12-27): `crates/mobile/src/pdf.rs`, `ui/Media.kt`. Sin ver un vídeo en un teléfono.
+  Teclado y ratón en Android (2026-12-27): `Keys.kt` (los atajos del escritorio) y `Modifier.rightClick`, junto a todo `onLongClick` nuevo. Sin probar en DeX.
   **C7, compartir libretas** (2026-12-24, maqueta aprobada `crates/ui/mockup/compartir/`): `folio_sync::share`, `cloud/share.rs`, `cloud/share_dialog.rs`,
   `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta
   desde el marco de la app, `cloud_read_only(cx)`; en una página, `hdr.locked` ya vale para el lector. Equipos (Teams): maqueta aprobada

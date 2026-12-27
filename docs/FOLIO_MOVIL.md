@@ -260,6 +260,12 @@ antes «Permitir ajustes restringidos» en la ficha de la aplicación. Sin proba
   `FOLIO_EAR_SAMPLE=<wav de 16 kHz mono> cargo test -p folio-mobile --features whisper --test meetings whisper`. **Sin probar en un teléfono:** el micrófono,
   la velocidad y la batería.
 
+## Teclado, ratón y ventanas (2026-12-27)
+
+`Keys.kt`: los atajos del escritorio (Ctrl+K, N, J, W, D, B, I, E, Z, Y, L, coma y Tab; Ctrl+Mayús+T, H, S, Z y Tab; Alt+flechas; Esc). Van antes que el texto
+que se escribe. Los cambiados en el PC no se leen. Botón derecho: `Modifier.rightClick`, junto a cada `onLongClick`. El manifiesto declara
+los cambios de densidad y de tamaño, para que pasar a DeX no reinicie Folio. La vista de tableta espera a la maqueta. Prueba: `Pictures.keyboard`.
+
 ## Bandeja de entrada
 
 Es una página como las demás: donde cae lo que se apunta sin decir dónde. No tiene botón propio; al crear una tarea se elige página y se

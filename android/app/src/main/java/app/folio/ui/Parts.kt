@@ -39,9 +39,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
@@ -55,6 +57,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -199,6 +206,20 @@ fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> U
 
 @Composable
 fun Divide(start: Dp = 48.dp) = HorizontalDivider(Modifier.padding(start = start), 1.dp, colors.line)
+
+/** The right button of a mouse, for what a finger does by holding. */
+fun Modifier.rightClick(on: Boolean = true, f: () -> Unit): Modifier = composed {
+    val now by rememberUpdatedState(f)
+    if (!on) Modifier else Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                // Before what is inside, which would take it as a touch.
+                val e = awaitPointerEvent(PointerEventPass.Initial)
+                if (e.type == PointerEventType.Press && e.buttons.isSecondaryPressed && e.changes.all { it.type == PointerType.Mouse }) { e.changes.forEach { it.consume() }; now() }
+            }
+        }
+    }
+}
 
 @Composable
 fun Item(title: String, sub: String? = null, onClick: (() -> Unit)? = null, danger: Boolean = false, lead: @Composable () -> Unit = {}, end: @Composable RowScope.() -> Unit = {}) {

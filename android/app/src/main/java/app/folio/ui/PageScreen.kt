@@ -321,7 +321,7 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
     val back by animateColorAsState(if (held) colors.raised else if (on || page.focus == l.id && l.row.kind in setOf("todo", "bullet", "numbered", "toggle")) colors.accentSoft else colors.accentSoft.copy(alpha = 0f), label = "on")
     val (choose, menu, up, down) = listOf(tr("mobile-choose"), tr("mobile-block-menu"), tr("mobile-block-up"), tr("mobile-block-down"))
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp).then(if (held) Modifier.shadow(12.dp, RoundedCornerShape(10.dp)) else Modifier).clip(RoundedCornerShape(10.dp)).background(back)
+        Modifier.fillMaxWidth().rightClick(page.writable, onAsk).padding(horizontal = 10.dp).then(if (held) Modifier.shadow(12.dp, RoundedCornerShape(10.dp)) else Modifier).clip(RoundedCornerShape(10.dp)).background(back)
             .then(
                 if (!page.writable) Modifier else Modifier.semantics {
                     customActions = listOf(
@@ -331,8 +331,8 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
                 }.pointerInput(l) {
                     awaitEachGesture {
                         val start = awaitFirstDown(false, PointerEventPass.Initial)
-                        // A pen on what is being written writes: Android turns it into text.
-                        if (writing && start.type == PointerType.Stylus) return@awaitEachGesture
+                        // A pen on what is being written writes: Android turns it into text. A mouse chooses words.
+                        if (start.isConsumed || writing && (start.type == PointerType.Stylus || start.type == PointerType.Mouse)) return@awaitEachGesture
                         var move = androidx.compose.ui.geometry.Offset.Zero
                         // Before anything: does it move, is it held, or is it only touched?
                         val still = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {

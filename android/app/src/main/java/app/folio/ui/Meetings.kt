@@ -344,7 +344,7 @@ private fun Row1(phone: Phone, m: MeetingItem) {
     var naming by remember { mutableStateOf(false) }
     var dropping by remember { mutableStateOf(false) }
     val more = { if (going == null && phone.writes) menu = true }
-    Row(Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = tr("mobile-more"), onLongClick = more) { phone.go(if (going != null) Place.Recording else Place.Meeting(m.page, m.block)) }.heightIn(min = 60.dp).padding(14.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().rightClick(f = more).combinedClickable(onLongClickLabel = tr("mobile-more"), onLongClick = more) { phone.go(if (going != null) Place.Recording else Place.Meeting(m.page, m.block)) }.heightIn(min = 60.dp).padding(14.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
         val summed = m.look == MeetingLook.SUMMED
         Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(if (summed) colors.accentSoft else colors.chip), Alignment.Center) { Glyph(if (summed) "sparkles" else "mic", null, size = 16.dp, tint = if (summed) colors.accentText else colors.second) }
         Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
@@ -811,7 +811,7 @@ private fun Said1(t: Turn, first: Boolean, player: Player?, writable: Boolean, o
     val shade by androidx.compose.animation.animateColorAsState(if (now) colors.accentSoft else colors.accentSoft.copy(alpha = 0f), label = "now")
     Column(
         Modifier.bleed(8.dp).clip(RoundedCornerShape(12.dp)).background(shade)
-            .combinedClickable(onLongClickLabel = tr("mobile-meet-edit"), onLongClick = { if (writable) onEdit() }) { if (player != null && t.startMs != null) { player.seek(t.startMs!!); if (!player.playing) player.toggle() } }
+            .rightClick(writable, onEdit).combinedClickable(onLongClickLabel = tr("mobile-meet-edit"), onLongClick = { if (writable) onEdit() }) { if (player != null && t.startMs != null) { player.seek(t.startMs!!); if (!player.playing) player.toggle() } }
             .padding(horizontal = 8.dp, vertical = 6.dp).fillMaxWidth(),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

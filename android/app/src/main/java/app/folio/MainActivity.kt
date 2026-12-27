@@ -51,6 +51,8 @@ class MainActivity : ComponentActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean = phone.key(event) || super.dispatchKeyEvent(event)
+
     override fun onStop() {
         super.onStop()
         (application as FolioPhone).front = false

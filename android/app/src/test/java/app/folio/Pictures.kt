@@ -26,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
@@ -36,8 +37,10 @@ import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
+import app.folio.core.CalHealth
 import app.folio.core.CanvasAct
 import app.folio.core.Clash
 import app.folio.core.ClashChoice
@@ -46,7 +49,6 @@ import app.folio.core.DataAct
 import app.folio.core.DataPart
 import app.folio.core.DrawLook
 import app.folio.core.DriveAct
-import app.folio.core.CalHealth
 import app.folio.core.EventDraft
 import app.folio.core.Face
 import app.folio.core.Folio
@@ -72,6 +74,7 @@ import app.folio.core.QuillCloud
 import app.folio.core.QuillNow
 import app.folio.core.QuillPainter
 import app.folio.core.QuillWho
+import app.folio.core.Reach
 import app.folio.core.RecordLook
 import app.folio.core.Remark
 import app.folio.core.Sent as Pending
@@ -100,8 +103,8 @@ import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import app.folio.core.Reach
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -654,6 +657,67 @@ class Pictures {
         snap("media-pdf-marks")
     }
 
+    /** A keyboard and a mouse, as in DeX. */
+    @Test
+    fun keyboard() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun until(what: String, f: () -> Boolean) { repeat(100) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
+        fun press(code: Int, meta: Int = 0): Boolean {
+            var took = false
+            screen.runOnUiThread { took = screen.activity.dispatchKeyEvent(android.view.KeyEvent(0, 0, android.view.KeyEvent.ACTION_DOWN, code, 0, meta)) }
+            rest(400)
+            return took
+        }
+        val ctrl = android.view.KeyEvent.META_CTRL_ON or android.view.KeyEvent.META_CTRL_LEFT_ON
+        val shift = android.view.KeyEvent.META_SHIFT_ON
+        screen.runOnUiThread { phone.opened(nb) }
+        until("there are pages") { phone.tree.any { !it.section && !it.folder } }
+        assertTrue(press(android.view.KeyEvent.KEYCODE_K, ctrl) && phone.palette)
+        assertTrue(press(android.view.KeyEvent.KEYCODE_ESCAPE) && !phone.palette)
+        assertTrue(press(android.view.KeyEvent.KEYCODE_N, ctrl))
+        until("a new page") { phone.page?.lines?.isNotEmpty() == true || phone.place is Place.Page }
+        val made = (phone.place as Place.Page).id
+        // What is written alone is of the text.
+        assertFalse(phone.key(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_K)))
+        assertTrue(press(android.view.KeyEvent.KEYCODE_W, ctrl) && made !in phone.tabs)
+        assertTrue(press(android.view.KeyEvent.KEYCODE_COMMA, ctrl) && phone.place == Place.Settings)
+        assertTrue(press(android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.META_ALT_ON) && phone.place != Place.Settings)
+
+        // Bold, and undone.
+        val p = phone.tree.first { it.title == "Huerto" }
+        screen.runOnUiThread { phone.go(Place.Page(p.id)) }
+        until("its text") { phone.page?.lines?.any { it.row.kind == "paragraph" && it.text.isNotBlank() } == true }
+        val state = phone.page!!
+        val line = state.lines.first { it.row.kind == "paragraph" && it.text.isNotBlank() }
+        val was = line.text
+        screen.runOnUiThread { state.focus = line.id; line.field = line.field.copy(selection = androidx.compose.ui.text.TextRange(0, 4)) }
+        rest(600)
+        assertTrue(press(android.view.KeyEvent.KEYCODE_B, ctrl))
+        until("it is bold") { state.lines.first { it.id == line.id }.text.startsWith("**") }
+        assertTrue(press(android.view.KeyEvent.KEYCODE_Z, ctrl))
+        until("it is as it was") { state.lines.first { it.id == line.id }.text == was }
+        assertTrue(press(android.view.KeyEvent.KEYCODE_Z, ctrl or shift))
+        until("it is bold again") { state.lines.first { it.id == line.id }.text.startsWith("**") }
+        assertTrue(press(android.view.KeyEvent.KEYCODE_ESCAPE) && state.focus == null)
+
+        // The right button: the menu of the block, which on a phone comes by holding.
+        screen.onNodeWithText("Calabacines").performMouseInput { rightClick() }
+        rest(900)
+        assertTrue(screen.onAllNodesWithText(tr("mobile-duplicate")).fetchSemanticsNodes().isNotEmpty())
+        snap("mouse-block")
+        screen.runOnUiThread { phone.goBack() }
+        rest(900)
+        screen.runOnUiThread { phone.treeOpen = true }
+        rest(900)
+        screen.onAllNodesWithText("Huerto").onLast().performMouseInput { rightClick() }
+        rest(900)
+        assertTrue(screen.onAllNodesWithText(tr("mobile-duplicate")).fetchSemanticsNodes().isNotEmpty())
+        snap("mouse-menu")
+    }
+
     /** Two people in a meeting, told apart by their voice (here, by how loud they are). */
     @Test
     fun voices() {
@@ -1131,7 +1195,7 @@ class Pictures {
             listOf(app.folio.core.CrewBook("3", "Estudio Cometa", false, false, app.folio.core.Enter.CHOSEN, listOf(app.folio.core.CrewOwn("Ana", true), app.folio.core.CrewOwn("Eva", false)), false, 640_000_000uL), app.folio.core.CrewBook("4", "Clientes", true, false, app.folio.core.Enter.EVERYBODY, emptyList(), true, 0uL)),
             6_300_000_000uL, 20_000_000_000uL, 10_000_000_000uL, 2u, 5u, true)
         val invited = app.folio.core.CrewInvited("9", "Taller", "leaf", "Leo", "leo@example.com", app.folio.core.Duty.EDITOR, 4u, 2u, false)
-        fun away() { screen.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).onLast().performSemanticsAction(SemanticsActions.Dismiss); rest(1200) }
+        fun away() { screen.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss), true).onLast().performSemanticsAction(SemanticsActions.Dismiss); rest(1200) }
         fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
         for (t in listOf("dark", "light")) {
             theme = "$t-"
@@ -1176,7 +1240,7 @@ class Pictures {
         )
         fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest(1200) }
         fun tap(t: String) { screen.onAllNodesWithText(t).onLast().performScrollTo().performClick(); rest(1200) }
-        fun away() { screen.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).onLast().performSemanticsAction(SemanticsActions.Dismiss); rest(1200) }
+        fun away() { screen.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss), true).onLast().performSemanticsAction(SemanticsActions.Dismiss); rest(1200) }
         for (t in listOf("dark", "light")) {
             theme = "$t-"
             ui { phone.likes.theme(t); phone.cloudHome = home; phone.cloudTakes = takes; phone.go(Place.Cloud) }
