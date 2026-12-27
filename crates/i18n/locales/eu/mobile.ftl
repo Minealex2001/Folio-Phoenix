@@ -827,9 +827,6 @@ mobile-quill-apps-left-out = { $count ->
     }
 mobile-music-nowhere = Ireki Spotify telefono honetan edo beste gailu batean.
 mobile-music-phone = Telefono hau
-mobile-music-others = Beste aplikazioetan entzuten dena
-mobile-music-others-text = YouTube Music, podcastak… Androidek jakinarazpenak ikusteko baimena eskatzen du: Foliok entzuten dena baino ez du begiratzen.
-mobile-music-allow = Eman baimena
 mobile-music-open = Ireki Spotify telefono honetan
 mobile-music-step-tip = Hobe ordenagailutik: behin bakarrik egiten da.
 mobile-menu = Menua

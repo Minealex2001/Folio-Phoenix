@@ -31,8 +31,6 @@ pub struct MusicState {
     /// The person's application in Spotify, to sign in again.
     pub client: Option<String>,
     pub lyrics: bool,
-    /// What other applications play is seen here.
-    pub others: bool,
     /// What the person's application has to be given.
     pub redirect: String,
 }
@@ -357,17 +355,12 @@ impl Tunes {
             client,
             lyrics: on("lyrics", true),
             // (Android asks for a permission of its own, so it has to be wanted)
-            others: on("others", false),
             redirect: auth::REDIRECT.into(),
         }
     }
 
     pub fn set_lyrics(&self, on: bool) {
         self.change(|m| drop(m.insert("lyrics".into(), json!(on))));
-    }
-
-    pub fn set_others(&self, on: bool) {
-        self.change(|m| drop(m.insert("others".into(), json!(on))));
     }
 
     /// `client`: the Client ID of the person's application in Spotify.

@@ -827,9 +827,6 @@ mobile-quill-apps-left-out = { $count ->
     }
 mobile-music-nowhere = Open Spotify on this phone or on another device.
 mobile-music-phone = This phone
-mobile-music-others = Playing in other apps
-mobile-music-others-text = YouTube Music, podcasts… Android asks for access to notifications: Folio only looks at what is playing.
-mobile-music-allow = Give access
 mobile-music-open = Open Spotify on this phone
 mobile-music-step-tip = Easier from a computer: it is done only once.
 mobile-menu = Menu

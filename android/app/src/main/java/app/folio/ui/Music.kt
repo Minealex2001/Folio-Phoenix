@@ -90,11 +90,11 @@ private fun lasting(ms: Long): String { val m = ((ms + 30_000) / 60_000).toInt()
 
 /** A cover, whole and with corners as small as Spotify asks. */
 @Composable
-internal fun CoverPic(phone: Phone, address: String?, size: Dp?, art: ImageBitmap? = null, round: Boolean = false, icon: String = "music") {
+internal fun CoverPic(phone: Phone, address: String?, size: Dp?, round: Boolean = false, icon: String = "music") {
     val pic by androidx.compose.runtime.produceState(address?.let(phone.music::cover), address) { value = address?.let { phone.music.bring(it) } }
     val shape = if (round) CircleShape else RoundedCornerShape(if (size != null && size < 100.dp) 4.dp else 8.dp)
     Box((if (size != null) Modifier.size(size) else Modifier.fillMaxWidth().aspectRatio(1f)).clip(shape).background(colors.chip), Alignment.Center) {
-        val p = art ?: pic
+        val p = pic
         if (p == null) Glyph(icon, null, size = if (size != null) size * .42f else 64.dp, tint = colors.faint)
         else Image(p, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
     }
@@ -119,13 +119,13 @@ fun MiniPlayer(phone: Phone) {
         val shape = RoundedCornerShape(14.dp)
         Column(Modifier.padding(10.dp, 4.dp, 10.dp, 6.dp).fillMaxWidth().clip(shape).background(colors.raised).border(1.dp, colors.line, shape).clickable(role = Role.Button) { phone.go(Place.Player) }) {
             Row(Modifier.padding(8.dp, 7.dp, 4.dp, 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                CoverPic(phone, s.track?.small, 40.dp, s.art)
+                CoverPic(phone, s.track.small, 40.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
                     Text(s.title, color = colors.strong, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
                     Text(s.by, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                 }
                 IconBtn(if (s.on) "pause" else "play", tr(if (s.on) "music-pause" else "music-play"), size = 44.dp) { phone.music.toggle() }
-                IconBtn("skip-forward", tr("music-next"), enabled = s.next, size = 44.dp) { phone.music.skip(true) }
+                IconBtn("skip-forward", tr("music-next"), size = 44.dp) { phone.music.skip(true) }
             }
             if (s.ms > 0) Box(Modifier.fillMaxWidth().height(2.dp).background(colors.line)) { Box(Modifier.fillMaxWidth((s.atMs.toFloat() / s.ms).coerceIn(0f, 1f)).height(2.dp).background(colors.accent)) }
         }
@@ -144,7 +144,7 @@ internal fun MusicPart(phone: Phone, name: String) {
     } else Card {
         Column(Modifier.clickable { phone.go(Place.Player) }.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CoverPic(phone, n.track?.small, 56.dp, n.art)
+                CoverPic(phone, n.track.small, 56.dp)
                 Column(Modifier.weight(1f).padding(start = 13.dp)) {
                     Text(n.title, color = colors.strong, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                     Text(n.by, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
@@ -152,9 +152,9 @@ internal fun MusicPart(phone: Phone, name: String) {
             }
             Along(n) { m.seek(it) }
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-                IconBtn("skip-back", tr("music-previous"), enabled = n.previous) { m.skip(false) }
+                IconBtn("skip-back", tr("music-previous")) { m.skip(false) }
                 PlayBtn(n.on, 46.dp) { m.toggle() }
-                IconBtn("skip-forward", tr("music-next"), enabled = n.next) { m.skip(true) }
+                IconBtn("skip-forward", tr("music-next")) { m.skip(true) }
             }
         }
     }
@@ -168,7 +168,7 @@ private fun Along(n: Sounds, onSeek: (Long) -> Unit) {
     val small = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
     if (n.ms <= 0) { Text(songClock(at), Modifier.padding(vertical = 8.dp), colors.muted, style = small); return }
     Column(Modifier.padding(top = 4.dp)) {
-        Bar(at.toFloat() / n.ms, n.seek, { held = it }) { if (held >= 0) onSeek((held * n.ms).toLong()); held = -1f }
+        Bar(at.toFloat() / n.ms, n.ms > 0, { held = it }) { if (held >= 0) onSeek((held * n.ms).toLong()); held = -1f }
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text(songClock(at), color = colors.muted, style = small); Text(songClock(n.ms), color = colors.muted, style = small) }
     }
 }
@@ -198,27 +198,27 @@ fun PlayerScreen(phone: Phone) {
         if (n == null) { Said(tr("music-silence")); return@Column }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             item {
-                Box(Modifier.fillMaxWidth(if (side == 0) .82f else .42f)) { CoverPic(phone, n.track?.large, null, n.art) }
+                Box(Modifier.fillMaxWidth(if (side == 0) .82f else .42f)) { CoverPic(phone, n.track.large, null) }
                 Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(n.title, color = colors.strong, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
                         Text(n.by, Modifier.padding(top = 2.dp), colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
                     }
-                    n.track?.let { t -> val on = m.liked == t.uri to true; IconBtn(if (on) "heart-filled" else "heart", tr(if (on) "music-unlike" else "music-like"), on = on) { m.like(t, !on) } }
+                    n.track.let { t -> val on = m.liked == t.uri to true; IconBtn(if (on) "heart-filled" else "heart", tr(if (on) "music-unlike" else "music-like"), on = on) { m.like(t, !on) } }
                 }
                 Along(n) { m.seek(it) }
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-                    val f = m.far.takeIf { !n.other }
+                    val f = m.far
                     if (f != null) IconBtn("shuffle", tr("music-shuffle"), on = f.shuffle) { m.shuffle(!f.shuffle) }
-                    IconBtn("skip-back", tr("music-previous"), enabled = n.previous, size = 52.dp) { m.skip(false) }
+                    IconBtn("skip-back", tr("music-previous"), size = 52.dp) { m.skip(false) }
                     PlayBtn(n.on, 62.dp) { m.toggle() }
-                    IconBtn("skip-forward", tr("music-next"), enabled = n.next, size = 52.dp) { m.skip(true) }
+                    IconBtn("skip-forward", tr("music-next"), size = 52.dp) { m.skip(true) }
                     if (f != null) IconBtn(if (f.repeat == MusicRepeat.ONE) "repeat-1" else "repeat", tr(when (f.repeat) { MusicRepeat.OFF -> "music-repeat-off"; MusicRepeat.ALL -> "music-repeat-all"; MusicRepeat.ONE -> "music-repeat-one" }), on = f.repeat != MusicRepeat.OFF) {
                         m.repeat(when (f.repeat) { MusicRepeat.OFF -> MusicRepeat.ALL; MusicRepeat.ALL -> MusicRepeat.ONE; MusicRepeat.ONE -> MusicRepeat.OFF })
                     }
                 }
                 val f = m.far
-                if (!n.other && f != null) {
+                if (f != null) {
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { places = true }.heightIn(min = 44.dp), Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
                         Glyph("speaker", null, size = 16.dp, tint = colors.accentText)
                         Text(f.place.ifBlank { tr("music-places") }, color = colors.accentText, maxLines = 1, style = MaterialTheme.typography.labelLarge)
@@ -228,8 +228,8 @@ fun PlayerScreen(phone: Phone) {
                     Choose(names, side - 1) { side = if (side == it + 1) 0 else it + 1 }
                 }
             }
-            if (!n.other && side == 1) item { Lyrics(phone, n) }
-            if (!n.other && side == 2) {
+            if (side == 1) item { Lyrics(phone, n) }
+            if (side == 2) {
                 val q = m.queue.orEmpty()
                 if (q.isEmpty()) item { Said(tr("music-queue-empty")) }
                 itemsIndexed(q) { _, t -> Song(phone, t, null, { m.play { playSongs(listOf(t.uri), 0u) } }) { song = t } }
@@ -247,8 +247,8 @@ private fun Said(text: String) = Text(text, Modifier.fillMaxWidth().padding(vert
 @Composable
 private fun Lyrics(phone: Phone, n: Sounds) {
     val m = phone.music
-    val w = m.words?.takeIf { it.uri == n.track?.uri }
-    LaunchedEffect(n.track?.uri, m.state?.lyrics) { m.wantWords() }
+    val w = m.words?.takeIf { it.uri == n.track.uri }
+    LaunchedEffect(n.track.uri, m.state?.lyrics) { m.wantWords() }
     if (m.state?.lyrics != true) Column(horizontalAlignment = Alignment.CenterHorizontally) { Said(tr("music-words-off")); Chip(tr("music-words-show")) { m.lyrics(true) } }
     else if (w == null || !w.ready) Said(tr("music-looking"))
     else if (w.failed != null) Said(w.failed)
@@ -497,7 +497,6 @@ fun MusicSetupScreen(phone: Phone) {
     var failed by remember { mutableStateOf<String?>(null) }
     var id by rememberSaveable { mutableStateOf("") }
     var leaving by remember { mutableStateOf(false) }
-    var allowing by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { m.load() }
     DisposableEffect(Unit) { onDispose { signing?.stop() } }
     fun enter(client: String) {
@@ -544,18 +543,7 @@ fun MusicSetupScreen(phone: Phone) {
         }
         Spacer(Modifier.height(18.dp))
         Card { Switch(tr("music-words"), tr("music-words-where"), s.lyrics) { m.lyrics(it) } }
-        Heading(tr("music-others-title"))
-        Card {
-            Switch(tr("mobile-music-others"), null, s.others) { on -> m.others(on); if (on && !m.allowed) allowing = true }
-            if (s.others && remember(phone.noticesLooked, s.others) { !m.allowed }) { Divide(14.dp); Item(tr("mobile-music-allow"), onClick = { allowing = true }, lead = { Lead("triangle-alert") }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) } }
-        }
-        Text(tr("mobile-music-others-text"), Modifier.padding(6.dp, 8.dp), colors.muted, style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(30.dp))
-    }
-    LaunchedEffect(allowing) {
-        if (!allowing) return@LaunchedEffect
-        allowing = false
-        runCatching { phone.getApplication<android.app.Application>().startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
     if (leaving) Sheet({ leaving = false }) { Sure(tr("music-disconnect-ask"), tr("music-disconnect-text"), tr("music-disconnect"), { leaving = false }) { leaving = false; m.leave() } }
 }
