@@ -67,6 +67,9 @@ env:
   # Which systems this run builds (schedule and pushes: all of them); tools/ci/publish.sh reads it. The jobs'
   # `if` cannot read `env` (https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability).
   SISTEMAS: ${{ (!inputs.sistemas || inputs.sistemas == 'todo') && 'windows macos linux android web cloud' || inputs.sistemas }}
+  # whisper.cpp for any computer (x86-64: AVX2), not for the runner's own processor: with its default, a build made on a
+  # machine with AVX-512 ends on the first call in a computer without it. x.ps1 says the same for Windows.
+  GGML_NATIVE: "OFF"
   # For the notes of the release and the update index (tools/ci/publish.sh, update-index.sh).
   ANDROID_SIGNED: ${{ secrets.FOLIO_ANDROID_KEY != '' }}
 
@@ -424,7 +427,7 @@ jobs:
       # The app's target dir and the worker's (target/worker, relative to its own workspace).
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release
+          key: release-2 # the caches of «release» hold a whisper.cpp built for the runner's own processor
           save-if: ${{ github.ref == 'refs/heads/master' }}
           workspaces: |
             . -> target
@@ -522,7 +525,9 @@ jobs:
           [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconName' "$APP/Contents/Info.plist")" = AppIcon ] || fail "Info.plist names no macOS 26+ icon"
           swift tools/macos/icon-check.swift "$APP" "$RUNNER_TEMP/icon.png" || fail "macOS does not show Folio's icon for the app in the disk image"
           codesign --verify --strict --verbose=2 "$APP" || fail "the app's signature does not verify"
-          "$APP/Contents/MacOS/folio-meeting-worker" --status | tee "$RUNNER_TEMP/status.json"
+          tools/ci/any-cpu.sh target/worker || exit 1
+          "$APP/Contents/MacOS/folio-meeting-worker" --status > "$RUNNER_TEMP/status.json" || fail "the worker did not answer --status ($?)"
+          cat "$RUNNER_TEMP/status.json"
           grep -q '"gpu_backend":"metal"' "$RUNNER_TEMP/status.json" || fail "the worker was not built with Metal"
           # Quill's engine: folio-llm-worker finds the bundled llama-server (Metal build) and it starts
           [ -x "$APP/Contents/MacOS/llama/llama-server" ] && [ -f "$APP/Contents/Resources/LICENSE-llama.cpp" ] || fail "no llama-server in the app"
@@ -563,7 +568,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release
+          key: release-2 # the caches of «release» hold a whisper.cpp built for the runner's own processor
           save-if: ${{ github.ref == 'refs/heads/master' }}
           workspaces: |
             . -> target
@@ -620,7 +625,9 @@ jobs:
             [ -e "$R/$f" ] || fail "missing $f in the AppImage"
           done
           ldd "$R/usr/bin/folio-meeting-worker" | grep "not found" && fail "the worker misses libraries"
-          "$R/usr/bin/folio-meeting-worker" --status | tee "$T/status.json"
+          tools/ci/any-cpu.sh target/worker || exit 1
+          "$R/usr/bin/folio-meeting-worker" --status > "$T/status.json" || fail "the worker did not answer --status ($?)"
+          cat "$T/status.json"
           grep -q '"gpu_backend":"vulkan"' "$T/status.json" || fail "the worker was not built with Vulkan"
           # Quill's engine: folio-llm-worker finds the bundled llama-server and it starts
           for f in usr/bin/folio-llm-worker usr/bin/llama/llama-server usr/bin/llama/LICENSE-llama.cpp; do

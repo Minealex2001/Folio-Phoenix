@@ -556,6 +556,8 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   de Docker con los ficheros del servidor. Sobre un commit nuevo, la Nightly conserva los instaladores de los otros sistemas de la anterior.
 - Caché de GitHub (2026-12-14): 10 GB por repositorio y se borra lo más viejo. Solo `master` guarda caché
   (`save-if`); las demás ramas leen la suya. La CI compila con `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
+  whisper.cpp se compila para cualquier PC (`GGML_NATIVE=OFF` en `release.yml` y `x.ps1`, comprobado con `tools/ci/any-cpu.sh`): si no, sale a la medida del
+  procesador de GitHub y las reuniones se cierran en los demás.
   sherpa-onnx descarga sus librerías a `target/sherpa-onnx-prebuilt`, fuera de `target/worker`, y la caché no las
   guarda: antes de compilar el worker, `tools/ci/sherpa-prebuilt.sh <dir>` hace que su script vuelva a descargarlas si faltan (issues #64 y #68: rust-cache deja la carpeta `lib` vacía y el script de sherpa la daría por buena).
 - El ejecutable `target\debug\folio.exe` queda bloqueado mientras corre: cerrar tu propio proceso
