@@ -11,6 +11,7 @@ compose-material3 = { module = "androidx.compose.material3:material3" }
 activity = { module = "androidx.activity:activity-compose", version = "1.13.1" }
 lifecycle = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version = "2.11.1" }
 coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version = "1.11.0" }
+window = { module = "androidx.window:window", version = "1.5.0" }
 work = { module = "androidx.work:work-runtime", version = "2.11.2" }
 credentials = { module = "androidx.credentials:credentials", version = "1.6.0" }
 # Below Android 14 the passkeys are those of Google Play services.

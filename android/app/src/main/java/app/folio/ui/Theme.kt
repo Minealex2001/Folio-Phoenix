@@ -132,6 +132,12 @@ fun FolioTheme(likes: Likes, content: @Composable () -> Unit) {
     // The clock and the battery, dark or light with the page.
     val view = LocalView.current
     LaunchedEffect(dark) { (view.context as? Activity)?.window?.let { w -> WindowCompat.getInsetsController(w, view).run { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } } }
+    // On DeX the bar of the window is that of the tabs.
+    if (Build.VERSION.SDK_INT >= 35) LaunchedEffect(dark) {
+        val see = android.view.WindowInsetsController.APPEARANCE_TRANSPARENT_CAPTION_BAR_BACKGROUND
+        val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_CAPTION_BARS
+        view.windowInsetsController?.setSystemBarsAppearance(see or if (dark) 0 else light, see or light)
+    }
     val assets = LocalContext.current.assets
     val sans = remember { family(assets, "InterVariable", "InterVariable-Italic") }
     val serif = remember { family(assets, "SourceSerif4Variable-Roman", "SourceSerif4Variable-Italic") }

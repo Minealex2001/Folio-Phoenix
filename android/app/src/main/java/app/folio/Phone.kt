@@ -1,44 +1,45 @@
 package app.folio
 
-import android.os.SystemClock
 import android.app.Activity
 import android.app.Application
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.folio.core.CalEvent
+import app.folio.core.CalendarRow
 import app.folio.core.Clash
 import app.folio.core.ClashAnswer
-import app.folio.core.linkTarget
-import app.folio.core.Reach
+import app.folio.core.EventDraft
+import app.folio.core.Folio
 import app.folio.core.Lost
 import app.folio.core.MeetingItem
-import app.folio.core.RecordLook
-import app.folio.core.Recording
-import app.folio.core.EventDraft
-import app.folio.core.CalendarRow
-import app.folio.core.CalEvent
-import app.folio.core.Folio
 import app.folio.core.Notebook
 import app.folio.core.NotebookRow
 import app.folio.core.PageRow
 import app.folio.core.Problem
+import app.folio.core.Reach
 import app.folio.core.Recent
+import app.folio.core.RecordLook
+import app.folio.core.Recording
+import app.folio.core.Stencil
 import app.folio.core.SyncLook
 import app.folio.core.SyncNow
-import app.folio.core.Stencil
 import app.folio.core.Task
+import app.folio.core.linkTarget
 import app.folio.core.tr
-import app.folio.ui.at
 import app.folio.core.trOf
+import app.folio.ui.Shape
+import app.folio.ui.at
+import java.time.LocalDate
+import java.time.LocalTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
-import java.time.LocalTime
 
 /** Where the person is. */
 sealed interface Place {
@@ -190,6 +191,10 @@ class Phone(app: Application) : AndroidViewModel(app) {
     var meeting: Starting? by mutableStateOf(null)
     /** Shared from another app: it is asked where it goes as soon as there is a notebook open. */
     var sent: Sent? by mutableStateOf(null)
+    /** How the window is laid out now. */
+    var shape by mutableStateOf(Shape.Phone)
+    /** The part of the settings being seen, where they have two columns. */
+    var settingsAt by mutableIntStateOf(0)
     /** Where each page was left. */
     val spots = HashMap<String, Pair<Int, Int>>()
     val likes = phone.likes
@@ -427,6 +432,17 @@ class Phone(app: Application) : AndroidViewModel(app) {
         ahead.removeAll { it == Place.Page(id) }
     }
 
+    /** Closed from its own cross: if it was the one being seen, the one beside comes. */
+    fun shutTab(id: String) {
+        if ((place as? Place.Page)?.id != id) return closeTab(id)
+        val i = tabs.indexOf(id)
+        val next = tabs.getOrNull(i + 1) ?: tabs.getOrNull(i - 1)
+        leavePage()
+        forward = false
+        enter(if (next != null) Place.Page(next) else Place.Home)
+        closeTab(id)
+    }
+
     fun closeTabs() {
         keepTabs(emptyList())
         behind.removeAll { it is Place.Page }
@@ -440,6 +456,12 @@ class Phone(app: Application) : AndroidViewModel(app) {
         forward = by > 0
         leavePage()
         enter(Place.Page(id))
+    }
+
+    /** The tree, over the page: from anywhere. */
+    fun showTree() {
+        if (!place.framed) home()
+        treeOpen = true
     }
 
     /** To the start, from anywhere. */

@@ -177,6 +177,8 @@ dependencies {
     implementation(libs.activity)
     implementation(libs.lifecycle)
     implementation(libs.coroutines)
+    // Where a folding screen bends.
+    implementation(libs.window)
     implementation(libs.work)
     // Gemini Nano, on the phones that have it.
     implementation(libs.credentials)

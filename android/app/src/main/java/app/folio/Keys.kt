@@ -1,6 +1,7 @@
 package app.folio
 
 import android.view.KeyEvent
+import app.folio.ui.Shape
 
 /**
  * The shortcuts of a keyboard, those of the computer (`crates/app/src/keymap.rs`), for a tablet, DeX or a phone with one. What is
@@ -29,6 +30,7 @@ fun Phone.key(e: KeyEvent): Boolean {
             treeOpen -> go { treeOpen = false }
             p != null && p.chosen.isNotEmpty() -> go { p.chosen = emptySet() }
             p?.focus != null -> go { p.flush(); p.focus = null }
+            quill.open && shape != Shape.Phone -> go { quill.hide() }
             else -> false
         }
         !ctrl || alt -> false
@@ -41,9 +43,9 @@ fun Phone.key(e: KeyEvent): Boolean {
             else -> false
         }
         else -> when (code) {
-            KeyEvent.KEYCODE_K -> go { if (place.framed) palette = !palette else { home(); palette = true } }
+            KeyEvent.KEYCODE_K -> go { if (place.framed || shape != Shape.Phone) palette = !palette else { home(); palette = true } }
             KeyEvent.KEYCODE_N -> go { if (writes) newPage(null) }
-            KeyEvent.KEYCODE_J -> go { quill.show() }
+            KeyEvent.KEYCODE_J -> go { if (quill.open && shape != Shape.Phone) quill.hide() else quill.show() }
             KeyEvent.KEYCODE_COMMA -> go { if (place != Place.Settings) go(Place.Settings) }
             KeyEvent.KEYCODE_L -> if (secret) go { shut() } else false
             KeyEvent.KEYCODE_W -> (place as? Place.Page)?.let { at -> go { goBack(); closeTab(at.id) } } ?: false

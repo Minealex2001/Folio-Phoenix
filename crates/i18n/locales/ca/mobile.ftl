@@ -832,3 +832,5 @@ mobile-music-others-text = YouTube Music, pòdcasts… Android demana permís pe
 mobile-music-allow = Dona permís
 mobile-music-open = Obre Spotify en aquest telèfon
 mobile-music-step-tip = Millor des d'un ordinador: es fa una sola vegada.
+mobile-menu = Menú
+mobile-side-bar = Barra lateral

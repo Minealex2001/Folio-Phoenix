@@ -53,6 +53,13 @@ class Likes(c: Context) {
     var penSeen by mutableStateOf(kept.getBoolean("pen", false))
         private set
     /** The colours chosen last beside those that are always there, the newest first. */
+    var side by mutableStateOf(kept.getBoolean("side", true))
+        private set
+    fun side(v: Boolean) { side = v; keep("side", v) }
+    /** What is said of a page, open beside it. */
+    var panel by mutableStateOf(kept.getBoolean("panel", false))
+        private set
+    fun panel(v: Boolean) { panel = v; keep("panel", v) }
     var inks by mutableStateOf(kept.getString("inks", "")!!.split(' ').filter { it.isNotEmpty() })
         private set
     /** The kinds of block put last, the newest first. */

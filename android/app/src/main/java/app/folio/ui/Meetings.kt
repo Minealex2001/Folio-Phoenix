@@ -510,7 +510,7 @@ fun Going(phone: Phone, modifier: Modifier) {
     val shown = n != null && !n.look.over && phone.place != Place.Recording && !phone.palette && !phone.treeOpen
     var last by remember { mutableStateOf(n) }
     if (n != null) last = n
-    AnimatedVisibility(shown, modifier.navigationBarsPadding().padding(bottom = if (phone.place.framed) 80.dp else 20.dp), slideInVertically { it / 2 } + fadeIn(), slideOutVertically { it / 2 } + fadeOut()) {
+    AnimatedVisibility(shown, modifier.navigationBarsPadding().padding(bottom = if (phone.place.framed && LocalShape.current == Shape.Phone) 80.dp else 20.dp), slideInVertically { it / 2 } + fadeIn(), slideOutVertically { it / 2 } + fadeOut()) {
         val l = last ?: return@AnimatedVisibility
         val shape = RoundedCornerShape(22.dp)
         Row(Modifier.shadow(10.dp, shape).clip(shape).background(colors.raised).border(1.dp, colors.lineStrong, shape).clickable(role = Role.Button) { phone.go(Place.Recording) }.height(44.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {

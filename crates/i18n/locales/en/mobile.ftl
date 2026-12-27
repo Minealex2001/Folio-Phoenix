@@ -832,3 +832,5 @@ mobile-music-others-text = YouTube Music, podcasts… Android asks for access to
 mobile-music-allow = Give access
 mobile-music-open = Open Spotify on this phone
 mobile-music-step-tip = Easier from a computer: it is done only once.
+mobile-menu = Menu
+mobile-side-bar = Sidebar

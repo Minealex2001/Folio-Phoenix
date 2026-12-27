@@ -92,7 +92,9 @@ import app.folio.core.weatherCities
 import app.folio.core.weatherSet
 import app.folio.ui.AssistantWindow
 import app.folio.ui.BoardView
+import app.folio.ui.Carried
 import app.folio.ui.FolioTheme
+import app.folio.ui.Shape
 import app.folio.ui.forcedHour
 import app.folio.ui.shownOffset
 import app.folio.ui.system
@@ -3375,5 +3377,157 @@ class Pictures {
             ui { phone.go(Place.Notebooks) }
             snap("19-notebooks")
         }
+    }
+
+    /** A tablet, a foldable and a window of DeX: the window grows and shrinks, and the page and its cursor are still there. */
+    @Test
+    fun wide() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun ui(f: () -> Unit) { screen.runOnUiThread(f); rest() }
+        fun until(what: String, f: () -> Boolean) { repeat(60) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        fun window(w: Int, h: Int) {
+            org.robolectric.RuntimeEnvironment.setQualifiers("+w${w}dp-h${h}dp-keysexposed-qwerty")
+            screen.runOnUiThread {
+                val a = screen.activity
+                val c = android.content.res.Configuration(a.application.resources.configuration)
+                @Suppress("DEPRECATION") a.resources.updateConfiguration(c, a.application.resources.displayMetrics)
+                a.onConfigurationChanged(c)
+                val d = a.window.decorView
+                d.dispatchConfigurationChanged(c)
+                val k = a.resources.displayMetrics.density
+                val (x, y) = (w * k).toInt() to (h * k).toInt()
+                d.measure(android.view.View.MeasureSpec.makeMeasureSpec(x, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(y, android.view.View.MeasureSpec.EXACTLY))
+                d.layout(0, 0, x, y)
+            }
+            rest(900)
+        }
+        lateinit var garden: String
+        lateinit var trip: String
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { n -> fill(n).let { garden = it.first; trip = it.second } } } }
+        ui { phone.opened(nb) }
+        rest(1500)
+        assertEquals(Shape.Phone, phone.shape)
+        window(1280, 800)
+        assertEquals(Shape.Side, phone.shape)
+        snap("wide-home")
+        ui { phone.section = 1 }
+        snap("wide-tasks")
+        ui { phone.section = 2 }
+        snap("wide-calendar")
+        ui { phone.section = 3 }
+        snap("wide-meetings")
+        ui { phone.go(Place.Page(trip)); phone.elsewhere = true; phone.go(Place.Page(garden)) }
+        until("its text") { phone.page?.lines?.isNotEmpty() == true }
+        assertEquals(2, phone.tabs.size)
+        snap("wide-page")
+        press("mobile-outline")
+        rest(900)
+        assertTrue(phone.likes.panel)
+        snap("wide-panel")
+
+        // Another app lets words go between two blocks, and then a page of the tree.
+        val state = phone.page!!
+        val root = (screen.onAllNodes(isRoot()).fetchSemanticsNodes().first().root as ViewRootForTest).view
+        fun drop(x: Float, y: Float, clip: android.content.ClipData, local: Any?) {
+            for (a in listOf(android.view.DragEvent.ACTION_DRAG_STARTED, android.view.DragEvent.ACTION_DRAG_ENTERED, android.view.DragEvent.ACTION_DRAG_LOCATION, android.view.DragEvent.ACTION_DROP, android.view.DragEvent.ACTION_DRAG_ENDED)) {
+                screen.runOnUiThread { root.dispatchDragEvent(org.robolectric.shadows.DragEventBuilder.newBuilder().setAction(a).setX(x).setY(y).setClipDescription(clip.description).setClipData(clip).setLocalState(local).setResult(true).build()) }
+                if (a == android.view.DragEvent.ACTION_DRAG_LOCATION) snap("wide-drop")
+            }
+            rest(1200)
+        }
+        val at = screen.onAllNodesWithText("Calabacines").onFirst().fetchSemanticsNode().boundsInRoot
+        drop(at.left + 40, at.bottom - 4, android.content.ClipData.newPlainText("", "Pimientos del *Bierzo*"), null)
+        fun after(t: String) = state.lines.indexOfFirst { it.text == t }.let { state.lines[it + 1].text }
+        until("what was dropped") { state.lines.any { it.text.startsWith("Pimientos") } }
+        assertEquals("Pimientos del *Bierzo*", after("Calabacines"))
+        drop(at.left + 40, at.bottom - 4, android.content.ClipData.newPlainText("", "x"), Carried(phone.tree.first { it.id == trip }))
+        until("the link") { after("Calabacines").contains("folio://open/$trip") }
+        // Blocks of the page, to another place of it.
+        val herb = state.lines.first { it.text.startsWith("Albahaca") }.id
+        drop(at.left + 40, at.bottom - 4, android.content.ClipData.newPlainText("", "x"), Carried(null, garden, listOf(herb)))
+        until("the block moved") { after("Calabacines").startsWith("Albahaca") }
+        // Taken from the tree, with the mouse or held: it is on its way, so its menu does not open.
+        val row = { screen.onAllNodesWithText("Lecturas").onFirst() }
+        row().performMouseInput { press(); moveBy(androidx.compose.ui.geometry.Offset(90f, 30f)); moveBy(androidx.compose.ui.geometry.Offset(90f, 30f)); release() }
+        rest()
+        row().performTouchInput { down(center); advanceEventTime(900); moveBy(androidx.compose.ui.geometry.Offset(0f, 2f)); moveBy(androidx.compose.ui.geometry.Offset(90f, 90f)); up() }
+        rest()
+        assertTrue(screen.onAllNodesWithText(tr("mobile-duplicate")).fetchSemanticsNodes().isEmpty())
+        // Held and let go, its menu.
+        row().performTouchInput { down(center); advanceEventTime(900); moveBy(androidx.compose.ui.geometry.Offset(0f, 2f)); up() }
+        rest()
+        assertTrue(screen.onAllNodesWithText(tr("mobile-duplicate")).fetchSemanticsNodes().isNotEmpty())
+        screen.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).fetchSemanticsNodes().lastOrNull()?.let { n -> screen.runOnUiThread { n.config[SemanticsActions.Dismiss].action?.invoke() } }
+        rest(900)
+        // Outside the page, it is asked where it goes.
+        drop(60f, 1500f, android.content.ClipData.newPlainText("", "Comprar semillas"), null)
+        assertEquals("Comprar semillas", phone.sent?.text)
+        ui { phone.sent = null }
+
+        ui { phone.quill.show() }
+        rest(900)
+        snap("wide-quill")
+        // Folded and opened again while it is being written.
+        ui { phone.quill.hide() }
+        val line = state.lines.first { it.text.startsWith("Calabacines") }
+        ui { state.focus = line.id; line.field = line.field.copy(selection = androidx.compose.ui.text.TextRange(4)) }
+        snap("wide-writing")
+        for ((w, h) in listOf(832 to 748, 411 to 891, 1340 to 786)) {
+            window(w, h)
+            assertTrue(phone.page === state && state.focus == line.id && line.field.selection.start == 4)
+            assertEquals("Calabacines", state.lines.first { it.id == line.id }.text)
+        }
+        ui { state.focus = null }
+        ui { phone.palette = true }
+        snap("wide-palette")
+        ui { phone.palette = false }
+        press("mobile-menu")
+        rest()
+        snap("wide-menu")
+        screen.onAllNodesWithText(tr("mobile-settings")).onLast().performClick()
+        rest()
+        assertEquals(Place.Settings, phone.place)
+        screen.onAllNodesWithText(tr("mobile-look")).onFirst().performClick()
+        snap("wide-settings")
+        ui { phone.go(Place.Graph) }
+        snap("wide-graph")
+
+        // Upright, or a foldable open: the icons, with the tree over the page.
+        window(800, 1280)
+        assertEquals(Shape.Rail, phone.shape)
+        ui { phone.home() }
+        ui { phone.section = 0 }
+        snap("rail-home")
+        ui { phone.go(Place.Page(garden)) }
+        until("the page") { phone.page?.lines?.isNotEmpty() == true }
+        snap("rail-page")
+        press("mobile-history")
+        rest(900)
+        snap("rail-panel")
+        ui { phone.page!!.panel = false; phone.showTree() }
+        rest(900)
+        snap("rail-tree")
+        ui { phone.treeOpen = false; phone.quill.show() }
+        rest(900)
+        snap("rail-quill")
+        ui { phone.quill.hide() }
+        // The bar can be put away on a wide one too.
+        ui { phone.likes.side(false) }
+        window(1100, 700)
+        snap("wide-narrow-side")
+        ui { phone.likes.side(true); phone.likes.theme("light") }
+        ui { phone.go(Place.Home) }
+        snap("wide-light")
+        ui { phone.go(Place.Page(garden)) }
+        // Closing the tab that is seen shows the one beside.
+        val here = (phone.place as Place.Page).id
+        val other = phone.tabs.first { it != here }
+        ui { phone.shutTab(here) }
+        assertEquals(Place.Page(other), phone.place)
+        ui { phone.shutTab(other) }
+        assertEquals(Place.Home, phone.place)
+        assertTrue(phone.tabs.isEmpty())
     }
 }

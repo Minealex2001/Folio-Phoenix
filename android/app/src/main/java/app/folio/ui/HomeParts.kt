@@ -123,7 +123,7 @@ fun HomePart(phone: Phone, part: String, name: String, seen: HomeSeen?) {
         "writing" -> {
             Heading(name)
             if (phone.recent.isEmpty()) Quiet(tr("mobile-recent-none"))
-            else Row(Modifier.bleed(16.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp)) {
+            else Row((if (LocalShape.current == Shape.Phone) Modifier.bleed(16.dp) else Modifier).horizontalScroll(rememberScrollState()).padding(horizontal = if (LocalShape.current == Shape.Phone) 16.dp else 0.dp), Arrangement.spacedBy(10.dp)) {
                 for (r in phone.recent) {
                     val shape = RoundedCornerShape(18.dp)
                     Column(Modifier.size(142.dp, 124.dp).clip(shape).background(colors.surface).border(1.dp, colors.line, shape).clickable { phone.go(Place.Page(r.page)) }.padding(13.dp)) {

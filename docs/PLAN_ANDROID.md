@@ -62,15 +62,16 @@ Se hace por bloques; cada uno se entrega probado y se marca aquí. Una pantalla 
 
 ## F. Tableta, plegables y ventanas (Samsung DeX, ChromeOS, pantalla dividida)
 
-Preguntado por el dueño el 2026-12-26. Hoy la pantalla es la del teléfono a cualquier ancho. La base está escrita en `PLAN_WEB_MOVIL.md`, § 6: decide el
-**ancho de la ventana**, no el aparato (menos de unos 700 px, el teléfono; por encima, la tableta). La maqueta `crates/ui/mockup/tableta/` está sin validar
-y, desde el 2026-12-27, también plegable y DeX (una sola ventana de Folio, como en el PC). **Falta que el dueño la apruebe.**
+Preguntado por el dueño el 2026-12-26; maqueta `crates/ui/mockup/tableta/` aprobada el 2026-12-27 (también plegable y DeX, con una sola ventana de Folio,
+como en el PC). Decide el **ancho de la ventana**, no el aparato: menos de 600, el teléfono; de 600 a 840, el riel de iconos; desde 840, la barra lateral.
+Detalle en `FOLIO_MOVIL.md`, «Tableta, plegables y ventanas». Todo probado solo con pantallas simuladas: **sin una tableta, un plegable ni DeX de verdad**.
 
-- [ ] Tableta en horizontal (barra lateral, pestañas, panel derecho) y en vertical (riel de iconos).
+- [x] Tableta en horizontal (barra lateral, pestañas, panel derecho) y en vertical (riel de iconos), 2026-12-27 (`Pictures.wide`).
 - [x] DeX y ventanas libres: cambiar de tamaño, de densidad o de pantalla sin que Android reinicie Folio (manifiesto, 2026-12-27). Solo compila: sin probar en DeX.
-- [ ] Que un plegable pase de una vista a otra al abrirse (con la vista de tableta).
+- [x] Que un plegable pase de una vista a otra al abrirse, con la página, el texto y el cursor en su sitio (2026-12-27).
 - [x] Atajos del escritorio (`Keys.kt`) y botón derecho en bloques, árbol, reuniones y Drive (`rightClick`), 2026-12-27. Probado con pantallas simuladas (`Pictures.keyboard`).
-- [ ] Arrastrar texto, ficheros y páginas entre aplicaciones.
+- [x] Arrastrar texto, ficheros y páginas entre aplicaciones (`ui/Drag.kt`, 2026-12-27). Soltar, probado; sacarlo a otra aplicación, solo compila.
+- [ ] Bloque «Dibujo» con lápiz (lazo, paleta, escritura a mano): va antes en el escritorio y tiene preguntas abiertas (`PLAN_WEB_MOVIL.md`, 12 a 14).
 
 ## No tiene sentido en un teléfono
 

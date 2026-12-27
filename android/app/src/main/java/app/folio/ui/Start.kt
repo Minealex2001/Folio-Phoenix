@@ -7,17 +7,18 @@ import android.os.PersistableBundle
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,22 +48,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.folio.BuildConfig
 import app.folio.Passkeys
-import app.folio.certificate
-import app.folio.core.PasskeyIn
 import app.folio.Phone
 import app.folio.Place
+import app.folio.Touched
+import app.folio.certificate
 import app.folio.core.Locked
 import app.folio.core.Next
 import app.folio.core.NotebookRow
-import app.folio.core.Shelved
+import app.folio.core.PasskeyIn
 import app.folio.core.Problem
+import app.folio.core.Shelved
 import app.folio.core.defaultServer
 import app.folio.core.tr
 import app.folio.core.trWith
-import app.folio.Touched
 import app.folio.said
 import kotlinx.coroutines.launch
 
@@ -91,7 +93,7 @@ fun Welcome(phone: Phone) {
 /** A bar with the way back, and what it is given below. */
 @Composable
 fun Screen(title: String?, onBack: (() -> Unit)?, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxHeight().middle(if (LocalShape.current == Shape.Phone) Dp.Unspecified else 760.dp).statusBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconBtn("chevron-left", tr("mobile-back"), onClick = onBack) else Spacer(Modifier.width(14.dp))
             title?.let { Text(it, Modifier.padding(start = 4.dp), colors.strong, style = MaterialTheme.typography.titleLarge) }

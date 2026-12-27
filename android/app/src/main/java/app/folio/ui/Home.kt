@@ -1,5 +1,6 @@
 package app.folio.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -7,13 +8,18 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +40,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -46,41 +55,36 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.runtime.key
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
-import app.folio.core.HomeSeen
-import app.folio.core.daySentence
-import app.folio.core.homePieces
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.time.LocalDateTime
+import androidx.compose.ui.unit.dp
 import app.folio.Phone
 import app.folio.Place
+import app.folio.core.HomeSeen
 import app.folio.core.SyncLook
+import app.folio.core.daySentence
+import app.folio.core.homePieces
 import app.folio.core.tr
-import kotlinx.coroutines.launch
+import java.io.File
 import java.time.LocalDate
+import java.time.LocalDateTime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The sections, one beside the other. */
-private val SECTIONS = listOf("house" to "mobile-home", "square-check" to "mobile-tasks", "calendar" to "mobile-calendar", "mic" to "mobile-meetings")
+val SECTIONS = listOf("house" to "mobile-home", "square-check" to "mobile-tasks", "calendar" to "mobile-calendar", "mic" to "mobile-meetings")
 
 @Composable
 fun HomeScreen(phone: Phone) {
@@ -88,10 +92,18 @@ fun HomeScreen(phone: Phone) {
     // Those in between are not where it was going.
     LaunchedEffect(pager.settledPage) { phone.section = pager.settledPage }
     LaunchedEffect(phone.section) { if (pager.targetPage != phone.section) pager.animateScrollToPage(phone.section) }
+    val narrow = LocalShape.current == Shape.Phone
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Head(phone)
-        Sections(pager)
-        HorizontalPager(pager, Modifier.weight(1f)) { when (it) { 0 -> Home(phone); 1 -> Tasks(phone); 2 -> Calendar(phone); else -> Meetings(phone) } }
+        // Where there is a side bar, the sections are in it.
+        if (narrow) { Head(phone); Sections(pager) }
+        HorizontalPager(pager, Modifier.weight(1f), userScrollEnabled = narrow) {
+            when (it) {
+                0 -> Home(phone)
+                1 -> Box(Modifier.fillMaxHeight().middle(900.dp)) { Tasks(phone) }
+                2 -> Box(Modifier.fillMaxHeight().middle(980.dp)) { Calendar(phone) }
+                else -> Box(Modifier.fillMaxHeight().middle(820.dp)) { Meetings(phone) }
+            }
+        }
     }
 }
 
@@ -118,7 +130,7 @@ fun NotebookName(phone: Phone, modifier: Modifier = Modifier) {
 
 /** Whoever has the account, and how its synchronisation goes. */
 @Composable
-private fun Me(phone: Phone) {
+fun Me(phone: Phone) {
     val s = phone.sync
     val who = phone.email
     val say = tr("mobile-settings")
@@ -172,14 +184,41 @@ private fun Home(phone: Phone) {
     val seen by produceState<HomeSeen?>(null, nb, phone.recent, phone.open, likes.partsSaid) {
         if (nb != null) value = withContext(phone.calls) { runCatching { nb.home(likes.parts, LocalDate.now().toString()) }.getOrNull() } ?: value
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val hollow = remember { mutableStateMapOf<String, Boolean>() }
+    // Two columns, where each one is as wide as a phone.
+    val two = maxWidth >= 700.dp
+    Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).middle(1012.dp).padding(horizontal = 16.dp).padding(bottom = if (two) 90.dp else 24.dp)) {
         Hero(phone, true)
         NewFolio(phone.renew)
         Invitations(phone, false)
-        for (p in likes.parts) key(p) { names[p]?.let { HomePart(phone, p, it, seen) } }
+        if (!two) for (p in likes.parts) key(p) { names[p]?.let { HomePart(phone, p, it, seen) } }
+        else {
+            // What is a row of things takes the whole width, and parts what is above it from what is below.
+            var some = mutableListOf<String>()
+            val rows = mutableListOf<List<String>>()
+            for (p in likes.parts) if (p in ACROSS) { if (some.isNotEmpty()) rows += some; rows += listOf(p); some = mutableListOf() } else some += p
+            if (some.isNotEmpty()) rows += some
+            for (r in rows) key(r) {
+                if (r.size == 1) names[r[0]]?.let { HomePart(phone, r[0], it, seen) }
+                else {
+                    // A part with nothing to say takes no room: it does not leave a hole beside the others.
+                    val full = r.filter { it !in hollow }
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(22.dp)) {
+                        for (c in 0..if (full.size > 1) 1 else 0) Column(Modifier.weight(1f)) {
+                            for (p in r) if ((full.indexOf(p).coerceAtLeast(0)) % 2 == c) key(p) { Column(Modifier.onSizeChanged { if (it.height == 0) hollow[p] = true else hollow.remove(p) }) { names[p]?.let { HomePart(phone, p, it, seen) } } }
+                        }
+                    }
+                }
+            }
+        }
         TextBtn(tr("shell-home-arrange"), Modifier.align(Alignment.CenterHorizontally).padding(top = 18.dp)) { phone.go(Place.Arrange) }
     }
+    }
 }
+
+/** The parts of Home that go from side to side. */
+private val ACROSS = setOf("writing")
 
 /** The words of the day over the landscape, or over a picture of the person's. */
 @Composable

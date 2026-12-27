@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,8 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.folio.Phone
@@ -43,7 +42,7 @@ import app.folio.core.trWith
 
 /** The pages, at the side. */
 @Composable
-fun Tree(phone: Phone) {
+fun Tree(phone: Phone, side: Boolean = false) {
     val nb = phone.notebook?.id().orEmpty()
     var shut by remember(nb) { mutableStateOf(phone.likes.shut(nb)) }
     val fold = { id: String -> shut = if (id in shut) shut - id else shut + id; phone.likes.shut(nb, shut) }
@@ -65,29 +64,32 @@ fun Tree(phone: Phone) {
             NotebookName(phone, Modifier.weight(1f))
             IconBtn("plus", tr("mobile-new-page")) { plus = true }
         }
+        if (side) Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp), Arrangement.SpaceBetween) { for (i in SECTIONS.indices) SectionBtn(phone, i) }
         val shape = RoundedCornerShape(12.dp)
-        Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(40.dp).clip(shape).background(colors.surface).border(1.dp, colors.line, shape).clickable { phone.treeOpen = false; phone.palette = true }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(if (side) 36.dp else 40.dp).clip(shape).background(colors.surface).border(1.dp, colors.line, shape).clickable { phone.treeOpen = false; phone.palette = true }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Glyph("search", null, size = 17.dp, tint = colors.faint)
-            Text(tr("mobile-search-hint"), Modifier.padding(start = 10.dp), colors.faint, style = MaterialTheme.typography.bodyMedium)
+            Text(tr("mobile-search-hint"), Modifier.weight(1f).padding(start = 10.dp), colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            if (side && typed()) Text("Ctrl K", color = colors.faint, style = MaterialTheme.typography.bodySmall)
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(8.dp, 10.dp, 8.dp, 20.dp)) {
             if (phone.favorites.isNotEmpty()) {
                 item("favorites") { Group(tr("mobile-favorites"), "star") }
-                items(phone.favorites, { "f " + it.id }) { p -> Leaf(p, 0, false, p.id == here, Modifier.animateItem(), null, { asked = p }) { phone.go(Place.Page(p.id)) } }
+                items(phone.favorites, { "f " + it.id }) { p -> Leaf(phone, p, side, 0, false, p.id == here, Modifier.animateItem(), null, { asked = p }) { phone.go(Place.Page(p.id)) } }
                 item("space") { Spacer(Modifier.height(10.dp)) }
             }
             items(rows, { it.id }) { p ->
                 val turn = { fold(p.id) }
                 if (p.section) Group(p.title, null, Modifier.animateItem().rightClick { asked = p }.combinedClickable(onLongClick = { asked = p }, onClick = turn)) { IconBtn("plus", tr("mobile-new-page"), size = 36.dp) { phone.newPage(p.id) } }
-                else Leaf(p, (p.depth.toInt() - if (sections) 1 else 0).coerceAtLeast(0), p.id in shut, p.id == here, Modifier.animateItem(), if (p.children) turn else null, { asked = p }) { if (p.folder) turn() else phone.go(Place.Page(p.id)) }
+                else Leaf(phone, p, side, (p.depth.toInt() - if (sections) 1 else 0).coerceAtLeast(0), p.id in shut, p.id == here, Modifier.animateItem(), if (p.children) turn else null, { asked = p }) { if (p.folder) turn() else phone.go(Place.Page(p.id)) }
             }
         }
+        if (side) MiniPlayer(phone)
         HorizontalDivider(color = colors.line)
-        Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconBtn("house", tr("mobile-home")) { phone.home() }
+        Row(Modifier.fillMaxWidth().height(if (side) 48.dp else 58.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!side) IconBtn("house", tr("mobile-home")) { phone.home() }
             IconBtn("trash-2", tr("mobile-trash")) { phone.go(Place.Trash) }
             Spacer(Modifier.weight(1f))
-            IconBtn("settings", tr("mobile-settings")) { phone.go(Place.Settings) }
+            if (side) Me(phone) else IconBtn("settings", tr("mobile-settings")) { phone.go(Place.Settings) }
         }
     }
     asked?.let { p -> PageAsk(phone, p, { asked = null }) { making = it } }
@@ -182,15 +184,15 @@ private fun Group(name: String, icon: String?, modifier: Modifier = Modifier, en
 }
 
 @Composable
-private fun Leaf(p: PageRow, depth: Int, shut: Boolean, here: Boolean, modifier: Modifier, onFold: (() -> Unit)?, onAsk: () -> Unit, onOpen: () -> Unit) {
+private fun Leaf(phone: Phone, p: PageRow, side: Boolean, depth: Int, shut: Boolean, here: Boolean, modifier: Modifier, onFold: (() -> Unit)?, onAsk: () -> Unit, onOpen: () -> Unit) {
     val turn by animateFloatAsState(if (shut) 0f else 90f, label = "fold")
-    val feel = LocalHapticFeedback.current
+    val high = if (side) 36.dp else 42.dp
     Row(
-        modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(10.dp)).background(if (here) colors.surface else colors.chrome)
-            .rightClick(f = onAsk).combinedClickable(onLongClick = { feel.performHapticFeedback(HapticFeedbackType.LongPress); onAsk() }, onClick = onOpen).padding(start = (depth.coerceAtMost(8) * 15).dp, end = 8.dp),
+        modifier.fillMaxWidth().height(high).clip(RoundedCornerShape(10.dp)).background(if (here) colors.surface else colors.chrome)
+            .rightClick(f = onAsk).lifted(phone, p, onAsk).clickable(onClick = onOpen).padding(start = (depth.coerceAtMost(8) * 15).dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(30.dp, 42.dp).then(if (onFold != null) Modifier.clickable(onClickLabel = p.title, onClick = onFold) else Modifier), Alignment.Center) { if (onFold != null) Glyph("chevron-right", null, Modifier.rotate(turn), 15.dp, colors.faint) }
+        Box(Modifier.size(30.dp, high).then(if (onFold != null) Modifier.clickable(onClickLabel = p.title, onClick = onFold) else Modifier), Alignment.Center) { if (onFold != null) Glyph("chevron-right", null, Modifier.rotate(turn), 15.dp, colors.faint) }
         PageIcon(p.icon, 19.dp, p.folder)
         Spacer(Modifier.width(7.dp))
         Text(p.title.ifBlank { tr("mobile-untitled") }, color = if (here) colors.strong else colors.second, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)

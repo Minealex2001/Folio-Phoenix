@@ -1,6 +1,7 @@
 package app.folio.ui
 
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -9,11 +10,17 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +39,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -48,6 +56,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,13 +69,17 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -108,9 +121,32 @@ import kotlinx.coroutines.withContext
 @Composable
 fun QuillSheet(phone: Phone) {
     val q = phone.quill
-    var view by remember { mutableStateOf(QuillView.Chat) }
     ModalBottomSheet(q::hide, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.raised, contentColor = colors.text) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(.94f).padding(horizontal = 16.dp).navigationBarsPadding().imePadding()) {
+        Conversation(phone, Modifier.fillMaxWidth().fillMaxHeight(.94f).padding(horizontal = 16.dp).navigationBarsPadding().imePadding())
+    }
+}
+
+/** At the right of what is being seen, which goes on being used; [over] it where there is no room. On a half folded screen, its half. */
+@Composable
+fun QuillBeside(phone: Phone, modifier: Modifier, over: Boolean) {
+    val q = phone.quill
+    val still = still()
+    val whole = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val wide = LocalCrease.current?.let { whole - it }?.takeIf { it >= 300.dp } ?: 372.dp
+    BackHandler(q.open) { q.hide() }
+    AnimatedVisibility(q.open, modifier, if (still) fadeIn(snap()) else expandHorizontally(tween(260, easing = Ease), Alignment.Start) + fadeIn(), if (still) fadeOut(snap()) else shrinkHorizontally(tween(200, easing = Ease), Alignment.Start) + fadeOut()) {
+        Row(Modifier.then(if (over) Modifier.shadow(18.dp) else Modifier).width(wide).fillMaxHeight().background(colors.chrome).pointerInput(Unit) { detectTapGestures { } }) {
+            VerticalDivider(color = colors.line)
+            Conversation(phone, Modifier.weight(1f).fillMaxHeight().padding(start = 14.dp, end = 12.dp, top = 8.dp).navigationBarsPadding().imePadding())
+        }
+    }
+}
+
+@Composable
+private fun Conversation(phone: Phone, modifier: Modifier) {
+    val q = phone.quill
+    var view by remember { mutableStateOf(QuillView.Chat) }
+        Column(modifier) {
             Head(phone, q, view) { view = it }
             AnimatedContent(view, Modifier.weight(1f), label = "quill") { v ->
                 if (v == QuillView.Chats) Chats(q) { view = QuillView.Chat }
@@ -123,7 +159,6 @@ fun QuillSheet(phone: Phone) {
                 }
             }
         }
-    }
 }
 
 private enum class QuillView { Chat, Chats, Flows }
@@ -149,6 +184,7 @@ private fun Head(phone: Phone, q: QuillState, view: QuillView, onView: (QuillVie
                     }
                 }
             }
+            if (LocalShape.current != Shape.Phone) IconBtn("x", tr("mobile-close"), size = 42.dp) { q.hide() }
         }
     }
 }
@@ -199,7 +235,7 @@ private fun One(phone: Phone, q: QuillState, t: QuillTurn, at: Int, last: Boolea
         val p = c.page
         val url = c.url
         if (url != null) open(phone, url)
-        else if (p == null) cited = if (cited == c) null else c else { q.hide(); phone.go(Place.Page(p)) }
+        else if (p == null) cited = if (cited == c) null else c else { if (phone.shape == Shape.Phone) q.hide(); phone.go(Place.Page(p)) }
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         if (t.pictures > 0u) Box(Modifier.align(Alignment.End).padding(bottom = 5.dp)) { Chip(tr("mobile-widget-photo"), "image") }

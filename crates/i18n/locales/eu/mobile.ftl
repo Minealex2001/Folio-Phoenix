@@ -832,3 +832,5 @@ mobile-music-others-text = YouTube Music, podcastak… Androidek jakinarazpenak 
 mobile-music-allow = Eman baimena
 mobile-music-open = Ireki Spotify telefono honetan
 mobile-music-step-tip = Hobe ordenagailutik: behin bakarrik egiten da.
+mobile-menu = Menua
+mobile-side-bar = Alboko barra

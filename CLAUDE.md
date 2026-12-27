@@ -148,8 +148,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   eligió la segunda versión (`crates/ui/mockup/movil/index.html`): las cuatro secciones arriba y deslizables, árbol y panel de
   página como cajones, barra inferior de herramientas configurable (Árbol, Buscar, «+», Pestañas, Quill), paleta al tirar hacia
   abajo, barra del editor según el bloque. La primera (`v1.html`, cinco pestañas abajo) está descartada.
-  Tableta y lápiz (2026-12-20, propuesta sin validar): maqueta `crates/ui/mockup/tableta/` (horizontal = escritorio con los dedos,
-  vertical = riel de iconos, por debajo de ~700 px la del teléfono) y bloque «Dibujo» con lápiz en tableta y teléfono (también en
+  Tableta y lápiz: maqueta `crates/ui/mockup/tableta/` (aprobada, 2026-12-27; horizontal = escritorio con los dedos,
+  vertical = riel de iconos, por debajo de 600 px la del teléfono), hecha en Android, y bloque «Dibujo» con lápiz en tableta y teléfono (sin hacer; también en
   `movil/`, pantalla «Dibujo»); el motor de tinta de las maquetas está copiado en las dos y tiene que seguir igual. Detalle y
   preguntas en el plan, § 6.
 - **Folio Cloud** (2026-12-20; plan en `docs/PLAN_FOLIO_CLOUD.md`, pagos en `docs/INVESTIGACION_PAGOS.md`). Decidido por el dueño:
@@ -256,6 +256,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `folio_core::table` y las tareas y tableros en `folio_interop::{task_block, kanban}` (tablero de página: `crates/mobile/src/kanban.rs`, `ui/Kanban.kt`); el modelo y la colocación del grafo, en `folio_store::{graph_model, graph_layout}` (`ui/Graph.kt`). Lo que sale de la libreta hacia otra aplicación, siempre con `Lent` (copia que se borra).
   PDF, vídeo y audio dentro de la página en Android (2026-12-27): `crates/mobile/src/pdf.rs`, `ui/Media.kt`. Sin ver un vídeo en un teléfono.
   Teclado y ratón en Android (2026-12-27): `Keys.kt` (los atajos del escritorio) y `Modifier.rightClick`, junto a todo `onLongClick` nuevo. Sin probar en DeX.
+  Tableta, plegables y DeX en Android (2026-12-27, `ui/Wide.kt`, `ui/Drag.kt`, `docs/FOLIO_MOVIL.md`): decide el tamaño de la ventana (`shapeNow()`), nunca el aparato. Una pantalla nueva lleva `Modifier.middle` y se
+  mira también en `Pictures.wide`. Solo con pantallas simuladas.
   **C7, compartir libretas** (2026-12-24, maqueta aprobada `crates/ui/mockup/compartir/`): `folio_sync::share`, `cloud/share.rs`, `cloud/share_dialog.rs`,
   `peers.rs` (cursores de los demás) y `/i` en el servidor. Una libreta compartida no aparece hasta que se acepta. Antes de una acción que cambie la libreta
   desde el marco de la app, `cloud_read_only(cx)`; en una página, `hdr.locked` ya vale para el lector. Equipos (Teams): maqueta aprobada

@@ -254,11 +254,11 @@ Anytype en móvil; la primera, descartada, queda en `crates/ui/mockup/movil/v1.h
 - **Tableta en la web:** la vista estrecha sirve para la web en ventana pequeña. Por encima de unos 1100 px, todo igual que en
   escritorio. La app de iPad y Android sigue el apartado siguiente.
 
-**Tableta (propuesta del 2026-12-20, maqueta `crates/ui/mockup/tableta/`; falta que el dueño la valide):**
+**Tableta (maqueta `crates/ui/mockup/tableta/`, aprobada por el dueño el 2026-12-27; hecha en Android, `FOLIO_MOVIL.md`):**
 
-- No es un teléfono grande. La interfaz se elige por el **ancho de la ventana**, no por el aparato: por debajo de ~700 px, la
-  del teléfono (pantalla dividida a un tercio, Slide Over, ventanas pequeñas); por encima, la de tableta. 700 px es el corte de
-  la app antigua (`breakpoints.dart`).
+- No es un teléfono grande. La interfaz se elige por el **ancho de la ventana**, no por el aparato: por debajo de 600 px, la
+  del teléfono (pantalla dividida a un tercio, Slide Over, ventanas pequeñas); de 600 a 840, la vertical; desde 840, la
+  horizontal. Son los cortes de Android; la app antigua usaba 700 (`breakpoints.dart`).
 - **Horizontal:** el escritorio con los dedos. Barra lateral con el menú de cuatro en iconos y el árbol, tira de pestañas,
   panel derecho con su barra de iconos, barra de estado y Quill en su botón flotante. Controles de 36 a 44 px.
 - **Vertical:** la barra lateral queda en un riel de iconos (las cuatro secciones y el árbol, que sale encima); el panel
@@ -364,7 +364,7 @@ las interfaces definidas antes.
 8. ¿La web vive en `folio.com.es/app` y las páginas publicadas en `folio.com.es/p/…`, o en otro dominio?
 9. ¿Se mantiene «usar Folio sin cuenta» en la web, con una libreta que vive solo en el navegador como en Flutter?
 10. Cuentas de desarrollador de Apple y Google: ¿las tienes o las das de alta cuando toque (fase 3)?
-11. Tableta (maqueta `tableta/`): ¿te vale «el escritorio con los dedos» en horizontal y el riel en vertical?
+11. Tableta (maqueta `tableta/`): sí, «el escritorio con los dedos» en horizontal y el riel en vertical (dueño, 2026-12-27).
 12. Lápiz: ¿bloque Dibujo dentro de la página (propuesta) o solo el lienzo, como en la app antigua?
 13. Lápiz: ¿tinta del sistema (PencilKit, Ink API) con la paleta de Folio (propuesta) o un motor propio igual en todas partes?
 14. Lápiz: ¿marcar imágenes y PDF entra ahora o más adelante? ¿Tienes iPad con Apple Pencil o tableta con lápiz para probar?

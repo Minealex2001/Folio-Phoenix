@@ -4,9 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +64,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -133,11 +140,7 @@ private const val TALK = 3
 /** At the other side: what the page has inside, how it was, and who names it. */
 @Composable
 fun Panel(phone: Phone, page: PageState, open: Boolean, onClose: () -> Unit, onLine: (Int) -> Unit) {
-    var at by remember { mutableIntStateOf(0) }
-    // Words of the page to comment on.
-    LaunchedEffect(phone.talks.writing) { if (phone.talks.writing != null) at = TALK }
-    LaunchedEffect(page.talk) { if (page.talk) { page.talk = false; at = TALK; page.panel = true } }
-    if (at == TALK && !phone.talks.can) at = 0
+    PanelAt(phone, page)
     AnimatedVisibility(open, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) { Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .55f)).pointerInput(Unit) { detectTapGestures { onClose() } }) }
     Box(Modifier.fillMaxSize(), Alignment.CenterEnd) {
         AnimatedVisibility(open, enter = slideInHorizontally(tween(280, easing = Ease)) { it }, exit = slideOutHorizontally(tween(220, easing = Ease)) { it }) {
@@ -146,23 +149,68 @@ fun Panel(phone: Phone, page: PageState, open: Boolean, onClose: () -> Unit, onL
                 detectHorizontalDragGestures({ x = 0f }, { if (x > 60.dp.toPx()) onClose() }) { c, by -> c.consume(); x += by }
             }.statusBarsPadding().navigationBarsPadding()) {
                 Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 10.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                    IconBtn("align-left", tr("mobile-outline"), on = at == 0) { at = 0 }
-                    IconBtn("history", tr("mobile-history"), on = at == 1) { at = 1 }
-                    IconBtn("link", tr("mobile-links"), on = at == 2) { at = 2 }
-                    if (phone.talks.can) Dotted(phone.talks.news) { IconBtn("message-square", tr("cloud-talk-title"), on = at == TALK) { at = TALK } }
+                    // Its icons are at the edge already, where there is one.
+                    if (LocalShape.current != Shape.Phone) Text(parts(phone).firstOrNull { it.first == page.panelAt }?.let { tr(it.third) }.orEmpty(), Modifier.padding(start = 6.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
+                    else for ((i, icon, name) in parts(phone)) Dotted(i == TALK && phone.talks.news) { IconBtn(icon, tr(name), on = page.panelAt == i) { page.panelAt = i } }
                     Spacer(Modifier.weight(1f))
                     IconBtn("x", tr("mobile-close"), onClick = onClose)
                 }
                 HorizontalDivider(color = colors.line)
-                AnimatedContent(at, label = "panel") { i ->
-                    if (i == TALK) return@AnimatedContent TalkPart(phone) { b -> page.lines.indexOfFirst { it.id == b }.let { if (it >= 0) onLine(it) } }
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 24.dp)) {
-                        when (i) {
-                            0 -> { Outline(page, onLine); Links(phone, page, false) }
-                            1 -> History(phone, page)
-                            else -> Links(phone, page, true)
-                        }
-                    }
+                PanelPart(phone, page, onLine)
+            }
+        }
+    }
+}
+
+private fun parts(phone: Phone) = listOfNotNull(Triple(0, "align-left", "mobile-outline"), Triple(1, "history", "mobile-history"), Triple(2, "link", "mobile-links"), Triple(TALK, "message-square", "cloud-talk-title").takeIf { phone.talks.can })
+
+/** The part that something else asks for. */
+@Composable
+private fun PanelAt(phone: Phone, page: PageState) {
+    // Words of the page to comment on.
+    LaunchedEffect(phone.talks.writing) { if (phone.talks.writing != null) page.panelAt = TALK }
+    LaunchedEffect(page.talk) { if (page.talk) { page.talk = false; page.panelAt = TALK; page.panel = true } }
+    LaunchedEffect(phone.talks.can) { if (page.panelAt == TALK && !phone.talks.can) page.panelAt = 0 }
+}
+
+@Composable
+private fun PanelPart(phone: Phone, page: PageState, onLine: (Int) -> Unit) = AnimatedContent(page.panelAt, label = "panel") { i ->
+    if (i == TALK) return@AnimatedContent TalkPart(phone) { b -> page.lines.indexOfFirst { it.id == b }.let { if (it >= 0) onLine(it) } }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 24.dp)) {
+        when (i) {
+            0 -> { Outline(page, onLine); Links(phone, page, false) }
+            1 -> History(phone, page)
+            else -> Links(phone, page, true)
+        }
+    }
+}
+
+/** Where there is room: the icons of the panel at the edge, and the panel [beside] the page or over it. */
+@Composable
+fun Saying(phone: Phone, page: PageState, beside: Boolean, onLine: (Int) -> Unit) {
+    val still = still()
+    val likes = phone.likes
+    val whole = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    // With Quill beside too, it is left for the page to be read: the panel comes back when Quill goes.
+    val room = !phone.quill.open || whole - (if (likes.side) 262.dp else 62.dp) - 372.dp - 320.dp >= 440.dp
+    val open = if (beside) likes.panel && room else page.panel
+    // On a half folded screen, from the crease on.
+    val wide = LocalCrease.current?.let { whole - it - 49.dp }?.takeIf { it >= 220.dp && !phone.quill.open } ?: 270.dp
+    if (beside) PanelAt(phone, page)
+    Row(Modifier.fillMaxHeight()) {
+        AnimatedVisibility(beside && open, enter = if (still) fadeIn(snap()) else expandHorizontally(tween(260, easing = Ease), Alignment.Start) + fadeIn(), exit = if (still) fadeOut(snap()) else shrinkHorizontally(tween(200, easing = Ease), Alignment.Start) + fadeOut()) {
+            Row(Modifier.width(wide).fillMaxHeight().background(colors.chrome)) {
+                VerticalDivider(color = colors.line)
+                Box(Modifier.weight(1f).imePadding().padding(top = 6.dp)) { PanelPart(phone, page, onLine) }
+            }
+        }
+        VerticalDivider(color = colors.line)
+        Column(Modifier.width(48.dp).fillMaxHeight().background(colors.chrome).padding(top = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+            for ((i, icon, name) in parts(phone)) Dotted(i == TALK && phone.talks.news) {
+                TipBtn(icon, tr(name), open && page.panelAt == i, Beside.Start) {
+                    val shut = open && page.panelAt == i
+                    page.panelAt = i
+                    if (beside) { if (!room) phone.quill.hide(); likes.panel(!shut) } else page.panel = !shut
                 }
             }
         }

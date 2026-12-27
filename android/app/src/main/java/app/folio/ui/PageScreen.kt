@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -93,6 +94,9 @@ import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** How wide what is read is. */
+private val TEXT = 760.dp
+
 /** Blocks wider than the screen. */
 private val WIDE = setOf("column_list", "table", "kanban", "database", "drive", "equation", "mermaid")
 
@@ -140,7 +144,13 @@ fun PageScreen(phone: Phone, page: PageState) {
         list.animateScrollToItem(page.seen.indexOf(l) + 1)
     }
     val choosing = page.chosen.isNotEmpty()
-    Box(Modifier.fillMaxSize()) {
+    val shape = LocalShape.current
+    val beside = shape == Shape.Side
+    val onLine = { i: Int -> page.panel = false; page.lines.getOrNull(i)?.let { l -> page.unfold(l.id); scope.launch { list.animateScrollToItem(page.seen.indexOf(l) + 1) } }; Unit }
+    // Beside the page it stays from one page to another.
+    LaunchedEffect(page.panel, beside) { if (page.panel && beside) { page.panel = false; phone.likes.panel(true) } }
+    Row(Modifier.fillMaxSize()) {
+    Box(Modifier.weight(1f).fillMaxHeight()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (choosing) {
@@ -152,8 +162,8 @@ fun PageScreen(phone: Phone, page: PageState) {
                     Trail(phone, page, Modifier.weight(1f))
                     if (page.focus != null) IconBtn("check", tr("mobile-keyboard-hide"), on = true) { rest() }
                     else if (!page.gone) {
-                        Faces(phone)
-                        Dotted(phone.talks.news) { IconBtn("panel-right", tr("mobile-panel")) { page.panel = true } }
+                        if (shape == Shape.Phone) Faces(phone)
+                        if (shape == Shape.Phone) Dotted(phone.talks.news) { IconBtn("panel-right", tr("mobile-panel")) { page.panel = true } }
                         IconBtn("ellipsis", tr("mobile-more")) { over = Over.Menu }
                     }
                 }
@@ -170,11 +180,11 @@ fun PageScreen(phone: Phone, page: PageState) {
                     delay(16)
                 }
             }
-            LazyColumn(Modifier.weight(1f), list, PaddingValues(bottom = 40.dp)) {
-                item("title") { Top(phone, page, title); Clashes(phone, page, null) }
+            LazyColumn(Modifier.weight(1f).dropsIn(phone, page, list), list, PaddingValues(bottom = 40.dp)) {
+                item("title") { Top(phone, page, title); Box(Modifier.middle(TEXT)) { Clashes(phone, page, null) } }
                 items(page.seen, { it.key }) { l ->
                     val held = drag.id == l.key
-                    Box((if (held) Modifier.zIndex(2f).graphicsLayer { translationY = drag.by } else Modifier.animateItem(fadeInSpec = null))) {
+                    Box(Modifier.middle(TEXT).then(if (held) Modifier.zIndex(2f).graphicsLayer { translationY = drag.by } else Modifier.animateItem(fadeInSpec = null))) {
                         Handled(phone, page, l, drag, list, { asked = l.id }) { Column { Clashes(phone, page, l.id); Block(phone, page, l) } }
                         if (asked == l.id) BlockMenu(phone, page, l) { asked = null }
                     }
@@ -182,7 +192,7 @@ fun PageScreen(phone: Phone, page: PageState) {
                 // Where a page of the tree ends, those that hang from it.
                 val below = phone.tree.filter { it.parent == page.id }
                 if (below.isNotEmpty()) item("below") {
-                    Column(Modifier.padding(20.dp, 18.dp, 20.dp, 0.dp)) { Card { below.forEachIndexed { i, p -> if (i > 0) Divide(); Item(p.title.ifBlank { tr("mobile-untitled") }, onClick = { phone.go(Place.Page(p.id)) }, lead = { PageIcon(p.icon); Spacer(Modifier.width(10.dp)) }) } } }
+                    Column(Modifier.middle(TEXT).padding(20.dp, 18.dp, 20.dp, 0.dp)) { Card { below.forEachIndexed { i, p -> if (i > 0) Divide(); Item(p.title.ifBlank { tr("mobile-untitled") }, onClick = { phone.go(Place.Page(p.id)) }, lead = { PageIcon(p.icon); Spacer(Modifier.width(10.dp)) }) } } }
                 }
                 item("tail") { Box(Modifier.fillMaxWidth().height(220.dp).semantics { contentDescription = tr("mobile-block-add"); onClick { page.tail(); true } }.pointerInput(page) { detectTapGestures { if (page.chosen.isEmpty()) page.tail() } }) }
             }
@@ -191,7 +201,9 @@ fun PageScreen(phone: Phone, page: PageState) {
                 page.current?.let { l -> Tools(phone, page, l, { over = Over.Insert }, { over = Over.Kind }, { block, words -> rest(); phone.talks.write(Talks.Writing.New(block, words)); page.panel = true }, { over = Over.Link }, { put.put("mention") }, put) }
             }
         }
-        Panel(phone, page, page.panel, { page.panel = false }) { i -> page.panel = false; page.lines.getOrNull(i)?.let { l -> page.unfold(l.id); scope.launch { list.animateScrollToItem(page.seen.indexOf(l) + 1) } } }
+        if (!beside) Panel(phone, page, page.panel, { page.panel = false }, onLine)
+    }
+    if (shape != Shape.Phone && !page.gone) Saying(phone, page, beside, onLine)
     }
     PastScreen(phone, page)
     val close = { over = null }
@@ -240,7 +252,7 @@ private fun Top(phone: Phone, page: PageState, title: String) {
     if (choosing) Sheet({ choosing = false }) { IconChoice(phone, icon) { choosing = false; page.set { setIcon(page.id, it) } } }
     Column {
         page.cover?.let { CoverBand(phone, it, 118.dp) }
-        Column(Modifier.padding(horizontal = 20.dp)) {
+        Column(Modifier.middle(TEXT).padding(horizontal = 20.dp)) {
             if (icon != null) Box(Modifier.offset(y = if (over) (-26).dp else 0.dp).height(if (over) 30.dp else 56.dp).wrapContentHeight(Alignment.Top, true).then(if (page.writable) Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) { choosing = true } else Modifier)) { iconLook(icon, 52.dp) { Text(it, fontSize = 44.sp, lineHeight = 54.sp, softWrap = false, overflow = TextOverflow.Visible) } }
             Head(page, title)
             val edited = page.edited?.let { trOf("mobile-edited", "when" to ago(it)) }
@@ -319,6 +331,7 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
     val x by animateFloatAsState(slid, label = "slid")
     val writing by rememberUpdatedState(page.focus == l.id)
     val back by animateColorAsState(if (held) colors.raised else if (on || page.focus == l.id && l.row.kind in setOf("todo", "bullet", "numbered", "toggle")) colors.accentSoft else colors.accentSoft.copy(alpha = 0f), label = "on")
+    val count = { n: Int -> trOf("mobile-blocks-count", "n" to n) }
     val (choose, menu, up, down) = listOf(tr("mobile-choose"), tr("mobile-block-menu"), tr("mobile-block-up"), tr("mobile-block-down"))
     Row(
         Modifier.fillMaxWidth().rightClick(page.writable, onAsk).padding(horizontal = 10.dp).then(if (held) Modifier.shadow(12.dp, RoundedCornerShape(10.dp)) else Modifier).clip(RoundedCornerShape(10.dp)).background(back)
@@ -368,6 +381,22 @@ private fun Handled(phone: Phone, page: PageState, l: Line, drag: Dragged, list:
                         // Held. In what is being written, the system chooses words.
                         if (writing) return@awaitEachGesture
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        if (l.id in page.chosen) {
+                            // Those chosen go together: to another place of the page, or to another app.
+                            val ids = page.lines.map { it.id }.filter { it in page.chosen }
+                            var text: String? = null
+                            page.markdown(ids.toSet()) { text = it }
+                            var to = 0f
+                            while (true) {
+                                val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == start.id } ?: break
+                                to += c.positionChange().getDistance()
+                                c.consume()
+                                if (!c.pressed) { onAsk(); break }
+                                val said = text
+                                if (to > 10.dp.toPx() && said != null) { lend(view, said, said.trim().ifEmpty { count(ids.size) }, Carried(null, page.id, ids)); break }
+                            }
+                            return@awaitEachGesture
+                        }
                         var far = 0f
                         val top = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == l.key }?.offset ?: 0
                         drag.y = top + start.position.y

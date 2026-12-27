@@ -264,7 +264,23 @@ antes «Permitir ajustes restringidos» en la ficha de la aplicación. Sin proba
 
 `Keys.kt`: los atajos del escritorio (Ctrl+K, N, J, W, D, B, I, E, Z, Y, L, coma y Tab; Ctrl+Mayús+T, H, S, Z y Tab; Alt+flechas; Esc). Van antes que el texto
 que se escribe. Los cambiados en el PC no se leen. Botón derecho: `Modifier.rightClick`, junto a cada `onLongClick`. El manifiesto declara
-los cambios de densidad y de tamaño, para que pasar a DeX no reinicie Folio. La vista de tableta espera a la maqueta. Prueba: `Pictures.keyboard`.
+los cambios de densidad y de tamaño, para que pasar a DeX no reinicie Folio. Prueba: `Pictures.keyboard`.
+
+## Tableta, plegables y ventanas (2026-12-27)
+
+Maqueta aprobada: `crates/ui/mockup/tableta/`. `shapeOf` (`ui/Wide.kt`) decide con el tamaño de la ventana, nunca con el aparato:
+
+- **Menos de 600 de ancho, o de 480 de alto:** el teléfono, también tumbado.
+- **De 600 a 840:** riel de iconos; el árbol, el panel de la página y Quill salen por encima.
+- **Desde 840:** barra lateral entera (se puede recoger), panel y Quill al lado, barra de estado. Si no caben los dos y la página, el panel espera a Quill.
+
+En una pantalla nueva, `shapeNow()` dice cuál toca y `Modifier.middle(max)` pone su ancho máximo. Pestañas y «≡» en `Strip`: en una ventana de DeX van en
+su barra (Android 15 o posterior). Un plegable medio doblado parte la pantalla por el pliegue (`creaseNow`). Al cambiar de tamaño nada se vuelve a cargar.
+
+Arrastrar (`ui/Drag.kt`): entre bloques cae donde marca la línea; fuera de una página, se pregunta dónde. Una página del árbol se suelta como enlace y sale a otra
+aplicación como texto. Los ficheros, con el permiso que presta la otra aplicación.
+
+Prueba: `Pictures.wide` (1280×800, 800×1280, 832×748, 1340×786 y vuelta al teléfono). Sin probar en una tableta, un plegable ni DeX.
 
 ## Bandeja de entrada
 

@@ -4,6 +4,7 @@ import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,20 +14,20 @@ import app.folio.core.BlockRow
 import app.folio.core.Cover
 import app.folio.core.Notebook
 import app.folio.core.PageView
-import app.folio.core.PropRow
 import app.folio.core.Problem
+import app.folio.core.PropRow
 import app.folio.core.UndoLook
-import app.folio.core.tr
 import app.folio.core.isMarkdown
 import app.folio.core.merge
+import app.folio.core.tr
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.UUID
 
 /** A block on the screen. */
 class Line(row: BlockRow) {
@@ -129,6 +130,8 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     var past by mutableStateOf<Long?>(null)
     /** What is at its other side is open. */
     var panel by mutableStateOf(false)
+    /** Which part of it. */
+    var panelAt by mutableIntStateOf(0)
     /** Its comments were asked for: the panel opens there. */
     var talk by mutableStateOf(false)
     /** Something of its own is written in a block: a cell of a table. */
@@ -550,6 +553,52 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     fun child() {
         var made: String? = null
         put({ phone.look(); made?.let { phone.go(Place.Page(it)) } }) { after, next -> made = nb.addChild(id, after, next) }
+    }
+
+    // -- what is let go on it with the finger or the mouse
+
+    /** What another app gave, after the block [after]. */
+    fun dropped(c: android.content.Context, after: String?, s: Sent, done: () -> Unit) {
+        scope.launch {
+            val (seen, files) = withContext(Dispatchers.IO) {
+                val (a, b) = s.files.partition { c.contentResolver.getType(it)?.startsWith("image/") == true }
+                a.mapNotNull { readPicture(c, it) } to b.mapNotNull { Lent.take(c, it) }
+            }
+            done()
+            if (seen.size + files.size < s.files.size) phone.notice = tr("mobile-share-lost")
+            flush()
+            again = true
+            focus = null
+            act {
+                // Each one after the one before it: in the order they came.
+                var last = after
+                fun next() = UUID.randomUUID().toString()
+                if (s.text.isNotEmpty()) last = nb.pasteMarkdown(id, last, s.text) ?: last
+                for ((b, n) in seen) next().let { nb.addPicture(id, last, b, n, it); last = it }
+                for (f in files) next().let { try { nb.addFile(id, last, f.path, it) } finally { f.delete() }; last = it }
+            }
+        }
+    }
+
+    /** A page of the tree: a link to it. */
+    fun dropPage(after: String?, p: app.folio.core.PageRow) {
+        val name = p.title.ifBlank { tr("mobile-untitled") }.replace("[", "").replace("]", "")
+        flush()
+        again = true
+        act { nb.pasteMarkdown(id, after, "[@$name](folio://open/${p.id})") }
+    }
+
+    /** Blocks of this same page, in the order they have. */
+    fun dropBlocks(after: String, ids: List<String>) {
+        val at = lines.indexOfFirst { it.id == after }
+        val to = lines.take(at + 1).lastOrNull { it.id !in ids }?.id
+        chosen = emptySet()
+        flush()
+        again = true
+        act {
+            var last = to
+            for (b in ids) { nb.place(id, b, last, emptyList()); last = b }
+        }
     }
 
     /** What is being looked for after a `/` or an `@`, from [from] to the cursor. */
