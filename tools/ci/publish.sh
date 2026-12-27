@@ -22,6 +22,13 @@ if [ -n "$NOW" ] && [ "$NOW" != "$GITHUB_SHA" ] && git merge-base --is-ancestor 
 fi
 
 if [ "$NOW" != "$GITHUB_SHA" ]; then
+  # GitHub refuses a release of a commit whose workflows are not master's (403; https://docs.github.com/en/rest/releases/releases,
+  # «Create a release»). Asked here, before anything is deleted: the release that people download stays.
+  git fetch -q origin master
+  if ! git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- .github/workflows; then
+    echo "::error::master changed .github/workflows while this was being built, and GitHub does not let it be published. The previous version stays; run Release again."
+    exit 1
+  fi
   # First system of this commit: notes, then the release.
   if [ "$CHANNEL" = nightly ]; then
     PREV=$NOW
