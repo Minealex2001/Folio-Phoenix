@@ -642,7 +642,13 @@ impl QuillHub {
         // Free the engine only when it stops being the model in use (the set-up flow's test may have just
         // loaded the very model that is now chosen).
         let engine_model = |q: &QuillPrefs| (q.provider == Some(ProviderKind::Embedded)).then(|| q.model_for(ProviderKind::Embedded));
-        let engine_changed = engine_model(&self.prefs).is_some() && engine_model(&p) != engine_model(&self.prefs);
+        let mut engine_changed = engine_model(&self.prefs).is_some() && engine_model(&p) != engine_model(&self.prefs);
+        // The same for the other tasks (Memory loads the engine with the chat in the cloud).
+        if !engine_changed && self.engine.status() != super::engine_glue::EngineStatus::Off {
+            let disk = super::connections::engine_models();
+            let now = p.engine_models_used(&disk);
+            engine_changed = self.prefs.engine_models_used(&disk).iter().any(|m| !now.contains(m));
+        }
         self.prefs = p;
         // (it may come from another computer)
         if self.own_area.read(cx).value() != self.prefs.instructions {

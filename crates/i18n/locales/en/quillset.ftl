@@ -411,6 +411,7 @@ quillset-set-perm-meeting = Anything requested after Quill reads a meeting is al
 quillset-set-add-conn = Add connection
 quillset-set-conns-desc = Each connection is a provider with its key, region or address, and the models you want at hand. You switch models from the chat; questions already being answered keep their own.
 quillset-set-engine-off = Unloaded from memory. It loads with the first question.
+quillset-set-engine-off-tasks = Unloaded from memory. It loads when needed.
 quillset-set-engine-first = Preparing the model for the first time…
 quillset-set-engine-loading = Loading the model…
 quillset-set-engine-ready = In memory. It unloads by itself after { $idle } without questions.

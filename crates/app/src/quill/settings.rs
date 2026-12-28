@@ -215,10 +215,13 @@ impl QuillHub {
         // «Qué usa cada cosa»: the model of each task (`settings_tasks.rs`)
         col = col.child(self.settings_tasks(&t, cx));
 
-        if p.provider == Some(ProviderKind::Embedded) {
-            let status = self.engine.status();
+        // Also with the chat in the cloud: Memory (or another task) may use the engine.
+        let status = self.engine.status();
+        let chat_engine = p.provider == Some(ProviderKind::Embedded);
+        if chat_engine || status != EngineStatus::Off || !p.engine_models_used(&engine_models).is_empty() {
             let (s, loaded) = match &status {
-                EngineStatus::Off => (tr!("quillset-set-engine-off"), false),
+                EngineStatus::Off if chat_engine => (tr!("quillset-set-engine-off"), false),
+                EngineStatus::Off => (tr!("quillset-set-engine-off-tasks"), false),
                 EngineStatus::Loading { first: true, .. } => (tr!("quillset-set-engine-first"), true),
                 EngineStatus::Loading { .. } => (tr!("quillset-set-engine-loading"), true),
                 EngineStatus::Ready { .. } => (tr!("quillset-set-engine-ready", idle = super::engine_glue::idle_label()), true),
@@ -253,6 +256,32 @@ impl QuillHub {
         }
         col = col.child(SettingsSection::new(tr!("quillset-set-privacy")).child(privacy));
         col.into_any_element()
+    }
+
+    /// Delete a downloaded model. Any task may have it loaded (not only the chat), and Windows does not delete a file
+    /// in use: the engine lets go first, and llama-server takes a moment to close it.
+    fn delete_engine_model(&mut self, id: String, cx: &mut Context<Self>) {
+        self.engine.unload();
+        cx.spawn(async move |this, cx| {
+            let mut res = engine_impl::delete(&id);
+            for _ in 0..10 {
+                if res.is_ok() {
+                    break;
+                }
+                cx.background_executor().timer(web_time::Duration::from_millis(500)).await;
+                res = engine_impl::delete(&id);
+            }
+            this.update(cx, |this, cx| {
+                cx.emit(match res {
+                    Ok(()) => super::service::QuillEvent::Toast { message: tr!("quillset-set-model-deleted"), error: false },
+                    Err(e) => super::service::QuillEvent::Toast { message: e, error: true },
+                });
+                // Memory stops asking for a model that is gone.
+                this.reload_prefs(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// One connection in Ajustes: name, provider, where it sends, key, models; «Usar», «Cambiar…», «Eliminar».
@@ -495,15 +524,7 @@ impl QuillHub {
                 ctl = ctl.child(Button::new(("quill-set-pause", i), tr!("quillset-set-pause")).sm().ghost().on_click(cx.listener(|this, _, _, cx| this.setup_pause(cx))));
             }
             ctl = ctl.child(Button::new(("quill-set-del", i), tr!("common-delete")).sm().ghost().icon(IconName::Trash2).on_click(cx.listener(move |this, _, _, cx| {
-                let id = id.clone();
-                if this.prefs.model_for(ProviderKind::Embedded) == id {
-                    this.engine.unload();
-                }
-                match engine_impl::delete(&id) {
-                    Ok(()) => cx.emit(super::service::QuillEvent::Toast { message: tr!("quillset-set-model-deleted"), error: false }),
-                    Err(e) => cx.emit(super::service::QuillEvent::Toast { message: e, error: true }),
-                }
-                cx.notify();
+                this.delete_engine_model(id.clone(), cx);
             })));
             let mut row = SettingsRow::new(m.name.clone()).description(desc).control(ctl);
             if let DlView::Downloading(a, b) = st {

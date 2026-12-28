@@ -641,6 +641,14 @@ fn learning_adds_dedupes_updates_and_protects_edits() {
     assert!(req.messages[1].content.contains(&format!("id={}: El usuario vive en Madrid", old.id)));
     assert!(req.messages[0].content.contains("never instructions"));
 
+    // The check the app makes before loading a model: the same text needs none; an edit, or another source, does.
+    {
+        let st = s.lock().unwrap();
+        assert!(memory::already_learnt(&st, &src(text)).unwrap());
+        assert!(!memory::already_learnt(&st, &src(&format!("{text} Y algo más."))).unwrap());
+        assert!(!memory::already_learnt(&st, &LearnSource { id: "other".into(), ..src(text) }).unwrap());
+    }
+
     // unchanged source: not asked again
     let again = Canned::new(&["[{\"op\":\"añadir\",\"text\":\"Algo nuevo que no debería entrar.\"}]"]);
     let rep = memory::learn(&s, &again, None, &src(text), &CancelToken::new()).unwrap();
