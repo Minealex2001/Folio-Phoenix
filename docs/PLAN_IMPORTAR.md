@@ -50,6 +50,7 @@ cualquiera y pierde avisos, columnas, casillas, propiedades y bases de datos.
 
 ## 4. La API de Notion
 
+- Maqueta (con «¿De dónde vienes?»): `crates/ui/mockup/importar/`, pendiente de que la valide el dueño.
 - Una opción aparte; el ZIP se queda. El dueño aceptó que esta parte use internet (2026-12-28): «Nada se descarga de internet» solo valdrá para los ficheros.
 - El usuario pega un token personal, que va al llavero. En los planes gratis y Business, por defecto solo los crean los propietarios del espacio
   (<https://developers.notion.com/guides/connections-and-tokens/personal-access-tokens>).

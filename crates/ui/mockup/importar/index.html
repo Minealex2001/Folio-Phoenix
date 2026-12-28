@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Folio · Importar</title>
+<style>
+:root{--window:#f0efea;--content:#fbfaf6;--surface:#fff;--sunken:#f6f4ef;--hover:#e9e8e2;--border:#d9d8d0;--strong:#171814;--text:#24251f;--muted:#5d5e55;--faint:#85867b;--accent:#5e7a2e;--on:#fff;--soft:#d9dcc8;--atext:#3c5118;--danger:#a83224;--shadow:0 12px 32px rgba(40,40,30,.2);--out:cubic-bezier(.22,1,.36,1)}
+*{box-sizing:border-box}body{margin:0;background:#22231f;font:14px/1.45 Inter,system-ui,sans-serif}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;text-align:left}
+nav{position:sticky;top:0;z-index:9;display:flex;gap:6px;overflow-x:auto;padding:10px 12px;background:#191a17;border-bottom:1px solid #34352f}
+nav button{flex:none;padding:7px 12px;border-radius:8px;border:1px solid #3a3b35;color:#c9cabf}nav button.on{background:#a9c06a;border-color:#a9c06a;color:#161a0c}
+#what{padding:12px 16px;max-width:1280px;margin:auto;color:#c9cabf}
+#wrap{margin:0 auto 40px;overflow:hidden}
+#st{position:relative;width:1280px;height:800px;transform-origin:0 0;overflow:hidden;color:var(--text);background:url(inicio.webp) 0 0/1280px 800px}
+.aside{position:absolute;right:8px;top:51px;width:520px;height:711px;background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;animation:side .32s var(--out)}
+.aside>.in{padding:20px;overflow:auto;flex:1}.foot{display:flex;gap:8px;justify-content:flex-end;align-items:center;padding:12px 20px 20px}
+@keyframes side{from{opacity:0;transform:translateX(30px)}}@keyframes up{from{opacity:0;transform:translateY(8px)}}
+h2{font:400 19px "Source Serif 4",Georgia,serif;color:var(--strong);margin:0}b{font-weight:550;color:var(--strong)}
+.m{color:var(--muted)}.s{font-size:12.5px}.r{display:flex;align-items:center;gap:10px}.g{flex:1;min-width:0}
+.b{padding:6px 13px;border:1px solid var(--border);border-radius:8px;background:var(--surface);transition:.15s}.b:hover{background:var(--hover)}.b.p{background:var(--accent);border-color:var(--accent);color:var(--on)}.b.off{opacity:.45;pointer-events:none}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.card{display:flex;align-items:center;gap:12px;padding:13px 14px;border:1px solid var(--border);border-radius:12px;background:var(--surface);transition:.18s var(--out);animation:up .3s var(--out) both}button.card:hover{border-color:var(--accent);transform:translateY(-2px)}
+.logo{width:34px;height:34px;border-radius:9px;background:var(--sunken);border:1px solid var(--border);display:grid;place-items:center;flex:none;font-weight:600;color:var(--strong)}
+.tag{padding:2px 8px;border-radius:99px;background:var(--soft);color:var(--atext);font-size:12px}
+.opt{display:block;width:100%;padding:15px 16px;margin-top:12px;border:1px solid var(--border);border-radius:12px;transition:.18s var(--out)}.opt:hover{border-color:var(--accent)}
+ol{margin:14px 0;padding:0;list-style:none;counter-reset:n}ol li{counter-increment:n;display:flex;gap:11px;padding:7px 0}ol li:before{content:counter(n);width:22px;height:22px;border-radius:50%;background:var(--soft);color:var(--atext);display:grid;place-items:center;font-size:12px;flex:none}
+input{font:inherit;width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--sunken);color:var(--strong);outline:none}input:focus{border-color:var(--accent)}input.bad{border-color:var(--danger)}
+.row{display:flex;align-items:center;gap:10px;padding:8px 4px;border-radius:8px;width:100%}.row:hover{background:var(--hover)}
+.ck{width:17px;height:17px;border:1.5px solid var(--faint);border-radius:5px;flex:none;display:grid;place-items:center;color:#fff;font-size:11px;transition:.15s}.ck.on{background:var(--accent);border-color:var(--accent)}
+.bar{height:5px;border-radius:9px;background:var(--border);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);border-radius:9px;transition:width .4s linear}
+.pill{position:absolute;left:400px;bottom:5px;color:var(--muted);font-size:13px;display:flex;gap:8px;align-items:center;animation:up .3s var(--out)}
+.seg{display:flex;background:var(--sunken);border:1px solid var(--border);border-radius:8px;padding:2px}.seg button{padding:4px 11px;border-radius:6px;color:var(--muted)}.seg .on{background:var(--surface);color:var(--strong);box-shadow:0 1px 3px rgba(0,0,0,.14)}
+.back{color:var(--muted);font-size:18px;width:26px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body><nav id="n"></nav><div id="what"></div><div id="wrap"><div id="st"></div></div>
+<script>
+const A={Notion:['N','Conectar o un ZIP'],OneNote:['O','.one, .onepkg o ZIP'],Evernote:['E','.enex'],Obsidian:['◆','La carpeta de la bóveda']}
+const STEPS={
+Evernote:['En Evernote, en el ordenador, abre la lista de libretas.','Clic derecho en una libreta › «Exportar libreta…» › ENEX.','Elige aquí el archivo. Puedes elegir varios.'],
+OneNote:['En OneNote para la web, abre tus libretas.','Clic derecho en una › «Exportar libreta».','Elige aquí el ZIP. También valen .one y .onepkg.'],
+Obsidian:['Elige la carpeta de la bóveda: la que tiene dentro «.obsidian».']}
+const ZIP=['En Notion, abre Ajustes › General › «Exportar todo el contenido».','Formato «Markdown y CSV», con subpáginas y archivos.','Notion te manda un enlace al correo. Descarga el ZIP y elígelo aquí.']
+let app='Evernote',tok='',as='sec',done=0,timer,pages=[['Trabajo',84,1],['Casa',31,1],['Lecturas',57,1],['Archivo antiguo',54,0]]
+const sum=()=>pages.reduce((a,p)=>a+(p[2]?p[1]:0),0)
+const head=(t,s,b)=>`<div class="r">${b?`<button class="back" onclick="go('${b}')">‹</button>`:''}<div class="g"><h2>${t}</h2><span class="m">${s}</span></div></div>`
+const box=(i,f)=>`<div class="aside"><div class="in">${i}</div><div class="foot">${f}</div></div>`
+const no=`<button class="b" onclick="go('¿De dónde vienes?')">Cancelar</button>`
+const S={
+'¿De dónde vienes?':['Sustituye la lista larga de hoy: primero la aplicación y luego, solo lo de esa. Word, Google Keep, Trello, Logseq y Roam aparecerán aquí cuando funcionen, no antes.',()=>box(head('¿De dónde vienes?','Lo que traigas va a una libreta nueva.')+
+`<button class="opt r" style="display:flex"><span class="logo">↺</span><span class="g"><b>Folio anterior</b><br><span class="m s">También las libretas cifradas</span></span></button><div class="grid">${Object.entries(A).map(([k,v],i)=>`<button class="card" style="animation-delay:${i*40}ms" onclick="app='${k}';go('${k=='Notion'?'Notion: dos formas':'Pasos de cada aplicación'}')"><span class="logo">${v[0]}</span><span class="g"><b>${k}</b><br><span class="m s">${v[1]}</span></span></button>`).join('')}</div>
+<div class="m s" style="margin:20px 0 0">OTROS</div><div class="grid" style="margin-top:8px"><button class="card"><span class="logo">¶</span><span class="g"><b>Archivos</b><br><span class="m s">Markdown, HTML, texto, CSV</span></span></button><button class="card"><span class="logo">▤</span><span class="g"><b>Una carpeta</b><br><span class="m s">Con sus subcarpetas</span></span></button><button class="card"><span class="logo">⛨</span><span class="g"><b>Copia de Folio</b><br><span class="m s">.foliobackup</span></span></button></div>`,`<button class="b">Cancelar</button>`)],
+'Pasos de cada aplicación':['Cómo sacar las notas de esa aplicación, en tres líneas, y el botón. Prueba con otra: se elige en la pantalla anterior.',()=>box(head(app=='Notion'?'Evernote':app,'Nada se descarga de internet.','¿De dónde vienes?')+`<ol>${(STEPS[app]||STEPS.Evernote).map(x=>`<li><span>${x}</span></li>`).join('')}</ol>`,no+`<button class="b p">${app=='Obsidian'?'Elegir carpeta…':'Elegir archivos…'}</button>`)],
+'Notion: dos formas':['Conectar trae más; el ZIP no necesita internet. Notion no dice por esta vía qué espacio de equipo tiene cada página: para conservarlos, el ZIP.',()=>box(head('Notion','¿Cómo lo traemos?','¿De dónde vienes?')+
+`<button class="opt" onclick="go('Conectar')"><div class="r"><b class="g">Conectar con Notion</b><span class="tag">Trae más</span></div><div class="m">Con los tipos de cada columna, las vistas y los comentarios. Usa internet.</div></button>
+<button class="opt" onclick="go('ZIP de Notion')"><b>Un ZIP exportado</b><div class="m">Sin internet. Conserva los espacios de equipo.</div></button>`,no)],
+'ZIP de Notion':['Lo de hoy, con los pasos escritos.',()=>box(head('ZIP de Notion','Nada se descarga de internet.','Notion: dos formas')+`<ol>${ZIP.map(x=>`<li><span>${x}</span></li>`).join('')}</ol>`,no+`<button class="b p">Elegir archivos…</button>`)],
+'Conectar':['Escribe algo en el campo; si pones «mal», se ve el error. Los botones de Notion están en inglés, como en su página. El permiso da acceso a todo lo que ve esa persona, por eso se borra al acabar.',()=>box(head('Conectar con Notion','Folio solo lee: no cambia nada allí.','Notion: dos formas')+
+`<ol><li><span class="g">Abre la página de permisos de Notion.</span><button class="b">Abrir Notion ↗</button></li><li><span>Pulsa «New token», ponle un nombre y elige 7 días.</span></li><li><span>«Create token», cópialo y pégalo aquí.</span></li></ol>
+<input id="tk" type="password" class="${tok=='mal'?'bad':''}" placeholder="Pega el permiso" value="${tok}" oninput="tok=this.value;paint()"><div id="er" class="s" style="height:20px;margin-top:6px;color:var(--danger)"></div>
+<div class="m s">Se guarda en el llavero de este equipo y se borra al terminar.</div><div class="m s" style="margin-top:6px">En los planes gratis y Business, de serie solo puede crearlo quien es propietario del espacio.</div>`,no+`<button id="nx" class="b p off" onclick="go('Qué traer')">Continuar</button>`)],
+'Qué traer':['Las páginas de primer nivel que ve ese permiso. «A una libreta nueva» viene marcado, como en todo lo que se importa.',()=>box(head('¿Qué quieres traer?','Las páginas de primer nivel, con todo lo de dentro.','Conectar')+
+`<div style="margin:14px 0">${pages.map((p,i)=>`<button class="row" onclick="pages[${i}][2]^=1;draw()"><span class="ck ${p[2]?'on':''}">${p[2]?'✓':''}</span><span class="g">${p[0]}</span><span class="m s">${p[1]} páginas</span></button>`).join('')}</div>
+<div class="r"><span class="g">Cada una llega como</span><div class="seg"><button class="${as=='sec'?'on':''}" onclick="as='sec';draw()">Sección</button><button class="${as=='pag'?'on':''}" onclick="as='pag';draw()">Página</button></div></div>`,`<span class="m s g">${sum()} páginas · libreta nueva</span>`+no+`<button class="b p ${sum()?'':'off'}" onclick="done=0;go('Trayendo')">Traer</button>`)],
+'Trayendo':['Notion deja hacer 180 peticiones por minuto: una libreta grande tarda. Se puede cerrar la columna y seguir trabajando; abajo se ve cuánto lleva. Si se corta internet o se cierra Folio, continúa donde iba.',()=>box(head('Trayendo de Notion','Puedes cerrar esto y seguir con lo tuyo.')+
+`<div style="margin:26px 0 8px" class="r"><span class="g" id="ct"></span><span class="m s" id="lf"></span></div><div class="bar"><i id="ba"></i></div>`,`<button class="b" onclick="clearInterval(timer);go('Qué traer')">Detener</button><button class="b p" onclick="go('En segundo plano')">Seguir en segundo plano</button>`)],
+'En segundo plano':['En la barra de abajo. Al pulsarlo se vuelve a abrir la columna; al terminar, un aviso con «Abrir libreta».',()=>`<button class="pill" onclick="go('Trayendo')"><span class="logo" style="width:18px;height:18px;font-size:10px;border-radius:5px">N</span><span id="ct"></span><span class="bar" style="width:90px"><i id="ba"></i></span></button>`],
+'Terminado':['El mismo resumen de hoy: qué ha llegado, qué ha cambiado y qué falta. La búsqueda de Notion no garantiza que devuelva todo, así que lo que esté enlazado y no llegue se dice aquí.',()=>box(head('Importación terminada','En la libreta nueva «Notion».')+
+`<p>172 páginas · 9 bases de datos · 41 archivos</p><p class="m s">DE FORMA APROXIMADA</p><p style="margin:0">Vistas de galería: llegan como tabla (2)</p><p class="m s" style="margin-top:18px">NO HA LLEGADO</p><p style="margin:0">Páginas a las que ese permiso no llega: 3</p><p class="m s" style="margin-top:22px">El permiso se ha borrado de este equipo. En Notion puedes quitarlo ya.</p>`,`<button class="b">Quitarlo en Notion ↗</button><button class="b p">Abrir libreta</button>`)]}
+let cur=Object.keys(S)[0]
+function paint(){const n=document.getElementById('nx'),e=document.getElementById('er'),k=document.getElementById('tk');if(!n)return;n.classList.toggle('off',!tok||tok=='mal');k.classList.toggle('bad',tok=='mal');e.textContent=tok=='mal'?'Notion no lo acepta. Cópialo entero o crea otro.':''}
+function run(){const T=sum()||172,c=document.getElementById('ct');if(!c)return;c.textContent=`${Math.min(done,T)} de ${T} páginas`;document.getElementById('ba').style.width=done/T*100+'%';const l=document.getElementById('lf');if(l)l.textContent=done<T?`quedan unos ${Math.max(1,Math.ceil((T-done)/45))} min`:''}
+function draw(){document.getElementById('n').innerHTML=Object.keys(S).map(k=>`<button class="${k==cur?'on':''}" onclick="go('${k}')">${k}</button>`).join('');document.getElementById('what').textContent=S[cur][0];document.getElementById('st').innerHTML=S[cur][1]();paint();run()}
+function go(k){cur=k;clearInterval(timer);if(k=='Trayendo'||k=='En segundo plano')timer=setInterval(()=>{done+=3;if(done>=(sum()||172)){done=0;go('Terminado')}else run()},350);draw()}
+function fit(){const z=Math.min(1,innerWidth/1280),w=document.getElementById('wrap');document.getElementById('st').style.transform=`scale(${z})`;w.style.width=1280*z+'px';w.style.height=800*z+'px'}
+addEventListener('resize',fit);fit();draw()
+</script></body></html>
