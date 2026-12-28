@@ -547,7 +547,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         val over = t.working == null && !busy
         val c = t.card
         if (c != null) {
-            if (c.action == "web") { if (web?.card?.call != c.call) internet(c) }
+            if (c.web) { if (web?.card?.call != c.call) internet(c) }
             else if (waits == null) {
                 waits = { r -> when (reply(r)) { Reply.Yes -> if (c.forever) false else { decide(c.call, QuillAnswer.ONCE); true }; Reply.No -> if (c.onlyNo) { decide(c.call, QuillAnswer.NEVER); true } else false; else -> false } }
             }

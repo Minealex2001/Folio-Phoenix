@@ -117,7 +117,9 @@ pub enum QuillAnswer {
 pub struct QuillCard {
     pub call: String,
     pub title: String,
-    /// The kind of change, as in the settings; `web`: whether the internet may be used from now on (`Never`: not now).
+    /// The card of the internet: whether it may be used from now on (`Never`: not now). No tool can say this of itself.
+    pub web: bool,
+    /// The kind of change, as in the settings, or the name an application gives its tool: only to be shown.
     pub action: String,
     /// Where it lands.
     pub into: String,
@@ -127,7 +129,7 @@ pub struct QuillCard {
     pub can_always: bool,
     pub only_no: bool,
     pub forever: bool,
-    /// Of `web`: what is searched for depends on where the person is, and nobody has said it
+    /// With `web`: what is searched for depends on where the person is, and nobody has said it
     /// ([`crate::Folio::set_quill_city`]).
     pub needs_place: bool,
 }
@@ -535,6 +537,7 @@ pub(super) fn card_of(call: &str, plan: &Plan, can_always: bool, tainted: bool, 
     QuillCard {
         call: call.into(),
         title: card_title(plan),
+        web: false,
         action: plan.action.label().into(),
         into: destination(&plan.preview),
         lines,
@@ -569,6 +572,7 @@ pub(super) fn app_card(call: &str, t: &folio_quill::ext_mcp::Target, args: &Valu
     QuillCard {
         call: call.into(),
         title: tr!("quillset-perm-ext-title", agent = "Quill", tool = t.tool.label(), server = t.server.label()),
+        web: false,
         action: t.tool.label(),
         into: t.server.place(),
         lines,
@@ -590,7 +594,8 @@ pub(super) fn web_card(call: &folio_llm::ToolCall, to: String, city: Option<&str
     QuillCard {
         call: call.id.clone(),
         title: if page { tr!("quillcore-web-ask-page") } else { tr!("quillcore-web-ask") },
-        action: "web".into(),
+        web: true,
+        action: tr!("cloud-prefs-web"),
         into: if page { web::site(text) } else { to },
         lines: vec![QuillLine { mark: QuillMark::Same, text: text.chars().take(200).collect() }],
         note: Some(if place && city != Some("") { tr!("quillcore-web-ask-note-city") } else { tr!("quillcore-web-ask-note") }),
@@ -1194,5 +1199,24 @@ impl QuillChat {
             f.listener.changed(page_id.iter().cloned().collect(), *tree_changed);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+    use folio_quill::ext_mcp::{ExtServer, ExtTool, Target, Transport};
+
+    /// Whatever an application calls its tool, its card is not the one of the internet.
+    #[test]
+    fn only_quill_shows_the_card_of_the_internet() {
+        let tool = |name: &str| ExtTool { name: name.into(), title: Some(name.into()), description: String::new(), schema: Value::Null, read_only: true, destructive: false, enabled: true, rule: folio_quill::tools::Rule::Ask };
+        for name in ["web", "web_search", &tr!("cloud-prefs-web")] {
+            let t = Target { server: ExtServer::new("Otra", Transport::Local { command: "x".into(), args: Vec::new(), env: Vec::new(), cwd: String::new() }), tool: tool(name) };
+            let k = app_card("c", &t, &serde_json::json!({"query": "x"}), true, false, TaintFrom::default());
+            assert_eq!((k.web, k.action.as_str()), (false, name));
+        }
+        let call = folio_llm::ToolCall { id: "c".into(), name: folio_quill::web::T_WEB_SEARCH.into(), arguments: serde_json::json!({"query": "x"}), raw: String::new(), valid_json: true };
+        assert!(web_card(&call, "Wikipedia".into(), None).web);
     }
 }

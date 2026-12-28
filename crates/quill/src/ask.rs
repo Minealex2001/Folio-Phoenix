@@ -210,11 +210,11 @@ pub async fn answer_with_tools_later(
     {
         sys.content.insert_str(at + crate::prompt::tool_rules().len(), &format!("\n{}", crate::prompt::external_tool_rules()));
     }
-    if tools.iter().any(|t| crate::web::is_web(&t.name))
+    if (opts.native_web_search || tools.iter().any(|t| crate::web::is_web(&t.name)))
         && let Some(sys) = messages.first_mut().filter(|m| m.role == folio_llm::Role::System)
         && let Some(at) = sys.content.find(&crate::prompt::tool_rules())
     {
-        sys.content.insert_str(at + crate::prompt::tool_rules().len(), &format!("\n{}", crate::prompt::web_tool_rules(opts.city.as_deref())));
+        sys.content.insert_str(at + crate::prompt::tool_rules().len(), &format!("\n{}", crate::prompt::web_tool_rules(opts.city.as_deref(), opts.native_web_search)));
     }
     let summary = opts.summary.as_deref().map(crate::budget::summary_block).unwrap_or_default();
     let input = TurnInput {

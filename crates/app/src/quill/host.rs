@@ -510,7 +510,7 @@ impl ChatHost {
 
 impl ChatHost {
     async fn web_call(&mut self, call: &ToolCall) -> ToolOutcome {
-        if self.web.asks && !self.allow_web(call).await {
+        if self.web.needs_ok(call) && !self.allow_web(call).await {
             return self.web.refuse();
         }
         let call = match self.web.placed(call, self.web_how.city.as_deref()) {
@@ -541,7 +541,7 @@ impl ChatHost {
         }
         self.send(HostMsg::WebAllowed(kind, refused));
         self.web_how.prefs.allow(kind, refused);
-        self.web = super::web_tools::WebTurn::resolve(&self.web_how.prefs, kind, super::web_tools::load_key);
+        self.web = super::web_tools::WebTurn::resolve(&self.web_how.prefs, kind, refused, super::web_tools::load_key);
         // The question goes on without the provider's own search in it: that one is asked apart.
         if self.web.native.is_some() {
             self.web.grounded_key = self.web_how.key.clone();
@@ -786,7 +786,7 @@ mod tests {
         let kind = folio_llm::ProviderKind::Mistral;
         for yes in [false, true] {
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<HostMsg>();
-            let web = super::super::web_tools::WebTurn::resolve(&Default::default(), kind, |_| None);
+            let web = super::super::web_tools::WebTurn::resolve(&Default::default(), kind, false, |_| None);
             assert!(web.asks);
             let mut host = ChatHost { db: info.db.clone(), writer: writer.clone(), embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: CancelToken::new(), tx, external: Default::default(), web, web_how: WebHow { kind: Some(kind), ..Default::default() }, plan: Default::default() };
             // (an address of this computer is never opened: nothing goes out)
@@ -803,7 +803,7 @@ mod tests {
                 seen
             });
             assert!(!host.call(&call, CLEAN).ok && !host.call(&call, CLEAN).ok);
-            assert_eq!((host.web.on, host.web.search.is_some()), (yes, yes));
+            assert_eq!((host.web.asks, host.web.search.is_some()), (false, yes));
             drop(host);
             let seen = user.join().unwrap();
             assert_eq!(seen.iter().filter(|m| matches!(m, HostMsg::AskWeb(_))).count(), 1);

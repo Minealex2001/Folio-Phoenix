@@ -659,7 +659,7 @@ private fun ColumnScope.Answered(a: Assistant, full: Boolean) {
     if (t.text.isNotEmpty()) Box(Modifier.enter(if (big != null) 2 else 1)) {
         Marked(if (big != null) t.text.substringAfter('\n') else t.text, known, said().copy(color = colors.strong), if (big != null && speaks) lit - big.length - 1 else lit, speaks && !full, link)
     }
-    t.card?.takeIf { it.action != "web" }?.let { Permission({ call, w -> a.decide(call, w) }, it) }
+    t.card?.takeIf { !it.web }?.let { Permission({ call, w -> a.decide(call, w) }, it) }
     for (c in t.changes) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) { Glyph("check", null, size = 16.dp, tint = colors.accent); Text(c.summary, Modifier.padding(start = 9.dp), colors.text, style = MaterialTheme.typography.bodyMedium) }
     t.trouble?.let { Text(listOf(it.title, it.body).filter { s -> s.isNotEmpty() }.joinToString("\n"), color = colors.strong, style = said()) }
     if (!over) return

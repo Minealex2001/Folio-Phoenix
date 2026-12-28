@@ -165,7 +165,7 @@ impl WebSettings {
             return;
         }
         crate::diag::info("quill: web: engine chosen", &[("engine", id.unwrap_or("none").into())]);
-        self.change(|w| w.engine = id.map(str::to_string), cx);
+        self.change(|w| (w.engine, w.basic) = (id.map(str::to_string), false), cx);
         self.f_key.update(cx, |f, cx| f.clear(cx));
         self.test = None;
         self.note = None;
@@ -598,7 +598,7 @@ impl Render for WebSettings {
                 .description(tr!("quillset-webset-enable-desc"))
                 .control(Switch::new("quill-web-on", on).on_change(move |v, _, cx| {
                     crate::diag::info("quill: web: switched", &[("on", v.into())]);
-                    hub.update(cx, |h, cx| h.change_prefs(|p| (p.web.enabled, p.web.asked) = (v, true), cx));
+                    hub.update(cx, |h, cx| h.change_prefs(|p| (p.web.enabled, p.web.asked, p.web.basic) = (v, true, p.web.basic && v), cx));
                 })),
         );
 

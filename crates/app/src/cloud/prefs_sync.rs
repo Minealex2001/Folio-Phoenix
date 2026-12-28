@@ -44,7 +44,7 @@ const MEET: [&str; 17] = [
     "calPrepMin", "calEndAsk", "calNotesNewTab", "callDetect", "callMuted",
 ];
 /// Of `quill.json`, those that are one value.
-const QUILL: [&str; 10] = ["enabled", "tools", "instructions", "cloud/eu", "corner/shown", "corner/inRail", "web/enabled", "web/asked", "web/engine", "web/searxngUrl"];
+const QUILL: [&str; 11] = ["enabled", "tools", "instructions", "cloud/eu", "corner/shown", "corner/inRail", "web/enabled", "web/asked", "web/engine", "web/basic", "web/searxngUrl"];
 
 pub const LOOK: &str = "look";
 pub const AI: &str = "quill";

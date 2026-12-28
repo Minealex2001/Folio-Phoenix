@@ -2150,16 +2150,15 @@ async fn ask_thread(
     // Other apps' tools, when the model takes tools and nothing else brings them (Copilot uses its own way).
     let external = if tools && !agent_tools { super::ext_mcp::turn_tools(&host.external) } else { Default::default() };
     // The web (Ajustes › Quill › Web), only for Quill's own loop: never to Copilot's bridge nor to MCP clients.
-    let web = if tools && !agent_tools { super::web_tools::WebTurn::resolve(&host.web, setup.kind, super::web_tools::load_key) } else { Default::default() };
+    // Google refused this key's searches (free tier, web_tools::is_no_grounding): as if it had none, Ajustes says why
+    let refused = super::web_tools::search_refused(&setup.key.id);
+    let web = if tools && !agent_tools { super::web_tools::WebTurn::resolve(&host.web, setup.kind, refused, super::web_tools::load_key) } else { Default::default() };
     // «La búsqueda de tu proveedor»: Gemini can't search in a request with function tools, so its search is
     // `web_search`, run as a request of its own when the model asks for it; the others search inside the turn.
     let native_name = web.native.clone();
     let native_flag = web.native.is_some() && setup.kind != folio_llm::ProviderKind::Gemini;
     let mut web = web;
-    // Google refused this key's searches (free tier, web_tools::is_no_grounding): only `read_web`, Ajustes says why
-    if web.native.is_some() && setup.kind == folio_llm::ProviderKind::Gemini && super::web_tools::search_refused(&setup.key.id) {
-        crate::diag::debug("quill: web: gemini search not offered, refused before", &[("turn", turn.into())]);
-    } else if web.native.is_some() && setup.kind == folio_llm::ProviderKind::Gemini {
+    if web.native.is_some() && setup.kind == folio_llm::ProviderKind::Gemini {
         web.grounded_key = setup.key.id.clone();
         match backend::make_provider(&setup, &engine, &cancel, &mut |_| {}) {
             Ok(p) => web.grounded_by = Some(p),

@@ -155,12 +155,11 @@ fn asked(chat: &QuillChat, at: usize, cancel: &CancelToken, card: super::chat::Q
 /// has begun without it or, in Gemini, cannot search and use tools at once.
 fn web_of(folio: &Arc<Inner>, kind: ProviderKind, given: &[String], apart: bool) -> WebTurn {
     let prefs = Prefs::read(folio);
-    let mut web = WebTurn::resolve(&prefs.web, kind, |e| super::web_key(folio, e));
+    let mark = super::web_mark(&prefs, kind);
+    let mut web = WebTurn::resolve(&prefs.web, kind, web_turn::search_refused(&mark), |e| super::web_key(folio, e));
     if web.native.is_some() && (apart || kind == ProviderKind::Gemini) {
-        web.grounded_key = super::web_mark(&prefs, kind);
-        if !web_turn::search_refused(&web.grounded_key) {
-            web.grounded_by = setup(folio, folio_quill::tasks::Task::Chat, given).ok().map(|s| s.provider);
-        }
+        web.grounded_key = mark;
+        web.grounded_by = setup(folio, folio_quill::tasks::Task::Chat, given).ok().map(|s| s.provider);
     }
     web
 }
@@ -461,7 +460,7 @@ impl ToolHost for Host {
             return ToolOutcome::ok("Noted.");
         }
         if folio_quill::web::is_web(&call.name) {
-            let asks = self.web.asks;
+            let asks = self.web.needs_ok(call);
             if asks {
                 if !allow_web(&self.chat, self.at, &self.cancel, &self.folio, self.kind, call) {
                     return self.web.refuse();

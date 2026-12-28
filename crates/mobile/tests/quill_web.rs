@@ -154,7 +154,7 @@ fn the_first_time_it_asks_and_goes_on_with_the_same_question() {
     p.searching(r#"{"query":"horario biblioteca"}"#);
     let c = p.chat();
     let k = card(&c, "¿A qué hora cierra la biblioteca?");
-    assert_eq!((k.action.as_str(), k.can_always, k.only_no, k.needs_place), ("web", false, true, false));
+    assert_eq!((k.web, k.can_always, k.only_no, k.needs_place), (true, false, true, false));
     assert_eq!((k.lines[0].text.as_str(), k.title.as_str()), ("horario biblioteca", "¿Busco en internet?"));
     assert!(!k.into.is_empty(), "it says who will be asked");
     assert!(!p.folio.quill_web().on);
@@ -167,6 +167,27 @@ fn the_first_time_it_asks_and_goes_on_with_the_same_question() {
     // It is kept: another chat does not ask, nor the next time the app opens.
     assert!(std::fs::read_to_string(p.dir.path().join("quill.json")).unwrap().contains("\"asked\":true"));
     ask(&p.chat(), "¿Y mañana?");
+}
+
+/// Allowed with a provider that searches by itself: the next question uses that search, and one with a model that has
+/// none asks before the search goes to somebody else.
+#[test]
+fn after_allowing_the_next_question_can_search_too() {
+    let p = phone();
+    p.searching(r#"{"query":"horario biblioteca"}"#);
+    let c = p.chat();
+    let k = card(&c, "¿A qué hora cierra la biblioteca?");
+    c.decide(k.call, QuillAnswer::Once);
+    assert_eq!(end(&c).steps[0].look, StepLook::Done);
+    let t = ask(&c, "¿Y mañana?");
+    assert!(t.steps.iter().all(|s| s.look != StepLook::Failed) && t.left && !t.cites.is_empty(), "{t:?}");
+
+    let n = nano(&p, "SEARCH: horario biblioteca");
+    let k = card(&c, "¿Y el sábado?");
+    assert!(k.into == "Búsqueda básica", "{k:?}");
+    c.decide(k.call, QuillAnswer::Never);
+    assert!(end(&c).steps.iter().all(|s| s.look != StepLook::Done) && !n.1.lock().unwrap().is_empty());
+    assert_eq!(p.folio.quill_web().engine.as_deref(), Some("provider"));
 }
 
 #[test]
@@ -253,7 +274,7 @@ fn gemini_nano_searches_once_and_cites() {
     let n = nano(&p, "PLACE: horario biblioteca municipal");
     let c = p.chat();
     let k = card(&c, "¿A qué hora cierra la biblioteca?");
-    assert!(k.action == "web" && k.needs_place);
+    assert!(k.web && k.needs_place);
     p.folio.set_quill_web(true, Some("searxng".into()), at, None).unwrap();
     p.folio.set_quill_city(Some("Valencia".into()));
     c.decide(k.call, QuillAnswer::Once);

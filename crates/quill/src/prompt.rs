@@ -341,16 +341,18 @@ pub fn external_block(server: &str, tool: &str, text: &str) -> String {
 
 /// Added to [`tool_rules`] when the turn offers the web tools (`web_search`, `read_web`; Ajustes › Quill › Web).
 /// `city`: where the user is. `None`: nobody has said; empty: they would rather not.
-pub fn web_tool_rules(city: Option<&str>) -> String {
+/// `own`: the provider searches by itself, with a tool that is not Folio's (no `needs_place` in it).
+pub fn web_tool_rules(city: Option<&str>, own: bool) -> String {
     use crate::tools::T_SAVE_MEMORY;
     use crate::web::{T_READ_WEB, T_WEB_SEARCH};
     let place = match city.map(str::trim) {
         Some("") => "The user prefers not to say where they are: search without a place and do not ask for it.".to_string(),
         Some(c) => format!("The user is in {}: use that city when the answer depends on the place, unless they name another.", c),
+        None if own => "You do not know which city the user is in. If the answer depends on it, first look in what you know about the user and the conversation; otherwise ask them in one short sentence which city before searching.".to_string(),
         None => format!("You do not know which city the user is in. If the answer depends on it, first look in what you know about the user and the conversation; otherwise call {T_WEB_SEARCH} with needs_place."),
     };
     format!(
-        "- Web: with {T_READ_WEB} you read an address and, if you have {T_WEB_SEARCH}, you search the internet. Do as little as answers well, in this order:
+        "- Web: if you have {T_READ_WEB}, you read an address with it and, if you have {T_WEB_SEARCH}, you search the internet. Do as little as answers well, in this order:
   1. If the sources above, the conversation or your own general knowledge answer and it is something that does not change, answer without \
 searching. Never search for greetings, for the notebook or for tasks on the user's text.
   2. If it was already searched for in this conversation, use that.
@@ -593,9 +595,11 @@ mod tests {
 
     #[test]
     fn the_web_rules_say_where_the_user_is() {
-        assert!(web_tool_rules(Some("Valencia")).contains("The user is in Valencia:"));
-        assert!(web_tool_rules(Some(" ")).contains("do not ask for it"));
-        assert!(web_tool_rules(None).contains("needs_place"));
+        assert!(web_tool_rules(Some("Valencia"), true).contains("The user is in Valencia:"));
+        assert!(web_tool_rules(Some(" "), false).contains("do not ask for it"));
+        assert!(web_tool_rules(None, false).contains("needs_place"));
+        let own = web_tool_rules(None, true);
+        assert!(own.contains("ask them") && !own.contains("needs_place"));
     }
 
     #[test]
@@ -609,7 +613,8 @@ mod tests {
             with_agent_tools(&system_prompt(20_000), true),
             with_agent_tools(&system_prompt(20_000), false),
             external_tool_rules(),
-            web_tool_rules(None),
+            web_tool_rules(None, false),
+            web_tool_rules(None, true),
             profile_block(&[fact]),
             reminder(),
             sources_block(&[]),

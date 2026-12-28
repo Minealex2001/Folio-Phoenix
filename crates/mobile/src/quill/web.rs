@@ -83,7 +83,9 @@ impl Folio {
         keep(me, |p| {
             p.web.enabled = on;
             p.web.asked = true;
-            p.web.engine = engine.filter(|e| e == PROVIDER || Engine::from_id(e).is_some());
+            let engine = engine.filter(|e| e == PROVIDER || Engine::from_id(e).is_some());
+            p.web.basic &= on && engine == p.web.engine;
+            p.web.engine = engine;
             p.web.searxng_url = url.trim().to_string();
         })?;
         me.settings_sync();

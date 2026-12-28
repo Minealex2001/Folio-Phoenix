@@ -678,6 +678,7 @@ pub(crate) fn shared(me: &Inner, out: &mut Here) {
     for r in &p.reach {
         out.insert(format!("quill/reach/{}", folio_quill::reach::key(&r.name)), Mine::Is(r.to_json().to_string()));
     }
+    out.insert("quill/web/basic".into(), if web.basic { Mine::Is("true".into()) } else { Mine::Plain });
     out.insert("quill/web/engine".into(), web.engine.as_ref().map_or(Mine::Plain, |e| Mine::Is(json!(e).to_string())));
     out.insert("quill/web/searxngUrl".into(), if web.searxng_url.is_empty() { Mine::Plain } else { Mine::Is(json!(web.searxng_url).to_string()) });
     for e in Engine::ALL.into_iter().filter(|e| e.needs() == Needs::Key) {

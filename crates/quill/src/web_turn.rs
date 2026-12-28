@@ -45,6 +45,8 @@ pub struct WebPrefs {
     pub engine: Option<String>,
     /// The user's SearXNG address.
     pub searxng_url: String,
+    /// With the provider's own search chosen: the basic one was allowed for the providers that have none.
+    pub basic: bool,
 }
 
 impl WebPrefs {
@@ -56,28 +58,30 @@ impl WebPrefs {
         // Before there was `asked`, every file said `enabled: false` from the start: only one with something else
         // chosen says that somebody was there.
         let asked = v.get("asked").and_then(Value::as_bool).unwrap_or(false) || enabled || engine.is_some() || !searxng_url.is_empty();
-        Self { enabled, asked, engine, searxng_url }
+        Self { enabled, asked, engine, searxng_url, basic: v.get("basic").and_then(Value::as_bool).unwrap_or(false) }
     }
 
     pub fn to_json(&self) -> Value {
-        json!({ "enabled": self.enabled, "asked": self.asked, "engine": self.engine, "searxngUrl": self.searxng_url })
+        json!({ "enabled": self.enabled, "asked": self.asked, "engine": self.engine, "searxngUrl": self.searxng_url, "basic": self.basic })
     }
 
     /// «Permitir» on the first card. What was chosen in the settings while it waited stays.
     /// `refused`: the provider's own search does not work with this key ([`search_refused`]).
     pub fn allow(&mut self, provider: folio_llm::ProviderKind, refused: bool) {
+        let own = native_name(provider).is_some() && !refused;
         if self.asked {
+            self.basic |= self.enabled && self.provider_search() && !own;
             return;
         }
-        let own = native_name(provider).is_some() && !refused;
-        *self = Self { enabled: true, asked: true, engine: Some(if own { PROVIDER } else { Engine::Basic.id() }.into()), searxng_url: std::mem::take(&mut self.searxng_url) };
+        *self = Self { enabled: true, asked: true, engine: Some(if own { PROVIDER } else { Engine::Basic.id() }.into()), searxng_url: std::mem::take(&mut self.searxng_url), basic: false };
     }
 
     /// Who will be asked if the answer is «Permitir», by its name.
     pub fn would_ask(&self, provider: folio_llm::ProviderKind, refused: bool) -> String {
         let mut p = self.clone();
         p.allow(provider, refused);
-        if p.provider_search() { native_name(provider) } else { p.engine().map(|e| e.name().to_string()) }.unwrap_or_default()
+        let e = if p.basic { Some(Engine::Basic) } else { p.engine() };
+        if p.provider_search() && !p.basic { native_name(provider) } else { e.map(|e| e.name().to_string()) }.unwrap_or_default()
     }
 
     pub fn engine(&self) -> Option<Engine> {
@@ -132,8 +136,11 @@ pub fn try_engine(cfg: &SearchConfig) -> Result<usize, String> {
 pub struct WebTurn {
     /// The web tools are offered.
     pub on: bool,
-    /// Nobody has said whether the web may be used: whoever runs the tools asks before the first call.
+    /// Nobody has said whether the web may be used, or only the provider's own search was allowed and this one has none
+    /// ([`Self::reads_on`]): whoever runs the tools asks before the first call that [`Self::needs_ok`].
     pub asks: bool,
+    /// The web is on: reading an address does not ask, only searching does.
+    reads_on: bool,
     /// «Ahora no»: not in this question.
     not_now: bool,
     /// The model was told to ask for the city.
@@ -178,15 +185,19 @@ pub enum WebUse {
 
 impl WebTurn {
     /// Blocking (the key comes from the keychain): call it on the question's thread. `provider`: the chat's
-    /// provider, for «La búsqueda de tu proveedor» (one without its own search leaves only `leer_web`).
-    pub fn resolve(p: &WebPrefs, provider: folio_llm::ProviderKind, key: impl FnOnce(Engine) -> Option<Zeroizing<String>>) -> Self {
+    /// provider, for «La búsqueda de tu proveedor»; `refused`: it does not work with this key ([`search_refused`]). Without
+    /// one, the basic search takes its place, once it is allowed.
+    pub fn resolve(p: &WebPrefs, provider: folio_llm::ProviderKind, refused: bool, key: impl FnOnce(Engine) -> Option<Zeroizing<String>>) -> Self {
         if !p.enabled {
             // (a page can only search with the provider's own)
             let could = !cfg!(target_arch = "wasm32") || native_name(provider).is_some();
             return Self { on: !p.asked && could, asks: !p.asked && could, ..Self::default() };
         }
         if p.provider_search() {
-            return Self { on: true, native: native_name(provider), ..Self::default() };
+            let native = native_name(provider).filter(|_| !refused);
+            let basic = native.is_none() && !cfg!(target_arch = "wasm32");
+            let search = (basic && p.basic).then(|| search_config(&WebPrefs { engine: Some(Engine::Basic.id().into()), ..p.clone() }, |_| None)).flatten();
+            return Self { on: true, reads_on: true, asks: basic && !p.basic, native, search, ..Self::default() };
         }
         Self { on: true, search: search_config(p, key), ..Self::default() }
     }
@@ -203,9 +214,14 @@ impl WebTurn {
         specs
     }
 
+    /// The person has to be asked before this call.
+    pub fn needs_ok(&self, call: &ToolCall) -> bool {
+        self.asks && !(self.reads_on && call.name == T_READ_WEB)
+    }
+
     /// «Ahora no»: what the model is told, now and if it insists.
     pub fn refuse(&mut self) -> ToolOutcome {
-        *self = Self { not_now: true, ..Self::default() };
+        (self.not_now, self.asks) = (true, false);
         ToolOutcome::error(NOT_NOW)
     }
 
@@ -225,10 +241,10 @@ impl WebTurn {
 
     /// Run `web_search` or `read_web`. `used` hears every search sent and page downloaded.
     pub async fn call_later(&mut self, call: &ToolCall, cancel: &CancelToken, used: &mut dyn FnMut(WebUse)) -> ToolOutcome {
-        if self.not_now {
+        if self.not_now && !(self.reads_on && call.name == T_READ_WEB) {
             return ToolOutcome::error(NOT_NOW);
         }
-        if !self.on || self.asks {
+        if !self.on || self.needs_ok(call) {
             return ToolOutcome::error("The web is turned off in Settings › Quill › Web.");
         }
         let args = match crate::agent::object_args(call) {
@@ -504,7 +520,7 @@ mod tests {
     fn prefs_load_old_files_and_round_trip() {
         assert_eq!(WebPrefs::from_json(None), WebPrefs::default());
         assert!(!WebPrefs::default().enabled, "off by default");
-        let p = WebPrefs { enabled: true, asked: true, engine: Some("brave".into()), searxng_url: "https://s.example".into() };
+        let p = WebPrefs { enabled: true, asked: true, engine: Some("brave".into()), searxng_url: "https://s.example".into(), basic: true };
         assert_eq!(WebPrefs::from_json(Some(&p.to_json())), p);
         // an engine this Folio does not know is dropped (back to «Solo leer enlaces»)
         assert_eq!(WebPrefs::from_json(Some(&json!({"enabled": true, "engine": "google"}))).engine, None);
@@ -515,18 +531,19 @@ mod tests {
 
     #[test]
     fn off_offers_nothing_and_read_only_has_no_search() {
-        assert!(WebTurn::resolve(&WebPrefs { asked: true, ..Default::default() }, P, |_| None).specs().is_empty());
-        let t = WebTurn::resolve(&WebPrefs { enabled: true, ..Default::default() }, P, |_| None);
+        assert!(WebTurn::resolve(&WebPrefs { asked: true, ..Default::default() }, P, false, |_| None).specs().is_empty());
+        let t = WebTurn::resolve(&WebPrefs { enabled: true, ..Default::default() }, P, false, |_| None);
         let names: Vec<String> = t.specs().into_iter().map(|s| s.name).collect();
         assert_eq!(names, vec![T_READ_WEB.to_string()]);
         // SearXNG without its address: no search
-        let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some("searxng".into()), searxng_url: " ".into(), ..Default::default() }, P, |_| None);
+        let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some("searxng".into()), searxng_url: " ".into(), ..Default::default() }, P, false, |_| None);
         assert!(t.search.is_none());
-        let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some("searxng".into()), searxng_url: "https://s.example".into(), ..Default::default() }, P, |_| None);
+        let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some("searxng".into()), searxng_url: "https://s.example".into(), ..Default::default() }, P, false, |_| None);
         assert_eq!(t.specs().len(), 2);
-        // the provider's own search, without a provider to run it as a tool (not Gemini): no `web_search`
-        let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some(PROVIDER.into()), ..Default::default() }, P, |_| None);
-        assert_eq!(t.specs().len(), 1);
+        // Claude searches by itself: its tool is called `web_search` too, so Folio's is not sent next to it
+        let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some(PROVIDER.into()), ..Default::default() }, folio_llm::ProviderKind::Anthropic, false, |_| None);
+        assert!(t.native.is_some() && !t.asks);
+        assert_eq!(t.specs().into_iter().map(|s| s.name).collect::<Vec<_>>(), [T_READ_WEB]);
         assert_eq!(WebPrefs::from_json(Some(&json!({"engine": "provider"}))).engine.as_deref(), Some(PROVIDER));
     }
 
@@ -536,14 +553,45 @@ mod tests {
         let old = WebPrefs::from_json(Some(&json!({"enabled": false, "engine": null, "searxngUrl": ""})));
         assert!(!old.asked);
         let no = WebPrefs { asked: true, ..Default::default() };
-        assert!(!WebTurn::resolve(&no, P, |_| None).on);
-        let mut t = WebTurn::resolve(&old, P, |_| None);
+        assert!(!WebTurn::resolve(&no, P, false, |_| None).on);
+        let mut t = WebTurn::resolve(&old, P, false, |_| None);
         assert!(t.asks && t.specs().len() == 2);
         let call = ToolCall { id: "c".into(), name: T_WEB_SEARCH.into(), raw: String::new(), arguments: json!({"query": "x"}), valid_json: true };
         let go = |t: &mut WebTurn| at(t.call_later(&call, &CancelToken::new(), &mut |_| panic!("nothing sent")));
         assert!(!go(&mut t).ok, "nothing goes out before the answer");
         assert!(t.refuse().content.contains("Do not call"));
         assert!(!t.asks && go(&mut t).content.contains("does not want"));
+    }
+
+    /// Allowed with a provider that searches, and then another that does not: every kind can search on the next question,
+    /// or asks before going to somebody else.
+    #[test]
+    fn what_was_allowed_serves_with_any_provider() {
+        use folio_llm::ProviderKind as K;
+        let call = |name: &str| ToolCall { id: "c".into(), name: name.into(), raw: String::new(), arguments: json!({"query": "x"}), valid_json: true };
+        for first in [K::Anthropic, K::Gemini, K::OpenAi, K::Mistral, K::Ollama] {
+            for (next, refused) in [(K::Anthropic, false), (K::Gemini, false), (K::Gemini, true), (K::OpenAi, false), (K::Mistral, false), (K::Embedded, false), (K::Nano, false)] {
+                let mut p = WebPrefs::default();
+                p.allow(first, false);
+                let p = WebPrefs::from_json(Some(&p.to_json()));
+                let t = WebTurn::resolve(&p, next, refused, |_| None);
+                assert_eq!([t.native.is_some(), t.search.is_some(), t.asks].iter().filter(|x| **x).count(), 1, "{first:?} {next:?} {refused}");
+                assert_eq!(t.specs().iter().any(|s| s.name == T_WEB_SEARCH), t.native.is_none());
+                if !t.asks {
+                    continue;
+                }
+                // Reading was allowed: only searching asks, and the card says who gets it.
+                assert!(t.needs_ok(&call(T_WEB_SEARCH)) && !t.needs_ok(&call(T_READ_WEB)));
+                assert_eq!(p.would_ask(next, refused), Engine::Basic.name());
+                let mut p = p.clone();
+                p.allow(next, refused);
+                assert_eq!(p.engine.as_deref(), Some(PROVIDER), "the first one still searches with its own");
+                let p = WebPrefs::from_json(Some(&p.to_json()));
+                assert!(WebTurn::resolve(&p, first, false, |_| None).native.is_some());
+                let t = WebTurn::resolve(&p, next, refused, |_| None);
+                assert!(!t.asks && t.search.is_some_and(|s| s.engine == Engine::Basic));
+            }
+        }
     }
 
     #[test]
@@ -639,7 +687,7 @@ mod tests {
     }
 
     fn gemini_turn(works: bool, key: &str) -> WebTurn {
-        let mut t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some(PROVIDER.into()), ..Default::default() }, folio_llm::ProviderKind::Gemini, |_| None);
+        let mut t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some(PROVIDER.into()), ..Default::default() }, folio_llm::ProviderKind::Gemini, false, |_| None);
         t.grounded_by = Some(Box::new(Grounding(works)));
         t.grounded_key = key.into();
         t
