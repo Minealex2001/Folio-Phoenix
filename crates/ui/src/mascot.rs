@@ -9,6 +9,7 @@
 
 pub mod engine;
 pub mod render;
+pub mod rig;
 
 use std::cell::Cell;
 use std::collections::HashMap;
