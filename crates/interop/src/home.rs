@@ -90,8 +90,8 @@ impl HomePart {
         }
     }
 
-    /// In the narrow column, at the right.
-    pub fn at_side(self) -> bool {
+    /// In the narrow column, at the right, until it is moved ([`HomeParts::at_side`]).
+    fn at_side(self) -> bool {
         !matches!(self, Self::Today | Self::Next | Self::Writing | Self::Roots | Self::News)
     }
 
@@ -101,20 +101,34 @@ impl HomePart {
     }
 }
 
-/// The parts shown, in order.
+/// The parts shown, in order, and those that are in the column that is not theirs at first.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HomeParts(pub Vec<HomePart>);
+pub struct HomeParts(pub Vec<HomePart>, Vec<HomePart>);
+
+/// After its key, a part moved to the other column. Apart from the key itself, so a Folio from before that reads this
+/// still shows the part (it leaves out what it does not know).
+const MOVED: &str = "@other";
 
 impl Default for HomeParts {
     fn default() -> Self {
         use HomePart::*;
-        Self(vec![Today, Next, Calendar, Capture, Writing])
+        Self::new(vec![Today, Next, Calendar, Capture, Writing])
     }
 }
 
 impl HomeParts {
+    pub fn new(shown: Vec<HomePart>) -> Self {
+        Self(shown, Vec::new())
+    }
+
     pub fn to_json(&self) -> Value {
-        json!(self.0.iter().map(|p| p.key()).collect::<Vec<_>>())
+        let moved = self.0.iter().filter(|p| self.1.contains(p)).map(|p| format!("{}{MOVED}", p.key()));
+        json!(self.0.iter().map(|p| p.key().to_string()).chain(moved).collect::<Vec<_>>())
+    }
+
+    /// Whether `p` is in the narrow column.
+    pub fn at_side(&self, p: HomePart) -> bool {
+        p.at_side() != self.1.contains(&p)
     }
 
     /// Lenient: what is not known, or twice, is left out. An empty list is a choice.
@@ -126,12 +140,16 @@ impl HomeParts {
                 out.push(p);
             }
         }
-        Self(out)
+        let moved = out.iter().copied().filter(|p| keys.iter().any(|k| k.as_str().and_then(|k| k.strip_suffix(MOVED)) == Some(p.key()))).collect();
+        Self(out, moved)
     }
 
     pub fn toggle(&mut self, p: HomePart) {
         match self.0.iter().position(|x| *x == p) {
-            Some(i) => drop(self.0.remove(i)),
+            Some(i) => {
+                self.0.remove(i);
+                self.1.retain(|x| *x != p);
+            }
             None => self.0.push(p),
         }
     }
@@ -139,26 +157,51 @@ impl HomeParts {
     /// One place up among those of its column.
     pub fn up(&mut self, p: HomePart) {
         let Some(i) = self.0.iter().position(|x| *x == p) else { return };
-        if let Some(j) = self.0[..i].iter().rposition(|x| x.at_side() == p.at_side()) {
+        if let Some(j) = self.0[..i].iter().rposition(|x| self.at_side(*x) == self.at_side(p)) {
             self.0.remove(i);
             self.0.insert(j, p);
         }
     }
 
-    /// Dropped on `on`: it takes its place (after it when it comes from above). Each stays in its column.
+    /// Dropped on `on`: it takes its place, also in the other column (after it when it comes from above in the same one).
+    /// One that was not shown is, from then on.
     pub fn place(&mut self, p: HomePart, on: HomePart) {
-        if p == on || p.at_side() != on.at_side() {
-            return;
-        }
+        self.show(p);
         let at = |v: &[HomePart], x| v.iter().position(|y| *y == x);
         let (Some(i), Some(j)) = (at(&self.0, p), at(&self.0, on)) else { return };
+        if p == on {
+            return;
+        }
+        let side = self.at_side(on);
+        let same = self.at_side(p) == side;
+        self.set_side(p, side);
         self.0.remove(i);
-        self.0.insert(j, p);
+        self.0.insert(if !same && i < j { j - 1 } else { j }, p);
+    }
+
+    /// To the end of a column.
+    pub fn to_column(&mut self, p: HomePart, side: bool) {
+        self.set_side(p, side);
+        self.0.retain(|x| *x != p);
+        self.0.push(p);
+    }
+
+    fn show(&mut self, p: HomePart) {
+        if !self.0.contains(&p) {
+            self.0.push(p);
+        }
+    }
+
+    fn set_side(&mut self, p: HomePart, side: bool) {
+        self.1.retain(|x| *x != p);
+        if p.at_side() != side {
+            self.1.push(p);
+        }
     }
 
     /// Those of the big column, those of the narrow one, and those under both.
     pub fn columns(&self) -> (Vec<HomePart>, Vec<HomePart>, Vec<HomePart>) {
-        let (side, mut main): (Vec<_>, Vec<_>) = self.0.iter().copied().partition(|p: &HomePart| p.at_side());
+        let (side, mut main): (Vec<_>, Vec<_>) = self.0.iter().copied().partition(|p| self.at_side(*p));
         let cut = main.iter().rposition(|p| !p.wide()).map_or(0, |i| i + 1);
         // With nothing else beside the narrow column, they fill the big one.
         let under = if cut == 0 && !side.is_empty() { Vec::new() } else { main.split_off(cut) };
@@ -400,7 +443,7 @@ mod tests {
 
     #[test]
     fn parts_are_kept_and_strange_ones_left_out() {
-        for p in [HomeParts::default(), HomeParts(vec![]), HomeParts(HomePart::ALL.to_vec())] {
+        for p in [HomeParts::default(), HomeParts::new(vec![]), HomeParts::new(HomePart::ALL.to_vec())] {
             assert_eq!(HomeParts::from_json(&p.to_json()), p);
         }
         assert_eq!(HomeParts::from_json(&json!(["tip", "what", "tip", 3, "today"])).0, [Tip, Today]);
@@ -413,8 +456,6 @@ mod tests {
         p.up(Capture);
         assert_eq!(p.0, [Today, Next, Capture, Calendar, Writing]);
         p.up(Today);
-        p.place(Today, Calendar);
-        assert_eq!(p.0, [Today, Next, Capture, Calendar, Writing]);
         p.place(Today, Writing);
         assert_eq!(p.columns().0, [Next, Writing, Today]);
         p.place(Today, Next);
@@ -425,9 +466,37 @@ mod tests {
     }
 
     #[test]
+    fn a_part_goes_to_the_other_column_and_is_kept_there() {
+        let mut p = HomeParts::default();
+        p.place(Calendar, Today);
+        assert_eq!(p.columns(), (vec![Calendar, Today, Next], vec![Capture], vec![Writing]));
+        p.place(Today, Capture);
+        assert_eq!(p.columns(), (vec![Calendar, Next], vec![Today, Capture], vec![Writing]));
+        p.up(Capture);
+        assert_eq!(p.columns().1, [Capture, Today]);
+        assert_eq!(HomeParts::from_json(&p.to_json()).columns(), p.columns());
+        // What a Folio from before reads of it: every part, once.
+        let known: Vec<_> = p.to_json().as_array().unwrap().iter().filter(|k| HomePart::ALL.iter().any(|x| k.as_str() == Some(x.key()))).cloned().collect();
+        assert_eq!(known.len(), 5);
+        p.to_column(Capture, false);
+        assert_eq!(p.columns(), (vec![Calendar, Next, Writing, Capture], vec![Today], vec![]));
+        // Back in its own, nothing is kept of it; taken away and added again, neither.
+        p.to_column(Capture, true);
+        p.to_column(Today, false);
+        p.toggle(Calendar);
+        assert_eq!(p.1, []);
+        p.toggle(Calendar);
+        assert_eq!(p.columns().1, [Capture, Calendar]);
+        // Straight from those that are not shown.
+        p.place(Clock, Next);
+        p.to_column(Tip, false);
+        assert_eq!(p.columns().0, [Clock, Next, Writing, Today, Tip]);
+    }
+
+    #[test]
     fn what_is_alone_fills_the_big_column() {
-        assert_eq!(HomeParts(vec![Writing, Clock]).columns(), (vec![Writing], vec![Clock], vec![]));
-        assert_eq!(HomeParts(vec![Writing]).columns(), (vec![], vec![], vec![Writing]));
+        assert_eq!(HomeParts::new(vec![Writing, Clock]).columns(), (vec![Writing], vec![Clock], vec![]));
+        assert_eq!(HomeParts::new(vec![Writing]).columns(), (vec![], vec![], vec![Writing]));
     }
 
     #[test]

@@ -10,10 +10,28 @@ use crate::impex_ui::{ImpexEvent, ImpexView, Job};
 #[derive(Default)]
 pub(crate) struct Impex {
     view: Option<(Entity<ImpexView>, Subscription)>,
+    /// What comes from Notion, while the column is used for something else.
+    behind: Option<(Entity<ImpexView>, Subscription)>,
+    /// It was looked at whether something was left halfway.
+    looked: bool,
+}
+
+impl Impex {
+    fn views(&self) -> impl Iterator<Item = &Entity<ImpexView>> {
+        self.view.iter().chain(&self.behind).map(|v| &v.0)
+    }
 }
 
 impl FolioApp {
     fn start_impex(&mut self, job: Job, cx: &mut Context<Self>) {
+        let bringing = |v: &Option<(Entity<ImpexView>, Subscription)>| v.as_ref().is_some_and(|(v, _)| v.read(cx).is_bringing());
+        if matches!(job, Job::ImportNew { .. }) && bringing(&self.impex.behind) {
+            self.reopen_bringing(cx);
+            return;
+        }
+        if bringing(&self.impex.view) && !matches!(job, Job::ImportNew { .. }) {
+            self.impex.behind = self.impex.view.take();
+        }
         if let Some((v, _)) = &self.impex.view
             && v.read(cx).is_running()
         {
@@ -41,7 +59,15 @@ impl FolioApp {
                 this.switch_notebook(&id, cx);
             }
             ImpexEvent::Restore(path) => this.start_restore(path.clone(), cx),
+            ImpexEvent::Ended { text, made } => this.bringing_ended(text.clone(), *made, cx),
         });
+        cx.observe(&view, |_, v, cx| {
+            // (its pill is drawn by the status bar)
+            if v.read(cx).is_bringing() {
+                cx.notify()
+            }
+        })
+        .detach();
         self.impex.view = Some((view, sub));
         cx.notify();
     }
@@ -87,12 +113,84 @@ impl FolioApp {
     }
 
     pub(crate) fn impex_open(&self, cx: &gpui::App) -> bool {
-        self.impex.view.as_ref().is_some_and(|(v, _)| v.read(cx).is_open())
+        self.impex.views().any(|v| v.read(cx).is_open())
     }
 
     /// An import or export is running (an update waits for it).
     pub(crate) fn impex_running(&self, cx: &gpui::App) -> bool {
-        self.impex.view.as_ref().is_some_and(|(v, _)| v.read(cx).is_running())
+        self.impex.views().any(|v| v.read(cx).is_running())
+    }
+
+    /// One that needs the open notebook, or the column (what comes from Notion needs neither).
+    pub(crate) fn impex_holds(&self, cx: &gpui::App) -> bool {
+        self.impex.views().any(|v| v.read(cx).is_running() && !v.read(cx).is_bringing())
+    }
+
+    /// The column of what comes from Notion, again.
+    pub(crate) fn reopen_bringing(&mut self, cx: &mut Context<Self>) {
+        if self.impex.behind.as_ref().is_some_and(|(v, _)| v.read(cx).is_bringing() || v.read(cx).has_summary()) && !self.impex_holds(cx) {
+            self.impex.view = self.impex.behind.take();
+        }
+        self.only_flow(crate::ask::Flow::Impex, cx);
+        self.reopen_impex(cx);
+    }
+
+    fn bringing_ended(&mut self, text: String, made: bool, cx: &mut Context<Self>) {
+        let label = if made { folio_i18n::tr!("data-impex-open-notebook") } else { folio_i18n::tr!("data-impex-notion-see") };
+        let f: crate::toasts::ToastFn = std::rc::Rc::new(move |this: &mut FolioApp, cx: &mut Context<FolioApp>| {
+            let of_notion = this.impex.behind.as_ref().or(this.impex.view.as_ref()).map(|v| v.0.clone());
+            match of_notion {
+                Some(v) if made => v.update(cx, |v, cx| v.open_made(cx)),
+                _ => this.reopen_bringing(cx),
+            }
+        });
+        self.toast_until_pressed(text, if made { folio_ui::IconName::CircleCheck } else { folio_ui::IconName::CircleAlert }, label, f, web_time::Duration::from_secs(20), cx);
+    }
+
+    /// Once, with the first notebook that opens: what came from Notion and was cut goes on, or says that it waits for
+    /// the permission.
+    pub(crate) fn impex_go_on(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.impex.looked, true) || self.in_memory {
+            return;
+        }
+        let Some(data) = self.data_dir_for_menu() else { return };
+        let work = {
+            let data = data.clone();
+            cx.background_spawn(async move { crate::impex_ui::halfway(&data) })
+        };
+        cx.spawn(async move |this, cx| {
+            let Some(token) = work.await else { return };
+            this.update(cx, |this, cx| match token {
+                Some(token) if this.impex.views().next().is_none() => {
+                    this.start_impex(Job::ImportNew { data }, cx);
+                    if let Some((v, _)) = &this.impex.view {
+                        v.update(cx, |v, cx| {
+                            v.go_on(token, cx);
+                            v.close(cx);
+                        });
+                    }
+                }
+                _ => {
+                    let f: crate::toasts::ToastFn = std::rc::Rc::new(move |this: &mut FolioApp, cx: &mut Context<FolioApp>| {
+                        this.start_impex(Job::ImportNew { data: data.clone() }, cx);
+                        if let Some((v, _)) = this.impex.view.as_ref().filter(|v| !v.0.read(cx).is_running()) {
+                            v.update(cx, |v, cx| v.open_connect(cx));
+                        }
+                    });
+                    this.toast_until_pressed(folio_i18n::tr!("data-impex-notion-halted"), folio_ui::IconName::Download, folio_i18n::tr!("common-continue"), f, web_time::Duration::from_secs(30), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The pill of the status bar.
+    pub(crate) fn impex_status_item(&self, t: &folio_ui::Tokens, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        use gpui::{InteractiveElement, IntoElement, StatefulInteractiveElement, Styled};
+        let pill = self.impex.views().find_map(|v| v.read(cx).far_pill(cx))?;
+        let pill = pill.id("impex-pill").cursor_pointer().hover(|s| s.text_color(t.text)).on_click(cx.listener(|this, _, _, cx| this.reopen_bringing(cx)));
+        Some(folio_ui::motion::fade_in(pill, folio_ui::motion::replay_id("impex-pill", 0), t).into_any_element())
     }
 
     /// The last import or export summary, if there is one.
@@ -115,8 +213,8 @@ impl FolioApp {
         }
     }
 
-    pub(crate) fn impex_overlay(&self) -> Option<gpui::AnyElement> {
+    pub(crate) fn impex_overlay(&self) -> Vec<gpui::AnyElement> {
         use gpui::IntoElement;
-        self.impex.view.as_ref().map(|(v, _)| v.clone().into_any_element())
+        self.impex.views().map(|v| v.clone().into_any_element()).collect()
     }
 }

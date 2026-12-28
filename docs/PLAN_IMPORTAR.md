@@ -1,0 +1,67 @@
+# Plan: importar de otras aplicaciones
+
+Pedido por el dueño el 2026-12-28: mejorar Notion, «el más usado», y poder importar de otras aplicaciones. Aprobado ese día, en este orden.
+
+| Paso | Qué | Estado |
+|---|---|---|
+| 1 | ZIP «Markdown y CSV» de Notion, sin las pérdidas que tenía | Hecho (2026-12-28) |
+| 2 | ZIP en HTML de Notion | Hecho (2026-12-28), comprobado con la exportación real del dueño; es el que recomienda Folio |
+| 3 | Evernote (`.enex`) | Hecho (2026-12-28); sin probar con una exportación real |
+| 4 | Conectar con Notion por su API, sin ZIP | Hecho (2026-12-28); probado contra un Notion de mentira, sin cuenta real |
+| 5 | Word (`.docx`, también Google Docs), Google Keep (Takeout), Trello (JSON) | Sin hacer |
+| 6 | Logseq y Roam | Sin hacer |
+| — | «¿De dónde vienes?»: pantalla con cada aplicación y cómo exportar de ella; Notas de Apple, Bear y Craft salen en Markdown y necesitan solo la guía | Hecha (2026-12-28) para Notion, OneNote, Evernote y Obsidian; las guías de Notas de Apple, Bear y Craft, sin hacer |
+
+## 1. El ZIP de Markdown (hecho)
+
+`crates/interop/src/notion_rows.rs` (columnas, filas y celdas), `import.rs` y `mdin.rs`:
+
+- **Título entero** de cada página, de su primer encabezado: el nombre del fichero lo trae cortado y sin `/ : ?`.
+- **Filas con el mismo título**: cada una abre su página; se distinguen por sus propiedades.
+- **Orden de Notion**: las subpáginas, por el sitio de su enlace en la página; las filas, por el CSV. En la raíz no viene, y van por título.
+- **Archivos de una propiedad**: se importan y van en la columna, de tipo «Archivos». Una página suelta, sin su base de datos, los lleva al final.
+- **Relaciones**: en la tabla, enlaces a sus páginas. No son una relación de Folio, que solo funciona dentro de una misma base de datos.
+- **Fechas con fin**: el fin va en otra propiedad, «Nombre (fin)», y la tabla gana una vista de cronología. En la tabla se conserva la hora; las
+  propiedades de página de Folio no la tienen.
+- **Precios y porcentajes**: número, con el símbolo en el nombre de la columna. Con dos monedas en la misma columna, texto como antes.
+- **`<details>`**: desplegable, también dentro de una lista. Vale para cualquier Markdown.
+- **Enlaces a `notion.so`** de una página que venía en el ZIP: a esa página. YouTube, Vimeo y Spotify solos en una línea: incrustados.
+
+Comprobado con la exportación real del dueño, contando solo cantidades (`FOLIO_NOTION_REAL`, prueba `real_notion_export_counts`). Esa copia no trae desplegables ni relaciones: eso solo está probado con muestras hechas a mano.
+
+Lo que ese ZIP no trae: vistas y filtros, tipos de propiedad (se deducen), colores, columnas, portadas, iconos y fechas de creación.
+
+## 2. El ZIP de HTML (hecho)
+
+`crates/interop/src/notion_html.rs` lee cada página (`Título <id>.html`); los CSV, las carpetas y los espacios de equipo son los mismos que en el de
+Markdown y siguen el mismo camino. Trae de más: desplegables (también los títulos que pliegan, como desplegable grande), columnas, índice, colores de
+fondo, portadas, iconos (los de Notion, como el emoji más parecido), descripción, comentarios (al final de la página, en un desplegable) y el **tipo de
+cada propiedad**, que ya no se deduce.
+
+- Las columnas de Folio son dos o tres y sin imágenes ni enlaces a archivos dentro: las que no caben quedan una debajo de otra, y se dice.
+- Se pierden los colores de letra. Las bases de datos siguen sin sus vistas ni sus filtros: no vienen en ningún ZIP.
+- Con las dos exportaciones reales del dueño, las mismas 225 páginas, 22 bases de datos y 160 filas. Sin ver en una exportación real: ecuaciones, marcadores
+  web, relaciones y los comentarios dentro del texto.
+- De paso, en los dos ZIP: la carpeta de subpáginas de dos páginas con el mismo título (`Título 1ab8-8110`) va con la suya.
+
+## 3. Evernote (hecho)
+
+`crates/interop/src/evernote.rs`. El formato es el que publica Evernote (<http://xml.evernote.com/pub/evernote-export4.dtd>,
+<http://xml.evernote.com/pub/enml2.dtd>); lo que su aplicación actual añade en `style` (`--en-todo`, `--en-codeblock`, `--en-task-group`,
+`--en-highlight`) no está documentado y falta verlo en un `.enex` real.
+
+- Texto, listas, casillas, código, tablas, resaltados, imágenes, archivos, etiquetas, fechas y la dirección de origen (propiedad «Origen»).
+- Tareas: tareas de Folio, con fecha, hora, repetición y aviso. El recordatorio de una nota pasa a ser una tarea al principio de ella.
+- Enlaces entre notas: el fichero no trae identificadores, así que van a la única nota con ese título; si no está o se repite, siguen abriendo Evernote.
+- Varios `.enex`, o una carpeta con ellos: cada libreta, una carpeta. Un fichero cortado da lo que tiene.
+- Se pierden los colores del texto. Lo cifrado no se puede abrir: queda un aviso con su pista.
+
+## 4. La API de Notion
+
+- Maqueta (con «¿De dónde vienes?»): `crates/ui/mockup/importar/`, aprobada por el dueño (2026-12-28).
+- Una opción aparte; el ZIP se queda. El dueño aceptó que esta parte use internet (2026-12-28): «Nada se descarga de internet» solo valdrá para los ficheros.
+- El usuario pega un token personal, que va al llavero. En los planes gratis y Business, por defecto solo los crean los propietarios del espacio
+  (<https://developers.notion.com/guides/connections-and-tokens/personal-access-tokens>).
+- Páginas en «Notion-flavored Markdown» (`GET /v1/pages/{id}/markdown`, versión `2026-12-01`), propiedades con su tipo y vistas con filtros.
+- Límite: 180 peticiones por minuto, 600 en Business y Enterprise (<https://developers.notion.com/reference/request-limits>): tiene que seguir en segundo
+  plano y poder reanudarse.

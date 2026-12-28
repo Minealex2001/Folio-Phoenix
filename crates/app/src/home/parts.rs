@@ -98,7 +98,7 @@ impl HomeView {
 
     // -- arranging -------------------------------------------------------------------------------
 
-    fn part_card(&self, p: HomePart, first: bool, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn part_card(&self, p: HomePart, side: bool, first: bool, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let (accent, soft) = (t.accent, t.accent_soft);
         let key = p.key();
         let el = div()
@@ -116,14 +116,31 @@ impl HomeView {
             .hover(|s| s.bg(t.surface_hover))
             .cursor_grab()
             .on_drag(Carried(p), |c, _, _, cx| cx.new(|_| c.clone()))
-            .can_drop(move |v, _, _| v.downcast_ref::<Carried>().is_some_and(|c| c.0.at_side() == p.at_side()))
+            .can_drop(move |v, _, _| v.downcast_ref::<Carried>().is_some_and(|c| c.0 != p))
             .drag_over::<Carried>(move |s, _, _, _| s.bg(soft).border_color(accent))
             .on_drop(cx.listener(move |this, c: &Carried, _, cx| {
                 let c = c.0;
                 this.change_parts(|v| v.place(c, p), cx)
             }))
             .child(Icon::new(IconName::GripVertical).size(t.icon_md).color(t.text_faint))
-            .child(div().flex_1().min_w_0().truncate().font_family(t.title_family()).font_weight(FontWeight::SEMIBOLD).text_size(t.text_brand).text_color(t.text_strong).child(p.label()))
+            .child(
+                div()
+                    .id(SharedString::from(format!("home-part-name-{key}")))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(t.title_family())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(t.text_brand)
+                    .text_color(t.text_strong)
+                    .tooltip(Tooltip::text(p.label()))
+                    .child(p.label()),
+            )
+            .child(div().flex_none().flex().items_center().mr(-t.space_1_5).child(
+                IconButton::new(SharedString::from(format!("home-part-side-{key}")), if side { IconName::ArrowLeft } else { IconName::ArrowRight })
+                    .tooltip(if side { folio_i18n::tr!("shell-home-part-to-main") } else { folio_i18n::tr!("shell-home-part-to-side") })
+                    .on_click(cx.listener(move |this, _, _, cx| this.change_parts(|v| v.to_column(p, !side), cx))),
+            )
             .child(
                 IconButton::new(SharedString::from(format!("home-part-up-{key}")), IconName::ArrowUp)
                     .tooltip(folio_i18n::tr!("shell-home-part-up"))
@@ -134,25 +151,42 @@ impl HomeView {
                 IconButton::new(SharedString::from(format!("home-part-off-{key}")), IconName::EyeOff)
                     .tooltip(folio_i18n::tr!("shell-home-part-remove"))
                     .on_click(cx.listener(move |this, _, _, cx| this.change_parts(|v| v.toggle(p), cx))),
-            );
+            ));
         slide_in(el, SharedString::from(format!("home-part-in-{key}-{}", self.epoch)), t, Edge::Top, t.space_1_5, t.motion_slow).into_any_element()
     }
 
     pub(super) fn arranger(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let parts = current(cx);
-        let (side, main): (Vec<_>, Vec<_>) = parts.0.iter().copied().partition(|p: &HomePart| p.at_side());
-        let column = |list: Vec<HomePart>, cx: &mut Context<Self>| {
+        let (side, main): (Vec<_>, Vec<_>) = parts.0.iter().copied().partition(|p| parts.at_side(*p));
+        let (accent, soft) = (t.accent, t.accent_soft);
+        let column = |list: Vec<HomePart>, side: bool, cx: &mut Context<Self>| {
             let mut c = div().min_w_0().flex().flex_col().gap(t.space_2);
+            let empty = list.is_empty();
             for (i, p) in list.into_iter().enumerate() {
-                c = c.child(self.part_card(p, i == 0, t, cx));
+                c = c.child(self.part_card(p, side, i == 0, t, cx));
             }
-            c
+            // What is left of the column: dropped there, it goes last.
+            c.child(
+                div()
+                    .id(if side { "home-parts-end-side" } else { "home-parts-end-main" })
+                    .flex_1()
+                    .min_h(t.control_lg + t.space_4)
+                    .rounded(t.radius_lg)
+                    .border_1()
+                    .border_dashed()
+                    .border_color(if empty { t.border_strong } else { gpui::transparent_black() })
+                    .drag_over::<Carried>(move |s, _, _, _| s.bg(soft).border_color(accent))
+                    .on_drop(cx.listener(move |this, c: &Carried, _, cx| {
+                        let c = c.0;
+                        this.change_parts(|v| v.to_column(c, side), cx)
+                    })),
+            )
         };
-        let (main, side) = (column(main, cx), column(side, cx));
+        let (main, side) = (column(main, false, cx), column(side, true, cx));
         let columns = if self.narrow {
             div().flex().flex_col().gap(t.space_4).child(main).child(side)
         } else {
-            div().flex().items_start().gap(t.space_6).child(main.flex_1()).child(side.w(t.sidebar_width + t.space_10).flex_none())
+            div().flex().gap(t.space_6).child(main.flex_1()).child(side.w(t.sidebar_width + t.space_10).flex_none())
         };
         let head = div()
             .flex()
@@ -172,10 +206,13 @@ impl HomeView {
             div().text_color(t.text_muted).child(folio_i18n::tr!("shell-home-arrange-all"))
         } else {
             div().flex().flex_wrap().gap(t.space_2).children(off.into_iter().map(|p| {
-                Button::new(SharedString::from(format!("home-part-on-{}", p.key())), p.label())
-                    .outline()
-                    .icon(IconName::Plus)
-                    .on_click(cx.listener(move |this, _, _, cx| this.change_parts(|v| v.toggle(p), cx)))
+                // A click adds it to its column; dragged, it goes where it is left.
+                div().id(SharedString::from(format!("home-part-new-{}", p.key()))).on_drag(Carried(p), |c, _, _, cx| cx.new(|_| c.clone())).child(
+                    Button::new(SharedString::from(format!("home-part-on-{}", p.key())), p.label())
+                        .outline()
+                        .icon(IconName::Plus)
+                        .on_click(cx.listener(move |this, _, _, cx| this.change_parts(|v| v.toggle(p), cx))),
+                )
             }))
         };
         div()

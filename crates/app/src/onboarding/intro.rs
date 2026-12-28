@@ -277,7 +277,6 @@ impl Onboarding {
             .children((!cfg!(target_arch = "wasm32")).then_some(old)) // (its notebooks are files of a computer)
             .child(parts::option(t, "onb-imp-backup", IconName::Upload, folio_i18n::tr_static!("onb-imp-backup"), folio_i18n::tr_static!("onb-imp-backup-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::RestoreBackup))))
             .child(parts::option(t, "onb-imp-md", IconName::FolderOpen, folio_i18n::tr_static!("onb-imp-md"), folio_i18n::tr_static!("onb-imp-md-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::Import))))
-            .child(parts::option(t, "onb-imp-notion", IconName::FileText, folio_i18n::tr_static!("onb-imp-notion"), folio_i18n::tr_static!("onb-imp-notion-text"), None, cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::Import))))
             .children(self.error_line(t))
             .into_any_element()
     }

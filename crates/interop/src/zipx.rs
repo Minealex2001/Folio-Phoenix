@@ -164,10 +164,15 @@ pub fn names(zip: &Path, limits: &Limits) -> Result<Vec<(Vec<String>, FileKind)>
     if visible.first().is_some_and(|f| visible.iter().all(|p| p.len() > 1 && p[0] == f[0])) {
         out = out.into_iter().filter(|p| p.len() > 1).map(|p| p[1..].to_vec()).collect();
     }
-    Ok(out.into_iter().map(|p| {
-        let k = kind_of(p.last().unwrap());
-        (p, k)
-    }).collect())
+    let mut out: Vec<_> = out
+        .into_iter()
+        .map(|p| {
+            let k = kind_of(p.last().unwrap());
+            (p, k)
+        })
+        .collect();
+    crate::import::settle(&mut out, false);
+    Ok(out)
 }
 
 /// Read up to `max` bytes of a file (error beyond).

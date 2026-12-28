@@ -20,9 +20,9 @@ data-impex-n-canvases = { $count ->
         [one] { $count } canvas (.canvas), each on its own page.
        *[other] { $count } canvases (.canvas), each on its own page.
     }
-data-impex-n-onenote = { $count ->
-        [one] Read from OneNote: { $count } page.
-       *[other] Read from OneNote: { $count } pages.
+data-impex-n-evernote = { $count ->
+        [one] Read from Evernote: { $count } note.
+       *[other] Read from Evernote: { $count } notes.
     }
 data-impex-n-sections = { $count ->
         [one] { $count } new section.
@@ -51,11 +51,10 @@ data-impex-default-name = files
 data-impex-wrapper-title = Imported · { $name }
 data-impex-writer-stopped = the writing process has stopped
 data-impex-no-notebook-made = No notebook was created.
-data-impex-is-notion = Recognized as a Notion export (Markdown and CSV).
 data-impex-is-obsidian = Recognized as an Obsidian vault.
 data-impex-import-approx = What was imported approximately:
 data-impex-per-teamspace = In new notebooks, one per teamspace (“{ $name }”), unencrypted: you can encrypt them in Settings.
-data-impex-new-notebook-plain = In the new notebook “{ $name }”, unencrypted: you can encrypt it in Settings.
+data-impex-new-notebook-plain = In the new notebook “{ $name }”, unencrypted.
 data-impex-import-done = Import finished
 data-impex-import-cancelled = Import cancelled
 data-impex-no-page-made = No page was created.
@@ -87,7 +86,6 @@ data-impex-old-att-failed = { $count ->
         [one] { $count } attachment that could not be read
        *[other] { $count } attachments that could not be read
     }
-data-impex-old-left-behind = What wasn't brought over (doesn't exist in this version yet, or was missing):
 data-impex-old-done = Notebook imported
 data-impex-stage-preparing = Preparing
 data-impex-old-brought = Brought over: pages and subpages in order, blocks, tasks, the Trash and attachments.
@@ -120,13 +118,9 @@ data-impex-warn-encrypted = This notebook is encrypted, but the export will NOT 
 data-impex-warn-plain = The export is not encrypted: anyone who has the files will be able to read them.
 data-impex-prev-folio = Previous Folio
 data-impex-loose-pages = Loose pages
-data-impex-note-new = A new notebook will be created with what you import, unencrypted (you can encrypt it later in Settings). Nothing is downloaded from the internet.
-data-impex-note-pages = To bring in a whole notebook (OneNote, Notion, Obsidian, the previous Folio…) a new notebook is created: use “Import a notebook”. Nothing is overwritten. Nothing is downloaded from the internet.
+data-impex-note-pages = To bring in a whole notebook (OneNote, Evernote, Notion, Obsidian, the previous Folio…) a new notebook is created: use “Import a notebook”. Nothing is overwritten. Nothing is downloaded from the internet.
 data-impex-cancelling = Cancelling…
 data-impex-preparing = Preparing…
-data-impex-progress-of = { $done } of { $total }
-data-impex-prev-folio-detail = Your notebooks from the previous version of Folio, including encrypted ones. They are copied to a new notebook; the originals are not touched.
-data-impex-guided = Guided migration
 data-impex-loose-pages-detail = Markdown (.md), text (.txt), web page (.html) or table (.csv) files. Each file becomes a page in this notebook.
 data-impex-cancel-note-old = You can cancel: nothing will be left half-done. The previous Folio notebook is not modified.
 data-impex-cancel-note = You can cancel: nothing will be left half-done.
@@ -139,7 +133,6 @@ data-impex-process-stopped = the process has stopped
 data-impex-section-kept = This notebook stays as it was; no notebook was created.
 data-impex-section-trashed = The section is in this notebook's Trash (30 days).
 data-impex-section-trash-failed = The new notebook is ready, but the section couldn't be moved to the Trash and is still here: { $error }
-data-impex-copy-approx = What was copied approximately:
 data-impex-section-done = Section moved to a new notebook
 data-impex-cancelled = Cancelled
 data-impex-exporting = Exporting…
@@ -169,14 +162,123 @@ data-impex-notion-sub = { $count ->
 data-impex-move = Move to a new notebook
 data-impex-export-sub = { $formats }, on your computer.
 data-impex-pages-sub = Adds loose pages to “{ $name }”.
-data-impex-bring-notes = Bring your notes into Folio.
 data-impex-ts-sections-detail = The usual choice: all together, Quill sees everything.
 data-impex-ts-sections-here = Each teamspace as a section of this notebook
 data-impex-ts-own-detail = Separate: each has its own password, lock and Quill memory. They are created unencrypted.
 data-impex-section-trash = When it is ready, the section will go to this notebook's Trash, where it can be recovered for 30 days.
-data-impex-copy-skipped = What wasn't copied:
 data-impex-section-failed = Couldn't move the section
 data-impex-section-default = Section
 data-impex-zip-detail = A single file, handy to store or send.
 data-impex-old-readonly = Folio only reads these notebooks: they stay where they are, unchanged. What you choose is copied to a new notebook.
 data-impex-wait = Wait until the import or export finishes.
+data-impex-from-title = Where are you coming from?
+data-impex-from-sub = What you bring goes to a new notebook.
+data-impex-from-old = Encrypted notebooks too
+data-impex-from-notion = Connect, or a ZIP
+data-impex-from-notion-web = The ZIP it exports
+data-impex-from-onenote = .one, .onepkg or ZIP
+data-impex-from-obsidian = The vault folder
+data-impex-from-others = Others
+data-impex-from-files = Files
+data-impex-from-files-detail = Markdown, HTML, text, CSV
+data-impex-from-folder = A folder
+data-impex-from-folder-detail = With its subfolders
+data-impex-from-backup = Folio backup
+data-impex-from-offline = Nothing is downloaded from the internet.
+data-impex-notion-zip-title = Notion ZIP
+data-impex-notion-step-1 = In Notion, open Settings › General › “Export all workspace content”.
+data-impex-notion-step-3 = Notion emails you a link. Download the ZIP and choose it here.
+data-impex-onenote-step-1 = In the browser, open OneNote for the web and your notebooks.
+data-impex-onenote-step-2 = Right-click one › “Export notebook”.
+data-impex-onenote-step-3 = Choose the ZIP here. .one and .onepkg work too.
+data-impex-onenote-note = OneNote only offers this for personal OneDrive accounts.
+data-impex-evernote-step-1 = In Evernote for desktop, open the list of notebooks.
+data-impex-evernote-step-2 = “…” menu of a notebook › “Export notebook…” › ENEX.
+data-impex-evernote-step-3 = Choose the file here. You can choose several.
+data-impex-obsidian-step-1 = The vault is a folder on your computer: the one with “.obsidian” inside.
+data-impex-obsidian-step-2 = Choose it here.
+data-impex-notion-how = How shall we bring it?
+data-impex-notion-connect = Connect to Notion
+data-impex-notion-connect-detail = With each column's type, the views and the comments. Uses the internet.
+data-impex-notion-more = Brings more
+data-impex-notion-zip = An exported ZIP
+data-impex-notion-zip-detail = No internet. Keeps the teamspaces.
+data-impex-note-new = A new notebook will be created with what you import, unencrypted (you can encrypt it later in Settings). Nothing is downloaded from the internet.
+data-impex-is-notion = Recognized as a Notion export.
+data-impex-notion-step-2 = “HTML” format, which brings more than “Markdown & CSV” (that works too). If you see “Include private pages”, turn it on.
+data-impex-notion-reads = Folio only reads: it changes nothing there.
+data-impex-notion-token-1 = Open Notion’s tokens page.
+data-impex-notion-token-2 = Press “New token”, give it a name and choose 7 days.
+data-impex-notion-token-3 = “Create token”, copy it and paste it here.
+data-impex-notion-open = Open Notion
+data-impex-notion-paste = Paste the token
+data-impex-notion-refused = Notion does not accept it. Copy all of it or create another.
+data-impex-notion-expired = Notion no longer accepts the token. Create another to go on.
+data-impex-notion-offline = Cannot reach Notion.
+data-impex-notion-disk = Could not save to disk: { $error }
+data-impex-notion-said = Notion answered with an error ({ $error }).
+data-impex-notion-nothing = That token does not reach any page.
+data-impex-notion-listing = { $count ->
+        [one] { $count } page found…
+       *[other] { $count } pages found…
+    }
+data-impex-notion-keyring = It is kept in this computer’s keychain and deleted at the end.
+data-impex-notion-memory = This computer has no keychain: the token is forgotten when Folio closes.
+data-impex-notion-owner = On the free and Business plans, by default only the owner of the workspace can create it.
+data-impex-notion-half = It was left halfway. With the token, it goes on from there.
+data-impex-notion-discard = Discard what came
+data-impex-notion-pick = What do you want to bring?
+data-impex-notion-pick-sub = The top-level pages, with everything inside.
+data-impex-notion-each = Each one comes as a
+data-impex-notion-as-section = Section
+data-impex-notion-as-page = Page
+data-impex-notion-new = new notebook
+data-impex-notion-bring = Bring
+data-impex-notion-bringing = Bringing from Notion
+data-impex-notion-meanwhile = You can close this and carry on.
+data-impex-notion-making = Making the notebook…
+data-impex-notion-of = { $done } of { $total } pages
+data-impex-notion-left = { $count ->
+        [one] about { $count } min left
+       *[other] about { $count } min left
+    }
+data-impex-notion-waiting = Offline: it goes on when it is back.
+data-impex-notion-stopping = Stopping…
+data-impex-notion-stop = Stop
+data-impex-notion-behind = Go on in the background
+data-impex-notion-halted = The import from Notion was left halfway
+data-impex-notion-ready = { $count ->
+        [one] Notion: { $count } page in a new notebook
+       *[other] Notion: { $count } pages in a new notebook
+    }
+data-impex-notion-see = See
+data-impex-notion-not-forgotten = The token could not be deleted from the keychain: remove it in Notion.
+data-impex-notion-revoke = Remove it in Notion
+data-impex-here = It is here
+data-impex-here-of = Your { $app } is here
+data-impex-word-pages = { $count ->
+        [one] page
+       *[other] pages
+    }
+data-impex-word-databases = { $count ->
+        [one] database
+       *[other] databases
+    }
+data-impex-word-files = { $count ->
+        [one] file
+       *[other] files
+    }
+data-impex-changed = { $count ->
+        [one] One thing changed a little
+       *[other] { $count } things changed a little
+    }
+data-impex-left-out = { $count ->
+        [one] One thing was left out
+       *[other] { $count } things were left out
+    }
+data-impex-notion-cut = It was left halfway
+data-impex-notion-go-on = Go on
+data-impex-notion-halted-kept = What came is kept.
+data-impex-notion-forgotten = Token deleted from this computer
+data-impex-of-pages = of { $total } pages
+data-impex-of = of { $total }

@@ -816,6 +816,9 @@ impl FolioApp {
         if let Some(item) = self.cloud_status_item(t, cx) {
             bar = bar.left(item);
         }
+        if let Some(item) = self.impex_status_item(t, cx) {
+            bar = bar.left(item);
+        }
         let mut dev: Vec<String> = Vec::new();
         if crate::trace::enabled() && matches!(page.state, PageState::Ready) {
             dev.push(format!("{} bloques", page.block_count()));

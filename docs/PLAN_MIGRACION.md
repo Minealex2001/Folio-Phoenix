@@ -2018,7 +2018,8 @@ Maqueta `crates/ui/mockup/musica/`, aprobada. Reglas de Spotify y fuentes, en `d
 
 - **Más colores de acento** en lugar de los 11 temas, uno a medida, el del sistema (`sys_accent.rs`) y fondo negro puro (OLED).
 - **Inicio** (`home/parts.rs`): módulos que se encienden, se apagan y se ordenan, con las novedades de cada versión
-  (`shell-home-news-1..4`, que se cambian en cada una).
+  (`shell-home-news-1..4`, que se cambian en cada una). Cada uno puede ir en cualquiera de las dos columnas
+  (2026-12-28): arrastrándolo, también desde «Añadir», o con su flecha; `HomeParts` guarda los que no están en la suya. Se entra desde el botón del final de Inicio, siempre a la vista.
 - **Iconos propios** (`folio_core::icon`, `icon_pic.rs`): una imagen como icono de una página; también las que traía el Folio anterior.
 - En Android, los mismos acentos y el fondo negro. El color del sistema en Windows y macOS, solo compila.
 - Quedan catalán, gallego, euskera y portugués: al final, cuando los textos ya no cambien.
