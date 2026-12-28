@@ -38,7 +38,6 @@ assist-sent = Enviat
 assist-sent-to = A { $name }, per SMS
 assist-not-sent = No s'ha enviat
 assist-open-messages = Obrir Missatges
-assist-web-ask = Busco a internet?
 assist-web-only = Només hi arriba la pregunta
 assist-web-only-place = Només hi arriben la pregunta i la ciutat
 assist-not-now = Ara no

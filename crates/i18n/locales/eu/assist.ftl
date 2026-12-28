@@ -38,7 +38,6 @@ assist-sent = Bidalita
 assist-sent-to = { $name }(r)i, SMS bidez
 assist-not-sent = Ez da bidali
 assist-open-messages = Ireki Mezuak
-assist-web-ask = Interneten bilatuko dut?
 assist-web-only = Galdera bakarrik iristen zaio
 assist-web-only-place = Galdera eta hiria bakarrik iristen zaizkio
 assist-not-now = Orain ez

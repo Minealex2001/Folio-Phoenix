@@ -26,6 +26,7 @@ import app.folio.core.Moment
 import app.folio.core.Notebook
 import app.folio.core.Order
 import app.folio.core.QuillAnswer
+import app.folio.core.QuillCard
 import app.folio.core.QuillMay
 import app.folio.core.Reach
 import app.folio.core.Told
@@ -546,7 +547,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         val over = t.working == null && !busy
         val c = t.card
         if (c != null) {
-            if (c.action == "web") { if (web?.call != c.call) internet(c.call, c.needsPlace) }
+            if (c.action == "web") { if (web?.card?.call != c.call) internet(c) }
             else if (waits == null) {
                 waits = { r -> when (reply(r)) { Reply.Yes -> if (c.forever) false else { decide(c.call, QuillAnswer.ONCE); true }; Reply.No -> if (c.onlyNo) { decide(c.call, QuillAnswer.NEVER); true } else false; else -> false } }
             }
@@ -573,14 +574,21 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
     // -- internet, the first time
 
     /** What is being asked before it is looked for. */
-    private class Net(val call: String, val place: Boolean, val now: QuillWeb, var engine: QuillEngine?)
+    private class Net(val card: QuillCard, val now: QuillWeb, var engine: QuillEngine?) {
+        /** It depends on where the person is: it is asked, or the city that is known goes with it. */
+        val place = card.needsPlace || card.note == tr("quillcore-web-ask-note-city")
+        /** One page that was asked for by its address, and not a search. */
+        val page = card.title == tr("quillcore-web-ask-page")
+    }
     private var web: Net? = null
 
-    private fun internet(call: String, place: Boolean) {
+    private fun internet(card: QuillCard) {
         scope.launch {
+            // «Donde esté» is read only now that it is needed.
+            if (card.needsPlace) tellCity()
             val now = withContext(app.calls) { runCatching { app.folio.quillWeb() }.getOrNull() } ?: return@launch
             val usable = now.engines.filter { it.usable && it.id != null }
-            web = Net(call, place || !city().isNullOrEmpty(), now, usable.firstOrNull { it.id == now.engine } ?: usable.firstOrNull())
+            web = Net(card, now, usable.firstOrNull { it.id == now.engine } ?: usable.firstOrNull())
             net(true)
         }
     }
@@ -589,12 +597,12 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         val w = web ?: return
         val city = city()
         val ways = listOfNotNull(
-            w.engine?.let { e -> Way("globe", e.name, tr(if (w.place) "assist-web-only-place" else "assist-web-only")) { engines() } },
+            if (w.page) Way("globe", w.card.into, null) { site(w.card.lines.firstOrNull()?.text ?: return@Way) } else w.engine?.let { e -> Way("globe", e.name, tr(if (w.place && city != "") "assist-web-only-place" else "assist-web-only")) { engines() } },
             if (!w.place) null else if (city != null) Way("map-pin", city.ifEmpty { tr("assist-no-city") }, tr(if (likes.whereabouts == "here") "assist-here-sub" else if (likes.whereabouts == "weather") "assist-from-weather" else "assist-where-chosen")) { places() }
             else Way("map-pin", tr("assist-where-ask"), tr("assist-where-why")) { places() },
         )
         val yes = { if (w.place && city == null) places() else allow() }
-        val says = tr("assist-web-ask")
+        val says = w.card.title
         show(Seen.Asks(says, asked, ways = ways, deeds = listOf(Deed(tr("assist-not-now")) { answer(QuillAnswer.NEVER) }, Deed(tr("assist-allow"), yes)), hint = tr("assist-in-settings")), says.takeIf { first }, first) { t ->
             when (reply(t)) { Reply.Yes -> { yes(); true }; Reply.No -> { answer(QuillAnswer.NEVER); true }; else -> false }
         }
@@ -613,7 +621,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         val w = web ?: return
         mouth.hush()
         if (aloud()) mouth.begin { if (likes.goesOn && spoke && seen == Seen.Answer) listen(true) }
-        decide(w.call, a)
+        decide(w.card.call, a)
     }
 
     private fun engines() {

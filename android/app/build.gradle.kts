@@ -153,6 +153,8 @@ android {
             t.systemProperty("user.language", "es")
             // The Spotify of `Pictures.music`: nothing answers there but in that test.
             t.environment("FOLIO_TEST_SPOTIFY", "http://127.0.0.1:43219")
+            // The search of the test provider: nothing goes out of here.
+            t.environment("FOLIO_QUILL_FAKE_NATIVE_SEARCH", "1")
             t.outputs.upToDateWhen { false }
             t.testLogging.showStandardStreams = true
             t.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

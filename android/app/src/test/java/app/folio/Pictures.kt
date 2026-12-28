@@ -2194,6 +2194,7 @@ class Pictures {
         fun round(name: String) {
             lateinit var a: Assistant
             val life = Life()
+            runBlocking { withContext(app.calls) { app.folio.quillUse("fake", null, "fake", null) } }
             screen.runOnUiThread {
                 a = Assistant(app, kotlinx.coroutines.MainScope(), stage)
                 screen.activity.setContent { FolioTheme(phone.likes) { androidx.compose.runtime.key(name) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFF7A93A8), androidx.compose.ui.graphics.Color(0xFFB9B49A))))) { AssistantWindow(a, life) } } } }
@@ -2213,9 +2214,17 @@ class Pictures {
             screen.onNodeWithText(tr("assist-ask-else")).assertExists()
             set(a, "setSeen", Seen.Thinking(null, Prop.Book), Seen::class.java)
             at("$name-think", Mode.Think, life)
-            screen.runOnUiThread { a.javaClass.getDeclaredMethod("internet", String::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, "", true) }
+            runBlocking { withContext(app.calls) { app.folio.quillUse("fake", null, "fake-tool:web_search:{\"query\":\"horario biblioteca\",\"needs_place\":true}", null) } }
+            screen.runOnUiThread { a.hear("¿A qué hora cierra hoy la biblioteca?", true) }
             until("it asks before it looks") { (a.seen as? Seen.Asks)?.deeds?.size == 2 }
             at("$name-web", Mode.Rest, life)
+            if (name == "large") {
+                screen.onNodeWithText(tr("assist-not-now")).performClick()
+                until("it answers without looking") { a.seen == Seen.Answer && !a.talk.busy }
+                assertFalse("not now is not never", runBlocking { withContext(app.calls) { app.folio.quillWeb().run { on || asked } } })
+                screen.runOnUiThread { a.hear("¿A qué hora cierra hoy la biblioteca?", true) }
+                until("so it asks again") { (a.seen as? Seen.Asks)?.deeds?.size == 2 }
+            }
             // Nobody has said where they are: a yes is not enough.
             screen.runOnUiThread { a.hear("Sí", true) }
             until("where") { (a.seen as? Seen.Asks)?.ways?.any { it.title == tr("assist-here") } == true }
@@ -2235,6 +2244,12 @@ class Pictures {
                 screen.onNodeWithText(tr("assist-allow")).performClick()
                 until("it is kept on") { runBlocking { withContext(app.calls) { app.folio.quillWeb().on } } }
                 assertEquals("only the name of the city goes on", "Zaragoza", runBlocking { withContext(app.calls) { app.folio.quillCity() } })
+                until("it looks and answers") { a.seen == Seen.Answer && !a.talk.busy && a.turn?.steps?.any { it.kind == "web-search" } == true }
+                at("$name-found", Mode.Rest, life)
+                runBlocking { withContext(app.calls) { app.folio.setQuillWeb(true, null, "", null) } }
+                screen.runOnUiThread { a.hear("¿Y mañana?") }
+                until("it is not asked again") { a.seen == Seen.Answer && !a.talk.busy && a.turn?.question == "¿Y mañana?" }
+                assertEquals(null, a.turn?.card)
                 app.likes.whereabouts("weather")
             }
             set(a, "setSeen", Seen.Several(listOf(Seen.Done("zap", tr("mobile-assist-torch-on"), undo = Undo(tr("assist-torch-off")) {}), Seen.Done("timer", "10:00", tr("assist-a-timer"), Prop.Timer))), Seen::class.java)
@@ -2243,9 +2258,6 @@ class Pictures {
             rest()
         }
         fun settings(name: String) { screen.runOnUiThread { screen.activity.setContent { FolioTheme(phone.likes) { AssistantSettings(phone) } } }; rest(1000); snap("assist-$name-settings") }
-        app.likes.theme("light")
-        round("light")
-        settings("light")
         app.likes.theme("dark")
         size(411, 891, 1.7f)
         round("large")
@@ -2253,8 +2265,13 @@ class Pictures {
         size(1280, 800, 1f)
         round("tablet")
         size(411, 891, 1f)
-        android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        fun moves(v: Float) = android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, v)
+        moves(0f)
         round("still")
+        moves(1f)
+        app.likes.theme("light")
+        round("light")
+        settings("light")
         app.likes.theme("system")
     }
 

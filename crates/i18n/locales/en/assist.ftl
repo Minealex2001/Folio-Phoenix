@@ -38,7 +38,6 @@ assist-sent = Sent
 assist-sent-to = To { $name }, by text message
 assist-not-sent = It was not sent
 assist-open-messages = Open Messages
-assist-web-ask = Shall I search the internet?
 assist-web-only = Only the question gets there
 assist-web-only-place = Only the question and the city get there
 assist-not-now = Not now
