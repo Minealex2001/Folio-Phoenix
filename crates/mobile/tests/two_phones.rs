@@ -899,7 +899,8 @@ fn the_same_settings_in_both() {
     assert!(b.vault.0.lock().unwrap().values().any(|v| v == key.as_bytes()), "the key is in the other's vault");
     assert!(b.folio.quill_rules().iter().any(|r| r.id == "edit_page" && r.may == QuillMay::Always));
     assert_eq!(b.folio.quill_reach_of("luis".into()), Some(luis));
-    assert!(b.folio.quill_web().asked && !b.folio.quill_web().on, "a no is one in both");
+    // Said last: it may go up after the rest.
+    wait("a no is one in both", || b.folio.quill_web().asked && !b.folio.quill_web().on);
     // Nowhere in the server, nor in a file of either.
     for d in [data.path(), ana.dir.path(), b.dir.path()] {
         assert!(!holds(d, key.as_bytes()), "the key is in {}", d.display());
