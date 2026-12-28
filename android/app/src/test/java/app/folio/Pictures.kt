@@ -215,8 +215,16 @@ class Pictures {
         assertEquals(listOf("h1" to "Fruta"), look())
         field().performTextInput("\n")
         rest()
+        // The same field all along: another in its place would lose the letters typed until it has the cursor.
+        val written = field().fetchSemanticsNode().id
         for (c in "- manzanas") field().performTextInput("$c")
         rest()
+        assertEquals(written, field().fetchSemanticsNode().id)
+        for (k in listOf("h1", "todo", "numbered", "quote", "toggle", "paragraph", "bullet")) {
+            screen.runOnUiThread { phone.page!!.let { it.kind(it.current!!, k) } }
+            rest()
+            assertEquals(k, written, field().fetchSemanticsNode().id)
+        }
         field().performTextInput("\n")
         rest()
         for (c in "peras") field().performTextInput("$c")
