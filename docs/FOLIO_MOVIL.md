@@ -355,8 +355,8 @@ firma con ella también la de desarrollo, y los teléfonos se enteran de las ver
 Maqueta: `crates/ui/mockup/asistente/index.html`. Quill se abre con el botón del asistente, encima de cualquier aplicación.
 
 - **Ventana:** `AssistActivity` atiende `ACTION_ASSIST`, que basta para el papel de asistente
-  (<https://source.android.com/docs/core/permissions/android-roles>). No se usa un `VoiceInteractionService`: obligaría a dar
-  también el reconocimiento de voz a las demás aplicaciones. Estado en `Assistant.kt` (`Seen`), pantalla en `ui/Assistant.kt`:
+  (<https://source.android.com/docs/core/permissions/android-roles>). No se usa un `VoiceInteractionService`: en Android 10 y 11
+  obligaría a dar también el reconocimiento de voz a las demás aplicaciones (desde 12 ya no; `docs/ASISTENTE.md`, «Oye Quill»). Estado en `Assistant.kt` (`Seen`), pantalla en `ui/Assistant.kt`:
   una píldora de 66 dp que solo crece para contestar, hasta media pantalla; hacia arriba, entera, y hacia abajo se cierra.
 - **Quill y lo que saca:** `ui/QuillRig.kt`, con los números de la maqueta: gestos (`Pose`) y objetos (`Prop`). Un objeto nuevo es
   un caso de `Prop` con su dibujo. Todo en un lienzo, sin crear nada por fotograma, y parado si no se ve. `Pictures.rig` los pinta todos.

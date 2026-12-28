@@ -286,10 +286,12 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   **C10, licencias de empresa** (2026-12-25, `crates/cloud-server/src/license/`, migración 17, `docs/FOLIO_CLOUD_LICENCIAS.md`): quien escribe `members` pasa por
   `license::within` (tope de editores, 402). Sin licencia buena, todo lo que no sea público contesta 503. `license-keys.txt`, vacío hasta que el dueño dé la clave de su panel.
   Sin Docker: `folio-cloud install` (`src/install/`, servicio de systemd y de Windows; doble clic en Windows); solo la CI lo instala de verdad (`tools/ci/cloud-service.*`).
-  **Asistente del teléfono** (dueño, 2026-12-24, maqueta `crates/ui/mockup/asistente/`): `Assistant.kt`, `Hands.kt`, `ui/Assistant.kt`; lo que se dice lo entiende
-  `crates/mobile/src/orders.rs` sin modelo (linterna, llamar, alarma…). No puede servir solo para la libreta: también maneja el teléfono. Sin probar en un teléfono.
+  **Asistente del teléfono** (dueño, 2026-12-24, maqueta `crates/ui/mockup/asistente/`): `Assistant.kt`, `Hands.kt`, `ui/{Assistant,QuillRig}.kt`; contrato en `docs/ASISTENTE.md`. Lo que se dice lo entiende
+  `crates/quill/src/orders.rs` (también en el ordenador) sin modelo (linterna, llamar, alarma…). No puede servir solo para la libreta: también maneja el teléfono. Sin probar en un teléfono.
   **En el ordenador** (2026-12-28, `crates/app/src/assist/`, `docs/ASISTENTE.md`): píldora sobre cualquier programa, **un añadido: el chat de Folio no cambia** (conversación propia,
   `QuillHub::apart`). Quill cabe siempre en `rig::BOX`. Pruebas con `FOLIO_ASSIST_FAKE`, `FOLIO_ASSIST_HEAR` y `FOLIO_ASSIST_CLEAR`. Windows y macOS, solo compila.
+  Lo que se hace con el equipo (programas, volumen, archivos, energía, voz), en `crates/hands` (`folio-hands`). **Por dónde se escribe a cada persona se pregunta una vez** y se cambia en la
+  memoria de Quill; nada se envía ni se apaga sin un «sí». «Oye Quill» (`crates/meeting/src/wake.rs`, protocolo 10): hecho y medido, sin ajuste hasta que decida el dueño.
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de
   invitación que abren la app (`passkey.rs`, `Passkeys.kt`): solo cuando el servidor conoce la firma de Folio (`crates/cloud-server/android-cert.txt`, con su
   huella desde el 2026-12-27; pasos en `docs/FOLIO_MOVIL.md`). Sin probar en un teléfono.
