@@ -194,11 +194,13 @@ pub(crate) struct Source {
     single: bool,
     /// A `.obsidian` folder: this is an Obsidian vault.
     obsidian: Option<Vault>,
+    /// Written by [`crate::notion_api`]: everything under `files/` is a file, whatever its name.
+    from_api: bool,
 }
 
 pub(crate) fn scan(root: &Path, limits: &Limits, notes: &mut Tally) -> Result<Source> {
     let root_canon = fs::canonicalize(root)?;
-    let mut src = Source { root: root.to_path_buf(), root_canon, files: Vec::new(), dirs: Vec::new(), single: false, obsidian: None };
+    let mut src = Source { root: root.to_path_buf(), root_canon, files: Vec::new(), dirs: Vec::new(), single: false, obsidian: None, from_api: false };
     let mut stack: Vec<Vec<String>> = vec![Vec::new()];
     let mut count = 0usize;
     while let Some(rel) = stack.pop() {
@@ -239,6 +241,13 @@ pub(crate) fn scan(root: &Path, limits: &Limits, notes: &mut Tally) -> Result<So
         }
     }
     settle(&mut src.files, src.obsidian.is_some());
+    if root.join(crate::notion_api::MARK).is_file() {
+        src.from_api = true;
+        for (p, k) in src.files.iter_mut().filter(|(p, _)| p[0] == crate::notion_api::FILES) {
+            debug_assert!(!p.is_empty());
+            *k = FileKind::Other;
+        }
+    }
     Ok(src)
 }
 
@@ -1489,7 +1498,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                 continue;
             }
             let root = p.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
-            sources.push(Source { root_canon: fs::canonicalize(&root)?, root, files: vec![(vec![name], k)], dirs: Vec::new(), single: true, obsidian: None });
+            sources.push(Source { root_canon: fs::canonicalize(&root)?, root, files: vec![(vec![name], k)], dirs: Vec::new(), single: true, obsidian: None, from_api: false });
         }
         origins.push(origin);
     }
@@ -1759,7 +1768,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
 
 /// The cover and the icon of a page of Notion's HTML export that are files of the export.
 fn page_pictures(p: &mut Plan, sources: &[Source], index: &Index, ids: &[(String, String)], assets: &mut Assets, notion: &[bool], refs: &mut Vec<(String, usize)>) {
-    let Some(src) = sources.get(p.src).filter(|_| notion[p.src]) else { return };
+    let Some(src) = sources.get(p.src).filter(|s| notion[p.src] || s.from_api) else { return };
     let mut links = Links { s: p.src, src, dir: &p.dir, index, plans: ids, assets, notion: true, vault: None };
     let mut file = |at: &str| match links.resolve(at, false) {
         Target::Asset { address, hash } => {

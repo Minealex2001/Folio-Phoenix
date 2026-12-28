@@ -25,7 +25,7 @@ use quick_xml::events::{BytesStart, Event};
 use serde_json::{Map, Value, json};
 
 use crate::import::Limits;
-use crate::names::{encode_path, split_ext};
+use crate::names::{encode_path, link_safe_name, split_ext};
 use crate::{Progress, Tally};
 
 pub fn is_evernote_file(p: &Path) -> bool {
@@ -83,7 +83,7 @@ pub fn convert_sources(sources: &[PathBuf], temp_dir: Option<&Path>, limits: &Li
             }
         };
         let name = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let dest = if several { base.join("Evernote").join(format!("n{i:06}")) } else { base.join(i.to_string()).join(safe_name(&name)) };
+        let dest = if several { base.join("Evernote").join(format!("n{i:06}")) } else { base.join(i.to_string()).join(link_safe_name(&name)) };
         fs::create_dir_all(&dest)?;
         let t0 = web_time::Instant::now();
         let n = convert(BufReader::with_capacity(1 << 16, fs::File::open(&src)?), &dest, limits, progress, notes, skipped)?;
@@ -338,7 +338,7 @@ impl Writer<'_> {
         }
         let folder = self.dir.join("_adjuntos").join(self.files.to_string());
         fs::create_dir_all(&folder)?;
-        let name = safe_name(&name);
+        let name = link_safe_name(&name);
         fs::write(folder.join(&name), &f.data)?;
         n.files.push(Attached { hash, path: format!("_adjuntos/{}/{name}", self.files), mime: f.mime, used: false });
         Ok(())
@@ -984,15 +984,6 @@ fn extension(mime: &str) -> &'static str {
         "application/pdf" => ".pdf",
         _ => "",
     }
-}
-
-/// A file name safe on every system, and as a link (`%`, `#`).
-fn safe_name(name: &str) -> String {
-    let (stem, ext) = split_ext(name.trim());
-    let clean = |s: &str| s.chars().map(|c| if c.is_control() || r#"\/:*?"<>|%#"#.contains(c) { '_' } else { c }).collect::<String>();
-    let stem: String = clean(stem).chars().take(80).collect();
-    let stem = stem.trim().trim_matches('.');
-    format!("{}{}", if stem.is_empty() { "evernote" } else { stem }, clean(ext).chars().take(12).collect::<String>())
 }
 
 #[cfg(test)]

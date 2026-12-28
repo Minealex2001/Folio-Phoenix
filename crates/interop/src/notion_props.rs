@@ -158,7 +158,7 @@ fn date_of(s: &str, dmy: bool) -> Option<(String, bool, bool)> {
     Some((iso[..10].to_string(), timed, range))
 }
 
-fn ms_of(iso_day: &str) -> Option<i64> {
+pub(crate) fn ms_of(iso_day: &str) -> Option<i64> {
     let y: i64 = iso_day.get(0..4)?.parse().ok()?;
     let m: i64 = iso_day.get(5..7)?.parse().ok()?;
     let d: i64 = iso_day.get(8..10)?.parse().ok()?;
