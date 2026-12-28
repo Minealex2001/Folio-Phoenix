@@ -1070,6 +1070,11 @@ impl Resolver for Links<'_> {
         }
         match self.resolve_page(dest, wiki) {
             Target::Page(id) if !dest.trim().to_ascii_lowercase().starts_with("folio://") => Target::Page(format!("{id}{}", obsidian::pending_fragment(dest, wiki))),
+            // (a database linked as `Name <id>.csv` when the export only has `Name <id>_all.csv`)
+            Target::Missing(why) if self.notion => match self.by_file_id(dest) {
+                Some(ix) => self.page(ix),
+                None => Target::Missing(why),
+            },
             t => t,
         }
     }
@@ -1085,9 +1090,14 @@ impl Links<'_> {
         if let Target::Page(id) = self.resolve_page(path, false) {
             return Some(id);
         }
+        self.by_file_id(path).map(|ix| self.plans[ix].0.clone())
+    }
+
+    /// The page or database whose Notion id is in the name of a file, wherever it is.
+    fn by_file_id(&self, path: &str) -> Option<usize> {
         let path = decode_percent(path);
         let id = notion_id(stem_of(path.rsplit('/').next()?).trim_end_matches("_all"))?;
-        self.index.by_notion_id.get(&id).map(|&ix| self.plans[ix].0.clone())
+        self.index.by_notion_id.get(&id).copied()
     }
 
     /// A file of a database cell: where its path says or, as Notion writes some from another folder, the only

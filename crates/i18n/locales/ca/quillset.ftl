@@ -411,6 +411,7 @@ quillset-set-perm-meeting = El que es demana després que Quill llegeixi una reu
 quillset-set-add-conn = Afegeix una connexió
 quillset-set-conns-desc = Cada connexió és un proveïdor amb la seva clau, regió o adreça, i els models que vulguis tenir a mà. Canvies de model des del xat; les preguntes que ja s'estan responent continuen amb el seu.
 quillset-set-engine-off = Descarregat de la memòria. Es carrega amb la primera pregunta.
+quillset-set-engine-off-tasks = Descarregat de la memòria. Es carrega quan cal.
 quillset-set-engine-first = S'està preparant el model per primera vegada…
 quillset-set-engine-loading = S'està carregant el model…
 quillset-set-engine-ready = A la memòria. Es descarrega sol després de { $idle } sense preguntes.

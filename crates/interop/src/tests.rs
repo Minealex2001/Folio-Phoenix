@@ -824,7 +824,8 @@ fn notion_keeps_files_relations_equal_titles_order_and_toggles() {
     let d = dir.path();
     let id = |n: u8| format!("{:032x}", n as u128 * 0x5555);
     let top = format!(
-        "# ¿Qué: pasa / aquí?\n\n[Zeta](Que%20pasa%20aqui/Zeta%20{z}.md)\n\n<details>\n<summary>Un **desplegable**</summary>\n\nDentro\n\n- uno\n    \n    <details>\n    <summary>Otro</summary>\n    \n    hondo\n    \n    </details>\n    \n\n</details>\n\nFuera\n\n[Alfa](https://www.notion.so/Alfa-{a}?pvs=21)\n\n[https://youtu.be/x](https://youtu.be/x)\n\n[https://example.com](https://example.com)\n",
+        "# ¿Qué: pasa / aquí?\n\n[Zeta](Que%20pasa%20aqui/Zeta%20{z}.md)\n\n<details>\n<summary>Un **desplegable**</summary>\n\nDentro\n\n- uno\n    \n    <details>\n    <summary>Otro</summary>\n    \n    hondo\n    \n    </details>\n    \n\n</details>\n\nFuera\n\n[Alfa](https://www.notion.so/Alfa-{a}?pvs=21)\n\n[https://youtu.be/x](https://youtu.be/x)\n\n[https://example.com](https://example.com)\n\n[DB](DB%20{db}.csv)\n",
+        db = id(4),
         z = id(2),
         a = id(3)
     );
@@ -869,6 +870,7 @@ fn notion_keeps_files_relations_equal_titles_order_and_toggles() {
             ("paragraph", format!("[Alfa]({alfa})").as_str(), 0),
             ("embed", "", 0),
             ("paragraph", "[https://example.com](https://example.com)", 0),
+            ("paragraph", format!("[DB](folio://open/{})", meta_of(&s, "DB").id).as_str(), 0),
         ]
     );
     // The table: numbers, links to the client and the file itself.
