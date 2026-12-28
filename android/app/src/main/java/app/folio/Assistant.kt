@@ -291,9 +291,9 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         }
         is Order.Timer -> {
             val n = o.seconds.toInt()
-            if (!hands.timer(n)) none() else Seen.Done("timer", if (n >= 3600) "%d:%02d:%02d".format(n / 3600, n / 60 % 60, n % 60) else "%d:%02d".format(n / 60, n % 60), tr("mobile-assist-clock"), Prop.Timer, Undo(tr("mobile-assist-see")) { hands.timers() })
+            if (!hands.timer(n)) none() else Seen.Done("timer", if (n >= 3600) "%d:%02d:%02d".format(n / 3600, n / 60 % 60, n % 60) else "%d:%02d".format(n / 60, n % 60), tr("assist-a-timer"), Prop.Timer, Undo(tr("mobile-assist-see")) { hands.timers() })
         }
-        is Order.Alarm -> if (!hands.alarm(o.hour.toInt(), o.minute.toInt())) none() else Seen.Done("bell", timeText(o.hour * 60u + o.minute), tr("mobile-assist-clock"), Prop.Alarm, Undo(tr("mobile-assist-see")) { hands.alarms() })
+        is Order.Alarm -> if (!hands.alarm(o.hour.toInt(), o.minute.toInt())) none() else Seen.Done("bell", timeText(o.hour * 60u + o.minute), tr("assist-an-alarm"), Prop.Alarm, Undo(tr("mobile-assist-see")) { hands.alarms() })
         else -> none()
     }
 
@@ -414,7 +414,8 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
     }
 
     /** Before it goes: it is seen, changed by speaking, and sent with a yes or by its button, as the person chose. */
-    private fun draft(l: Letter, again: Boolean = false, changing: Boolean = false) {
+    private fun draft(of: Letter, again: Boolean = false, changing: Boolean = false) {
+        val l = Letter(of.who, of.number, of.via, of.text.trim().replaceFirstChar { it.titlecase() }, of.fresh)
         val says = tr(if (l.via == Via.SMS) "assist-send-ask" else "assist-open-ask")
         show(Seen.Draft(l, again), if (likes.bySaying) (if (again) tr("assist-yes-or-no") else l.text.trimEnd('.') + ". " + says) else null, likes.bySaying && !again) { t -> changed(l, t, changing) }
     }

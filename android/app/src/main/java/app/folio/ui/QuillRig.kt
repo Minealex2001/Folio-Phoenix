@@ -466,7 +466,8 @@ class Rig {
             // A delay of the past is part of it already; one still to come leaves it as it is.
             val clock = since - n.delay
             if (clock >= 0) {
-                n.move.at(clock, at)
+                // It only flies once it is sent: until then it gets ready.
+                n.move.at(if (n.move == Move.Fly && pose == Pose.Ask) clock % (Move.Fly.lasts * .3f) else clock, at)
                 a *= at.alpha.coerceIn(0f, 1f)
                 on.translate(at.x, at.y)
                 on.rotate(at.turn, n.ox, n.oy)

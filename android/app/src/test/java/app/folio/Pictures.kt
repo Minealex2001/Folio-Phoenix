@@ -97,6 +97,7 @@ import app.folio.ui.FolioTheme
 import app.folio.ui.Shape
 import app.folio.ui.forcedHour
 import app.folio.ui.shownOffset
+import app.folio.ui.AssistantSettings
 import app.folio.ui.Hues
 import app.folio.ui.Life
 import app.folio.ui.MemoryScreen
@@ -2054,11 +2055,12 @@ class Pictures {
         val before = started.size
         screen.onNodeWithText(tr("assist-via-sms")).performClick()
         until("it is seen before it goes") { a.seen is Seen.Draft }
+        assertEquals("Llego tarde", (a.seen as Seen.Draft).it.text)
         see("draft")
         until("it is kept") { remembered().size == 1 }
         assertEquals("nothing goes without a yes", null, messages())
         hear("Mejor dile que llego en diez minutos")
-        assertEquals("it is changed by speaking", true, (a.seen as Seen.Draft).it.text.contains("diez minutos"))
+        assertEquals("it is changed by speaking", "Llego en diez minutos", (a.seen as Seen.Draft).it.text)
         assertEquals(null, messages())
         hear("Bueno, no sé")
         assertEquals("a doubt is not a yes", null, messages())
@@ -2081,13 +2083,13 @@ class Pictures {
         until("by what was said") { (a.seen as? Seen.Draft)?.it?.via == Via.WHATS_APP }
         hear("Sí")
         pass(1000)
-        assertEquals("without the country of the number, WhatsApp asks to whom", "https://wa.me/?text=ya%20he%20llegado", started.last().dataString?.lowercase())
+        assertEquals("without the country of the number, WhatsApp asks to whom", "https://wa.me/?text=Ya%20he%20llegado", started.last().dataString)
         org.robolectric.Shadows.shadowOf(app.getSystemService(android.telephony.TelephonyManager::class.java)).setSimCountryIso("es")
         hear("Manda un WhatsApp al 600 000 000: ya he llegado")
         until("by what was said") { a.seen is Seen.Draft }
         screen.onNodeWithText(trOf("assist-open-via", "via" to "WhatsApp")).performClick()
         pass(1000)
-        assertEquals("https://wa.me/34600000000?text=ya%20he%20llegado", started.last().dataString?.lowercase())
+        assertEquals("https://wa.me/34600000000?text=Ya%20he%20llegado", started.last().dataString)
         assertEquals("what was said this time is not what is remembered", Via.SMS, remembered().single().via)
 
         // Who has no number is not asked about twice either.
@@ -2149,6 +2151,111 @@ class Pictures {
         rest(1200)
         screen.onNodeWithText("600 000 000", substring = true).assertExists()
         snap("assist-memory")
+    }
+
+    /** The assistant as it speaks, thinks and asks to look on the internet: in both themes, with large letters, on a tablet and still. */
+    @Test
+    fun assistant_looks() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it); app.folio.quillUse("fake", null, "fake", null); it.quillAllow() } } }
+        screen.runOnUiThread { phone.opened(nb) }
+        rest(1500)
+        val stage = object : Stage {
+            override val locked = false
+            override fun start(i: android.content.Intent) = true
+            override fun need(permission: String, then: (Boolean) -> Unit) = then(permission != android.Manifest.permission.ACCESS_COARSE_LOCATION)
+            override fun unlock(then: () -> Unit) = then()
+            override fun close() {}
+        }
+        fun pass(ms: Long) { screen.runOnUiThread { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(ms)) }; rest(200) }
+        fun until(what: String, f: () -> Boolean) { repeat(80) { if (f()) return; pass(200) }; throw AssertionError(what) }
+        fun size(w: Int, h: Int, letters: Float) {
+            org.robolectric.RuntimeEnvironment.setQualifiers("+w${w}dp-h${h}dp")
+            org.robolectric.RuntimeEnvironment.setFontScale(letters)
+            screen.runOnUiThread {
+                val a = screen.activity
+                val c = android.content.res.Configuration(a.application.resources.configuration).apply { fontScale = letters }
+                @Suppress("DEPRECATION") a.resources.updateConfiguration(c, a.application.resources.displayMetrics)
+                a.onConfigurationChanged(c)
+                val d = a.window.decorView
+                d.dispatchConfigurationChanged(c)
+                val k = a.resources.displayMetrics.density
+                val (x, y) = (w * k).toInt() to (h * k).toInt()
+                d.measure(android.view.View.MeasureSpec.makeMeasureSpec(x, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(y, android.view.View.MeasureSpec.EXACTLY))
+                d.layout(0, 0, x, y)
+            }
+            rest(600)
+        }
+        /** What a voice or a slow model would do: here there is none. */
+        fun set(of: Any, name: String, to: Any, type: Class<*>) = screen.runOnUiThread { of.javaClass.getDeclaredMethod(name, type).apply { isAccessible = true }.invoke(of, to) }
+        fun at(kind: String, mode: Mode, life: Life) { rest(300); live(life, mode); snap("assist-$kind") }
+        fun round(name: String) {
+            lateinit var a: Assistant
+            val life = Life()
+            screen.runOnUiThread {
+                a = Assistant(app, kotlinx.coroutines.MainScope(), stage)
+                screen.activity.setContent { FolioTheme(phone.likes) { androidx.compose.runtime.key(name) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFF7A93A8), androidx.compose.ui.graphics.Color(0xFFB9B49A))))) { AssistantWindow(a, life) } } } }
+                a.listen()
+                a.part("¿Qué hay antes de abril?")
+                a.loud(.5f)
+            }
+            at("$name-hear", Mode.Listen, life)
+            screen.runOnUiThread { a.hear("¿Dónde van las tomateras?", true) }
+            until("it answers") { a.turn?.text?.isNotEmpty() == true && !a.talk.busy }
+            assertTrue("it is being said", a.mouth.on)
+            set(a.mouth, "setSaid", 24, Int::class.javaPrimitiveType!!)
+            at("$name-speak", Mode.Speak, life)
+            screen.onNodeWithText(tr("assist-tap-hush")).performClick()
+            rest()
+            assertFalse("a tap hushes it", a.mouth.on)
+            screen.onNodeWithText(tr("assist-ask-else")).assertExists()
+            set(a, "setSeen", Seen.Thinking(null, Prop.Book), Seen::class.java)
+            at("$name-think", Mode.Think, life)
+            screen.runOnUiThread { a.javaClass.getDeclaredMethod("internet", String::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, "", true) }
+            until("it asks before it looks") { (a.seen as? Seen.Asks)?.deeds?.size == 2 }
+            at("$name-web", Mode.Rest, life)
+            // Nobody has said where they are: a yes is not enough.
+            screen.runOnUiThread { a.hear("Sí", true) }
+            until("where") { (a.seen as? Seen.Asks)?.ways?.any { it.title == tr("assist-here") } == true }
+            at("$name-where", Mode.Rest, life)
+            if (name == "light") {
+                screen.onNodeWithText(tr("assist-here")).performClick()
+                pass(500)
+                assertFalse("without leave, it is not kept", app.likes.whereabouts == "here")
+                screen.onNodeWithText(tr("assist-other-city")).performClick()
+                rest()
+                screen.runOnUiThread { a.words = "zarago" }
+                until("its cities") { screen.onAllNodesWithText("Zaragoza").fetchSemanticsNodes().isNotEmpty() }
+                at("$name-towns", Mode.Rest, life)
+                screen.onAllNodesWithText("Zaragoza").onFirst().performClick()
+                until("back to the question") { (a.seen as? Seen.Asks)?.ways?.any { it.title == "Zaragoza" } == true }
+                assertEquals("city:Zaragoza", app.likes.whereabouts)
+                screen.onNodeWithText(tr("assist-allow")).performClick()
+                until("it is kept on") { runBlocking { withContext(app.calls) { app.folio.quillWeb().on } } }
+                assertEquals("only the name of the city goes on", "Zaragoza", runBlocking { withContext(app.calls) { app.folio.quillCity() } })
+                app.likes.whereabouts("weather")
+            }
+            set(a, "setSeen", Seen.Several(listOf(Seen.Done("zap", tr("mobile-assist-torch-on"), undo = Undo(tr("assist-torch-off")) {}), Seen.Done("timer", "10:00", tr("assist-a-timer"), Prop.Timer))), Seen::class.java)
+            at("$name-several", Mode.Rest, life)
+            screen.runOnUiThread { a.end() }
+            rest()
+        }
+        fun settings(name: String) { screen.runOnUiThread { screen.activity.setContent { FolioTheme(phone.likes) { AssistantSettings(phone) } } }; rest(1000); snap("assist-$name-settings") }
+        app.likes.theme("light")
+        round("light")
+        settings("light")
+        app.likes.theme("dark")
+        size(411, 891, 1.7f)
+        round("large")
+        settings("large")
+        size(1280, 800, 1f)
+        round("tablet")
+        size(411, 891, 1f)
+        android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        round("still")
+        app.likes.theme("system")
     }
 
     /** A notebook with a password: made, shut while the phone was away, and open again. */

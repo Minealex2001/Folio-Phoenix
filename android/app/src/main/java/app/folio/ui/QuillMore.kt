@@ -244,7 +244,7 @@ fun MemoryScreen(phone: Phone) {
             if (people.isNotEmpty()) {
                 item("reach") { Box(Modifier.animateItem()) { Heading(tr("quillui-memory-reach")) } }
                 items(people, { "reach-" + it.name }) { p ->
-                    Box(Modifier.animateItem()) { Item(p.name, listOfNotNull(Assistant.nameOf(p.via), p.number).joinToString(" · "), { reach = p }, lead = { Lead(Assistant.iconOf(p.via)) }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) } }
+                    Box(Modifier.animateItem()) { Item(p.name, listOfNotNull(Assistant.nameOf(p.via), p.number?.takeIf { n -> n.filter(Char::isDigit) != p.name.filter(Char::isDigit) }).joinToString(" · "), { reach = p }, lead = { Lead(Assistant.iconOf(p.via)) }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) } }
                 }
             }
             item("learns") {

@@ -712,7 +712,6 @@ mobile-assist-softer = Volume máis baixo
 mobile-assist-playing = Soando
 mobile-assist-paused = En pausa
 mobile-assist-skipped = Cambiada
-mobile-assist-clock = No reloxo do teléfono
 mobile-assist-see = Ver
 mobile-assist-no-people = Folio non pode ver os teus contactos.
 mobile-assist-nobody = Non atopo a «{ $name }» nos teus contactos.

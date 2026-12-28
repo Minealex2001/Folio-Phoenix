@@ -712,7 +712,6 @@ mobile-assist-softer = Bolumena jaitsi
 mobile-assist-playing = Erreproduzitzen
 mobile-assist-paused = Pausan
 mobile-assist-skipped = Aldatuta
-mobile-assist-clock = Telefonoaren erlojuan
 mobile-assist-see = Ikusi
 mobile-assist-no-people = Foliok ezin ditu zure kontaktuak ikusi.
 mobile-assist-nobody = Ez dut «{ $name }» aurkitu zure kontaktuetan.

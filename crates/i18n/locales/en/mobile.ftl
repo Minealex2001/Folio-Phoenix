@@ -712,7 +712,6 @@ mobile-assist-softer = Softer
 mobile-assist-playing = Playing
 mobile-assist-paused = Paused
 mobile-assist-skipped = Changed
-mobile-assist-clock = In the phone’s clock
 mobile-assist-see = See
 mobile-assist-no-people = Folio cannot see your contacts.
 mobile-assist-nobody = “{ $name }” is not in your contacts.
