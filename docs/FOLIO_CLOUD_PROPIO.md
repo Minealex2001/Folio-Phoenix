@@ -36,7 +36,7 @@ Las mismas reglas que `docs/FOLIO_CLOUD_PANEL.md` (JSON, `Origin`, `HttpOnly`, t
 - Lo que en el servidor de Folio pide usar otra vez la passkey (`403 confirm`) aquí pide la contraseña.
 - Una contraseña equivocada cinco veces hace esperar un minuto (`429 wait`), y se dobla cada vez hasta una hora.
 
-`GET /api/state` añade `edition` (`"folio"` o `"own"`), `ready` (hay contraseña y el asistente acabó) y `password` (hay contraseña).
+`GET /api/state` añade `edition` (`"folio"` o `"own"`), `ready` (hay contraseña y el asistente acabó), `password` (hay contraseña) y `restarting` (contesta todavía, pero va a volver a arrancar).
 En `"folio"` las rutas `/api/own/…` contestan 404.
 
 | Ruta | Acceso | Qué hace |
@@ -103,7 +103,7 @@ En `"folio"` las rutas `/api/own/…` contestan 404.
 - `mail.password` se puede escribir y no se lee nunca.
 - Resend es SMTP con `smtp.resend.com`, puerto 587 y usuario `resend`: el panel solo pide la clave de API y el remitente.
 - Cambiar `way`, `domain` o `mail` vuelve a arrancar el servidor por dentro (un par de segundos): la respuesta lleva
-  `restarting: true` y la página espera a que `/api/state` conteste. Con una copia haciéndose, `409 conflict`.
+  `restarting: true` y la página espera a que `/api/state` conteste con `restarting: false`. Con una copia haciéndose, `409 conflict`.
 - Bajar `backup.keep` cuando se borrarían copias, `history_days`, o apagar `books`, pide confirmación.
 
 ## HTTPS y la huella

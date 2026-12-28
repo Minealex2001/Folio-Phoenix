@@ -117,11 +117,11 @@ impl Home {
 
     /// After something that starts it again.
     pub fn back(&mut self) -> Value {
-        std::thread::sleep(Duration::from_millis(400));
         let until = Instant::now() + Duration::from_secs(20);
         loop {
             let (s, v) = self.call("GET", "/api/state", Value::Null);
-            if s == 200 {
+            // On a slow computer the one that is leaving still answers.
+            if s == 200 && v["restarting"] == false {
                 return v;
             }
             assert!(Instant::now() < until, "it does not come back");

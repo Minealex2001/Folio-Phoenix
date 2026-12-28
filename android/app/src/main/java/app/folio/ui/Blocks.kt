@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -140,23 +141,6 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
             "breadcrumb" -> if (still) Told(r) else Crumbs(phone, page)
             "pageEmbed" -> if (still) Way(phone, r) else PageInside(phone, page, l)
             "image" -> if (r.picture == null && r.way != null) Way(phone, r) else Picture(phone, r.picture, r.label, r.wide)
-            "bullet" -> { Mark { Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(colors.second)) }; Words(phone, page, l) }
-            "numbered" -> { Mark { Text("${r.number}.", color = colors.second, style = MaterialTheme.typography.bodyMedium) }; Words(phone, page, l) }
-            "toggle" -> {
-                val shut = !still && l.id in page.folded
-                val turn by animateFloatAsState(if (shut) -90f else 0f, label = "fold")
-                val say = tr(if (shut) "mobile-unfold" else "mobile-fold")
-                Box(Modifier.offset(x = (-9).dp).size(35.dp, 40.dp).then(if (still) Modifier else Modifier.clickable(role = Role.Button) { page.fold(l) }.semantics { contentDescription = say }), Alignment.Center) { Glyph("chevron-down", null, Modifier.rotate(turn), size = 16.dp, tint = colors.faint) }
-                Box(Modifier.offset(x = (-9).dp)) { Words(phone, page, l) }
-            }
-            "todo", "task" -> {
-                Tick(r.done, l.text, Modifier.offset(x = (-9).dp).padding(end = 0.dp), r.kind == "task", page.writable && !still) { page.tick(l) }
-                Column(Modifier.weight(1f).offset(x = (-9).dp).padding(top = 5.dp)) {
-                    Words(phone, page, l)
-                    r.task?.due?.let { Text(dayText(it), color = colors.faint, style = MaterialTheme.typography.bodySmall) }
-                }
-            }
-            "quote" -> { val c = colors.accent; Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).drawBehind { drawRoundRect(c, Offset.Zero, androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())) }.padding(start = 14.dp)) { Words(phone, page, l) } }
             "callout" -> Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.accentSoft).padding(14.dp, 8.dp)) {
                 Box(Modifier.width(28.dp).padding(top = 5.dp)) { if (!iconLook(r.icon, 20.dp) { Text(it) }) Glyph("info", null, size = 18.dp, tint = colors.accent) }
                 Words(phone, page, l)
@@ -175,8 +159,41 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
             "column_list" -> if (still) Told(r) else Columns(phone, page, l)
             "template_button" -> if (still) Told(r) else TemplateButton(phone, page, l)
             "file", "audio", "video" -> if (r.file == null && r.way != null) Way(phone, r) else if (r.seen == true && r.kind == "video") Film(phone, r) else if (r.seen == true && r.kind == "file") PdfInPage(phone, page, r) else FileCard(phone, r)
-            else -> if (r.way != null) Way(phone, r) else if (r.writable || r.label.isEmpty()) Words(phone, page, l) else Told(r)
+            else -> if (r.kind in LED || r.way == null && (r.writable || r.label.isEmpty())) Led(phone, page, l, still) else if (r.way != null) Way(phone, r) else Told(r)
         }
+    }
+}
+
+/** A text with something before it. */
+private val LED = setOf("bullet", "numbered", "toggle", "todo", "task", "quote")
+
+/**
+ * A paragraph, a heading, an item… and what goes before it. The text is always in the same place of here: a `- ` makes a list
+ * of a paragraph while it is being written, and another field in its place would lose the letters that come until it has the cursor.
+ */
+@Composable
+private fun RowScope.Led(phone: Phone, page: PageState, l: Line, still: Boolean) {
+    val r = l.row
+    when (r.kind) {
+        "bullet" -> Mark { Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(colors.second)) }
+        "numbered" -> Mark { Text("${r.number}.", color = colors.second, style = MaterialTheme.typography.bodyMedium) }
+        "toggle" -> {
+            val shut = !still && l.id in page.folded
+            val turn by animateFloatAsState(if (shut) -90f else 0f, label = "fold")
+            val say = tr(if (shut) "mobile-unfold" else "mobile-fold")
+            Box(Modifier.offset(x = (-9).dp).size(35.dp, 40.dp).then(if (still) Modifier else Modifier.clickable(role = Role.Button) { page.fold(l) }.semantics { contentDescription = say }), Alignment.Center) { Glyph("chevron-down", null, Modifier.rotate(turn), size = 16.dp, tint = colors.faint) }
+        }
+        "todo", "task" -> Tick(r.done, l.text, Modifier.offset(x = (-9).dp).padding(end = 0.dp), r.kind == "task", page.writable && !still) { page.tick(l) }
+    }
+    val c = colors.accent
+    Column(Modifier.weight(1f).then(when (r.kind) {
+        "toggle" -> Modifier.offset(x = (-9).dp)
+        "todo", "task" -> Modifier.offset(x = (-9).dp).padding(top = 5.dp)
+        "quote" -> Modifier.padding(vertical = 4.dp).drawBehind { drawRoundRect(c, Offset.Zero, Size(3.dp.toPx(), size.height), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())) }.padding(start = 14.dp)
+        else -> Modifier
+    })) {
+        Words(phone, page, l)
+        r.task?.due?.let { Text(dayText(it), color = colors.faint, style = MaterialTheme.typography.bodySmall) }
     }
 }
 

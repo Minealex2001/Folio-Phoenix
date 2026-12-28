@@ -411,6 +411,7 @@ quillset-set-perm-meeting = Quillek bilera bat irakurri ondoren eskatzen dena be
 quillset-set-add-conn = Gehitu konexioa
 quillset-set-conns-desc = Konexio bakoitza hornitzaile bat da, bere gakoarekin, eskualdearekin edo helbidearekin, eta eskura izan nahi dituzun modeloekin. Modeloa txatetik aldatzen duzu; erantzuten ari diren galderek beraienarekin jarraitzen dute.
 quillset-set-engine-off = Memoriatik deskargatuta. Lehen galderarekin kargatzen da.
+quillset-set-engine-off-tasks = Memoriatik deskargatuta. Behar denean kargatzen da.
 quillset-set-engine-first = Modeloa lehen aldiz prestatzen…
 quillset-set-engine-loading = Modeloa kargatzen…
 quillset-set-engine-ready = Memorian. Galderarik gabe { $idle } igarotakoan deskargatzen da.

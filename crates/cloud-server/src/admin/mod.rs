@@ -479,7 +479,7 @@ async fn state(State(a): State<Arc<Admin>>, headers: HeaderMap) -> Res {
     if let Some(h) = &a.app.home {
         let s = h.settings();
         let password = a.app.db(|db| db.has_password()).await?;
-        return Ok(Json(json!({ "edition": if a.app.is_own() { "own" } else { "folio" }, "signed_in": who.is_some(), "email": null, "host": if a.app.is_own() { s.name.clone() } else { public_host(&a.app) }, "has_admin": password, "password": password, "ready": password && s.ready, "service": crate::install::password_command() })).into_response());
+        return Ok(Json(json!({ "edition": if a.app.is_own() { "own" } else { "folio" }, "signed_in": who.is_some(), "email": null, "host": if a.app.is_own() { s.name.clone() } else { public_host(&a.app) }, "has_admin": password, "password": password, "ready": password && s.ready, "service": crate::install::password_command(), "restarting": h.restarting() })).into_response());
     }
     let has = a.app.db(|db| db.has_admin()).await?;
     Ok(Json(json!({ "edition": "folio", "signed_in": who.is_some(), "email": who.map(|w| w.email), "host": public_host(&a.app), "has_admin": has })).into_response())
