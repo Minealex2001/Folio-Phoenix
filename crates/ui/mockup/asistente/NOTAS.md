@@ -17,7 +17,7 @@ en internet con la IA. Sustituye el aspecto de la primera (`v1.html`, notas más
 - **Lo que sale del teléfono** se sigue diciendo al pie de cada respuesta. Bloqueado, nada de las notas.
 - **Quill, más vivo** (dueño: «dale más animaciones»): doce gestos (pestaña «Quill»), hechos con muelles, de modo que cada uno enlaza con el anterior. No se corta
   en el borde de la píldora y responde si se le toca. En Android se hace en `Mascot.kt`, con los mismos números (`REST` y `POSE`).
-- **Saca cosas** (dueño: «si enciende la linterna, que saque una linterna»): cada acción tiene su objeto y su movimiento (`PROPS`, diecisiete): linterna que alumbra,
+- **Saca cosas** (dueño: «si enciende la linterna, que saque una linterna»): cada acción tiene su objeto y su movimiento (`PROPS`, dieciocho): linterna que alumbra,
   teléfono que suena, despertador, temporizador, campana tachada, altavoz, cascos, avión de papel, calendario, tarea, libro (sus notas), mapa, paraguas, gafas de sol,
   cámara, lápiz y candado. Una orden nueva en `orders.rs` lleva el suyo. Con «Reducir movimiento», el objeto sale quieto.
 - **Buscar solo lo justo** (dueño: «no sé si es necesario que lea páginas»). Por orden, y se para en cuanto lo sabe:
@@ -30,19 +30,26 @@ en internet con la IA. Sustituye el aspecto de la primera (`v1.html`, notas más
   - Con la clave de Gemini, los sitios se podrían pedir a Google Maps, que da horarios (<https://aistudio.google.com/docs/maps-grounding>). La documentación solo
     promete inglés y obliga a citar «Google Maps»: probarlo en español antes de decidir. El Nominatim público de OpenStreetMap, descartado: una petición por
     segundo entre todos los usuarios (<https://operations.osmfoundation.org/policies/nominatim/>).
-- **Mensajes** (dueño, 2026-12-28; revisado, sin maqueta ni decisión todavía):
-  - Hoy (`Hands.write`): abre la aplicación de SMS, o WhatsApp si se nombra, con el texto puesto. Enviar lo pulsa el usuario.
+- **Mensajes** (dueño, 2026-12-28; pestaña «Mensajes»). Dos maneras, en Ajustes: **al decir «sí»** (de serie) o **«Lo pulso yo»**.
+  - Siempre se ve antes a quién, por dónde y qué. La primera vez pregunta por dónde, y lo recuerda por persona. Se corrige hablando.
+  - Con «sí», un SMS sale; WhatsApp y Telegram se abren con el texto puesto y falta el último toque.
+  - Hoy (`Hands.write`): abre la aplicación de SMS, o WhatsApp si se nombra, con el texto puesto.
   - WhatsApp y Telegram solo dejan eso a otra aplicación: abrir el chat con el texto escrito (<https://faq.whatsapp.com/5913398998672934>,
     <https://core.telegram.org/api/links>). Pulsar «enviar» por el usuario pediría accesibilidad, y contestar, leer los avisos: Play Protect bloquea la APK con
     cualquiera de los dos. La plataforma de empresas de WhatsApp no es para cuentas personales. Nada de clientes no oficiales.
   - Un SMS sí se puede enviar solo, con `SEND_SMS` (no está en la lista de Play Protect; comprobarlo con una APK de verdad). Siempre enseñando antes el texto.
-  - Propuesta: elegir la aplicación la primera vez y recordarla por persona; corregir el texto hablando; las demás aplicaciones, por el menú de compartir.
   - Más adelante, `AppFunctions` (Android 16+): deja que un asistente use funciones de otras aplicaciones, pero hoy solo los del sistema
     (<https://developer.android.com/ai/appfunctions>). La Comisión Europea obliga a Google a abrir once funciones de Android a otros asistentes, desde julio de 2027
     (<https://ec.europa.eu/commission/presscorner/detail/en/ip_26_1634>). Dependerá también de que cada aplicación publique las suyas.
-- **En el PC** (dueño, 2026-12-28: «¿se puede exportar esto a PC?»; sin maqueta ni decisión): la misma píldora, abajo en la pantalla, con un atajo de cualquier aplicación
-  (`global_keys.rs`). Ya están los gestos de base (`folio_ui::mascot`), el dictado con Whisper (`quill/dictation.rs`), la web y los permisos. Falta: la ventana
-  pequeña, los objetos, la voz del sistema en los tres sistemas, pasar `orders.rs` a un crate común y lo propio del ordenador (volumen, abrir aplicaciones, temporizador). Sin linterna ni llamadas.
+- **En el PC** (dueño, 2026-12-28: «como funcionaba Cortana en Windows 10, como funciona Siri en macOS»; pestaña «En el PC»): la misma píldora sobre cualquier programa.
+  - Se abre con un atajo de cualquier aplicación (`global_keys.rs`; propuesto Ctrl + Alt + Espacio, que se podrá cambiar) o desde el icono de la bandeja. Abajo en
+    Windows y Linux; arriba a la derecha en macOS. Se habla o se escribe sin tocar nada antes; Esc la cierra. Folio tiene que estar en marcha (bandeja).
+  - Hace: abrir programas, volumen, música, temporizador, buscar notas y archivos, resumir lo copiado (solo si se pide), tareas, eventos, internet y mensajes.
+    Apagar o reiniciar pregunta siempre.
+  - Ya están los gestos de base (`folio_ui::mascot`), el dictado con Whisper (`quill/dictation.rs`), la web y los permisos. Falta: la ventana, los objetos, los
+    sonidos, la voz del sistema, `orders.rs` en un crate común y las órdenes del ordenador, en los tres sistemas.
+  - Por comprobar: en Wayland una aplicación no elige dónde sale su ventana; el volumen y la búsqueda de archivos de cada sistema.
+  - Sin «Oye Quill» (escuchar siempre): sin decidir. Nada escucha hasta que se abre.
 - **Dónde está el usuario** (dueño: «necesitaremos saber temas como la ubicación»), solo cuando la pregunta lo pide:
   - De serie, la ciudad de «El tiempo», que Folio ya guarda; sin permiso de Android. Sin ciudad, se pregunta antes de buscar.
   - «Donde esté»: solo la ubicación aproximada (`ACCESS_COARSE_LOCATION`, unos 3 km²,
