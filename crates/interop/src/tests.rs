@@ -1378,3 +1378,129 @@ fn evernote_notebook() {
     std::fs::write(&bad, "hola").unwrap();
     assert!(import_from(&mut s, vec![bad], d).unwrap_err().to_string().contains(".enex"));
 }
+
+/// A page as Notion's «HTML» export writes it (the shape of a real one of 2026; the words are invented).
+fn notion_page(id: &str, header: &str, title: &str, props: &str, body: &str) -> String {
+    let props: String = props
+        .lines()
+        .filter_map(|l| l.split_once('|'))
+        .map(|(ty, r)| {
+            let (name, value) = r.split_once('|').unwrap();
+            format!("<tr class=\"property-row property-row-{ty}\"><th><span class=\"icon property-icon\"><img src=\"https://www.notion.so/icons/x_gray.svg\"/></span>{name}</th><td>{value}</td></tr>")
+        })
+        .collect();
+    format!("<html><head><meta charset=\"utf-8\"/><title>{title}</title><style>/* x */ body {{ }}</style></head><body><article id=\"{id}\" class=\"page sans\"><header>{header}<h1 class=\"page-title\" dir=\"auto\">{title}</h1><p class=\"page-description\" dir=\"auto\"></p><table class=\"properties\"><tbody>{props}</tbody></table></header><div class=\"page-body\">{body}</div></article><span class=\"sans\" style=\"font-size:14px;padding-top:2em\"></span></body></html>")
+}
+
+#[test]
+fn notion_html_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let id = |n: u8| format!("{:032x}", n as u128 * 0x3333_0000_1111);
+    let (home, sub, db, r1, r2) = (id(1), id(2), id(3), id(4), id(5));
+    let body = format!(
+        "<p class=\"\">Hola <strong>mundo</strong> y <mark class=\"highlight-yellow_background\" data-notion-highlight=\"yellow_background\">marca</mark></p>\
+<nav class=\"block-color-gray table_of_contents\"><div class=\"table_of_contents-item\"><a class=\"table_of_contents-link\" href=\"#a\">Uno</a></div></nav>\
+<h2 id=\"a\" class=\"block-color-blue_background\">Uno</h2>\
+<ul class=\"bulleted-list\"><li style=\"list-style-type:disc\">a<ul class=\"bulleted-list\"><li style=\"list-style-type:circle\">b</li></ul></li></ul>\
+<ol type=\"1\" class=\"numbered-list\" start=\"1\"><li>n</li></ol>\
+<ul class=\"to-do-list\"><li><input type=\"checkbox\" class=\"checkbox checkbox-on\" disabled=\"\" checked=\"\"/><span class=\"to-do-children-checked\">hecho</span><div class=\"indented\"><p class=\"\">dentro</p></div></li></ul>\
+<details open=\"\"><summary>Pliega</summary><div class=\"indented\"><p class=\"\">oculto</p></div></details>\
+<details open=\"\" class=\"\"><summary style=\"font-weight:600\"><h2 style=\"display:inline-block\">Título que pliega</h2></summary><div class=\"indented\"><p class=\"\">más</p></div></details>\
+<aside class=\"block-color-gray_background callout\" data-notion-callout-icon=\"💡\" style=\"display:flex\"><div style=\"font-size:1.5em\"><span class=\"icon\" data-emoji=\"💡\">💡</span></div><div style=\"width:100%\"><strong>Ojo</strong> con esto<ul class=\"bulleted-list\"><li>uno</li></ul></div></aside>\
+<blockquote class=\"\">cita</blockquote><hr/>\
+<div><link rel=\"stylesheet\" href=\"https://x/prism.css\"/><pre class=\"code code-wrap\"><code class=\"language-Python\" style=\"white-space:pre-wrap\">a = 1<br/>b = &quot;2&quot;</code></pre></div>\
+<div class=\"column-list\"><div style=\"width:50%\" class=\"column\" data-notion-column-ratio=\"0.5\"><p class=\"\">izq</p></div><div style=\"width:50%\" class=\"column\" data-notion-column-ratio=\"0.5\"><h3>der</h3><p class=\"\">más</p></div></div>\
+<figure class=\"image\"><a href=\"Inicio/foto%20mia.png\"><img style=\"width:336px\" src=\"Inicio/foto%20mia.png\"/></a><figcaption>Un pie</figcaption></figure>\
+<figure><div class=\"source\"><a href=\"Inicio/hoja.pdf\" data-notion-file=\"\">hoja.pdf</a></div></figure>\
+<figure><div class=\"source\"><a href=\"https://www.youtube.com/watch?v=x\">https://www.youtube.com/watch?v=x</a></div></figure>\
+<figure><a href=\"https://ejemplo.es/\" class=\"bookmark source\"><div class=\"bookmark-info\"><div class=\"bookmark-text\"><div class=\"bookmark-title\">Ejemplo</div></div></div></a></figure>\
+<figure class=\"equation\"><style>@import url('x')</style><div class=\"equation-container\"><span class=\"katex-display\"><span class=\"katex\"><math><semantics><mrow><mi>E</mi></mrow><annotation encoding=\"application/x-tex\">E=mc^2</annotation></semantics></math><span class=\"katex-html\">Emc</span></span></span></div></figure>\
+<table class=\"simple-table\"><tbody><tr><td>c1</td><td>c2</td></tr><tr><td>c3</td><td><a href=\"https://a.es\">c4</a></td></tr></tbody></table>\
+<figure class=\"link-to-page\"><a href=\"Inicio/Hija%20{sub}.html\" data-notion-page-id=\"x\"><img class=\"icon notion-static-icon\" src=\"https://www.notion.so/icons/run_gray.svg\"/>Hija</a></figure>\
+<div class=\"collection-content\"><h4 class=\"collection-title\">Tareas</h4><a href=\"Tareas%20{db}.html\"><code>Tareas {db}.html</code></a><br/><div style=\"font-size:0.7em\"><b>Database: Notas</b><br/>depuración<table><tbody><tr><th>x</th></tr></tbody></table></div></div>\
+<ul class=\"toggle\"><li><div><span class=\"user\" style=\"padding:0.2em\"><img src=\"https://s3/x\" class=\"icon user-icon\"/><span><b>Ana Pérez</b></span></span><time style=\"font-size:0.8em\">Jan 2, 2026, 3:04 PM</time></div><div style=\"padding:0.2em\">Me gusta</div><div></div></li></ul>"
+    );
+    let home_html = notion_page(&home, "<img class=\"page-cover-image\" src=\"Inicio/tapa.png\" style=\"object-position:center 50%\"/><div class=\"page-header-icon page-header-icon-with-cover\"><img class=\"icon\" src=\"Inicio/icono.png\"/></div>", "Inicio: ¿qué?", "", &body);
+    let row = |n: &str, st: &str, tel: &str| {
+        notion_page(
+            "x",
+            "<div class=\"page-header-icon undefined\"><img class=\"icon notion-static-icon\" src=\"https://www.notion.so/icons/target_gray.svg\"/></div>",
+            n,
+            &format!("status|Fase|<span class=\"status-value select-value-color-green\"><div class=\"status-dot\"></div>{st}</span>\nselect|Tamaño|<span class=\"selected-value select-value-color-red\">{n}-1</span>\nmulti_select|Temas|<span class=\"selected-value\">casa</span><span class=\"selected-value\">obra</span>\ndate|Fecha|<time datetime=\"2026-05-26\">May 10, 2026 → May 26, 2026</time>\nperson|Quién|<span class=\"user\"><img src=\"a.png\" class=\"icon user-icon\"/>Ana Pérez</span>\ntext|Teléfono|{tel}\ncheckbox|Listo|<input type=\"checkbox\" class=\"checkbox checkbox-on\" disabled=\"\"/>\nrelation|Va con|<a href=\"../Hija%20{sub}.html\">Hija</a>"),
+            "<p class=\"\">De la fila</p>",
+        )
+    };
+    let csv = format!("\u{feff}Name,Fase,Fecha,Listo,Quién,Tamaño,Teléfono,Temas,Va con\nPan,Hecha,\"May 10, 2026 → May 26, 2026\",Yes,Ana Pérez,Pan-1,0123,\"casa, obra\",Hija (../Hija%20{sub}.html)\nSal,Idea,\"May 10, 2026 → May 26, 2026\",Yes,Ana Pérez,Sal-1,0456,\"casa, obra\",\n");
+    let inner = d.join("in.zip");
+    zip_with(
+        &inner,
+        &[
+            ("index.html", b"<html></html>".as_slice()),
+            (&format!("Inicio {home}.html"), home_html.as_bytes()),
+            ("Inicio/foto mia.png", b"\x89PNG\r\n\x1a\nfoto"),
+            ("Inicio/tapa.png", b"\x89PNG\r\n\x1a\ntapa"),
+            ("Inicio/icono.png", b"\x89PNG\r\n\x1a\nicono"),
+            ("Inicio/hoja.pdf", b"%PDF-1.4"),
+            (&format!("Inicio/Hija {sub}.html"), notion_page(&sub, "", "Hija", "", "<p class=\"\">hija</p>").as_bytes()),
+            (&format!("Inicio/Tareas {db}_all.csv"), csv.as_bytes()),
+            (&format!("Inicio/Tareas/Pan {r1}.html"), row("Pan", "Hecha", "0123").as_bytes()),
+            (&format!("Inicio/Tareas/Sal {r2}.html"), row("Sal", "Idea", "0456").as_bytes()),
+        ],
+    );
+    let z = d.join("html.zip");
+    zip_with(&z, &[("ExportBlock-Part-1.zip", &std::fs::read(&inner).unwrap())]);
+    assert!(notion_teamspaces(std::slice::from_ref(&z), &Limits::default()).unwrap().is_empty());
+    let mut s = store(d, "html.folio");
+    let r = import_from(&mut s, vec![z], d).unwrap();
+    assert!(r.notion && r.databases == 1 && r.pages == 5, "{r:#?}");
+    assert_eq!(r.attachments, 4, "{r:#?}");
+    assert!(r.skipped.is_empty(), "{r:#?}");
+    let snap = snapshot(&s);
+    assert_eq!(snap.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["Inicio: ¿qué?", "Inicio: ¿qué? / Hija", "Inicio: ¿qué? / Tareas", "Inicio: ¿qué? / Tareas / Pan", "Inicio: ¿qué? / Tareas / Sal"]);
+    let got: Vec<(&str, u8)> = snap[0].1.iter().map(|b| (b.0.as_str(), b.2)).collect();
+    assert_eq!(
+        got,
+        [
+            ("paragraph", 0), ("toc", 0), ("h2", 0), ("bullet", 0), ("bullet", 1), ("numbered", 0), ("todo", 0), ("paragraph", 1), ("toggle", 0), ("paragraph", 1), ("toggle", 0), ("paragraph", 1),
+            ("callout", 0), ("bullet", 1), ("quote", 0), ("divider", 0), ("code", 0), ("column_list", 0), ("image", 0), ("file", 0), ("embed", 0), ("bookmark", 0), ("equation", 0), ("table", 0),
+            ("paragraph", 0), ("paragraph", 0), ("toggle", 0), ("paragraph", 1)
+        ],
+        "{:#?}",
+        snap[0].1
+    );
+    let at = |k: &str| snap[0].1.iter().find(|b| b.0 == k).unwrap();
+    assert_eq!(at("paragraph").1, "Hola **mundo** y ==marca==");
+    assert_eq!(at("h2").4["appearance"]["backgroundRole"], "secondary");
+    assert_eq!(at("todo").3, Some(true));
+    assert_eq!((at("callout").1.as_str(), &at("callout").4["icon"]), ("**Ojo** con esto", &json!("💡")));
+    assert_eq!((at("code").1.as_str(), &at("code").4["codeLanguage"]), ("a = 1\nb = \"2\"", &json!("python")));
+    let c = crate::composite::Columns::parse(&at("column_list").1, &mut || "n".into()).unwrap();
+    assert_eq!(c.columns.iter().map(|c| c.blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>()).collect::<Vec<_>>(), [vec!["izq"], vec!["der", "más"]]);
+    assert!(at("image").1 == "Un pie" && at("image").4["url"].as_str().unwrap().starts_with("attachments/"));
+    assert!(at("file").1.starts_with("attachments/"));
+    assert_eq!(at("equation").1, "E=mc^2");
+    let m = meta_of(&s, "Inicio: ¿qué?");
+    assert!(m.emoji.as_deref().unwrap().starts_with("attachments/"));
+    assert!(m.extra["cover"]["value"].as_str().unwrap().starts_with("attachments/"));
+    let links: Vec<&String> = snap[0].1.iter().filter(|b| b.1.contains("folio://open/")).map(|b| &b.1).collect();
+    assert_eq!(links.len(), 2, "{links:?}");
+    assert!(snap[0].1.last().unwrap().1.contains("**Ana Pérez** · Jan 2, 2026, 3:04 PM\nMe gusta"), "{:?}", snap[0].1.last());
+    // The types the export says: a select whose values are all different, a phone that is not a number.
+    assert_eq!(meta_of(&s, "Pan").emoji.as_deref(), Some("🎯"));
+    let p = props_of(&s, "Pan");
+    let of = |n: &str| p.iter().find(|x| x.0 == n).map(|x| (x.1.as_str(), x.2.clone())).unwrap();
+    assert_eq!(of("Fase"), ("status", json!("Hecha")));
+    assert_eq!(of("Tamaño"), ("select", json!("Pan-1")));
+    assert_eq!(of("Temas"), ("multi_select", json!(["casa", "obra"])));
+    assert_eq!(of("Teléfono"), ("text", json!("0123")));
+    assert_eq!(of("Quién"), ("text", json!("Ana Pérez")));
+    assert_eq!(of("Listo"), ("checkbox", json!(true)));
+    assert_eq!(of("Fecha"), ("date", day_ms(2026, 5, 10)));
+    assert_eq!(of("Va con"), ("text", json!("Hija")));
+    let db = snap[2].1.iter().find(|b| b.0 == "database").unwrap();
+    let db = folio_core::database::Database::parse(&db.1).unwrap();
+    let ty = |n: &str| db.properties.iter().find(|p| p.name == n).map(|p| (p.ty, p.options.len())).unwrap();
+    use folio_core::database::PropType::*;
+    assert_eq!([ty("Fase"), ty("Tamaño"), ty("Temas"), ty("Teléfono"), ty("Quién"), ty("Listo"), ty("Fecha")], [(Select, 2), (Select, 2), (MultiSelect, 2), (Text, 0), (Text, 0), (Checkbox, 0), (Date, 0)]);
+}

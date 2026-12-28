@@ -100,3 +100,7 @@ store-import-evernote-secret = Text encrypted in Evernote. Open it there to copy
 store-import-evernote-secret-hint = Text encrypted in Evernote (hint: { $hint }). Open it there to copy it.
 store-import-evernote-source = Source
 store-import-evernote-file = file
+store-import-note-notion-columns = Notion columns Folio cannot place side by side: they go one below another
+store-import-note-notion-colors = Notion text colors: the text keeps its normal color
+store-import-note-notion-no-file = Files Notion left out of the export
+store-import-notion-comments = Comments ({ $n })

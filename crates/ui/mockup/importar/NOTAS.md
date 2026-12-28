@@ -1,6 +1,6 @@
 # Importar: notas de la maqueta (2026-12-28)
 
-**Pendiente de que la valide el dueño.** Pasos 4 y siguientes de `docs/PLAN_IMPORTAR.md`. Sobre una captura de la app de ese día. Páginas y cifras, inventadas.
+**Aprobada por el dueño (2026-12-28).** Pasos 4 y siguientes de `docs/PLAN_IMPORTAR.md`. Sobre una captura de la app de ese día. Páginas y cifras, inventadas.
 
 | Pantalla | Hoy | Qué cambia |
 |---|---|---|

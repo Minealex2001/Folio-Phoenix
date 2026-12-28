@@ -100,3 +100,7 @@ store-import-evernote-secret = Text xifrat a Evernote. Obre'l allà per copiar-l
 store-import-evernote-secret-hint = Text xifrat a Evernote (pista: { $hint }). Obre'l allà per copiar-lo.
 store-import-evernote-source = Origen
 store-import-evernote-file = fitxer
+store-import-note-notion-columns = Columnes de Notion que Folio no pot posar de costat: queden una sota l'altra
+store-import-note-notion-colors = Colors de lletra de Notion: el text queda amb el color normal
+store-import-note-notion-no-file = Fitxers que Notion no va incloure a l'exportació
+store-import-notion-comments = Comentaris ({ $n })

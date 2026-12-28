@@ -125,11 +125,14 @@ pub(crate) struct Edits(Vec<Edit>);
 
 impl Edits {
     /// From the CSV (the first column, the title, is left alone).
-    pub(crate) fn of(header: &[String], rows: &[Vec<String>], notes: &mut Tally) -> Edits {
+    pub(crate) fn of(header: &[String], rows: &[Vec<String>], types: &crate::notion_props::Types, notes: &mut Tally) -> Edits {
         let mut out = Vec::new();
         for (c, name) in header.iter().enumerate().skip(1) {
             let name = name.trim();
             let vals: Vec<&str> = rows.iter().filter_map(|r| r.get(c)).map(|v| v.trim()).filter(|v| !v.is_empty()).collect();
+            if types.get(&name.to_lowercase()).is_some_and(|t| crate::notion_props::wordy(t)) {
+                continue;
+            }
             if name.is_empty() || vals.is_empty() || vals.iter().all(|v| parse_num(v).is_some()) {
                 continue;
             }
@@ -267,7 +270,7 @@ pub(crate) fn relation_items(v: &str) -> Vec<(String, Option<String>)> {
     while let Some(i) = rest[from..].find(" (").map(|i| i + from) {
         let after = &rest[i + 2..];
         match after.find(')') {
-            Some(j) if !after[..j].contains(char::is_whitespace) && (after[..j].ends_with(".md") || after[..j].ends_with(".csv")) => {
+            Some(j) if !after[..j].contains(char::is_whitespace) && crate::notion_props::page_path(&after[..j]) => {
                 out.push((rest[..i].trim_start_matches(',').trim().to_string(), Some(after[..j].to_string())));
                 rest = &after[j + 1..];
                 from = 0;
@@ -286,7 +289,7 @@ pub(crate) fn relation_items(v: &str) -> Vec<(String, Option<String>)> {
 pub(crate) fn file_items(v: &str) -> Option<Vec<&str>> {
     let items: Vec<&str> = v.split(", ").map(str::trim).filter(|s| !s.is_empty()).collect();
     let web = |p: &str| (p.starts_with("https://") || p.starts_with("http://")) && !p.contains(char::is_whitespace);
-    let file = |p: &str| looks_like_path(p) && !p.ends_with(".md") && crate::names::split_ext(p.rsplit('/').next().unwrap_or(p)).1.len() > 1;
+    let file = |p: &str| looks_like_path(p) && !crate::notion_props::page_path(p) && crate::names::split_ext(p.rsplit('/').next().unwrap_or(p)).1.len() > 1;
     (items.iter().any(|p| file(p)) && items.iter().all(|p| file(p) || web(p))).then_some(items)
 }
 
@@ -353,7 +356,7 @@ mod tests {
     fn the_table_and_the_pages_change_alike() {
         let mut header = s(&["Name", "When", "Cost", "Note"]);
         let mut rows = vec![s(&["A", "May 1, 2024 → May 3, 2024", "$1,200", "x"]), s(&["B", "May 2, 2024", "$0.5"]), s(&["C"])];
-        let e = Edits::of(&header, &rows, &mut Tally::default());
+        let e = Edits::of(&header, &rows, &Default::default(), &mut Tally::default());
         e.table(&mut header, &mut rows);
         assert_eq!(header, ["Name", "When", "When (fin)", "Cost ($)", "Note"]);
         assert_eq!(rows[0], ["A", "2024-05-01", "2024-05-03", "1200", "x"]);
@@ -363,7 +366,7 @@ mod tests {
         let p: Vec<(&str, &str)> = p.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
         assert_eq!(p, [("Cost ($)", "1200"), ("When", "2024-05-01"), ("When (fin)", "2024-05-03")]);
         // Two currencies in a column, or anything that is not a number: as it was.
-        assert!(Edits::of(&s(&["N", "C"]), &[s(&["a", "$3"]), s(&["b", "€3"])], &mut Tally::default()).0.is_empty());
+        assert!(Edits::of(&s(&["N", "C"]), &[s(&["a", "$3"]), s(&["b", "€3"])], &Default::default(), &mut Tally::default()).0.is_empty());
     }
 
     #[test]

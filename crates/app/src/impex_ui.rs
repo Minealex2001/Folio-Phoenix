@@ -34,6 +34,9 @@ use crate::registry::registry;
 use crate::writer::WriterHandle;
 use folio_core::extensions::{ExporterDesc, ids};
 
+mod from;
+use from::Source;
+
 /// The registered exporters this build can write, in registry order: the format chosen in the
 /// dialog is an index into this list.
 fn exporters() -> Vec<(&'static ExporterDesc, ExportFormat)> {
@@ -46,18 +49,6 @@ fn exporter_icon(id: &str) -> IconName {
         ids::EXPORT_HTML => IconName::Link,
         ids::EXPORT_PDF => IconName::File,
         ids::EXPORT_TEXT => IconName::Type,
-        _ => IconName::Puzzle,
-    }
-}
-
-fn importer_icon(id: &str) -> IconName {
-    match id {
-        ids::IMPORT_MARKDOWN => IconName::FileText,
-        ids::IMPORT_FOLDER => IconName::Folder,
-        ids::IMPORT_NOTION => IconName::Inbox,
-        ids::IMPORT_ONENOTE => IconName::BookOpen,
-        ids::IMPORT_EVERNOTE => IconName::FileText,
-        ids::IMPORT_BACKUP => IconName::ShieldCheck,
         _ => IconName::Puzzle,
     }
 }
@@ -108,6 +99,10 @@ enum Phase {
     /// Into an open notebook only loose pages go: what was chosen is a whole notebook (OneNote, a Notion
     /// or Obsidian export, a folder…), offered as a new notebook instead (decided by the owner, 2026-12-19).
     IsNotebook,
+    /// How to take the notes out of the application chosen (`ImpexView::source`), and the button.
+    Steps,
+    /// Notion: connect, or an exported ZIP.
+    NotionWays,
 }
 
 /// A file that enters an open notebook as a page (anything else is a notebook of its own).
@@ -178,6 +173,8 @@ pub struct ImpexView {
     ts_sources: Vec<PathBuf>,
     /// Each teamspace in its own new notebook (instead of a section each).
     ts_own: bool,
+    /// The application the notes come from.
+    source: Source,
     _subs: Vec<Subscription>,
 }
 
@@ -253,6 +250,7 @@ impl ImpexView {
             teamspaces: Vec::new(),
             ts_sources: Vec::new(),
             ts_own: false,
+            source: Source::Files,
             _subs: subs,
             job,
             phase: Phase::Choose,
@@ -1104,56 +1102,26 @@ impl ImpexView {
         out
     }
 
-    fn choose_import(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut v = Vec::new();
-        if self.data.is_some() {
-            v.push(
-                RadioCard::new("imp-old", IconName::History, folio_i18n::tr!("data-impex-prev-folio"), folio_i18n::tr!("data-impex-prev-folio-detail"), false)
-                    .chip(folio_i18n::tr!("data-impex-guided"))
-                    .on_select(cx.listener(|this, _, _, cx| this.open_old(cx)))
-                    .into_any_element(),
-            );
-        }
-        v.extend(self.choose_import_files(t));
-        v
-    }
-
-    fn choose_import_files(&self, t: &folio_ui::Tokens) -> Vec<AnyElement> {
-        let row = |icon: IconName, title: &str, detail: &str| {
+    /// «Importar páginas»: what can enter an open notebook.
+    fn loose_pages(&self, t: &folio_ui::Tokens) -> Vec<AnyElement> {
+        vec![
             div()
                 .flex()
                 .items_start()
                 .gap(t.space_3)
-                .child(Icon::new(icon).size(t.icon_lg).color(t.accent_text))
+                .child(Icon::new(IconName::FileText).size(t.icon_lg).color(t.accent_text))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_color(t.text_strong).font_weight(FontWeight::MEDIUM).child(title.to_string()))
-                        .child(div().text_size(t.text_sm).text_color(t.text_muted).child(detail.to_string())),
+                        .child(div().text_color(t.text_strong).font_weight(FontWeight::MEDIUM).child(folio_i18n::tr!("data-impex-loose-pages")))
+                        .child(div().text_size(t.text_sm).text_color(t.text_muted).child(folio_i18n::tr!("data-impex-loose-pages-detail"))),
                 )
-                .into_any_element()
-        };
-        let new = matches!(self.job, Job::ImportNew { .. });
-        let mut v: Vec<AnyElement> = if new {
-            registry().importers().map(|i| row(importer_icon(&i.id), &i.label, &i.description)).collect()
-        } else {
-            vec![row(IconName::FileText, &folio_i18n::tr!("data-impex-loose-pages"), &folio_i18n::tr!("data-impex-loose-pages-detail"))]
-        };
-        v.push(
-            div()
-                .text_size(t.text_sm)
-                .text_color(t.text_muted)
-                .child(if new {
-                    folio_i18n::tr!("data-impex-note-new")
-                } else {
-                    folio_i18n::tr!("data-impex-note-pages")
-                })
                 .into_any_element(),
-        );
-        v
+            div().text_size(t.text_sm).text_color(t.text_muted).child(folio_i18n::tr!("data-impex-note-pages")).into_any_element(),
+        ]
     }
 
     fn running(&self, t: &folio_ui::Tokens) -> Vec<AnyElement> {
@@ -1427,25 +1395,32 @@ impl Render for ImpexView {
             _ if export => (folio_i18n::tr!("data-impex-export-title"), Some(folio_i18n::tr!("data-impex-export-sub", formats = spoken_list(exporters().iter().map(|(e, _)| e.label.as_str())).as_str())), IconName::Upload, false),
             (Phase::IsNotebook, _) => (folio_i18n::tr!("data-impex-is-nb-title"), None, IconName::BookOpen, false),
             _ if matches!(self.job, Job::Import { .. }) => (folio_i18n::tr!("data-impex-pages-title"), Some(folio_i18n::tr!("data-impex-pages-sub", name = self.notebook.as_str())), IconName::Download, false),
-            _ => (folio_i18n::tr!("data-impex-import-title-plain"), Some(folio_i18n::tr!("data-impex-bring-notes")), IconName::Download, false),
+            (Phase::Steps | Phase::NotionWays, _) => (String::new(), None, IconName::Download, false), // (its own heading: `from.rs`)
+            _ => (folio_i18n::tr!("data-impex-from-title"), Some(folio_i18n::tr!("data-impex-from-sub")), IconName::Download, false),
         };
         let body = match self.phase {
             Phase::Choose if export => self.choose_export(&t, cx),
             Phase::Choose if matches!(self.job, Job::SectionOut { .. }) => self.section_out_text(&t),
             Phase::Teamspaces => self.teamspace_choice(&t, cx),
             Phase::IsNotebook => self.is_notebook_text(&t),
-            Phase::Choose if matches!(self.job, Job::Import { .. }) => self.choose_import_files(&t),
-            Phase::Choose => self.choose_import(&t, cx),
+            Phase::Choose if matches!(self.job, Job::Import { .. }) => self.loose_pages(&t),
+            Phase::Choose => self.sources(&t, cx),
+            Phase::Steps => self.steps(&t, cx),
+            Phase::NotionWays => self.notion_ways(&t, cx),
             Phase::Running => self.running(&t),
             Phase::Done => self.done(&t),
             Phase::OldList => self.old_list(&t, cx),
             Phase::OldUnlock => self.old_unlock(&t, cx),
         };
-        let mut d = Dialog::new(title)
-            .icon(icon, danger)
+        let own_heading = title.is_empty();
+        let mut d = Dialog::new(title);
+        if !own_heading {
+            d = d.icon(icon, danger);
+        }
+        d = d
             .width(px(520.))
             .leaving(!self.presence.is_open())
-            .epoch(self.presence.epoch() * 8 + self.phase as usize)
+            .epoch(self.presence.epoch() * 16 + self.phase as usize)
             .children(body);
         if let Some(s) = sub {
             d = d.subtitle(s);
@@ -1484,10 +1459,15 @@ impl Render for ImpexView {
                 };
                 d.action(DialogButton::new(folio_i18n::tr!("data-impex-pick-files")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.pick_sources(false, cx))))
             }
-            Phase::Choose => d
-                .action(DialogButton::new(folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
-                .action(DialogButton::new(folio_i18n::tr!("data-impex-pick-folder")).on_click(cx.listener(|this, _, _, cx| this.pick_sources(true, cx))))
-                .action(DialogButton::new(folio_i18n::tr!("data-impex-pick-files")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.pick_sources(false, cx)))),
+            Phase::Choose | Phase::NotionWays => d.action(DialogButton::new(folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
+            Phase::Steps => {
+                let folders = self.source.folders();
+                d.action(DialogButton::new(folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.close(cx)))).action(
+                    DialogButton::new(if folders { folio_i18n::tr!("data-impex-pick-folder") } else { folio_i18n::tr!("data-impex-pick-files") })
+                        .kind(DialogButtonKind::Primary)
+                        .on_click(cx.listener(move |this, _, _, cx| this.pick_sources(folders, cx))),
+                )
+            }
             Phase::Running => d.action(DialogButton::new(folio_i18n::tr!("common-cancel")).kind(DialogButtonKind::Danger).on_click(cx.listener(|this, _, _, cx| {
                 this.progress.cancel();
                 if let Some(r) = &this.old_run {
@@ -1534,7 +1514,6 @@ mod tests {
         assert_eq!(spoken_list(["A"].into_iter()), "A");
         assert_eq!(spoken_list(["A", "B"].into_iter()), "A o B");
         assert_eq!(registry().importers().count(), 6);
-        assert!(registry().importers().all(|i| importer_icon(&i.id) != IconName::Puzzle));
         assert!(registry().exporters().all(|e| exporter_icon(&e.id) != IconName::Puzzle));
     }
 }

@@ -100,3 +100,7 @@ store-import-evernote-secret = Evernote-n zifratutako testua. Ireki han kopiatze
 store-import-evernote-secret-hint = Evernote-n zifratutako testua (pista: { $hint }). Ireki han kopiatzeko.
 store-import-evernote-source = Jatorria
 store-import-evernote-file = fitxategia
+store-import-note-notion-columns = Foliok alboz albo jarri ezin dituen Notionen zutabeak: bata bestearen azpian geratzen dira
+store-import-note-notion-colors = Notionen testu-koloreak: testua bere kolore arruntarekin geratzen da
+store-import-note-notion-no-file = Notionek esportazioan sartu ez zituen fitxategiak
+store-import-notion-comments = Iruzkinak ({ $n })

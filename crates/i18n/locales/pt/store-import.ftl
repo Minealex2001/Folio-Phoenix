@@ -100,3 +100,7 @@ store-import-evernote-secret = Texto criptografado no Evernote. Abra-o lá para 
 store-import-evernote-secret-hint = Texto criptografado no Evernote (dica: { $hint }). Abra-o lá para copiá-lo.
 store-import-evernote-source = Origem
 store-import-evernote-file = arquivo
+store-import-note-notion-columns = Colunas do Notion que o Folio não consegue colocar lado a lado: ficam uma abaixo da outra
+store-import-note-notion-colors = Cores de texto do Notion: o texto fica com a cor normal
+store-import-note-notion-no-file = Arquivos que o Notion não incluiu na exportação
+store-import-notion-comments = Comentários ({ $n })

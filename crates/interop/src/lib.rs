@@ -38,6 +38,7 @@ mod inline;
 pub mod kanban;
 mod mdin;
 mod mdout;
+mod notion_html;
 mod notion_props;
 mod notion_rows;
 mod notion_spaces;

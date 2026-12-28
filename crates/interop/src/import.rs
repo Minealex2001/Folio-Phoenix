@@ -238,21 +238,28 @@ pub(crate) fn scan(root: &Path, limits: &Limits, notes: &mut Tally) -> Result<So
             }
         }
     }
-    // Among notes, a web page is a file they link to (an attachment of Notion or Obsidian), not a note.
+    settle(&mut src.files, src.obsidian.is_some());
+    Ok(src)
+}
+
+/// Among notes, a web page is a file they link to (an attachment of Notion or Obsidian), not a note; unless it is
+/// Notion's own HTML export, where only its pages are notes.
+pub(crate) fn settle(files: &mut [(Vec<String>, FileKind)], vault: bool) {
     let web = |p: &[String]| p.last().is_some_and(|n| crate::htmlin::is_html(n));
-    if src.obsidian.is_some() || src.files.iter().any(|(p, k)| *k != FileKind::Other && !web(p)) {
-        for (p, k) in &mut src.files {
-            if web(p) {
+    let page = |p: &[String]| p.last().is_some_and(|n| crate::notion_html::is_page(n));
+    let notion = !vault && files.iter().any(|(p, _)| page(p)) && !files.iter().any(|(p, k)| *k == FileKind::Md && !web(p));
+    if notion || vault || files.iter().any(|(p, k)| *k != FileKind::Other && !web(p)) {
+        for (p, k) in files.iter_mut() {
+            if web(p) && !(notion && page(p)) {
                 *k = FileKind::Other;
             }
         }
     }
-    Ok(src)
 }
 
 /// A page of the import by its name alone (a web page may be a file next to the notes).
 fn note_name(name: &str) -> bool {
-    kind_of(name) != FileKind::Other && !crate::htmlin::is_html(name)
+    kind_of(name) != FileKind::Other && (!crate::htmlin::is_html(name) || crate::notion_html::is_page(name))
 }
 
 /// `Title 0123456789abcdef0123456789abcdef` → `Title` (Notion's file and folder names).
@@ -315,6 +322,8 @@ struct Plan {
     notion_id: Option<String>,
     /// Front-matter values of an Obsidian note that become page properties.
     fm_props: Vec<(String, String)>,
+    /// The properties of a page of Notion's HTML export: name, type and value.
+    html_props: Vec<crate::notion_html::Prop>,
 }
 
 #[derive(Default)]
@@ -328,6 +337,12 @@ struct Index {
     /// Pictures that were inside web pages, as files of `inline_dir`.
     inline: Vec<PathBuf>,
     inline_dir: Option<TempDir>,
+    /// Pictures of people in Notion's HTML export (folder and name): nobody misses them.
+    faces: std::collections::HashSet<String>,
+}
+
+fn folder_and_name(p: &[String]) -> String {
+    p[p.len().saturating_sub(2)..].join("/")
 }
 
 /// The tags of a front-matter value: a list (items as text) or a string of tags separated by
@@ -418,7 +433,15 @@ impl Planner<'_> {
         abs.extend(rel);
         let mut text = self.read_text(&abs, &name)?;
         let mut html_title = None;
-        if crate::htmlin::is_html(&name) {
+        let mut page = None;
+        if crate::notion_html::is_page(&name) {
+            let mut p = crate::notion_html::read(&text);
+            html_title = Some(std::mem::take(&mut p.title)).filter(|t| !t.is_empty());
+            text = std::mem::take(&mut p.body);
+            self.report.approximations.merge(std::mem::take(&mut p.notes));
+            self.index.faces.extend(p.faces.iter().map(|f| folder_and_name(&decode_percent(f).split('/').map(str::to_string).collect::<Vec<_>>())));
+            page = Some(p);
+        } else if crate::htmlin::is_html(&name) {
             let page = crate::htmlin::read(&text);
             html_title = page.title;
             text = page.markdown;
@@ -514,6 +537,20 @@ impl Planner<'_> {
         if !other.is_empty() {
             extra.insert("frontMatter".into(), Value::Object(other));
         }
+        let mut emoji = fm.get("emoji").and_then(Value::as_str).map(str::to_string);
+        let mut html_props = Vec::new();
+        let from_html = page.is_some();
+        if let Some(p) = page {
+            // (addresses of pictures: `page_pictures` puts them in their place)
+            emoji = p.icon;
+            html_props = p.props;
+            if !p.description.is_empty() {
+                extra.insert("description".into(), Value::String(p.description));
+            }
+            if let Some(c) = p.cover {
+                extra.insert("cover".into(), serde_json::json!({"kind": "image", "value": c}));
+            }
+        }
         let fm_props = if vault && !extra.contains_key("properties") { obsidian::fm_props(&fm) } else { Vec::new() };
         let ix = self.plans.len();
         let id = uuid::Uuid::new_v4().to_string();
@@ -524,17 +561,18 @@ impl Planner<'_> {
             id,
             parent,
             title: fm_title.clone().unwrap_or_else(|| if excalidraw { stem.trim_end_matches(".excalidraw").to_string() } else { stem.to_string() }),
-            emoji: fm.get("emoji").and_then(Value::as_str).map(str::to_string),
+            emoji,
             extra,
             order: fm.get("order").and_then(Value::as_i64),
             src: s,
             dir: rel[..rel.len() - 1].to_vec(),
             body: Body::Md(body.into_owned()),
             // (a web page says its title twice, as `<title>` and as its first heading)
-            has_fm_title: fm_title.is_some() && !notion && !crate::htmlin::is_html(&name),
+            has_fm_title: from_html || (fm_title.is_some() && !notion && !crate::htmlin::is_html(&name)),
             notion,
             notion_id: notion_id(stem_of(&name)),
             fm_props,
+            html_props,
         });
         self.index.by_path.insert(key(s, rel), ix);
         if let Some(n) = notion_id(stem_of(&name)) {
@@ -565,6 +603,7 @@ impl Planner<'_> {
             notion: false,
             notion_id: None,
             fm_props: Vec::new(),
+            html_props: Vec::new(),
         });
         ix
     }
@@ -649,7 +688,21 @@ impl Planner<'_> {
         let pair = |stem: &str, used: &[String], shared: &HashMap<String, usize>| {
             named(stem, used).or_else(|| {
                 let (t, id) = strip_notion_id(stem);
-                (id && shared.get(&t.to_lowercase()) == Some(&1)).then(|| named(t, used)).flatten()
+                // Of pages with the same title: `Title 1ab8-8110`, the ends of the id.
+                if id {
+                    let n = &stem[stem.len() - 32..];
+                    if let Some(d) = named(&format!("{t} {}-{}", &n[..4], &n[28..]), used) {
+                        return Some(d);
+                    }
+                }
+                // (Notion does not write some signs, «’», the same in a folder and in a file)
+                let letters = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+                let alike = || {
+                    let t = letters(t);
+                    let mut same = subdirs.iter().filter(|d| !t.is_empty() && d.last().is_some_and(|x| letters(x) == t && !used.contains(&x.to_lowercase()) && !shared.contains_key(&x.to_lowercase())));
+                    same.next().filter(|_| same.next().is_none()).cloned()
+                };
+                (id && shared.get(&t.to_lowercase()) == Some(&1)).then(|| named(t, used).or_else(alike)).flatten()
             })
         };
         for rel in mds {
@@ -747,6 +800,7 @@ struct RowsOf {
     pages: Vec<Option<usize>>,
     /// The names of a date property and of the one its ends went to.
     range: Option<(String, String)>,
+    types: crate::notion_props::Types,
 }
 
 /// The property block of Notion pages (see `notion_props`) becomes the page's `properties`. Rows
@@ -754,7 +808,7 @@ struct RowsOf {
 /// pages with a block, from the blocks of their siblings. The CSVs are left ready to be read as
 /// databases (see `notion_rows`); returned: what is known of each, by its place in `plans`.
 fn notion_properties(plans: &mut [Plan], notes: &mut Tally) -> HashMap<usize, RowsOf> {
-    use crate::notion_props::{Schema, take_block};
+    use crate::notion_props::{Schema, Types, take_block, type_of};
     use crate::notion_rows::{Edits, RowPage, file_items, pages_of_rows};
     let header_of = |plans: &[Plan], i: usize| -> Option<Vec<String>> {
         match &plans[plans[i].parent?].body {
@@ -763,7 +817,20 @@ fn notion_properties(plans: &mut [Plan], notes: &mut Tally) -> HashMap<usize, Ro
         }
     };
     let mut lines: HashMap<usize, Vec<(String, String)>> = HashMap::new();
+    // The types the pages say, by the page (or database) they are in.
+    let mut told: HashMap<Option<usize>, Types> = HashMap::new();
     for i in 0..plans.len() {
+        let props = std::mem::take(&mut plans[i].html_props);
+        if !props.is_empty() {
+            let types = told.entry(plans[i].parent).or_default();
+            for (name, ty, _) in &props {
+                if let Some(t) = type_of(ty) {
+                    types.insert(name.to_lowercase(), t);
+                }
+            }
+            lines.insert(i, props.into_iter().filter(|p| !p.2.is_empty()).map(|(name, _, value)| (name, value)).collect());
+            continue;
+        }
         if !plans[i].notion || plans[i].has_fm_title || plans[i].extra.contains_key("properties") {
             continue;
         }
@@ -795,9 +862,10 @@ fn notion_properties(plans: &mut [Plan], notes: &mut Tally) -> HashMap<usize, Ro
         for (n, k) in pages.iter().enumerate().filter_map(|(n, k)| Some((n, (*k)?))) {
             plans[k].order.get_or_insert(n as i64);
         }
-        let e = Edits::of(&header, &rows, notes);
+        let types = told.get(&Some(i)).cloned().unwrap_or_default();
+        let e = Edits::of(&header, &rows, &types, notes);
         e.table(&mut header, &mut rows);
-        tables.insert(i, RowsOf { pages, range: e.range().map(|(a, b)| (a.to_string(), b.to_string())) });
+        tables.insert(i, RowsOf { pages, range: e.range().map(|(a, b)| (a.to_string(), b.to_string())), types });
         edits.insert(i, e);
         rows.insert(0, header);
         plans[i].body = Body::Csv(rows);
@@ -836,7 +904,9 @@ fn notion_properties(plans: &mut [Plan], notes: &mut Tally) -> HashMap<usize, Ro
         let rows = pages.iter().map(|(i, props)| std::iter::once(plans[*i].title.clone()).chain(order.iter().map(|k| value(props, k))).collect()).collect();
         (header, rows)
     };
+    let untold = Types::new();
     for (parent, mut pages) in groups {
+        let types = told.get(&parent).unwrap_or(&untold);
         let csv = parent.and_then(|p| match &plans[p].body {
             Body::Csv(rows) if !rows.is_empty() => Some(rows.clone()),
             _ => None,
@@ -846,7 +916,7 @@ fn notion_properties(plans: &mut [Plan], notes: &mut Tally) -> HashMap<usize, Ro
             Some(e) => e,
             None => {
                 let (header, rows) = table_of(plans, &pages, &order_of(&pages));
-                alone = Edits::of(&header, &rows, notes);
+                alone = Edits::of(&header, &rows, types, notes);
                 &alone
             }
         };
@@ -872,7 +942,7 @@ fn notion_properties(plans: &mut [Plan], notes: &mut Tally) -> HashMap<usize, Ro
             }
         };
         let prefix = format!("notion-{}-", parent.map(|p| plans[p].id.split('-').next().unwrap_or("").to_string()).unwrap_or_else(|| "raiz".into()));
-        let mut schema = Schema::build(&header, &rows, &order, &prefix);
+        let mut schema = Schema::build(&header, &rows, &order, &prefix, types);
         for (_, props) in &pages {
             schema.add_values(props);
         }
@@ -959,7 +1029,7 @@ fn obsidian_properties(plans: &mut [Plan], notes: &mut Tally) {
         .iter()
         .map(|&i| std::iter::once(plans[i].title.clone()).chain(order.iter().map(|k| plans[i].fm_props.iter().find(|(pk, _)| pk.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone()).unwrap_or_default())).collect())
         .collect();
-    let schema = Schema::build(&header, &rows, &order, "obsidian-");
+    let schema = Schema::build(&header, &rows, &order, "obsidian-", &Default::default());
     for &i in &pages {
         let v = schema.properties(&plans[i].fm_props, &plans[i].title, notes);
         plans[i].extra.insert("properties".into(), v);
@@ -1246,7 +1316,13 @@ fn csv_database(rows: Vec<Vec<String>>, known: &RowsOf, links: &mut Links, refs:
     for c in 1..header.len() {
         let vals: Vec<&str> = rows.iter().map(|r| r.get(c).map(|v| v.trim()).unwrap_or("")).collect();
         let filled = || vals.iter().filter(|v| !v.is_empty());
+        let told = known.types.get(&header[c].trim().to_lowercase()).copied();
         let relation = filled().any(|v| relation_items(v).iter().any(|i| i.1.is_some()));
+        // Words that look like something else (a phone, «1/2») stay as they are.
+        if !relation && told.is_some_and(|t| t == "text" || t == "people") {
+            aside.push((c, PropType::Text, vals.iter().map(|v| if v.is_empty() { Value::Null } else { Value::String(crate::inline::to_folio(&[folio_core::Span { text: v.to_string(), marks: folio_core::Marks::default(), link: None }])) }).collect()));
+            continue;
+        }
         if !relation && (filled().next().is_none() || !filled().all(|v| file_items(v).is_some())) {
             continue;
         }
@@ -1294,11 +1370,29 @@ fn csv_database(rows: Vec<Vec<String>>, known: &RowsOf, links: &mut Links, refs:
     for (c, ty, cells) in aside {
         let id = db.properties[c].id.clone();
         db.properties[c].ty = ty;
+        db.properties[c].options.clear();
         for row in &mut db.rows {
             // (rows are named by their place in the file)
             if let Some(v) = row.id.strip_prefix("r_").and_then(|n| n.parse::<usize>().ok()).and_then(|n| cells.get(n.checked_sub(1)?)) {
                 row.values.insert(id.clone(), v.clone());
             }
+        }
+    }
+    for (c, name) in header.iter().enumerate().skip(1) {
+        let ty = match known.types.get(&name.trim().to_lowercase()).copied() {
+            Some("select" | "status") => PropType::Select,
+            Some("multi_select") => PropType::MultiSelect,
+            // (of an empty column)
+            Some("number") if db.properties[c].ty == PropType::Text => PropType::Number,
+            Some("date") if db.properties[c].ty == PropType::Text => PropType::Date,
+            Some("checkbox") if db.properties[c].ty == PropType::Text => PropType::Checkbox,
+            Some("url") if db.properties[c].ty == PropType::Text => PropType::Url,
+            _ => continue,
+        };
+        let id = db.properties[c].id.clone();
+        let empty = db.rows.iter().all(|r| r.values.get(&id).is_none_or(folio_core::database::value::is_empty_value));
+        if matches!(ty, PropType::Select | PropType::MultiSelect) || empty {
+            db.set_type(&id, ty);
         }
     }
     // Dates with an end: a timeline too.
@@ -1631,6 +1725,8 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
         for b in &mut blocks {
             b.id.clear();
         }
+        let mut refs = refs;
+        page_pictures(&mut plans[i], &sources, &index, &ids, &mut assets, &notion, &mut refs);
         let p = &plans[i];
         let parent = p.parent.map(|pi| plans[pi].id.clone()).or_else(|| opts.parent.clone());
         pages.push(NewPage { id: p.id.clone(), parent, title: p.title.clone(), emoji: p.emoji.clone(), extra: p.extra.clone(), blocks, attachment_refs: refs });
@@ -1640,7 +1736,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     let used: std::collections::HashSet<&PathBuf> = assets.list.iter().collect();
     for (s, src) in sources.iter().enumerate() {
         for (p, k) in &src.files {
-            if *k == FileKind::Other && !src.single && !left_out.iter().any(|(ls, d)| *ls == s && p.len() > 1 && p[0] == *d) {
+            if *k == FileKind::Other && !src.single && !(notion[s] && (p.last().is_some_and(|n| n.eq_ignore_ascii_case("index.html")) || index.faces.contains(&folder_and_name(p)))) && !left_out.iter().any(|(ls, d)| *ls == s && p.len() > 1 && p[0] == *d) {
                 let mut abs = src.root.clone();
                 abs.extend(p);
                 if fs::canonicalize(&abs).map(|c| !used.contains(&c)).unwrap_or(true) {
@@ -1659,6 +1755,29 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     }
     let wrappers = wrappers.iter().map(|&w| plans[w].id.clone()).collect();
     Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, _onenote: onenote, _evernote: evernote, _inline: index.inline_dir, fixups, link_fixups, anchors, t0 })
+}
+
+/// The cover and the icon of a page of Notion's HTML export that are files of the export.
+fn page_pictures(p: &mut Plan, sources: &[Source], index: &Index, ids: &[(String, String)], assets: &mut Assets, notion: &[bool], refs: &mut Vec<(String, usize)>) {
+    let Some(src) = sources.get(p.src).filter(|_| notion[p.src]) else { return };
+    let mut links = Links { s: p.src, src, dir: &p.dir, index, plans: ids, assets, notion: true, vault: None };
+    let mut file = |at: &str| match links.resolve(at, false) {
+        Target::Asset { address, hash } => {
+            refs.extend(hash.map(|h| (h, 0)));
+            Some(address)
+        }
+        _ => None,
+    };
+    if let Some(at) = p.emoji.clone().filter(|e| e.contains('/')) {
+        p.emoji = file(&at);
+    }
+    let cover = p.extra.get("cover").and_then(|c| c.get("value")).and_then(Value::as_str).filter(|v| !v.starts_with("http")).map(str::to_string);
+    if let Some(at) = cover {
+        match file(&at) {
+            Some(a) => p.extra.insert("cover".into(), serde_json::json!({"kind": "image", "value": a})),
+            None => p.extra.remove("cover"),
+        };
+    }
 }
 
 /// A canvas of a Folio export: its page cards point at the pages' new ids.
@@ -1775,6 +1894,11 @@ fn commit_inner(store: &mut Store, mut prep: Prepared, limits: &Limits, progress
             if ex.contains(PENDING) {
                 b.extra = serde_json::from_str(&patch(&ex, &addr))?;
             }
+        }
+        page.emoji = page.emoji.take().map(|e| patch(&e, &addr)).filter(|e| !e.is_empty());
+        if page.extra.get("cover").is_some_and(|c| c.to_string().contains(PENDING)) {
+            let c: Value = serde_json::from_str(&patch(&page.extra["cover"].to_string(), &addr))?;
+            if c["value"] == "" { page.extra.remove("cover") } else { page.extra.insert("cover".into(), c) };
         }
         page.attachment_refs = std::mem::take(&mut page.attachment_refs)
             .into_iter()

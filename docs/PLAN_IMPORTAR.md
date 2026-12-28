@@ -5,7 +5,7 @@ Pedido por el dueño el 2026-12-28: mejorar Notion, «el más usado», y poder i
 | Paso | Qué | Estado |
 |---|---|---|
 | 1 | ZIP «Markdown y CSV» de Notion, sin las pérdidas que tenía | Hecho (2026-12-28) |
-| 2 | ZIP en HTML de Notion | Sin hacer: falta una exportación real en HTML para comprobar el formato |
+| 2 | ZIP en HTML de Notion | Hecho (2026-12-28), comprobado con la exportación real del dueño; es el que recomienda Folio |
 | 3 | Evernote (`.enex`) | Hecho (2026-12-28); sin probar con una exportación real |
 | 4 | Conectar con Notion por su API, sin ZIP | Sin hacer; antes, maqueta |
 | 5 | Word (`.docx`, también Google Docs), Google Keep (Takeout), Trello (JSON) | Sin hacer |
@@ -31,10 +31,18 @@ Comprobado con la exportación real del dueño, contando solo cantidades (`FOLIO
 
 Lo que ese ZIP no trae: vistas y filtros, tipos de propiedad (se deducen), colores, columnas, portadas, iconos y fechas de creación.
 
-## 2. El ZIP de HTML
+## 2. El ZIP de HTML (hecho)
 
-Trae el tipo de cada propiedad y, si se marca, los comentarios (<https://www.notion.com/help/export-your-content>). Hoy se lee como una página web
-cualquiera y pierde avisos, columnas, casillas, propiedades y bases de datos.
+`crates/interop/src/notion_html.rs` lee cada página (`Título <id>.html`); los CSV, las carpetas y los espacios de equipo son los mismos que en el de
+Markdown y siguen el mismo camino. Trae de más: desplegables (también los títulos que pliegan, como desplegable grande), columnas, índice, colores de
+fondo, portadas, iconos (los de Notion, como el emoji más parecido), descripción, comentarios (al final de la página, en un desplegable) y el **tipo de
+cada propiedad**, que ya no se deduce.
+
+- Las columnas de Folio son dos o tres y sin imágenes ni enlaces a archivos dentro: las que no caben quedan una debajo de otra, y se dice.
+- Se pierden los colores de letra. Las bases de datos siguen sin sus vistas ni sus filtros: no vienen en ningún ZIP.
+- Con las dos exportaciones reales del dueño, las mismas 225 páginas, 22 bases de datos y 160 filas. Sin ver en una exportación real: ecuaciones, marcadores
+  web, relaciones y los comentarios dentro del texto.
+- De paso, en los dos ZIP: la carpeta de subpáginas de dos páginas con el mismo título (`Título 1ab8-8110`) va con la suya.
 
 ## 3. Evernote (hecho)
 
@@ -50,7 +58,7 @@ cualquiera y pierde avisos, columnas, casillas, propiedades y bases de datos.
 
 ## 4. La API de Notion
 
-- Maqueta (con «¿De dónde vienes?»): `crates/ui/mockup/importar/`, pendiente de que la valide el dueño.
+- Maqueta (con «¿De dónde vienes?»): `crates/ui/mockup/importar/`, aprobada por el dueño (2026-12-28).
 - Una opción aparte; el ZIP se queda. El dueño aceptó que esta parte use internet (2026-12-28): «Nada se descarga de internet» solo valdrá para los ficheros.
 - El usuario pega un token personal, que va al llavero. En los planes gratis y Business, por defecto solo los crean los propietarios del espacio
   (<https://developers.notion.com/guides/connections-and-tokens/personal-access-tokens>).

@@ -67,6 +67,35 @@ pub(crate) fn looks_like_path(p: &str) -> bool {
     !p.is_empty() && !p.contains(char::is_whitespace) && (p.contains('/') || p.contains("%20")) && !p.starts_with("http://") && !p.starts_with("https://")
 }
 
+/// The path of a page or a database of the export (`.md` or, in the HTML one, `.html`).
+pub(crate) fn page_path(p: &str) -> bool {
+    p.ends_with(".md") || p.ends_with(".csv") || (p.ends_with(".html") && crate::notion_html::is_page(&crate::names::decode_percent(p.rsplit('/').next().unwrap_or(p))))
+}
+
+/// The types of the properties by their name in lowercase, where the export says them (the HTML one).
+pub(crate) type Types = std::collections::HashMap<String, &'static str>;
+
+/// The type of a page property for one of Notion's. `None`: whatever its values look like.
+pub(crate) fn type_of(notion: &str) -> Option<&'static str> {
+    Some(match notion {
+        "text" | "rich_text" | "email" | "phone_number" => "text",
+        "person" | "people" | "created_by" | "last_edited_by" => "people",
+        "select" => "select",
+        "status" => "status",
+        "multi_select" => "multi_select",
+        "number" => "number",
+        "date" | "created_time" | "last_edited_time" => "date",
+        "checkbox" => "checkbox",
+        "url" => "url",
+        _ => return None,
+    })
+}
+
+/// Words, whatever they look like.
+pub(crate) fn wordy(ty: &str) -> bool {
+    matches!(ty, "text" | "people" | "select" | "status" | "multi_select")
+}
+
 /// `Title (path.md), Other (path.md)` → (`Title, Other`, true): the links Notion appends to the
 /// titles of a relation. Values without them come back unchanged.
 pub(crate) fn strip_links(v: &str) -> (String, bool) {
@@ -76,7 +105,7 @@ pub(crate) fn strip_links(v: &str) -> (String, bool) {
     while let Some(i) = rest.find(" (") {
         let after = &rest[i + 2..];
         match after.find(')') {
-            Some(j) if !after[..j].contains(char::is_whitespace) && (after[..j].ends_with(".md") || after[..j].ends_with(".csv")) => {
+            Some(j) if !after[..j].contains(char::is_whitespace) && page_path(&after[..j]) => {
                 out.push_str(&rest[..i]);
                 rest = &after[j + 1..];
                 found = true;
@@ -277,7 +306,7 @@ impl Schema {
     /// property names as the row pages list them (the page order wins over the CSV's, which can
     /// be alphabetical; columns no page lists follow in the CSV's order). `id_prefix` makes the
     /// property ids, the same for every row of the database.
-    pub(crate) fn build(header: &[String], rows: &[Vec<String>], order: &[String], id_prefix: &str) -> Schema {
+    pub(crate) fn build(header: &[String], rows: &[Vec<String>], order: &[String], id_prefix: &str, types: &Types) -> Schema {
         let n = header.len();
         let column = |c: usize| -> Vec<String> { rows.iter().filter_map(|r| r.get(c)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect() };
         // Clean what the type deduction cannot read: relation links, file paths, slash dates.
@@ -291,13 +320,14 @@ impl Schema {
                 kinds[c] = Kind::Relation;
             } else if !vals.is_empty() && vals.iter().all(|v| files_value(v).is_some()) {
                 kinds[c] = Kind::Files;
-            } else if is_people(name) {
+            } else if types.get(&name.to_lowercase()).map_or_else(|| is_people(name), |t| *t == "people") {
                 kinds[c] = Kind::People;
             }
             dmys[c] = crate::notion_rows::day_first(vals.iter().map(String::as_str));
             for r in clean_rows.iter_mut() {
                 if let Some(cell) = r.get_mut(c) {
                     if kinds[c] == Kind::Plain
+                        && !types.get(&name.to_lowercase()).is_some_and(|t| wordy(t))
                         && let Some(iso) = slash_date(cell, dmys[c])
                     {
                         *cell = iso;
@@ -314,7 +344,10 @@ impl Schema {
             }
             let p = &db.properties[c];
             let vals = column(c);
+            // What the export says; of a date or a number, only when its values read as one.
+            let told = types.get(&name.to_lowercase()).copied().filter(|t| kinds[c] == Kind::Plain && (wordy(t) || vals.is_empty()));
             let (ty, mut options): (&'static str, Vec<String>) = match (kinds[c], p.ty) {
+                _ if let Some(t) = told => (t, Vec::new()),
                 (Kind::Plain, PropType::Number) => ("number", Vec::new()),
                 (Kind::Plain, PropType::Date) => ("date", Vec::new()),
                 (Kind::Plain, PropType::Checkbox) => ("checkbox", Vec::new()),
@@ -327,10 +360,17 @@ impl Schema {
                 }
                 _ => ("text", Vec::new()),
             };
-            if ty == "status" {
+            if ty == "status" || told.is_some_and(|t| t == "select") {
                 for v in &vals {
                     if !options.contains(v) {
                         options.push(v.clone());
+                    }
+                }
+            }
+            if told == Some("multi_select") {
+                for v in vals.iter().flat_map(|v| split_multi(v)) {
+                    if !options.contains(&v) {
+                        options.push(v);
                     }
                 }
             }
@@ -469,7 +509,7 @@ mod tests {
             s(&["B", "Done", "Nate", "April 13, 2024", "Marketing", "", "Yes", "", "", ""]),
             s(&["C", "Done", "Sohrab", "", "Branding", "Camp (P/Camp%20x.md)", "No", "2", "", ""]),
         ];
-        let sc = Schema::build(&header, &rows, &s(&["Assignee", "Status"]), "n");
+        let sc = Schema::build(&header, &rows, &s(&["Assignee", "Status"]), "n", &Types::new());
         let tys: Vec<(&str, &str)> = sc.cols.iter().map(|c| (c.name.as_str(), c.ty)).collect();
         assert_eq!(
             tys,
