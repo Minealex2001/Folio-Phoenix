@@ -75,3 +75,18 @@ Una ventana propia (`WindowKind::PopUp`) con la píldora de la maqueta; abajo en
   de mentira; sin probar con un buscador ni con Gemini Nano de verdad.
 - **Ordenador**: la tarjeta de internet y «Cómo escribo a cada persona» (memoria de Quill), hechas y vistas en Linux (Xvfb). La ciudad es la de «El tiempo».
   Lo demás del ordenador, sin hacer.
+
+### «Oye Quill»: medido (2026-12-28), sin enlazar a ningún ajuste
+
+Motor en `folio_meeting::wake` (tres ficheros, 26,5 MB; en el ordenador, dentro del trabajador de reuniones, protocolo 10). Cifras, modelo y licencia en
+`crates/meeting/eval/2026-12-28/oye-quill.md`. Con voces sintéticas que no se usaron para ajustarlo: 66 % sola, 90 % con una orden detrás; 0,7 falsos avisos por
+hora de lectura en español. No llega al 85 % puesto como mínimo: decide el dueño. Windows, macOS y Android, sin compilar.
+
+Android, investigado y sin probar en un teléfono: servicio en primer plano de tipo `microphone`, encendido con Folio a la vista y con «Parar» en su notificación.
+- No arranca solo tras reiniciar (14+): lo enciende una notificación que se toca
+  ([restricciones](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)).
+- Abrir la ventana desde el fondo pide `SYSTEM_ALERT_WINDOW`, que el papel de asistente concede desde Android 12
+  ([documentación](https://developer.android.com/guide/components/activities/background-starts)); en 10 y 11 hay que pedirlo.
+- El punto del micrófono se ve siempre (12+). En una llamada, o si otra aplicación visible graba, se oye silencio
+  ([micrófono compartido](https://developer.android.com/media/platform/sharing-audio-input)); en Android 9, no ofrecerlo.
+- `VoiceInteractionService` solo sustituye al reconocedor del teléfono en Android 10 y 11; desde 12 sería la vía para escuchar tras reiniciar sin tocar nada.
