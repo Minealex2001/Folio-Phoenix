@@ -635,7 +635,7 @@ private fun ColumnScope.Towns(a: Assistant, text: String, pick: (City) -> Unit) 
 
 /** A chip under an answer. */
 @Composable
-private fun Src(icon: String, text: String, onClick: () -> Unit) = Row(Modifier.heightIn(min = 40.dp).clip(CircleShape).background(colors.raised).clickable(role = Role.Button, onClick = onClick).padding(start = 11.dp, end = 13.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+private fun Src(icon: String, text: String, onClick: () -> Unit) = Row(Modifier.heightIn(min = 40.dp).clip(CircleShape).background(colors.chip).clickable(role = Role.Button, onClick = onClick).padding(start = 11.dp, end = 13.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
     Glyph(icon, null, size = 16.dp, tint = colors.accent)
     Text(text, Modifier.widthIn(max = 220.dp), colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp))
 }
