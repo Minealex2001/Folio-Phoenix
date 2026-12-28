@@ -157,6 +157,7 @@ class Wake : BroadcastReceiver() {
                 // The texts are in its language once it is there.
                 app.folio
                 app.reminders.wake()
+                if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) app.oye.remind()
             } finally {
                 done.finish()
             }

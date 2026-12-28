@@ -106,3 +106,6 @@ quillui-memory-warn = Hemendik ikasteko ({ $what }), Quillek haren testua { $pro
 quillui-memory-warn-send = Bidali hona: { $provider }
 quillui-memory-deleted = Oroitzapena ezabatu da. Quillek ez du gehiago erabiltzen.
 quillui-memory-options = Memoriaren aukerak
+quillui-memory-reach = Nola idazten diodan bakoitzari
+quillui-memory-reach-desc = Aukeratzen duzun lehen aldian gordetzen da
+quillui-memory-reach-forget = Ahaztu

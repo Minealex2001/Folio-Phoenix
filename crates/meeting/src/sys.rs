@@ -76,6 +76,8 @@ mod imp {
 
     // SAFETY: a job handle can be used from any thread.
     unsafe impl Send for KillJob {}
+    // SAFETY: as above, and `&KillJob` only assigns processes to it.
+    unsafe impl Sync for KillJob {}
 
     impl KillJob {
         pub fn new() -> Option<Self> {

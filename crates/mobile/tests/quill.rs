@@ -440,8 +440,9 @@ fn the_memory_is_seen_and_mended() {
 fn the_web_is_off_until_it_is_chosen() {
     let p = phone();
     let w = p.folio.quill_web();
-    assert!(!w.on && w.engine.is_none() && w.engines[0].id.is_none() && w.engines.len() > 5);
-    // Off, it has nothing to look with.
+    assert!(!w.on && !w.asked && w.engine.is_none() && w.engines[0].id.is_none() && w.engines.len() > 5);
+    // Off, it has nothing to look with (undecided it asks: `quill_web.rs`).
+    p.folio.set_quill_web(false, None, String::new(), None).unwrap();
     p.model(r#"fake-tool:read_web:{"url":"http://127.0.0.1:9/"}"#);
     let t = ask(&p.chat(None, false), "Lee eso", None);
     assert!(t.steps.iter().all(|s| s.look != StepLook::Done) && !t.left, "{t:?}");
@@ -681,4 +682,38 @@ fn a_provider_may_have_several_keys() {
     assert!(of("Familia").now && of("Familia").ready && see().len() == 1);
     let kept: Vec<Vec<u8>> = p.safe.0.lock().unwrap().values().cloned().collect();
     assert!(kept.contains(&home.into_bytes()) && !kept.contains(&work.into_bytes()));
+}
+
+#[test]
+fn a_person_is_asked_about_once() {
+    let p = phone();
+    assert!(p.folio.quill_reach().is_empty() && p.folio.quill_reach_of("Ana".into()).is_none());
+    let ana = QuillReach { name: "Ana López".into(), number: Some("+34 600 000 000".into()), via: Via::WhatsApp };
+    p.folio.set_quill_reach(ana.clone()).unwrap();
+    assert_eq!(p.folio.quill_reach_of("ana lopez".into()), Some(ana.clone()));
+    p.folio.set_quill_reach(QuillReach { via: Via::Telegram, ..ana.clone() }).unwrap();
+    assert_eq!(p.folio.quill_reach().len(), 1);
+    assert!(p.folio.set_quill_reach(QuillReach { name: " ".into(), ..ana.clone() }).is_err());
+    // It is there the next time the app opens.
+    let (safe, dir) = (p.safe.clone(), p.dir.path().to_str().unwrap().to_string());
+    let Phone { dir: _kept, folio, nb, .. } = p;
+    drop((folio, nb));
+    let again = Folio::new(dir, "es".into(), "Pixel".into(), safe, Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    assert_eq!(again.quill_reach(), [QuillReach { via: Via::Telegram, ..ana }]);
+    again.forget_quill_reach("Ana López".into()).unwrap();
+    assert!(again.quill_reach_of("Ana López".into()).is_none());
+}
+
+#[test]
+fn the_city_is_only_a_name_and_is_not_kept() {
+    let p = phone();
+    assert_eq!(p.folio.quill_city(), None);
+    p.folio.set_quill_city(Some(" Valencia ".into()));
+    assert_eq!(p.folio.quill_city().as_deref(), Some("Valencia"));
+    p.folio.set_quill_city(Some(String::new()));
+    assert_eq!(p.folio.quill_city().as_deref(), Some(""), "she would rather not say");
+    let near = city_near(39.47, -0.38).unwrap();
+    assert_eq!(near.name, "Valencia");
+    assert!(city_near(0.0, -140.0).is_none(), "in the middle of the sea");
+    assert!(!std::fs::read_to_string(p.dir.path().join("quill.json")).unwrap_or_default().contains("Valencia"));
 }

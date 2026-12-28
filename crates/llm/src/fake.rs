@@ -291,7 +291,10 @@ impl ChatProvider for FakeProvider {
         // Rounds of tool calls since the last user message (the agent loop's rounds of this turn).
         let last_user = req.messages.iter().rposition(|m| m.role == Role::User).map_or(0, |i| i + 1);
         let rounds = req.messages[last_user..].iter().filter(|m| m.role == Role::Assistant && !m.tool_calls.is_empty()).count();
+        // Like the real ones, whoever searches by itself does it inside its answer: nobody else is asked for it.
+        let searched = req.native_web_search && ProviderKind::Fake.native_web_search().is_some();
         let calls = match &self.script {
+            FakeScript::Tools(calls) if searched && calls.iter().all(|c| c.name == "web_search") => None,
             FakeScript::Tools(calls) if offered && rounds == 0 => Some(calls),
             FakeScript::ToolLoop(calls) if offered => Some(calls),
             _ => None,
@@ -347,7 +350,6 @@ impl ChatProvider for FakeProvider {
             FakeScript::Say(text) => self.stream(text, cancel, started, &mut ttft, on_event)?,
             FakeScript::Tools(_) => self.stream(&Self::answer_after_tools(&req.messages), cancel, started, &mut ttft, on_event)?,
         };
-        let searched = req.native_web_search && ProviderKind::Fake.native_web_search().is_some();
         Ok(ChatDone {
             usage: Some(Usage { prompt_tokens, completion_tokens, ..Default::default() }),
             ttft_ms: ttft,

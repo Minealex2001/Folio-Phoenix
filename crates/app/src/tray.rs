@@ -16,6 +16,10 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 pub enum Cmd {
     Show,
     Search,
+    /// Quill over any program (`assist`), from the menu or its shortcut.
+    Quill,
+    /// «Oye Quill», on or off.
+    Oye,
     NewMeeting,
     Lock,
     StopRecording,
@@ -51,6 +55,8 @@ pub const ID_MEETING: usize = 1003;
 pub const ID_STOP: usize = 1004;
 pub const ID_LOCK: usize = 1005;
 pub const ID_QUIT: usize = 1006;
+pub const ID_QUILL: usize = 1007;
+pub const ID_OYE: usize = 1008;
 
 /// The command for a menu id.
 pub fn command_for(id: usize) -> Option<Cmd> {
@@ -59,6 +65,8 @@ pub fn command_for(id: usize) -> Option<Cmd> {
         ID_SEARCH => Cmd::Search,
         ID_MEETING => Cmd::NewMeeting,
         ID_STOP => Cmd::StopRecording,
+        ID_QUILL => Cmd::Quill,
+        ID_OYE => Cmd::Oye,
         ID_LOCK => Cmd::Lock,
         ID_QUIT => Cmd::Quit,
         _ => return None,
@@ -74,11 +82,21 @@ pub struct State {
     pub recording: bool,
     /// The open notebook is encrypted, unlocked, and nothing stops it from locking now.
     pub can_lock: bool,
+    /// Quill can be asked over any program.
+    pub quill: bool,
+    /// «Oye Quill» is on. `None`: it cannot be switched from here.
+    pub oye: Option<bool>,
 }
 
 /// The menu entries for a state: (id, label, enabled); `None` is a separator.
 pub fn menu_items(s: State) -> Vec<Option<(usize, &'static str, bool)>> {
     let mut v = vec![Some((ID_OPEN, folio_i18n::tr_static!("shell-tray-open"), true)), Some((ID_SEARCH, folio_i18n::tr_static!("shell-tray-search"), s.notebook))];
+    if s.quill {
+        v.insert(1, Some((ID_QUILL, folio_i18n::tr_static!("assist-pc-menu"), true)));
+        if let Some(on) = s.oye {
+            v.insert(2, Some((ID_OYE, if on { folio_i18n::tr_static!("assist-pc-oye-stop") } else { folio_i18n::tr_static!("assist-pc-oye-start") }, true)));
+        }
+    }
     if s.recording {
         v.push(Some((ID_STOP, folio_i18n::tr_static!("shell-tray-stop-recording"), true)));
     } else {
@@ -901,12 +919,17 @@ mod tests {
 
     #[test]
     fn the_menu_offers_what_can_be_done_now() {
-        let idle = State { notebook: true, recording: false, can_lock: false };
+        let idle = State { notebook: true, recording: false, can_lock: false, quill: false, oye: None };
         assert_eq!(labels(idle), ["Abrir Folio", "Buscar…", "Nueva reunión", "-", "Salir de Folio"]);
         let rec = State { recording: true, ..idle };
         assert_eq!(labels(rec), ["Abrir Folio", "Buscar…", "Detener la grabación", "-", "Salir de Folio"]);
         let enc = State { can_lock: true, ..idle };
         assert_eq!(labels(enc), ["Abrir Folio", "Buscar…", "Nueva reunión", "-", "Bloquear ahora", "-", "Salir de Folio"]);
+        let quill = State { quill: true, ..State::default() };
+        assert_eq!(labels(quill)[1], "Preguntar a Quill");
+        assert!(menu_items(quill)[1].is_some_and(|i| i.2), "also with no notebook");
+        assert_eq!(labels(State { oye: Some(true), ..quill })[2], "No escuchar «Oye Quill»");
+        assert_eq!(labels(State { oye: Some(false), ..quill })[2], "Escuchar «Oye Quill»");
         // without a notebook (locked, first run) search and meetings are greyed, not hidden
         let none = State::default();
         let items = menu_items(none);
@@ -918,7 +941,7 @@ mod tests {
 
     #[test]
     fn every_menu_id_maps_to_its_command() {
-        for (id, c) in [(ID_OPEN, Cmd::Show), (ID_SEARCH, Cmd::Search), (ID_MEETING, Cmd::NewMeeting), (ID_STOP, Cmd::StopRecording), (ID_LOCK, Cmd::Lock), (ID_QUIT, Cmd::Quit)] {
+        for (id, c) in [(ID_OPEN, Cmd::Show), (ID_QUILL, Cmd::Quill), (ID_OYE, Cmd::Oye), (ID_SEARCH, Cmd::Search), (ID_MEETING, Cmd::NewMeeting), (ID_STOP, Cmd::StopRecording), (ID_LOCK, Cmd::Lock), (ID_QUIT, Cmd::Quit)] {
             assert_eq!(command_for(id), Some(c));
         }
         assert_eq!(command_for(0), None);

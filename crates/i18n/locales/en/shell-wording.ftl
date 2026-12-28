@@ -46,6 +46,7 @@ shell-wording-show-folder-linux = Open folder
 shell-wording-key-shift = Shift
 shell-wording-key-delete = Del
 shell-wording-key-enter = Enter
+shell-wording-key-space = Space
 shell-wording-key-click = click
 shell-wording-key-or-drag = or drag
 shell-wording-key-ctrl = Ctrl

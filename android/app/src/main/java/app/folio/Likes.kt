@@ -106,13 +106,48 @@ class Likes(c: Context) {
     /** What was said goes when the person stops speaking. */
     var sendAtEnd by mutableStateOf(kept.getBoolean("send-at-end", true))
         private set
-    var aloud by mutableStateOf(kept.getBoolean("aloud", false))
+    /** When what is answered is said aloud: `spoken` (if it was asked so), `always` or `never`. */
+    var aloud by mutableStateOf(kept.getString("say", null) ?: if (!kept.contains("aloud")) "spoken" else if (kept.getBoolean("aloud", false)) "always" else "never")
+        private set
+    /** The name Android gives to a voice. Empty: its own choice. */
+    var voice by mutableStateOf(kept.getString("voice", "")!!)
+        private set
+    /** `slow`, `normal` or `fast`. */
+    var pace by mutableStateOf(kept.getString("pace", "normal")!!)
+        private set
+    /** Once it has answered, it listens again. */
+    var goesOn by mutableStateOf(kept.getBoolean("goes-on", true))
+        private set
+    var sounds by mutableStateOf(kept.getBoolean("sounds", true))
+        private set
+    var buzzes by mutableStateOf(kept.getBoolean("buzzes", true))
+        private set
+    /** A «yes» sends a message; if not, only a press of its button. */
+    var bySaying by mutableStateOf(kept.getBoolean("by-saying", true))
+        private set
+    /** Where the person is, for what is near: `here`, `weather` (its city), `none`, or a city as the core writes it. */
+    var whereabouts by mutableStateOf(kept.getString("whereabouts", "weather")!!)
+        private set
+    /** Whether the recogniser of this phone takes the sound from Folio (`Voice`). */
+    var ownMic by mutableStateOf(kept.getBoolean("own-mic", true))
         private set
     /** With the phone locked, tasks and events can be added. Nothing is read. */
     var lockedNotes by mutableStateOf(kept.getBoolean("locked-notes", true))
         private set
+    /** It listens for «Oye Quill». Only on this phone. */
+    var oye by mutableStateOf(kept.getBoolean("oye", false))
+        private set
+    fun oye(v: Boolean) { oye = v; keep("oye", v) }
     fun sendAtEnd(v: Boolean) { sendAtEnd = v; keep("send-at-end", v) }
-    fun aloud(v: Boolean) { aloud = v; keep("aloud", v) }
+    fun aloud(v: String) { aloud = v; keep("say", v) }
+    fun voice(v: String) { voice = v; keep("voice", v) }
+    fun pace(v: String) { pace = v; keep("pace", v) }
+    fun goesOn(v: Boolean) { goesOn = v; keep("goes-on", v) }
+    fun sounds(v: Boolean) { sounds = v; keep("sounds", v) }
+    fun buzzes(v: Boolean) { buzzes = v; keep("buzzes", v) }
+    fun bySaying(v: Boolean) { bySaying = v; keep("by-saying", v) }
+    fun whereabouts(v: String) { whereabouts = v; keep("whereabouts", v) }
+    fun ownMic(v: Boolean) { ownMic = v; keep("own-mic", v) }
     fun lockedNotes(v: Boolean) { lockedNotes = v; keep("locked-notes", v) }
 
     /** The calendar where the last event went. */

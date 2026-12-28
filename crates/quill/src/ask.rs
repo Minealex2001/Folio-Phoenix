@@ -40,11 +40,15 @@ pub struct AskOptions {
     pub agent_folio: bool,
     /// Let the provider search the web by itself in this turn (`ChatRequest::native_web_search`; Claude, the fake).
     pub native_web_search: bool,
+    /// The city of what is asked, only its name, for whoever searches the web ([`crate::prompt::web_tool_rules`]).
+    pub city: Option<String>,
+    /// What the question itself already carries that cannot give orders (a text copied from another program).
+    pub taint: Taint,
 }
 
 impl Default for AskOptions {
     fn default() -> Self {
-        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new(), own: String::new(), mode: "", agent_tools: false, agent_folio: false, native_web_search: false }
+        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new(), own: String::new(), mode: "", agent_tools: false, agent_folio: false, native_web_search: false, city: None, taint: Taint::NONE }
     }
 }
 
@@ -208,11 +212,11 @@ pub async fn answer_with_tools_later(
     {
         sys.content.insert_str(at + crate::prompt::tool_rules().len(), &format!("\n{}", crate::prompt::external_tool_rules()));
     }
-    if tools.iter().any(|t| crate::web::is_web(&t.name))
+    if (opts.native_web_search || tools.iter().any(|t| crate::web::is_web(&t.name)))
         && let Some(sys) = messages.first_mut().filter(|m| m.role == folio_llm::Role::System)
         && let Some(at) = sys.content.find(&crate::prompt::tool_rules())
     {
-        sys.content.insert_str(at + crate::prompt::tool_rules().len(), &format!("\n{}", crate::prompt::web_tool_rules()));
+        sys.content.insert_str(at + crate::prompt::tool_rules().len(), &format!("\n{}", crate::prompt::web_tool_rules(opts.city.as_deref(), opts.native_web_search)));
     }
     let summary = opts.summary.as_deref().map(crate::budget::summary_block).unwrap_or_default();
     let input = TurnInput {
@@ -225,7 +229,7 @@ pub async fn answer_with_tools_later(
             ..Default::default()
         },
         sources: sources.to_vec(),
-        taint: Taint::default(),
+        taint: opts.taint,
         read_only_system: Some(system_prompt(today) + &crate::prompt::own_block(&opts.own) + &crate::prompt::profile_block(&opts.profile) + &summary + opts.mode),
     };
     run_turn_later(provider, &input, tools, host, cancel, on_token, on_event).await

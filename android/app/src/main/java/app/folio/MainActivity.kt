@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         (application as FolioPhone).front = true
+        (application as FolioPhone).oye.front()
         phone.back()
     }
 

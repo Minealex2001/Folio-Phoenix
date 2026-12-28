@@ -216,7 +216,7 @@ fn answers(id: &str, opts: &CardOpts, danger: bool, always_hint: &str, why: Opti
     };
     acts = acts.child(row("third", IconName::X, &third_label, third_hint, false, true).on_click(ans(third)));
     if let Some(why) = why {
-        acts = acts.child(div().flex().items_start().gap(t.space_1_5).pt(t.space_0_5).text_size(t.text_xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child(div().pt(px(2.)).child(Icon::new(IconName::Info).size(t.icon_xs).color(t.text_faint))).child(div().flex_1().child(why)));
+        acts = acts.child(div().flex().items_start().gap(t.space_1_5).pt(t.space_0_5).text_size(t.text_xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child(div().pt(px(2.)).child(Icon::new(IconName::Info).size(t.icon_xs).color(t.text_faint))).child(div().flex_1().min_w_0().child(why)));
     }
     acts.into_any_element()
 }
@@ -338,6 +338,45 @@ pub fn external_card(id: &str, ask: &super::host::ExtAsk, opts: &CardOpts, t: &T
     // the warning above says what the app declares; the answers keep their usual look (no «borrar» wording: Folio
     // does not know what the tool does)
     card = card.child(answers(id, opts, false, &tr!("quillset-perm-ext-always-hint"), why, t, on_answer));
+    slide_in(card, SharedString::from(format!("{id}-in")), t, Edge::Bottom, px(6.), t.motion_slow).into_any_element()
+}
+
+/// The card of the internet, the first time something needs it: what is searched for, who gets it and two answers.
+pub fn web_card(id: &str, ask: &super::host::WebAsk, t: &Tokens, on_answer: OnAnswer) -> AnyElement {
+    let (yes, no) = (on_answer.clone(), on_answer);
+    let card = div()
+        .flex()
+        .flex_col()
+        .gap(t.space_2)
+        .p(t.space_3)
+        .rounded(t.radius_lg)
+        .bg(t.surface_raised)
+        .border_1()
+        .border_color(t.border_strong)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(t.space_2_5)
+                .child(div().flex_none().size(px(28.)).rounded(t.radius_md).bg(t.accent_soft).flex().items_center().justify_center().child(Icon::new(IconName::Globe).size(t.icon_sm).color(t.accent_text)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_md).text_color(t.text_strong).child(if ask.page { tr!("quillcore-web-ask-page") } else { tr!("quillcore-web-ask") }))
+                        .child(div().truncate().text_size(t.text_xs).text_color(t.text_faint).child(ask.to.clone())),
+                ),
+        )
+        .child(div().px(t.space_2_5).py(t.space_1_5).rounded(t.radius_md).bg(t.surface_sunken).border_1().border_color(t.border).text_size(t.text_sm).text_color(t.text).child(ask.text.clone()))
+        .child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillcore-web-ask-note")))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(t.space_2)
+                .child(Button::new(SharedString::from(format!("{id}-yes")), tr!("quillset-cloud-allow")).sm().primary().on_click(move |_, w, cx| yes(Decision::AllowOnce, w, cx)))
+                .child(Button::new(SharedString::from(format!("{id}-no")), tr!("quillset-cloud-not-now")).sm().ghost().on_click(move |_, w, cx| no(Decision::No, w, cx))),
+        );
     slide_in(card, SharedString::from(format!("{id}-in")), t, Edge::Bottom, px(6.), t.motion_slow).into_any_element()
 }
 

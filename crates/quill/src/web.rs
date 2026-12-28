@@ -22,6 +22,21 @@ pub fn is_web(name: &str) -> bool {
     name == T_WEB_SEARCH || name == T_READ_WEB
 }
 
+/// Whether the model says that what it searches for depends on where the user is, and it does not know.
+pub fn needs_place(call: &ToolCall) -> bool {
+    call.name == T_WEB_SEARCH && matches!(call.arguments.get("needs_place"), Some(Value::Bool(true)))
+}
+
+/// The same call, near `city` unless it already says so.
+pub fn near(call: &ToolCall, city: &str) -> ToolCall {
+    let mut call = call.clone();
+    let (city, q) = (city.trim(), call.arguments.get("query").and_then(Value::as_str).unwrap_or("").trim().to_string());
+    if !city.is_empty() && !q.is_empty() && !folio_core::fold(&q).contains(&folio_core::fold(city)) {
+        call.arguments["query"] = json!(format!("{q} {city}"));
+    }
+    call
+}
+
 /// The tools a turn offers: `read_web` always (once the web is on), `web_search` only with a search engine.
 pub fn specs(search: bool) -> Vec<ToolSpec> {
     let mut v = Vec::new();
@@ -29,11 +44,12 @@ pub fn specs(search: bool) -> Vec<ToolSpec> {
         v.push(ToolSpec {
             name: T_WEB_SEARCH.into(),
             description: "Searches the internet with the search engine the user chose. Returns titles, addresses and snippets; \
-to read a whole page use read_web with its address. Use it only if the notebook is not enough to answer."
+answer from the snippets when they say it, and read a page with read_web only if they do not. Use it only if the notebook is not enough to answer."
                 .into(),
             parameters: json!({"type": "object", "properties": {
                 "query": {"type": "string", "description": "What to search for, as keywords."},
-                "limit": {"type": "integer", "description": "1-10; default 6."}
+                "limit": {"type": "integer", "description": "1-10; default 6."},
+                "needs_place": {"type": "boolean", "description": "true if the answer depends on the user's city and you do not know it."}
             }, "required": ["query"]}),
         });
     }

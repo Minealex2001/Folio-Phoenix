@@ -46,6 +46,7 @@ shell-wording-show-folder-linux = Abrir o cartafol
 shell-wording-key-shift = Maiús
 shell-wording-key-delete = Supr
 shell-wording-key-enter = Intro
+shell-wording-key-space = Espazo
 shell-wording-key-click = clic
 shell-wording-key-or-drag = ou arrastra
 shell-wording-key-ctrl = Ctrl

@@ -82,7 +82,7 @@ fun DictateSheet(onClose: () -> Unit, onDone: (String) -> Unit) {
     fun listen() { voice.second(words.trim()); why = null; hearing = true; voice.first.start() }
     val may = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) listen() else { hearing = false; why = tr("mobile-assist-no-mic") } }
     LaunchedEffect(Unit) { may.launch(Manifest.permission.RECORD_AUDIO) }
-    DisposableEffect(Unit) { onDispose { voice.first.stop() } }
+    DisposableEffect(Unit) { app.oye.hold("dictate", true); onDispose { voice.first.stop(); app.oye.hold("dictate", false) } }
     Sheet(onClose) {
         Column(Modifier.imePadding()) {
             Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {

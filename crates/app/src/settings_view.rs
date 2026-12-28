@@ -1002,6 +1002,7 @@ impl SettingsView {
                 let body = match page {
                     crate::quill::SettingsPage::Apps => crate::quill::settings_mcp::section(cx),
                     crate::quill::SettingsPage::External => crate::quill::settings_ext_mcp::section(cx),
+                    crate::quill::SettingsPage::Computer => crate::assist::settings::section(cx),
                     _ => crate::quill::settings_pane(cx),
                 };
                 SettingsSection::new(page.label()).child(body).into_any_element()

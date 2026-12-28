@@ -177,6 +177,19 @@ pub struct Chat {
     pub meeting: Option<String>,
     /// Another device changed it while an answer was being written here.
     pub stale: bool,
+    /// One of its questions carries a text copied from another program, and its next ones read it again.
+    pub copied: bool,
+}
+
+impl Chat {
+    /// What its questions already carry that cannot give orders: another app's data, as what a tool of one returns.
+    fn taint(&self) -> folio_quill::tools::Taint {
+        if self.copied { folio_quill::tools::Taint::app() } else { folio_quill::tools::Taint::NONE }
+    }
+
+    pub(crate) fn has(&self, turn: u64) -> bool {
+        self.turns.iter().any(|t| t.id == turn)
+    }
 }
 
 struct Running {
@@ -205,6 +218,8 @@ pub struct ConsentAsk {
 pub enum AfterConsent {
     /// Send this question (from this surface).
     Ask(String, Surface),
+    /// The same, of the assistant over other programs: asked there, not in Folio.
+    Apart(String),
     /// Run the set-up flow's test.
     Test,
     /// A request from inside the editor (`inline.rs`): the page waiting for it sends it once accepted.
@@ -317,11 +332,17 @@ pub struct QuillHub {
     /// The conversation whose answer is still being written while another one is shown (owner, 2026-12-15:
     /// opening another conversation or starting a new one no longer stops it). Shown again from here if reopened.
     pub(crate) bg: Option<Chat>,
-    /// `bg` is being updated in `chat`'s place (no scrolling of what is on screen).
+    /// The conversation of the assistant that is over other programs (`assist/`): never the one on screen here.
+    pub(crate) apart: Option<Chat>,
+    /// `apart` is in `chat`'s place: nothing of what is on screen moves, nor is taken from its composer.
+    in_apart: bool,
+    /// `bg` (or `apart`) is being updated in `chat`'s place (no scrolling of what is on screen).
     in_bg: bool,
     pub(crate) next_turn: u64,
     // -- sheets --
     pub(crate) consent: Option<ConsentAsk>,
+    /// The question being sent may have been heard by mistake: it asks before it looks on the internet, even if it may.
+    wary: bool,
     pub(crate) consent_presence: Presence,
     /// The conversation whose row is asking «¿Borrar la conversación?».
     pub(crate) delete_target: Option<String>,
@@ -482,9 +503,12 @@ impl QuillHub {
             scroll_full: ScrollHandle::new(),
             running: None,
             bg: None,
+            apart: None,
+            in_apart: false,
             in_bg: false,
             next_turn: 1,
             consent: None,
+            wary: false,
             consent_presence: Presence::new(false),
             delete_target: None,
             setup: Default::default(),
@@ -552,6 +576,7 @@ impl QuillHub {
         }
         self.cancel(cx);
         self.bg = None;
+        self.apart = None;
         self.stop_indexer();
         self.meet_cancel_all();
         self.nb = nb;
@@ -777,14 +802,27 @@ impl QuillHub {
         }
     }
 
+    /// A turn of the conversation on screen, of the one that goes on behind or of the assistant's.
+    pub(crate) fn turn(&self, id: u64) -> Option<&UiTurn> {
+        self.chat_of(id)?.turns.iter().find(|t| t.id == id)
+    }
+
+    pub(crate) fn turn_mut(&mut self, id: u64) -> Option<&mut UiTurn> {
+        std::iter::once(&mut self.chat).chain(&mut self.bg).chain(&mut self.apart).flat_map(|c| &mut c.turns).find(|t| t.id == id)
+    }
+
+    /// The conversation a turn is in.
+    pub(crate) fn chat_of(&self, turn: u64) -> Option<&Chat> {
+        std::iter::once(&self.chat).chain(&self.bg).chain(&self.apart).find(|c| c.has(turn))
+    }
+
     pub(crate) fn busy(&self) -> bool {
         self.running.is_some() || self.ctx.compacting.is_some()
     }
 
     /// The stored conversation whose answer is being written (on screen or in the background).
     pub(crate) fn answering_conv(&self) -> Option<&str> {
-        self.running.as_ref()?;
-        if self.running_here() { self.chat.conv_id.as_deref() } else { self.bg.as_ref().and_then(|c| c.conv_id.as_deref()) }
+        self.chat_of(self.running.as_ref()?.turn)?.conv_id.as_deref()
     }
 
     /// The answer being written belongs to a conversation that is not on screen (it goes on in the background).
@@ -829,7 +867,8 @@ impl QuillHub {
         };
         if needs_consent(kind) && !self.prefs.has_consent(kind) {
             let url = (setup.kind != ProviderKind::Fake).then_some(setup.base_url);
-            self.ask_consent_to(kind, url, AfterConsent::Ask(question, surface), cx);
+            let then = if self.in_apart { AfterConsent::Apart(question) } else { AfterConsent::Ask(question, surface) };
+            self.ask_consent_to(kind, url, then, cx);
             return false;
         }
         if task == QTask::MeetingQuestions {
@@ -846,8 +885,8 @@ impl QuillHub {
     pub(crate) fn push_turn(&mut self, question: String, surface: Surface, page: Option<OpenPage>, _: &mut Context<Self>) -> u64 {
         let id = self.next_turn;
         self.next_turn += 1;
-        let images = self.take_images();
-        let plan = self.next_plan();
+        // (what is attached or chosen in the composer is of the conversation on screen)
+        let (images, plan) = if self.in_apart { Default::default() } else { (self.take_images(), self.next_plan()) };
         let open_page = page.as_ref().map(|p| p.page_id.clone());
         self.chat.turns.push(UiTurn {
             id,
@@ -916,8 +955,12 @@ impl QuillHub {
     }
 
     /// Runs `f` with the conversation that holds `turn` in `chat` (swapping the background one in if it is there).
-    /// Returns whether it was the background one.
+    /// The assistant's too. Returns whether it was the background one.
     fn with_turn_chat(&mut self, turn: u64, f: impl FnOnce(&mut Self)) -> bool {
+        if self.apart.as_ref().is_some_and(|c| c.has(turn)) {
+            self.in_apart(false, f);
+            return false;
+        }
         let in_bg = !self.chat.turns.iter().any(|t| t.id == turn) && self.bg.as_ref().is_some_and(|c| c.turns.iter().any(|t| t.id == turn));
         if in_bg {
             let mut bg = self.bg.take().unwrap_or_default();
@@ -931,6 +974,62 @@ impl QuillHub {
             f(self);
         }
         in_bg
+    }
+
+    /// Runs `f` with the assistant's conversation (a new one if `fresh`, or if there is none) in `chat`: the one on screen, its
+    /// composer and its page stay as they are.
+    fn in_apart<R>(&mut self, fresh: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+        if fresh {
+            self.leave_apart(None);
+        }
+        // (it is about nothing that is open in Folio)
+        let own = self.apart.take().unwrap_or_else(|| Chat { epoch: next_epoch(), page_off: true, ..Default::default() });
+        let shown = std::mem::replace(&mut self.chat, own);
+        let was = (self.in_bg, self.in_apart);
+        (self.in_bg, self.in_apart) = (true, true);
+        let r = f(self);
+        (self.in_bg, self.in_apart) = was;
+        self.apart = Some(std::mem::replace(&mut self.chat, shown));
+        r
+    }
+
+    /// The assistant asks, in its own conversation. `copied`: with a text of another program in it; `wary`: [`Self::wary`]. Its
+    /// turn, if it was sent.
+    pub(crate) fn ask_apart(&mut self, question: String, fresh: bool, copied: bool, wary: bool, cx: &mut Context<Self>) -> Option<u64> {
+        self.wary = wary;
+        let turn = self.in_apart(fresh, |h| {
+            h.chat.copied |= copied;
+            h.ask(question, Surface::Panel, cx).then(|| h.chat.turns.last().map(|t| t.id)).flatten()
+        });
+        self.wary = false;
+        turn
+    }
+
+    /// The assistant's next question goes to somebody else's computer, and it may: its provider.
+    pub(crate) fn apart_goes_to(&self) -> Option<ProviderKind> {
+        super::learn::task_kind(&self.prefs, QTask::Chat).filter(|k| self.prefs.enabled && needs_consent(*k) && self.prefs.has_consent(*k))
+    }
+
+    /// The assistant went away (the one that asked `turn`): what it was still answering goes on behind, as any other.
+    pub(crate) fn leave_apart(&mut self, turn: Option<u64>) {
+        let Some(c) = self.apart.take_if(|c| turn.is_none_or(|t| c.has(t))) else { return };
+        if self.running.as_ref().is_some_and(|r| c.has(r.turn)) {
+            self.bg = Some(c);
+            return;
+        }
+        let shown = std::mem::replace(&mut self.chat, c);
+        self.learn_chat_left();
+        self.chat = shown;
+    }
+
+    /// «Abrir en Folio»: the assistant's conversation is now the one on screen, as it is.
+    pub(crate) fn show_apart(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.apart.take() else { return };
+        self.memory_close(cx);
+        self.leave_chat(cx);
+        self.chat = c;
+        self.scroll_to_end();
+        cx.notify();
     }
 
     /// The background conversation's answer ended: it is kept in the notebook, learnt from, and listed.
@@ -1020,8 +1119,11 @@ impl QuillHub {
             external: self.prefs.external.clone(),
             copilot_tools: setup.kind == ProviderKind::Copilot && self.prefs.copilot_tools && self.prefs.tools,
             web: self.prefs.web.clone(),
+            wary: self.wary,
+            city: cx.try_global::<crate::prefs::PrefsGlobal>().and_then(|g| g.0.home_weather.place.as_ref().map(|p| p.name.clone())),
             pictures: self.painter().is_some(),
             tools: self.prefs.tools,
+            taint: self.chat.taint(),
             plan,
             plan_steps: carried.as_ref().map_or(0, Vec::len),
         };
@@ -1078,13 +1180,14 @@ impl QuillHub {
         let msg = match msg {
             // asked again at once, in the conversation on screen and with nothing written yet; else a failure
             AskMsg::Shrunk(e) => {
-                let here = self.chat.turns.iter().any(|t| t.id == turn && t.text.is_empty());
+                let apart = self.apart.as_ref().is_some_and(|c| c.has(turn));
+                let here = (apart || self.chat.has(turn)) && self.turn(turn).is_some_and(|t| t.text.is_empty());
                 if !here {
                     AskMsg::Failed(e)
                 } else {
                     crate::diag::info("quill: asking again with the context learnt", &[("turn", turn.into())]);
                     self.running = None;
-                    self.retry(turn, cx);
+                    self.with_turn_chat(turn, |this| this.retry(turn, cx));
                     return false;
                 }
             }
@@ -1236,6 +1339,8 @@ impl QuillHub {
         }
         // the mascots: an error is an «oops»; an answer finished with the small chat closed, the green dot
         match finished {
+            // (the assistant has a Quill of its own)
+            _ if self.in_apart => {}
             Some(true) => {
                 self.look_cue(super::mascot::Gesture::Oops, cx);
                 self.look_finished(cx);
@@ -1294,7 +1399,7 @@ impl QuillHub {
         if self.chat.epoch == epoch {
             Some(&mut self.chat)
         } else {
-            self.bg.as_mut().filter(|c| c.epoch == epoch)
+            self.bg.iter_mut().chain(&mut self.apart).find(|c| c.epoch == epoch)
         }
     }
 
@@ -1513,6 +1618,9 @@ impl QuillHub {
             return;
         }
         let Some(nb) = self.nb.clone() else { return };
+        if self.apart.as_ref().is_some_and(|c| c.conv_id.as_deref() == Some(id.as_str())) {
+            return self.show_apart(cx);
+        }
         // the conversation still being answered: shown again as it is (from memory, still streaming)
         if self.bg.as_ref().is_some_and(|c| c.conv_id.as_deref() == Some(id.as_str())) {
             self.leave_chat(cx);
@@ -1637,6 +1745,13 @@ impl QuillHub {
             self.cancel(cx);
             self.bg = None;
         }
+        if let Some(c) = self.apart.as_mut().filter(|c| is(c)) {
+            c.temporary = true;
+            if self.running.as_ref().is_some_and(|r| c.has(r.turn)) {
+                self.cancel(cx);
+            }
+            self.apart = None;
+        }
         self.convs.retain(|c| c.id != id);
         let task = cx.background_spawn(async move { backend::delete_conversation(&nb.writer, &id) });
         cx.spawn(async move |this, cx| {
@@ -1686,9 +1801,11 @@ impl QuillHub {
 
     /// [`Self::ask_consent`] for a request that goes to `url` (a task's own connection).
     pub(crate) fn ask_consent_to(&mut self, kind: ProviderKind, url: Option<String>, then: AfterConsent, cx: &mut Context<Self>) {
+        // (the assistant asks in its own window)
+        let here = !matches!(then, AfterConsent::Apart(_));
         self.consent = Some(ConsentAsk { kind, url, then });
         let hold = tokens(cx).motion_base;
-        self.consent_presence.set(true, hold, cx);
+        self.consent_presence.set(here, hold, cx);
         cx.notify();
     }
 
@@ -1696,6 +1813,9 @@ impl QuillHub {
         let hold = tokens(cx).motion_base;
         self.consent_presence.set(false, hold, cx);
         let Some(ask) = self.consent.clone() else { return };
+        if matches!(ask.then, AfterConsent::Apart(_)) {
+            self.consent = None;
+        }
         if !accepted {
             crate::diag::info("quill: consent declined, nothing sent", &[("provider", ask.kind.id().into())]);
             if let AfterConsent::Ask(q, surface) = &ask.then {
@@ -1723,6 +1843,7 @@ impl QuillHub {
                     self.input(surface).update(cx, |f, cx| f.clear(cx));
                 }
             }
+            AfterConsent::Apart(q) => drop(self.ask_apart(q, false, false, false, cx)),
             AfterConsent::Test => self.setup_test(cx),
             AfterConsent::Inline | AfterConsent::Picture(super::draw::DrawThen::Page) => {}
             AfterConsent::Picture(super::draw::DrawThen::Chat(turn, key)) => self.draw_go(turn, key, cx),
@@ -2024,7 +2145,7 @@ async fn ask_thread(
     };
     let made = if agent_tools {
         // each use asked in the conversation
-        Ok(backend::copilot_with_tools(&setup, &host.external, bridge.as_ref().map(|b| b.link()), htx.clone(), cancel.clone()))
+        Ok(backend::copilot_with_tools(&setup, &host.external, bridge.as_ref().map(|b| b.link()), host.taint, htx.clone(), cancel.clone()))
     } else {
         backend::make_provider(&setup, &engine, &cancel, &mut step)
     };
@@ -2149,22 +2270,32 @@ async fn ask_thread(
     // Other apps' tools, when the model takes tools and nothing else brings them (Copilot uses its own way).
     let external = if tools && !agent_tools { super::ext_mcp::turn_tools(&host.external) } else { Default::default() };
     // The web (Ajustes › Quill › Web), only for Quill's own loop: never to Copilot's bridge nor to MCP clients.
-    let web = if tools && !agent_tools { super::web_tools::WebTurn::resolve(&host.web, setup.kind, super::web_tools::load_key) } else { Default::default() };
+    // Google refused this key's searches (free tier, web_tools::is_no_grounding): as if it had none, Ajustes says why
+    let refused = super::web_tools::search_refused(&setup.key.id);
+    let web = if tools && !agent_tools { super::web_tools::WebTurn::resolve(&host.web, setup.kind, refused, super::web_tools::load_key) } else { Default::default() };
     // «La búsqueda de tu proveedor»: Gemini can't search in a request with function tools, so its search is
     // `web_search`, run as a request of its own when the model asks for it; the others search inside the turn.
     let native_name = web.native.clone();
     let native_flag = web.native.is_some() && setup.kind != folio_llm::ProviderKind::Gemini;
     let mut web = web;
-    // Google refused this key's searches (free tier, web_tools::is_no_grounding): only `read_web`, Ajustes says why
-    if web.native.is_some() && setup.kind == folio_llm::ProviderKind::Gemini && super::web_tools::search_refused(&setup.key.id) {
-        crate::diag::debug("quill: web: gemini search not offered, refused before", &[("turn", turn.into())]);
-    } else if web.native.is_some() && setup.kind == folio_llm::ProviderKind::Gemini {
+    if web.native.is_some() && setup.kind == folio_llm::ProviderKind::Gemini {
         web.grounded_key = setup.key.id.clone();
         match backend::make_provider(&setup, &engine, &cancel, &mut |_| {}) {
             Ok(p) => web.grounded_by = Some(p),
             Err(e) => crate::diag::warn("quill: web: no provider for the search", &[("turn", turn.into()), ("detail", e.detail.as_deref().map(crate::diag::text).into())]),
         }
     }
+    let web_how = super::host::WebHow {
+        prefs: host.web.clone(),
+        kind: Some(setup.kind),
+        key: setup.key.id.clone(),
+        provider: web.asks.then(|| {
+            let (setup, engine, cancel) = (setup.clone(), engine.clone(), cancel.clone());
+            Box::new(move || backend::make_provider(&setup, &engine, &cancel, &mut |_| {}).ok()) as Box<dyn Fn() -> Option<Box<dyn folio_llm::ChatProvider>> + Send + Sync>
+        }),
+        city: host.city.clone(),
+        first: host.wary,
+    };
     let mut ext_specs = external.specs.clone();
     ext_specs.extend(web.specs());
     if tools && !agent_tools && host.pictures {
@@ -2174,6 +2305,8 @@ async fn ask_thread(
         ext_specs.push(folio_quill::plan::step_done_spec(host.plan_steps));
     }
     let host_own = host.own;
+    let host_city = host.city;
+    let taint = host.taint;
     let plan = host.plan;
     let chat_host = super::host::ChatHost {
         db: db.clone(),
@@ -2187,6 +2320,7 @@ async fn ask_thread(
         tx: htx.clone(),
         external,
         web,
+        web_how,
         plan,
     };
     let ev_tx = htx;
@@ -2213,10 +2347,11 @@ async fn ask_thread(
             Some(h) => h,
             None => &mut no_tools,
         };
-        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, host_own, plan, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host, &cancel, &mut on_token, &mut on_event).await
+        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, host_own, plan, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host_city, taint, host, &cancel, &mut on_token, &mut on_event).await
     };
     // the grounded searches' pages are always listed with the answer (Google's terms), and its suggestions shown
-    let grounded = local.as_mut().and_then(|h| h.web.grounded.take());
+    let native_name = local.as_ref().map_or(native_name, |h| h.web.native.clone());
+    let grounded = local.as_mut().and_then(|h| h.web.grounded.take()).filter(|_| setup.kind == folio_llm::ProviderKind::Gemini);
     let res = res.map(|mut a| {
         if let Some(g) = grounded {
             let mut next = a.citations.iter().map(|c| c.n).max().unwrap_or(0).max(sources.iter().map(|s| s.n).max().unwrap_or(0)) + 1;
@@ -2310,5 +2445,67 @@ mod tests {
         assert!(!needs_consent(ProviderKind::Ollama));
         assert!(!needs_consent(ProviderKind::LmStudio));
         assert!(!needs_consent(ProviderKind::Fake));
+    }
+
+    /// The assistant over other programs asks in a conversation of its own.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_assistant_leaves_the_chat_of_folio_as_it_was() {
+        let seen = std::rc::Rc::new(std::cell::Cell::new(false));
+        let done = seen.clone();
+        gpui_platform::headless().run(move |cx| {
+            let page = OpenPage { page_id: "p".into(), title: "P".into() };
+            let hub = cx.new(QuillHub::new);
+            hub.update(cx, |h, cx| {
+                h.open_page = Some(page.clone());
+                h.push_turn("en Folio".into(), Surface::Panel, Some(page.clone()), cx);
+                h.chat.title = "Folio".into();
+                h.input_panel.update(cx, |i, cx| i.set_value("a medias", cx));
+                let (epoch, off) = (h.chat.epoch, h.chat.page_off);
+                let as_it_was = |h: &QuillHub, cx: &App| {
+                    assert_eq!((h.chat.epoch, h.chat.page_off, h.chat.title.as_str()), (epoch, off, "Folio"));
+                    assert_eq!(h.chat.turns.iter().map(|t| t.question.as_str()).collect::<Vec<_>>(), ["en Folio"]);
+                    assert_eq!(h.input_panel.read(cx).value(), "a medias");
+                    assert_eq!(h.context_page(Surface::Panel), Some(page.clone()));
+                };
+                let ask = |h: &mut QuillHub, q: &str, fresh, cx: &mut Context<QuillHub>| {
+                    h.in_apart(fresh, |h| {
+                        assert_eq!(h.context_page(Surface::Panel), None, "nothing of what is open in Folio");
+                        h.push_turn(q.into(), Surface::Panel, None, cx)
+                    })
+                };
+                let one = ask(h, "una", true, cx);
+                as_it_was(h, cx);
+                let two = ask(h, "dos", false, cx);
+                assert_eq!(h.apart.as_ref().unwrap().turns.len(), 2, "it goes on");
+                h.with_turn_chat(two, |h| h.chat.turns[1].text = "respuesta".into());
+                assert_eq!(h.turn(two).unwrap().text, "respuesta");
+                as_it_was(h, cx);
+                // it goes while it is still answering: the answer goes on behind
+                h.running = Some(Running { turn: two, kind: ProviderKind::Fake, region: None, via: None, cancel: CancelToken::new(), _task: Task::ready(()) });
+                h.leave_apart(Some(one));
+                assert!(h.apart.is_none() && h.bg.as_ref().is_some_and(|c| c.has(two)) && h.busy());
+                as_it_was(h, cx);
+                h.running = None;
+                h.bg = None;
+                // a copied text is another app's data: for its question and for those that follow it, only in its conversation
+                h.in_apart(true, |h| h.chat.copied = true);
+                ask(h, "resume lo copiado", false, cx);
+                ask(h, "y ahora", false, cx);
+                assert_eq!(h.apart.as_ref().unwrap().taint(), folio_quill::tools::Taint::app());
+                assert!(!h.chat.taint().any());
+                // «Abrir en Folio»
+                let three = ask(h, "tres", true, cx);
+                assert!(!h.apart.as_ref().unwrap().taint().any());
+                h.leave_apart(Some(one)); // (the pill of before, that ends now)
+                h.show_apart(cx);
+                assert!(h.chat.has(three) && h.apart.is_none());
+                assert_eq!(h.input_panel.read(cx).value(), "a medias");
+            });
+            done.set(true);
+            // (once it is running: before, nobody hears it)
+            cx.spawn(async move |cx| cx.update(|cx| cx.quit())).detach();
+        });
+        assert!(seen.get());
     }
 }

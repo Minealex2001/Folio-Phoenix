@@ -21,13 +21,14 @@ pub struct Key {
 pub type Keys = BTreeMap<String, Key>;
 
 /// Id and default keys (none: to be added), in the order they are shown.
-pub const ALL: [(&str, &str); 4] = [("show", "ctrl-alt-f"), ("task", "ctrl-alt-t"), ("search", ""), ("meeting", "")];
+pub const ALL: [(&str, &str); 5] = [("show", "ctrl-alt-f"), ("task", "ctrl-alt-t"), ("search", ""), ("meeting", ""), ("quill", "ctrl-alt-space")];
 
 pub fn label(id: &str) -> String {
     match id {
         "show" => tr!("keys-global-show"),
         "task" => tr!("keys-task"),
         "search" => tr!("keys-search"),
+        "quill" => tr!("assist-pc-keys-global"),
         _ => tr!("keys-global-meeting"),
     }
 }
@@ -38,6 +39,7 @@ fn command(id: &str) -> Option<Cmd> {
         "task" => Cmd::QuickTask,
         "search" => Cmd::Search,
         "meeting" => Cmd::ToggleMeeting,
+        "quill" => Cmd::Quill,
         _ => return None,
     })
 }

@@ -136,6 +136,11 @@ pub fn system_lang() -> Lang {
     sys_locale::get_locales().find_map(|l| Lang::from_code(&l)).unwrap_or(Lang::En)
 }
 
+/// The system's own locale as it writes it («es-ES»), for what depends on the country and not on the language.
+pub fn system_locale() -> Option<String> {
+    sys_locale::get_locale()
+}
+
 /// What the settings store (`Some("es")`, `Some("en")`… or nothing for «the system's») → the language.
 pub fn resolve(stored: Option<&str>) -> Lang {
     stored.and_then(Lang::from_code).unwrap_or_else(system_lang)

@@ -25,7 +25,7 @@ mod backend;
 pub mod changes;
 pub mod host;
 pub mod permission_card;
-mod chat;
+pub(crate) mod chat;
 mod consent;
 pub(crate) mod context;
 // Quill's face (the mascot of the approved mockup) and «Quill en la esquina».
@@ -33,7 +33,7 @@ pub mod corner;
 pub mod mascot;
 // Quill on a meeting: the summary, the speakers' names and the questions of the meeting screen.
 pub mod meeting;
-mod dictation;
+pub(crate) mod dictation;
 pub mod draw;
 pub mod plan_view;
 pub mod flows_view;
@@ -154,6 +154,8 @@ pub enum SettingsPage {
     Usage,
     /// «Web»: let Quill read and search the web (`settings_web.rs`).
     Web,
+    /// «En el ordenador»: Quill over any program (`crate::assist`).
+    Computer,
 }
 
 impl SettingsPage {
@@ -163,7 +165,7 @@ impl SettingsPage {
             // Other apps cannot reach a page, nor it them; the index there is only words, and keeps itself.
             return &[SettingsPage::General, SettingsPage::Model, SettingsPage::Usage, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Web];
         }
-        &[SettingsPage::General, SettingsPage::Model, SettingsPage::Usage, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Apps, SettingsPage::External, SettingsPage::Web, SettingsPage::Index]
+        &[SettingsPage::General, SettingsPage::Computer, SettingsPage::Model, SettingsPage::Usage, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Apps, SettingsPage::External, SettingsPage::Web, SettingsPage::Index]
     }
     pub fn label(self) -> &'static str {
         use folio_i18n::tr_static;
@@ -177,6 +179,7 @@ impl SettingsPage {
             SettingsPage::Index => tr_static!("quillui-misc-page-index"),
             SettingsPage::Usage => tr_static!("quillui-misc-page-usage"),
             SettingsPage::Web => tr_static!("quillui-misc-page-web"),
+            SettingsPage::Computer => tr_static!("assist-pc-page"),
         }
     }
     /// Extra words for the Ajustes search.
@@ -191,6 +194,7 @@ impl SettingsPage {
             SettingsPage::Index => "indice busqueda significado motor modelos descargados index search meaning engine models downloaded",
             SettingsPage::Usage => "consumo tokens gasto creditos limite coste factura uso aviso mes usage spending credits limit cost bill month",
             SettingsPage::Web => "web internet buscar buscador search engine browser navegador enlaces links brave searxng qwant ecosia staan tavily kagi",
+            SettingsPage::Computer => "asistente pildora atajo voz hablar mensajes whatsapp temporizador volumen assistant pill shortcut voice speak messages timer volume",
         }
     }
 }

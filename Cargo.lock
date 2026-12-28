@@ -2441,6 +2441,7 @@ checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
 dependencies = [
  "bitflags",
  "block2 0.6.2",
+ "libc",
  "objc2 0.6.5",
 ]
 
@@ -3172,6 +3173,7 @@ dependencies = [
  "folio-connect",
  "folio-core",
  "folio-formula",
+ "folio-hands",
  "folio-i18n",
  "folio-icons",
  "folio-interop",
@@ -3368,6 +3370,25 @@ dependencies = [
  "resvg",
  "web-sys",
  "web-time",
+]
+
+[[package]]
+name = "folio-hands"
+version = "0.1.0"
+dependencies = [
+ "block2 0.6.2",
+ "cpal",
+ "dirs",
+ "dispatch2",
+ "folio-log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-avf-audio",
+ "objc2-core-audio",
+ "objc2-foundation 0.3.2",
+ "unicode-normalization",
+ "windows 0.62.2",
+ "zbus 5.19.0",
 ]
 
 [[package]]

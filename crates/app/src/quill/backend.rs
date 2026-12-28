@@ -395,10 +395,16 @@ pub struct HostSetup {
     pub copilot_tools: bool,
     /// Ajustes › Quill › Web: `buscar_web` / `leer_web` for Quill's own loop (`web_tools.rs`).
     pub web: super::web_tools::WebPrefs,
+    /// It asks before the web, even if it is allowed ([`super::host::WebHow::first`]).
+    pub wary: bool,
+    /// The city of the questions: only its name (that of «El tiempo» in Inicio).
+    pub city: Option<String>,
     /// Somebody can draw: `create_image` is offered.
     pub pictures: bool,
     /// Ajustes › Quill › Permisos › «Usar herramientas».
     pub tools: bool,
+    /// What the conversation already read that cannot give orders ([`super::service::Chat::taint`]).
+    pub taint: folio_quill::tools::Taint,
     pub plan: super::plan_view::PlanTurn,
     /// Steps of the plan it carries out.
     pub plan_steps: usize,
@@ -420,6 +426,7 @@ pub fn copilot_with_tools(
     setup: &ProviderSetup,
     ext: &super::ext_mcp::ExtPrefs,
     folio: Option<super::copilot_bridge::BridgeLink>,
+    read: folio_quill::tools::Taint,
     tx: futures::channel::mpsc::UnboundedSender<super::host::HostMsg>,
     cancel: CancelToken,
 ) -> Box<dyn ChatProvider> {
@@ -446,6 +453,7 @@ pub fn copilot_with_tools(
         Some(l) => (l.state.taint.clone(), Some(l.state.clone()), l.state.busy.clone()),
         None => (Arc::new(super::copilot_bridge::TurnTaint::default()), None, Arc::default()),
     };
+    taint.add(read);
     // which Folio server each Copilot name is, and the rules as they change during the answer
     let by_name: std::collections::HashMap<String, super::ext_mcp::ExtServer> =
         servers.iter().filter_map(|s| Some((s.acp_name.clone(), ext.get(&s.server_id)?.clone()))).collect();
@@ -591,6 +599,8 @@ pub async fn answer(
     agent_tools: bool,
     agent_folio: Option<&dyn Fn() -> Vec<Source>>,
     native_web_search: bool,
+    city: Option<String>,
+    taint: folio_quill::tools::Taint,
     host: &mut dyn folio_quill::agent::ToolHost,
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
@@ -607,6 +617,8 @@ pub async fn answer(
         agent_tools,
         agent_folio: agent_tools && agent_folio.is_some(),
         native_web_search,
+        city,
+        taint,
         ..folio_quill::ask::AskOptions::for_context(context_tokens)
     };
     if !tools || agent_tools {

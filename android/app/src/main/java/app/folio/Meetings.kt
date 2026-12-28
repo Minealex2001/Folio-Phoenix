@@ -68,6 +68,7 @@ class Meets(private val app: FolioPhone) {
         lines.clear()
         levels = List(BARS) { 0f }
         deaf = false
+        app.oye.hold("meeting", true)
         app.startForegroundService(Intent(app, Recorder::class.java))
         main.removeCallbacks(look)
         look()
@@ -79,6 +80,7 @@ class Meets(private val app: FolioPhone) {
         if (n.heard.toInt() > lines.size) lines.addAll(r.lines(lines.size.toUInt()))
         if (n.look.live) levels = levels.drop(1) + if (n.look == RecordLook.RECORDING) kotlin.math.sqrt(n.level.coerceIn(0f, 1f)) else 0f
         now = n
+        if (!n.look.live) app.oye.hold("meeting", false)
         if (!n.look.over) main.postDelayed(look, 90)
     }
 

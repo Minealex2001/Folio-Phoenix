@@ -1,0 +1,56 @@
+[package]
+name = "folio-hands"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "What Quill does with the computer: programs, volume, power, files, a voice and its sounds"
+
+# Not for the browser. No GPUI here: the app calls it from background threads.
+[dependencies]
+folio-log.workspace = true
+# «Cámara» is «camara». MIT OR Apache-2.0.
+unicode-normalization = "0.1"
+
+[target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
+# The person's folders. MIT OR Apache-2.0.
+dirs = "6"
+# The chimes, and in Windows the voice. Apache-2.0. The version of folio-meeting.
+cpal = "0.18"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Media_Core",
+    "Media_SpeechSynthesis",
+    "Storage",
+    "Storage_Search",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_Shutdown",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Zlib OR Apache-2.0 OR MIT, as in the rest of Folio.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSRunningApplication", "NSWorkspace"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVSpeechSynthesis"] }
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSFileManager", "NSObject", "NSRange", "NSString", "NSURL"] }

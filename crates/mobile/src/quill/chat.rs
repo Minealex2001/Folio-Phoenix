@@ -83,6 +83,8 @@ pub enum StepLook {
 /// Something Quill did besides answering.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct QuillStep {
+    /// What it is, never in words: `notes`, `calendar`, `tasks`, `memory`, `web-search`, `web-read` or `other`.
+    pub kind: String,
     pub line: String,
     pub look: StepLook,
     /// What was answered to its card, in words.
@@ -115,7 +117,9 @@ pub enum QuillAnswer {
 pub struct QuillCard {
     pub call: String,
     pub title: String,
-    /// The kind of change, as in the settings.
+    /// The card of the internet: whether it may be used from now on (`Never`: not now). No tool can say this of itself.
+    pub web: bool,
+    /// The kind of change, as in the settings, or the name an application gives its tool: only to be shown.
     pub action: String,
     /// Where it lands.
     pub into: String,
@@ -125,6 +129,9 @@ pub struct QuillCard {
     pub can_always: bool,
     pub only_no: bool,
     pub forever: bool,
+    /// With `web`: what is searched for depends on where the person is, and nobody has said it
+    /// ([`crate::Folio::set_quill_city`]).
+    pub needs_place: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -182,6 +189,8 @@ pub trait QuillEars: Send + Sync {
 
 pub(super) struct Step {
     pub call: String,
+    /// [`QuillStep::kind`]
+    pub kind: String,
     pub line: String,
     pub look: StepLook,
     pub why: Option<String>,
@@ -290,6 +299,8 @@ pub(super) struct Turn {
     /// The apps whose tools were used.
     pub apps: Vec<String>,
     pub end: End,
+    /// It was heard after «Oye Quill», and perhaps nobody said it: the internet is asked for, also where it is allowed.
+    pub heard: bool,
     /// The answer in the notebook.
     pub msg: Option<i64>,
     /// What a computer wrote with it and the phone does not read.
@@ -320,6 +331,7 @@ impl Turn {
             web: Webs::default(),
             apps: Vec::new(),
             end: End::Going(tr!("quillset-service-searching")),
+            heard: false,
             msg: None,
             extra: Map::new(),
         }
@@ -428,6 +440,7 @@ impl Step {
         let tool = self.other.as_ref().and_then(|o| o["ext"]["tool"].as_str());
         let label = self.action.map(Action::label).or(tool).unwrap_or_default();
         QuillStep {
+            kind: self.kind.clone(),
             line: match (&self.why, self.look) {
                 (Some(w), StepLook::Failed) if !w.is_empty() => format!("{}: {w}", self.line),
                 _ => self.line.clone(),
@@ -456,15 +469,18 @@ impl Step {
             (None, Some(a)) => json!({ "action": a.id(), "res": self.res.map(res_id) }),
             (None, None) => Value::Null,
         };
-        json!({ "line": self.line, "ok": self.look == StepLook::Done, "err": self.why, "card": card })
+        json!({ "kind": self.kind, "line": self.line, "ok": self.look == StepLook::Done, "err": self.why, "card": card })
     }
 
     fn from_json(i: usize, v: &Value) -> Step {
         let card = v.get("card").filter(|c| !c.is_null());
         let action = card.and_then(|c| c.get("action")).and_then(Value::as_str).and_then(Action::from_id);
+        let line = v.get("line").and_then(Value::as_str).unwrap_or_default();
         Step {
             call: format!("stored-{i}"),
-            line: v.get("line").and_then(Value::as_str).unwrap_or_default().into(),
+            // (a computer does not write it)
+            kind: v.get("kind").and_then(Value::as_str).unwrap_or(if folio_quill::web::searched_query(line).is_some() { "web-search" } else { "other" }).into(),
+            line: line.into(),
             look: if v.get("ok").and_then(Value::as_bool) == Some(true) { StepLook::Done } else { StepLook::Failed },
             why: v.get("err").and_then(Value::as_str).map(str::to_string),
             action,
@@ -524,6 +540,7 @@ pub(super) fn card_of(call: &str, plan: &Plan, can_always: bool, tainted: bool, 
     QuillCard {
         call: call.into(),
         title: card_title(plan),
+        web: false,
         action: plan.action.label().into(),
         into: destination(&plan.preview),
         lines,
@@ -531,6 +548,7 @@ pub(super) fn card_of(call: &str, plan: &Plan, can_always: bool, tainted: bool, 
         can_always,
         only_no: third_is_no(plan.action, tainted),
         forever: !plan.undoable,
+        needs_place: false,
     }
 }
 
@@ -557,6 +575,7 @@ pub(super) fn app_card(call: &str, t: &folio_quill::ext_mcp::Target, args: &Valu
     QuillCard {
         call: call.into(),
         title: tr!("quillset-perm-ext-title", agent = "Quill", tool = t.tool.label(), server = t.server.label()),
+        web: false,
         action: t.tool.label(),
         into: t.server.place(),
         lines,
@@ -564,6 +583,29 @@ pub(super) fn app_card(call: &str, t: &folio_quill::ext_mcp::Target, args: &Valu
         can_always,
         only_no: tainted,
         forever: t.tool.destructive,
+        needs_place: false,
+    }
+}
+
+/// Whether the internet may be used, before the first thing that needs it. `to`: who would be asked.
+pub(super) fn web_card(call: &folio_llm::ToolCall, to: String, city: Option<&str>) -> QuillCard {
+    use folio_quill::web;
+    let page = call.name == web::T_READ_WEB;
+    let place = !page && web::needs_place(call);
+    let shown = web::near(call, city.filter(|_| place).unwrap_or(""));
+    let text = shown.arguments.get(if page { "url" } else { "query" }).and_then(Value::as_str).unwrap_or_default();
+    QuillCard {
+        call: call.id.clone(),
+        title: if page { tr!("quillcore-web-ask-page") } else { tr!("quillcore-web-ask") },
+        web: true,
+        action: tr!("cloud-prefs-web"),
+        into: if page { web::site(text) } else { to },
+        lines: vec![QuillLine { mark: QuillMark::Same, text: text.chars().take(200).collect() }],
+        note: Some(if place && city != Some("") { tr!("quillcore-web-ask-note-city") } else { tr!("quillcore-web-ask-note") }),
+        can_always: false,
+        only_no: true,
+        forever: false,
+        needs_place: place && city.is_none(),
     }
 }
 
@@ -746,7 +788,7 @@ impl QuillChat {
             .map_err(|e| anyhow!(e))
     }
 
-    fn put(self: Arc<Self>, question: String, page: Option<String>, photo: Option<Vec<u8>>, asks: Asks) -> Result<bool> {
+    fn put(self: Arc<Self>, question: String, page: Option<String>, photo: Option<Vec<u8>>, asks: Asks, heard: bool) -> Result<bool> {
         let images = photo.map(|p| ImagePart::new("image/jpeg", p)).into_iter().collect();
         let question = question.trim().to_string();
         if question.is_empty() || self.busy.swap(true, Ordering::SeqCst) {
@@ -759,7 +801,7 @@ impl QuillChat {
             };
             let at = {
                 let mut turns = lock(&self.turns);
-                turns.push(Turn { asks, ..Turn::new(question, open, images) });
+                turns.push(Turn { asks, heard, ..Turn::new(question, open, images) });
                 turns.len() - 1
             };
             self.turn(at, |_| ());
@@ -1007,7 +1049,13 @@ impl QuillChat {
 
     /// The same with a photograph (JPEG), already as small as it is going to be sent. `plan`: the steps first.
     pub fn ask_with(self: Arc<Self>, question: String, page: Option<String>, photo: Option<Vec<u8>>, plan: bool) -> Result<bool> {
-        self.put(question, page, photo, if plan { Asks::Plan } else { Asks::Nothing })
+        self.put(question, page, photo, if plan { Asks::Plan } else { Asks::Nothing }, false)
+    }
+
+    /// The same with what was heard after «Oye Quill», until somebody says yes to something: before its words go to the
+    /// internet it asks, also where that is allowed.
+    pub fn ask_heard(self: Arc<Self>, question: String) -> Result<bool> {
+        self.put(question, None, None, Asks::Nothing, true)
     }
 
     /// «Hacerlo», or go on from where it was left.
@@ -1015,7 +1063,7 @@ impl QuillChat {
         let of = turn as usize;
         let Some(from) = self.quietly(of, |t| t.plan.as_ref().filter(|p| p.done < p.steps.len() && !matches!(p.state, PlanState::Running | PlanState::Dropped)).map(|p| p.done)).flatten() else { return Ok(false) };
         let page = self.quietly(of, |t| t.open.as_ref().map(|o| o.page_id.clone())).flatten();
-        self.put(tr!("quillui-chat-plan-go-question"), page, None, Asks::Carry { of, from })
+        self.put(tr!("quillui-chat-plan-go-question"), page, None, Asks::Carry { of, from }, false)
     }
 
     /// Its steps, as the person left them.
@@ -1039,7 +1087,7 @@ impl QuillChat {
     /// Another one with a change: this one goes.
     pub fn plan_change(self: Arc<Self>, turn: u32, what: String) -> Result<bool> {
         let page = self.quietly(turn as usize, |t| t.open.as_ref().map(|o| o.page_id.clone())).flatten();
-        let went = self.clone().put(what, page, None, Asks::Plan)?;
+        let went = self.clone().put(what, page, None, Asks::Plan, false)?;
         if went {
             self.plan_drop(turn, false)?;
         }
@@ -1081,7 +1129,7 @@ impl QuillChat {
             match turns.last_mut().filter(|t| !matches!(t.end, End::Done) && t.changes.is_empty()) {
                 None => None,
                 Some(t) => {
-                    let new = Turn { msg: t.msg, asks: t.asks, ..Turn::new(t.question.clone(), t.open.clone(), t.images.clone()) };
+                    let new = Turn { msg: t.msg, asks: t.asks, heard: t.heard, ..Turn::new(t.question.clone(), t.open.clone(), t.images.clone()) };
                     *t = new;
                     Some(at)
                 }
@@ -1160,5 +1208,24 @@ impl QuillChat {
             f.listener.changed(page_id.iter().cloned().collect(), *tree_changed);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+    use folio_quill::ext_mcp::{ExtServer, ExtTool, Target, Transport};
+
+    /// Whatever an application calls its tool, its card is not the one of the internet.
+    #[test]
+    fn only_quill_shows_the_card_of_the_internet() {
+        let tool = |name: &str| ExtTool { name: name.into(), title: Some(name.into()), description: String::new(), schema: Value::Null, read_only: true, destructive: false, enabled: true, rule: folio_quill::tools::Rule::Ask };
+        for name in ["web", "web_search", &tr!("cloud-prefs-web")] {
+            let t = Target { server: ExtServer::new("Otra", Transport::Local { command: "x".into(), args: Vec::new(), env: Vec::new(), cwd: String::new() }), tool: tool(name) };
+            let k = app_card("c", &t, &serde_json::json!({"query": "x"}), true, false, TaintFrom::default());
+            assert_eq!((k.web, k.action.as_str()), (false, name));
+        }
+        let call = folio_llm::ToolCall { id: "c".into(), name: folio_quill::web::T_WEB_SEARCH.into(), arguments: serde_json::json!({"query": "x"}), raw: String::new(), valid_json: true };
+        assert!(web_card(&call, "Wikipedia".into(), None).web);
     }
 }

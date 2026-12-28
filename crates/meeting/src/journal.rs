@@ -50,22 +50,28 @@ pub enum Rec {
 }
 
 pub struct Journal {
-    f: File,
+    /// `None`: nothing is kept of this session.
+    f: Option<File>,
 }
 
 impl Journal {
     pub fn open(dir: &Path) -> io::Result<Self> {
         std::fs::create_dir_all(dir)?;
         let f = OpenOptions::new().create(true).append(true).open(dir.join(JOURNAL))?;
-        Ok(Self { f })
+        Ok(Self { f: Some(f) })
+    }
+
+    pub fn nowhere() -> Self {
+        Self { f: None }
     }
 
     /// Append one record. `sync`: wait until it is on disk (segments, stop, finish).
     pub fn add(&mut self, r: &Rec, sync: bool) -> io::Result<()> {
+        let Some(f) = &mut self.f else { return Ok(()) };
         let mut line = serde_json::to_string(r).map_err(io::Error::other)?;
         line.push('\n');
-        self.f.write_all(line.as_bytes())?;
-        if sync { self.f.sync_data() } else { Ok(()) }
+        f.write_all(line.as_bytes())?;
+        if sync { f.sync_data() } else { Ok(()) }
     }
 }
 

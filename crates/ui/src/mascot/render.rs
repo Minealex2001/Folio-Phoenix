@@ -67,16 +67,16 @@ fn op(v: f32) -> Option<String> {
 }
 
 const LINES: [&str; 3] = ["M44 22 L50 40", "M24 40 L38 51", "M14 64 L31 67"];
-const LEAF: &str = "M116 70 C110 44 128 22 172 12 C170 34 160 56 142 66 L148 74 C140 76 128 78 116 70 Z";
-const RIB: &str = "M120 68 C130 52 144 38 158 28";
-const BODY: &str = "M98 52 C126 52 146 68 156 90 C168 114 178 132 176 150 C173 172 148 181 99 181 C52 181 27 172 24 150 C22 128 37 100 52 78 C63 62 78 52 98 52 Z";
-const BROW: &str = "M79 92 C83 86 91 85 98 89";
+pub(super) const LEAF: &str = "M116 70 C110 44 128 22 172 12 C170 34 160 56 142 66 L148 74 C140 76 128 78 116 70 Z";
+pub(super) const RIB: &str = "M120 68 C130 52 144 38 158 28";
+pub(super) const BODY: &str = "M98 52 C126 52 146 68 156 90 C168 114 178 132 176 150 C173 172 148 181 99 181 C52 181 27 172 24 150 C22 128 37 100 52 78 C63 62 78 52 98 52 Z";
+pub(super) const BROW: &str = "M79 92 C83 86 91 85 98 89";
 /// The second brow, over the right eye (the eyes sit 24 units apart and 8 lower on the right).
-const BROW_R: &str = "M106 100 C110 94 118 93 125 97";
+pub(super) const BROW_R: &str = "M106 100 C110 94 118 93 125 97";
 /// The smile: a small filled half moon under the eyes, tilted like them (not a stroke, so it never reads as a third brow).
-const MOUTH: &str = "M92 131 C94 141 106 146 113 138 C106 139 98 137 92 131 Z";
-const HAPPY: &str = "M80 114 Q88 104 96 114 M104 122 Q112 112 120 122";
-const CLOSED: &str = "M80 112 Q88 118 96 112 M104 120 Q112 126 120 120";
+pub(super) const MOUTH: &str = "M92 131 C94 141 106 146 113 138 C106 139 98 137 92 131 Z";
+pub(super) const HAPPY: &str = "M80 114 Q88 104 96 114 M104 122 Q112 112 120 122";
+pub(super) const CLOSED: &str = "M80 112 Q88 118 96 112 M104 120 Q112 126 120 120";
 const INKLINE: &str = "M140 194 q5 -6 10 0 t10 0 t10 0 t10 0";
 /// Length of `INKLINE`: four quadratic humps, each ∫√(100 + (24t − 12)²) dt ≈ 12.043.
 const INKLINE_LEN: f32 = 48.17;

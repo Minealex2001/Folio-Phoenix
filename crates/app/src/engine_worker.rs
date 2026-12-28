@@ -22,7 +22,7 @@ use web_time::{Duration, Instant};
 
 use folio_meeting::journal;
 use folio_meeting::models::ModelSpec;
-use folio_meeting::proto::{Command as Cmd, Event, Lane, ProblemKind, RecoverArgs, Source, StartArgs, Step as WStep, WorkerStatus};
+use folio_meeting::proto::{Command as Cmd, Event, Lane, ProblemKind, RecoverArgs, Source, StartArgs, Step as WStep, WakeArgs, WorkerStatus};
 use serde_json::{Value, json};
 
 use crate::diag;
@@ -211,6 +211,74 @@ impl Drop for Proc {
     }
 }
 
+/// A worker that only waits for «Oye Quill» (`crate::assist`). When it has heard it, [`WorkerEngine::after`] goes on with the same
+/// process: the microphone is already open there and what was said meanwhile is in its memory.
+pub struct Listener {
+    proc: Proc,
+    ask: Option<WakeArgs>,
+}
+
+/// What a [`Listener`] tells.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ear {
+    Open,
+    Heard,
+    /// The microphone is closed, and why.
+    Shut(Option<ProblemKind>),
+    /// The worker is of an older Folio.
+    Old,
+    /// The process ended.
+    Dead,
+}
+
+impl Listener {
+    pub fn start(exe: &Path, models: PathBuf, source: Source) -> std::io::Result<Self> {
+        let mut proc = Proc::spawn(exe, folio_meeting::sys::KillJob::new().map(Arc::new))?;
+        proc.send(&Cmd::Hello);
+        Ok(Self { proc, ask: Some(WakeArgs { source, models, sensitivity: Default::default() }) })
+    }
+
+    pub fn poll(&mut self) -> Vec<Ear> {
+        let mut out = Vec::new();
+        loop {
+            match self.proc.rx.try_recv() {
+                Ok(Some(Event::Hello { version, protocol, .. })) => {
+                    set_info(|i| (i.version, i.protocol) = (Some(version), Some(protocol)));
+                    if protocol < 11 {
+                        out.push(Ear::Old);
+                    } else if let Some(a) = self.ask.take() {
+                        self.proc.send(&Cmd::Wake { listen: Some(a) });
+                        // (the first dictation has to know if there is a graphics card)
+                        if info().status.is_none() {
+                            self.proc.send(&Cmd::Status);
+                        }
+                    }
+                }
+                Ok(Some(Event::Status(s))) => set_info(|i| i.status = Some(s)),
+                Ok(Some(Event::Waking { mic: Some(_), .. })) => out.push(Ear::Open),
+                Ok(Some(Event::Waking { error, kind, .. })) => {
+                    if let Some(e) = error {
+                        diag::warn("assistant: the wake phrase cannot be listened for", &[("kind", diag::text(format!("{kind:?}"))), ("error", diag::text(&e))]);
+                    }
+                    out.push(Ear::Shut(kind));
+                }
+                Ok(Some(Event::Heard)) => out.push(Ear::Heard),
+                Ok(Some(_)) => {}
+                Ok(None) | Err(TryRecvError::Disconnected) => {
+                    out.push(Ear::Dead);
+                    return out;
+                }
+                Err(TryRecvError::Empty) => return out,
+            }
+        }
+    }
+
+    /// To end the process takes its time.
+    pub fn close(self) {
+        crate::threads::spawn(move || drop(self));
+    }
+}
+
 /// The name of a command for the log (never its arguments: they hold titles and paths).
 fn cmd_name(c: &Cmd) -> &'static str {
     match c {
@@ -226,6 +294,7 @@ fn cmd_name(c: &Cmd) -> &'static str {
         Cmd::Bookmark { .. } => "bookmark",
         Cmd::Marks { .. } => "marks",
         Cmd::Meta { .. } => "meta",
+        Cmd::Wake { .. } => "wake",
         _ => "otra",
     }
 }
@@ -296,6 +365,8 @@ pub struct WorkerEngine {
     monitor_levels: Option<(f32, f32)>,
     /// Record from this instead of the chosen devices (dictation's test hook, `quill::dictation`).
     source_override: Option<Source>,
+    /// The next session goes on from «Oye Quill».
+    after_wake: bool,
 }
 
 impl WorkerEngine {
@@ -318,6 +389,7 @@ impl WorkerEngine {
             monitor: None,
             monitor_levels: None,
             source_override: None,
+            after_wake: false,
         }
     }
 
@@ -334,6 +406,20 @@ impl WorkerEngine {
         e.sessions = sessions;
         e.source_override = source;
         e
+    }
+
+    /// What was asked after «Oye Quill»: with the process that heard it.
+    pub fn after(mut self, l: Listener) -> Self {
+        self.proc = Some(l.proc);
+        self.after_wake = true;
+        self
+    }
+
+    /// It is not going to be used: its process takes its time to end.
+    pub fn let_go(mut self) {
+        if let Some(p) = self.proc.take() {
+            crate::threads::spawn(move || drop(p));
+        }
     }
 
     /// The transcription model dictation would use (any one already on disk first) and its state.
@@ -560,6 +646,8 @@ impl WorkerEngine {
                     self.monitor_levels = Some((mic, system));
                 }
             }
+            // «Oye Quill»: this engine never asks for it
+            Event::Waking { .. } | Event::Heard => {}
         }
     }
 
@@ -712,6 +800,8 @@ impl MeetingEngine for WorkerEngine {
     fn release(&mut self) {
         if let Some((dir, _)) = self.finished.take()
             && dir.starts_with(&self.sessions)
+            // (what is asked after «Oye Quill» has none)
+            && folio_store::fs::metadata(&dir).is_ok()
         {
             if let Err(e) = folio_store::fs::remove_dir_all(&dir) {
                 diag::warn("meetings: could not delete the session dir", &[("path", dir.as_path().into()), ("error", diag::err(&e))]);
@@ -833,6 +923,7 @@ impl WorkerEngine {
             },
             speakers: speaker_args(&self.choice).filter(|_| !cfg.far),
             far: cfg.far,
+            after_wake: std::mem::take(&mut self.after_wake),
         };
         if let Source::Devices { mic, system } = &start.source {
             diag::info(
@@ -951,7 +1042,7 @@ impl WorkerEngine {
         diag::info("meetings: recovering in the engine", &[("session", diag::text(session_id)), ("kept_ms", kept.into()), ("model", diag::text(&name)), ("gpu", gpu.into()), ("split_speakers", speakers.is_some().into())]);
         let args = RecoverArgs { dir: dir.clone(), model: model.clone(), model_name: name.clone(), gpu, language: st.language.clone(), speakers: speakers.clone() };
         self.ensure()?.send(&Cmd::Recover(args));
-        let start = StartArgs { dir: dir.clone(), resume: false, source: Source::Devices { mic: None, system: None }, model, model_name: name.clone(), gpu, language: st.language, live: false, meta: st.meta, speakers, far: false };
+        let start = StartArgs { dir: dir.clone(), resume: false, source: Source::Devices { mic: None, system: None }, model, model_name: name.clone(), gpu, language: st.language, live: false, meta: st.meta, speakers, far: false, after_wake: false };
         self.finished = None;
         self.session = Some(Session { id: session_id.into(), dir, start, mode: Mode::Recovering, paused: false, muted: [false; 2], elapsed_ms: kept, crashes: Vec::new(), model_name: name });
         Ok(())

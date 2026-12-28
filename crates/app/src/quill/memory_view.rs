@@ -14,6 +14,7 @@ use web_time::Duration;
 
 use folio_llm::{CancelToken, Embedder, ProviderKind};
 use folio_quill::memory::{MAX_MEMORY_CHARS, MemorySourceKind};
+use folio_quill::reach::{self, Reach, Via};
 use folio_store::{MEMORY_SRC_CHAT, MEMORY_SRC_MANUAL, MEMORY_SRC_MEETING, MEMORY_SRC_PAGE, QuillMemory, QuillMemoryFilter, QuillNewMemory, Store};
 use folio_ui::motion::{Edge, Presence, anim, blend, fade_in, leave, present, replay_id, slide_in};
 use folio_ui::prelude::*;
@@ -1156,7 +1157,40 @@ impl QuillHub {
         let uses = card(folio_i18n::tr_static!("quillui-memory-card-uses"))
             .child(p(tr!("quillui-memory-card-uses-desc")))
             .child(div().child(Button::new("quill-mem-settings", folio_i18n::tr_static!("quillui-memory-settings-btn")).sm().ghost().icon(IconName::SlidersHorizontal).on_click(cx.listener(|this, _, _, cx| { this.mem_options(false, cx); cx.emit(QuillEvent::OpenSettings) }))));
-        div().flex_none().flex().flex_col().gap(t.space_3_5).child(sources).child(import).child(stored).child(uses).into_any_element()
+        let reach = (!self.prefs.reach.is_empty()).then(|| {
+            let mut c = card(folio_i18n::tr_static!("quillui-memory-reach")).child(p(tr!("quillui-memory-reach-desc")));
+            for r in &self.prefs.reach {
+                c = c.child(self.render_mem_reach(r, t, cx));
+            }
+            c
+        });
+        div().flex_none().flex().flex_col().gap(t.space_3_5).child(sources).children(reach).child(import).child(stored).child(uses).into_any_element()
+    }
+
+    /// A person, the application they are written by, and forgetting it.
+    fn render_mem_reach(&self, r: &Reach, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let id = reach::key(&r.name);
+        let (hub, was, who) = (cx.entity(), r.clone(), r.name.clone());
+        let now = Via::ALL.iter().position(|v| *v == r.via).unwrap_or(0);
+        let via = folio_ui::Dropdown::new(format!("quill-mem-via-{id}"), Via::ALL.iter().map(|v| v.label().into()).collect(), now)
+            .on_select(move |i, _, cx| hub.update(cx, |h, cx| h.change_prefs(|p| reach::put(&mut p.reach, Reach { via: Via::ALL[i], ..was.clone() }), cx)));
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(t.space_1)
+            .child(div().flex_1().min_w_0().truncate().text_size(t.text_sm).text_color(t.text).child(r.name.clone()))
+            .child(via)
+            .child(IconButton::new(SharedString::from(format!("quill-mem-forget-{id}")), IconName::X).sm().tooltip(folio_i18n::tr_static!("quillui-memory-reach-forget")).on_click(cx.listener(move |this, _, _, cx| {
+                this.change_prefs(
+                    |p| {
+                        reach::forget(&mut p.reach, &who);
+                    },
+                    cx,
+                );
+                cx.notify();
+            })));
+        let el = div().flex().flex_col().child(row).children(r.number.clone().map(|n| div().truncate().text_size(t.text_xs).text_color(t.text_faint).child(n)));
+        fade_in(el, SharedString::from(format!("quill-mem-reach-{id}")), t).into_any_element()
     }
 
     fn render_mem_aside(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {

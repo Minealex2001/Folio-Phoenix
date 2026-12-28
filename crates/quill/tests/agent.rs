@@ -306,6 +306,19 @@ fn the_providers_own_search_is_cited_and_taints_the_turn() {
     assert_eq!(r.answer.native_search.as_ref().map(|n| n.searches), Some(1));
 }
 
+/// A text copied from another program goes in the question itself: what is asked for after it comes with its taint, from the first call.
+#[test]
+fn what_the_question_carries_taints_the_turn() {
+    let (_d, mut s) = store();
+    let script = Script::new(vec![Step::Calls(vec![(tools::T_RENAME_PAGE, json!({"page": "p", "title": "x"}))]), Step::Text("Hecho.")]);
+    let mut host = Host::new(&mut s, true);
+    let opts = AskOptions { taint: Taint::app(), ..AskOptions::default() };
+    let r = answer_with_tools(&script, "Resume lo copiado", &[], &[], today(), &opts, &tools::specs(), &mut host, &CancelToken::new(), &mut |_| {}, &mut |_| {}).unwrap();
+    assert!(host.got[0].2.external && r.taint.external);
+    use folio_quill::permits::{Gate, gate};
+    assert_eq!(gate(tools::Rule::Always, Action::OrganizePages, host.got[0].2), Gate::Ask { can_always: false, tainted: true });
+}
+
 #[test]
 fn a_cut_answer_stops_going_on_after_the_limit() {
     let (_d, mut s) = store();
@@ -520,7 +533,7 @@ fn a_web_page_cannot_change_anything_without_a_card() {
     assert!(events.iter().any(|e| matches!(e, AgentEvent::ToolStarted { summary, .. } if summary == "Leyendo recetas.example")));
     // the page's text stayed inside its source; the prompt says the web is data
     let reqs = script.requests();
-    assert!(reqs[0].messages[0].content.contains(&folio_quill::prompt::web_tool_rules()));
+    assert!(reqs[0].messages[0].content.contains(&folio_quill::prompt::web_tool_rules(None, false)));
     let tool = reqs[1].messages.iter().find(|m| m.role == Role::Tool).unwrap();
     assert_eq!(tool.content.matches("</source>").count(), 1, "{}", tool.content);
     assert!(tool.content.contains("kind=\"web\" ") && tool.content.contains("url=\"https://recetas.example/a\""));
@@ -529,7 +542,7 @@ fn a_web_page_cannot_change_anything_without_a_card() {
     let mut host = Host::new(&mut s, false);
     answer_with_tools(&script, "?", &[], &[], today(), &AskOptions::default(), &tools::specs(), &mut host, &CancelToken::new(), &mut |_| {}, &mut |_| {}).unwrap();
     assert!(host.got.is_empty());
-    assert!(!script.requests()[0].messages[0].content.contains(&folio_quill::prompt::web_tool_rules()));
+    assert!(!script.requests()[0].messages[0].content.contains(&folio_quill::prompt::web_tool_rules(None, false)));
 }
 
 // ------------------------------------------------------------------ memory

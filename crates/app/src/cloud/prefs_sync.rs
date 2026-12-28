@@ -17,6 +17,7 @@ use anyhow::{Result, anyhow};
 use folio_cloud_proto::Uuid;
 use folio_cloud_proto::settings::Said;
 use folio_i18n::tr;
+use folio_quill::reach;
 use folio_sync::Account;
 use folio_sync::settings::{self, Doc, First, Here, Kept, Mine, SECRET, Who};
 use folio_web::engines::{Engine, Needs};
@@ -43,7 +44,7 @@ const MEET: [&str; 17] = [
     "calPrepMin", "calEndAsk", "calNotesNewTab", "callDetect", "callMuted",
 ];
 /// Of `quill.json`, those that are one value.
-const QUILL: [&str; 9] = ["enabled", "tools", "instructions", "cloud/eu", "corner/shown", "corner/inRail", "web/enabled", "web/engine", "web/searxngUrl"];
+const QUILL: [&str; 11] = ["enabled", "tools", "instructions", "cloud/eu", "corner/shown", "corner/inRail", "web/enabled", "web/asked", "web/engine", "web/basic", "web/searxngUrl"];
 
 pub const LOOK: &str = "look";
 pub const AI: &str = "quill";
@@ -67,7 +68,7 @@ fn is_one(k: &str) -> bool {
     match k.split_once('/') {
         Some(("app", f)) => APP.contains(&f),
         Some(("meet", f)) => MEET.contains(&f),
-        Some(("quill", f)) => QUILL.contains(&f) || f == "active" || f.split_once('/').is_some_and(|(what, id)| !id.is_empty() && ["connections", "externalMcp", "tasks", "permissions", "contextLevels", "usageLimits"].contains(&what)),
+        Some(("quill", f)) => QUILL.contains(&f) || f == "active" || f.split_once('/').is_some_and(|(what, id)| !id.is_empty() && ["connections", "externalMcp", "tasks", "permissions", "contextLevels", "usageLimits", "reach"].contains(&what)),
         _ => k.strip_prefix(SECRET).is_some_and(|e| e.starts_with("quill/connection/") || e.starts_with("quill/web/")),
     }
 }
@@ -125,6 +126,9 @@ fn quill_here(p: &QuillPrefs, out: &mut Here) {
     }
     for (a, v) in now["permissions"].as_object().into_iter().flatten() {
         out.insert(format!("quill/permissions/{a}"), Mine::Is(v.to_string()));
+    }
+    for r in &p.reach {
+        out.insert(format!("quill/reach/{}", folio_quill::reach::key(&r.name)), Mine::Is(r.to_json().to_string()));
     }
     for c in p.connections.iter().filter(|c| goes(c)) {
         let mut v = now["connections"].as_array().into_iter().flatten().find(|v| v["id"] == c.id.as_str()).cloned().unwrap_or_default();
@@ -221,12 +225,22 @@ fn with_meet(m: &MeetingPrefs, came: &[(String, String)]) -> Option<MeetingPrefs
     any.then(|| MeetingPrefs::from_json(&now))
 }
 
+fn reach_of(v: &str) -> Option<reach::Reach> {
+    reach::Reach::from_json(&serde_json::from_str(v).ok()?)
+}
+
 fn with_quill(p: &QuillPrefs, came: &[(String, String)]) -> Option<QuillPrefs> {
     let came: Vec<(&str, &String)> = came.iter().filter_map(|(k, v)| Some((k.strip_prefix("quill/")?, v))).collect();
     if came.is_empty() {
         return None;
     }
     let mut p = p.clone();
+    for (who, v) in came.iter().filter_map(|(k, v)| Some((k.strip_prefix("reach/")?, v))) {
+        reach::forget(&mut p.reach, who);
+        if let Some(r) = reach_of(v) {
+            reach::put(&mut p.reach, r);
+        }
+    }
     // What was chosen of one that goes, goes with it.
     for id in came.iter().filter(|(_, v)| v.is_empty()).filter_map(|(k, _)| k.strip_prefix("connections/")) {
         p.remove_connection(id);
@@ -841,6 +855,7 @@ pub fn name_of(k: &str, v: &str, w: &str) -> String {
         _ if k.starts_with("app/homeHeader/") => tr!("shell-settings-home-header"),
         _ if k.starts_with("meet/") => tr!("cloud-prefs-meetings"),
         _ if k.starts_with("quill/web/") => tr!("cloud-prefs-web"),
+        _ if k.starts_with("quill/reach/") => reach_of(v).or_else(|| reach_of(w)).map_or_else(|| tr!("cloud-prefs-one"), |r| r.name),
         _ if k.starts_with("quill/tasks/") => tr!("cloud-prefs-model"),
         _ if k.starts_with("quill/permissions/") => k.rsplit('/').next().and_then(folio_quill::tools::Action::from_id).map_or_else(|| tr!("cloud-prefs-permission"), |a| a.label().to_string()),
         _ if k.starts_with("quill/connections/") || k.starts_with("quill/externalMcp/") => named("name").or_else(|| provider(&named("provider")?)).unwrap_or_else(|| tr!("cloud-prefs-connection")),
@@ -859,6 +874,7 @@ pub fn value_of(k: &str, v: &str) -> Option<String> {
     let app = || with_app(&Settings::default(), &one).unwrap_or_default();
     let words = |s: &'static str| Some(s.to_string());
     match k {
+        _ if k.starts_with("quill/reach/") => reach_of(v).map(|r| r.via.label()),
         "app/appearance" => words(match app().appearance {
             crate::prefs::AppearancePref::System => folio_i18n::tr_static!("shell-settings-theme-system"),
             crate::prefs::AppearancePref::Dark => folio_i18n::tr_static!("shell-settings-theme-dark"),
@@ -959,6 +975,25 @@ mod tests {
         let q3 = with_quill(&q, &[("quill/connections/c1".into(), String::new()), ("quill/externalMcp/r".into(), String::new())]).unwrap();
         assert_eq!((q3.connections.len(), q3.connections[0].id.as_str(), q3.external.servers.len()), (1, "o1", 1));
         assert!(!q3.context_levels.contains_key("c1"));
+    }
+
+    #[test]
+    fn how_each_person_is_written_to_goes() {
+        let r = |name: &str, via| reach::Reach::new(name, Some("+34 600 000 000"), via).unwrap();
+        let (mut a, mut b) = (QuillPrefs::default(), QuillPrefs::default());
+        a.reach = vec![r("Ana", reach::Via::WhatsApp)];
+        b.reach = vec![r("Ana", reach::Via::Sms), r("Luis", reach::Via::Telegram)];
+        let mut h = Here::new();
+        quill_here(&a, &mut h);
+        let came = values(&h);
+        let k = "quill/reach/ana";
+        let v = &came.iter().find(|(x, _)| x == k).unwrap().1;
+        assert_eq!((name_of(k, v, ""), value_of(k, v).as_deref()), ("Ana".into(), Some("WhatsApp")));
+        let b = with_quill(&b, &came).unwrap();
+        assert_eq!(b.reach, [r("Ana", reach::Via::WhatsApp), r("Luis", reach::Via::Telegram)]);
+        // Forgotten there, forgotten here; and it is kept in the file.
+        let b = with_quill(&b, &[(k.into(), String::new())]).unwrap();
+        assert_eq!(QuillPrefs::from_json(&b.to_json()).reach, [r("Luis", reach::Via::Telegram)]);
     }
 
     #[test]

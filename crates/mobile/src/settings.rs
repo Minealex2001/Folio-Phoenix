@@ -98,7 +98,7 @@ fn knows(k: &str, kept: &Kept) -> bool {
         || k == "quill/active"
         || k == "quill/instructions"
         || k.starts_with("quill/connections/")
-        || ["quill/permissions/", "quill/tasks/", "quill/usageLimits/", "quill/contextLevels/", "quill/externalMcp/", "quill/web/", "quill/cloud/"].iter().any(|p| k.starts_with(p))
+        || ["quill/permissions/", "quill/tasks/", "quill/usageLimits/", "quill/contextLevels/", "quill/externalMcp/", "quill/web/", "quill/cloud/", "quill/reach/"].iter().any(|p| k.starts_with(p))
         || k.strip_prefix(SECRET).is_some_and(|e| e.starts_with("quill/connection/") || e.starts_with("quill/web/"));
     let g = group(k);
     one && !kept.off.contains(g) && (g != KEYS || !kept.off.contains(AI))
@@ -277,6 +277,10 @@ fn text_of(v: &str) -> Option<String> {
     serde_json::from_str::<Value>(v).ok()?.as_str().map(str::to_string)
 }
 
+fn reach(v: &str) -> Option<folio_quill::reach::Reach> {
+    folio_quill::reach::Reach::from_json(&serde_json::from_str(v).ok()?)
+}
+
 fn value_of(k: &str, v: &str) -> Option<String> {
     use folio_i18n::tr;
     let t = text_of(v);
@@ -293,6 +297,7 @@ fn value_of(k: &str, v: &str) -> Option<String> {
         ("app/homeWeather", _) => folio_weather::WeatherPrefs::from_json(&serde_json::from_str(v).ok()?).place.map(|p| p.name),
         ("phone/homeParts", t) => t.map(crate::home::names),
         ("meet/retention", t) => Some(t.and_then(folio_core::meeting::Retention::from_key).unwrap_or_default().label().to_string()),
+        (k, _) if k.starts_with("quill/reach/") => reach(v).map(|r| r.via.label()),
         ("quill/active", _) => Some(serde_json::from_str::<Value>(v).ok()?["model"].as_str()?.to_string()),
         _ if v == "true" => Some(tr!("common-yes")),
         _ if v == "false" => Some(tr!("common-no")),
@@ -321,6 +326,7 @@ fn name_of(k: &str, v: &str) -> String {
         "quill/cloud/eu" => tr!("quillset-cloud-eu"),
         _ if k.starts_with("quill/tasks/") => tr!("cloud-prefs-model"),
         _ if k.starts_with("quill/web/") => tr!("cloud-prefs-web"),
+        _ if k.starts_with("quill/reach/") => reach(v).map_or_else(|| tr!("cloud-prefs-one"), |r| r.name),
         "phone/tools" => tr!("cloud-prefs-phone-bar"),
         "phone/pull" => tr!("shell-phone-pull"),
         _ if k.starts_with("quill/permissions/") => k.rsplit('/').next().and_then(folio_quill::tools::Action::from_id).map_or_else(|| tr!("cloud-prefs-permission"), |a| a.label().to_string()),

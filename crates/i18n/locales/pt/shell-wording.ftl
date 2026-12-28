@@ -46,6 +46,7 @@ shell-wording-show-folder-linux = Abrir a pasta
 shell-wording-key-shift = Shift
 shell-wording-key-delete = Delete
 shell-wording-key-enter = Enter
+shell-wording-key-space = Espaço
 shell-wording-key-click = clique
 shell-wording-key-or-drag = ou arraste
 shell-wording-key-ctrl = Ctrl

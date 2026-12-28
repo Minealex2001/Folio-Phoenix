@@ -103,6 +103,39 @@ pub struct ExtPermAsk {
     pub reply: Sender<Decision>,
 }
 
+/// Whether the internet may be used, before the first thing that needs it (`permission_card::web_card`).
+#[derive(Clone, Debug)]
+pub struct WebPermAsk {
+    pub call_id: String,
+    pub ask: WebAsk,
+    pub reply: Sender<Decision>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebAsk {
+    /// An address, not a search.
+    pub page: bool,
+    /// What is searched for, or the address.
+    pub text: String,
+    /// Who will get it.
+    pub to: String,
+}
+
+/// What the web needs when it is allowed in the middle of a question.
+#[derive(Default)]
+pub struct WebHow {
+    pub prefs: super::web_tools::WebPrefs,
+    pub kind: Option<folio_llm::ProviderKind>,
+    /// The connection's key entry, for what Google refuses ([`super::web_tools::search_refused`]).
+    pub key: String,
+    /// The provider again, to search with it apart.
+    pub provider: Option<Box<dyn Fn() -> Option<Box<dyn folio_llm::ChatProvider>> + Send + Sync>>,
+    /// The city of the questions, only its name.
+    pub city: Option<String>,
+    /// The question may have been heard by mistake («Oye Quill»): the first time it asks, whatever is allowed.
+    pub first: bool,
+}
+
 /// A change made and recorded.
 #[derive(Clone, Debug)]
 pub struct AppliedMsg {
@@ -137,6 +170,9 @@ pub enum HostMsg {
     Memory(MemoryMsg),
     /// A card for an external tool.
     AskExternal(ExtPermAsk),
+    /// The card of the internet; and it was allowed (the answer that is kept).
+    AskWeb(WebPermAsk),
+    WebAllowed(folio_llm::ProviderKind, bool),
     /// An external tool allowed (`true`) or refused by its rule without a card.
     AutoExternal { call_id: String, ask: ExtAsk, allowed: bool },
     /// «Permitir siempre» / «Nunca» on an external tool's card.
@@ -187,6 +223,7 @@ pub struct ChatHost {
     pub external: super::ext_mcp::TurnTools,
     /// The web tools of this question (off unless Ajustes › Quill › Web is on; never through the Copilot bridge).
     pub web: super::web_tools::WebTurn,
+    pub web_how: WebHow,
     pub plan: super::plan_view::PlanTurn,
 }
 
@@ -473,6 +510,56 @@ impl ChatHost {
     }
 }
 
+impl ChatHost {
+    async fn web_call(&mut self, call: &ToolCall) -> ToolOutcome {
+        let first = self.web_how.first && self.web.on;
+        if (first || self.web.needs_ok(call)) && !self.allow_web(call).await {
+            if first {
+                // (not even what is allowed without asking)
+                self.web = Default::default();
+            }
+            return self.web.refuse();
+        }
+        self.web_how.first = false;
+        let call = match self.web.placed(call, self.web_how.city.as_deref()) {
+            Ok(c) => c,
+            Err(out) => return out,
+        };
+        let tx = self.tx.clone();
+        self.web
+            .call_later(&call, &self.cancel, &mut |u| {
+                let _ = tx.unbounded_send(HostMsg::WebUsed(u));
+            })
+            .await
+    }
+
+    /// The first time: ask, keep a yes and go on with the same call.
+    async fn allow_web(&mut self, call: &ToolCall) -> bool {
+        let Some(kind) = self.web_how.kind else { return false };
+        let refused = super::web_tools::search_refused(&self.web_how.key);
+        let keeps = self.web.needs_ok(call);
+        let page = call.name == folio_quill::web::T_READ_WEB;
+        let text = call.arguments.get(if page { "url" } else { "query" }).and_then(serde_json::Value::as_str).unwrap_or_default().chars().take(200).collect::<String>();
+        let to = if page { folio_quill::web::site(&text) } else { self.web_how.prefs.would_ask(kind, refused) };
+        let (reply, rx) = channel();
+        self.send(HostMsg::AskWeb(WebPermAsk { call_id: call.id.clone(), ask: WebAsk { page, text, to }, reply }));
+        let yes = matches!(self.wait(&rx).await, Decision::AllowOnce | Decision::AllowAlways) && !self.cancel.is_cancelled();
+        crate::diag::info("quill: web asked for", &[("allowed", yes.into())]);
+        if !yes || !keeps {
+            return yes;
+        }
+        self.send(HostMsg::WebAllowed(kind, refused));
+        self.web_how.prefs.allow(kind, refused);
+        self.web = super::web_tools::WebTurn::resolve(&self.web_how.prefs, kind, refused, super::web_tools::load_key);
+        // The question goes on without the provider's own search in it: that one is asked apart.
+        if self.web.native.is_some() {
+            self.web.grounded_key = self.web_how.key.clone();
+            self.web.grounded_by = self.web_how.provider.as_ref().and_then(|p| p());
+        }
+        true
+    }
+}
+
 impl ToolHost for ChatHost {
     fn describe(&self, call: &ToolCall) -> Option<String> {
         self.external.targets.get(&call.name).map(|t| folio_quill::external::describe(&t.server.label(), &t.tool.label()))
@@ -525,11 +612,7 @@ impl ToolHost for ChatHost {
             let out = if kind == "external" {
                 self.external_call(call, taint).await
             } else if kind == "web" {
-                let tx = self.tx.clone();
-                self.web.call_later(call, &self.cancel, &mut |u| {
-                    let _ = tx.unbounded_send(HostMsg::WebUsed(u));
-                })
-                .await
+                self.web_call(call).await
             } else if kind == "memory" {
                 self.memory(call, taint)
             } else {
@@ -660,7 +743,9 @@ mod tests {
             cancel: CancelToken::new(),
             tx,
             external: Default::default(),
-            web: Default::default(), plan: Default::default(),
+            web: Default::default(),
+            web_how: Default::default(),
+            plan: Default::default(),
         };
         let call = |name: &str, args: serde_json::Value| ToolCall { id: format!("c-{name}"), name: name.into(), arguments: args, raw: String::new(), valid_json: true };
         // the user answers from another thread, as the UI would
@@ -701,6 +786,76 @@ mod tests {
         assert!(out.ok && out.content.contains("Hola desde Quill"), "{}", out.content);
     }
 
+    /// Undecided, the first search asks; «Ahora no» is for that question, «Permitir» is told to whoever keeps it.
+    #[test]
+    fn quill_host_asks_for_the_web_once() {
+        let d = tempfile::TempDir::new().unwrap();
+        let info = crate::opener::create_notebook(d.path(), "Host", "leaf", None, false).unwrap().info;
+        let writer = WriterHandle::spawn(&info.db, crate::writer::WriterOptions::default()).unwrap();
+        let kind = folio_llm::ProviderKind::Mistral;
+        for yes in [false, true] {
+            let (tx, mut rx) = futures::channel::mpsc::unbounded::<HostMsg>();
+            let web = super::super::web_tools::WebTurn::resolve(&Default::default(), kind, false, |_| None);
+            assert!(web.asks);
+            let mut host = ChatHost { db: info.db.clone(), writer: writer.clone(), embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: CancelToken::new(), tx, external: Default::default(), web, web_how: WebHow { kind: Some(kind), ..Default::default() }, plan: Default::default() };
+            // (an address of this computer is never opened: nothing goes out)
+            let call = ToolCall { id: "w".into(), name: folio_quill::web::T_READ_WEB.into(), arguments: serde_json::json!({"url": "http://127.0.0.1:9/a"}), raw: String::new(), valid_json: true };
+            let user = std::thread::spawn(move || {
+                let mut seen = Vec::new();
+                while let Some(m) = futures::executor::block_on(futures::StreamExt::next(&mut rx)) {
+                    if let HostMsg::AskWeb(a) = &m {
+                        assert_eq!(a.ask, WebAsk { page: true, text: "http://127.0.0.1:9/a".into(), to: "127.0.0.1:9".into() });
+                        let _ = a.reply.send(if yes { Decision::AllowOnce } else { Decision::No });
+                    }
+                    seen.push(m);
+                }
+                seen
+            });
+            assert!(!host.call(&call, CLEAN).ok && !host.call(&call, CLEAN).ok);
+            assert_eq!((host.web.asks, host.web.search.is_some()), (false, yes));
+            drop(host);
+            let seen = user.join().unwrap();
+            assert_eq!(seen.iter().filter(|m| matches!(m, HostMsg::AskWeb(_))).count(), 1);
+            assert_eq!(seen.iter().any(|m| matches!(m, HostMsg::WebAllowed(k, false) if *k == kind)), yes);
+        }
+    }
+
+    /// Heard by mistake, perhaps: it asks although the web is allowed, keeps nothing, and a no is for all of it.
+    #[test]
+    fn quill_host_asks_first_when_it_may_be_a_mistake() {
+        let d = tempfile::TempDir::new().unwrap();
+        let info = crate::opener::create_notebook(d.path(), "Host", "leaf", None, false).unwrap().info;
+        let writer = WriterHandle::spawn(&info.db, crate::writer::WriterOptions::default()).unwrap();
+        let kind = folio_llm::ProviderKind::Ollama;
+        let mut prefs = super::super::web_tools::WebPrefs::default();
+        prefs.allow(kind, false);
+        for (first, yes, asked) in [(false, true, 0), (true, true, 1), (true, false, 1)] {
+            let (tx, mut rx) = futures::channel::mpsc::unbounded::<HostMsg>();
+            let web = super::super::web_tools::WebTurn::resolve(&prefs, kind, false, |_| None);
+            assert!(web.on && !web.asks);
+            let mut host = ChatHost { db: info.db.clone(), writer: writer.clone(), embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: CancelToken::new(), tx, external: Default::default(), web, web_how: WebHow { prefs: prefs.clone(), kind: Some(kind), first, ..Default::default() }, plan: Default::default() };
+            let call = ToolCall { id: "w".into(), name: folio_quill::web::T_READ_WEB.into(), arguments: serde_json::json!({"url": "http://127.0.0.1:9/a"}), raw: String::new(), valid_json: true };
+            let user = std::thread::spawn(move || {
+                let mut seen = Vec::new();
+                while let Some(m) = futures::executor::block_on(futures::StreamExt::next(&mut rx)) {
+                    if let HostMsg::AskWeb(a) = &m {
+                        let _ = a.reply.send(if yes { Decision::AllowOnce } else { Decision::No });
+                    }
+                    seen.push(m);
+                }
+                seen
+            });
+            let outs = [host.call(&call, CLEAN), host.call(&call, CLEAN)];
+            // (after a no it does not go out, nor asks again)
+            assert_eq!(outs.iter().all(|o| o.content.contains("does not want to use the internet")), !yes, "{outs:?}");
+            assert_eq!(host.web.on, yes);
+            drop(host);
+            let seen = user.join().unwrap();
+            assert_eq!(seen.iter().filter(|m| matches!(m, HostMsg::AskWeb(_))).count(), asked);
+            assert!(!seen.iter().any(|m| matches!(m, HostMsg::WebAllowed(..))));
+        }
+    }
+
     /// Stopping the answer while a card waits refuses it.
     #[test]
     fn quill_host_cancel_denies_the_waiting_card() {
@@ -710,7 +865,7 @@ mod tests {
         let page = crate::opener::open_reader(&info.db).unwrap().page_tree().unwrap()[0].meta.id.clone();
         let (tx, _rx) = futures::channel::mpsc::unbounded::<HostMsg>();
         let cancel = CancelToken::new();
-        let mut host = ChatHost { db: info.db.clone(), writer, embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: cancel.clone(), tx, external: Default::default(), web: Default::default(), plan: Default::default() };
+        let mut host = ChatHost { db: info.db.clone(), writer, embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: cancel.clone(), tx, external: Default::default(), web: Default::default(), web_how: Default::default(), plan: Default::default() };
         let c2 = cancel.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));

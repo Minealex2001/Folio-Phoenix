@@ -50,6 +50,7 @@ actions!(
         GoTasks,
         GoCalendar,
         GoMeetings,
+        AskAnywhere,
         RecordMeeting,
         PauseMeeting,
         ResumeMeeting,
@@ -195,6 +196,8 @@ pub struct State {
     /// A meeting records, is processing or is being stored: no new one.
     pub meeting_busy: bool,
     pub meeting: Option<Meeting>,
+    /// Quill can be asked over any program (`assist`).
+    pub anywhere: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -229,6 +232,7 @@ impl State {
             forward: app.nav.can_forward(),
             // The same rule as the tray's «Bloquear ahora» (`shell.rs`).
             can_lock: unlocked && app.current_is_encrypted() && !app.meet.busy() && !app.sec.busy,
+            anywhere: crate::assist::enabled(),
             meeting_busy: app.meet.busy(),
             meeting,
         }
@@ -372,6 +376,7 @@ pub fn menus(s: &State) -> Vec<Top> {
                 it(folio_i18n::tr_static!("shell-menu-previous-tab"), crate::app::PrevTab).off(!s.tab),
                 Entry::Sep,
                 it(folio_i18n::tr_static!("shell-menu-ask-quill"), crate::app::ToggleQuill).off(nb),
+                it(folio_i18n::tr_static!("assist-pc-on"), AskAnywhere).off(!s.anywhere),
             ],
         },
         Top { name: folio_i18n::tr_static!("shell-menu-meeting"), mac_only: false, entries: meeting },
@@ -430,7 +435,7 @@ pub fn dock(s: &State) -> Vec<Entry> {
         it(folio_i18n::tr_static!("shell-menu-new-page"), crate::app::NewPage),
         it(folio_i18n::tr_static!("shell-menu-quick-capture"), crate::capture::QuickTask),
         if s.meeting.is_some() { it(folio_i18n::tr_static!("shell-menu-stop-meeting"), StopMeeting) } else { it(folio_i18n::tr_static!("shell-menu-record-meeting"), RecordMeeting) },
-        it(folio_i18n::tr_static!("shell-menu-ask-quill"), crate::app::ToggleQuill),
+        if s.anywhere { it(folio_i18n::tr_static!("assist-pc-menu"), AskAnywhere) } else { it(folio_i18n::tr_static!("shell-menu-ask-quill"), crate::app::ToggleQuill) },
     ]
 }
 
@@ -716,6 +721,8 @@ pub(crate) fn perform(app: &mut FolioApp, a: &dyn Action, window: &mut Window, c
         go(app, MainView::Tasks, window, cx);
     } else if on!(GoCalendar) {
         go(app, MainView::Calendar, window, cx);
+    } else if on!(AskAnywhere) {
+        cx.defer(crate::assist::toggle);
     } else if on!(GoMeetings) {
         app.show_meetings(cx);
     } else if on!(RecordMeeting) {
@@ -803,7 +810,7 @@ macro_rules! window_actions {
     ($m:ident) => {
         $m!(SwitchNotebook, NewNotebook, ImportPages, ImportNotebook, RestoreBackup, ExportPage, BackupNow, PanelOutline,
             PanelHistory, PanelTalk, ThemeSystem, ThemeLight, ThemeDark, ThemeOled, ToggleFullScreen, SizeUp, SizeDown, SizeReset, GoHome, GoTasks,
-            GoCalendar, GoMeetings, RecordMeeting, PauseMeeting, ResumeMeeting, ToggleMicMute, ShowMeetingPopup,
+            GoCalendar, GoMeetings, AskAnywhere, RecordMeeting, PauseMeeting, ResumeMeeting, ToggleMicMute, ShowMeetingPopup,
             OpenMeetingPage, StopMeeting, ReleaseNotes, ReportBug, RequestFeature, OpenLogs, About, InstallWeb, CheckUpdates, Minimize,
             Zoom, ToggleAppMenu)
     };
@@ -823,6 +830,7 @@ macro_rules! app_actions {
 fn keeps_main_hidden(a: &dyn Action) -> bool {
     let t = a.as_any().type_id();
     [
+        std::any::TypeId::of::<AskAnywhere>(),
         std::any::TypeId::of::<PauseMeeting>(),
         std::any::TypeId::of::<ResumeMeeting>(),
         std::any::TypeId::of::<ToggleMicMute>(),
@@ -893,6 +901,7 @@ pub fn install(cx: &mut App) {
             forward: false,
             can_lock: false,
             meeting_busy: false,
+            anywhere: crate::assist::enabled(),
             meeting: None,
         };
         cx.set_menus(menus(&s).into_iter().map(|t| gpui::Menu::new(t.name).items(t.entries.into_iter().map(to_os))));
@@ -954,6 +963,7 @@ mod tests {
             forward: false,
             can_lock: true,
             meeting_busy: meeting.is_some(),
+            anywhere: true,
             meeting,
         }
     }

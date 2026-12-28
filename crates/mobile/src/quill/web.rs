@@ -33,6 +33,8 @@ pub struct QuillEngine {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct QuillWeb {
     pub on: bool,
+    /// It was said yes or no. Until then, the first question that needs it asks (`QuillCard::action`, `web`).
+    pub asked: bool,
     pub engine: Option<String>,
     pub url: String,
     pub engines: Vec<QuillEngine>,
@@ -68,7 +70,7 @@ impl Folio {
                 usable: true,
             }));
         }
-        QuillWeb { on: p.web.enabled, engine: p.web.engine, url: p.web.searxng_url, engines }
+        QuillWeb { on: p.web.enabled, asked: p.web.asked, engine: p.web.engine, url: p.web.searxng_url, engines }
     }
 
     /// `key`: the one just typed, for the engine chosen; it goes to the phone's Keystore.
@@ -80,7 +82,10 @@ impl Folio {
         }
         keep(me, |p| {
             p.web.enabled = on;
-            p.web.engine = engine.filter(|e| e == PROVIDER || Engine::from_id(e).is_some());
+            p.web.asked = true;
+            let engine = engine.filter(|e| e == PROVIDER || Engine::from_id(e).is_some());
+            p.web.basic &= on && engine == p.web.engine;
+            p.web.engine = engine;
             p.web.searxng_url = url.trim().to_string();
         })?;
         me.settings_sync();

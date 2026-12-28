@@ -15,7 +15,7 @@ mod cities;
 mod forecast;
 mod get;
 
-pub use cities::{Place, find};
+pub use cities::{Place, find, nearest};
 pub use forecast::{Day, Forecast, Hour, Sky};
 pub use get::{Failed, Kept, get};
 use serde_json::{Value, json};

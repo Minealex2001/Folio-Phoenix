@@ -873,6 +873,9 @@ fn the_same_settings_in_both() {
     let key = id();
     ana.folio.quill_use("mistral".into(), None, "un-modelo".into(), Some(key.clone())).unwrap();
     ana.folio.set_quill_rule("edit_page".into(), QuillMay::Always).unwrap();
+    let luis = folio_mobile::QuillReach { name: "Luis".into(), number: Some("+34 600 000 000".into()), via: folio_mobile::Via::WhatsApp };
+    ana.folio.set_quill_reach(luis.clone()).unwrap();
+    ana.folio.set_quill_web(false, None, String::new(), None).unwrap();
     let state = |p: &Phone| p.folio.settings_now().unwrap();
     let done = folio_mobile::tr("cloud-prefs-done".into());
     wait("they go up", || state(&ana).text == done);
@@ -895,6 +898,9 @@ fn the_same_settings_in_both() {
     assert_eq!((q.provider.as_str(), q.model.as_str()), ("mistral", "un-modelo"));
     assert!(b.vault.0.lock().unwrap().values().any(|v| v == key.as_bytes()), "the key is in the other's vault");
     assert!(b.folio.quill_rules().iter().any(|r| r.id == "edit_page" && r.may == QuillMay::Always));
+    assert_eq!(b.folio.quill_reach_of("luis".into()), Some(luis));
+    // Said last: it may go up after the rest.
+    wait("a no is one in both", || b.folio.quill_web().asked && !b.folio.quill_web().on);
     // Nowhere in the server, nor in a file of either.
     for d in [data.path(), ana.dir.path(), b.dir.path()] {
         assert!(!holds(d, key.as_bytes()), "the key is in {}", d.display());
@@ -919,6 +925,8 @@ fn the_same_settings_in_both() {
     wait("it is over", || state(&ana).clashes.is_empty() && state(&b).clashes.is_empty() && has(&b, "app/accent").as_deref() == Some("\"amber\""));
 
     // Forgotten in one, forgotten in both.
+    b.folio.forget_quill_reach("Luis".into()).unwrap();
+    wait("he goes from the other", || ana.folio.quill_reach().is_empty());
     b.folio.quill_drop("mistral".into()).unwrap();
     wait("it goes from the other", || ana.folio.quill_now().is_none());
     wait("with its key", || !ana.vault.0.lock().unwrap().values().any(|v| v == key.as_bytes()));

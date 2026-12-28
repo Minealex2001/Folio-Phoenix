@@ -20,21 +20,31 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
-    <!-- The assistant: what is asked of the phone aloud. The first three are asked for when they are needed. -->
+    <!-- The assistant: what is asked of the phone aloud. The first five are asked for when they are needed: to send a
+         message the person said yes to, and the city, if they chose «Donde esté». -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- «Oye Quill»: its window opens from behind. From Android 12 on it comes with being the assistant of the phone. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- DeX and ChromeOS, with a mouse. -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.network" android:required="false" />
     <queries>
         <!-- «Abre la cámara»: the apps with an icon. -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
         </intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />
@@ -44,6 +54,11 @@
         </intent>
         <package android:name="com.google.android.apps.bard" />
         <package android:name="com.spotify.music" />
+        <!-- «Escribe a Ana…»: by which of them. -->
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="org.telegram.messenger" />
+        <package android:name="org.telegram.messenger.web" />
     </queries>
 
     <!-- Nothing goes into Google's backups: the notes are not encrypted there. -->
@@ -215,6 +230,10 @@
             android:name=".Recorder"
             android:exported="false"
             android:foregroundServiceType="microphone|dataSync" />
+        <service
+            android:name=".OyeService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <receiver android:name=".Tick" android:exported="false" />
         <receiver android:name=".Wake" android:exported="false">
             <intent-filter>

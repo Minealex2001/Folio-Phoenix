@@ -366,7 +366,9 @@ impl FolioApp {
             self.calls.last_users = names;
         }
         let now = Clock::now().now_ms;
-        let keys: Vec<CallKey> = users.iter().filter_map(|u| classify(u).map(|s| (s, u.pid))).collect();
+        // (a system that does not say who: it is Folio, waiting for «Oye Quill»)
+        let ours = crate::assist::hears(cx);
+        let keys: Vec<CallKey> = users.iter().filter_map(|u| classify(u).map(|s| (s, u.pid))).filter(|k| k.0 != Service::Unknown || !ours).collect();
         let event_link = self.cal_meet_event_now(now, None).is_some_and(|e| e.join.is_some());
         let quiet = self.meet.busy() || self.calls.card.as_ref().is_some_and(|c| c.presence.is_open());
         let muted = crate::meeting_prefs::get(cx).call_muted;

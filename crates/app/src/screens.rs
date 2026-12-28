@@ -30,7 +30,7 @@ pub fn inbox_title() -> String {
 
 /// The title the inbox page has in each language Folio ships: a page made in Spanish is still the inbox
 /// when the interface is English.
-fn inbox_titles() -> Vec<String> {
+pub(crate) fn inbox_titles() -> Vec<String> {
     let mut v = vec![inbox_title()];
     for lang in folio_i18n::Lang::ALL {
         let t = folio_i18n::tr_in(lang, "shell-misc-inbox-title", None);
