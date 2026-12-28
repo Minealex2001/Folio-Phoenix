@@ -16,6 +16,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +43,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -72,6 +75,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -85,6 +90,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.folio.Lent
@@ -109,6 +120,7 @@ import app.folio.core.QuillProvider
 import app.folio.core.QuillRule
 import app.folio.core.QuillTurn
 import app.folio.core.StepLook
+import app.folio.core.pieces
 import app.folio.core.tr
 import app.folio.said
 import app.folio.smaller
@@ -319,13 +331,58 @@ private val CITE = Regex("""\[(\d{1,2})](?!\()""")
 
 /** The Markdown of an answer: paragraphs, headings, lists, quotes and code. */
 @Composable
-internal fun Answer(t: QuillTurn, onLink: (String) -> Unit) = Marked(t.text, t.cites.map { it.n.toString() }.toSet(), onLink)
+internal fun Answer(t: QuillTurn, onLink: (String) -> Unit) = Marked(t.text, t.cites.map { it.n.toString() }.toSet(), onLink = onLink)
 
-/** Markdown, as Quill writes it. [known]: the numbers that lead somewhere. */
+private fun cited(s: String, known: Set<String>) = CITE.replace(s) { m -> if (m.groupValues[1] in known) "[${m.groupValues[1]}](cite:${m.groupValues[1]})" else m.value }
+
+/** What is said of a line: without the numbers of the sources nor the formulas. */
+private fun said(line: String) = pieces(line).filter { it.link?.startsWith("cite:") != true && !it.math }.joinToString("") { it.text }
+
+/** What is said of an answer, line by line: [Marked] counts the same letters to light them. */
+internal fun spoken(text: String, known: Set<String>): String {
+    var code = false
+    return text.lines().mapNotNull { l ->
+        if (l.trimStart().startsWith("```")) { code = !code; return@mapNotNull null }
+        if (code || l.isBlank()) return@mapNotNull null
+        said(cited(HEAD.matchEntire(l)?.groupValues?.get(1) ?: LIST.matchEntire(l)?.groupValues?.get(4) ?: l.removePrefix("> "), known))
+    }.joinToString("\n")
+}
+
+/** A line of which [lit] letters are said, of [long]: the rest is dimmer, and it is kept in sight if it is [follow]ed. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun Marked(text: String, known: Set<String>, onLink: (String) -> Unit) {
-    fun cited(s: String) = CITE.replace(s) { m -> if (m.groupValues[1] in known) "[${m.groupValues[1]}](cite:${m.groupValues[1]})" else m.value }
-    val body = MaterialTheme.typography.bodyMedium
+private fun Lit(s: AnnotatedString, lit: Int, long: Int, follow: Boolean, modifier: Modifier, color: Color, style: TextStyle) {
+    if (lit >= long && !follow) return Text(s, modifier, color, style = style)
+    val faint = colors.faint
+    // Its place in what is seen, which has the numbers too.
+    val upTo = remember(s, lit) {
+        var left = lit
+        var i = 0
+        while (i < s.length && left > 0) {
+            if (s.getLinkAnnotations(i, i + 1).none { ((it.item as? LinkAnnotation.Clickable)?.tag)?.startsWith("cite:") == true } && s.getStringAnnotations(i, i + 1).isEmpty()) left--
+            i++
+        }
+        i
+    }
+    var look by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val see = remember { BringIntoViewRequester() }
+    val now = look?.takeIf { lit in 1..long && upTo in 1..it.layoutInput.text.length }?.getLineForOffset(upTo)
+    if (follow) LaunchedEffect(now) { now?.let { n -> look?.let { l -> see.bringIntoView(Rect(0f, l.getLineTop(n), 1f, l.getLineBottom(minOf(n + 1, l.lineCount - 1)))) } } }
+    Text(remember(s, upTo, faint) { if (upTo >= s.length) s else buildAnnotatedString { append(s); addStyle(SpanStyle(color = faint), upTo, s.length) } }, modifier.bringIntoViewRequester(see), color, onTextLayout = { look = it }, style = style)
+}
+
+/** Markdown, as Quill writes it. [known]: the numbers that lead somewhere. [lit]: the letters that are said already. */
+@Composable
+internal fun Marked(text: String, known: Set<String>, body: TextStyle = MaterialTheme.typography.bodyMedium, lit: Int = Int.MAX_VALUE, follow: Boolean = false, onLink: (String) -> Unit) {
+    // Where the line starts in what is said aloud.
+    var at = 0
+    @Composable fun line(s: String, modifier: Modifier, color: Color, style: TextStyle) {
+        val c = cited(s, known)
+        val from = at
+        val long = remember(c) { said(c).length }
+        at += long + 1
+        Lit(rich(c, onLink), lit - from, long, follow && lit != Int.MAX_VALUE, modifier, color, style)
+    }
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(5.dp)) {
         var code: StringBuilder? = null
         @Composable fun block(s: String) = Text(s, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.sunken).horizontalScroll(rememberScrollState()).padding(12.dp), colors.text, style = body.copy(fontFamily = mono))
@@ -334,14 +391,14 @@ internal fun Marked(text: String, known: Set<String>, onLink: (String) -> Unit) 
             if (l.trimStart().startsWith("```")) { if (c != null) { block(c.toString().trimEnd()); code = null } else code = StringBuilder(); continue }
             if (c != null) { c.append(l).append('\n'); continue }
             if (l.isBlank()) continue
-            HEAD.matchEntire(l)?.let { Text(rich(cited(it.groupValues[1]), onLink), Modifier.padding(top = 6.dp), colors.strong, style = MaterialTheme.typography.titleSmall) } ?: LIST.matchEntire(l)?.let { m ->
+            HEAD.matchEntire(l)?.let { line(it.groupValues[1], Modifier.padding(top = 6.dp), colors.strong, MaterialTheme.typography.titleSmall) } ?: LIST.matchEntire(l)?.let { m ->
                 val (space, mark, box, text) = m.destructured
                 Row(Modifier.padding(start = (space.length.coerceAtMost(8) * 6).dp)) {
                     if (box.isNotEmpty()) Glyph(if (box == " ") "square" else "square-check", null, Modifier.padding(top = 3.dp), 15.dp, colors.muted)
                     else Text(if (mark[0].isDigit()) mark else "•", Modifier.widthIn(min = 14.dp), colors.muted, style = body)
-                    Text(rich(cited(text), onLink), Modifier.padding(start = 7.dp), colors.text, style = body)
+                    line(text, Modifier.padding(start = 7.dp), colors.text, body)
                 }
-            } ?: Text(rich(cited(l.removePrefix("> ")), onLink), color = if (l.startsWith("> ")) colors.second else colors.text, style = body)
+            } ?: line(l.removePrefix("> "), Modifier, if (l.startsWith("> ")) colors.second else colors.text, body)
         }
         code?.let { block(it.toString().trimEnd()) }
     }

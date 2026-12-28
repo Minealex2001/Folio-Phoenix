@@ -350,25 +350,36 @@ keytool -genkeypair -storetype PKCS12 -keystore folio.p12 -alias folio -keyalg R
 En GitHub, Settings › Secrets and variables › Actions: `FOLIO_ANDROID_KEY` (lo copiado) y `FOLIO_ANDROID_KEY_PASSWORD`. Con los dos, la CI
 firma con ella también la de desarrollo, y los teléfonos se enteran de las versiones nuevas (`docs/ACTUALIZACIONES.md`, «Android»). **Guardar `folio.p12` y su contraseña en dos sitios**: sin ellos no se puede volver a actualizar la app.
 
-## Asistente del teléfono (2026-12-24)
+## Asistente del teléfono (2026-12-24; segunda versión, 2026-12-28)
 
-Maqueta: `crates/ui/mockup/asistente/` (lo hecho es `v1.html`; la segunda versión, `index.html`, espera la validación del dueño). Quill se abre con el botón del asistente, encima de cualquier aplicación.
+Maqueta: `crates/ui/mockup/asistente/index.html`. Quill se abre con el botón del asistente, encima de cualquier aplicación.
 
 - **Ventana:** `AssistActivity` atiende `ACTION_ASSIST`, que basta para el papel de asistente
   (<https://source.android.com/docs/core/permissions/android-roles>). No se usa un `VoiceInteractionService`: obligaría a dar
-  también el reconocimiento de voz a las demás aplicaciones. Estado en `Assistant.kt`, pantalla en `ui/Assistant.kt`.
+  también el reconocimiento de voz a las demás aplicaciones. Estado en `Assistant.kt` (`Seen`), pantalla en `ui/Assistant.kt`:
+  una píldora de 66 dp que solo crece para contestar, hasta media pantalla; hacia arriba, entera, y hacia abajo se cierra.
+- **Quill y lo que saca:** `ui/QuillRig.kt`, con los números de la maqueta: gestos (`Pose`) y objetos (`Prop`). Un objeto nuevo es
+  un caso de `Prop` con su dibujo. Todo en un lienzo, sin crear nada por fotograma, y parado si no se ve. `Pictures.rig` los pinta todos.
+- **Sonidos:** `Chimes.kt`, hechos en el propio teléfono; en silencio no suenan.
 - **Voz a texto:** `Voice` (`Hands.kt`) usa el reconocimiento del propio teléfono si lo hay (Android 12) y, si no tiene el
-  idioma, el servicio de voz que tenga puesto el usuario. Folio no guarda audio.
-- **Lo que se pide al teléfono** lo entiende `crates/mobile/src/orders.rs`, sin modelo ni red, en español e inglés: linterna,
-  silencio, vibración, volumen, música, temporizador, alarma, llamar, mensaje, abrir una aplicación, ir a un sitio, Wi-Fi y
-  Bluetooth (se abre su panel), buscar en la web, tarea y evento. Lo que no reconoce es una pregunta para Quill.
+  idioma, el servicio de voz que tenga puesto el usuario. Desde Android 13 el micrófono lo abre Folio y se lo pasa
+  (`EXTRA_AUDIO_SOURCE`); si el servicio no lo admite, vuelve a abrirlo él y se recuerda. Folio no guarda audio.
+- **Texto a voz:** `Mouth.kt`, frase a frase mientras se escribe la respuesta; las palabras se marcan con `Marked(lit = …)`.
+- **Lo que se pide al teléfono** lo entiende `crates/quill/src/orders.rs`, sin modelo ni red; una frase puede llevar varias órdenes.
   Una orden nueva: su caso en `Order`, sus frases en las pruebas del mismo fichero y lo que hace en `Hands`.
-- **Siempre con un sí:** llamar. Un mensaje se deja escrito y lo envía la persona. Tareas y eventos usan los permisos de Quill
-  (`tasks`, `calendar`). Si la respuesta no sale de las notas, se ofrece Google y, si la aplicación está y lo admite, Gemini.
+- **Siempre con un sí:** llamar y enviar un mensaje. Con «Lo pulso yo», decir «sí» no envía. Por SMS lo envía Quill (`SEND_SMS`, que se
+  pide entonces); por WhatsApp y Telegram se abre con sus enlaces oficiales y el último toque es de la persona. Por dónde se escribe
+  a cada uno se pregunta una vez y se cambia en la memoria de Quill (`QuillReach`). Nunca un permiso para leer mensajes, avisos ni
+  accesibilidad.
+- **Dónde estás:** solo si se elige «Donde esté», una lectura aproximada (`ACCESS_COARSE_LOCATION`), que se queda en el teléfono: de
+  ella sale una ciudad de la lista de Folio y eso es lo único que viaja.
+- **Tareas y eventos** usan los permisos de Quill (`tasks`, `calendar`). Si la respuesta no sale de las notas, se ofrece Google y, si la
+  aplicación está y lo admite, Gemini.
 - **Bloqueado:** nada de las notas ni de los contactos; solo el teléfono y, si se deja encendido, apuntar.
 - **Libreta:** la que está abierta en Folio o la última; con contraseña y cerrada, pide abrir Folio.
-- **Probado** con capturas (`Pictures.assistant`) y pruebas del núcleo. **Sin probar en un teléfono:** el botón lateral de Samsung,
-  la voz, el teléfono bloqueado y cada acción de verdad. No hay «Hey Quill».
+- **Probado** con capturas (`Pictures.assistant`, `Pictures.rig`), `ChimesTest` y pruebas del núcleo. **Sin probar en un teléfono:** el botón
+  lateral de Samsung, el micrófono propio, la voz y sus palabras marcadas, los sonidos y la vibración, el SMS, WhatsApp y Telegram de
+  verdad, la ubicación, el teléfono bloqueado y la fluidez.
 
 ## Comentarios y chat (2026-12-26)
 

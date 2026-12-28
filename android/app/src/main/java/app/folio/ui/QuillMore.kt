@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import app.folio.CHAT
+import app.folio.Assistant
 import app.folio.Phone
 import app.folio.Place
 import app.folio.QuillState
@@ -52,6 +53,8 @@ import app.folio.core.QuillFact
 import app.folio.core.QuillFlow
 import app.folio.core.QuillLearns
 import app.folio.core.QuillMemoryLook
+import app.folio.core.QuillReach
+import app.folio.core.Via
 import app.folio.core.QuillOption
 import app.folio.core.QuillPlan
 import app.folio.core.QuillTask
@@ -196,6 +199,11 @@ fun MemoryScreen(phone: Phone) {
     LaunchedEffect(ask, kind, turn, phone.quill.talk.busy) { phone.call(f = { n.quillMemory(ask, kind) }, then = { look = it; if (kind != null && it.kinds.none { k -> k.id == kind }) kind = null }) }
     LaunchedEffect(Unit) { phone.call(f = { n.quillLearns() }, then = { learns = it }) }
     fun act(f: () -> Unit) = phone.call(f = { f() }, then = { turn++ })
+    // How each one is written to: it was asked once, and here it is changed.
+    var people by remember { mutableStateOf<List<QuillReach>>(emptyList()) }
+    var reach by remember { mutableStateOf<QuillReach?>(null) }
+    LaunchedEffect(phone.synced.now) { phone.call(f = { quillReach() }, then = { people = it }) }
+    fun reached(f: app.folio.core.Folio.() -> Unit) { reach = null; phone.call(f = { f(); quillReach() }, then = { people = it }) }
     fun learn(l: QuillLearns) { learns = l; phone.call(f = { n.setQuillLearns(l) }) }
     Screen(tr("quillui-memory-title"), phone::goBack, scroll = false) {
         LazyColumn(Modifier.fillMaxSize()) {
@@ -233,6 +241,12 @@ fun MemoryScreen(phone: Phone) {
                     }
                 }
             }
+            if (people.isNotEmpty()) {
+                item("reach") { Box(Modifier.animateItem()) { Heading(tr("quillui-memory-reach")) } }
+                items(people, { "reach-" + it.name }) { p ->
+                    Box(Modifier.animateItem()) { Item(p.name, listOfNotNull(Assistant.nameOf(p.via), p.number).joinToString(" · "), { reach = p }, lead = { Lead(Assistant.iconOf(p.via)) }) { Glyph("chevron-right", null, size = 16.dp, tint = colors.faint) } }
+                }
+            }
             item("learns") {
                 val w = learns ?: return@item
                 Heading(tr("quillui-memory-card-learns"))
@@ -247,6 +261,12 @@ fun MemoryScreen(phone: Phone) {
             }
         }
     }
+    reach?.let { p -> Sheet({ reach = null }) {
+        Text(p.name, Modifier.padding(bottom = 8.dp), colors.strong, style = MaterialTheme.typography.titleMedium)
+        for (v in Via.entries) Item(Assistant.nameOf(v), null, { reached { setQuillReach(p.copy(via = v)) } }, lead = { Lead(Assistant.iconOf(v)) }) { if (v == p.via) Glyph("check", tr("mobile-quill-in-use"), size = 18.dp, tint = colors.accent) }
+        Divide()
+        Item(tr("quillui-memory-reach-forget"), null, { reached { forgetQuillReach(p.name) } }, danger = true, lead = { Glyph("trash-2", null, size = 18.dp, tint = colors.danger); Spacer(Modifier.width(14.dp)) })
+    } }
     if (adding) Sheet({ adding = false }) {
         var text by remember { mutableStateOf("") }
         Field(text, tr("quillui-memory-add-title"), hint = tr("quillui-memory-ph-add"), focus = true, lines = 3) { text = it }

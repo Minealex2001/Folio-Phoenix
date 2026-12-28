@@ -97,7 +97,24 @@ import app.folio.ui.FolioTheme
 import app.folio.ui.Shape
 import app.folio.ui.forcedHour
 import app.folio.ui.shownOffset
+import app.folio.ui.Hues
+import app.folio.ui.Life
+import app.folio.ui.MemoryScreen
+import app.folio.ui.Mode
+import app.folio.ui.Pose
+import app.folio.ui.Prop
+import app.folio.ui.Rig
+import app.folio.ui.colors
+import app.folio.core.QuillReach
+import app.folio.core.Via
+import app.folio.ui.Quill as Drawn
 import app.folio.ui.system
+import app.folio.ui.trOf
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
 import java.io.File
 import java.time.Duration
 import java.time.LocalDate
@@ -1897,6 +1914,47 @@ class Pictures {
         snap("quill-key")
     }
 
+    /** What moves by itself does not in a test: it is moved by hand, so many seconds of it. */
+    private fun live(life: Life, mode: Mode, seconds: Float = 1.4f, mic: Float = .7f) = screen.runOnUiThread { repeat((seconds * 60).toInt()) { life.step(1 / 60f, mode, mic) } }
+
+    /** All that Quill does and takes out, to put beside «Lo que saca» of the mockup. */
+    @Test
+    fun rig() {
+        val app = screen.activity.application as FolioPhone
+        rest(1500)
+        val rigs = Prop.entries.map { p -> Rig().also { it.take(p) } to p.name } + Pose.entries.map { p -> Rig().also { it.to(p) } to p.name }
+        fun move(s: Float) = screen.runOnUiThread { for ((r, _) in rigs) repeat((s * 60).toInt()) { r.step(1 / 60f, .5f) } }
+        for ((t, name) in listOf("dark" to "", "light" to "light-")) {
+            app.likes.theme(t)
+            screen.runOnUiThread {
+                screen.activity.setContent { FolioTheme(app.likes) {
+                    val hues = Hues.of(app.likes.accent, colors.accent)
+                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(5), androidx.compose.ui.Modifier.fillMaxSize().background(colors.content).padding(8.dp, 50.dp)) {
+                        items(rigs.size) { i -> androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(4.dp, 14.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                            Drawn(rigs[i].first, hues, androidx.compose.ui.Modifier.size(62.dp))
+                            androidx.compose.material3.Text(rigs[i].second, style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+                        } }
+                    }
+                } }
+            }
+            move(if (name.isEmpty()) 1.7f else .35f)
+            snap("${name}rig")
+        }
+        screen.runOnUiThread { for ((r, _) in rigs) r.settle() }
+        snap("still-rig")
+        app.likes.theme("system")
+        // Sixty times a second: nothing is made meanwhile.
+        val of = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        val (r, _) = rigs[Prop.entries.indexOf(Prop.Alarm)]
+        fun steps() = repeat(600) { r.step(1 / 60f, .5f) }
+        repeat(20) { steps() }
+        val id = Thread.currentThread().id
+        val before = of.getThreadAllocatedBytes(id)
+        steps()
+        val made = (of.getThreadAllocatedBytes(id) - before) / 600
+        assertTrue("$made bytes at each step", made < 200)
+    }
+
     /** The assistant: what it does with the phone, with the notebook and with a question. */
     @Test
     fun assistant() {
@@ -1907,66 +1965,190 @@ class Pictures {
         screen.runOnUiThread { phone.opened(nb); phone.go(Place.Assistant) }
         rest(1500)
         snap("assist-settings")
+        screen.onNodeWithText(tr("assist-aloud-never")).performClick()
+        rest()
+        assertEquals("never", app.likes.aloud)
+        screen.runOnUiThread { app.likes.aloud("spoken") }
+        screen.onNodeWithText(tr("mobile-assist-model")).performScrollTo()
+        snap("assist-settings-end")
+        org.robolectric.shadows.ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+        val pm = org.robolectric.Shadows.shadowOf(app.packageManager)
+        pm.setSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY_MESSAGING, true)
+        for (n in listOf("com.whatsapp", "org.telegram.messenger")) pm.installPackage(android.content.pm.PackageInfo().apply { packageName = n; applicationInfo = android.content.pm.ApplicationInfo().apply { packageName = n } })
+        org.robolectric.shadows.ShadowSubscriptionManager.setDefaultSmsSubscriptionId(1)
+        val lens = org.robolectric.shadows.ShadowCameraCharacteristics.newCameraCharacteristics()
+        org.robolectric.Shadows.shadowOf(lens).set(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE, true)
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.hardware.camera2.CameraManager::class.java)).addCamera("0", lens)
         val started = ArrayList<android.content.Intent>()
+        val asked = ArrayList<String>()
         var closed = 0
         var shut = false
+        var mic = false
         val stage = object : Stage {
             override val locked get() = shut
             override fun start(i: android.content.Intent) = started.add(i)
-            override fun need(permission: String, then: (Boolean) -> Unit) = then(permission != android.Manifest.permission.RECORD_AUDIO)
+            override fun need(permission: String, then: (Boolean) -> Unit) { asked += permission; then(permission != android.Manifest.permission.RECORD_AUDIO || mic) }
             override fun unlock(then: () -> Unit) { shut = false; then() }
             override fun close() { closed++ }
         }
-        fun until(what: String, f: () -> Boolean) { repeat(80) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        /** The clock of the phone stands still here: it is moved. */
+        fun pass(ms: Long) { screen.runOnUiThread { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(ms)) }; rest(200) }
         lateinit var a: Assistant
+        fun until(what: String, f: () -> Boolean) { repeat(80) { if (f()) return; pass(200) }; throw AssertionError("$what: ${a.seen}") }
+        val life = Life()
         screen.runOnUiThread {
             a = Assistant(app, kotlinx.coroutines.MainScope(), stage)
-            screen.activity.setContent { FolioTheme(phone.likes) { AssistantWindow(a) } }
+            screen.activity.setContent { FolioTheme(phone.likes) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFF22324A), androidx.compose.ui.graphics.Color(0xFF3A4C55), androidx.compose.ui.graphics.Color(0xFF6D6A54))))) { AssistantWindow(a, life) } } }
         }
         rest()
-        fun card() = a.seen as? Seen.Card
-        fun hear(t: String) { screen.runOnUiThread { a.hear(t) }; rest(500) }
-        screen.runOnUiThread { a.words = "¿Dónde van las"; a.loud(.8f) }
-        snap("assist-hear")
+        fun done() = a.seen as? Seen.Done
+        fun hear(t: String, aloud: Boolean = false) { screen.runOnUiThread { a.hear(t, aloud) }; rest(500) }
+        fun see(name: String, mode: Mode = Mode.Rest, seconds: Float = 1.4f) { rest(300); live(life, mode, seconds); snap("assist-$name") }
+
+        // Without the microphone it is written.
         screen.runOnUiThread { a.listen() }
         rest()
-        assertEquals("without the microphone it is written", Seen.Typing, a.seen)
-        snap("assist-write")
+        assertEquals(Seen.Typing, a.seen)
+        screen.runOnUiThread { a.words = "Código del portal de Ana" }
+        see("write")
+        mic = true
+        screen.runOnUiThread { a.listen(); a.part("¿Qué decidimos ayer sobre el viaje a Lisboa?"); a.loud(.8f) }
+        assertEquals(Seen.Listening, a.seen)
+        see("hear", Mode.Listen)
+
+        // What is done with the phone.
+        hear("Enciende la linterna")
+        assertEquals(tr("mobile-assist-torch-on"), done()?.title)
+        see("torch")
         hear("Pon un temporizador de diez minutos")
-        assertEquals("10:00", card()!!.title)
+        assertEquals("10:00", done()!!.title)
         assertEquals(600, started.last().getIntExtra(android.provider.AlarmClock.EXTRA_LENGTH, 0))
-        snap("assist-timer")
+        see("timer")
+        hear("Despiértame a las siete")
+        see("alarm")
+        hear("Pon un temporizador de diez minutos y despiértame a las siete")
+        assertEquals("two orders, two things done", 2, (a.seen as Seen.Several).rows.size)
+        see("several")
         hear("Pon el móvil en silencio")
-        snap("assist-silent")
+        see("silent")
         hear("Llama al 600 000 000")
-        assertEquals("nobody is called without a yes", android.provider.AlarmClock.ACTION_SET_TIMER, started.last().action)
-        snap("assist-call")
+        assertEquals("nobody is called without a yes", android.provider.AlarmClock.ACTION_SET_ALARM, started.last().action)
+        see("call")
         screen.onNodeWithText(tr("mobile-assist-call")).performClick()
-        rest()
+        pass(1000)
         assertEquals(android.content.Intent.ACTION_CALL, started.last().action)
-        val before = phone.open.size
+        hear("Abre la cámara de seguridad")
+        until("it is not found") { a.seen is Seen.Failed }
+        see("fail")
+
+        // A message: by what is asked once, and it goes only with a yes.
+        hear("Escribe a Ana que llego tarde")
+        until("by what") { a.seen is Seen.Asks }
+        assertEquals("only what is here", listOf(tr("assist-via-whatsapp"), tr("assist-via-other")), (a.seen as Seen.Asks).ways.map { it.title })
+        see("nobody")
+        fun remembered() = runBlocking { withContext(app.calls) { app.folio.quillReach() } }
+        fun messages() = org.robolectric.Shadows.shadowOf(Hands(app) { true }.texts()).lastSentMultipartTextMessageParams
+        hear("Escribe al 600 000 000 que llego tarde")
+        until("by what") { a.seen is Seen.Asks }
+        see("by-what")
+        val before = started.size
+        screen.onNodeWithText(tr("assist-via-sms")).performClick()
+        until("it is seen before it goes") { a.seen is Seen.Draft }
+        see("draft")
+        until("it is kept") { remembered().size == 1 }
+        assertEquals("nothing goes without a yes", null, messages())
+        hear("Mejor dile que llego en diez minutos")
+        assertEquals("it is changed by speaking", true, (a.seen as Seen.Draft).it.text.contains("diez minutos"))
+        assertEquals(null, messages())
+        hear("Bueno, no sé")
+        assertEquals("a doubt is not a yes", null, messages())
+        see("draft-doubt")
+        hear("Sí")
+        assertNotNull("with a yes, it goes", messages())
+        assertTrue(messages().parts.joinToString("").contains("diez minutos"))
+        messages().sentIntents.forEach { it.send(android.app.Activity.RESULT_OK) }
+        until("the phone says that it went") { done() != null }
+        see("sent")
+        hear("Escribe al 600 000 000 que ya he llegado")
+        until("by what is not asked twice") { a.seen is Seen.Draft }
+        screen.runOnUiThread { app.likes.bySaying(false) }
+        hear("Sí")
+        assertTrue("with «Lo pulso yo», a yes does not send it", a.seen is Seen.Draft)
+        see("draft-press")
+        screen.runOnUiThread { app.likes.bySaying(true) }
+        assertEquals("nothing left the window", before, started.size)
+        hear("Manda un WhatsApp al 600 000 000: ya he llegado")
+        until("by what was said") { (a.seen as? Seen.Draft)?.it?.via == Via.WHATS_APP }
+        hear("Sí")
+        pass(1000)
+        assertEquals("without the country of the number, WhatsApp asks to whom", "https://wa.me/?text=ya%20he%20llegado", started.last().dataString?.lowercase())
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.telephony.TelephonyManager::class.java)).setSimCountryIso("es")
+        hear("Manda un WhatsApp al 600 000 000: ya he llegado")
+        until("by what was said") { a.seen is Seen.Draft }
+        screen.onNodeWithText(trOf("assist-open-via", "via" to "WhatsApp")).performClick()
+        pass(1000)
+        assertEquals("https://wa.me/34600000000?text=ya%20he%20llegado", started.last().dataString?.lowercase())
+        assertEquals("what was said this time is not what is remembered", Via.SMS, remembered().single().via)
+
+        // Who has no number is not asked about twice either.
+        hear("Escribe a Marta que llego tarde")
+        until("by what") { a.seen is Seen.Asks }
+        screen.onNodeWithText(tr("assist-via-whatsapp")).performClick()
+        until("it is kept") { remembered().size == 2 }
+        hear("No")
+        hear("Escribe a Marta que ya voy")
+        until("by what is not asked twice") { (a.seen as? Seen.Draft)?.it?.via == Via.WHATS_APP }
+        hear("No")
+
+        // The notebook.
+        val open = phone.open.size
         hear("Recuérdame llamar al taller mañana a las diez")
-        until("it asks") { card()?.deeds?.size == 3 }
-        snap("assist-task")
+        until("it asks") { (a.seen as? Seen.Asks)?.deeds?.size == 3 }
+        see("task")
         screen.onNodeWithText(tr("mobile-assist-may-always")).performClick()
-        until("it is written") { card()?.undo != null }
-        until("the screens know") { phone.open.size == before + 1 }
-        snap("assist-task-done")
+        until("it is written") { done()?.undo != null }
+        until("the screens know") { phone.open.size == open + 1 }
+        see("task-done")
         screen.onNodeWithText(tr("mobile-undo")).performClick()
-        until("it is undone") { phone.open.size == before }
+        until("it is undone") { phone.open.size == open }
         hear("¿Dónde van las tomateras?")
         until("it answers") { a.talk.run { turns.isNotEmpty() && !busy } }
-        snap("assist-answer")
+        see("answer")
+
+        // Said aloud, the words are lit as they are said; with a pull it is all seen.
+        fun model(m: String) { runBlocking { withContext(app.calls) { app.folio.quillUse("fake", null, m, null) } } }
+        val long = "# Tres planes\n\nPara un fin de semana con frío, tres planes que encajan con lo que tienes apuntado.\n\nEl sábado por la mañana, el museo: guardaste la exposición en «Sitios pendientes» y acaba en enero.\n\n- Para comer, el sitio de cocidos. Conviene reservar.\n- El domingo, la ruta corta del embalse. Son siete kilómetros llanos y se tarda unas dos horas.\n\nSi llueve, cambia la ruta por el **cine**, que también tenías una película apuntada."
+        model("fake-say:" + long.replace("\n", "\\n"))
+        val voice = org.robolectric.Shadows.shadowOf(org.robolectric.shadows.ShadowTextToSpeech.getLastTextToSpeechInstance())
+        org.robolectric.shadows.ShadowTextToSpeech.addLanguageAvailability(java.util.Locale.forLanguageTag(Assistant.tongueOf(app)))
+        screen.runOnUiThread { voice.onInitListener.onInit(android.speech.tts.TextToSpeech.SUCCESS) }
+        rest()
+        assertEquals(true, a.mouth.can)
+        hear("Dame ideas para el fin de semana", true)
+        until("it answers") { a.turn?.text?.isNotEmpty() == true && !a.talk.busy }
+        pass(1000)
+        assertTrue("it is said aloud", voice.spokenTextList.joinToString("").contains("cocidos"))
+        see("answer-long")
+
+        // The phone locked.
         shut = true
+        val turns = a.talk.turns.size
         hear("¿Qué hay antes de abril?")
-        assertEquals("nothing of the notes on a locked phone", tr("mobile-assist-locked"), card()!!.says)
-        snap("assist-locked")
-        assertEquals(1, a.talk.turns.size)
+        assertTrue("nothing of the notes on a locked phone", a.seen is Seen.Locked && a.body == null)
+        assertEquals(turns, a.talk.turns.size)
+        see("locked")
+        hear("Escribe a Ana que llego tarde")
+        assertTrue("nor of the people", a.seen is Seen.Locked)
         hear("Recuérdame comprar pan")
-        until("but it is written down") { card()?.undo != null }
+        until("but it is written down") { done()?.undo != null }
+        shut = false
         screen.runOnUiThread { a.end() }
         rest()
         assertEquals("the notebook of the screens stays open", nb, app.shown())
+        screen.runOnUiThread { screen.activity.setContent { FolioTheme(phone.likes) { MemoryScreen(phone) } } }
+        rest(1200)
+        screen.onNodeWithText("600 000 000", substring = true).assertExists()
+        snap("assist-memory")
     }
 
     /** A notebook with a password: made, shut while the phone was away, and open again. */
