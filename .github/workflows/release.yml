@@ -552,7 +552,7 @@ jobs:
   linux:
     needs: meta
     if: (!inputs.sistemas || inputs.sistemas == 'todo' || contains(inputs.sistemas, 'linux'))
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # not «latest»: what is built on a newer Ubuntu does not start on an older one (tools/ci/glibc.sh)
     env:
       FOLIO_VERSION: ${{ needs.meta.outputs.version }}
       TITLE: ${{ needs.meta.outputs.title }}
@@ -569,7 +569,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-2 # the caches of «release» hold a whisper.cpp built for the runner's own processor
+          key: release-2-ubuntu-24.04 # the caches of «release» hold a whisper.cpp built for the runner's own processor
           save-if: ${{ github.ref == 'refs/heads/master' }}
           workspaces: |
             . -> target
@@ -627,6 +627,7 @@ jobs:
           done
           ldd "$R/usr/bin/folio-meeting-worker" | grep "not found" && fail "the worker misses libraries"
           tools/ci/any-cpu.sh target/worker || exit 1
+          tools/ci/glibc.sh "$R/usr/bin" || exit 1
           "$R/usr/bin/folio-meeting-worker" --status > "$T/status.json" || fail "the worker did not answer --status ($?)"
           cat "$T/status.json"
           grep -q '"gpu_backend":"vulkan"' "$T/status.json" || fail "the worker was not built with Vulkan"

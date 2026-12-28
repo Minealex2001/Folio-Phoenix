@@ -279,7 +279,7 @@ jobs:
   linux:
     needs: scope
     if: needs.scope.outputs.linux == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # as in release.yml
     env:
       CARGO_ARGS: ${{ needs.scope.outputs.cargo_args }}
       PURE_ARGS: ${{ needs.scope.outputs.pure_args }}
@@ -308,11 +308,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          key: ubuntu-24.04
           save-if: ${{ needs.scope.outputs.all == 'true' && github.ref == 'refs/heads/master' }}
       - name: Build (app and every test target, or the packages chosen)
         run: |
           cargo test $CARGO_ARGS --no-run
-          if [ "$APP" = true ]; then cargo build -p folio-app; fi
+          if [ "$APP" = true ]; then cargo build -p folio-app; tools/ci/glibc.sh target/debug/folio; fi
       - name: Tests (pure crates and the app's system pieces)
         env:
           FOLIO_MEDIA_REQUIRED: "1"
@@ -559,7 +560,7 @@ jobs:
     if: needs.scope.outputs.worker == 'true' && needs.scope.outputs.linux == 'true'
     env:
       GGML_NATIVE: "OFF" # as in release.yml
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # as in release.yml
     steps:
       - uses: actions/checkout@v7
       - name: System packages
@@ -573,6 +574,7 @@ jobs:
       - name: It answers --status
         run: |
           tools/ci/any-cpu.sh target/worker
+          tools/ci/glibc.sh target/worker/release/folio-meeting-worker
           target/worker/release/folio-meeting-worker --status
       # sherpa-onnx's prebuilt static libraries use the old libstdc++ string ABI; linked into the worker they
       # replaced whisper.cpp's std::regex code and transcribing aborted (`free(): invalid pointer`). The worker
