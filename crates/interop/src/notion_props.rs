@@ -63,7 +63,7 @@ fn split_multi(s: &str) -> Vec<String> {
 }
 
 /// A path as Notion writes it in a value (percent-encoded, no spaces).
-fn looks_like_path(p: &str) -> bool {
+pub(crate) fn looks_like_path(p: &str) -> bool {
     !p.is_empty() && !p.contains(char::is_whitespace) && (p.contains('/') || p.contains("%20")) && !p.starts_with("http://") && !p.starts_with("https://")
 }
 
@@ -102,7 +102,7 @@ fn files_value(v: &str) -> Option<Vec<String>> {
 
 /// `12/03/2024`, `03/12/2024` or `2024/03/12` (Notion's other date formats) as `YYYY-MM-DD`.
 /// `dmy`: read `a/b/yyyy` as day/month (else month/day) when both could be a month.
-fn slash_date(s: &str, dmy: bool) -> Option<String> {
+pub(crate) fn slash_date(s: &str, dmy: bool) -> Option<String> {
     let s = s.split('→').next()?.trim();
     let date = s.split_whitespace().next()?;
     let parts: Vec<&str> = date.split('/').collect();
@@ -294,15 +294,7 @@ impl Schema {
             } else if is_people(name) {
                 kinds[c] = Kind::People;
             }
-            let firsts: Vec<(i64, i64)> = vals
-                .iter()
-                .filter_map(|v| {
-                    let d = v.split('→').next()?.split_whitespace().next()?;
-                    let p: Vec<&str> = d.split('/').collect();
-                    (p.len() == 3 && p[2].len() == 4).then(|| Some((p[0].parse().ok()?, p[1].parse().ok()?)))?
-                })
-                .collect();
-            dmys[c] = !(firsts.iter().any(|(_, b)| *b > 12) && !firsts.iter().any(|(a, _)| *a > 12));
+            dmys[c] = crate::notion_rows::day_first(vals.iter().map(String::as_str));
             for r in clean_rows.iter_mut() {
                 if let Some(cell) = r.get_mut(c) {
                     if kinds[c] == Kind::Plain
@@ -415,10 +407,7 @@ impl Schema {
             "number" => folio_core::database::value::num_value(parse_num(v)?),
             "checkbox" => Value::Bool(yes_no(v) == Some(true)),
             "date" => {
-                let (day, timed, range) = date_of(v, c.dmy)?;
-                if range {
-                    notes.add(&tr!("store-import-note-notion-date-range"), Some(page));
-                }
+                let (day, timed, _) = date_of(v, c.dmy)?;
                 if timed {
                     notes.add(&tr!("store-import-note-notion-date-time"), Some(page));
                 }

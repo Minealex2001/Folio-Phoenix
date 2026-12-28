@@ -1,7 +1,7 @@
 //! Markdown (CommonMark + GFM, wikilinks, Obsidian callouts, Notion asides) to Folio blocks.
 //!
-//! Raw HTML is never rendered: the only HTML read is Folio's own `<!-- folio … -->` markers and
-//! Notion's `<aside>` callouts (text only, tags dropped); any other HTML block is kept as a code
+//! Raw HTML is never rendered: the only HTML read is Folio's own `<!-- folio … -->` markers,
+//! Notion's `<aside>` callouts (text only, tags dropped) and `<details>` (a toggle); any other HTML block is kept as a code
 //! block so nothing is lost and nothing runs.
 
 use folio_i18n::tr;
@@ -106,6 +106,8 @@ struct Builder<'r> {
     cur: Option<Cur>,
     lists: Vec<bool>,
     items: u32,
+    /// The open `<details>`: how many list items were open when each began.
+    folds: Vec<u32>,
     quote: u32,
     quote_kind: Option<String>,
     /// Block that later paragraphs of the same quote, callout or `<aside>` are added to.
@@ -248,6 +250,7 @@ pub fn parse(md: &str, r: &mut dyn Resolver) -> Parsed {
         cur: None,
         lists: Vec::new(),
         items: 0,
+        folds: Vec::new(),
         quote: 0,
         quote_kind: None,
         merge_into: None,
@@ -320,7 +323,78 @@ fn marker_json(html: &str, prefix: &str) -> Option<Value> {
 
 impl Builder<'_> {
     fn depth(&self) -> u32 {
-        self.items
+        self.items + self.folds.len() as u32
+    }
+
+    /// Markdown found inside an HTML block, as blocks here.
+    fn push_inner(&mut self, md: &str) {
+        if md.trim().is_empty() {
+            return;
+        }
+        let sub = parse(md, &mut *self.r);
+        self.notes.merge(sub.notes);
+        let (from, depth) = (self.out.len(), self.depth());
+        self.refs.extend(sub.refs.into_iter().map(|(h, ix)| (h, ix + from)));
+        self.out.extend(sub.blocks.into_iter().map(|mut b| {
+            b.depth += depth;
+            b
+        }));
+    }
+
+    /// `<details><summary>Title</summary>…</details>`: a toggle, what it holds one level in. The opening and the
+    /// closing tags usually come in HTML blocks of their own, with ordinary Markdown between them.
+    fn details(&mut self, html: &str) -> bool {
+        let low = html.to_ascii_lowercase();
+        let tag = |from: usize| {
+            ["<details", "</details", "<summary", "</summary"]
+                .iter()
+                .enumerate()
+                .filter_map(|(n, t)| {
+                    let i = low[from..].find(t)? + from;
+                    let after = low[i + t.len()..].chars().next();
+                    (after.is_none_or(|c| c == '>' || c.is_whitespace())).then_some((i, n))
+                })
+                .min()
+        };
+        if tag(0).is_none() {
+            return false;
+        }
+        self.flush();
+        self.merge_into = None;
+        let end_of = |i: usize| low[i..].find('>').map_or(html.len(), |e| i + e + 1);
+        let mut at = 0;
+        let mut title: Option<usize> = None;
+        while let Some((i, n)) = tag(at) {
+            self.push_inner(&html[at..i]);
+            at = end_of(i);
+            match n {
+                0 => {
+                    title = Some(self.out.len());
+                    self.push_block(Block { id: String::new(), kind: "toggle".into(), text: String::new(), depth: self.depth(), checked: None, extra: Map::new() });
+                    self.folds.push(self.items);
+                }
+                1 => {
+                    self.folds.pop();
+                }
+                2 => {
+                    let close = low[at..].find("</summary").map_or(html.len(), |e| at + e);
+                    let sub = parse(html[at..close].trim(), &mut *self.r);
+                    let text = sub.blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join(" ");
+                    let ix = title.take().or_else(|| self.out.iter().rposition(|b| b.kind == "toggle").filter(|&ix| ix + 1 == self.out.len() && self.out[ix].text.is_empty()));
+                    match ix {
+                        Some(ix) => {
+                            self.refs.extend(sub.refs.into_iter().map(|(h, _)| (h, ix)));
+                            self.out[ix].text = text;
+                        }
+                        None => self.push_inner(&html[at..close]),
+                    }
+                    at = end_of(close.min(low.len()));
+                }
+                _ => {}
+            }
+        }
+        self.push_inner(&html[at.min(html.len())..]);
+        true
     }
 
     fn text_kind(&self) -> String {
@@ -574,6 +648,9 @@ impl Builder<'_> {
         if t.starts_with("<!--") && t.ends_with("-->") {
             return;
         }
+        if self.details(t) {
+            return;
+        }
         self.flush();
         self.notes.add(&tr!("store-import-note-html"), None);
         let mut extra = Map::new();
@@ -795,6 +872,8 @@ impl Builder<'_> {
             TagEnd::Item => {
                 self.flush();
                 self.items = self.items.saturating_sub(1);
+                // (a `<details>` nobody closed ends with its list item)
+                self.folds.retain(|n| *n <= self.items);
             }
             TagEnd::TableCell => {
                 let c = self.cur.take();

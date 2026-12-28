@@ -261,6 +261,20 @@ pub(crate) fn strip_notion_id(stem: &str) -> (&str, bool) {
     (stem, false)
 }
 
+/// The id in the name of a Notion file.
+fn notion_id(stem: &str) -> Option<String> {
+    strip_notion_id(stem).1.then(|| stem[stem.len() - 32..].to_string())
+}
+
+/// The title of a Notion page: its first heading. The file's name has it cut short and without the characters a
+/// name cannot have (`/`, `:`, `?`…).
+fn notion_title(body: &str) -> Option<String> {
+    let first = body.lines().map(str::trim_end).find(|l| !l.trim().is_empty())?;
+    let block = crate::markdown_to_blocks(first).into_iter().next().filter(|b| b.kind == "h1")?;
+    let t = crate::inline::plain(&block.text).trim().to_string();
+    (!t.is_empty()).then_some(t)
+}
+
 pub(crate) fn stem_of(name: &str) -> &str {
     match name.rfind('.') {
         Some(i) if i > 0 => &name[..i],
@@ -293,8 +307,9 @@ struct Plan {
     dir: Vec<String>,
     body: Body,
     has_fm_title: bool,
-    /// A Notion file (`Title <id>.md`).
+    /// A Notion file (`Title <id>.md`), and that id.
     notion: bool,
+    notion_id: Option<String>,
     /// Front-matter values of an Obsidian note that become page properties.
     fm_props: Vec<(String, String)>,
 }
@@ -305,6 +320,8 @@ struct Index {
     by_stem: HashMap<String, usize>,
     by_name: HashMap<String, (usize, Vec<String>)>,
     old_ids: HashMap<String, String>,
+    /// The pages and databases of a Notion export by their id.
+    by_notion_id: HashMap<String, usize>,
     /// Pictures that were inside web pages, as files of `inline_dir`.
     inline: Vec<PathBuf>,
     inline_dir: Option<TempDir>,
@@ -479,6 +496,7 @@ impl Planner<'_> {
         if !seen.is_empty() {
             extra.insert("tags".into(), Value::Array(seen.into_iter().map(Value::String).collect()));
         }
+        let fm_title = fm_title.or_else(|| Some(notion_title(&body)?).filter(|_| notion));
         let mut fm = fm;
         if excalidraw {
             // The plugin's own marker, not a property of the note.
@@ -510,11 +528,15 @@ impl Planner<'_> {
             dir: rel[..rel.len() - 1].to_vec(),
             body: Body::Md(body.into_owned()),
             // (a web page says its title twice, as `<title>` and as its first heading)
-            has_fm_title: fm_title.is_some() && !crate::htmlin::is_html(&name),
+            has_fm_title: fm_title.is_some() && !notion && !crate::htmlin::is_html(&name),
             notion,
+            notion_id: notion_id(stem_of(&name)),
             fm_props,
         });
         self.index.by_path.insert(key(s, rel), ix);
+        if let Some(n) = notion_id(stem_of(&name)) {
+            self.index.by_notion_id.insert(n, ix);
+        }
         self.index.by_stem.entry(stem.to_lowercase()).or_insert(ix);
         self.index.by_stem.entry(stem_of(&name).to_lowercase()).or_insert(ix);
         Some(ix)
@@ -538,6 +560,7 @@ impl Planner<'_> {
             body,
             has_fm_title: true,
             notion: false,
+            notion_id: None,
             fm_props: Vec::new(),
         });
         ix
@@ -663,6 +686,10 @@ impl Planner<'_> {
             for r in csvs.iter().filter(|r| stem_of(r.last().unwrap()).to_lowercase().starts_with(&base.to_lowercase())) {
                 self.index.by_path.insert(key(s, r), ix);
             }
+            if let Some(n) = notion_id(&base) {
+                self.index.by_notion_id.insert(n.clone(), ix);
+                self.plans[ix].notion_id = Some(n);
+            }
             self.report.databases += 1;
             progress.step();
             if let Some(d) = pair(&base, &used_dirs, &shared_db) {
@@ -710,19 +737,29 @@ impl Planner<'_> {
 
 // ------------------------------------------------------------------ Notion row properties
 
+/// What is known of a Notion database besides its CSV.
+#[derive(Default)]
+struct RowsOf {
+    /// The page of each row.
+    pages: Vec<Option<usize>>,
+    /// The names of a date property and of the one its ends went to.
+    range: Option<(String, String)>,
+}
+
 /// The property block of Notion pages (see `notion_props`) becomes the page's `properties`. Rows
 /// of a database (the CSV is the parent) take their types and options from the CSV; other Notion
-/// pages with a block, from the blocks of their siblings.
-fn notion_properties(plans: &mut [Plan], notes: &mut Tally) {
+/// pages with a block, from the blocks of their siblings. The CSVs are left ready to be read as
+/// databases (see `notion_rows`); returned: what is known of each, by its place in `plans`.
+fn notion_properties(plans: &mut [Plan], notes: &mut Tally) -> HashMap<usize, RowsOf> {
     use crate::notion_props::{Schema, take_block};
+    use crate::notion_rows::{Edits, RowPage, file_items, pages_of_rows};
     let header_of = |plans: &[Plan], i: usize| -> Option<Vec<String>> {
         match &plans[plans[i].parent?].body {
             Body::Csv(rows) => rows.first().cloned(),
             _ => None,
         }
     };
-    // Parent → (page, its properties), in plan order.
-    let mut groups: Vec<(Option<usize>, Vec<(usize, Vec<(String, String)>)>)> = Vec::new();
+    let mut lines: HashMap<usize, Vec<(String, String)>> = HashMap::new();
     for i in 0..plans.len() {
         if !plans[i].notion || plans[i].has_fm_title || plans[i].extra.contains_key("properties") {
             continue;
@@ -731,44 +768,104 @@ fn notion_properties(plans: &mut [Plan], notes: &mut Tally) {
         let Body::Md(text) = &plans[i].body else { continue };
         let Some((props, body)) = take_block(text, header.as_deref()) else { continue };
         plans[i].body = Body::Md(body);
-        let parent = plans[i].parent;
-        match groups.iter_mut().find(|g| g.0 == parent) {
-            Some(g) => g.1.push((i, props)),
-            None => groups.push((parent, vec![(i, props)])),
+        lines.insert(i, props);
+    }
+    // The databases: the page of each row (with what the export wrote), then the columns.
+    let mut kids: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (i, p) in plans.iter().enumerate() {
+        if let Some(parent) = p.parent {
+            kids.entry(parent).or_default().push(i);
         }
     }
-    for (parent, pages) in groups {
+    let mut tables: HashMap<usize, RowsOf> = HashMap::new();
+    let mut edits: HashMap<usize, Edits> = HashMap::new();
+    for i in 0..plans.len() {
+        let Body::Csv(table) = &mut plans[i].body else { continue };
+        if table.is_empty() {
+            continue;
+        }
+        let mut rows = std::mem::take(table);
+        let mut header = rows.remove(0);
+        let mine: Vec<RowPage> = kids.get(&i).into_iter().flatten().map(|&k| RowPage { ix: k, title: &plans[k].title, props: lines.get(&k) }).collect();
+        let pages = pages_of_rows(&header, &rows, &mine);
+        // The pages in the order of the rows.
+        for (n, k) in pages.iter().enumerate().filter_map(|(n, k)| Some((n, (*k)?))) {
+            plans[k].order.get_or_insert(n as i64);
+        }
+        let e = Edits::of(&header, &rows, notes);
+        e.table(&mut header, &mut rows);
+        tables.insert(i, RowsOf { pages, range: e.range().map(|(a, b)| (a.to_string(), b.to_string())) });
+        edits.insert(i, e);
+        rows.insert(0, header);
+        plans[i].body = Body::Csv(rows);
+    }
+    // Parent → (page, its properties), in plan order.
+    let mut groups: Vec<(Option<usize>, Vec<(usize, Vec<(String, String)>)>)> = Vec::new();
+    let mut at: HashMap<Option<usize>, usize> = HashMap::new();
+    for i in 0..plans.len() {
+        let Some(props) = lines.remove(&i) else { continue };
+        let parent = plans[i].parent;
+        let g = *at.entry(parent).or_insert_with(|| {
+            groups.push((parent, Vec::new()));
+            groups.len() - 1
+        });
+        groups[g].1.push((i, props));
+    }
+    let order_of = |pages: &[(usize, Vec<(String, String)>)]| {
         // The pages' order of the properties: the longest list, then what others add.
         let mut order: Vec<String> = Vec::new();
         let mut by_len: Vec<&Vec<(String, String)>> = pages.iter().map(|p| &p.1).collect();
         by_len.sort_by_key(|p| std::cmp::Reverse(p.len()));
         for p in by_len {
-            for (k, _) in p {
+            for (n, (k, _)) in p.iter().enumerate() {
                 if !order.iter().any(|o| o.eq_ignore_ascii_case(k)) {
-                    order.push(k.clone());
+                    // (after the one it follows in its page)
+                    let after = n.checked_sub(1).and_then(|n| order.iter().position(|o| o.eq_ignore_ascii_case(&p[n].0)));
+                    order.insert(after.map_or(order.len(), |a| a + 1), k.clone());
                 }
             }
         }
+        order
+    };
+    let table_of = |plans: &[Plan], pages: &[(usize, Vec<(String, String)>)], order: &[String]| -> (Vec<String>, Vec<Vec<String>>) {
+        let header: Vec<String> = std::iter::once(String::new()).chain(order.iter().cloned()).collect();
+        let value = |props: &[(String, String)], k: &str| props.iter().find(|(pk, _)| pk.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone()).unwrap_or_default();
+        let rows = pages.iter().map(|(i, props)| std::iter::once(plans[*i].title.clone()).chain(order.iter().map(|k| value(props, k))).collect()).collect();
+        (header, rows)
+    };
+    for (parent, mut pages) in groups {
         let csv = parent.and_then(|p| match &plans[p].body {
             Body::Csv(rows) if !rows.is_empty() => Some(rows.clone()),
             _ => None,
         });
-        let (header, rows) = match csv {
-            Some(mut rows) => {
-                let header = rows.remove(0);
-                (header, rows)
-            }
+        let alone;
+        let e = match parent.and_then(|p| edits.get(&p)) {
+            Some(e) => e,
             None => {
-                let header: Vec<String> = std::iter::once(String::new()).chain(order.iter().cloned()).collect();
-                let rows = pages
-                    .iter()
-                    .map(|(i, props)| {
-                        std::iter::once(plans[*i].title.clone())
-                            .chain(order.iter().map(|k| props.iter().find(|(pk, _)| pk.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone()).unwrap_or_default()))
-                            .collect()
-                    })
-                    .collect();
-                (header, rows)
+                let (header, rows) = table_of(plans, &pages, &order_of(&pages));
+                alone = Edits::of(&header, &rows, notes);
+                &alone
+            }
+        };
+        for (_, props) in &mut pages {
+            e.props(props);
+        }
+        let order = order_of(&pages);
+        let (header, rows) = match csv {
+            Some(mut rows) => (rows.remove(0), rows),
+            None => {
+                // No table to hold the files of these pages: they go at the end of each page.
+                for (i, props) in &pages {
+                    let files: Vec<&str> = props.iter().filter_map(|(_, v)| file_items(v)).flatten().collect();
+                    if let (Body::Md(text), false) = (&mut plans[*i].body, files.is_empty()) {
+                        for f in files {
+                            let name = decode_percent(f.rsplit('/').next().unwrap_or(f)).replace(['[', ']'], " ");
+                            text.push_str(&format!("\n\n[{name}]({f})"));
+                        }
+                        text.push('\n');
+                    }
+                }
+                table_of(plans, &pages, &order)
             }
         };
         let prefix = format!("notion-{}-", parent.map(|p| plans[p].id.split('-').next().unwrap_or("").to_string()).unwrap_or_else(|| "raiz".into()));
@@ -781,6 +878,57 @@ fn notion_properties(plans: &mut [Plan], notes: &mut Tally) {
             plans[*i].extra.insert("properties".into(), v);
         }
         notes.add(&tr!("store-import-note-notion-row-props"), parent.map(|p| plans[p].title.as_str()));
+    }
+    tables
+}
+
+/// The subpages of a Notion page in the order the page shows them: Notion writes a link to each in its place.
+fn notion_order(plans: &mut [Plan]) {
+    let mut places: Vec<(usize, i64)> = Vec::new();
+    let mut texts: HashMap<usize, HashMap<String, i64>> = HashMap::new();
+    for (i, p) in plans.iter().enumerate() {
+        let (Some(id), Some(parent), None) = (&p.notion_id, p.parent, p.order) else { continue };
+        let Body::Md(text) = &plans[parent].body else { continue };
+        // Every id in the parent's text, once: where it first is.
+        let ids = texts.entry(parent).or_insert_with(|| {
+            let mut ids = HashMap::new();
+            let b = text.as_bytes();
+            let mut run = 0;
+            for (at, c) in b.iter().chain(b" ").enumerate() {
+                if c.is_ascii_hexdigit() && !c.is_ascii_uppercase() {
+                    run += 1;
+                } else {
+                    // (`Title%20<id>`: the `20` before it is part of the run)
+                    if run >= 32 {
+                        ids.entry(text[at - 32..at].to_string()).or_insert(at as i64);
+                    }
+                    run = 0;
+                }
+            }
+            ids
+        });
+        if let Some(&at) = ids.get(id) {
+            places.push((i, at));
+        }
+    }
+    for (i, at) in places {
+        plans[i].order = Some(at);
+    }
+}
+
+/// Videos and songs Notion showed in the page come as a link alone in a line, its text the address.
+fn show_players(blocks: &mut [Block]) {
+    for b in blocks.iter_mut().filter(|b| b.kind == "paragraph") {
+        let spans = folio_core::parse_inline(b.text.trim());
+        if let [one] = spans.as_slice()
+            && let Some(url) = &one.link
+            && one.text.trim() == url.as_str()
+            && crate::notion_rows::plays_inside(url)
+        {
+            b.extra.insert("url".into(), Value::String(url.clone()));
+            b.kind = "embed".into();
+            b.text = String::new();
+        }
     }
 }
 
@@ -914,6 +1062,12 @@ impl Resolver for Links<'_> {
     /// A link to a page keeps the part it points at (`Note#^id`, `Note#Heading`) as a placeholder that
     /// [`commit`] turns into a link to the block.
     fn resolve(&mut self, dest: &str, wiki: bool) -> Target {
+        // A web address of Notion to a page that came in the export: that page (its fragment is a block of Notion).
+        if self.notion
+            && let Some(&ix) = crate::notion_rows::page_in_url(dest.trim()).and_then(|id| self.index.by_notion_id.get(&id))
+        {
+            return self.page(ix);
+        }
         match self.resolve_page(dest, wiki) {
             Target::Page(id) if !dest.trim().to_ascii_lowercase().starts_with("folio://") => Target::Page(format!("{id}{}", obsidian::pending_fragment(dest, wiki))),
             t => t,
@@ -926,6 +1080,37 @@ impl Resolver for Links<'_> {
 }
 
 impl Links<'_> {
+    /// The page a relation points at: by its path or, wherever it is, by the Notion id in its name.
+    fn relation(&mut self, path: &str) -> Option<String> {
+        if let Target::Page(id) = self.resolve_page(path, false) {
+            return Some(id);
+        }
+        let path = decode_percent(path);
+        let id = notion_id(stem_of(path.rsplit('/').next()?).trim_end_matches("_all"))?;
+        self.index.by_notion_id.get(&id).map(|&ix| self.plans[ix].0.clone())
+    }
+
+    /// A file of a database cell: where its path says or, as Notion writes some from another folder, the only
+    /// file of the export whose path ends like it.
+    fn cell_file(&mut self, path: &str) -> Option<(String, Option<String>)> {
+        if let Target::Asset { address, hash } = self.resolve_page(path, false) {
+            return Some((address, hash));
+        }
+        let parts: Vec<String> = decode_percent(path).split('/').filter(|c| !matches!(*c, "" | "." | "..")).map(component).collect();
+        for cut in 0..parts.len() {
+            let mut found = self.src.files.iter().filter(|(p, k)| *k == FileKind::Other && p.ends_with(&parts[cut..])).map(|(p, _)| p.clone());
+            match (found.next(), found.next()) {
+                (Some(p), None) => {
+                    let Some(Target::Asset { address, hash }) = self.asset(&p) else { return None };
+                    return Some((address, hash));
+                }
+                (Some(_), Some(_)) => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
     fn resolve_page(&mut self, dest: &str, wiki: bool) -> Target {
         let d = dest.trim();
         if wiki {
@@ -1031,6 +1216,88 @@ impl Links<'_> {
             _ => None,
         }
     }
+}
+
+/// A CSV (its header first) as a database: the name of each row links to its page when Notion exported one (the
+/// old database format has no key for it: the link lives in the name's text), relations link to theirs, and the
+/// files of a cell come with it.
+fn csv_database(rows: Vec<Vec<String>>, known: &RowsOf, links: &mut Links, refs: &mut Vec<(String, usize)>) -> folio_core::database::Database {
+    use crate::notion_rows::{file_items, relation_items};
+    use folio_core::database::{Database, PropType, View, ViewType};
+    let link = |text: &str, to: String| crate::inline::to_folio(&[folio_core::Span { text: text.to_string(), marks: folio_core::Marks::default(), link: Some(to) }]);
+    let mut rows = rows.into_iter();
+    let header = rows.next().unwrap_or_default();
+    let mut rows: Vec<Vec<String>> = rows.collect();
+    // What the deduction of types cannot read is set aside, a mark that looks like nothing in its place.
+    let mut aside: Vec<(usize, PropType, Vec<Value>)> = Vec::new();
+    for c in 1..header.len() {
+        let vals: Vec<&str> = rows.iter().map(|r| r.get(c).map(|v| v.trim()).unwrap_or("")).collect();
+        let filled = || vals.iter().filter(|v| !v.is_empty());
+        let relation = filled().any(|v| relation_items(v).iter().any(|i| i.1.is_some()));
+        if !relation && (filled().next().is_none() || !filled().all(|v| file_items(v).is_some())) {
+            continue;
+        }
+        let cells: Vec<Value> = vals
+            .iter()
+            .map(|v| {
+                if relation {
+                    let items = relation_items(v).into_iter().map(|(title, path)| match path.and_then(|p| links.relation(&p)) {
+                        Some(id) => link(&title, format!("folio://open/{id}")),
+                        None => crate::inline::to_folio(&[folio_core::Span { text: title, marks: folio_core::Marks::default(), link: None }]),
+                    });
+                    return Value::String(items.collect::<Vec<_>>().join(", "));
+                }
+                let items = file_items(v).unwrap_or_default().into_iter().map(|f| {
+                    let name = decode_percent(f.rsplit('/').next().unwrap_or(f));
+                    if f.starts_with("http") {
+                        return Value::String(f.to_string());
+                    }
+                    match links.cell_file(f) {
+                        Some((address, hash)) => {
+                            refs.extend(hash.map(|h| (h, 0)));
+                            Value::String(crate::cell_files::attachment_entry(&name, &address))
+                        }
+                        None => Value::String(name),
+                    }
+                });
+                Value::Array(items.collect())
+            })
+            .collect();
+        aside.push((c, if relation { PropType::Text } else { PropType::Files }, cells));
+        for (n, r) in rows.iter_mut().enumerate() {
+            if let Some(v) = r.get_mut(c).filter(|v| !v.trim().is_empty()) {
+                *v = format!("\u{200b}{n}");
+            }
+        }
+    }
+    for (row, page) in rows.iter_mut().zip(&known.pages) {
+        if let (Some(first), Some(k)) = (row.first_mut(), page) {
+            let (id, title) = &links.plans[*k];
+            let shown = if first.trim().is_empty() { title.trim() } else { first.trim() };
+            *first = link(shown, format!("folio://open/{id}"));
+        }
+    }
+    let mut db = Database::from_records(&header, &rows);
+    for (c, ty, cells) in aside {
+        let id = db.properties[c].id.clone();
+        db.properties[c].ty = ty;
+        for row in &mut db.rows {
+            // (rows are named by their place in the file)
+            if let Some(v) = row.id.strip_prefix("r_").and_then(|n| n.parse::<usize>().ok()).and_then(|n| cells.get(n.checked_sub(1)?)) {
+                row.values.insert(id.clone(), v.clone());
+            }
+        }
+    }
+    // Dates with an end: a timeline too.
+    if let Some((a, b)) = &known.range {
+        let id = |n: &str| db.properties.iter().find(|p| p.name == n).map(|p| p.id.clone());
+        if let (Some(a), Some(b)) = (id(a), id(b)) {
+            let mut v = View::new("v_timeline", ViewType::Timeline.label(), ViewType::Timeline);
+            (v.timeline_start, v.timeline_end) = (Some(a), Some(b));
+            db.views.push(v);
+        }
+    }
+    db
 }
 
 // ------------------------------------------------------------------ prepare / commit
@@ -1203,7 +1470,8 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     }
     let Planner { mut plans, index, .. } = pl;
     let notion: Vec<bool> = sources.iter().map(|s| is_notion(&s.files)).collect();
-    notion_properties(&mut plans, &mut report.approximations);
+    let mut tables = notion_properties(&mut plans, &mut report.approximations);
+    notion_order(&mut plans);
     obsidian_properties(&mut plans, &mut report.approximations);
     for src in sources.iter().filter(|s| s.obsidian.is_some()) {
         report.obsidian = true;
@@ -1255,6 +1523,9 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                 report.approximations.merge(parsed.notes);
                 let mut blocks = parsed.blocks;
                 let mut refs = parsed.refs;
+                if notion[p.src] {
+                    show_players(&mut blocks);
+                }
                 for b in blocks.iter_mut().filter(|b| b.kind == "canvas") {
                     remap_canvas_pages(b, &index.old_ids);
                 }
@@ -1332,27 +1603,13 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
             }
             Body::Csv(rows) => {
                 // A Notion database becomes a database block; the row pages stay as its subpages.
-                let mut rows = rows.into_iter();
-                let header = rows.next().unwrap_or_default();
-                // The name of each row links to its page when Notion exported one (the old
-                // database format has no key for it: the link lives in the name's text).
-                let children: HashMap<String, String> =
-                    kids.get(&Some(i)).into_iter().flatten().map(|&k| (ids[k].1.trim().to_lowercase(), ids[k].0.clone())).collect();
-                let records: Vec<Vec<String>> = rows
-                    .map(|mut row| {
-                        if let Some(first) = row.first_mut()
-                            && let Some(id) = children.get(&first.trim().to_lowercase())
-                        {
-                            let span = folio_core::Span { text: first.trim().to_string(), marks: folio_core::Marks::default(), link: Some(format!("folio://open/{id}")) };
-                            *first = crate::inline::to_folio(&[span]);
-                        }
-                        row
-                    })
-                    .collect();
-                let db = folio_core::database::Database::from_records(&header, &records);
+                let known = tables.remove(&i).unwrap_or_default();
+                let mut refs = Vec::new();
+                let mut links = Links { s: p.src, src: &sources[p.src], dir: &p.dir, index: &index, plans: &ids, assets: &mut assets, notion: notion[p.src], vault: None };
+                let db = csv_database(rows, &known, &mut links, &mut refs);
                 let block = Block { id: String::new(), kind: "database".into(), text: db.encode(), depth: 0, checked: None, extra: Map::new() };
                 report.approximations.add(&tr!("store-import-note-notion-databases"), Some(&p.title));
-                (vec![block], Vec::new())
+                (vec![block], refs)
             }
             Body::Folder => (Vec::new(), Vec::new()),
         };

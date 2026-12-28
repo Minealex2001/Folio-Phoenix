@@ -492,7 +492,7 @@ Standardize typography,Ryo,\"September 18, 2024 9:00 AM\",No,,,Done,Branding,\n"
     let p = props_of(&s, "Audit button colors");
     let names: Vec<&str> = p.iter().map(|x| x.0.as_str()).collect();
     // The page's order, not the CSV's.
-    assert_eq!(names, ["Assign", "Status", "Tags", "Date Created", "Due", "Project", "Done", "Estimate"], "{p:#?}");
+    assert_eq!(names, ["Assign", "Status", "Tags", "Date Created", "Due", "Due (fin)", "Project", "Done", "Estimate"], "{p:#?}");
     let ty = |n: &str| p.iter().find(|x| x.0 == n).unwrap().1.clone();
     let val = |n: &str| p.iter().find(|x| x.0 == n).unwrap().2.clone();
     assert_eq!(ty("Assign"), "text"); // a person
@@ -506,7 +506,8 @@ Standardize typography,Ryo,\"September 18, 2024 9:00 AM\",No,,,Done,Branding,\n"
     assert_eq!(ty("Date Created"), "date");
     assert_eq!(val("Date Created"), day_ms(2024, 9, 17));
     assert_eq!(ty("Due"), "date");
-    assert_eq!(val("Due"), day_ms(2024, 5, 10)); // a range keeps its start
+    assert_eq!(val("Due"), day_ms(2024, 5, 10));
+    assert_eq!(val("Due (fin)"), day_ms(2024, 5, 26)); // the end of a range, on its own
     assert_eq!(ty("Project"), "text"); // a relation: the title, without the link
     assert_eq!(val("Project"), json!("Website"));
     assert_eq!(ty("Done"), "checkbox");
@@ -523,9 +524,9 @@ Standardize typography,Ryo,\"September 18, 2024 9:00 AM\",No,,,Done,Branding,\n"
     assert_eq!(p2.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), names);
     assert_eq!(p2[0].2, json!("penny 🐧, Christina Lin"));
     assert_eq!(p2[1].3, p[1].3);
-    assert_eq!(p2[5].2, Value::Null); // no project
-    assert_eq!(p2[6].2, json!(true));
-    assert_eq!(p2[7].2, json!(0.5));
+    assert_eq!(p2[6].2, Value::Null); // no project
+    assert_eq!(p2[7].2, json!(true));
+    assert_eq!(p2[8].2, json!(0.5));
     let ids = |t: &str| meta_of(&s, t).extra["properties"].as_array().unwrap().iter().map(|p| p["id"].clone()).collect::<Vec<_>>();
     assert_eq!(ids("Audit button colors"), ids("Export logos"));
     let p3 = props_of(&s, "Standardize typography");
@@ -574,6 +575,7 @@ Pintar,En curso,,casa,No,,,Luis\n";
         [
             ("Estado", "status"),
             ("Fecha", "date"),
+            ("Fecha (fin)", "date"),
             ("Etiquetas", "multi_select"),
             ("Hecho", "checkbox"),
             ("Entrega", "date"),
@@ -585,17 +587,17 @@ Pintar,En curso,,casa,No,,,Luis\n";
     assert_eq!(p[0].2, json!("Hecho"));
     assert_eq!(p[0].3, json!(["Hecho", "Pendiente", "En curso"]));
     assert_eq!(p[1].2, day_ms(2024, 3, 12));
-    assert_eq!(p[2].2, json!(["casa", "compra"]));
-    assert_eq!(p[2].3, json!(["casa", "compra"]));
-    assert_eq!(p[3].2, json!(true));
-    assert_eq!(p[4].2, day_ms(2024, 3, 25));
-    assert_eq!(p[5].2, json!("https://ejemplo.es/pan"));
+    assert_eq!(p[3].2, json!(["casa", "compra"]));
+    assert_eq!(p[3].3, json!(["casa", "compra"]));
+    assert_eq!(p[4].2, json!(true));
+    assert_eq!(p[5].2, day_ms(2024, 3, 25));
+    assert_eq!(p[6].2, json!("https://ejemplo.es/pan"));
     assert_eq!(texts(&s, "Comprar pan"), [("paragraph".to_string(), "Integral: si hay.".to_string())]);
     let p2 = props_of(&s, "Llamar a Luis");
     assert_eq!(p2[1].2, day_ms(2024, 4, 1));
-    assert_eq!(p2[3].2, json!(false));
-    assert_eq!(p2[4].2, day_ms(2024, 4, 2)); // day/month: the column has a day > 12
-    assert_eq!(p2[5].2, Value::Null);
+    assert_eq!(p2[4].2, json!(false));
+    assert_eq!(p2[5].2, day_ms(2024, 4, 2)); // day/month: the column has a day > 12
+    assert_eq!(p2[6].2, Value::Null);
 }
 
 #[test]
@@ -814,6 +816,83 @@ fn inline_maths_survive_every_export_as_text() {
     let p = dir.path().join("m.pdf");
     export_to(&a, ExportFormat::Pdf, ExportScope::Page("m".into()), &p, false);
     assert!(std::fs::read(&p).unwrap().starts_with(b"%PDF"));
+}
+
+#[test]
+fn notion_keeps_files_relations_equal_titles_order_and_toggles() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let id = |n: u8| format!("{:032x}", n as u128 * 0x5555);
+    let top = format!(
+        "# ¿Qué: pasa / aquí?\n\n[Zeta](Que%20pasa%20aqui/Zeta%20{z}.md)\n\n<details>\n<summary>Un **desplegable**</summary>\n\nDentro\n\n- uno\n    \n    <details>\n    <summary>Otro</summary>\n    \n    hondo\n    \n    </details>\n    \n\n</details>\n\nFuera\n\n[Alfa](https://www.notion.so/Alfa-{a}?pvs=21)\n\n[https://youtu.be/x](https://youtu.be/x)\n\n[https://example.com](https://example.com)\n",
+        z = id(2),
+        a = id(3)
+    );
+    let csv = format!(
+        "Name,Cost,Client,Attached\nSame,\"$1,200.50\",Alfa (Que%20pasa%20aqui/Alfa%20{a}.md),DB/photo%201.png\nSame,$3,\"Alfa (Que%20pasa%20aqui/Alfa%20{a}.md), Gone (Gone%20{x}.md)\",\"DB/photo%201.png, https://example.com/a.pdf\"\nAnother,,,\n",
+        a = id(3),
+        x = id(99)
+    );
+    let z = d.join("n.zip");
+    zip_with(
+        &z,
+        &[
+            (&format!("Que pasa aqui {}.md", id(1)), top.as_bytes()),
+            (&format!("Que pasa aqui/Zeta {}.md", id(2)), b"# Zeta\n".as_slice()),
+            (&format!("Que pasa aqui/Alfa {}.md", id(3)), b"# Alfa\n".as_slice()),
+            (&format!("DB {}_all.csv", id(4)), csv.as_bytes()),
+            (&format!("DB/Same {}.md", id(5)), b"# Same\n\nCost: $3\n\nsecond\n".as_slice()),
+            (&format!("DB/Same {}.md", id(6)), b"# Same\n\nCost: $1,200.50\n\nfirst\n".as_slice()),
+            (&format!("DB/Another {}.md", id(7)), b"# Another\n".as_slice()),
+            ("DB/photo 1.png", b"\x89PNG\r\n\x1a\nnot really".as_slice()),
+        ],
+    );
+    let mut s = store(d, "n.folio");
+    let r = import_from(&mut s, vec![z], d).unwrap();
+    let titles: Vec<String> = shape(&s).into_iter().map(|t| t.1).collect();
+    // The whole title, not the file's name; subpages and rows in Notion's order (the top, by title).
+    assert_eq!(titles, ["DB", "Same", "Same", "Another", "¿Qué: pasa / aquí?", "Zeta", "Alfa"]);
+    let page = s.load_blocks(&meta_of(&s, "¿Qué: pasa / aquí?").id).unwrap();
+    let got: Vec<(&str, &str, u32)> = page.iter().map(|b| (b.kind.as_str(), b.text.as_str(), b.depth)).collect();
+    let alfa = format!("folio://open/{}", meta_of(&s, "Alfa").id);
+    let zeta = format!("[Zeta](folio://open/{})", meta_of(&s, "Zeta").id);
+    assert_eq!(
+        got,
+        [
+            ("paragraph", zeta.as_str(), 0),
+            ("toggle", "Un **desplegable**", 0),
+            ("paragraph", "Dentro", 1),
+            ("bullet", "uno", 1),
+            ("toggle", "Otro", 2),
+            ("paragraph", "hondo", 3),
+            ("paragraph", "Fuera", 0),
+            ("paragraph", format!("[Alfa]({alfa})").as_str(), 0),
+            ("embed", "", 0),
+            ("paragraph", "[https://example.com](https://example.com)", 0),
+        ]
+    );
+    // The table: numbers, links to the client and the file itself.
+    let block = &s.load_blocks(&meta_of(&s, "DB").id).unwrap()[0];
+    let db = folio_core::database::Database::parse(&block.text).unwrap();
+    use folio_core::database::PropType as T;
+    let cols: Vec<(&str, T)> = db.properties.iter().map(|p| (p.name.as_str(), p.ty)).collect();
+    assert_eq!(cols, [("Name", T::Text), ("Cost ($)", T::Number), ("Client", T::Text), ("Attached", T::Files)]);
+    let cell = |r: usize, c: usize| db.rows[r].values[&db.properties[c].id].clone();
+    assert_eq!(cell(0, 1), json!(1200.5));
+    assert_eq!(cell(0, 2), json!(format!("[Alfa]({alfa})")));
+    assert_eq!(cell(1, 2), json!(format!("[Alfa]({alfa}), Gone")));
+    let file = cell(0, 3)[0].as_str().unwrap().to_string();
+    assert!(file.starts_with("[photo 1.png](attachments/") && file.ends_with(".png)"), "{file}");
+    assert_eq!(cell(1, 3), json!([file, "https://example.com/a.pdf"]));
+    assert_eq!(cell(2, 3), json!([]));
+    assert_eq!(r.attachments, 1);
+    assert!(!r.skipped.lines().join(" ").contains("ninguna nota"), "{:?}", r.skipped.lines());
+    // Each row opens its own page.
+    for (row, text) in [(0, "first"), (1, "second")] {
+        let name = cell(row, 0);
+        let page = name.as_str().unwrap().strip_prefix("[Same](folio://open/").unwrap().trim_end_matches(')').to_string();
+        assert_eq!(s.load_blocks(&page).unwrap()[0].text, text);
+    }
 }
 
 /// A Notion workspace export as Notion made them in 2026 (structure of a real one, fake names): one folder per
@@ -1049,6 +1128,20 @@ fn real_notion_export_counts() {
     let dups: usize = sib.values().filter(|n| **n > 1).map(|n| n - 1).sum();
     let folder_dups = tree.iter().filter(|e| e.meta.extra.get("isFolder") == Some(&json!(true)) && sib[&(e.meta.parent_id.clone(), e.meta.title.to_lowercase())] > 1).count();
     let db_rows_dups: usize = sib.iter().filter(|(k, n)| **n > 1 && k.0.as_ref().is_some_and(|p| s.load_blocks(p).unwrap().first().is_some_and(|b| b.kind == "database"))).map(|(_, n)| n - 1).sum();
+    let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+    let (mut html, mut linked, mut rows, mut cells) = (0, 0, 0, std::collections::BTreeMap::<&str, usize>::new());
+    for e in &tree {
+        for b in s.load_blocks(&e.meta.id).unwrap() {
+            html += usize::from(b.kind == "code" && b.extra.get("codeLanguage") == Some(&json!("html")) && b.text.starts_with('<'));
+            if let Some(db) = (b.kind == "database").then(|| folio_core::database::Database::parse(&b.text)).flatten() {
+                rows += db.rows.len();
+                linked += db.rows.iter().filter(|r| r.values.get("p_title").and_then(Value::as_str).is_some_and(|t| t.contains("folio://open/"))).count();
+                db.properties.iter().for_each(|p| *cells.entry(p.ty.stored()).or_default() += 1);
+            }
+            *kinds.entry(b.kind).or_default() += 1;
+        }
+    }
+    println!("REAL blocks={kinds:?} html_as_code={html} db_rows={rows} db_rows_with_page={linked} db_columns={cells:?}");
     println!("REAL dup_with_folder={folder_dups} dup_rows_of_databases={db_rows_dups}");
     let roots = tree.iter().filter(|e| e.depth == 0).count();
     let folders = tree.iter().filter(|e| e.meta.extra.get("isFolder") == Some(&json!(true))).count();

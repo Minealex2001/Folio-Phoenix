@@ -734,6 +734,8 @@ Sin verificar o verde:
   de la barra lateral: a un lienzo, tarjeta de página (`canvas_cards::drop_zone_at`); al texto de una página, enlace
   (con Alt, página incrustada; `page_ext.rs`). Un grupo se arrastra también desde su fondo vacío (Mayús: rectángulo).
   Complementos al importar: Dataview como código, Tasks (fecha y prioridad), Excalidraw con su imagen exportada.
+- **Importar de otras aplicaciones** (dueño, 2026-12-28; plan en `docs/PLAN_IMPORTAR.md`): hecho el ZIP de Markdown de Notion sin pérdidas (`interop/src/notion_rows.rs`).
+  Siguen: ZIP en HTML, Evernote, conectar con Notion por internet (aprobado, como opción aparte), Word, Keep, Trello, Logseq y Roam.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);

@@ -1,0 +1,46 @@
+# Plan: importar de otras aplicaciones
+
+Pedido por el dueño el 2026-12-28: mejorar Notion, «el más usado», y poder importar de otras aplicaciones. Aprobado ese día, en este orden.
+
+| Paso | Qué | Estado |
+|---|---|---|
+| 1 | ZIP «Markdown y CSV» de Notion, sin las pérdidas que tenía | Hecho (2026-12-28) |
+| 2 | ZIP en HTML de Notion | Sin hacer: falta una exportación real en HTML para comprobar el formato |
+| 3 | Evernote (`.enex`) | Sin hacer |
+| 4 | Conectar con Notion por su API, sin ZIP | Sin hacer; antes, maqueta |
+| 5 | Word (`.docx`, también Google Docs), Google Keep (Takeout), Trello (JSON) | Sin hacer |
+| 6 | Logseq y Roam | Sin hacer |
+| — | «¿De dónde vienes?»: pantalla con cada aplicación y cómo exportar de ella; Notas de Apple, Bear y Craft salen en Markdown y necesitan solo la guía | Sin hacer; antes, maqueta |
+
+## 1. El ZIP de Markdown (hecho)
+
+`crates/interop/src/notion_rows.rs` (columnas, filas y celdas), `import.rs` y `mdin.rs`:
+
+- **Título entero** de cada página, de su primer encabezado: el nombre del fichero lo trae cortado y sin `/ : ?`.
+- **Filas con el mismo título**: cada una abre su página; se distinguen por sus propiedades.
+- **Orden de Notion**: las subpáginas, por el sitio de su enlace en la página; las filas, por el CSV. En la raíz no viene, y van por título.
+- **Archivos de una propiedad**: se importan y van en la columna, de tipo «Archivos». Una página suelta, sin su base de datos, los lleva al final.
+- **Relaciones**: en la tabla, enlaces a sus páginas. No son una relación de Folio, que solo funciona dentro de una misma base de datos.
+- **Fechas con fin**: el fin va en otra propiedad, «Nombre (fin)», y la tabla gana una vista de cronología. En la tabla se conserva la hora; las
+  propiedades de página de Folio no la tienen.
+- **Precios y porcentajes**: número, con el símbolo en el nombre de la columna. Con dos monedas en la misma columna, texto como antes.
+- **`<details>`**: desplegable, también dentro de una lista. Vale para cualquier Markdown.
+- **Enlaces a `notion.so`** de una página que venía en el ZIP: a esa página. YouTube, Vimeo y Spotify solos en una línea: incrustados.
+
+Comprobado con la exportación real del dueño, contando solo cantidades (`FOLIO_NOTION_REAL`, prueba `real_notion_export_counts`). Esa copia no trae desplegables ni relaciones: eso solo está probado con muestras hechas a mano.
+
+Lo que ese ZIP no trae: vistas y filtros, tipos de propiedad (se deducen), colores, columnas, portadas, iconos y fechas de creación.
+
+## 2. El ZIP de HTML
+
+Trae el tipo de cada propiedad y, si se marca, los comentarios (<https://www.notion.com/help/export-your-content>). Hoy se lee como una página web
+cualquiera y pierde avisos, columnas, casillas, propiedades y bases de datos.
+
+## 4. La API de Notion
+
+- Una opción aparte; el ZIP se queda. El dueño aceptó que esta parte use internet (2026-12-28): «Nada se descarga de internet» solo valdrá para los ficheros.
+- El usuario pega un token personal, que va al llavero. En los planes gratis y Business, por defecto solo los crean los propietarios del espacio
+  (<https://developers.notion.com/guides/connections-and-tokens/personal-access-tokens>).
+- Páginas en «Notion-flavored Markdown» (`GET /v1/pages/{id}/markdown`, versión `2026-12-01`), propiedades con su tipo y vistas con filtros.
+- Límite: 180 peticiones por minuto, 600 en Business y Enterprise (<https://developers.notion.com/reference/request-limits>): tiene que seguir en segundo
+  plano y poder reanudarse.

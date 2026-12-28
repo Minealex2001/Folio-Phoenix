@@ -39,6 +39,7 @@ pub mod kanban;
 mod mdin;
 mod mdout;
 mod notion_props;
+mod notion_rows;
 mod notion_spaces;
 mod obsidian;
 #[cfg_attr(target_arch = "wasm32", path = "onenote_web.rs")]
