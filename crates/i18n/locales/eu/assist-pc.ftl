@@ -41,6 +41,7 @@ assist-pc-undone = Desegina
 assist-pc-undo = Desegin
 assist-pc-number = Zein da { $name }-(r)en zenbakia?
 assist-pc-number-hint = Behin bakarrik galdetzen da
+assist-pc-number-prefix = Herrialdeko aurrizkiarekin, +34 bezala
 assist-pc-no-number = { $via } aplikazioan aukeratuko dut
 assist-pc-volume = Bolumena % { $n }
 assist-pc-silent = Isilik

@@ -12,7 +12,6 @@ use folio_music::system::{self, Order as Tune};
 use folio_quill::orders::PowerAct;
 use gpui::{App, ClipboardItem};
 
-use super::brain::Hand;
 
 /// Everything here may take its time, except [`Hands::chime`].
 pub trait Hands: Send + Sync {

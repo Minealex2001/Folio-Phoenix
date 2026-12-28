@@ -41,6 +41,7 @@ assist-pc-undone = Undone
 assist-pc-undo = Undo
 assist-pc-number = What is { $name }'s number?
 assist-pc-number-hint = It is asked only once
+assist-pc-number-prefix = With the country code, like +44
 assist-pc-no-number = I'll choose in { $via }
 assist-pc-volume = Volume at { $n }%
 assist-pc-silent = Muted

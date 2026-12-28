@@ -152,8 +152,9 @@ impl Grip {
         None
     }
     pub fn cut(&self, _: (i32, i32, i32, i32), _: i32) {}
+    pub fn again(&self) {}
     pub fn has_it(&self) -> bool {
-        true
+        false
     }
     pub fn give_back(&self) {}
 }
@@ -235,6 +236,13 @@ mod x11 {
         fn focus(&self, w: Window) {
             if self.c.set_input_focus(InputFocus::PARENT, w, x11rb::CURRENT_TIME).is_ok() {
                 let _ = self.c.flush();
+            }
+        }
+
+        /// The window was not on the screen yet the first time.
+        pub fn again(&self) {
+            if !self.has_it() {
+                self.focus(self.window);
             }
         }
 

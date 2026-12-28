@@ -41,6 +41,7 @@ assist-pc-undone = Desfeito
 assist-pc-undo = Desfazer
 assist-pc-number = Qual é o número de { $name }?
 assist-pc-number-hint = Só se pergunta uma vez
+assist-pc-number-prefix = Com o código do país, como +55
 assist-pc-no-number = Eu escolho no { $via }
 assist-pc-volume = Volume em { $n }%
 assist-pc-silent = Sem som

@@ -139,7 +139,9 @@ impl Pill {
             let on = window.is_window_active();
             // (macOS asks for the microphone in a window of its own)
             let asking = cfg!(target_os = "macos") && this.brain.seen == Seen::Listening;
-            if this.seen_active && !on && !asking {
+            // (X11 tells it too when a shortcut of the desktop is pressed: the keyboard is still here)
+            let here = this.grip.as_ref().is_some_and(Grip::has_it);
+            if this.seen_active && !on && !asking && !here {
                 this.close(cx);
             }
             this.seen_active |= on;
@@ -163,7 +165,7 @@ impl Pill {
             level: 0.05,
             ring: 0.,
             turned: 0.,
-            gap: 46.,
+            gap: 60.,
             big: 1.,
             high: 0.,
             want: Rc::default(),
@@ -286,7 +288,12 @@ impl Pill {
             here: l.here,
             by_saying: l.by_saying,
             notebook: self.hub.as_ref().is_some_and(|h| h.read(cx).nb.is_some() && !h.read(cx).locked),
-            prefix: folio_i18n::system_locale().as_deref().and_then(super::brain::prefix_of),
+            prefix: folio_i18n::system_locale().as_deref().and_then(super::brain::prefix_of).or_else(|| match folio_i18n::lang() {
+                // (a system that does not say its country)
+                folio_i18n::Lang::Pt => Some("55"),
+                folio_i18n::Lang::En | folio_i18n::Lang::Es => None,
+                _ => Some("34"),
+            }),
         };
     }
 
@@ -629,7 +636,7 @@ impl Pill {
         self.input.update(cx, |i, cx| i.clear(cx));
         let Some(h) = self.hub.clone() else { return };
         h.update(cx, |h, cx| h.dictation_aside(cx));
-        if h.read(cx).dictation.listening() {
+        if h.read(cx).dictation.aside && h.read(cx).dictation.listening() {
             self.chime(Chime::Listen, cx);
             self.brain.listening();
         }

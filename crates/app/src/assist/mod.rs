@@ -8,7 +8,8 @@
 //! - `likes.rs`: what was chosen for this computer. `settings.rs`: Ajustes › Quill › «En el ordenador».
 //!
 //! Tests (debug builds only): `FOLIO_ASSIST_FAKE=<file>` opens, sends, sounds and switches off nothing: it writes there what
-//! it would have done, and the files it finds are the ones beside it. `FOLIO_ASSIST_CLEAR=1` paints the pill as with a
+//! it would have done, and the files it finds are the ones beside it. `FOLIO_ASSIST_HEAR=<file>` is what is heard, a line each time it
+//! listens. `FOLIO_ASSIST_CLEAR=1` paints the pill as with a
 //! compositor on an X11 without one.
 
 mod bells;

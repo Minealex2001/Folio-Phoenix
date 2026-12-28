@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use folio_hands::Program;
 use folio_i18n::tr;
-use folio_quill::orders::{MediaKey, Order, PowerAct, Reply, orders, reply};
+use folio_quill::orders::{Order, PowerAct, Reply, orders, reply};
 use folio_quill::reach::{self, Reach, Via};
 use folio_quill::tools::Rule;
 use folio_store::dateparse::fold;
@@ -627,7 +627,7 @@ impl Brain {
             By::of(r.via).or_else(|| self.known.here.get(&reach::key(&r.name)).copied())
         });
         match by {
-            Some(b) if b.numbered() && number.is_none() && r.is_none() => self.number(name, b, text),
+            Some(b) if b.numbered() && number.is_none() && r.is_none() => self.number(name, b, text, false),
             Some(b) => self.text(name, number, b, text, false),
             None => self.by(name, number, text),
         }
@@ -642,7 +642,7 @@ impl Brain {
 
     fn by_this(&mut self, who: String, number: Option<String>, b: By, text: String) {
         if b.numbered() && number.is_none() && !self.is_kept(&who) {
-            return self.number(who, b, text);
+            return self.number(who, b, text, false);
         }
         self.keep(&who, number.clone(), b);
         self.text(who, number, b, text, true);
@@ -675,10 +675,10 @@ impl Brain {
     }
 
     /// A computer has no contacts: the number is asked once.
-    fn number(&mut self, who: String, by: By, text: String) {
+    fn number(&mut self, who: String, by: By, text: String, whole: bool) {
         let says = tr!("assist-pc-number", name = who.as_str());
         let ways = vec![Way { icon: by.icon(), title: tr!("assist-pc-no-number", via = by.name()), sub: None, act: Act::NoNumber }];
-        self.show(Seen::Asks(Asks { says: Some(says.clone()), ways, hint: Some(tr!("assist-pc-number-hint")), prop: Some(Prop::Plane), ..Default::default() }), Some(says), true, Waits::Number { who, by, text });
+        self.show(Seen::Asks(Asks { says: Some(says.clone()), ways, hint: Some(if whole { tr!("assist-pc-number-prefix") } else { tr!("assist-pc-number-hint") }), prop: Some(Prop::Plane), ..Default::default() }), Some(says), true, Waits::Number { who, by, text });
     }
 
     fn text(&mut self, who: String, number: Option<String>, by: By, text: String, fresh: bool) {
@@ -796,7 +796,8 @@ impl Brain {
                         self.keep(&who, Some(n.clone()), by);
                         self.text(who, Some(n), by, text, true);
                     }
-                    None => self.number(who, by, text),
+                    // (Folio does not know in which country: it is asked for with its prefix)
+                    None => self.number(who, by, text, true),
                 }
                 true
             }

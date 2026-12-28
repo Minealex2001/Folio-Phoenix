@@ -114,8 +114,10 @@ impl Pill {
         let room = (FULL * k - self.bar.get()).max(0.);
         let goal = self.want.get().min(room);
         let ring = if mode == Mode::Rest { 0. } else { 1. };
-        let gap = if prop.is_some() { 78. } else { 46. };
-        let big = if prop.is_some() { 1.28 } else { 1. };
+        // (cut to its card, his leaf does not stand out of it)
+        let much = if self.clear { 1.28 } else { 1.1 };
+        let gap = if prop.is_some() { 92. * much / 1.28 } else { 60. };
+        let big = if prop.is_some() { much } else { 1. };
         if t.reduce_motion {
             self.rig.settle();
             (self.level, self.ring, self.gap, self.big, self.high) = (aim.min(0.4), ring, gap, big, goal);
@@ -364,7 +366,7 @@ impl Pill {
             self.was = body.clone();
         }
         let e = self.epoch;
-        let col = || div().w_full().flex().flex_col().px(px(20. * k)).pt(px(22. * k)).pb(px(8. * k));
+        let col = || div().w_full().flex().flex_col().px(px(20. * k)).pt(px(22. * k)).pb(px(18. * k));
         let el = match body? {
             Seen::Answer => return self.answer(t, k, window, cx),
             Seen::Asks(_) if self.short_ask() && self.brain.seen.tall() => return None,
@@ -391,7 +393,9 @@ impl Pill {
             Seen::Several(all) => {
                 let mut c = col().child(self.you(t, k));
                 for (i, d) in all.iter().enumerate() {
-                    c = c.child(self.enter(self.line(d, t, k), "line", e, i + 1, t));
+                    let undo = d.undo.as_ref().map(|(name, act)| self.small(SharedString::from(format!("assist-undo-{e}-{i}")), name.clone(), false, act.clone(), t, k, cx));
+                    let row = self.line(d, t, k).children(undo).when(i + 1 < all.len(), |r| r.border_b_1().border_color(t.border_subtle));
+                    c = c.child(self.enter(row, "line", e, i + 1, t));
                 }
                 c
             }
@@ -513,7 +517,8 @@ impl Pill {
                     })),
             );
         }
-        div().mx(px(-10. * k)).flex().when(more, |d| d.border_b_1().border_color(t.border_subtle)).child(row)
+        // (the line under it is as wide as the words, not as what lights up under the pointer)
+        div().mx(px(-10. * k)).relative().flex().child(row).when(more, |d| d.child(div().absolute().bottom_0().left(px(10. * k)).right(px(10. * k)).h(px(1.)).bg(t.border_subtle)))
     }
 
     fn deeds(&self, all: &[Deed], t: &Tokens, k: f32, cx: &mut Context<Self>) -> gpui::Div {
@@ -554,7 +559,7 @@ impl Pill {
 
     fn answer(&mut self, t: &Tokens, k: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let e = self.epoch;
-        let col = div().w_full().flex().flex_col().px(px(20. * k)).pt(px(22. * k)).pb(px(8. * k)).child(self.you(t, k));
+        let col = div().w_full().flex().flex_col().px(px(20. * k)).pt(px(22. * k)).pb(px(18. * k)).child(self.you(t, k));
         let col = match &self.copied {
             // What goes with the question is seen.
             Some(c) => col.child(
@@ -563,7 +568,7 @@ impl Pill {
                     .px(px(12. * k))
                     .py(px(8. * k))
                     .rounded(px(12. * k))
-                    .bg(t.surface_raised)
+                    .bg(t.chip)
                     .flex()
                     .gap(px(10. * k))
                     .child(div().pt(px(2. * k)).child(Icon::new(IconName::ClipboardPaste).size(px(15. * k)).color(t.text_faint)))
@@ -697,7 +702,7 @@ impl Pill {
     }
 
     fn source(&self, id: SharedString, icon: IconName, name: String, t: &Tokens, k: f32) -> Tap {
-        let over = t.chip;
+        let over = folio_ui::motion::blend(t.chip, t.text_strong, 0.1);
         tap(id)
             .max_w(px(210. * k))
             .h(px(40. * k))
@@ -707,7 +712,7 @@ impl Pill {
             .flex()
             .items_center()
             .gap(px(8. * k))
-            .bg(t.surface_raised)
+            .bg(t.chip)
             .cursor_pointer()
             .hover(move |s| s.bg(over))
             .text_size(px(14. * k))
@@ -853,7 +858,8 @@ impl Render for Pill {
             _ => (0., 1.),
         };
         let wide = (CARD * k).min(vw - 2. * EDGE) * (0.5 + 0.5 * come.min(1.) - 0.12 * away);
-        let off = 130. * k * (1. - come) + 60. * k * away;
+        // (cut to its card, it stays inside its window: out of it, X11 stops painting it)
+        let off = if self.clear { 130. * k * (1. - come) + 60. * k * away } else { 0. };
         let alpha = seen * fade;
 
         let body = self.body(&t, k, window, cx).or_else(|| self.offered(&t, k, cx));
@@ -880,6 +886,9 @@ impl Render for Pill {
 
         let x = if self.top { vw - EDGE - (CARD * k + wide) / 2. } else { (vw - wide) / 2. };
         let y = if self.top { EDGE - off } else { vh - EDGE - tall + off };
+        if let Some(g) = self.grip.as_ref().filter(|_| !self.seen_active && self.age > 0. && self.age < 2.) {
+            g.again();
+        }
         if let (false, Some(g)) = (self.clear, &self.grip) {
             let c = [x, y, wide, tall].map(|v| (v * dpr).round() as i32);
             let c = (c[0], c[1], c[2], c[3]);

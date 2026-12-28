@@ -41,6 +41,7 @@ assist-pc-undone = Deshecho
 assist-pc-undo = Deshacer
 assist-pc-number = ¿Qué número tiene { $name }?
 assist-pc-number-hint = Se pregunta una sola vez
+assist-pc-number-prefix = Con el prefijo del país, como +34
 assist-pc-no-number = Lo elijo en { $via }
 assist-pc-volume = Volumen al { $n } %
 assist-pc-silent = En silencio

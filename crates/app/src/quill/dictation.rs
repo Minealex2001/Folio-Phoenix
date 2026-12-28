@@ -118,8 +118,44 @@ impl QuillHub {
         if self.dictation.state == DictState::Idle {
             self.dictation.aside = true;
             self.dictation.heard = None;
-            self.dictation_start(Surface::Panel, cx);
+            if !self.dictation_pretend(cx) {
+                self.dictation_start(Surface::Panel, cx);
+            }
         }
+    }
+
+    /// Debug: `FOLIO_ASSIST_HEAR=<file>` is what is heard, a line each time, with no microphone nor engine.
+    fn dictation_pretend(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(file) = super::service::debug_env("FOLIO_ASSIST_HEAR") else { return false };
+        let all = folio_store::fs::read_to_string(file).unwrap_or_default();
+        self.dictation.state = DictState::Listening { since: Instant::now() };
+        self.dictation.run += 1;
+        let run = self.dictation.run;
+        let line = all.lines().nth(run as usize - 1).unwrap_or("").to_string();
+        cx.spawn(async move |this, cx| {
+            for i in 0..26 {
+                cx.background_executor().timer(Duration::from_millis(80)).await;
+                this.update(cx, |this, cx| {
+                    let d = &mut this.dictation;
+                    if d.run != run {
+                        return;
+                    }
+                    d.levels.push(if i < 20 { (i as f32 * 0.9).sin().abs() } else { 0. });
+                    match i {
+                        20 => d.state = DictState::Transcribing,
+                        25 => {
+                            d.state = DictState::Idle;
+                            d.heard = Some(Ok(line.clone()));
+                        }
+                        _ => {}
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+        true
     }
 
     /// Why there are no words.
