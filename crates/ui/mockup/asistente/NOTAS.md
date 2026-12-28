@@ -30,6 +30,19 @@ en internet con la IA. Sustituye el aspecto de la primera (`v1.html`, notas más
   - Con la clave de Gemini, los sitios se podrían pedir a Google Maps, que da horarios (<https://aistudio.google.com/docs/maps-grounding>). La documentación solo
     promete inglés y obliga a citar «Google Maps»: probarlo en español antes de decidir. El Nominatim público de OpenStreetMap, descartado: una petición por
     segundo entre todos los usuarios (<https://operations.osmfoundation.org/policies/nominatim/>).
+- **Mensajes** (dueño, 2026-12-28; revisado, sin maqueta ni decisión todavía):
+  - Hoy (`Hands.write`): abre la aplicación de SMS, o WhatsApp si se nombra, con el texto puesto. Enviar lo pulsa el usuario.
+  - WhatsApp y Telegram solo dejan eso a otra aplicación: abrir el chat con el texto escrito (<https://faq.whatsapp.com/5913398998672934>,
+    <https://core.telegram.org/api/links>). Pulsar «enviar» por el usuario pediría accesibilidad, y contestar, leer los avisos: Play Protect bloquea la APK con
+    cualquiera de los dos. La plataforma de empresas de WhatsApp no es para cuentas personales. Nada de clientes no oficiales.
+  - Un SMS sí se puede enviar solo, con `SEND_SMS` (no está en la lista de Play Protect; comprobarlo con una APK de verdad). Siempre enseñando antes el texto.
+  - Propuesta: elegir la aplicación la primera vez y recordarla por persona; corregir el texto hablando; las demás aplicaciones, por el menú de compartir.
+  - Más adelante, `AppFunctions` (Android 16+): deja que un asistente use funciones de otras aplicaciones, pero hoy solo los del sistema
+    (<https://developer.android.com/ai/appfunctions>). La Comisión Europea obliga a Google a abrir once funciones de Android a otros asistentes, desde julio de 2027
+    (<https://ec.europa.eu/commission/presscorner/detail/en/ip_26_1634>). Dependerá también de que cada aplicación publique las suyas.
+- **En el PC** (dueño, 2026-12-28: «¿se puede exportar esto a PC?»; sin maqueta ni decisión): la misma píldora, abajo en la pantalla, con un atajo de cualquier aplicación
+  (`global_keys.rs`). Ya están los gestos de base (`folio_ui::mascot`), el dictado con Whisper (`quill/dictation.rs`), la web y los permisos. Falta: la ventana
+  pequeña, los objetos, la voz del sistema en los tres sistemas, pasar `orders.rs` a un crate común y lo propio del ordenador (volumen, abrir aplicaciones, temporizador). Sin linterna ni llamadas.
 - **Dónde está el usuario** (dueño: «necesitaremos saber temas como la ubicación»), solo cuando la pregunta lo pide:
   - De serie, la ciudad de «El tiempo», que Folio ya guarda; sin permiso de Android. Sin ciudad, se pregunta antes de buscar.
   - «Donde esté»: solo la ubicación aproximada (`ACCESS_COARSE_LOCATION`, unos 3 km²,
