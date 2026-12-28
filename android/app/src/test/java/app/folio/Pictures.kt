@@ -1960,6 +1960,8 @@ class Pictures {
     @Test
     fun assistant() {
         val app = screen.activity.application as FolioPhone
+        // Here a microphone never waits, and its pipe is a file: listening with it would fill the disk and keep the screen busy.
+        app.likes.ownMic(false)
         val phone = ViewModelProvider(screen.activity)[Phone::class.java]
         rest(2000)
         val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it); app.folio.quillUse("fake", null, "fake", null); it.quillAllow() } } }
@@ -2157,6 +2159,8 @@ class Pictures {
     @Test
     fun assistant_looks() {
         val app = screen.activity.application as FolioPhone
+        // Here a microphone never waits, and its pipe is a file: listening with it would fill the disk and keep the screen busy.
+        app.likes.ownMic(false)
         val phone = ViewModelProvider(screen.activity)[Phone::class.java]
         rest(2000)
         val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it); app.folio.quillUse("fake", null, "fake", null); it.quillAllow() } } }
