@@ -17,13 +17,26 @@ en internet con la IA. Sustituye el aspecto de la primera (`v1.html`, notas más
 - **Lo que sale del teléfono** se sigue diciendo al pie de cada respuesta. Bloqueado, nada de las notas.
 - **Quill, más vivo** (dueño: «dale más animaciones»): doce gestos (pestaña «Quill»), hechos con muelles, de modo que cada uno enlaza con el anterior. No se corta
   en el borde de la píldora y responde si se le toca. En Android se hace en `Mascot.kt`, con los mismos números (`REST` y `POSE`).
+- **Saca cosas** (dueño: «si enciende la linterna, que saque una linterna»): cada acción tiene su objeto y su movimiento (`PROPS`, diecisiete): linterna que alumbra,
+  teléfono que suena, despertador, temporizador, campana tachada, altavoz, cascos, avión de papel, calendario, tarea, libro (sus notas), mapa, paraguas, gafas de sol,
+  cámara, lápiz y candado. Una orden nueva en `orders.rs` lleva el suyo. Con «Reducir movimiento», el objeto sale quieto.
+- **Buscar solo lo justo** (dueño: «no sé si es necesario que lea páginas»). Por orden, y se para en cuanto lo sabe:
+  1. Folio o el teléfono: órdenes, cuentas, calendario, tareas, tiempo, notas.
+  2. Lo que el modelo ya sabe y no cambia. Al pie, «Sin buscar» o quién contesta.
+  3. Lo que se buscó hace poco: se guarda un rato, con su hora, y un sitio elegido se recuerda.
+  4. **Una búsqueda**, contestando con lo que devuelve, sin abrir nada. Aquí se quedan horarios, resultados, precios y definiciones.
+  5. Abrir páginas, solo si la búsqueda no lo dice, se contradice, o se pide comparar, resumir o detalle. Se dice cuántas.
+  - Hoy `web_tool_rules` (`folio-quill`) no dice cuándo leer: hay que añadirlo, y sirve también para el ordenador.
+  - Con la clave de Gemini, los sitios se podrían pedir a Google Maps, que da horarios (<https://aistudio.google.com/docs/maps-grounding>). La documentación solo
+    promete inglés y obliga a citar «Google Maps»: probarlo en español antes de decidir. El Nominatim público de OpenStreetMap, descartado: una petición por
+    segundo entre todos los usuarios (<https://operations.osmfoundation.org/policies/nominatim/>).
 - **Dónde está el usuario** (dueño: «necesitaremos saber temas como la ubicación»), solo cuando la pregunta lo pide:
   - De serie, la ciudad de «El tiempo», que Folio ya guarda; sin permiso de Android. Sin ciudad, se pregunta antes de buscar.
   - «Donde esté»: solo la ubicación aproximada (`ACCESS_COARSE_LOCATION`, unos 3 km²,
     <https://developer.android.com/develop/sensors-and-location/location/permissions>), solo con la ventana abierta, nunca en segundo plano. La ciudad sale de la
     lista de `crates/weather`, en el teléfono: a la búsqueda va el nombre de la ciudad, **nunca las coordenadas**, y no se guardan.
   - Si hay varios sitios, pregunta cuál y lo recuerda (memoria de Quill, que se ve y se borra). «Cómo llegar» abre los mapas.
-  - Un horario se contesta solo si sale de una página leída, y se enseña cuál. Si no está claro, lo dice.
+  - Un horario se contesta solo si lo dice la búsqueda (o la página, si hubo que abrirla), con el enlace al lado. Si no está claro, lo dice.
   - Por comprobar al hacerlo: que Play Protect no bloquee la APK por el permiso nuevo.
 - **Fuera de momento:** «Hey Quill» y leer lo que hay en la pantalla.
 
