@@ -90,7 +90,7 @@ fn told(pages: usize, blocks: usize, attachments: usize, about: [(String, &Tally
 
 fn told_in(r: &folio_interop::ImportReport) -> Vec<String> {
     let mut out = told(r.pages, r.blocks, r.attachments, [(tr!("data-impex-import-approx"), &r.approximations), (tr!("data-impex-import-skipped"), &r.skipped)]);
-    let more = [r.notion.then(|| tr!("data-impex-is-notion")), r.obsidian.then(|| tr!("data-impex-is-obsidian"))];
+    let more = [r.notion.then(|| tr!("data-impex-is-notion")), r.obsidian.then(|| tr!("data-impex-is-obsidian")), (r.evernote > 0).then(|| tr!("data-impex-n-evernote", count = r.evernote as i64))];
     out.splice(1..1, more.into_iter().flatten().chain(r.vault_notes.iter().cloned()));
     out
 }
@@ -191,7 +191,7 @@ impl Notebook {
 
 #[uniffi::export]
 impl Folio {
-    /// A notebook made of what others wrote (OneNote, Notion, Obsidian, a folder, a ZIP). Its id: it is not opened.
+    /// A notebook made of what others wrote (OneNote, Evernote, Notion, Obsidian, a folder, a ZIP). Its id: it is not opened.
     pub fn import_notebook(&self, files: Vec<String>, name: String, scratch: String, job: Arc<Carrying>) -> Result<Imported> {
         let n = notebooks::create(&self.0.data, name.trim()).map_err(anyhow::Error::from)?;
         let made = (|| {

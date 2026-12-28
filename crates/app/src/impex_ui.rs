@@ -56,6 +56,7 @@ fn importer_icon(id: &str) -> IconName {
         ids::IMPORT_FOLDER => IconName::Folder,
         ids::IMPORT_NOTION => IconName::Inbox,
         ids::IMPORT_ONENOTE => IconName::BookOpen,
+        ids::IMPORT_EVERNOTE => IconName::FileText,
         ids::IMPORT_BACKUP => IconName::ShieldCheck,
         _ => IconName::Puzzle,
     }
@@ -652,6 +653,9 @@ impl ImpexView {
                         }
                         if r.onenote > 0 {
                             lines.push(folio_i18n::tr!("data-impex-n-onenote", count = r.onenote as i64));
+                        }
+                        if r.evernote > 0 {
+                            lines.push(folio_i18n::tr!("data-impex-n-evernote", count = r.evernote as i64));
                         }
                         if r.obsidian {
                             lines.push(folio_i18n::tr!("data-impex-is-obsidian"));

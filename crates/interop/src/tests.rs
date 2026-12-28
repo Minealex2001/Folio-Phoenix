@@ -1306,3 +1306,75 @@ fn text_export_has_the_words_and_no_marks() {
         assert!(!t.contains(not), "{not} in {t}");
     }
 }
+
+/// A notebook as Evernote exports it (the format of its DTD, invented notes): files by their MD5, tasks apart from the
+/// text, links between notes, an encrypted text, a reminder.
+#[test]
+fn evernote_notebook() {
+    use base64::Engine as _;
+    use md5::{Digest, Md5};
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (png, pdf) = (b"\x89PNG\r\n\x1a\nnot really".as_slice(), b"%PDF-1.4 x".as_slice());
+    let hash = |b: &[u8]| Md5::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b).as_bytes().chunks(9).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("\n");
+    let note = |title: &str, body: &str, rest: &str| format!("<note><title>{title}</title><created>20200102T030405Z</created><updated>20210102T030405Z</updated>{rest}<content><![CDATA[<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE en-note SYSTEM \"http://xml.evernote.com/pub/enml2.dtd\"><en-note>{body}</en-note>]]></content></note>");
+    // (the DTD puts `content` second; here last, so the order does not matter to the reader)
+    let task = |t: &str, s: &str, st: &str, more: &str| format!("<task><title>{t}</title><created>20200101T000000Z</created><updated>20200101T000000Z</updated><taskStatus>{st}</taskStatus><inNote>true</inNote><taskFlag>true</taskFlag><sortWeight>{s}</sortWeight><noteLevelID>i{s}</noteLevelID><taskGroupNoteLevelID>g1</taskGroupNoteLevelID>{more}</task>");
+    let first = note(
+        "Viaje &amp; más",
+        &format!(
+            "<div>Hola <a href=\"evernote:///view/1/s1/aa/bb/\">Segunda</a> y <a href=\"evernote:///view/1/s1/cc/dd/\">Perdida</a></div><div><en-media type=\"image/png\" hash=\"{}\"/></div><div style=\"--en-task-group:true; --en-id:g1;\"></div><en-crypt hint=\"perro\">QUJD</en-crypt><div>fin</div>",
+            hash(png)
+        ),
+        &format!(
+            "<tag>casa</tag><tag>viaje</tag><note-attributes><source-url>https://example.com/a</source-url><reminder-time>20260701T083000Z</reminder-time></note-attributes>{}{}<resource><data encoding=\"base64\">{}</data><mime>image/png</mime><resource-attributes><file-name>foto 100%.png</file-name></resource-attributes></resource><resource><data encoding=\"base64\">{}</data><mime>application/pdf</mime></resource>",
+            task("Segundo", "B", "completed", ""),
+            task("Primero", "A", "open", "<dueDate>20260701T083000Z</dueDate><dueDateUIOption>date_time</dueDateUIOption><timeZone>Europe/Madrid</timeZone><recurrence>RRULE:FREQ=WEEKLY</recurrence><reminder><created>x</created></reminder>"),
+            b64(png),
+            b64(pdf)
+        ),
+    );
+    let second = note("Segunda", "<div>otra</div>", "");
+    let head = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE en-export SYSTEM \"http://xml.evernote.com/pub/evernote-export4.dtd\">\n<en-export export-date=\"20260101T000000Z\" application=\"Evernote\" version=\"10\">\n";
+    let one = d.join("Personal.enex");
+    std::fs::write(&one, format!("{head}{first}\n{second}</en-export>")).unwrap();
+
+    let mut s = store(d, "ev.folio");
+    let r = import_from(&mut s, vec![one.clone()], d).unwrap();
+    assert_eq!((r.evernote, r.pages, r.attachments), (2, 2, 2), "{:?} {:?}", r.approximations.lines(), r.skipped.lines());
+    let m = meta_of(&s, "Viaje & más");
+    assert_eq!(m.extra["tags"], json!(["casa", "viaje"]));
+    assert_eq!(m.extra["createdAt"], json!("2020-01-02T03:04:05Z"));
+    let p = props_of(&s, "Viaje & más");
+    assert_eq!((p[0].0.as_str(), p[0].1.as_str(), &p[0].2), ("Origen", "url", &json!("https://example.com/a")));
+    let b = s.load_blocks(&m.id).unwrap();
+    let kinds: Vec<&str> = b.iter().map(|b| b.kind.as_str()).collect();
+    assert_eq!(kinds, ["task", "paragraph", "image", "task", "task", "callout", "paragraph", "file"], "{b:#?}");
+    let t = |i: usize| crate::task_block::parse(&b[i].text).unwrap();
+    assert_eq!(t(0).title, "Viaje & más");
+    assert_eq!((t(3).title.as_str(), t(3).done(), t(3).due.as_deref(), t(3).reminder, t(3).recurring_rule.as_deref()), ("Primero", false, Some("2026-07-01T10:30"), true, Some("FREQ=WEEKLY")));
+    assert_eq!((t(4).title.as_str(), t(4).done()), ("Segundo", true));
+    assert_eq!(b[1].text, format!("Hola [Segunda](folio://open/{}) y [Perdida](evernote:///view/1/s1/cc/dd/)", meta_of(&s, "Segunda").id));
+    assert!(b[2].text.contains("attachments/") || b[2].extra["url"].as_str().unwrap().contains("attachments/"));
+    assert!(b[5].text.contains("perro"));
+    let notes = r.approximations.lines().join("\n");
+    for what in ["Enlaces a notas", "Texto cifrado", "Recordatorios"] {
+        assert!(notes.contains(what), "{what}: {notes}");
+    }
+
+    // A folder with several: each notebook apart. A file cut in half gives what it has; another kind of file, an error.
+    let many = d.join("varias");
+    std::fs::create_dir(&many).unwrap();
+    std::fs::write(many.join("Uno.enex"), format!("{head}{second}</en-export>")).unwrap();
+    let cut = format!("{head}{}{}", note("Entera", "<div>x</div>", ""), &first[..first.len() / 2]);
+    std::fs::write(many.join("Dos.enex"), cut).unwrap();
+    let mut s = store(d, "varias.folio");
+    let r = import_from(&mut s, vec![many], d).unwrap();
+    assert_eq!(r.evernote, 2);
+    assert!(r.skipped.lines().join(" ").contains("cortados"), "{:?}", r.skipped.lines());
+    assert_eq!(shape(&s), [(0, "Dos".to_string(), false, true), (1, "Entera".into(), false, false), (0, "Uno".into(), false, true), (1, "Segunda".into(), false, false)]);
+    let bad = d.join("no.enex");
+    std::fs::write(&bad, "hola").unwrap();
+    assert!(import_from(&mut s, vec![bad], d).unwrap_err().to_string().contains(".enex"));
+}

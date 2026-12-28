@@ -90,6 +90,8 @@ pub struct ImportReport {
     pub notion: bool,
     /// Pages read from OneNote (see `onenote`).
     pub onenote: usize,
+    /// Notes read from Evernote (see `evernote`).
+    pub evernote: usize,
     /// A vault (a `.obsidian` folder was found).
     pub obsidian: bool,
     /// Pages made from JSON Canvas files (`.canvas`, Obsidian's canvases).
@@ -117,6 +119,7 @@ pub struct Prepared {
     pub(crate) under_parent: bool,
     _unpacked: Unpacked,
     _onenote: crate::onenote::Converted,
+    _evernote: crate::evernote::Converted,
     _inline: Option<TempDir>,
     fixups: Vec<Fixup>,
     /// Blocks (page, index) with links to a block or a heading still as placeholders, and the `^id` marks
@@ -1371,8 +1374,10 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     if opts.sources.is_empty() {
         bail!("{}", tr!("store-import-err-nothing"));
     }
-    // OneNote notebooks are first written as folders of Markdown pages, then read like any folder.
-    let onenote = crate::onenote::convert_sources(&opts.sources, opts.temp_dir.as_deref(), &opts.limits, progress, &mut report.approximations, &mut report.skipped)?;
+    // Evernote's and OneNote's notebooks are first written as folders of Markdown pages, then read like any folder.
+    let evernote = crate::evernote::convert_sources(&opts.sources, opts.temp_dir.as_deref(), &opts.limits, progress, &mut report.approximations, &mut report.skipped)?;
+    report.evernote = evernote.notes;
+    let onenote = crate::onenote::convert_sources(&evernote.sources, opts.temp_dir.as_deref(), &opts.limits, progress, &mut report.approximations, &mut report.skipped)?;
     report.onenote = onenote.pages;
     let unpacked = unpack(&onenote.sources, &opts.limits, opts.temp_dir.as_deref(), progress)?;
     report.skipped.merge(unpacked.notes.clone());
@@ -1653,7 +1658,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
         }
     }
     let wrappers = wrappers.iter().map(|&w| plans[w].id.clone()).collect();
-    Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, _onenote: onenote, _inline: index.inline_dir, fixups, link_fixups, anchors, t0 })
+    Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, _onenote: onenote, _evernote: evernote, _inline: index.inline_dir, fixups, link_fixups, anchors, t0 })
 }
 
 /// A canvas of a Folio export: its page cards point at the pages' new ids.

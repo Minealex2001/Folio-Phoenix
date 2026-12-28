@@ -24,6 +24,10 @@ data-impex-n-onenote = { $count ->
         [one] Lido de OneNote: { $count } páxina.
        *[other] Lido de OneNote: { $count } páxinas.
     }
+data-impex-n-evernote = { $count ->
+        [one] Lido de Evernote: { $count } nota.
+       *[other] Lido de Evernote: { $count } notas.
+    }
 data-impex-n-sections = { $count ->
         [one] { $count } sección nova.
        *[other] { $count } seccións novas.
@@ -121,7 +125,7 @@ data-impex-warn-plain = O exportado non está cifrado: calquera que teña os fic
 data-impex-prev-folio = Folio anterior
 data-impex-loose-pages = Páxinas soltas
 data-impex-note-new = Crearase unha libreta nova co importado, sen cifrar (podes cifrala despois en Axustes). Non se descarga nada de internet.
-data-impex-note-pages = Para traer unha libreta enteira (OneNote, Notion, Obsidian, o Folio anterior…) créase unha libreta nova: usa «Importar unha libreta». Non se sobrescribe nada. Non se descarga nada de internet.
+data-impex-note-pages = Para traer unha libreta enteira (OneNote, Evernote, Notion, Obsidian, o Folio anterior…) créase unha libreta nova: usa «Importar unha libreta». Non se sobrescribe nada. Non se descarga nada de internet.
 data-impex-cancelling = Cancelando…
 data-impex-preparing = Preparando…
 data-impex-progress-of = { $done } de { $total }

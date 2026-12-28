@@ -704,6 +704,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
 | 27 | Importar Notion (ZIP) | Hecho | Con teamspaces como secciones o libretas aparte, propiedades, archivos, relaciones como enlaces y fechas con fin. Comprobado con una exportación real; solo por ZIP en Markdown, sin conectar la cuenta todavía (`docs/PLAN_IMPORTAR.md`) | |
+| 27 | Importar Evernote (`.enex`) | Hecho | Etiquetas, tareas, archivos y enlaces entre notas; sin probar con una exportación real | |
 | 27 | Importar HTML | Hecho | Ficheros `.html` sueltos o una carpeta de páginas, con enlaces entre ellas e imágenes | |
 | 27 | Importar Markdown | Hecho | Ficheros, carpetas y Obsidian; también pegado | |
 | 28 | Exportar Markdown | Hecho | Página, subárbol o libreta | |

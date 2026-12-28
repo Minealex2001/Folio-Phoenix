@@ -24,6 +24,10 @@ data-impex-n-onenote = { $count ->
         [one] Lido do OneNote: { $count } página.
        *[other] Lido do OneNote: { $count } páginas.
     }
+data-impex-n-evernote = { $count ->
+        [one] Lido do Evernote: { $count } nota.
+       *[other] Lido do Evernote: { $count } notas.
+    }
 data-impex-n-sections = { $count ->
         [one] { $count } seção nova.
        *[other] { $count } seções novas.
@@ -121,7 +125,7 @@ data-impex-warn-plain = O que for exportado não é criptografado: qualquer pess
 data-impex-prev-folio = Folio anterior
 data-impex-loose-pages = Páginas avulsas
 data-impex-note-new = Será criado um caderno novo com o que for importado, sem criptografia (você pode criptografá-lo depois em Configurações). Nada é baixado da internet.
-data-impex-note-pages = Para trazer um caderno inteiro (OneNote, Notion, Obsidian, o Folio anterior…), cria-se um caderno novo: use “Importar um caderno”. Nada é sobrescrito. Nada é baixado da internet.
+data-impex-note-pages = Para trazer um caderno inteiro (OneNote, Evernote, Notion, Obsidian, o Folio anterior…), cria-se um caderno novo: use “Importar um caderno”. Nada é sobrescrito. Nada é baixado da internet.
 data-impex-cancelling = Cancelando…
 data-impex-preparing = Preparando…
 data-impex-progress-of = { $done } de { $total }

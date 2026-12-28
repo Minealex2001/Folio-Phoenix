@@ -24,6 +24,10 @@ data-impex-n-onenote = { $count ->
         [one] OneNote-tik irakurrita: orri { $count }.
        *[other] OneNote-tik irakurrita: { $count } orri.
     }
+data-impex-n-evernote = { $count ->
+        [one] Evernote-tik irakurrita: ohar { $count }.
+       *[other] Evernote-tik irakurrita: { $count } ohar.
+    }
 data-impex-n-sections = { $count ->
         [one] Atal berri { $count }.
        *[other] { $count } atal berri.
@@ -121,7 +125,7 @@ data-impex-warn-plain = Esportatutakoa ez dago enkriptatuta: fitxategiak dituen 
 data-impex-prev-folio = Aurreko Folio
 data-impex-loose-pages = Orri solteak
 data-impex-note-new = Koaderno berri bat sortuko da inportatutakoarekin, enkriptatu gabe (gero Ezarpenak atalean enkripta dezakezu). Ez da ezer internetetik deskargatzen.
-data-impex-note-pages = Koaderno oso bat ekartzeko (OneNote, Notion, Obsidian, aurreko Folio…), koaderno berri bat sortzen da: erabili «Inportatu koaderno bat». Ez da ezer gainidazten. Ez da ezer internetetik deskargatzen.
+data-impex-note-pages = Koaderno oso bat ekartzeko (OneNote, Evernote, Notion, Obsidian, aurreko Folio…), koaderno berri bat sortzen da: erabili «Inportatu koaderno bat». Ez da ezer gainidazten. Ez da ezer internetetik deskargatzen.
 data-impex-cancelling = Bertan behera uzten…
 data-impex-preparing = Prestatzen…
 data-impex-progress-of = { $done }/{ $total }

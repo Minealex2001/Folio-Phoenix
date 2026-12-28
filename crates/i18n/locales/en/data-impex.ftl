@@ -24,6 +24,10 @@ data-impex-n-onenote = { $count ->
         [one] Read from OneNote: { $count } page.
        *[other] Read from OneNote: { $count } pages.
     }
+data-impex-n-evernote = { $count ->
+        [one] Read from Evernote: { $count } note.
+       *[other] Read from Evernote: { $count } notes.
+    }
 data-impex-n-sections = { $count ->
         [one] { $count } new section.
        *[other] { $count } new sections.
@@ -121,7 +125,7 @@ data-impex-warn-plain = The export is not encrypted: anyone who has the files wi
 data-impex-prev-folio = Previous Folio
 data-impex-loose-pages = Loose pages
 data-impex-note-new = A new notebook will be created with what you import, unencrypted (you can encrypt it later in Settings). Nothing is downloaded from the internet.
-data-impex-note-pages = To bring in a whole notebook (OneNote, Notion, Obsidian, the previous Folio…) a new notebook is created: use “Import a notebook”. Nothing is overwritten. Nothing is downloaded from the internet.
+data-impex-note-pages = To bring in a whole notebook (OneNote, Evernote, Notion, Obsidian, the previous Folio…) a new notebook is created: use “Import a notebook”. Nothing is overwritten. Nothing is downloaded from the internet.
 data-impex-cancelling = Cancelling…
 data-impex-preparing = Preparing…
 data-impex-progress-of = { $done } of { $total }

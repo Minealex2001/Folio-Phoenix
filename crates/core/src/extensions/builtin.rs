@@ -216,6 +216,14 @@ fn importers(lang: Lang) -> Vec<ImporterDesc> {
             false,
         ),
         imp(
+            ids::IMPORT_EVERNOTE,
+            &msg(lang, "shell-ext-import-evernote-label"),
+            &msg(lang, "shell-ext-import-evernote-desc"),
+            &["enex"],
+            &["application/enex+xml"],
+            false,
+        ),
+        imp(
             ids::IMPORT_BACKUP,
             &msg(lang, "shell-ext-import-backup-label"),
             &msg(lang, "shell-ext-import-backup-desc"),

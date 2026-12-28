@@ -24,6 +24,10 @@ data-impex-n-onenote = { $count ->
         [one] Llegit de OneNote: { $count } pàgina.
        *[other] Llegit de OneNote: { $count } pàgines.
     }
+data-impex-n-evernote = { $count ->
+        [one] Llegit d'Evernote: { $count } nota.
+       *[other] Llegit d'Evernote: { $count } notes.
+    }
 data-impex-n-sections = { $count ->
         [one] { $count } secció nova.
        *[other] { $count } seccions noves.
@@ -121,7 +125,7 @@ data-impex-warn-plain = El que s'exporta no està xifrat: qualsevol que tingui e
 data-impex-prev-folio = Folio anterior
 data-impex-loose-pages = Pàgines soltes
 data-impex-note-new = Es crearà una llibreta nova amb el que s'importi, sense xifrar (la pots xifrar després a Configuració). No es baixa res d'internet.
-data-impex-note-pages = Per portar una llibreta sencera (OneNote, Notion, Obsidian, el Folio anterior…) es crea una llibreta nova: fes servir «Importa una llibreta». No se sobreescriu res. No es baixa res d'internet.
+data-impex-note-pages = Per portar una llibreta sencera (OneNote, Evernote, Notion, Obsidian, el Folio anterior…) es crea una llibreta nova: fes servir «Importa una llibreta». No se sobreescriu res. No es baixa res d'internet.
 data-impex-cancelling = Cancel·lant…
 data-impex-preparing = Preparant…
 data-impex-progress-of = { $done } de { $total }

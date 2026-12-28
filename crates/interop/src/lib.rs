@@ -42,6 +42,7 @@ mod notion_props;
 mod notion_rows;
 mod notion_spaces;
 mod obsidian;
+mod evernote;
 #[cfg_attr(target_arch = "wasm32", path = "onenote_web.rs")]
 pub mod onenote;
 pub mod task_block;

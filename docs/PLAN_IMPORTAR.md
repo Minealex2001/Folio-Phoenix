@@ -6,7 +6,7 @@ Pedido por el dueño el 2026-12-28: mejorar Notion, «el más usado», y poder i
 |---|---|---|
 | 1 | ZIP «Markdown y CSV» de Notion, sin las pérdidas que tenía | Hecho (2026-12-28) |
 | 2 | ZIP en HTML de Notion | Sin hacer: falta una exportación real en HTML para comprobar el formato |
-| 3 | Evernote (`.enex`) | Sin hacer |
+| 3 | Evernote (`.enex`) | Hecho (2026-12-28); sin probar con una exportación real |
 | 4 | Conectar con Notion por su API, sin ZIP | Sin hacer; antes, maqueta |
 | 5 | Word (`.docx`, también Google Docs), Google Keep (Takeout), Trello (JSON) | Sin hacer |
 | 6 | Logseq y Roam | Sin hacer |
@@ -35,6 +35,18 @@ Lo que ese ZIP no trae: vistas y filtros, tipos de propiedad (se deducen), color
 
 Trae el tipo de cada propiedad y, si se marca, los comentarios (<https://www.notion.com/help/export-your-content>). Hoy se lee como una página web
 cualquiera y pierde avisos, columnas, casillas, propiedades y bases de datos.
+
+## 3. Evernote (hecho)
+
+`crates/interop/src/evernote.rs`. El formato es el que publica Evernote (<http://xml.evernote.com/pub/evernote-export4.dtd>,
+<http://xml.evernote.com/pub/enml2.dtd>); lo que su aplicación actual añade en `style` (`--en-todo`, `--en-codeblock`, `--en-task-group`,
+`--en-highlight`) no está documentado y falta verlo en un `.enex` real.
+
+- Texto, listas, casillas, código, tablas, resaltados, imágenes, archivos, etiquetas, fechas y la dirección de origen (propiedad «Origen»).
+- Tareas: tareas de Folio, con fecha, hora, repetición y aviso. El recordatorio de una nota pasa a ser una tarea al principio de ella.
+- Enlaces entre notas: el fichero no trae identificadores, así que van a la única nota con ese título; si no está o se repite, siguen abriendo Evernote.
+- Varios `.enex`, o una carpeta con ellos: cada libreta, una carpeta. Un fichero cortado da lo que tiene.
+- Se pierden los colores del texto. Lo cifrado no se puede abrir: queda un aviso con su pista.
 
 ## 4. La API de Notion
 

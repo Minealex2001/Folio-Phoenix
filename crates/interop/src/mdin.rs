@@ -148,7 +148,7 @@ fn looks_like_mermaid(code: &str) -> bool {
 
 /// The app's id (`crates/app/src/code.rs`, the old app's 32 languages) for a fence label (lower case), with the
 /// usual short names; no label at all is plain text (the app would otherwise show its default, Dart).
-fn code_language(low: &str) -> Option<&'static str> {
+pub(crate) fn code_language(low: &str) -> Option<&'static str> {
     const IDS: &[&str] = &[
         "dart", "typescript", "javascript", "python", "json", "yaml", "markdown", "diff", "sql", "bash", "cpp", "java", "kotlin",
         "rust", "go", "xml", "css", "csharp", "php", "ruby", "swift", "r", "scala", "perl", "objectivec", "powershell",
