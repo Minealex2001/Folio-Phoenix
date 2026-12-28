@@ -1,0 +1,54 @@
+# Quill como asistente: teléfono y ordenador
+
+Encargo del dueño (2026-12-28). Maqueta aprobada: `crates/ui/mockup/asistente/index.html`; decisiones y porqués, en su `NOTAS.md`.
+Este documento es el contrato entre las piezas y dice qué está hecho y qué está probado.
+
+## Decidido
+
+- Una píldora que solo crece para contestar. Quill con gestos y objetos, sonidos propios, voz del sistema.
+- Internet pregunta la primera vez que hace falta. Se busca lo justo: lo que ya se sabe, lo buscado hace poco, una búsqueda y, solo si no
+  basta, páginas.
+- Mensajes: se ve antes; se envía al decir «sí» (de serie) o solo al pulsar. **Por dónde se escribe a cada persona se pregunta una sola vez**
+  (dueño: «que nunca vuelva a mostrar eso»); se cambia o se olvida en la memoria de Quill. Si al pedirlo se dice la aplicación, manda lo dicho y no
+  cambia lo recordado.
+- **«Oye Quill»** (dueño: «que sea una opción activable o desactivable»): apagado de serie. Se reconoce en el aparato, sin guardar ni enviar audio.
+- Nunca: accesibilidad, leer avisos ni leer SMS (Play Protect), clientes no oficiales de WhatsApp, coordenadas fuera del teléfono.
+
+## Piezas
+
+| Pieza | Dónde | Quién la usa |
+|---|---|---|
+| Qué se pide (`Order`, `orders(said) -> Vec<Order>`) | `folio_quill::orders` | teléfono y ordenador |
+| Por dónde se escribe a cada uno (`Reach { name, number, via }`, `Via`) | `folio_quill::reach`, en las preferencias de Quill, compartidas entre equipos | los dos |
+| Cuándo buscar, permiso de la primera vez, lo buscado hace poco, ciudad | `folio_quill::{web, web_turn, prompt}` | los dos |
+| Ciudad más cercana, sin red (`folio_weather::nearest(lat, lon)`) | `crates/weather` | teléfono |
+| «Oye Quill» (`folio_meeting::wake`: PCM de 16 kHz mono → «lo ha dicho») | `crates/meeting` (sherpa-onnx, que ya va en los dos) | los dos |
+| Ventana, gestos, sonidos y voz | `android/…/ui/Assistant.kt`, `ui/QuillRig.kt`, `Sounds.kt`, `Assistant.kt`, `Hands.kt` | teléfono |
+| Lo mismo en el ordenador | `crates/app/src/assist/` | ordenador |
+
+### `folio_quill::orders`
+
+`Order` conserva sus casos. `Write { who, text, via: Option<Via> }` (`None`: no se ha dicho por dónde). Nuevos: `Power { what: Off | Restart | Sleep | Lock }` y
+`Copied { ask }` («resume lo que he copiado»), solo del ordenador: en el teléfono son `Ask`. `orders()` parte «pon el móvil en silencio y una alarma a las
+siete» solo cuando las dos mitades son órdenes; si no, una sola. `folio-mobile` los exporta con los mismos nombres.
+
+### `folio_quill::reach`
+
+`Via { WhatsApp, Sms, Telegram, Share }`. `find(&[Reach], said)`, `put`, `forget`. En `folio-mobile`: `Folio::quill_reach() -> Vec<Reach>`,
+`quill_reach_of(name) -> Option<Reach>`, `set_quill_reach(Reach)`, `forget_quill_reach(name)`. Guarda también el número elegido, para no volver a preguntar cuál.
+
+### Internet
+
+- `QuillWeb.asked: bool`. Con internet sin decidir, la primera búsqueda saca la tarjeta de permiso del turno (`QuillCard`, regla `web`); «Permitir» la enciende con
+  el buscador elegido (el del proveedor si tiene; si no, la búsqueda básica) y sigue sin repetir la pregunta. «Ahora no» sigue sin internet y se podrá volver a pedir.
+- `Folio::set_quill_city(Option<String>)`: el nombre de la ciudad para las preguntas, nunca coordenadas. La tarjeta dice si hace falta (`needs_place`).
+- `folio_mobile::city_near(lat, lon) -> Option<City>`.
+- Gemini Nano no usa herramientas: Folio decide con él si hace falta buscar y le da los resultados ya leídos.
+
+### «Oye Quill»
+
+`folio_meeting::wake::{Wake, model()}`: `Wake::new(dir)`, `feed(&[i16]) -> bool`. El modelo se descarga al encenderlo, comprobado por SHA-256, como los de reuniones.
+
+## Estado
+
+Sin hacer.

@@ -1,7 +1,6 @@
 # Quill como asistente del teléfono: segunda versión (2026-12-28)
 
-`index.html`. El dueño validó los sonidos, el tamaño de la píldora y el de la respuesta (2026-12-28); **pendientes de que los valide** los gestos de Quill, el
-resplandor algo más fuerte y la ubicación. Pidió que ocupe menos, un aire más a Gemini sin perder a Folio, que hable, otros sonidos y que busque
+`index.html`. El dueño validó los sonidos, el tamaño de la píldora y el de la respuesta (2026-12-28). El resto lo dio por bueno el mismo día («prográmalo»). El contrato, en `docs/ASISTENTE.md`. Pidió que ocupe menos, un aire más a Gemini sin perder a Folio, que hable, otros sonidos y que busque
 en internet con la IA. Sustituye el aspecto de la primera (`v1.html`, notas más abajo); lo que hace con el teléfono sigue valiendo. Sin programar.
 
 - **Una barra que está siempre y un cuerpo que a veces no:** escuchando, pensando o al hacer algo, solo la píldora (66 dp). Para contestar crece hasta media
@@ -31,7 +30,7 @@ en internet con la IA. Sustituye el aspecto de la primera (`v1.html`, notas más
     promete inglés y obliga a citar «Google Maps»: probarlo en español antes de decidir. El Nominatim público de OpenStreetMap, descartado: una petición por
     segundo entre todos los usuarios (<https://operations.osmfoundation.org/policies/nominatim/>).
 - **Mensajes** (dueño, 2026-12-28; pestaña «Mensajes»). Dos maneras, en Ajustes: **al decir «sí»** (de serie) o **«Lo pulso yo»**.
-  - Siempre se ve antes a quién, por dónde y qué. La primera vez pregunta por dónde, y lo recuerda por persona. Se corrige hablando.
+  - Siempre se ve antes a quién, por dónde y qué. La primera vez pregunta por dónde, y lo recuerda por persona: no vuelve a salir (dueño, 2026-12-28); se cambia en la memoria de Quill. Se corrige hablando.
   - Con «sí», un SMS sale; WhatsApp y Telegram se abren con el texto puesto y falta el último toque.
   - Hoy (`Hands.write`): abre la aplicación de SMS, o WhatsApp si se nombra, con el texto puesto.
   - WhatsApp y Telegram solo dejan eso a otra aplicación: abrir el chat con el texto escrito (<https://faq.whatsapp.com/5913398998672934>,
@@ -49,7 +48,7 @@ en internet con la IA. Sustituye el aspecto de la primera (`v1.html`, notas más
   - Ya están los gestos de base (`folio_ui::mascot`), el dictado con Whisper (`quill/dictation.rs`), la web y los permisos. Falta: la ventana, los objetos, los
     sonidos, la voz del sistema, `orders.rs` en un crate común y las órdenes del ordenador, en los tres sistemas.
   - Por comprobar: en Wayland una aplicación no elige dónde sale su ventana; el volumen y la búsqueda de archivos de cada sistema.
-  - Sin «Oye Quill» (escuchar siempre): sin decidir. Nada escucha hasta que se abre.
+  - «Oye Quill» (dueño, 2026-12-28): opcional, apagado de serie, en el teléfono y en el ordenador.
 - **Dónde está el usuario** (dueño: «necesitaremos saber temas como la ubicación»), solo cuando la pregunta lo pide:
   - De serie, la ciudad de «El tiempo», que Folio ya guarda; sin permiso de Android. Sin ciudad, se pregunta antes de buscar.
   - «Donde esté»: solo la ubicación aproximada (`ACCESS_COARSE_LOCATION`, unos 3 km²,
