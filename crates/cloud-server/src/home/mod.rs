@@ -92,6 +92,11 @@ impl Home {
         self.settings.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// It answers still, but is about to start again: whoever waits for it has to go on waiting.
+    pub(crate) fn restarting(&self) -> bool {
+        self.restarting.load(Ordering::SeqCst)
+    }
+
     /// Start again once the answer in hand has gone out.
     fn restart(self: &Arc<Self>) {
         if self.restarting.swap(true, Ordering::SeqCst) {

@@ -2,7 +2,6 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use axum::Json;
@@ -382,7 +381,7 @@ fn state(app: &App, host: &str) -> anyhow::Result<Value> {
         ("seats", json!((app.is_own() && !db.company).then_some(SEATS))),
         ("key_saved", json!(db.setting(KEY_SAVED)?.is_some())),
         ("people", json!(db.seats_taken()?)),
-        ("restarting", json!(h.restarting.load(Ordering::SeqCst))),
+        ("restarting", json!(h.restarting())),
     ] {
         all[k] = v;
     }

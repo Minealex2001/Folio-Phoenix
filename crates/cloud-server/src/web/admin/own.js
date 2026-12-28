@@ -72,7 +72,7 @@ const OWN = (() => {
     const from = Date.now();
     await wait(1500);
     for (;;) {
-      try { await state(); break; } catch { if (Date.now() - from > 60000) o.stuck = true, render(); await wait(1000); }
+      try { await state(); if (S.me.restarting) throw 0; break; } catch { if (Date.now() - from > 60000) o.stuck = true, render(); await wait(1000); }
     }
     S.restarting = false; o.stuck = false; S.d = {};
   }
