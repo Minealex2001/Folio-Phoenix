@@ -19,7 +19,7 @@ Este documento es el contrato entre las piezas y dice qué está hecho y qué es
 | Pieza | Dónde | Quién la usa |
 |---|---|---|
 | Qué se pide (`Order`, `orders(said) -> Vec<Order>`) | `folio_quill::orders` | teléfono y ordenador |
-| Por dónde se escribe a cada uno (`Reach { name, number, via }`, `Via`) | `folio_quill::reach`, en las preferencias de Quill, compartidas entre equipos | los dos |
+| Por dónde se escribe a cada uno (`Reach { name, number, via }` (en Kotlin, `QuillReach`), `Via`) | `folio_quill::reach`, en las preferencias de Quill, compartidas entre equipos | los dos |
 | Cuándo buscar, permiso de la primera vez, lo buscado hace poco, ciudad | `folio_quill::{web, web_turn, prompt}` | los dos |
 | Ciudad más cercana, sin red (`folio_weather::nearest(lat, lon)`) | `crates/weather` | teléfono |
 | «Oye Quill» (`folio_meeting::wake`: PCM de 16 kHz mono → «lo ha dicho») | `crates/meeting` (sherpa-onnx, que ya va en los dos) | los dos |
@@ -32,9 +32,11 @@ Este documento es el contrato entre las piezas y dice qué está hecho y qué es
 `Copied { ask }` («resume lo que he copiado»), solo del ordenador: en el teléfono son `Ask`. `orders()` parte «pon el móvil en silencio y una alarma a las
 siete» solo cuando las dos mitades son órdenes; si no, una sola. `folio-mobile` los exporta con los mismos nombres.
 
+`reply(said) -> Reply { Yes, No, Text { text }, By { via }, Other }`: lo que se dice ante un borrador, en los seis idiomas. La duda nunca es un sí.
+
 ### `folio_quill::reach`
 
-`Via { WhatsApp, Sms, Telegram, Share }`. `find(&[Reach], said)`, `put`, `forget`. En `folio-mobile`: `Folio::quill_reach() -> Vec<Reach>`,
+`Via { WhatsApp, Sms, Telegram, Share }`. `find(&[Reach], said)`, `put`, `forget`. En `folio-mobile`: `Folio::quill_reach() -> Vec<QuillReach>`,
 `quill_reach_of(name) -> Option<Reach>`, `set_quill_reach(Reach)`, `forget_quill_reach(name)`. Guarda también el número elegido, para no volver a preguntar cuál.
 
 ### Internet
