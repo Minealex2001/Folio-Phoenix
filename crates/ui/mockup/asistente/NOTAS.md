@@ -1,6 +1,7 @@
 # Quill como asistente del teléfono: segunda versión (2026-12-28)
 
-`index.html`, **pendiente de que la valide el dueño**. Pidió que ocupe menos, un aire más a Gemini sin perder a Folio, que hable, otros sonidos y que busque
+`index.html`. El dueño validó los sonidos, el tamaño de la píldora y el de la respuesta (2026-12-28); **pendientes de que los valide** los gestos de Quill, el
+resplandor algo más fuerte y la ubicación. Pidió que ocupe menos, un aire más a Gemini sin perder a Folio, que hable, otros sonidos y que busque
 en internet con la IA. Sustituye el aspecto de la primera (`v1.html`, notas más abajo); lo que hace con el teléfono sigue valiendo. Sin programar.
 
 - **Una barra que está siempre y un cuerpo que a veces no:** escuchando, pensando o al hacer algo, solo la píldora (66 dp). Para contestar crece hasta media
@@ -14,6 +15,16 @@ en internet con la IA. Sustituye el aspecto de la primera (`v1.html`, notas más
   <https://developer.android.com/reference/android/speech/RecognizerIntent>), pero no todos lo admiten.
 - **Internet:** pregunta la primera vez que hace falta (decidido por el dueño, 2026-12-28) y dice con qué busca. La búsqueda básica no sirve para noticias ni horarios.
 - **Lo que sale del teléfono** se sigue diciendo al pie de cada respuesta. Bloqueado, nada de las notas.
+- **Quill, más vivo** (dueño: «dale más animaciones»): doce gestos (pestaña «Quill»), hechos con muelles, de modo que cada uno enlaza con el anterior. No se corta
+  en el borde de la píldora y responde si se le toca. En Android se hace en `Mascot.kt`, con los mismos números (`REST` y `POSE`).
+- **Dónde está el usuario** (dueño: «necesitaremos saber temas como la ubicación»), solo cuando la pregunta lo pide:
+  - De serie, la ciudad de «El tiempo», que Folio ya guarda; sin permiso de Android. Sin ciudad, se pregunta antes de buscar.
+  - «Donde esté»: solo la ubicación aproximada (`ACCESS_COARSE_LOCATION`, unos 3 km²,
+    <https://developer.android.com/develop/sensors-and-location/location/permissions>), solo con la ventana abierta, nunca en segundo plano. La ciudad sale de la
+    lista de `crates/weather`, en el teléfono: a la búsqueda va el nombre de la ciudad, **nunca las coordenadas**, y no se guardan.
+  - Si hay varios sitios, pregunta cuál y lo recuerda (memoria de Quill, que se ve y se borra). «Cómo llegar» abre los mapas.
+  - Un horario se contesta solo si sale de una página leída, y se enseña cuál. Si no está claro, lo dice.
+  - Por comprobar al hacerlo: que Play Protect no bloquee la APK por el permiso nuevo.
 - **Fuera de momento:** «Hey Quill» y leer lo que hay en la pantalla.
 
 Los datos son inventados. La voz y los sonidos de la maqueta los pone el navegador: en el teléfono la voz será la suya.
