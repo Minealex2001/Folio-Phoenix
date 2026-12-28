@@ -58,6 +58,14 @@ fn kind(top: bool, cx: &App) -> WindowKind {
     })
 }
 
+/// What is typed while the pill is on its way is for it.
+pub fn hold(_cx: &App) {
+    #[cfg(target_os = "linux")]
+    if _cx.compositor_name() != "Wayland" {
+        x11::hold();
+    }
+}
+
 /// The usable part of the screen the pointer is on.
 #[cfg(not(target_os = "linux"))]
 fn area(cx: &App) -> (Bounds<Pixels>, Option<DisplayId>) {
@@ -237,8 +245,10 @@ mod x11 {
     use x11rb::connection::Connection;
     use x11rb::protocol::randr::ConnectionExt as _;
     use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
-    use x11rb::protocol::xproto::{Atom, AtomEnum, ClipOrdering, ConnectionExt as _, InputFocus, Rectangle, Window};
+    use x11rb::protocol::xproto::{Atom, AtomEnum, ClipOrdering, ConnectionExt as _, GrabMode, GrabStatus, InputFocus, MapState, Rectangle, Window};
     use x11rb::rust_connection::RustConnection;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
 
     fn atom(c: &RustConnection, name: &str) -> Option<Atom> {
         Some(c.intern_atom(true, name.as_bytes()).ok()?.reply().ok()?.atom).filter(|a| *a != 0)
@@ -284,6 +294,39 @@ mod x11 {
         if r - x < a.2 / 2 || d - y < a.3 / 2 { a } else { (x, y, r - x, d - y) }
     }
 
+    static PILL: AtomicU32 = AtomicU32::new(0);
+
+    /// What is typed from the shortcut until the pill has the keyboard waits in the server and goes to the pill, not to the program
+    /// that was there. For a moment at most, whatever happens: with the connection closed, the keyboard is free.
+    pub fn hold() {
+        PILL.store(0, Ordering::Relaxed);
+        crate::threads::spawn(|| {
+            let since = Instant::now();
+            let mut held = false;
+            let ran = (|| -> Option<()> {
+                let (c, screen) = x11rb::connect(None).ok()?;
+                let root = c.setup().roots.get(screen)?.root;
+                while since.elapsed() < Duration::from_millis(900) {
+                    // (it is of the shortcut while its keys are still down)
+                    if !held {
+                        let r = c.grab_keyboard(false, root, x11rb::CURRENT_TIME, GrabMode::ASYNC, GrabMode::SYNC).ok()?.reply().ok()?;
+                        held = r.status == GrabStatus::SUCCESS;
+                    }
+                    let w = PILL.load(Ordering::Relaxed);
+                    if w != 0 && c.get_window_attributes(w).ok()?.reply().ok()?.map_state == MapState::VIEWABLE {
+                        c.set_input_focus(InputFocus::PARENT, w, x11rb::CURRENT_TIME).ok()?;
+                        if held && c.get_input_focus().ok()?.reply().ok()?.focus == w {
+                            break;
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+                c.ungrab_keyboard(x11rb::CURRENT_TIME).ok()?.check().ok()
+            })();
+            crate::diag::debug("assistant: keyboard", &[("held", held.into()), ("done", ran.is_some().into()), ("ms", (since.elapsed().as_millis() as u64).into())]);
+        });
+    }
+
     /// The keyboard of the desktop while the pill is open.
     pub struct Grip {
         c: RustConnection,
@@ -303,6 +346,7 @@ mod x11 {
             let before = c.get_input_focus().ok()?.reply().ok()?.focus;
             let me = Self { c, window, before: (before > 1 && before != window).then_some(before) };
             me.focus(window);
+            PILL.store(window, Ordering::Relaxed);
             Some(me)
         }
 

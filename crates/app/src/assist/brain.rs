@@ -935,50 +935,78 @@ fn radio(wifi: bool) -> Option<&'static str> {
 /// The telephone prefix of the country of the computer.
 pub fn prefix_of(locale: &str) -> Option<&'static str> {
     let country = locale.split(['.', '@']).next()?.split(['-', '_']).skip(1).find(|p| p.len() == 2)?.to_uppercase();
-    Some(match country.as_str() {
-        "ES" => "34",
-        "BR" => "55",
-        "PT" => "351",
-        "US" | "CA" => "1",
-        "MX" => "52",
-        "AR" => "54",
-        "CO" => "57",
-        "CL" => "56",
-        "PE" => "51",
-        "VE" => "58",
-        "EC" => "593",
-        "UY" => "598",
-        "PY" => "595",
-        "BO" => "591",
-        "CR" => "506",
-        "GT" => "502",
-        "HN" => "504",
-        "NI" => "505",
-        "PA" => "507",
-        "SV" => "503",
-        "CU" => "53",
-        "GB" => "44",
-        "IE" => "353",
-        "FR" => "33",
-        "AD" => "376",
-        "DE" => "49",
-        "AT" => "43",
-        "CH" => "41",
-        "BE" => "32",
-        "NL" => "31",
-        "IT" => "39",
-        "PL" => "48",
-        "SE" => "46",
-        "NO" => "47",
-        "DK" => "45",
-        "FI" => "358",
-        "AU" => "61",
-        "NZ" => "64",
-        "IN" => "91",
-        "MA" => "212",
-        _ => return None,
-    })
+    PREFIXES.iter().find(|(c, _)| *c == country).map(|(_, p)| *p)
 }
+
+/// A number as people read it: «+34 612 345 678».
+pub fn grouped(number: &str) -> String {
+    let Some(all) = number.strip_prefix('+').filter(|n| n.bytes().all(|b| b.is_ascii_digit())) else { return number.to_string() };
+    let prefix = PREFIXES.iter().map(|(_, p)| *p).filter(|p| all.starts_with(p)).max_by_key(|p| p.len()).unwrap_or("");
+    let mut rest = &all[prefix.len()..];
+    let mut out = format!("+{prefix}");
+    let sizes: &[usize] = match rest.len() {
+        8 => &[4, 4],
+        10 => &[3, 3, 4],
+        11 => &[2, 5, 4],
+        _ => &[],
+    };
+    let mut sizes = sizes.iter();
+    while !rest.is_empty() {
+        let n = sizes.next().copied().unwrap_or(if rest.len() == 4 { 4 } else { 3 }).min(rest.len());
+        if out.len() > 1 {
+            out.push(' ');
+        }
+        out.push_str(&rest[..n]);
+        rest = &rest[n..];
+    }
+    out
+}
+
+/// The countries whose prefix is known without asking.
+#[rustfmt::skip]
+const PREFIXES: &[(&str, &str)] = &[
+    ("ES", "34"),
+    ("BR", "55"),
+    ("PT", "351"),
+    ("US", "1"),
+    ("CA", "1"),
+    ("MX", "52"),
+    ("AR", "54"),
+    ("CO", "57"),
+    ("CL", "56"),
+    ("PE", "51"),
+    ("VE", "58"),
+    ("EC", "593"),
+    ("UY", "598"),
+    ("PY", "595"),
+    ("BO", "591"),
+    ("CR", "506"),
+    ("GT", "502"),
+    ("HN", "504"),
+    ("NI", "505"),
+    ("PA", "507"),
+    ("SV", "503"),
+    ("CU", "53"),
+    ("GB", "44"),
+    ("IE", "353"),
+    ("FR", "33"),
+    ("AD", "376"),
+    ("DE", "49"),
+    ("AT", "43"),
+    ("CH", "41"),
+    ("BE", "32"),
+    ("NL", "31"),
+    ("IT", "39"),
+    ("PL", "48"),
+    ("SE", "46"),
+    ("NO", "47"),
+    ("DK", "45"),
+    ("FI", "358"),
+    ("AU", "61"),
+    ("NZ", "64"),
+    ("IN", "91"),
+    ("MA", "212"),
+];
 
 #[cfg(test)]
 #[path = "brain_tests.rs"]

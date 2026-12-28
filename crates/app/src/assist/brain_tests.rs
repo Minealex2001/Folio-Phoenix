@@ -202,3 +202,10 @@ fn numbers() {
     assert_eq!(whole("12", Some("34")), None);
     assert_eq!((prefix_of("es-ES"), prefix_of("pt_BR.UTF-8"), prefix_of("ca"), prefix_of("zh-Hans-CN")), (Some("34"), Some("55"), None, None));
 }
+
+#[test]
+fn a_number_is_read_in_groups() {
+    for (n, g) in [("+34612345678", "+34 612 345 678"), ("+351912345678", "+351 912 345 678"), ("+5511987654321", "+55 11 98765 4321"), ("+12025550123", "+1 202 555 0123"), ("+9991234", "+999 1234"), ("ana@x.es", "ana@x.es")] {
+        assert_eq!(grouped(n), g);
+    }
+}

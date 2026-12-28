@@ -42,6 +42,7 @@ assist-pc-undo = Desfés
 assist-pc-number = Quin número té { $name }?
 assist-pc-number-hint = Només es pregunta una vegada
 assist-pc-number-prefix = Amb el prefix del país, com +34
+assist-pc-always-where = · es canvia a la memòria de Quill
 assist-pc-no-number = Ho trio a { $via }
 assist-pc-volume = Volum al { $n } %
 assist-pc-silent = En silenci

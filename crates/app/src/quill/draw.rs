@@ -204,11 +204,6 @@ impl QuillHub {
         }
     }
 
-    /// The conversation on screen or the one in the background.
-    fn turn_mut(&mut self, turn: u64) -> Option<&mut UiTurn> {
-        self.chat.turns.iter_mut().chain(self.bg.iter_mut().flat_map(|c| c.turns.iter_mut())).find(|t| t.id == turn)
-    }
-
     fn drawing_mut(&mut self, turn: u64, key: u64) -> Option<&mut Drawing> {
         self.turn_mut(turn)?.drawn.iter_mut().find(|d| d.key == key)
     }
@@ -284,7 +279,7 @@ impl QuillHub {
 
     /// The picture goes with its answer into the notebook, or what is known of it now.
     fn keep_drawing(&mut self, turn: u64, key: u64, cx: &mut Context<Self>) {
-        let temporary = if self.chat.turns.iter().any(|t| t.id == turn) { self.chat.temporary } else { self.bg.as_ref().is_some_and(|c| c.temporary) };
+        let temporary = self.chat_of(turn).is_some_and(|c| c.temporary);
         let Some(nb) = self.nb.clone().filter(|_| !temporary) else { return };
         let Some(t) = self.turn_mut(turn) else { return };
         let slot: TurnSlot = t.slot.clone();

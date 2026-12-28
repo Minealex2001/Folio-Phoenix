@@ -134,6 +134,9 @@ impl Pill {
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ticking = false;
         if self.going.is_some_and(|g| g > 0.2 || tokens(cx).reduce_motion) {
+            if let (Some(h), Some(t)) = (&self.hub, self.turn) {
+                h.update(cx, |h, _| h.leave_apart(Some(t)));
+            }
             window.remove_window();
             return;
         }
@@ -549,7 +552,7 @@ impl Pill {
                 .hover(move |s| s.bg(over))
                 .text_color(fg)
                 .tooltip(Tooltip::text(tr!("assist-change")))
-                .child(n.clone())
+                .child(crate::assist::brain::grouped(n))
                 .on_click(cx.listener(|this, _, window, cx| this.press(Act::Number, window, cx)))
         });
         div()
@@ -557,7 +560,24 @@ impl Pill {
             .flex_col()
             .child(div().flex().items_center().gap(px(8. * k)).text_size(px(13.5 * k)).text_color(t.text_muted).child(Icon::new(l.by.icon()).size(px(16. * k)).color(t.accent)).child(div().flex_1().min_w_0().truncate().child(tr!("assist-for", name = l.who.as_str(), via = via.as_str()))).children(number))
             .child(div().w_full().flex().justify_end().pt(px(12. * k)).child(bubble))
-            .children(l.fresh.then(|| div().pt(px(10. * k)).text_size(px(12.5 * k)).text_color(t.text_faint).child(tr!("assist-always-by", name = l.who.as_str(), via = via.as_str()))))
+            // (where it is changed goes to a second line, that is not seen, when there is no room for it)
+            .children(l.fresh.then(|| {
+                let line = 18. * k;
+                let one = |s: String| div().max_w_full().h(px(line)).truncate().child(s);
+                div()
+                    .mt(px(10. * k))
+                    .h(px(line))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_wrap()
+                    .content_start()
+                    .gap_x(px(5. * k))
+                    .text_size(px(12.5 * k))
+                    .line_height(px(line))
+                    .text_color(t.text_faint)
+                    .child(one(tr!("assist-always-by", name = l.who.as_str(), via = via.as_str())))
+                    .child(one(tr!("assist-pc-always-where")))
+            }))
             .child({
                 let go = if l.by == crate::assist::brain::By::Copy { tr!("assist-pc-copy") } else { tr!("assist-open-via", via = via.as_str()) };
                 self.deeds(&[Deed { name: tr!("assist-change"), act: Act::Change, main: false }, Deed { name: go, act: Act::Send, main: true }], t, k, cx)
@@ -645,8 +665,13 @@ impl Pill {
             }
         }
         for (i, c) in turn.acts.changes.iter().enumerate() {
-            let done = Done::new(IconName::Check, c.summary.clone(), None);
-            col = col.child(self.enter(self.line(&done, t, k), "change", e, i + 1, t));
+            let undone = c.state == ChangeState::Undone;
+            let done = Done::new(if undone { IconName::Undo2 } else { IconName::Check }, c.summary.clone(), None);
+            let done = if undone { done.sub(tr!("assist-pc-undone")) } else { done };
+            let undo = (over && c.undoable && !c.busy && c.state == ChangeState::Applied)
+                .then(|| self.small(SharedString::from(format!("assist-undo-{}", c.id)), tr!("assist-pc-undo"), false, Act::Undo(c.id), t, k, cx));
+            let row = div().w_full().flex().items_center().gap(px(8. * k)).child(div().flex_1().min_w_0().child(self.line(&done, t, k))).children(undo.map(|u| div().flex_none().child(u)));
+            col = col.child(self.enter(row, "change", e, i + 1, t));
         }
         if over {
             col = self.under(col, &turn, t, k, cx);

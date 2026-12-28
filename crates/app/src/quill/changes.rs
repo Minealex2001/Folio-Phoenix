@@ -423,7 +423,7 @@ pub fn row_from_store(c: &QuillChange, title: Option<String>) -> Option<ChangeRo
 
 impl QuillHub {
     fn acts_of(&mut self, turn: u64) -> Option<&mut TurnActs> {
-        self.chat.turns.iter_mut().find(|t| t.id == turn).map(|t| &mut t.acts)
+        self.turn_mut(turn).map(|t| &mut t.acts)
     }
 
     /// A message of the question's host.

@@ -33,11 +33,11 @@ use super::{bells, work};
 use crate::app::{Dest, FolioApp};
 use crate::field::FieldEvent;
 use crate::quill::answer_text::{self, Para, ParaKind};
-use crate::quill::changes::LiveBody;
+use crate::quill::changes::{ChangeState, LiveBody};
 use crate::quill::chat::{Place, egress_label};
 use crate::quill::dictation::DictState;
 use crate::quill::permission_card;
-use crate::quill::service::{QuillEvent, QuillHub, Surface, TurnState, UiTurn};
+use crate::quill::service::{AfterConsent, QuillEvent, QuillHub, Surface, TurnState, UiTurn};
 use crate::textarea::TextArea;
 
 mod draw;
@@ -527,6 +527,11 @@ impl Pill {
                 bells::stop(id, cx);
                 self.brain.short(Done::new(IconName::Timer, tr!("assist-pc-timer-stopped"), None));
             }
+            // (of the answer that is seen: its row says it)
+            Act::Undo(id) if self.turn_of(cx).is_some_and(|t| t.acts.changes.iter().any(|c| c.id == id)) => {
+                let turn = self.turn.unwrap_or_default();
+                self.with_hub(cx, |h, cx| h.undo_changes(turn, vec![id], false, cx));
+            }
             Act::Undo(id) => {
                 let (Some(nb), look) = (self.notebook(cx), crate::quill::host::appearance_now(cx)) else { return self.brain.shut() };
                 self.work(window, cx, move || work::undo(&nb, id, look), |this, r, _, cx| match r {
@@ -603,7 +608,7 @@ impl Pill {
             Hand::Choose => self.in_folio(cx, |h, cx| h.open_setup(None, cx)),
             Hand::Permissions => self.in_folio(cx, |h, cx| h.open_permissions(cx)),
             Hand::Talk => {
-                self.with_hub(cx, |h, _| h.scroll_to_end());
+                self.with_hub(cx, |h, cx| h.show_apart(cx));
                 self.in_folio(cx, |h, cx| h.go_full(cx));
             }
         }
@@ -677,24 +682,16 @@ impl Pill {
                 }
             }
         }
-        let own = self.begun && self.turn.is_some_and(|id| h.read(cx).chat.turns.iter().any(|t| t.id == id));
-        let went = h.update(cx, |h, cx| {
-            if !own {
-                h.new_chat(cx);
-                h.set_page_off(true, cx);
-            }
-            h.ask(q, Surface::Panel, cx)
-        });
-        self.begun = true;
+        // In a conversation of its own: what is open in Folio's chat stays as it is.
+        let fresh = !std::mem::replace(&mut self.begun, true);
         self.told = false;
         self.scroll.set_offset(point(px(0.), px(0.)));
-        if went {
-            self.turn = h.read(cx).chat.turns.last().map(|t| t.id);
-        } else if h.read(cx).consent.is_some() {
-            self.turn = None;
+        self.turn = h.update(cx, |h, cx| h.ask_apart(q, fresh, cx));
+        if self.turn.is_none() {
+            if !h.read(cx).consent.as_ref().is_some_and(|c| matches!(c.then, AfterConsent::Apart(_))) {
+                return self.brain.nobody();
+            }
             self.consent = true;
-        } else {
-            return self.brain.nobody();
         }
         let likes = likes::get(cx);
         self.after = (likes.goes_on && self.brain.spoke).then_some(After::Hear);
@@ -707,15 +704,9 @@ impl Pill {
     fn agree(&mut self, yes: bool, cx: &mut Context<Self>) {
         let Some(h) = self.hub.clone() else { return };
         self.consent = false;
-        h.update(cx, |h, cx| {
-            h.consent_answer(yes, cx);
-            if !yes {
-                // (it goes back to Folio's own box: it was not written there)
-                h.input(Surface::Panel).update(cx, |i, cx| i.clear(cx));
-            }
-        });
+        h.update(cx, |h, cx| h.consent_answer(yes, cx));
         if yes {
-            self.turn = h.read(cx).chat.turns.last().map(|t| t.id);
+            self.turn = h.read(cx).apart.as_ref().and_then(|c| c.turns.last()).map(|t| t.id);
             self.brain.asking();
         } else {
             self.brain.rest();

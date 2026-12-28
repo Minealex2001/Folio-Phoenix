@@ -98,6 +98,7 @@ fn open(cx: &mut App) {
     if OPENING.replace(true) {
         return;
     }
+    place::hold(cx);
     let l = likes::get(cx);
     let spot = place::spot(l.top, view::scale(folio_ui::tokens(cx)), cx);
     let offer = !l.offered && !key_of(cx).on;
