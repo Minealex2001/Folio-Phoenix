@@ -51,6 +51,24 @@ siete» solo cuando las dos mitades son órdenes; si no, una sola. `folio-mobile
 
 `folio_meeting::wake::{Wake, model()}`: `Wake::new(dir)`, `feed(&[i16]) -> bool`. El modelo se descarga al encenderlo, comprobado por SHA-256, como los de reuniones.
 
+### `folio-hands` (`crates/hands`): lo que Quill hace con el ordenador
+
+Sin interfaz ni GPUI, con un módulo por sistema detrás de la misma interfaz; todo lo que puede tardar se llama desde un hilo de fondo.
+
+- `apps() -> Vec<Program { name, id }>`, `best(&[Program], said) -> Option<&Program>`, `open(&Program) -> Result<(), Failed>`.
+- `volume(Sound) -> Result<u8, Failed>` con `Sound { Up, Down, Mute, Unmute, Set(u8) }`. La música, por `folio-music`.
+- `power(Power) -> Result<(), Failed>` con `Power { Lock, Sleep, Restart, Off }`; apagar y reiniciar, solo tras un «sí» que pide quien llama.
+- `files(said, most, &cancel) -> Vec<PathBuf>`: por nombre, con el buscador de cada sistema.
+- `voices() -> Vec<Voice { id, name, lang }>`, `Speaker::say(text, &How { voice, lang, speed }, on: Fn(Said { Word(Range<usize>), End }))`, `stop()`.
+- `chime(Chime { Listen, Done, Fail })`: las mismas notas que en Android (`Sounds.kt`).
+- `Failed { NotHere, Refused, Other(String) }`: cada fallo dice qué pasó, para contarlo en pantalla.
+
+### `crates/app/src/assist/`: Quill sobre cualquier programa
+
+Una ventana propia (`WindowKind::PopUp`) con la píldora de la maqueta; abajo en Windows y Linux, arriba a la derecha en macOS. La abren el atajo global `quill`
+(Ctrl+Alt+Espacio, apagado como los demás hasta que se encienda aquí o en Ajustes) y la entrada «Preguntar a Quill» de la bandeja. Pregunta con el mismo
+`QuillHub` que Folio, con sus permisos; con la libreta bloqueada hace lo que no la necesita. Se cierra con Esc y al pasar a otra ventana.
+
 ## Estado
 
 - **Núcleo** (`folio_quill::{orders, reach, web_turn, web_need}`, `folio_weather::nearest`, exportado en `folio-mobile`): hecho y probado con proveedores y un buscador
