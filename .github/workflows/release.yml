@@ -59,6 +59,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # A nightly is not optimised across all the crates at the end (Cargo.toml: lto), which is most of what is left once the
+  # caches work; beta and stable are.
+  CARGO_PROFILE_RELEASE_LTO: ${{ (inputs.channel || 'nightly') == 'nightly' && 'false' || 'thin' }}
   # Baked into the binaries (crates/update/src/channel.rs): nightly is a separate app with its own data.
   # Schedule and cloud/** pushes have no input, so they are nightly.
   FOLIO_CHANNEL: ${{ inputs.channel || 'nightly' }}
