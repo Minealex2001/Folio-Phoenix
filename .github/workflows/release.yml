@@ -17,8 +17,8 @@ name: Release
 #
 # Only some systems (by hand, "Sistemas": e.g. "windows" when only Windows failed): the others are not built.
 # On the same commit as the channel's release, the new installers are added to it. On a newer commit, a
-# nightly keeps the other systems' installers from the previous one (tools/ci/publish.sh); the update index
-# only lists the new ones, so those systems are not offered an update that is not there.
+# nightly keeps the other systems' files from the previous one (tools/ci/publish.sh), as it does with a system that
+# fails or is still being built; the update index only lists the new ones.
 #
 # The version comes from one place, the workspace Cargo.toml: installer file names, the release title,
 # Info.plist, folio.exe's version resource (crates/app/build.rs) and Setup's own version.
@@ -65,9 +65,6 @@ env:
   # Signing in to Google Calendar (docs/REGISTRO_GOOGLE.md). Empty until the owner registers Folio: then it is «Próximamente».
   FOLIO_GOOGLE_CLIENT_ID: ${{ vars.FOLIO_GOOGLE_CLIENT_ID }}
   FOLIO_GOOGLE_CLIENT_SECRET: ${{ secrets.FOLIO_GOOGLE_CLIENT_SECRET }}
-  # Which systems this run builds (schedule and pushes: all of them); tools/ci/publish.sh reads it. The jobs'
-  # `if` cannot read `env` (https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability).
-  SISTEMAS: ${{ (!inputs.sistemas || inputs.sistemas == 'todo') && 'windows macos linux android web cloud' || inputs.sistemas }}
   # whisper.cpp for any computer (x86-64: AVX2), not for the runner's own processor: with its default, a build made on a
   # machine with AVX-512 ends on the first call in a computer without it. x.ps1 says the same for Windows.
   GGML_NATIVE: "OFF"
@@ -721,30 +718,6 @@ jobs:
           name: android
           path: dist/${{ needs.meta.outputs.base }}-android-arm64.apk
 
-  # SHA256SUMS of the Windows and Linux installers, for every run (macOS has its own artifact and does not
-  # hold this up; each publish job sums whatever the release holds).
-  checksums:
-    needs: [meta, windows, linux]
-    if: ${{ !cancelled() && (needs.windows.result != 'skipped' || needs.linux.result != 'skipped') }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          # Not the web nor the server, which may already be there.
-          pattern: "{windows,linux}"
-          path: dist
-          merge-multiple: true
-      - name: SHA256SUMS
-        run: |
-          # A re-run also downloads the SHA256SUMS of the earlier attempt: it must not be summed.
-          rm -f dist/SHA256SUMS
-          [ -n "$(ls -A dist 2>/dev/null)" ] || { echo "::error::no installers were built"; exit 1; }
-          cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS && sha256sum -c SHA256SUMS
-      - uses: actions/upload-artifact@v7
-        with:
-          name: checksums
-          path: dist/SHA256SUMS
-
   # windows's installers go out as soon as its build finishes (tools/ci/publish.sh).
   publish-windows:
     needs: [meta, windows]
@@ -835,10 +808,9 @@ jobs:
           FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
         run: bash tools/ci/publish.sh
 
-  # The APK, next to the installers. After Windows and Linux: the first to publish replaces the nightly, and until
-  # the index has an installer the Folios already installed would be sent to files that are gone.
+  # The APK, as soon as it is built.
   publish-android:
-    needs: [meta, android, windows, linux]
+    needs: [meta, android]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -866,7 +838,7 @@ jobs:
           FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
         run: bash tools/ci/publish.sh
 
-  # app.folio.com.es (web.yml). It is called from here because what GITHUB_TOKEN publishes starts no other workflow.
+  # app.folio.com.es (web.yml), which only runs from here.
   web:
     needs: meta
     # From another branch, only if it is asked for («Sistemas» with `web`), and to the one to try it.
@@ -892,8 +864,7 @@ jobs:
 
   # The server without Docker, for Linux and Windows (docs/FOLIO_CLOUD_PROPIO.md), next to the installers of Folio.
   publish-cloud:
-    # After Windows and Linux, for the same reason as publish-android.
-    needs: [meta, cloud-image, windows, linux]
+    needs: [meta, cloud-image]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.cloud-image.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:

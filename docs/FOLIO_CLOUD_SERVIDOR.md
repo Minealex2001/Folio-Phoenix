@@ -2,8 +2,8 @@
 
 Con Docker. Los servicios de Linux y de Windows sin Docker vendrán en la fase C10.
 
-**La imagen de GitHub** (`ghcr.io/minealex2001/folio-cloud`) la publica `.github/workflows/cloud-image.yml`, para x86-64 y ARM: `nightly` con cada
-cambio en `master`, `beta` con cada beta y `latest` con cada versión estable. El compose de `deploy/propio` usa
+**La imagen de GitHub** (`ghcr.io/minealex2001/folio-cloud`) la publica la Release (`cloud-image.yml`), para x86-64 y ARM: `nightly` con cada
+Nightly, `beta` con cada beta y `latest` con cada versión estable. El compose de `deploy/propio` usa
 `nightly` porque todavía no hay ninguna versión estable (dueño, 2026-12-27): con la primera, cambiar ahí, en `tools/ci/cloud-tar.sh` y en
 `tools/windows/cloud-image.ps1` a `latest`.
 

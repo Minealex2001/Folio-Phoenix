@@ -311,7 +311,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   **Servidor propio «plug and play»** (dueño, 2026-12-23; antes que la web): un contenedor sin nada que rellenar, asistente en el navegador y Ajustes en el panel.
   Maqueta aprobada: `crates/ui/mockup/autoalojar/` (`NOTAS.md`). Hecho (2026-12-23): `folio-cloud home` (`crates/cloud-server/src/home/`, contrato en
   `docs/FOLIO_CLOUD_PROPIO.md`, `deploy/propio/`), con contraseña y HTTPS con huella (`cloud-proto/src/pin.rs`, `sync/src/pinned.rs`). El público
-  sigue con `deploy/docker/` y sus opciones. La imagen de ghcr.io sale de `cloud-image.yml`, que solo publica desde `master`. Sin probar en un NAS.
+  sigue con `deploy/docker/` y sus opciones. La imagen de ghcr.io y la web salen solo con una Release, no con cada cambio en `master` (dueño, 2026-12-29). Sin probar en un NAS.
   **Versiones del servidor** (dueño, 2026-12-27: «igual que en escritorio»): `home/web.rs::look` usa `folio-update` (sin su función `backups`) y listas propias,
   `folio-cloud-update-<canal>.json`; una Nightly busca Nightlies, y una Beta o estable, esas dos. Avisa, no se actualiza solo. El compose usa `nightly` hasta la primera estable.
   Cada Release lleva la imagen en un `.tar` sin comprimir (`tools/ci/cloud-tar.sh`): los `.tar.gz` son para instalar sin Docker.
@@ -556,6 +556,7 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   (`publish-<sistema>` → `tools/ci/publish.sh`, uno a la vez con `queue: max`; el primero crea la versión), y en `cloud/**` solo se hace el instalador de macOS si el
   commit dice `[instalador-mac]` (la CI sigue compilando y probando macOS). Un job atascado se relanza con
   `gh run rerun <id> --failed`.
+  Ningún sistema espera a otro para publicarse: en una Nightly, lo de los demás es lo de la anterior hasta que llega lo suyo (`publish.sh`, 2026-12-29).
   Release de solo algunos sistemas (dueño, 2026-12-20): Actions › Release › Run workflow con «Sistemas» (`windows`,
   `macos linux`, `android`, `web`, `cloud`…). Con «todo», en cualquier canal (dueño, 2026-12-26): instaladores, APK, web e imagen
   de Docker con los ficheros del servidor. Sobre un commit nuevo, la Nightly conserva los instaladores de los otros sistemas de la anterior.

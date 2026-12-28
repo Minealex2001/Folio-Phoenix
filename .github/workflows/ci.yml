@@ -92,7 +92,7 @@ jobs:
              && git fetch --quiet --depth=1 origin "$BEFORE" 2>/dev/null; then
             git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/changed.txt"
             grep -qE '^(assets/icon/|tools/macos/|tools/folio-icons/|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || icon=false
-            grep -qE '^(crates/(cloud-server|cloud-proto|log)/|deploy/|\.dockerignore$|Cargo\.lock$|tools/ci/cloud-(image|own|files|service)\.sh$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || cloud=false
+            grep -qE '^(crates/(cloud-server|cloud-proto|log|update)/|deploy/|\.dockerignore$|Cargo\.lock$|tools/ci/cloud-(image|own|files|service)\.sh$|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || cloud=false
             grep -qE '^(crates/(meeting|meeting-worker)/|tools/ci/(any-cpu|sherpa-prebuilt)\.sh$|\.github/workflows/(ci|release)\.yml$)' "$RUNNER_TEMP/changed.txt" || worker=false
           fi
           printf 'icon=%s\ncloud=%s\nworker=%s\n' "$icon" "$cloud" "$worker" | tee -a "$GITHUB_OUTPUT"

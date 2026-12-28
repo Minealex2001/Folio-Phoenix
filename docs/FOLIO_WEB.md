@@ -9,10 +9,10 @@ lista para servirse: son solo ficheros. Hay dos sitios desde los que se abre:
 
 ## Despliegue (`.github/workflows/web.yml`)
 
-- Un cambio en `master` actualiza la web de pruebas (rama `nightly` del proyecto de Pages).
-  Está en <https://nightly.folio-web-6wm.pages.dev>. Ojo: `folio-web.pages.dev`, sin `-6wm`, es de otra persona.
+- Solo la sube la Release (dueño, 2026-12-29), no cada cambio en `master`: ahí la CI solo la comprueba.
+- La web de pruebas (rama `nightly` del proyecto de Pages) está en <https://nightly.folio-web-6wm.pages.dev>. Ojo: `folio-web.pages.dev`, sin `-6wm`, es de otra persona.
 - Otra rama, a mano y solo a la de pruebas: Actions › Release › Run workflow, la rama y «Sistemas» `web`.
-- `release.yml` también la sube: una Nightly, a la de pruebas; una Beta o una Estable, a `app.folio.com.es` (rama `main`).
+- Una Nightly la sube a la de pruebas; una Beta o una Estable, a `app.folio.com.es` (rama `main`).
 - Cloudflare Pages no admite ficheros de más de 25 MiB. El programa va comprimido y en trozos de 8 MiB (`folio-<huella>-NN.bin`),
   y la página los une: puede crecer sin tocar ese límite. Lo que sí crece es la descarga de la primera vez
   (23 MiB el 2026-12-23): vigilarla.

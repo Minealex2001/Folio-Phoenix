@@ -1,28 +1,24 @@
-# Folio in the browser, on Cloudflare Pages (decided by the owner on 2026-12-23). A push to master updates the one to try
-# it (branch `nightly` of the project); a beta or stable release, app.folio.com.es (branch `main`, the production one).
+# Folio in the browser, on Cloudflare Pages (decided by the owner on 2026-12-23). Only release.yml runs it, not each push to
+# master (the owner, 2026-12-29): a nightly updates the one to try it (branch `nightly` of the project); a beta or stable,
+# app.folio.com.es (branch `main`, the production one).
 # Any other branch, by hand, and only to the one to try it: Actions › Release › Run workflow, with «Sistemas» `web`.
 # Without the secrets nothing is uploaded: the page stays as an artifact. Setup: docs/FOLIO_WEB.md.
 name: Web
 
 on:
-  push:
-    branches: [master]
-    paths: ["crates/**", "vendor/**", "tools/web/**", "Cargo.toml", "Cargo.lock", ".github/workflows/web.yml"]
-  # From release.yml.
   workflow_call:
     inputs:
       channel: { type: string, required: true }
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: web-${{ inputs.channel || 'nightly' }}
+  group: web-${{ inputs.channel }}
   cancel-in-progress: false
 
 env:
-  FOLIO_CHANNEL: ${{ inputs.channel || 'nightly' }}
+  FOLIO_CHANNEL: ${{ inputs.channel }}
 
 jobs:
   page:
@@ -70,7 +66,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          BRANCH: ${{ github.ref == 'refs/heads/master' && (inputs.channel || 'nightly') != 'nightly' && 'main' || 'nightly' }}
+          BRANCH: ${{ github.ref == 'refs/heads/master' && inputs.channel != 'nightly' && 'main' || 'nightly' }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::notice::CLOUDFLARE_PAGES_TOKEN is not set: nothing was uploaded."; exit 0; fi
           # The first time there is no project yet.

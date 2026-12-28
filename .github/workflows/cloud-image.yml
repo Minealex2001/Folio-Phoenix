@@ -1,26 +1,19 @@
 # The image of the Folio Cloud server, for whoever wants one of their own: ghcr.io/minealex2001/folio-cloud, public
-# (decided by the owner on 2026-12-23). Tags: `latest` and the version from a stable release, `beta` from a beta,
-# `nightly` from master and from a nightly release. Guide: docs/FOLIO_CLOUD_SERVIDOR.md.
+# (decided by the owner on 2026-12-23). Only release.yml runs it, not each push to master (the owner, 2026-12-29).
+# Tags: `latest` and the version from a stable release, `beta` from a beta, `nightly` from a nightly. Guide: docs/FOLIO_CLOUD_SERVIDOR.md.
 name: Cloud image
 
 on:
-  release:
-    types: [published]
-  push:
-    branches: [master]
-    paths: ["crates/cloud-server/**", "crates/cloud-proto/**", "crates/log/**", "crates/update/**", "deploy/**", "Cargo.lock", ".github/workflows/cloud-image.yml"]
-  # From release.yml: what GITHUB_TOKEN publishes starts no other workflow.
   workflow_call:
     inputs:
       channel: { type: string, required: true } # nightly, beta or stable
       version: { type: string, required: true }
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: cloud-image-${{ inputs.channel || github.event_name }}-${{ github.ref }}
+  group: cloud-image-${{ inputs.channel }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -28,8 +21,6 @@ env:
 
 jobs:
   build:
-    # A nightly release is the same as what the push to master made.
-    if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'nightly')
     strategy:
       matrix:
         include:
@@ -44,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
       # What it says it is in Ajustes and in the panel, as tools/windows/cloud-image.ps1 does. Beta and stable: Cargo.toml's.
       - name: Version
-        if: (inputs.channel || 'nightly') == 'nightly' && github.event_name != 'release'
+        if: inputs.channel == 'nightly'
         run: |
           ws=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           at=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M HEAD)
@@ -72,7 +63,7 @@ jobs:
           name: folio-cloud-linux-${{ matrix.arch }}
           path: folio-cloud-linux-${{ matrix.arch }}.tar.gz
       - name: Push this architecture
-        if: github.event_name == 'release' || github.ref == 'refs/heads/master'
+        if: github.ref == 'refs/heads/master'
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -89,7 +80,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Version
-        if: (inputs.channel || 'nightly') == 'nightly' && github.event_name != 'release'
+        if: inputs.channel == 'nightly'
         shell: bash
         run: |
           ws=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
@@ -116,7 +107,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name == 'release' || github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     permissions:
       packages: write
@@ -124,14 +115,11 @@ jobs:
       - name: One name for both architectures
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.release.tag_name }}
-          PRE: ${{ github.event.release.prerelease }}
           CHANNEL: ${{ inputs.channel }}
           VERSION: ${{ inputs.version }}
         run: |
           printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if [ -n "$CHANNEL" ] && [ "$CHANNEL" != nightly ]; then TAG=$VERSION; [ "$CHANNEL" = stable ] || PRE=true; fi
-          if [ -z "$TAG" ]; then tags=nightly; elif [ "$PRE" = true ]; then tags="beta ${TAG#v}"; else tags="latest beta ${TAG#v}"; fi
+          case "$CHANNEL" in nightly) tags=nightly ;; beta) tags="beta $VERSION" ;; *) tags="latest beta $VERSION" ;; esac
           for t in $tags; do
             docker buildx imagetools create -t "$IMAGE:$t" "$IMAGE:$GITHUB_SHA-amd64" "$IMAGE:$GITHUB_SHA-arm64"
           done

@@ -37,6 +37,7 @@ if what == "create":
     if "--notes-file" in a: shutil.copy(a[a.index("--notes-file") + 1], d + "/.notes")
 elif not os.path.exists(d): sys.exit("release not found")
 elif what == "delete": shutil.rmtree(d)
+elif what == "delete-asset": os.remove(f"{d}/{a[3]}")
 elif what == "view":
     if "body" in a: print(open(d + "/.notes").read())
 elif what == "download":
@@ -66,20 +67,25 @@ commit() { git add tools Cargo.toml .github; g commit -q --allow-empty -m "$1"; 
 commit "The first"
 
 B=""
-publish() { # channel, version, systems, files of dist…
-  local ch=$1 ver=$2 sys=$3; shift 3
+publish() { # channel, version, files of dist…
+  local ch=$1 ver=$2; shift 2
   rm -rf dist index; mkdir dist
   for f in "$@"; do echo "$f of $ver" > "dist/$f"; done
-  PAPER="$T/gh" RUNNER_TEMP="$T" PATH="$T/bin:$PATH" CHANNEL=$ch BASE=$B NIGHTLY_VERSION=$ver SISTEMAS=$sys ANDROID_SIGNED=true GH_TOKEN=x \
+  PAPER="$T/gh" RUNNER_TEMP="$T" PATH="$T/bin:$PATH" CHANNEL=$ch BASE=$B NIGHTLY_VERSION=$ver ANDROID_SIGNED=true GH_TOKEN=x \
     GITHUB_REPOSITORY=a/b GITHUB_SHA=$(git rev-parse HEAD) FOLIO_UPDATE_SIGNING_KEY=$KEY bash tools/ci/publish.sh > "$T/out" 2>&1
 }
-whole() { # channel, version: the five, one after another, as release.yml does
-  local all="windows macos linux android web cloud"
-  publish "$1" "$2" "$all" "$B-windows-x64-setup.exe" || fail "$1: windows"
-  publish "$1" "$2" "$all" "$B-linux-x86_64.AppImage" || fail "$1: linux"
-  publish "$1" "$2" "$all" "$B-android-arm64.apk" || fail "$1: android"
-  publish "$1" "$2" "$all" folio-cloud-linux-amd64.tar.gz folio-cloud-linux-arm64.tar.gz folio-cloud-windows-x64.zip folio-cloud-docker-amd64.tar || fail "$1: the server"
-  publish "$1" "$2" "$all" "$B-macos-arm64.dmg" "$B-macos-arm64.app.zip" || fail "$1: macos"
+one() { # channel, version, whose
+  case "$3" in
+    windows) set -- "$@" "$B-windows-x64-setup.exe" ;;
+    linux) set -- "$@" "$B-linux-x86_64.AppImage" ;;
+    android) set -- "$@" "$B-android-arm64.apk" ;;
+    macos) set -- "$@" "$B-macos-arm64.dmg" "$B-macos-arm64.app.zip" ;;
+    cloud) set -- "$@" folio-cloud-linux-amd64.tar.gz folio-cloud-linux-arm64.tar.gz folio-cloud-windows-x64.zip folio-cloud-docker-amd64.tar ;;
+  esac
+  publish "$1" "$2" "${@:4}" || fail "$1: $3"
+}
+whole() { # channel, version, the five in the order they arrive
+  local w; for w in "${@:3}"; do one "$1" "$2" "$w"; done
 }
 has() { for f in "${@:2}"; do [ -f "$T/gh/$1/$f" ] || fail "$1 has no $f"; done; }
 index() { # list, version, platforms
@@ -97,27 +103,53 @@ check() { # tag, channel, version
   index "folio-cloud-update-$2.json" "$3" cloud-linux-x86_64 cloud-linux-aarch64 cloud-windows-x86_64
 }
 
-B=Folio-Nightly-1; whole nightly 9.9.9-nightly.1; check nightly nightly 9.9.9-nightly.1
+none_of() { # tag, a nightly that is gone
+  [ -z "$(ls "$T/gh/$1" | grep -- "-Nightly-$2-")" ] || fail "$1 still has files of the nightly $2"
+}
+ALL="windows macos linux android cloud"
+B=Folio-Nightly-1; whole nightly 9.9.9-nightly.1 android cloud windows linux macos; check nightly nightly 9.9.9-nightly.1
 echo "ok: a nightly when there is none"
-commit "The second"
-B=Folio-Nightly-2; whole nightly 9.9.9-nightly.2; check nightly nightly 9.9.9-nightly.2
-[ ! -e "$T/gh/nightly/Folio-Nightly-1-linux-x86_64.AppImage" ] || fail "files of the nightly before"
-grep -q "The second" "$T/gh/nightly/.notes" || fail "the notes do not say what changed"
-echo "ok: a nightly over another"
+# Whichever comes first, nobody waits and what the others had stays until theirs arrives.
+n=1
+for first in $ALL; do
+  commit "The one of $first"
+  n=$((n + 1)); B=Folio-Nightly-$n
+  one nightly "9.9.9-nightly.$n" "$first"
+  for w in $ALL; do
+    [ "$w" != "$first" ] || continue
+    case $w in
+      windows) has nightly "Folio-Nightly-$((n - 1))-windows-x64-setup.exe" ;; linux) has nightly "Folio-Nightly-$((n - 1))-linux-x86_64.AppImage" ;;
+      android) has nightly "Folio-Nightly-$((n - 1))-android-arm64.apk" ;; macos) has nightly "Folio-Nightly-$((n - 1))-macos-arm64.dmg" "Folio-Nightly-$((n - 1))-macos-arm64.app.zip" ;;
+      cloud) grep -q "nightly.$((n - 1))$" "$T/gh/nightly/folio-cloud-windows-x64.zip" || fail "the server of before is gone" ;;
+    esac
+  done
+  # The server says nothing to the Folios: their list is still that of before, and its files are there.
+  if [ "$first" = cloud ]; then index folio-update-nightly.json "9.9.9-nightly.$((n - 1))" windows-x86_64 linux-x86_64 macos-aarch64 android-aarch64; fi
+  (cd "$T/gh/nightly" && sha256sum --quiet -c SHA256SUMS) || fail "the sums, with $first first"
+  for w in $ALL; do [ "$w" = "$first" ] || one nightly "9.9.9-nightly.$n" "$w"; done
+  check nightly nightly "9.9.9-nightly.$n"; none_of nightly "$((n - 1))"
+  grep -q "The one of $first" "$T/gh/nightly/.notes" || fail "the notes do not say what changed"
+done
+echo "ok: a nightly over another, whoever comes first"
+one nightly "9.9.9-nightly.$n" windows; check nightly nightly "9.9.9-nightly.$n"
+echo "ok: the same one again"
 commit "The third"
-B=Folio-Nightly-3; publish nightly 9.9.9-nightly.3 linux "$B-linux-x86_64.AppImage" || fail "only linux"
-has nightly "$B-linux-x86_64.AppImage" Folio-Nightly-2-windows-x64-setup.exe folio-cloud-windows-x64.zip
-echo "ok: only one system keeps the others"
-B=Folio-9; whole beta 9.9.9; check v9.9.9-beta beta 9.9.9
-B=Folio-9; whole stable 9.9.9; check v9.9.9 stable 9.9.9
+B=Folio-Nightly-A; one nightly 9.9.9-nightly.A linux
+has nightly "$B-linux-x86_64.AppImage" "Folio-Nightly-$n-windows-x64-setup.exe" folio-cloud-windows-x64.zip
+commit "And one more"
+B=Folio-Nightly-B; one nightly 9.9.9-nightly.B windows; one nightly 9.9.9-nightly.B linux
+has nightly "$B-linux-x86_64.AppImage" "Folio-Nightly-$n-macos-arm64.dmg"; none_of nightly A
+echo "ok: a system that is not built keeps its own"
+B=Folio-9; whole beta 9.9.9 android cloud linux windows macos; check v9.9.9-beta beta 9.9.9
+B=Folio-9; whole stable 9.9.9 cloud android macos linux windows; check v9.9.9 stable 9.9.9
 echo "ok: beta and stable"
 
 commit "The fourth"
 git clone -q "$T/origin.git" "$T/other" -b master
 (cd "$T/other"; echo two > .github/workflows/release.yml; g commit -qam "Another workflow"; git push -q origin HEAD:master)
-B=Folio-Nightly-4
-if publish nightly 9.9.9-nightly.4 linux "$B-linux-x86_64.AppImage"; then fail "GitHub would have refused it: master has other workflows"; fi
-has nightly Folio-Nightly-3-linux-x86_64.AppImage
+B=Folio-Nightly-C
+if publish nightly 9.9.9-nightly.4 "$B-linux-x86_64.AppImage"; then fail "GitHub would have refused it: master has other workflows"; fi
+has nightly Folio-Nightly-B-linux-x86_64.AppImage
 echo "ok: what cannot be published deletes nothing"
 cd "$root"
 

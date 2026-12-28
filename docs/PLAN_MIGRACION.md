@@ -760,7 +760,7 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
     Pruebas unitarias en Linux; sin verlo en pantalla en ningún sistema.
 - Versión desde el `Cargo.toml` del espacio de trabajo: nombres de los instaladores
   (`Folio[-Nightly]-<versión>-…`), Info.plist, recurso de versión de `folio.exe` y de Setup, título de la
-  versión. `SHA256SUMS` en cada ejecución y notas con los commits desde la versión anterior del canal.
+  versión. `SHA256SUMS` en cada versión publicada y notas con los commits desde la versión anterior del canal.
 - Firma de código preparada y sin hacer: `docs/FIRMA.md`, `tools/windows/sign.ps1` (certificado .pfx o
   Azure Artifact Signing), `tools/macos/entitlements.plist`, firma y notarización en `bundle.sh` y en el
   flujo; sin secretos se salta con un aviso.
