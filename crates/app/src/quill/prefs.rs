@@ -228,6 +228,8 @@ pub struct QuillPrefs {
     pub copilot_tools: bool,
     /// Ajustes › Quill › Web (`web_tools.rs`): off by default.
     pub web: super::web_tools::WebPrefs,
+    /// By what each person is written to (`folio_quill::reach`): it is asked once.
+    pub reach: Vec<folio_quill::reach::Reach>,
     /// Quill Cloud: only providers of the European Union. On by default.
     pub cloud_eu: bool,
     /// «Instrucciones propias»: what the user wants in every answer of the chat, in their words.
@@ -294,6 +296,7 @@ impl Default for QuillPrefs {
             external: Default::default(),
             copilot_tools: false,
             web: Default::default(),
+            reach: Vec::new(),
             cloud_eu: true,
             instructions: String::new(),
             tools: true,
@@ -491,6 +494,7 @@ impl QuillPrefs {
             external: super::ext_mcp::ExtPrefs::from_json(v.get("externalMcp")),
             copilot_tools: b("copilotTools", false),
             web: super::web_tools::WebPrefs::from_json(v.get("web")),
+            reach: folio_quill::reach::from_json(v.get("reach")),
             instructions: v.get("instructions").and_then(Value::as_str).unwrap_or_default().to_string(),
             tools: b("tools", d.tools),
             cloud_eu: v.pointer("/cloud/eu").and_then(Value::as_bool).unwrap_or(d.cloud_eu),
@@ -520,6 +524,7 @@ impl QuillPrefs {
             "externalMcp": self.external.to_json(),
             "copilotTools": self.copilot_tools,
             "web": self.web.to_json(),
+            "reach": folio_quill::reach::to_json(&self.reach),
             "cloud": { "eu": self.cloud_eu },
             "instructions": self.instructions,
             "tools": self.tools,

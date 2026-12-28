@@ -1020,6 +1020,7 @@ impl QuillHub {
             external: self.prefs.external.clone(),
             copilot_tools: setup.kind == ProviderKind::Copilot && self.prefs.copilot_tools && self.prefs.tools,
             web: self.prefs.web.clone(),
+            city: cx.try_global::<crate::prefs::PrefsGlobal>().and_then(|g| g.0.home_weather.place.as_ref().map(|p| p.name.clone())),
             pictures: self.painter().is_some(),
             tools: self.prefs.tools,
             plan,
@@ -2165,6 +2166,16 @@ async fn ask_thread(
             Err(e) => crate::diag::warn("quill: web: no provider for the search", &[("turn", turn.into()), ("detail", e.detail.as_deref().map(crate::diag::text).into())]),
         }
     }
+    let web_how = super::host::WebHow {
+        prefs: host.web.clone(),
+        kind: Some(setup.kind),
+        key: setup.key.id.clone(),
+        provider: web.asks.then(|| {
+            let (setup, engine, cancel) = (setup.clone(), engine.clone(), cancel.clone());
+            Box::new(move || backend::make_provider(&setup, &engine, &cancel, &mut |_| {}).ok()) as Box<dyn Fn() -> Option<Box<dyn folio_llm::ChatProvider>> + Send + Sync>
+        }),
+        city: host.city.clone(),
+    };
     let mut ext_specs = external.specs.clone();
     ext_specs.extend(web.specs());
     if tools && !agent_tools && host.pictures {
@@ -2174,6 +2185,7 @@ async fn ask_thread(
         ext_specs.push(folio_quill::plan::step_done_spec(host.plan_steps));
     }
     let host_own = host.own;
+    let host_city = host.city;
     let plan = host.plan;
     let chat_host = super::host::ChatHost {
         db: db.clone(),
@@ -2187,6 +2199,7 @@ async fn ask_thread(
         tx: htx.clone(),
         external,
         web,
+        web_how,
         plan,
     };
     let ev_tx = htx;
@@ -2213,10 +2226,11 @@ async fn ask_thread(
             Some(h) => h,
             None => &mut no_tools,
         };
-        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, host_own, plan, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host, &cancel, &mut on_token, &mut on_event).await
+        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, host_own, plan, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host_city, host, &cancel, &mut on_token, &mut on_event).await
     };
     // the grounded searches' pages are always listed with the answer (Google's terms), and its suggestions shown
-    let grounded = local.as_mut().and_then(|h| h.web.grounded.take());
+    let native_name = local.as_ref().map_or(native_name, |h| h.web.native.clone());
+    let grounded = local.as_mut().and_then(|h| h.web.grounded.take()).filter(|_| setup.kind == folio_llm::ProviderKind::Gemini);
     let res = res.map(|mut a| {
         if let Some(g) = grounded {
             let mut next = a.citations.iter().map(|c| c.n).max().unwrap_or(0).max(sources.iter().map(|s| s.n).max().unwrap_or(0)) + 1;

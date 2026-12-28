@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use folio_quill::permits::{res_from, res_id};
 
-use super::host::{ExtAsk, ExtPermAsk, HostMsg, PermAsk};
+use super::host::{ExtAsk, ExtPermAsk, HostMsg, PermAsk, WebAsk, WebPermAsk};
 use super::permission_card::{self, CardOpts, Resolution};
 use super::service::{QuillEvent, QuillHub, UiTurn};
 
@@ -41,6 +41,8 @@ pub enum Subject {
     Action(Action),
     /// A tool of another app's MCP server (rules per tool).
     External { server: String, tool: String },
+    /// Using the internet from now on: answered, nothing is left of the card.
+    Web,
 }
 
 impl Subject {
@@ -49,6 +51,7 @@ impl Subject {
         match self {
             Subject::Action(a) => a.label().to_string(),
             Subject::External { server, tool } => tr!("quillui-ctx-subject-external", tool = tool.as_str(), server = server.as_str()),
+            Subject::Web => String::new(),
         }
     }
 }
@@ -58,6 +61,7 @@ impl Subject {
 pub enum LiveBody {
     Plan(folio_quill::actions::Plan),
     External(ExtAsk),
+    Web(WebAsk),
 }
 
 /// A card waiting for the user (only while the question runs).
@@ -195,6 +199,13 @@ impl TurnActs {
         self.put_card(a.call_id, card);
     }
 
+    /// The card of the internet arrives.
+    pub fn ask_web(&mut self, a: WebPermAsk) {
+        let opts = CardOpts { can_always: false, tainted: false, from: Default::default(), third_is_no: true };
+        let card = Card { subject: Subject::Web, live: Some(LiveCard { body: LiveBody::Web(a.ask), opts, reply: a.reply }), resolution: None };
+        self.put_card(a.call_id, card);
+    }
+
     /// A rule decided without a card.
     pub fn auto(&mut self, call_id: &str, action: Action, res: Resolution) {
         if let Some(s) = self.step(call_id) {
@@ -249,7 +260,7 @@ impl TurnActs {
             d => d,
         };
         let _ = live.reply.send(d);
-        card.resolution = Some(Resolution::Decided(d));
+        card.resolution = (card.subject != Subject::Web).then_some(Resolution::Decided(d));
         true
     }
 
@@ -257,7 +268,7 @@ impl TurnActs {
     pub fn cancel_cards(&mut self) {
         for s in &mut self.steps {
             if let Some(c) = &mut s.card {
-                if c.live.take().is_some() {
+                if c.live.take().is_some() && c.subject != Subject::Web {
                     c.resolution = Some(Resolution::Cancelled);
                 }
             }
@@ -324,7 +335,8 @@ impl TurnActs {
                     StepState::Failed(m) => (false, Some(m.clone())),
                     StepState::Running => (false, Some(tr!("quillui-ctx-stopped"))),
                 };
-                let card = s.card.as_ref().map(|c| match &c.subject {
+                let card = s.card.as_ref().filter(|c| c.subject != Subject::Web).map(|c| match &c.subject {
+                    Subject::Web => Value::Null,
                     Subject::Action(a) => json!({"action": a.id(), "res": c.resolution.map(res_id)}),
                     Subject::External { server, tool } => json!({"ext": {"server": server, "tool": tool}, "res": c.resolution.map(res_id)}),
                 });
@@ -466,6 +478,13 @@ impl QuillHub {
                 }
                 self.scroll_to_end();
             }
+            HostMsg::AskWeb(a) => {
+                if let Some(acts) = self.acts_of(turn) {
+                    acts.ask_web(a);
+                }
+                self.scroll_to_end();
+            }
+            HostMsg::WebAllowed(kind, refused) => self.change_prefs(|p| p.web.allow(kind, refused), cx),
             HostMsg::AutoExternal { call_id, ask, allowed } => {
                 if let Some(a) = self.acts_of(turn) {
                     a.auto_external(&call_id, &ask, allowed);
@@ -775,6 +794,7 @@ impl QuillHub {
                         match &live.body {
                             LiveBody::Plan(plan) => permission_card::permission_card(&id, plan, &live.opts, t, on),
                             LiveBody::External(ask) => permission_card::external_card(&id, ask, &live.opts, t, on),
+                            LiveBody::Web(ask) => permission_card::web_card(&id, ask, t, on),
                         }
                     }
                     (None, Some(r)) => {
@@ -977,6 +997,18 @@ mod tests {
         let row = row_from_store(&s.quill_change(id).unwrap().unwrap(), Some("Página".into())).unwrap();
         assert_eq!((row.state, row.snapshot_id), (ChangeState::Conflict, Some(12)));
         assert!(TurnActs { changes: vec![row], ..Default::default() }.undo_all_targets().is_empty());
+    }
+
+    #[test]
+    fn quill_the_card_of_the_web_leaves_nothing() {
+        let mut a = TurnActs::default();
+        a.on_event(&AgentEvent::ToolStarted { call_id: "w".into(), tool: "web_search".into(), summary: "Buscando".into() });
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.ask_web(WebPermAsk { call_id: "w".into(), ask: WebAsk { page: false, text: "horario".into(), to: "Wikipedia".into() }, reply: tx });
+        assert!(a.waiting() && a.answer("w", Decision::Never));
+        assert_eq!(rx.recv().unwrap(), Decision::No);
+        assert!(!a.waiting() && a.steps[0].card.as_ref().unwrap().resolution.is_none());
+        assert!(TurnActs::from_json(Some(&a.to_json())).steps[0].card.is_none());
     }
 
     #[test]

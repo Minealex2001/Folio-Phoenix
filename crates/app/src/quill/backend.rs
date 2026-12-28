@@ -395,6 +395,8 @@ pub struct HostSetup {
     pub copilot_tools: bool,
     /// Ajustes › Quill › Web: `buscar_web` / `leer_web` for Quill's own loop (`web_tools.rs`).
     pub web: super::web_tools::WebPrefs,
+    /// The city of the questions: only its name (that of «El tiempo» in Inicio).
+    pub city: Option<String>,
     /// Somebody can draw: `create_image` is offered.
     pub pictures: bool,
     /// Ajustes › Quill › Permisos › «Usar herramientas».
@@ -591,6 +593,7 @@ pub async fn answer(
     agent_tools: bool,
     agent_folio: Option<&dyn Fn() -> Vec<Source>>,
     native_web_search: bool,
+    city: Option<String>,
     host: &mut dyn folio_quill::agent::ToolHost,
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
@@ -607,6 +610,7 @@ pub async fn answer(
         agent_tools,
         agent_folio: agent_tools && agent_folio.is_some(),
         native_web_search,
+        city,
         ..folio_quill::ask::AskOptions::for_context(context_tokens)
     };
     if !tools || agent_tools {

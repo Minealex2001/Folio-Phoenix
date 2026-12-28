@@ -341,6 +341,45 @@ pub fn external_card(id: &str, ask: &super::host::ExtAsk, opts: &CardOpts, t: &T
     slide_in(card, SharedString::from(format!("{id}-in")), t, Edge::Bottom, px(6.), t.motion_slow).into_any_element()
 }
 
+/// The card of the internet, the first time something needs it: what is searched for, who gets it and two answers.
+pub fn web_card(id: &str, ask: &super::host::WebAsk, t: &Tokens, on_answer: OnAnswer) -> AnyElement {
+    let (yes, no) = (on_answer.clone(), on_answer);
+    let card = div()
+        .flex()
+        .flex_col()
+        .gap(t.space_2)
+        .p(t.space_3)
+        .rounded(t.radius_lg)
+        .bg(t.surface_raised)
+        .border_1()
+        .border_color(t.border_strong)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(t.space_2_5)
+                .child(div().flex_none().size(px(28.)).rounded(t.radius_md).bg(t.accent_soft).flex().items_center().justify_center().child(Icon::new(IconName::Globe).size(t.icon_sm).color(t.accent_text)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_md).text_color(t.text_strong).child(if ask.page { tr!("quillcore-web-ask-page") } else { tr!("quillcore-web-ask") }))
+                        .child(div().truncate().text_size(t.text_xs).text_color(t.text_faint).child(ask.to.clone())),
+                ),
+        )
+        .child(div().px(t.space_2_5).py(t.space_1_5).rounded(t.radius_md).bg(t.surface_sunken).border_1().border_color(t.border).text_size(t.text_sm).text_color(t.text).child(ask.text.clone()))
+        .child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillcore-web-ask-note")))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(t.space_2)
+                .child(Button::new(SharedString::from(format!("{id}-yes")), tr!("quillset-cloud-allow")).sm().primary().on_click(move |_, w, cx| yes(Decision::AllowOnce, w, cx)))
+                .child(Button::new(SharedString::from(format!("{id}-no")), tr!("quillset-cloud-not-now")).sm().ghost().on_click(move |_, w, cx| no(Decision::No, w, cx))),
+        );
+    slide_in(card, SharedString::from(format!("{id}-in")), t, Edge::Bottom, px(6.), t.motion_slow).into_any_element()
+}
+
 /// The one line a card collapses to.
 pub fn resolved_line(id: &str, label: &str, place: &str, r: &Resolution, t: &Tokens, on_settings: Option<Rc<dyn Fn(&mut Window, &mut App)>>) -> AnyElement {
     let (ok, text, link) = match r {

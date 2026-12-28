@@ -53,4 +53,7 @@ siete» solo cuando las dos mitades son órdenes; si no, una sola. `folio-mobile
 
 ## Estado
 
-Sin hacer.
+- **Núcleo** (`folio_quill::{orders, reach, web_turn, web_need}`, `folio_weather::nearest`, exportado en `folio-mobile`): hecho y probado con proveedores y un buscador
+  de mentira; sin probar con un buscador ni con Gemini Nano de verdad.
+- **Ordenador**: la tarjeta de internet y «Cómo escribo a cada persona» (memoria de Quill), hechas y vistas en Linux (Xvfb). La ciudad es la de «El tiempo».
+  Lo demás del ordenador, sin hacer.

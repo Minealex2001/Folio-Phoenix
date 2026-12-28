@@ -598,7 +598,7 @@ impl Render for WebSettings {
                 .description(tr!("quillset-webset-enable-desc"))
                 .control(Switch::new("quill-web-on", on).on_change(move |v, _, cx| {
                     crate::diag::info("quill: web: switched", &[("on", v.into())]);
-                    hub.update(cx, |h, cx| h.change_prefs(|p| p.web.enabled = v, cx));
+                    hub.update(cx, |h, cx| h.change_prefs(|p| (p.web.enabled, p.web.asked) = (v, true), cx));
                 })),
         );
 
