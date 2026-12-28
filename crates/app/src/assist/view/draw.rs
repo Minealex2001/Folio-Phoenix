@@ -799,7 +799,7 @@ fn two_lines(a: String, b: Option<String>, t: &Tokens, k: f32) -> gpui::Div {
         .min_w_0()
         .flex()
         .flex_col()
-        .child(div().truncate().text_size(px(16. * k)).text_color(t.text_strong).child(a))
+        .child(div().line_clamp(2).text_size(px(16. * k)).text_color(t.text_strong).child(a))
         .children(b.map(|b| div().truncate().text_size(px(13. * k)).text_color(t.text_muted).child(b)))
 }
 
@@ -948,6 +948,13 @@ impl Render for Pill {
             .w(px(wide))
             .h(px(tall))
             .occlude()
+            // What is written is always for the bar, whatever was pressed; and Esc closes with the keyboard on any button.
+            .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.input.update(cx, |i, cx| i.focus(window, cx))))
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    this.close(cx);
+                }
+            }))
             .rounded(px(round))
             .bg(edge)
             .when_some(shade, |d, s| d.shadow(s))

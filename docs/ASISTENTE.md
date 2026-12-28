@@ -66,15 +66,27 @@ Sin interfaz ni GPUI, con un módulo por sistema detrás de la misma interfaz; t
 ### `crates/app/src/assist/`: Quill sobre cualquier programa
 
 Una ventana propia (`WindowKind::PopUp`) con la píldora de la maqueta; abajo en Windows y Linux, arriba a la derecha en macOS. La abren el atajo global `quill`
-(Ctrl+Alt+Espacio, apagado como los demás hasta que se encienda aquí o en Ajustes) y la entrada «Preguntar a Quill» de la bandeja. Pregunta con el mismo
+(Ctrl+Alt+Espacio, apagado como los demás hasta que se encienda aquí o en Ajustes) y las entradas de la bandeja («Preguntar a Quill») y del menú (Ir › «Quill sobre cualquier programa»). Pregunta con el mismo
 `QuillHub` que Folio, con sus permisos; con la libreta bloqueada hace lo que no la necesita. Se cierra con Esc y al pasar a otra ventana.
+
+- **Es un añadido:** el chat de Folio no cambia. La píldora pregunta en una conversación propia (`QuillHub::apart`); «Abrir en Folio» la pone en pantalla. Si se
+  cierra mientras contesta, la respuesta sigue por detrás, como las demás.
+- `brain.rs` decide (sin ventana ni sistema, con sus pruebas), `view.rs` lo hace y `view/draw.rs` lo pinta. Lo del ordenador va por `hands.rs`.
+- **Quill cabe siempre en su caja** (`rig::BOX`): con algo en la mano se dibuja más pequeño. Un gesto o una cosa nueva entra en `Pose::ALL` o `Prop::ALL` y lo mide
+  `all_of_him_is_always_inside_his_box`; para verlos, `FOLIO_RIG_SHEET=<png> cargo test -p folio-ui rig_sheet -- --ignored`.
+- **Los clics de fuera de la píldora pasan** al programa de debajo: forma de entrada en X11, `set_input_region` en Wayland, ventana transparente al ratón según dónde esté
+  el puntero en Windows (`WS_EX_TRANSPARENT`) y macOS (`ignoresMouseEvents`).
+- **Lo que se teclea mientras se abre** no se pierde en X11: el servidor retiene el teclado hasta que la píldora lo tiene (`x11::hold`, 0,9 s como mucho).
+- Sin composición de ventanas (X11 sin compositor) sale una ventana recortada, sin luz.
+- Pruebas (debug): `FOLIO_ASSIST_FAKE=<fichero>` no abre, apaga ni envía nada y apunta ahí lo que habría hecho; `FOLIO_ASSIST_HEAR=<fichero>`, lo que «oye», una línea
+  cada vez; `FOLIO_ASSIST_CLEAR=1`, como si hubiera compositor.
 
 ## Estado
 
 - **Núcleo** (`folio_quill::{orders, reach, web_turn, web_need}`, `folio_weather::nearest`, exportado en `folio-mobile`): hecho y probado con proveedores y un buscador
   de mentira; sin probar con un buscador ni con Gemini Nano de verdad.
-- **Ordenador**: la tarjeta de internet y «Cómo escribo a cada persona» (memoria de Quill), hechas y vistas en Linux (Xvfb). La ciudad es la de «El tiempo».
-  Lo demás del ordenador, sin hacer.
+- **Ordenador**: hecho y visto en Linux (X11, Xvfb con y sin compositor), con órdenes, voz y proveedor de mentira. Windows y macOS, solo compila. Sin probar: micrófono,
+  voz y WhatsApp de verdad, y Wayland con un compositor. La ciudad es la de «El tiempo».
 
 ### «Oye Quill»: medido (2026-12-28), sin enlazar a ningún ajuste
 

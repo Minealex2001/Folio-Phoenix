@@ -225,6 +225,7 @@ pub fn key_caps_for(os: Os, keys: &str) -> Vec<&'static str> {
             }
             "Supr" | "Del" => tr_static!("shell-wording-key-delete"),
             "Intro" | "Enter" => tr_static!("shell-wording-key-enter"),
+            "Space" => tr_static!("shell-wording-key-space"),
             "clic" | "click" => tr_static!("shell-wording-key-click"),
             "o arrastra" | "or drag" => tr_static!("shell-wording-key-or-drag"),
             // Leaked once per distinct key name; only a handful of literals ever reach here.

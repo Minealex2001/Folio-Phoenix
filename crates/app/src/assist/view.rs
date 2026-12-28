@@ -11,7 +11,7 @@ use folio_hands::{Chime, Sound};
 use folio_i18n::tr;
 use folio_music::system::Order as Tune;
 use folio_quill::Citation;
-use folio_quill::orders::{MediaKey, Order};
+use folio_quill::orders::{MediaKey, Order, Reply, reply};
 use folio_quill::tools::{Action, Decision, Rule};
 use folio_ui::{Tap, Tokens, tap};
 use folio_ui::mascot::rig::{self, Hues, Pose, Prop, Rig};
@@ -270,7 +270,7 @@ impl Pill {
         self.copied = None;
         self.waiting = None;
         self.missing = false;
-        if self.consent {
+        if self.consent && !matches!(reply(&text), Reply::Yes | Reply::No) {
             self.consent = false;
             self.with_hub(cx, |h, cx| h.consent_answer(false, cx));
         }
@@ -697,7 +697,7 @@ impl Pill {
         self.after = (likes.goes_on && self.brain.spoke).then_some(After::Hear);
         self.brain.asking();
         if self.consent {
-            self.brain.card(Some((false, true)));
+            self.brain.card(Some((true, true)));
         }
     }
 

@@ -209,3 +209,13 @@ fn a_number_is_read_in_groups() {
         assert_eq!(grouped(n), g);
     }
 }
+
+#[test]
+fn a_yes_to_a_card_leaves_the_question_where_it_is() {
+    let mut b = brain(open());
+    hear(&mut b, "¿Qué cambió ayer en el proyecto?");
+    b.asking();
+    b.card(Some((true, true)));
+    assert_eq!(hear(&mut b, "vale"), [Do::Card(true)]);
+    assert_eq!(b.words, "¿Qué cambió ayer en el proyecto?");
+}

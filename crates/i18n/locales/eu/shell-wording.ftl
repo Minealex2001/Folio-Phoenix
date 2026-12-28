@@ -46,6 +46,7 @@ shell-wording-show-folder-linux = Ireki karpeta
 shell-wording-key-shift = Maius
 shell-wording-key-delete = Ezab
 shell-wording-key-enter = Sartu
+shell-wording-key-space = Zuriunea
 shell-wording-key-click = klik
 shell-wording-key-or-drag = edo arrastatu
 shell-wording-key-ctrl = Ctrl

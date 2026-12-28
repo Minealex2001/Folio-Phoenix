@@ -424,8 +424,13 @@ impl Brain {
             return;
         }
         self.spoke = spoken;
-        self.words = t.to_string();
+        let before = std::mem::replace(&mut self.words, t.to_string());
+        let card = matches!(self.waits, Waits::Card { .. });
         if self.answered(t) {
+            if card {
+                // (the question that is being answered stays over its answer)
+                self.words = before;
+            }
             return;
         }
         self.waits = Waits::No;

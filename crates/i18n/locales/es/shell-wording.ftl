@@ -46,6 +46,7 @@ shell-wording-show-folder-linux = Abrir la carpeta
 shell-wording-key-shift = Mayús
 shell-wording-key-delete = Supr
 shell-wording-key-enter = Intro
+shell-wording-key-space = Espacio
 shell-wording-key-click = clic
 shell-wording-key-or-drag = o arrastra
 shell-wording-key-ctrl = Ctrl

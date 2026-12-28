@@ -288,6 +288,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Sin Docker: `folio-cloud install` (`src/install/`, servicio de systemd y de Windows; doble clic en Windows); solo la CI lo instala de verdad (`tools/ci/cloud-service.*`).
   **Asistente del teléfono** (dueño, 2026-12-24, maqueta `crates/ui/mockup/asistente/`): `Assistant.kt`, `Hands.kt`, `ui/Assistant.kt`; lo que se dice lo entiende
   `crates/mobile/src/orders.rs` sin modelo (linterna, llamar, alarma…). No puede servir solo para la libreta: también maneja el teléfono. Sin probar en un teléfono.
+  **En el ordenador** (2026-12-28, `crates/app/src/assist/`, `docs/ASISTENTE.md`): píldora sobre cualquier programa, **un añadido: el chat de Folio no cambia** (conversación propia,
+  `QuillHub::apart`). Quill cabe siempre en `rig::BOX`. Pruebas con `FOLIO_ASSIST_FAKE`, `FOLIO_ASSIST_HEAR` y `FOLIO_ASSIST_CLEAR`. Windows y macOS, solo compila.
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de
   invitación que abren la app (`passkey.rs`, `Passkeys.kt`): solo cuando el servidor conoce la firma de Folio (`crates/cloud-server/android-cert.txt`, con su
   huella desde el 2026-12-27; pasos en `docs/FOLIO_MOVIL.md`). Sin probar en un teléfono.
