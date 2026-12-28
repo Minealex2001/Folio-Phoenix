@@ -30,9 +30,13 @@ Este documento es el contrato entre las piezas y dice qué está hecho y qué es
 
 `Order` conserva sus casos. `Write { who, text, via: Option<Via> }` (`None`: no se ha dicho por dónde). Nuevos: `Power { what: Off | Restart | Sleep | Lock }` y
 `Copied { ask }` («resume lo que he copiado»), solo del ordenador: en el teléfono son `Ask`. `orders()` parte «pon el móvil en silencio y una alarma a las
-siete» solo cuando las dos mitades son órdenes; si no, una sola. `folio-mobile` los exporta con los mismos nombres.
+siete». Lo que viene detrás de una orden y no se entiende no se pierde: es `Rest { text }`, siempre la última, y se le pregunta a Quill después de hacer lo
+demás («baja el volumen y dime qué tengo mañana»). Si lo que se entiende cierra la ventana (wifi, abrir algo), la frase entera va a Quill. `folio-mobile` los exporta con los mismos nombres.
 
 `reply(said) -> Reply { Yes, No, Text { text }, By { via }, Other }`: lo que se dice ante un borrador, en los seis idiomas. La duda nunca es un sí.
+
+Lo copiado del portapapeles es texto de fuera, como el de una web o una reunión (`Chat::taint`, `AskOptions::taint`): todo cambio que se pida en esa
+conversación pregunta, aunque el permiso sea «Siempre». Un borrado permanente solo se confirma con su botón, y la barra lo dice.
 
 ### `folio_quill::reach`
 

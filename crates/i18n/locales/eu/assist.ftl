@@ -13,6 +13,7 @@ assist-camera = Kamera
 assist-calling = Deitzen…
 assist-call-sure = Deituko al diot { $name }(r)i?
 assist-say-or-tap = Esan edo ukitu
+assist-by-button = Berretsi botoiarekin
 assist-dictate = Esadazu
 assist-via-whatsapp = WhatsApp
 assist-via-sms = SMSa

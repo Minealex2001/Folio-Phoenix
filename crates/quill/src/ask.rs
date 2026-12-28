@@ -42,11 +42,13 @@ pub struct AskOptions {
     pub native_web_search: bool,
     /// The city of what is asked, only its name, for whoever searches the web ([`crate::prompt::web_tool_rules`]).
     pub city: Option<String>,
+    /// What the question itself already carries that cannot give orders (a text copied from another program).
+    pub taint: Taint,
 }
 
 impl Default for AskOptions {
     fn default() -> Self {
-        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new(), own: String::new(), mode: "", agent_tools: false, agent_folio: false, native_web_search: false, city: None }
+        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new(), own: String::new(), mode: "", agent_tools: false, agent_folio: false, native_web_search: false, city: None, taint: Taint::NONE }
     }
 }
 
@@ -227,7 +229,7 @@ pub async fn answer_with_tools_later(
             ..Default::default()
         },
         sources: sources.to_vec(),
-        taint: Taint::default(),
+        taint: opts.taint,
         read_only_system: Some(system_prompt(today) + &crate::prompt::own_block(&opts.own) + &crate::prompt::profile_block(&opts.profile) + &summary + opts.mode),
     };
     run_turn_later(provider, &input, tools, host, cancel, on_token, on_event).await

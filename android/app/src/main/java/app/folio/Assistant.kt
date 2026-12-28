@@ -159,7 +159,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         when (s) { is Seen.Done, is Seen.Several -> play(Chime.Done); is Seen.Failed -> play(Chime.Fail); else -> {} }
         fun after() { if (listens && spoke && seen === s) listen(true) }
         if (say != null && aloud()) mouth.say(say, ::after) else if (listens && spoke) soon(900, ::after)
-        if (s is Seen.Done && rest.isNotEmpty()) soon(1500, ::next)
+        if ((s is Seen.Done || s is Seen.Failed) && rest.isNotEmpty()) soon(if (s is Seen.Done) 1500 else 1800, ::next)
     }
 
     private fun soon(ms: Long, f: () -> Unit) { later?.cancel(); later = scope.launch { delay(ms); f() } }
@@ -320,6 +320,8 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
             is Order.Web -> leave(Seen.Done("search", o.text, prop = Prop.Window)) { hands.web(o.text) }
             is Order.Task -> note("tasks", "mobile-assist-task", { it.tellTask(o.line, today(), likes.into(it.id()).ifEmpty { null }) }) { understood(o.line, today()).let { u -> Told("", "", u.title, u.day, u.minute, "") } }
             is Order.Event -> note("calendar", "mobile-assist-event", { it.tellEvent(o.line, today(), likes.calendar.ifEmpty { null }) }) { understood(o.line, today()).let { u -> Told("", "", u.title, u.day ?: today(), u.minute, "") } }
+            // What was not understood of the sentence is asked on its own, after what was done.
+            is Order.Rest -> { words = o.text; ask(o.text) }
             else -> ask(t)
         }
     }
@@ -549,7 +551,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         if (c != null) {
             if (c.web) { if (web?.card?.call != c.call) internet(c) }
             else if (waits == null) {
-                waits = { r -> when (reply(r)) { Reply.Yes -> if (c.forever) false else { decide(c.call, QuillAnswer.ONCE); true }; Reply.No -> if (c.onlyNo) { decide(c.call, QuillAnswer.NEVER); true } else false; else -> false } }
+                waits = { r -> when (reply(r)) { Reply.Yes -> { if (!c.forever) decide(c.call, QuillAnswer.ONCE); true }; Reply.No -> if (c.onlyNo) { decide(c.call, QuillAnswer.NEVER); true } else false; else -> false } }
             }
         } else waits = null
         val known = t.cites.map { it.n.toString() }.toSet()

@@ -398,7 +398,12 @@ pub fn looked_for(said: &str) -> Option<String> {
 
 impl Brain {
     fn show(&mut self, s: Seen, say: Option<String>, listens: bool, waits: Waits) {
-        let over = matches!(s, Seen::Done(_)) && !self.rest.is_empty();
+        let over = match s {
+            _ if self.rest.is_empty() => None,
+            Seen::Done(_) => Some(1500),
+            Seen::Failed { .. } => Some(1800),
+            _ => None,
+        };
         match s {
             Seen::Done(_) | Seen::Several(_) => self.out.push(Do::Chime(folio_hands::Chime::Done)),
             Seen::Failed { .. } => self.out.push(Do::Chime(folio_hands::Chime::Fail)),
@@ -408,8 +413,8 @@ impl Brain {
         self.kept = None;
         self.waits = waits;
         self.out.push(Do::Say { text: say, listens });
-        if over {
-            self.out.push(Do::Next(1500));
+        if let Some(ms) = over {
+            self.out.push(Do::Next(ms));
         }
     }
 
@@ -455,9 +460,6 @@ impl Brain {
         match (done.len(), all.into_iter().find_map(Result::err)) {
             (0, why) => {
                 self.shown(fail(why.unwrap_or_else(|| tr!("assist-pc-failed"))));
-                if !self.rest.is_empty() {
-                    self.out.push(Do::Next(1800));
-                }
             }
             (1, _) => {
                 let say = done[0].say();
@@ -505,6 +507,11 @@ impl Brain {
             Order::Event { line } => self.out.push(Do::Look(Note::Event, line)),
             Order::Power { what } => self.power(what),
             Order::Copied { ask } => self.out.push(Do::Copied(ask)),
+            // What was not understood of the sentence is asked on its own, after what was done.
+            Order::Rest { text } => {
+                self.words = text.clone();
+                self.ask(text);
+            }
             _ => {
                 let said = self.words.clone();
                 match looked_for(&said) {
@@ -536,12 +543,18 @@ impl Brain {
         }
     }
 
+    /// The card that waits is not answered with a «sí»: only its button does it.
+    pub fn by_button(&self) -> bool {
+        matches!(self.waits, Waits::Card { yes: false, .. })
+    }
+
     pub fn shut(&mut self) {
         self.rest.clear();
         self.shown(Seen::Failed { why: tr!("assist-pc-shut"), ways: Vec::new(), deed: Some(deed(tr!("assist-pc-folio"), Act::Out(Hand::Folio), true)) });
     }
 
     pub fn nobody(&mut self) {
+        self.rest.clear();
         self.shown(Seen::Failed { why: tr!("assist-pc-nobody"), ways: Vec::new(), deed: Some(deed(tr!("assist-pc-choose"), Act::Out(Hand::Choose), true)) });
     }
 
@@ -757,6 +770,8 @@ impl Brain {
                     self.out.push(Do::Card(true));
                     true
                 }
+                // Only its button: it goes on waiting, and the bar says so.
+                Reply::Yes => true,
                 Reply::No if no => {
                     self.out.push(Do::Card(false));
                     true

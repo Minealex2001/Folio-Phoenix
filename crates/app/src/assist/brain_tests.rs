@@ -219,3 +219,33 @@ fn a_yes_to_a_card_leaves_the_question_where_it_is() {
     assert_eq!(hear(&mut b, "vale"), [Do::Card(true)]);
     assert_eq!(b.words, "¿Qué cambió ayer en el proyecto?");
 }
+
+#[test]
+fn what_is_not_understood_of_a_sentence_is_asked_after_what_was_done() {
+    let mut b = brain(open());
+    assert_eq!(hear(&mut b, "Baja el volumen y dime qué tengo mañana"), [Do::Quick(vec![Order::Volume { steps: -3 }])]);
+    b.quick(vec![Ok(Done::new(IconName::Volume2, "Volumen", Prop::Speaker))]);
+    assert_eq!(done(&mut b), [Do::Next(1500)]);
+    b.next();
+    assert_eq!(done(&mut b), [Do::Ask("Dime qué tengo mañana".into())]);
+    assert_eq!(b.words, "Dime qué tengo mañana");
+    // Nor is it lost when the first part could not be done, here or at all.
+    assert_eq!(hear(&mut b, "Enciende la linterna y pon m"), [Do::Next(1800)]);
+    b.next();
+    assert_eq!(done(&mut b), [Do::Ask("Pon m".into())]);
+    hear(&mut b, "Baja el volumen y pon m");
+    b.quick(vec![Err("No".into())]);
+    assert_eq!(done(&mut b), [Do::Next(1800)]);
+}
+
+#[test]
+fn a_card_that_only_its_button_answers_says_so() {
+    let mut b = brain(open());
+    hear(&mut b, "Borra para siempre la papelera");
+    b.asking();
+    b.card(Some((true, true)));
+    assert!(!b.by_button());
+    b.card(Some((false, true)));
+    assert!(b.by_button());
+    assert!(hear(&mut b, "sí").is_empty() && b.by_button(), "it goes on waiting");
+}

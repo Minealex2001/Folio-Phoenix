@@ -13,6 +13,7 @@ assist-camera = Càmera
 assist-calling = Trucant…
 assist-call-sure = Truco a { $name }?
 assist-say-or-tap = Digues-ho o toca-ho
+assist-by-button = Confirma-ho amb el botó
 assist-dictate = Digue-m'ho
 assist-via-whatsapp = WhatsApp
 assist-via-sms = SMS

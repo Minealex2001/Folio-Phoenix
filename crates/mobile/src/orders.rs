@@ -24,6 +24,7 @@ pub enum Order {
     Event { line: String },
     Power { what: PowerAct },
     Copied { ask: String },
+    Rest { text: String },
     Ask,
 }
 
@@ -96,5 +97,7 @@ mod tests {
         assert_eq!(order("Apaga el ordenador".into()), Order::Ask);
         assert_eq!(orders("Enciende la linterna y apaga el ordenador".into()), vec![Order::Ask]);
         assert_eq!(orders("Enciende la linterna y sube el volumen".into()).len(), 2);
+        // What is not understood after an order is not lost: it is asked on its own.
+        assert_eq!(orders("Enciende la linterna y dime qué tengo mañana".into()), vec![Order::Torch { on: true }, Order::Rest { text: "Dime qué tengo mañana".into() }]);
     }
 }

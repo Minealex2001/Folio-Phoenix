@@ -13,6 +13,7 @@ assist-camera = Câmera
 assist-calling = Ligando…
 assist-call-sure = Ligo para { $name }?
 assist-say-or-tap = Diga ou toque
+assist-by-button = Confirme com o botão
 assist-dictate = Pode dizer
 assist-via-whatsapp = WhatsApp
 assist-via-sms = SMS

@@ -216,7 +216,7 @@ fn answers(id: &str, opts: &CardOpts, danger: bool, always_hint: &str, why: Opti
     };
     acts = acts.child(row("third", IconName::X, &third_label, third_hint, false, true).on_click(ans(third)));
     if let Some(why) = why {
-        acts = acts.child(div().flex().items_start().gap(t.space_1_5).pt(t.space_0_5).text_size(t.text_xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child(div().pt(px(2.)).child(Icon::new(IconName::Info).size(t.icon_xs).color(t.text_faint))).child(div().flex_1().child(why)));
+        acts = acts.child(div().flex().items_start().gap(t.space_1_5).pt(t.space_0_5).text_size(t.text_xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child(div().pt(px(2.)).child(Icon::new(IconName::Info).size(t.icon_xs).color(t.text_faint))).child(div().flex_1().min_w_0().child(why)));
     }
     acts.into_any_element()
 }

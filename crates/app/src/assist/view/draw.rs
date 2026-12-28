@@ -199,6 +199,7 @@ impl Pill {
             Seen::Draft { .. } if !by_saying => tr!("assist-press"),
             Seen::Draft { again: true, .. } => tr!("assist-yes-or-no"),
             Seen::Draft { .. } => tr!("assist-open-ask"),
+            Seen::Answer if self.brain.by_button() => tr!("assist-by-button"),
             Seen::Answer if self.turn_of(cx).is_some_and(|t| live(t).is_some()) || self.consent => tr!("assist-say-or-tap"),
             Seen::Answer if speaking => tr!("assist-tap-hush"),
             _ => tr!("assist-ask-else"),

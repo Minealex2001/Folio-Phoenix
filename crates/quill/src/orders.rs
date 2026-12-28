@@ -33,6 +33,8 @@ pub enum Order {
     Power { what: PowerAct },
     /// Something to be done with what is in the clipboard: `ask`, as it was said.
     Copied { ask: String },
+    /// What else was asked for in the same sentence, and is none of those: a question for Quill, after what was done.
+    Rest { text: String },
     /// None of those: for Quill.
     Ask,
 }
@@ -121,6 +123,15 @@ impl<'a> Said<'a> {
     /// The same with its commas and its questions, for somebody else to read.
     fn text(&self, from: usize) -> String {
         self.raw[from.min(self.raw.len())..].join(" ").trim_matches(|c: char| ",;:\"«»“” ".contains(c)).trim_end_matches('.').to_string()
+    }
+
+    /// The same, as a question of its own.
+    fn question(&self) -> String {
+        let s = self.text(0);
+        let at = s.find(char::is_alphanumeric).unwrap_or(0);
+        let (before, from) = s.split_at(at);
+        let mut c = from.chars();
+        before.chars().chain(c.next().into_iter().flat_map(char::to_uppercase)).chain(c).collect()
     }
 
     fn part(&self, from: usize, to: usize) -> Said<'a> {
@@ -442,10 +453,20 @@ pub fn order(said: &str) -> Order {
 }
 
 /// The same when more than one thing may be asked for: «pon el móvil en silencio y una alarma a las siete». It is parted
-/// only when every part is an order; if not, it is one. Never empty.
+/// only when what is before is an order; what comes after one and is not is [`Order::Rest`], the last. Never empty.
 pub fn orders(said: &str) -> Vec<Order> {
-    let s = greeted(said);
-    parts(&s, 4).unwrap_or_else(|| vec![known(&s).unwrap_or(Order::Ask)])
+    let Some(all) = parts(&greeted(said), 6) else { return vec![Order::Ask] };
+    let (rest, mut all): (Vec<_>, Vec<_>) = all.into_iter().partition(|o| matches!(o, Order::Rest { .. }));
+    if rest.is_empty() {
+        return all;
+    }
+    // What leaves the window would leave the question unanswered: then all of it is one.
+    if !all.iter().all(at_once) {
+        return vec![Order::Ask];
+    }
+    let text = rest.into_iter().filter_map(|o| if let Order::Rest { text } = o { Some(text) } else { None }).collect::<Vec<_>>().join(". ");
+    all.push(Order::Rest { text });
+    all
 }
 
 fn parts(s: &Said<'_>, most: usize) -> Option<Vec<Order>> {
@@ -454,21 +475,62 @@ fn parts(s: &Said<'_>, most: usize) -> Option<Vec<Order>> {
     if matches!(whole, Some(Order::Write { .. } | Order::Task { .. } | Order::Event { .. } | Order::Copied { .. })) || most < 2 {
         return whole.map(|o| vec![o]);
     }
-    for i in 1..s.plain.len().saturating_sub(1) {
-        if !matches!(s.plain[i].as_str(), "y" | "e" | "and" | "i" | "eta") {
+    // The first cut after which nothing was understood: its order, and where the rest starts.
+    let mut lost: Option<(Order, usize)> = None;
+    for i in 0..s.plain.len().saturating_sub(1) {
+        // «… y …», or after a comma or the end of a sentence.
+        let word = i > 0 && AND.contains(&s.plain[i].as_str());
+        if !word && !s.raw[i].ends_with([',', ';', '.', '?', '!', '…']) {
             continue;
         }
-        let Some(left) = known(&s.part(0, i)) else { continue };
-        let mut j = i + 1;
-        while j + 1 < s.plain.len() && matches!(s.plain[j].as_str(), "luego" | "despues" | "tambien" | "then" | "also" | "despres" | "tambe" | "depois" | "tamen" | "tambem") {
-            j += 1;
+        let end = if word { i } else { i + 1 };
+        let left = s.part(0, end);
+        let Some(done) = known(&left) else { continue };
+        let right = asked(s.part(i + 1, s.plain.len()));
+        let Some(first) = right.plain.first() else { return Some(vec![done]) };
+        // «Una hora y diez minutos», «las siete y media»: it is still how long, or when.
+        let some = !matches!(first.as_str(), "un" | "una" | "a" | "an") || right.plain.get(1).is_some_and(|w| unit(w).is_some());
+        if matches!(done, Order::Timer { .. } | Order::Alarm { .. }) && ((some && number(first).is_some()) || matches!(first.as_str(), "media" | "medio" | "cuarto" | "half")) || (!word && done == (Order::Timer { seconds: 0 })) {
+            continue;
         }
-        let right = s.part(j, s.plain.len());
-        if let Some(rest) = parts(&right, most - 1).or_else(|| Some(vec![same_verb(s, &left, &right)?])) {
-            return Some(std::iter::once(left).chain(rest).collect());
+        let same = || Some(vec![same_verb(s, &done, &right)?]);
+        if let Some(rest) = parts(&right, most - 1).or_else(same) {
+            let lost = lost.filter(|(o, _)| *o == done).map(|(_, from)| Order::Rest { text: asked(s.part(from, end)).question() });
+            return Some(std::iter::once(done).chain(lost).chain(rest).collect());
+        }
+        // Not when it may be one thing («música y velas en la lista») or why («…, que no veo»).
+        let why = !word && (right.plain.len() < 2 || WHY.contains(&first.as_str())) && !right.raw.iter().any(|w| w.contains(['?', '¿']) && w.len() > 1);
+        let one = whole.is_none() && (left.plain.len() < 2 || right.any(NOTES));
+        if lost.is_none() && !why && !one && whole.as_ref().is_none_or(|w| *w == done) {
+            lost = Some((done, i + 1));
         }
     }
-    whole.map(|o| vec![o])
+    match lost {
+        Some((o, from)) => Some(vec![o, Order::Rest { text: asked(s.part(from, s.plain.len())).question() }]),
+        None => whole.map(|o| vec![o]),
+    }
+}
+
+const AND: &[&str] = &["y", "e", "and", "i", "eta"];
+const WHY: &[&str] = &["que", "porque", "pues", "asi", "because", "so", "perque"];
+const NOTES: &[&str] = &["lista", "pagina", "nota", "notas", "libreta", "tablero", "list", "page", "note", "notes", "notebook", "board", "llista", "zerrenda", "orria"];
+
+/// What does not end anything: more can be done after it.
+fn at_once(o: &Order) -> bool {
+    matches!(o, Order::Torch { .. } | Order::Silent { .. } | Order::Vibrate | Order::Volume { .. } | Order::Media { .. } | Order::Alarm { .. }) || matches!(o, Order::Timer { seconds } if *seconds > 0)
+}
+
+/// Without what joins it to what came before, nor what is only said: «y luego», «por favor», «ya está».
+fn asked(mut s: Said<'_>) -> Said<'_> {
+    const JOINS: &[&str] = &["luego", "despues", "tambien", "ademas", "then", "also", "despres", "tambe", "depois", "tamen", "tambem", "gero"];
+    const SAID: &[&str] = &["gracias", "muchas gracias", "thanks", "thank you", "gracies", "moltes gracies", "grazas", "obrigado", "obrigada", "eskerrik asko", "si us plau", "mesedez", "ya", "ya esta", "nada mas", "eso es todo", "that's it", "that's all", "anda", "venga", "vale", "ok"];
+    loop {
+        let n = [HELLO, AND, JOINS].iter().filter_map(|all| s.first(all)).max().or_else(|| s.first(SAID).filter(|n| *n == s.plain.len()));
+        match n.filter(|n| *n > 0) {
+            Some(n) => s.cut(0, n),
+            None => return s,
+        }
+    }
 }
 
 /// «… y una alarma a las siete», with the verb of what came before.
@@ -852,6 +914,35 @@ mod tests {
             ("", Order::Ask),
         ] {
             assert_eq!(of(s), vec![one], "{s}");
+        }
+    }
+
+    #[test]
+    fn what_is_not_understood_is_not_lost() {
+        let rest = |t: &str| Order::Rest { text: t.into() };
+        for (s, all) in [
+            ("Enciende la linterna y pon m", vec![Order::Torch { on: true }, rest("Pon m")]),
+            ("Baja el volumen y dime qué tengo mañana", vec![Order::Volume { steps: -3 }, rest("Dime qué tengo mañana")]),
+            // (too long to be one order)
+            ("Sube el volumen y luego dime qué decidimos ayer sobre el viaje a Lisboa.", vec![Order::Volume { steps: 3 }, rest("Dime qué decidimos ayer sobre el viaje a Lisboa")]),
+            ("Pon una alarma a las siete y media, ¿qué tengo mañana?", vec![Order::Alarm { hour: 7, minute: 30 }, rest("¿Qué tengo mañana?")]),
+            ("Turn the volume down and tell me what's next", vec![Order::Volume { steps: -3 }, rest("Tell me what's next")]),
+            ("Puja el volum i digue'm què tinc demà", vec![Order::Volume { steps: 3 }, rest("Digue'm què tinc demà")]),
+            ("Pon música y dime qué tengo mañana", vec![Order::Media { what: MediaKey::Play }, rest("Dime qué tengo mañana")]),
+            // In the middle: what comes after it is done too, and it goes last.
+            ("Baja el volumen y dime qué tengo hoy y pon una alarma a las siete", vec![Order::Volume { steps: -3 }, Order::Alarm { hour: 7, minute: 0 }, rest("Dime qué tengo hoy")]),
+            ("Enciende la linterna, sube el volumen", vec![Order::Torch { on: true }, Order::Volume { steps: 3 }]),
+            // Nothing else was asked for.
+            ("Enciende la linterna y ya está, gracias", vec![Order::Torch { on: true }]),
+            ("Oye Quill, enciende la linterna, por favor, y gracias", vec![Order::Torch { on: true }]),
+            ("Enciende la linterna, ¿vale?", vec![Order::Torch { on: true }]),
+            ("Enciende la linterna, que no veo nada", vec![Order::Torch { on: true }]),
+            ("Pon un temporizador de una hora y diez minutos y sube el volumen", vec![Order::Timer { seconds: 4200 }, Order::Volume { steps: 3 }]),
+            // It may be one thing, or what it does would end the window: all of it is for Quill.
+            ("Pon música y velas en la lista de la fiesta", vec![Order::Ask]),
+            ("Apaga el wifi y dime qué tengo", vec![Order::Ask]),
+        ] {
+            assert_eq!(orders(s), all, "{s}");
         }
     }
 

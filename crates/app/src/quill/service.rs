@@ -177,9 +177,16 @@ pub struct Chat {
     pub meeting: Option<String>,
     /// Another device changed it while an answer was being written here.
     pub stale: bool,
+    /// One of its questions carries a text copied from another program, and its next ones read it again.
+    pub copied: bool,
 }
 
 impl Chat {
+    /// What its questions already carry that cannot give orders: another app's data, as what a tool of one returns.
+    fn taint(&self) -> folio_quill::tools::Taint {
+        if self.copied { folio_quill::tools::Taint::app() } else { folio_quill::tools::Taint::NONE }
+    }
+
     pub(crate) fn has(&self, turn: u64) -> bool {
         self.turns.iter().any(|t| t.id == turn)
     }
@@ -983,9 +990,12 @@ impl QuillHub {
         r
     }
 
-    /// The assistant asks, in its own conversation. Its turn, if it was sent.
-    pub(crate) fn ask_apart(&mut self, question: String, fresh: bool, cx: &mut Context<Self>) -> Option<u64> {
-        self.in_apart(fresh, |h| h.ask(question, Surface::Panel, cx).then(|| h.chat.turns.last().map(|t| t.id)).flatten())
+    /// The assistant asks, in its own conversation. `copied`: with a text of another program in it. Its turn, if it was sent.
+    pub(crate) fn ask_apart(&mut self, question: String, fresh: bool, copied: bool, cx: &mut Context<Self>) -> Option<u64> {
+        self.in_apart(fresh, |h| {
+            h.chat.copied |= copied;
+            h.ask(question, Surface::Panel, cx).then(|| h.chat.turns.last().map(|t| t.id)).flatten()
+        })
     }
 
     /// The assistant went away (the one that asked `turn`): what it was still answering goes on behind, as any other.
@@ -1100,6 +1110,7 @@ impl QuillHub {
             city: cx.try_global::<crate::prefs::PrefsGlobal>().and_then(|g| g.0.home_weather.place.as_ref().map(|p| p.name.clone())),
             pictures: self.painter().is_some(),
             tools: self.prefs.tools,
+            taint: self.chat.taint(),
             plan,
             plan_steps: carried.as_ref().map_or(0, Vec::len),
         };
@@ -1819,7 +1830,7 @@ impl QuillHub {
                     self.input(surface).update(cx, |f, cx| f.clear(cx));
                 }
             }
-            AfterConsent::Apart(q) => drop(self.ask_apart(q, false, cx)),
+            AfterConsent::Apart(q) => drop(self.ask_apart(q, false, false, cx)),
             AfterConsent::Test => self.setup_test(cx),
             AfterConsent::Inline | AfterConsent::Picture(super::draw::DrawThen::Page) => {}
             AfterConsent::Picture(super::draw::DrawThen::Chat(turn, key)) => self.draw_go(turn, key, cx),
@@ -2121,7 +2132,7 @@ async fn ask_thread(
     };
     let made = if agent_tools {
         // each use asked in the conversation
-        Ok(backend::copilot_with_tools(&setup, &host.external, bridge.as_ref().map(|b| b.link()), htx.clone(), cancel.clone()))
+        Ok(backend::copilot_with_tools(&setup, &host.external, bridge.as_ref().map(|b| b.link()), host.taint, htx.clone(), cancel.clone()))
     } else {
         backend::make_provider(&setup, &engine, &cancel, &mut step)
     };
@@ -2281,6 +2292,7 @@ async fn ask_thread(
     }
     let host_own = host.own;
     let host_city = host.city;
+    let taint = host.taint;
     let plan = host.plan;
     let chat_host = super::host::ChatHost {
         db: db.clone(),
@@ -2321,7 +2333,7 @@ async fn ask_thread(
             Some(h) => h,
             None => &mut no_tools,
         };
-        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, host_own, plan, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host_city, host, &cancel, &mut on_token, &mut on_event).await
+        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, host_own, plan, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host_city, taint, host, &cancel, &mut on_token, &mut on_event).await
     };
     // the grounded searches' pages are always listed with the answer (Google's terms), and its suggestions shown
     let native_name = local.as_ref().map_or(native_name, |h| h.web.native.clone());
@@ -2462,8 +2474,15 @@ mod tests {
                 as_it_was(h, cx);
                 h.running = None;
                 h.bg = None;
+                // a copied text is another app's data: for its question and for those that follow it, only in its conversation
+                h.in_apart(true, |h| h.chat.copied = true);
+                ask(h, "resume lo copiado", false, cx);
+                ask(h, "y ahora", false, cx);
+                assert_eq!(h.apart.as_ref().unwrap().taint(), folio_quill::tools::Taint::app());
+                assert!(!h.chat.taint().any());
                 // «Abrir en Folio»
                 let three = ask(h, "tres", true, cx);
+                assert!(!h.apart.as_ref().unwrap().taint().any());
                 h.leave_apart(Some(one)); // (the pill of before, that ends now)
                 h.show_apart(cx);
                 assert!(h.chat.has(three) && h.apart.is_none());

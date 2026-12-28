@@ -446,7 +446,7 @@ private fun Bar(a: Assistant, rig: Rig) {
                 a.mouth.on && a.tall(s) && a.turn?.card == null -> { Hint(tr("assist-tap-hush"), a::hush); Big("volume-x", tr("assist-hush"), onClick = a::hush) }
                 !a.tall(s) -> { Two(a.words, a.turn?.working ?: tr("mobile-assist-moment")); Shut(a) }
                 a.talk.busy && a.turn?.card == null -> { Hint(a.turn?.working ?: tr("mobile-assist-moment")); Shut(a) }
-                a.turn?.card != null -> { Hint(tr("assist-say-or-tap")); Mic(a, true) }
+                a.turn?.card != null -> { Hint(tr(if (a.turn?.card?.forever == true) "assist-by-button" else "assist-say-or-tap")); Mic(a, true) }
                 else -> { Hint(tr("assist-ask-else"), a::type0); Mic(a) }
             }
             is Seen.Done -> { Two(s.title, s.sub); s.undo?.let { Small(it.name) { a.undo(s) } } ?: Mic(a, quiet = true) }

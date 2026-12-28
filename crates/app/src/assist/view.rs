@@ -101,7 +101,7 @@ pub struct Pill {
     /// A conversation of its own was begun.
     begun: bool,
     /// Quill was busy with another question: this one waits.
-    waiting: Option<String>,
+    waiting: Option<(String, bool)>,
     /// It has to be allowed before it goes out of the computer.
     consent: bool,
     copied: Option<String>,
@@ -439,9 +439,9 @@ impl Pill {
                 let peek: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
                 self.copied = Some(if peek.chars().count() > PEEK { peek.chars().take(PEEK).chain(['…']).collect() } else { peek });
                 let text: String = text.chars().take(COPIED).collect();
-                self.ask(format!("{ask}\n\n{text}"), cx);
+                self.ask(format!("{ask}\n\n{text}"), true, cx);
             }
-            Do::Ask(said) => self.ask(said, cx),
+            Do::Ask(said) => self.ask(said, false, cx),
             Do::Reach(r) => drop(self.with_hub(cx, |h, cx| h.change_prefs(|p| folio_quill::reach::put(&mut p.reach, r), cx))),
             Do::Here(who, by) => likes::change(cx, |l| {
                 l.here.insert(who, by);
@@ -662,7 +662,8 @@ impl Pill {
         self.hub.as_ref()?.read(cx).turn(self.turn?)
     }
 
-    fn ask(&mut self, q: String, cx: &mut Context<Self>) {
+    /// `copied`: with a text of another program in it.
+    fn ask(&mut self, q: String, copied: bool, cx: &mut Context<Self>) {
         let Some(h) = self.hub.clone() else { return self.brain.shut() };
         let hub = h.read(cx);
         if hub.nb.is_none() || hub.locked {
@@ -676,7 +677,7 @@ impl Pill {
             match self.turn_of(cx).is_some_and(|t| matches!(t.state, TurnState::Working(_) | TurnState::Streaming)) {
                 true => h.update(cx, |h, cx| h.cancel(cx)),
                 false => {
-                    self.waiting = Some(q);
+                    self.waiting = Some((q, copied));
                     self.brain.seen = Seen::Thinking;
                     return;
                 }
@@ -686,7 +687,7 @@ impl Pill {
         let fresh = !std::mem::replace(&mut self.begun, true);
         self.told = false;
         self.scroll.set_offset(point(px(0.), px(0.)));
-        self.turn = h.update(cx, |h, cx| h.ask_apart(q, fresh, cx));
+        self.turn = h.update(cx, |h, cx| h.ask_apart(q, fresh, copied, cx));
         if self.turn.is_none() {
             if !h.read(cx).consent.as_ref().is_some_and(|c| matches!(c.then, AfterConsent::Apart(_))) {
                 return self.brain.nobody();
@@ -735,9 +736,8 @@ impl Pill {
             // (from the window, which is not here)
             cx.defer(move |cx| super::with_pill(cx, move |window, cx| drop(me.update(cx, |this, cx| this.heard(heard, window, cx)))));
         }
-        if self.waiting.is_some() && !h.read(cx).busy() {
-            let q = self.waiting.take().unwrap_or_default();
-            self.ask(q, cx);
+        if let Some((q, copied)) = self.waiting.take_if(|_| !h.read(cx).busy()) {
+            self.ask(q, copied, cx);
         }
         let Some(t) = self.turn_of(cx) else { return cx.notify() };
         let card = live(t).map(|(_, body)| match body {
