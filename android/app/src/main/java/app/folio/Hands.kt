@@ -16,7 +16,6 @@ import android.location.Location
 import android.location.LocationManager
 import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
@@ -223,8 +222,11 @@ interface Heard {
  * [mine]: from Android 13 on, Folio opens the microphone and hands the sound over (`EXTRA_AUDIO_SOURCE`), so that nothing
  * beeps but its own sounds. Not all the recognisers take it: where it is not read, it goes back to the usual way and
  * says so in [gaveUp].
+ *
+ * [first]: what was already being said when it was opened («Oye Quill, pon…»), with what goes on being said. [clean] takes off what is
+ * not of the order: while nothing is left, nothing has been said. [waits]: how long it is waited for.
  */
-class Voice(private val c: Context, private val tongue: String, private val ears: Heard, mine: Boolean = false, private val gaveUp: () -> Unit = {}) : RecognitionListener {
+class Voice(private val c: Context, private val tongue: String, private val ears: Heard, mine: Boolean = false, private val gaveUp: () -> Unit = {}, private var first: Sound? = null, private val waits: Long = 8000, private val clean: (String) -> String = { it }) : RecognitionListener {
     private var r: SpeechRecognizer? = null
     private var within = within(c)
     private var own = mine && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -233,11 +235,18 @@ class Voice(private val c: Context, private val tongue: String, private val ears
     private var last = ""
     /** Something was said near the microphone. */
     private var noise = false
+    /** It was given what had been said before. */
+    private var given = false
 
     fun start() {
         stop()
         last = ""
         noise = false
+        val said = first
+        first = null
+        // The recogniser will want the microphone for itself.
+        if (!own) said?.end()
+        given = own && said != null
         if (!within && !SpeechRecognizer.isRecognitionAvailable(c)) return ears.failed()
         r = runCatching { if (within && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) SpeechRecognizer.createOnDeviceSpeechRecognizer(c) else SpeechRecognizer.createSpeechRecognizer(c) }.getOrNull()?.also {
             it.setRecognitionListener(this)
@@ -246,7 +255,7 @@ class Voice(private val c: Context, private val tongue: String, private val ears
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, tongue)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            if (own && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) mic = Mic.open { l -> main.post { if (mic != null) { if (l > .45f) noise = true; ears.loud(l) } } }?.also { m ->
+            if (own && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) mic = Mic.open(said) { l -> main.post { if (mic != null) { if (l > .45f) noise = true; ears.loud(l) } } }?.also { m ->
                 i.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, m.out)
                     .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                     .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
@@ -256,13 +265,15 @@ class Voice(private val c: Context, private val tongue: String, private val ears
         }
         if (r == null) ears.failed()
         // Whatever it does, a silence this long is the end.
-        else if (mic != null) main.postDelayed(silence, 8000)
+        else if (mic != null) main.postDelayed(silence, waits)
     }
 
     /** No more is said: what there is, now. */
     fun finish() { main.removeCallbacks(silence); if (mic != null) shutMic() else r?.stopListening() }
 
     fun stop() {
+        first?.end()
+        first = null
         main.removeCallbacks(silence)
         main.removeCallbacks(unread)
         shutMic()
@@ -281,13 +292,13 @@ class Voice(private val c: Context, private val tongue: String, private val ears
     private fun best(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
 
     override fun onPartialResults(b: Bundle?) {
-        val t = best(b)
+        val t = clean(best(b))
         if (t.isEmpty() || t == last) return
         last = t
         ears.part(t)
         if (mic != null) { main.removeCallbacks(silence); main.postDelayed(silence, 1400) }
     }
-    override fun onResults(b: Bundle?) { main.removeCallbacks(silence); shutMic(); best(b).ifBlank { last }.let { if (it.isBlank()) ears.nothing() else ears.said(it) } }
+    override fun onResults(b: Bundle?) { main.removeCallbacks(silence); shutMic(); clean(best(b)).ifBlank { last }.let { if (it.isBlank()) ears.nothing() else ears.said(it) } }
     override fun onRmsChanged(db: Float) { if (mic == null) ears.loud(((db + 2f) / 12f).coerceIn(0f, 1f)) }
     override fun onError(code: Int) {
         val gave = own
@@ -300,7 +311,7 @@ class Voice(private val c: Context, private val tongue: String, private val ears
         if (code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
             if (last.isNotBlank()) return ears.said(last)
             // It was spoken and not a word came: perhaps it does not listen to what it is handed. Another time, the usual way.
-            if (gave && noise) { own = false; gaveUp() }
+            if (gave && noise && !given) { own = false; gaveUp() }
             ears.nothing()
         } else ears.failed()
     }
@@ -318,7 +329,7 @@ class Voice(private val c: Context, private val tongue: String, private val ears
 }
 
 /** The microphone, poured into a pipe. Nothing of it stays. */
-private class Mic(private val a: AudioRecord, val out: ParcelFileDescriptor, private val into: ParcelFileDescriptor, private val loud: (Float) -> Unit) {
+class Mic private constructor(private val a: Sound, val out: ParcelFileDescriptor, private val into: ParcelFileDescriptor, private val loud: (Float) -> Unit) {
     @Volatile private var on = true
     @Volatile private var given = 0L
     /** Whether somebody takes what is given: if not, it stops when the pipe is full. */
@@ -328,9 +339,8 @@ private class Mic(private val a: AudioRecord, val out: ParcelFileDescriptor, pri
         runCatching {
             ParcelFileDescriptor.AutoCloseOutputStream(into).use { o ->
                 val b = ByteArray(PIECE)
-                a.startRecording()
                 while (on) {
-                    val n = a.read(b, 0, b.size)
+                    val n = a.read(b)
                     if (n <= 0) break
                     var sum = 0.0
                     for (i in 0 until n - 1 step 2) { val s = ((b[i + 1].toInt() shl 8) or (b[i].toInt() and 0xFF)).toDouble(); sum += s * s }
@@ -341,8 +351,7 @@ private class Mic(private val a: AudioRecord, val out: ParcelFileDescriptor, pri
                 }
             }
         }
-        runCatching { a.stop() }
-        a.release()
+        a.end()
     }
 
     fun end() {
@@ -357,11 +366,9 @@ private class Mic(private val a: AudioRecord, val out: ParcelFileDescriptor, pri
         private const val ROOM = 8192
         private const val F_SETPIPE_SZ = 1031
 
-        @SuppressLint("MissingPermission")
-        fun open(loud: (Float) -> Unit): Mic? = runCatching {
-            val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), PIECE * 8)
-            val a = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
-            if (a.state != AudioRecord.STATE_INITIALIZED) { a.release(); return null }
+        /** [from]: instead of the microphone. */
+        fun open(from: Sound? = null, loud: (Float) -> Unit): Mic? = runCatching {
+            val a = from ?: AudioSound.open(MediaRecorder.AudioSource.VOICE_RECOGNITION, PIECE * 8)?.also { it.start() } ?: return null
             val (out, into) = ParcelFileDescriptor.createPipe()
             // Small, to know soon whether it is read.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) runCatching { Os.fcntlInt(into.fileDescriptor, F_SETPIPE_SZ, ROOM) }

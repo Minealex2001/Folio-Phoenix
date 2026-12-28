@@ -741,6 +741,7 @@ fun AssistantSettings(phone: Phone) {
     var web by remember { mutableStateOf<QuillWeb?>(null) }
     LaunchedEffect(looked, phone.synced.now) { phone.call(f = { quillWeb() }, then = { web = it }) }
     Screen(tr("mobile-assist"), phone::goBack) {
+        OyeCard(app, looked)
         Heading(tr("assist-set-voice"))
         Card {
             val alouds = listOf("spoken", "always", "never")

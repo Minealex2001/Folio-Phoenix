@@ -92,17 +92,31 @@ Una ventana propia (`WindowKind::PopUp`) con la píldora de la maqueta; abajo en
 - **Ordenador**: hecho y visto en Linux (X11, Xvfb con y sin compositor), con órdenes, voz y proveedor de mentira. Windows y macOS, solo compila. Sin probar: micrófono,
   voz y WhatsApp de verdad, y Wayland con un compositor. La ciudad es la de «El tiempo».
 
-### «Oye Quill»: medido (2026-12-28), sin enlazar a ningún ajuste
+### «Oye Quill»: medido (2026-12-28)
 
 Motor en `folio_meeting::wake` (tres ficheros, 26,5 MB; en el ordenador, dentro del trabajador de reuniones, protocolo 10). Cifras, modelo y licencia en
 `crates/meeting/eval/2026-12-28/oye-quill.md`. Con voces sintéticas que no se usaron para ajustarlo: 66 % sola, 90 % con una orden detrás; 0,7 falsos avisos por
-hora de lectura en español. No llega al 85 % puesto como mínimo: decide el dueño. Windows, macOS y Android, sin compilar.
+hora de lectura en español. No llega al 85 % puesto como mínimo; el dueño, con las cifras
+delante, lo quiere como un ajuste normal, apagado de serie.
 
-Android, investigado y sin probar en un teléfono: servicio en primer plano de tipo `microphone`, encendido con Folio a la vista y con «Parar» en su notificación.
-- No arranca solo tras reiniciar (14+): lo enciende una notificación que se toca
-  ([restricciones](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)).
-- Abrir la ventana desde el fondo pide `SYSTEM_ALERT_WINDOW`, que el papel de asistente concede desde Android 12
-  ([documentación](https://developer.android.com/guide/components/activities/background-starts)); en 10 y 11 hay que pedirlo.
-- El punto del micrófono se ve siempre (12+). En una llamada, o si otra aplicación visible graba, se oye silencio
-  ([micrófono compartido](https://developer.android.com/media/platform/sharing-audio-input)); en Android 9, no ofrecerlo.
+**En Android** (2026-12-28; `Oye.kt`, `ui/Oye.kt`, `crates/mobile/src/wake.rs`): Ajustes › Asistente del teléfono › «Oye Quill», apagado de serie y solo de ese
+teléfono. Sin probar en un teléfono y sin compilar todavía para arm64 (lo hace la CI).
+
+- **Encenderlo** pide el micrófono y baja el modelo (27 MB, comprobado; se puede cancelar y reintentar). La misma ficha dice lo que falte: que Quill sea el asistente o
+  abrirse sobre otras aplicaciones (`SYSTEM_ALERT_WINDOW`). Según el código de AOSP, esto último va con el papel de asistente desde Android 12; en 10 y 11 se pide siempre, y
+  en los demás si no está. Android 9 no lo ofrece: allí el micrófono es de una sola aplicación.
+- **`OyeService`**, servicio en primer plano de tipo `microphone` con un aviso callado y «Parar» (que lo apaga). Solo empieza con Folio delante o al tocar su aviso: tras
+  reiniciar o actualizar queda ese aviso
+  ([restricciones](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start#wiu-restrictions)). Si Android lo cierra, vuelve al abrir Folio.
+- **De quién es el micrófono:** las reuniones, el dictado y la ventana de Quill lo piden con `Oye.hold`, y él lo suelta y vuelve solo. Con una llamada u otra aplicación
+  grabando, Android le da silencio ([micrófono compartido](https://developer.android.com/media/platform/sharing-audio-input)); el aviso lo dice.
+- **Al oírla** abre `AssistActivity` y le da lo dicho desde la frase (`Tail`, cuatro segundos en memoria y lo que siga), que va por el tubo de `Voice`. Lo que quede de la frase
+  lo quita `after_phrase`. Si el reconocedor no admite el sonido de Folio, la ventana escucha de nuevo y **esa orden hay que repetirla**. Si nadie dice nada en unos
+  segundos, se cierra en silencio. Con el teléfono bloqueado, lo mismo que con el botón, y enciende la pantalla.
+- **Batería, calculada y no medida:** en silencio solo se mide el volumen, pero el teléfono no puede dormirse. Con los valores de ejemplo de Android (3 mA dormido, 50 mA
+  más despierto; [tabla](https://source.android.com/docs/core/power/values)) son hasta 1.200 mAh al día, una cuarta parte de una batería de 5.000 mAh. Un teléfono de hoy
+  debería gastar menos: hay que medirlo.
+- **APK:** sherpa-onnx ya iba para los hablantes y su biblioteca trae ya el detector de frases (mirado en la de arm64): no añade ninguna.
+- **Play Protect:** no nombra ninguno de los permisos nuevos; el manifiesto fusionado no tiene ninguno de los que mira `tools/ci/android-signed.sh`.
 - `VoiceInteractionService` solo sustituye al reconocedor del teléfono en Android 10 y 11; desde 12 sería la vía para escuchar tras reiniciar sin tocar nada.
+- **Probado** en el ordenador: el bucle con un micrófono de mentira (`OyeTest`), la ficha (`Pictures.assistant_oye`) y la ventana (`Pictures.assistant`).

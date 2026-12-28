@@ -29,6 +29,8 @@
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- «Oye Quill»: its window opens from behind. From Android 12 on it comes with being the assistant of the phone. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- DeX and ChromeOS, with a mouse. -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
@@ -228,6 +230,10 @@
             android:name=".Recorder"
             android:exported="false"
             android:foregroundServiceType="microphone|dataSync" />
+        <service
+            android:name=".OyeService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <receiver android:name=".Tick" android:exported="false" />
         <receiver android:name=".Wake" android:exported="false">
             <intent-filter>

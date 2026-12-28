@@ -4,7 +4,8 @@ Código medido: `folio_meeting::wake` con `examples/wake.rs`, el mismo que usar�
 micrófono. **Ninguna persona ha probado la frase todavía.**
 
 **Conclusión: no llega al listón** (85 % oído en limpio y como mucho 1 falsa alarma por hora de habla). Con voces y frases que no se usaron para
-ajustar oye el 82 % (90 % si sigue una orden, 66 % la frase suelta) y se despierta con frases parecidas. No está enlazado a ningún ajuste.
+ajustar oye el 82 % (90 % si sigue una orden, 66 % la frase suelta) y se despierta con frases parecidas. El dueño, con estas cifras, decidió ofrecerlo como un ajuste
+normal, apagado de serie (2026-12-28).
 
 ## Oído, con voces y frases reservadas
 

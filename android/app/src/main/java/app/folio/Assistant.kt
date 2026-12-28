@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -36,6 +37,7 @@ import app.folio.core.QuillReach
 import app.folio.core.QuillTurn
 import app.folio.core.QuillWeb
 import app.folio.core.Via
+import app.folio.core.afterPhrase
 import app.folio.core.cityNear
 import app.folio.core.orders
 import app.folio.core.reply
@@ -166,8 +168,21 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
 
     // -- hearing
 
+    /** «Oye Quill» opened it, and nothing else has been said yet: since when. */
+    private var called = 0L
+
+    /** It was opened by the phrase: [first] is what was being said. */
+    fun called(first: Sound) {
+        called = SystemClock.elapsedRealtime()
+        if (likes.ownMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return listen(first = first)
+        // This phone's recogniser takes no sound but its own: what is said is heard from now on.
+        first.end()
+        scope.launch { app.oye.settle(); play(Chime.Listen); listen(silent = true) }
+    }
+
     /** [on]: what there is stays, and what is said goes with it. */
-    fun listen(on: Boolean = false) {
+    fun listen(on: Boolean = false, first: Sound? = null, silent: Boolean = false) {
+        if (first == null && !silent) called = 0L
         later?.cancel()
         voice?.stop()
         mouth.hush()
@@ -176,12 +191,14 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         if (!on) waits = null
         val stays = if (on) kept ?: seen.takeIf { tall(it) } else null
         window.need(Manifest.permission.RECORD_AUDIO) { may ->
-            if (!may) return@need type(tr("mobile-assist-no-mic"))
+            if (!may) { first?.end(); return@need type(tr("mobile-assist-no-mic")) }
             kept = stays
             seen = Seen.Listening
-            play(Chime.Listen)
+            if (!silent) play(Chime.Listen)
             focus.take(true)
-            voice = Voice(app, tongueOf(app), this, likes.ownMic) { likes.ownMic(false) }.also { it.start() }
+            val f = called != 0L
+            // What it opened with is only known to begin by the phrase the first time.
+            voice = Voice(app, tongueOf(app), this, likes.ownMic, { likes.ownMic(false) }, first, if (f) PATIENCE else 8000) { if (f) afterPhrase(it) else it }.also { it.start() }
         }
     }
 
@@ -192,6 +209,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         private set
 
     fun type(because: String? = null) {
+        called = 0L
         later?.cancel()
         deaf()
         mouth.hush()
@@ -210,7 +228,12 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         words = text
         if (likes.sendAtEnd) hear(text, true) else type()
     }
-    override fun nothing() { if (seen == Seen.Listening) quiet() }
+    override fun nothing() {
+        if (seen != Seen.Listening) return
+        if (called == 0L) return quiet()
+        // The phrase alone, and the order comes now; or it was not said, and it goes as it came.
+        if (SystemClock.elapsedRealtime() - called < PATIENCE) listen(silent = true) else close()
+    }
     override fun failed() { if (seen == Seen.Listening) type(tr("mobile-assist-no-voice")) }
 
     /** Nobody speaks: what there was goes on being there. */
@@ -237,6 +260,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         if (t.isEmpty()) return
         later?.cancel()
         deaf()
+        called = 0L
         spoke = spoken
         words = t
         val w = waits
@@ -698,6 +722,8 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
     }
 
     companion object {
+        /** How long an order is waited for after the phrase. */
+        private const val PATIENCE = 5000L
         fun iconOf(v: Via) = when (v) { Via.WHATS_APP -> "message-square"; Via.SMS -> "smartphone"; Via.TELEGRAM -> "send"; Via.SHARE -> "external-link" }
         fun nameOf(v: Via) = tr(when (v) { Via.WHATS_APP -> "assist-via-whatsapp"; Via.SMS -> "assist-via-sms"; Via.TELEGRAM -> "assist-via-telegram"; Via.SHARE -> "assist-via-other" })
 
@@ -754,12 +780,16 @@ class AssistActivity : ComponentActivity(), Stage {
         val app = application as FolioPhone
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) setShowWhenLocked(true)
         app.helping = true
+        app.oye.hold(HOLD, true)
+        val first = app.oye.take()
+        // With the phone on the table and its screen off: as the button would.
+        if (first != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) setTurnScreenOn(true)
         a = Assistant(app, lifecycleScope, this)
         // The core first: it is what speaks the person's language.
         lifecycleScope.launch {
             withContext(app.calls) { app.folio; app.speak() }
             setContent { FolioTheme(app.likes) { AssistantWindow(a) } }
-            a.listen()
+            if (first != null) a.called(first) else { app.oye.settle(); a.listen() }
         }
     }
 
@@ -778,6 +808,7 @@ class AssistActivity : ComponentActivity(), Stage {
     override fun onDestroy() {
         super.onDestroy()
         a.end()
+        (application as FolioPhone).oye.hold(HOLD, false)
     }
 
     override val locked get() = getSystemService(KeyguardManager::class.java).isDeviceLocked
@@ -803,4 +834,6 @@ class AssistActivity : ComponentActivity(), Stage {
     override fun buzz(what: Chime) {
         window.decorView.performHapticFeedback(if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || what == Chime.Listen) HapticFeedbackConstants.VIRTUAL_KEY else if (what == Chime.Done) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT)
     }
+
+    private companion object { const val HOLD = "window" }
 }

@@ -46,6 +46,7 @@ mod team;
 mod shelf;
 mod undo;
 mod voices;
+mod wake;
 mod update;
 mod widgets;
 
@@ -61,6 +62,7 @@ pub use team::{Crew, CrewBook, CrewCould, CrewEvent, CrewOwn, Duty, Enter};
 pub use settings::{Setting, SettingClash, SettingSaid, SettingsNow, Whose};
 pub use shelf::Shelved;
 pub use talk::{Remark, Spoken, Talk};
+pub use wake::{WakeEar, WakeModel, after_phrase};
 pub use update::{Checked, Fetching, NewVersion, Updates};
 pub use widgets::{BoardAt, NotebookHere};
 pub use pdf::{Pdf, PdfBox, PdfHit, PdfMarks, PdfPick, PdfPicture, PdfSize};

@@ -158,12 +158,16 @@ mod engine {
         open: Option<Open>,
         /// Frames to ignore after it has been said.
         deaf: u32,
+        /// Samples from about where the phrase ends to the end of what had been fed when it was heard.
+        end: usize,
     }
 
     struct Open {
         stream: OnlineStream,
         /// Not given yet: its loudness is told by what comes next ([`AHEAD`]).
         wait: VecDeque<f32>,
+        /// Samples since its start, those that wait too.
+        fed: usize,
         voiced: u32,
         quiet: u32,
     }
@@ -190,7 +194,7 @@ mod engine {
             // it asks for one; the streams add theirs to it, so it is one that nobody says
             c.keywords_buf = Some("θ x θ x θ x θ x :0.1 #0.99 @-".into());
             let spotter = KeywordSpotter::create(&c).ok_or("wake phrase: the model could not be loaded")?;
-            let mut w = Self { spotter, full: String::new(), cut: String::new(), near: 0.0, gate: Gate::new(), rest: Vec::new(), last: VecDeque::with_capacity(LAST + FRAME), open: None, deaf: 0 };
+            let mut w = Self { spotter, full: String::new(), cut: String::new(), near: 0.0, gate: Gate::new(), rest: Vec::new(), last: VecDeque::with_capacity(LAST + FRAME), open: None, deaf: 0, end: 0 };
             w.set_sensitivity(sensitivity);
             Ok(w)
         }
@@ -199,6 +203,12 @@ mod engine {
             let (full, cut, near) = tuning(s);
             (self.full, self.cut, self.near) = (list(&FULL, full), list(&CUT, cut), near);
             self.reset();
+        }
+
+        /// How long ago (samples) the «i» of the phrase that has just been heard began, where to cut for hearing only what comes after: Whisper writes the whole phrase as
+        /// anything («puede que…»), and what is left of it here, as nothing.
+        pub fn end(&self) -> usize {
+            self.end
         }
 
         /// Forget what was being heard (another application had the microphone, Quill was talking…).
@@ -217,9 +227,15 @@ mod engine {
             let mut said = false;
             let mut frames = rest.chunks_exact(FRAME);
             for f in &mut frames {
+                if said {
+                    self.end += FRAME;
+                }
                 said |= self.frame(f);
             }
             self.rest = frames.remainder().to_vec();
+            if said {
+                self.end += self.rest.len();
+            }
             said
         }
 
@@ -236,10 +252,12 @@ mod engine {
                 None => {
                     let stream = self.spotter.create_stream_with_keywords(&self.full);
                     let from = self.last.len().saturating_sub(BEFORE);
-                    self.open = Some(Open { stream, wait: self.last.range(from..).copied().collect(), voiced: 1, quiet: 0 });
+                    let wait: VecDeque<f32> = self.last.range(from..).copied().collect();
+                    self.open = Some(Open { stream, fed: wait.len(), wait, voiced: 1, quiet: 0 });
                 }
                 Some(o) => {
                     o.wait.extend(f);
+                    o.fed += f.len();
                     if o.wait.len() > AHEAD + 10 * FRAME {
                         let g = gain(self.gate.usual);
                         let x: Vec<f32> = o.wait.drain(..o.wait.len() - AHEAD).map(|s| s * g).collect();
@@ -254,8 +272,10 @@ mod engine {
             }
             let o = self.open.as_ref().unwrap();
             let (at_pause, close) = (o.quiet == PAUSE && o.voiced >= VOICED, o.quiet >= CLOSE);
-            let said = self.spot(&o.stream).is_some() || at_pause && self.cut_short();
-            if said {
+            let ended = self.spot(&o.stream).map(|t| o.fed.saturating_sub((t.1 * RATE as f32) as usize)).or_else(|| if at_pause { self.cut_short() } else { None });
+            let said = ended.is_some();
+            if let Some(e) = ended {
+                self.end = e;
                 (self.open, self.deaf) = (None, 150);
                 self.last.clear();
             } else if close {
@@ -264,19 +284,22 @@ mod engine {
             said
         }
 
-        /// Runs what there is to run; when the last sound of a phrase was, if one was said.
-        fn spot(&self, s: &OnlineStream) -> Option<f32> {
+        /// Runs what there is to run; when the last sound of a phrase was, if one was said, and the «i» of [`FULL`]
+        /// (its «l» is often told much later, from another word).
+        fn spot(&self, s: &OnlineStream) -> Option<(f32, f32)> {
             while self.spotter.is_ready(s) {
                 self.spotter.decode(s);
                 if let Some(r) = self.spotter.get_result(s).filter(|r| !r.keyword.is_empty()) {
-                    return Some(r.timestamps.last().copied().unwrap_or(0.0));
+                    let (t, n) = (&r.timestamps, r.timestamps.len());
+                    let at = |i: usize| t.get(i).copied().unwrap_or(0.0);
+                    return Some((at(n.saturating_sub(1)), at(n.saturating_sub(2))));
                 }
             }
             None
         }
 
-        /// Step 3: the voice has just stopped.
-        fn cut_short(&self) -> bool {
+        /// Step 3: the voice has just stopped. How long ago (samples) its last sound was.
+        fn cut_short(&self) -> Option<usize> {
             let s = self.spotter.create_stream_with_keywords(&self.cut);
             let mut x: Vec<f32> = self.last.iter().copied().collect();
             let g = gain(x.chunks(FRAME).map(crate::dsp::rms).fold(0.0, f32::max));
@@ -285,7 +308,7 @@ mod engine {
             s.accept_waveform(RATE as i32, &vec![0.0; RATE / 2]);
             s.input_finished();
             let quiet_from = (x.len().saturating_sub(PAUSE as usize * FRAME)) as f32 / RATE as f32;
-            self.spot(&s).is_some_and(|t| t + self.near >= quiet_from)
+            self.spot(&s).filter(|t| t.0 + self.near >= quiet_from).map(|t| x.len().saturating_sub((t.0 * RATE as f32) as usize))
         }
     }
 }

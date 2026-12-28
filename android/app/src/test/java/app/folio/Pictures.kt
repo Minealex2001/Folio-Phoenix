@@ -83,6 +83,7 @@ import app.folio.core.Spoken
 import app.folio.core.Talk
 import app.folio.core.TaskAct
 import app.folio.core.TaskPick
+import app.folio.core.WakeModel
 import app.folio.core.WriterState
 import app.folio.core.fell
 import app.folio.core.tr
@@ -2019,6 +2020,23 @@ class Pictures {
         assertEquals(Seen.Listening, a.seen)
         see("hear", Mode.Listen)
 
+        // «Oye Quill»: the order that comes after it, or nothing at all.
+        val gone = closed
+        val quiet = object : Sound { var ended = false; override fun read(b: ByteArray) = -1; override fun end() { ended = true } }
+        screen.runOnUiThread { a.called(quiet) }
+        until("it listens") { a.seen == Seen.Listening }
+        assertTrue("this recogniser opens the microphone itself", quiet.ended)
+        screen.runOnUiThread { a.nothing() }
+        until("the phrase alone: it goes on listening") { a.seen == Seen.Listening }
+        screen.runOnUiThread { a.said("pon un temporizador de cinco minutos") }
+        until("it does it") { done()?.title == "5:00" }
+        assertEquals(gone, closed)
+        screen.runOnUiThread { a.called(quiet) }
+        until("it listens") { a.seen == Seen.Listening }
+        pass(6000)
+        screen.runOnUiThread { if (closed == gone) a.nothing() }
+        until("it was not said: it goes as it came") { closed == gone + 1 }
+
         // What is done with the phone.
         hear("Enciende la linterna")
         assertEquals(tr("mobile-assist-torch-on"), done()?.title)
@@ -2156,6 +2174,73 @@ class Pictures {
     }
 
     /** The assistant as it speaks, thinks and asks to look on the internet: in both themes, with large letters, on a tablet and still. */
+    /** «Oye Quill» in the settings: each thing it lacks, and listening. */
+    @Test
+    fun assistant_oye() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val all = 26_539_304uL
+        var m = WakeModel(true, all, 0uL, false, false, null)
+        app.oye.reads = { m }
+        val roles = org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.role.RoleManager::class.java))
+        roles.addAvailableRole(android.app.role.RoleManager.ROLE_ASSISTANT)
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false)
+        fun look() { screen.runOnUiThread { screen.activity.setContent { androidx.compose.runtime.key(Any()) { FolioTheme(phone.likes) { AssistantSettings(phone) } } } }; rest(1200) }
+        fun services() = generateSequence { org.robolectric.Shadows.shadowOf(app).nextStartedService }.count { it.component?.className == OyeService::class.java.name }
+        services()
+        assertFalse("it comes switched off", app.likes.oye)
+        look()
+        snap("assist-oye-off")
+        app.likes.oye(true)
+        m = WakeModel(true, all, all * 2uL / 5uL, false, true, null)
+        look()
+        assertEquals(Oye.Lack.Model, app.oye.lacks())
+        screen.onNodeWithText(trOf("mobile-ear-coming", "part" to 39)).assertExists()
+        snap("assist-oye-coming")
+        m = WakeModel(true, all, all * 2uL / 5uL, false, false, "No hay conexión")
+        look()
+        screen.onNodeWithText(tr("mobile-retry")).assertExists()
+        snap("assist-oye-failed")
+        m = WakeModel(true, all, all, true, false, null)
+        look()
+        assertEquals(Oye.Lack.Role, app.oye.lacks())
+        snap("assist-oye-role")
+        roles.addHeldRole(android.app.role.RoleManager.ROLE_ASSISTANT)
+        look()
+        assertEquals(Oye.Lack.Window, app.oye.lacks())
+        snap("assist-oye-window")
+        assertEquals("nothing listens before all of it is there", 0, services())
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true)
+        look()
+        assertEquals(null, app.oye.lacks())
+        assertEquals("now it does", 1, services())
+        app.oye.tell(Oye.At.Listening)
+        rest()
+        snap("assist-oye-on")
+        app.likes.theme("light")
+        org.robolectric.RuntimeEnvironment.setFontScale(1.7f)
+        screen.runOnUiThread { screen.activity.onConfigurationChanged(android.content.res.Configuration(app.resources.configuration).apply { fontScale = 1.7f }) }
+        app.oye.tell(Oye.At.Deaf)
+        look()
+        snap("assist-oye-deaf-large")
+        app.likes.theme("dark")
+
+        // The phone starts again: a notice, and nothing listens until it is touched.
+        app.oye.tell(Oye.At.Off)
+        rest()
+        services()
+        app.oye.remind()
+        rest()
+        val notices = org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+        assertEquals(tr("assist-oye-asleep"), notices.getNotification(OyeService.ID).extras.getString(android.app.Notification.EXTRA_TITLE))
+        assertEquals("not by itself", 0, services())
+        screen.runOnUiThread { app.oye.turn(false) }
+        rest()
+        assertEquals(null, notices.getNotification(OyeService.ID))
+    }
+
     @Test
     fun assistant_looks() {
         val app = screen.activity.application as FolioPhone

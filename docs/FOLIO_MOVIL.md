@@ -377,6 +377,8 @@ Maqueta: `crates/ui/mockup/asistente/index.html`. Quill se abre con el botón de
   aplicación está y lo admite, Gemini.
 - **Bloqueado:** nada de las notas ni de los contactos; solo el teléfono y, si se deja encendido, apuntar.
 - **Libreta:** la que está abierta en Folio o la última; con contraseña y cerrada, pide abrir Folio.
+- **«Oye Quill»** (2026-12-28, apagado de serie): `Oye.kt`; cómo va, lo que gasta y lo que falta por probar, en `docs/ASISTENTE.md`. Quien abra el micrófono en Folio
+  lo dice con `app.oye.hold(quién, true)` y lo suelta con `false`. En Robolectric el micrófono no espera nunca: en las pruebas, un `Sound` de mentira.
 - **Probado** con capturas (`Pictures.assistant`, `Pictures.rig`), `ChimesTest` y pruebas del núcleo. **Sin probar en un teléfono:** el botón
   lateral de Samsung, el micrófono propio, la voz y sus palabras marcadas, los sonidos y la vibración, el SMS, WhatsApp y Telegram de
   verdad, la ubicación, el teléfono bloqueado y la fluidez.

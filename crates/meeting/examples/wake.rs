@@ -45,7 +45,7 @@ fn main() {
             y.extend(room(20_000));
         }
         let t0 = std::time::Instant::now();
-        let said: Vec<String> = y.chunks(1_600).enumerate().filter_map(|(i, c)| w.feed(c).then(|| format!("{:.1}", (i + 1) as f32 / 10.0))).collect();
+        let said: Vec<String> = y.chunks(1_600).enumerate().filter_map(|(i, c)| w.feed(c).then(|| format!("{:.1} (from {:.1})", (i + 1) as f32 / 10.0, (i + 1) as f32 / 10.0 - w.end() as f32 / 16_000.0))).collect();
         took += t0.elapsed();
         secs += y.len() as f64 / 16_000.0;
         println!("{p}\t{}", said.join(" "));
