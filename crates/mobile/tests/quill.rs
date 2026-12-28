@@ -440,8 +440,9 @@ fn the_memory_is_seen_and_mended() {
 fn the_web_is_off_until_it_is_chosen() {
     let p = phone();
     let w = p.folio.quill_web();
-    assert!(!w.on && w.engine.is_none() && w.engines[0].id.is_none() && w.engines.len() > 5);
-    // Off, it has nothing to look with.
+    assert!(!w.on && !w.asked && w.engine.is_none() && w.engines[0].id.is_none() && w.engines.len() > 5);
+    // Off, it has nothing to look with (undecided it asks: `quill_web.rs`).
+    p.folio.set_quill_web(false, None, String::new(), None).unwrap();
     p.model(r#"fake-tool:read_web:{"url":"http://127.0.0.1:9/"}"#);
     let t = ask(&p.chat(None, false), "Lee eso", None);
     assert!(t.steps.iter().all(|s| s.look != StepLook::Done) && !t.left, "{t:?}");

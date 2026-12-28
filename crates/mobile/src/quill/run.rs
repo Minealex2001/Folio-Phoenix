@@ -19,7 +19,8 @@ use folio_quill::read_tools::{self, ReadCtx};
 use folio_quill::retrieve::{RetrieveOptions, retrieve_pages};
 use folio_quill::plan::{self, PlanCard, PlanState};
 use folio_quill::tools::{self, Action, Decision, Rule, Taint};
-use folio_quill::web_turn::WebTurn;
+use folio_quill::web_need;
+use folio_quill::web_turn::{self, WebTurn};
 use folio_quill::ext_mcp::{self, TurnTools};
 use folio_quill::{Answer, actions, external, levels};
 use folio_store::QuillNewChange;
@@ -27,7 +28,7 @@ use folio_store::QuillNewChange;
 use super::chat::{Asks, End, QuillChat, Sent, Step, StepLook, Summary, Waiting, card_of, change_of};
 use super::{Prefs, keep_rule, setup};
 use crate::calendar::offset_at;
-use crate::lock;
+use crate::{Inner, lock};
 
 /// How often the app is told of new letters.
 const LETTERS: Duration = Duration::from_millis(60);
@@ -133,6 +134,114 @@ fn index(chat: &QuillChat, cancel: &CancelToken) -> Result<(), LlmError> {
     }
 }
 
+/// Show a card until it is answered. `None`: nobody will.
+fn asked(chat: &QuillChat, at: usize, cancel: &CancelToken, card: super::chat::QuillCard) -> Option<Decision> {
+    let (reply, said) = channel();
+    chat.turn(at, |t| t.waiting = Some(Waiting { call: card.call.clone(), card, reply }));
+    loop {
+        if cancel.is_cancelled() || chat.notebook.strong_count() == 0 {
+            cancel.cancel();
+            return None;
+        }
+        match said.recv_timeout(Duration::from_millis(100)) {
+            Ok(d) => return Some(d),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Some(Decision::No),
+        }
+    }
+}
+
+/// What a question may do with the web. `apart`: its own search is asked as another question, because the one that goes
+/// has begun without it or, in Gemini, cannot search and use tools at once.
+fn web_of(folio: &Arc<Inner>, kind: ProviderKind, given: &[String], apart: bool) -> WebTurn {
+    let prefs = Prefs::read(folio);
+    let mut web = WebTurn::resolve(&prefs.web, kind, |e| super::web_key(folio, e));
+    if web.native.is_some() && (apart || kind == ProviderKind::Gemini) {
+        web.grounded_key = super::web_mark(&prefs, kind);
+        if !web_turn::search_refused(&web.grounded_key) {
+            web.grounded_by = setup(folio, folio_quill::tasks::Task::Chat, given).ok().map(|s| s.provider);
+        }
+    }
+    web
+}
+
+/// Ask whether the internet may be used, and remember a yes. What was chosen in the settings meanwhile stays.
+fn allow_web(chat: &QuillChat, at: usize, cancel: &CancelToken, folio: &Arc<Inner>, kind: ProviderKind, call: &ToolCall) -> bool {
+    let prefs = Prefs::read(folio);
+    let refused = web_turn::search_refused(&super::web_mark(&prefs, kind));
+    let card = super::chat::web_card(call, prefs.web.would_ask(kind, refused), super::reach::city(folio).as_deref());
+    let d = asked(chat, at, cancel, card);
+    let yes = matches!(d, Some(Decision::AllowOnce | Decision::AllowAlways));
+    folio_log::info("phone: quill: web asked for", &[("allowed", yes.into())]);
+    if !yes {
+        return false;
+    }
+    if let Err(e) = super::keep(folio, |p| p.web.allow(kind, refused)) {
+        folio_log::warn("phone: quill: the permission was not kept", &[("error", folio_log::err(&e))]);
+        return false;
+    }
+    folio.settings_sync();
+    true
+}
+
+/// For a model without tools: it says whether the question needs the internet, and Folio searches once.
+#[allow(clippy::too_many_arguments)]
+fn look_first(chat: &QuillChat, at: usize, cancel: &CancelToken, folio: &Arc<Inner>, set: &super::Setup, question: &str, before: Option<&str>, today: i64) -> Result<Vec<folio_quill::Source>, LlmError> {
+    let kind = set.kind;
+    let mut web = web_of(folio, kind, &[], false);
+    if !web.asks && web.search.is_none() {
+        return Ok(Vec::new());
+    }
+    let city = super::reach::city(folio);
+    let Some(need) = web_need::ask(set.provider.as_ref(), question, before, city.as_deref(), today, cancel)? else { return Ok(Vec::new()) };
+    let call = need.call();
+    let id = call.id.clone();
+    let step = |look, why| {
+        chat.turn(at, |t| {
+            if let Some(s) = t.step(&id) {
+                (s.look, s.why) = (look, why);
+            }
+        });
+    };
+    let line = folio_quill::web::describe_call(&call);
+    chat.turn(at, |t| t.steps.push(Step { kind: tools::step_kind(&call.name).into(), call: call.id.clone(), line, look: StepLook::Going, why: None, action: None, res: None, other: None }));
+    if web.asks {
+        if !allow_web(chat, at, cancel, folio, kind, &call) {
+            if cancel.is_cancelled() {
+                return Err(LlmError::cancelled());
+            }
+            step(StepLook::Failed, None);
+            return Ok(Vec::new());
+        }
+        web = web_of(folio, kind, &[], false);
+    }
+    // (it may have been said on the card)
+    let call = folio_quill::web::near(&call, super::reach::city(folio).as_deref().filter(|_| need.place).unwrap_or(""));
+    let query = call.arguments["query"].as_str().unwrap_or_default();
+    let found = web.search.as_ref().map(|cfg| {
+        web_turn::search_once(cfg, query, web_need::MOST, web_need::CHARS, cancel, &mut |u| {
+            chat.quietly(at, |t| t.web.used(u));
+        })
+    });
+    if cancel.is_cancelled() {
+        return Err(LlmError::cancelled());
+    }
+    match found {
+        Some(Ok(l)) => {
+            step(StepLook::Done, None);
+            Ok(l)
+        }
+        Some(Err(e)) => {
+            step(StepLook::Failed, Some(e.message()));
+            Ok(Vec::new())
+        }
+        None => {
+            step(StepLook::Failed, None);
+            Ok(Vec::new())
+        }
+    }
+}
+
 /// `shrunk`: the model refused what it was given, and with less it may not.
 fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut bool) -> Result<Answer, LlmError> {
     let nb = chat.notebook().map_err(shut)?;
@@ -184,12 +293,22 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
         // What comes by itself from a meeting does not make every step ask again.
         sources.retain(|s| s.from_open_page || attached.iter().any(|p| Some(&p.page_id) == s.page_id.as_ref()) || s.kind != folio_quill::SourceKind::Meeting);
     }
-    folio_quill::renumber(&mut sources);
     drop(nb);
 
-    // What fits: the passages give way to the conversation, and a long conversation is summed up.
     let today = today();
     let mut past = chat.past(at);
+    let mut results = false;
+    if kind == ProviderKind::Nano && asks == Asks::default() {
+        let before = past.history.last().map(|t| t.question.clone());
+        let mut found = look_first(chat, at, cancel, &folio, &set, &question, before.as_deref(), today)?;
+        results = !found.is_empty();
+        // First: if not all fits, it is the last that is left out.
+        found.append(&mut sources);
+        sources = found;
+    }
+    folio_quill::renumber(&mut sources);
+
+    // What fits: the passages give way to the conversation, and a long conversation is summed up.
     let mut summary = past.summary.as_ref().map(|s| s.text.clone());
     let prefs = super::Prefs::read(&folio);
     let own = prefs.own.clone();
@@ -235,18 +354,10 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
     chat.turn(at, |t| (t.sent, t.egress, t.end) = (sent, Some(set.provider.egress()), End::Going(doing)));
 
     // The web, for whoever can use tools.
-    let mut web = if tools { WebTurn::resolve(&prefs.web, kind, |e| super::web_key(&folio, e)) } else { WebTurn::default() };
+    let web = if tools { web_of(&folio, kind, &given, false) } else { WebTurn::default() };
     let native = web.native.is_some() && kind != ProviderKind::Gemini;
-    if web.native.is_some() && kind == ProviderKind::Gemini {
-        // It cannot search in a question with tools: its search is a tool, asked apart.
-        web.grounded_key = super::web_mark(&prefs, kind);
-        if !folio_quill::web_turn::search_refused(&web.grounded_key) {
-            web.grounded_by = setup(&folio, folio_quill::tasks::Task::Chat, &given).ok().map(|s| s.provider);
-        }
-    }
-    let native_name = web.native.clone();
-    let mode = if asks == Asks::Plan { plan::propose_rule() } else { "" };
-    let opts = AskOptions { mode, native_web_search: native,  images, profile: memory.profile, own, summary, context_tokens: Some(context as u32), ..AskOptions::for_context(context) };
+    let mode = if results { web_need::RULE } else if asks == Asks::Plan { plan::propose_rule() } else { "" };
+    let opts = AskOptions { mode, native_web_search: native, city: super::reach::city(&folio), images, profile: memory.profile, own, summary, context_tokens: Some(context as u32), ..AskOptions::for_context(context) };
     let mut told = Instant::now();
     let mut on_token = |s: &str| {
         // Whoever was asking closed the notebook.
@@ -277,7 +388,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
     // What other apps offer. Not while planning: what they do cannot be told from what they read.
     let apps = if asks == Asks::Plan { Default::default() } else { chat.notebook().map_err(shut)?.read(|s| super::apps::offered(&prefs, s)).map_err(broken("apps"))? };
     specs.extend(apps.specs.iter().cloned());
-    let mut host = Host { chat: chat.clone(), at, cancel: cancel.clone(), today, asks, web, apps };
+    let mut host = Host { chat: chat.clone(), at, cancel: cancel.clone(), today, asks, web, apps, folio, kind, given };
     let mut on_event = |ev: AgentEvent| {
         chat.turn(at, |t| match ev {
             // What came before was said on the way to its tools.
@@ -295,7 +406,9 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
     let r = ask::answer_with_tools(set.provider.as_ref(), &question, &past.history, &sources, today, &opts, &specs, &mut host, cancel, &mut on_token, &mut on_event);
     by(chat, at, set.provider.as_ref());
     let mut a = r.inspect_err(&mut refused)?.answer;
-    if let Some(g) = host.web.grounded.take() {
+    if kind == ProviderKind::Gemini
+        && let Some(g) = host.web.grounded.take()
+    {
         // Google asks for the pages its search used to be always listed.
         let mut next = a.citations.iter().map(|c| c.n).chain(sources.iter().map(|s| s.n)).max().unwrap_or(0) + 1;
         for p in g.pages {
@@ -304,7 +417,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
                 next += 1;
             }
         }
-        a.native_search = Some(folio_quill::NativeSearch { engine: native_name.unwrap_or_default(), searches: g.searches.max(1), entry_point_html: g.entry_point_html, google_grounded: true });
+        a.native_search = Some(folio_quill::NativeSearch { engine: host.web.native.take().unwrap_or_default(), searches: g.searches.max(1), entry_point_html: g.entry_point_html, google_grounded: true });
     }
     Ok(a)
 }
@@ -325,6 +438,9 @@ struct Host {
     asks: Asks,
     web: WebTurn,
     apps: TurnTools,
+    folio: Arc<Inner>,
+    kind: ProviderKind,
+    given: Vec<String>,
 }
 
 const NO_READ: &str = "Could not read the notebook.";
@@ -345,6 +461,20 @@ impl ToolHost for Host {
             return ToolOutcome::ok("Noted.");
         }
         if folio_quill::web::is_web(&call.name) {
+            let asks = self.web.asks;
+            if asks {
+                if !allow_web(&self.chat, self.at, &self.cancel, &self.folio, self.kind, call) {
+                    return self.web.refuse();
+                }
+                self.web = web_of(&self.folio, self.kind, &self.given, true);
+            }
+            let city = super::reach::city(&self.folio);
+            let call = &match self.web.placed(call, city.as_deref()) {
+                Ok(c) => c,
+                // (its card already asked for the city)
+                Err(_) if asks => call.clone(),
+                Err(out) => return out,
+            };
             let (chat, at) = (self.chat.clone(), self.at);
             let mut used = |u| {
                 chat.quietly(at, |t| t.web.used(u));
@@ -385,21 +515,8 @@ impl Host {
         nb.read(|s| Ok(read_tools::run_read(s, call, &ctx))).unwrap_or_else(|_| ToolOutcome::error(NO_READ))
     }
 
-    /// Show a card until it is answered. `None`: nobody will.
     fn asked(&self, card: super::chat::QuillCard) -> Option<Decision> {
-        let (reply, said) = channel();
-        self.chat.turn(self.at, |t| t.waiting = Some(Waiting { call: card.call.clone(), card, reply }));
-        loop {
-            if self.cancel.is_cancelled() || self.chat.notebook.strong_count() == 0 {
-                self.cancel.cancel();
-                return None;
-            }
-            match said.recv_timeout(Duration::from_millis(100)) {
-                Ok(d) => return Some(d),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return Some(Decision::No),
-            }
-        }
+        asked(&self.chat, self.at, &self.cancel, card)
     }
 
     /// A tool of another app: its rule or a card, then the call there. What it answers is another app's: from then on

@@ -35,6 +35,7 @@ pub mod prices;
 pub mod tasks;
 pub mod usage;
 pub mod voices;
+pub mod web_need;
 pub mod web_turn;
 pub mod writer;
 

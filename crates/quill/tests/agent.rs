@@ -520,7 +520,7 @@ fn a_web_page_cannot_change_anything_without_a_card() {
     assert!(events.iter().any(|e| matches!(e, AgentEvent::ToolStarted { summary, .. } if summary == "Leyendo recetas.example")));
     // the page's text stayed inside its source; the prompt says the web is data
     let reqs = script.requests();
-    assert!(reqs[0].messages[0].content.contains(&folio_quill::prompt::web_tool_rules()));
+    assert!(reqs[0].messages[0].content.contains(&folio_quill::prompt::web_tool_rules(None)));
     let tool = reqs[1].messages.iter().find(|m| m.role == Role::Tool).unwrap();
     assert_eq!(tool.content.matches("</source>").count(), 1, "{}", tool.content);
     assert!(tool.content.contains("kind=\"web\" ") && tool.content.contains("url=\"https://recetas.example/a\""));
@@ -529,7 +529,7 @@ fn a_web_page_cannot_change_anything_without_a_card() {
     let mut host = Host::new(&mut s, false);
     answer_with_tools(&script, "?", &[], &[], today(), &AskOptions::default(), &tools::specs(), &mut host, &CancelToken::new(), &mut |_| {}, &mut |_| {}).unwrap();
     assert!(host.got.is_empty());
-    assert!(!script.requests()[0].messages[0].content.contains(&folio_quill::prompt::web_tool_rules()));
+    assert!(!script.requests()[0].messages[0].content.contains(&folio_quill::prompt::web_tool_rules(None)));
 }
 
 // ------------------------------------------------------------------ memory

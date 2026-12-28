@@ -580,6 +580,27 @@ pub(super) fn app_card(call: &str, t: &folio_quill::ext_mcp::Target, args: &Valu
     }
 }
 
+/// Whether the internet may be used, before the first thing that needs it. `to`: who would be asked.
+pub(super) fn web_card(call: &folio_llm::ToolCall, to: String, city: Option<&str>) -> QuillCard {
+    use folio_quill::web;
+    let page = call.name == web::T_READ_WEB;
+    let place = !page && web::needs_place(call);
+    let shown = web::near(call, city.filter(|_| place).unwrap_or(""));
+    let text = shown.arguments.get(if page { "url" } else { "query" }).and_then(Value::as_str).unwrap_or_default();
+    QuillCard {
+        call: call.id.clone(),
+        title: if page { tr!("quillcore-web-ask-page") } else { tr!("quillcore-web-ask") },
+        action: "web".into(),
+        into: if page { web::site(text) } else { to },
+        lines: vec![QuillLine { mark: QuillMark::Same, text: text.chars().take(200).collect() }],
+        note: Some(if place && city != Some("") { tr!("quillcore-web-ask-note-city") } else { tr!("quillcore-web-ask-note") }),
+        can_always: false,
+        only_no: true,
+        forever: false,
+        needs_place: place && city.is_none(),
+    }
+}
+
 /// The summary of the first turns, for a chat too long for the model.
 #[derive(Clone, Debug)]
 pub(super) struct Summary {
