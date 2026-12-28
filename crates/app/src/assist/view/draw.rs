@@ -114,20 +114,14 @@ impl Pill {
         let room = (FULL * k - self.bar.get()).max(0.);
         let goal = self.want.get().min(room);
         let ring = if mode == Mode::Rest { 0. } else { 1. };
-        // (cut to its card, his leaf does not stand out of it)
-        let much = if self.clear { 1.28 } else { 1.1 };
-        let gap = if prop.is_some() { 92. * much / 1.28 } else { 60. };
-        let big = if prop.is_some() { much } else { 1. };
         if t.reduce_motion {
             self.rig.settle();
-            (self.level, self.ring, self.gap, self.big, self.high) = (aim.min(0.4), ring, gap, big, goal);
+            (self.level, self.ring, self.high) = (aim.min(0.4), ring, goal);
             return;
         }
         let near = |v: &mut f32, to: f32, pace: f32| *v += (to - *v) * (1. - (-dt * pace).exp());
         near(&mut self.level, aim, 9.);
         near(&mut self.ring, ring, 8.);
-        near(&mut self.gap, gap, 10.);
-        near(&mut self.big, big, 11.);
         near(&mut self.high, goal, 11.);
         if (self.high - goal).abs() < 0.5 {
             self.high = goal;
@@ -152,9 +146,9 @@ impl Pill {
         }
         let me = cx.entity().downgrade();
         if still && self.going.is_none() {
-            // Only the clocks.
+            // Only the clocks, and where the pointer is.
             cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(Duration::from_millis(400)).await;
+                cx.background_executor().timer(Duration::from_millis(100)).await;
                 this.update_in(cx, |this, window, cx| this.tick(window, cx)).ok();
             })
             .detach();
@@ -224,7 +218,7 @@ impl Pill {
                 .child(div().absolute().size(px(1.)).overflow_hidden().opacity(0.).child(self.input.clone())),
             None => div().flex_1().min_w_0().py(px(8. * k)).text_size(one_size).child(self.input.clone()),
         };
-        let mut row = div().flex().items_center().gap(px(4. * k)).min_h(px(BAR * k)).pl(px((12. + self.gap) * k)).pr(px(9. * k)).child(middle);
+        let mut row = div().flex().items_center().gap(px(4. * k)).min_h(px(BAR * k)).pl(px(TEXT * k)).pr(px(9. * k)).child(middle);
         let me = cx.entity().downgrade();
         let mic = |quiet: bool| self.round("assist-mic", IconName::Mic, tr!("assist-pc-speak"), !quiet, t, k).on_mouse_down(
             gpui::MouseButton::Left,
@@ -270,7 +264,7 @@ impl Pill {
             Seen::Asks(Asks { says: Some(says), deeds, .. }) if self.short_ask() => {
                 // «¿Apagar el equipo?», in the same line.
                 let line = div().flex_1().min_w_0().text_size(one_size).line_height(relative(1.25)).text_color(t.text_strong).child(says.clone());
-                let mut row = div().flex().items_center().gap(px(6. * k)).min_h(px(BAR * k)).pl(px((12. + self.gap) * k)).pr(px(10. * k)).child(line);
+                let mut row = div().flex().items_center().gap(px(6. * k)).min_h(px(BAR * k)).pl(px(TEXT * k)).pr(px(10. * k)).child(line);
                 row = row.child(div().absolute().size(px(1.)).overflow_hidden().opacity(0.).child(self.input.clone()));
                 for (i, d) in deeds.iter().enumerate() {
                     row = row.child(self.small(SharedString::from(format!("assist-deed-{i}")), d.name.clone(), d.main, d.act.clone(), t, k, cx));
@@ -366,7 +360,7 @@ impl Pill {
             self.was = body.clone();
         }
         let e = self.epoch;
-        let col = || div().w_full().flex().flex_col().px(px(20. * k)).pt(px(22. * k)).pb(px(18. * k));
+        let col = || div().w_full().flex().flex_col().px(px(20. * k)).pt(px(22. * k)).pb(px(8. * k));
         let el = match body? {
             Seen::Answer => return self.answer(t, k, window, cx),
             Seen::Asks(_) if self.short_ask() && self.brain.seen.tall() => return None,
@@ -543,10 +537,25 @@ impl Pill {
             .text_size(px(16. * k))
             .line_height(relative(1.45))
             .child(l.text.clone());
+        // As it goes, with its country: a wrong one is put right by pressing it.
+        let number = l.number.as_ref().map(|n| {
+            let (fg, over) = (t.text_secondary, t.chip);
+            tap("assist-number")
+                .flex_none()
+                .px(px(8. * k))
+                .py(px(3. * k))
+                .rounded(px(10. * k))
+                .cursor_pointer()
+                .hover(move |s| s.bg(over))
+                .text_color(fg)
+                .tooltip(Tooltip::text(tr!("assist-change")))
+                .child(n.clone())
+                .on_click(cx.listener(|this, _, window, cx| this.press(Act::Number, window, cx)))
+        });
         div()
             .flex()
             .flex_col()
-            .child(div().flex().items_center().gap(px(8. * k)).text_size(px(13.5 * k)).text_color(t.text_muted).child(Icon::new(l.by.icon()).size(px(16. * k)).color(t.accent)).child(tr!("assist-for", name = l.who.as_str(), via = via.as_str())))
+            .child(div().flex().items_center().gap(px(8. * k)).text_size(px(13.5 * k)).text_color(t.text_muted).child(Icon::new(l.by.icon()).size(px(16. * k)).color(t.accent)).child(div().flex_1().min_w_0().truncate().child(tr!("assist-for", name = l.who.as_str(), via = via.as_str()))).children(number))
             .child(div().w_full().flex().justify_end().pt(px(12. * k)).child(bubble))
             .children(l.fresh.then(|| div().pt(px(10. * k)).text_size(px(12.5 * k)).text_color(t.text_faint).child(tr!("assist-always-by", name = l.who.as_str(), via = via.as_str()))))
             .child({
@@ -559,7 +568,7 @@ impl Pill {
 
     fn answer(&mut self, t: &Tokens, k: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let e = self.epoch;
-        let col = div().w_full().flex().flex_col().px(px(20. * k)).pt(px(22. * k)).pb(px(18. * k)).child(self.you(t, k));
+        let col = div().w_full().flex().flex_col().px(px(20. * k)).pt(px(22. * k)).pb(px(8. * k)).child(self.you(t, k));
         let col = match &self.copied {
             // What goes with the question is seen.
             Some(c) => col.child(
@@ -878,9 +887,7 @@ impl Render for Pill {
         let light = self.picture(0, light, window);
         let ring = if self.ring > 0.02 { rig::ring(&hues, wide, tall, self.turned, self.ring) } else { None };
         let ring = self.picture(1, ring, window);
-        let size1 = QUILL * k * self.big;
-        let side = size1 * VIEW.2 / 200.;
-        let him = rig::image(&self.rig.svg(&hues), (side * dpr).ceil() as u32);
+        let him = rig::image_in(&self.rig.boxed(&hues), k * dpr);
         let him = self.picture(2, him, window);
         let badge = self.acting(cx).2;
 
@@ -889,13 +896,21 @@ impl Render for Pill {
         if let Some(g) = self.grip.as_ref().filter(|_| !self.seen_active && self.age > 0. && self.age < 2.) {
             g.again();
         }
-        if let (false, Some(g)) = (self.clear, &self.grip) {
-            let c = [x, y, wide, tall].map(|v| (v * dpr).round() as i32);
-            let c = (c[0], c[1], c[2], c[3]);
-            if c != self.cut {
-                self.cut = c;
-                g.cut(c, (round * dpr) as i32);
+        // Nothing but the card is in the way of what is under it.
+        let c = [x, y, wide, tall].map(|v| (v * dpr).round() as i32);
+        let c = (c[0], c[1], c[2], c[3]);
+        if c != self.cut {
+            self.cut = c;
+            let r = (round * dpr) as i32;
+            match &self.grip {
+                Some(g) if self.clear => g.reach(c, r),
+                Some(g) => g.cut(c, r),
+                // (Wayland)
+                None => window.set_input_region(Some(&[gpui::Bounds::new(point(px(x), px(y)), gpui::size(px(wide), px(tall)))])),
             }
+        }
+        if let Some(g) = &self.grip {
+            g.follow(c);
         }
         self.schedule(t.reduce_motion, window, cx);
 
@@ -936,19 +951,20 @@ impl Render for Pill {
                     )
                     .child(bar),
             )
+            // Always in the same box, inside the bar: nothing moves beside him and nothing over the bar is covered.
             .child({
-                let left = 9. * k;
                 div()
                     .absolute()
-                    .left(px(left + RING))
-                    .bottom(px((BAR * k - QUILL * k) / 2. + RING))
-                    .size(px(size1))
-                    .child(paint(him, px(0.)).absolute().left(px(VIEW.0 / 200. * size1)).top(px(VIEW.1 / 200. * size1)).size(px(side)))
+                    .left(px(HIM * k + RING))
+                    .bottom(px((BAR - rig::BOX.1) / 2. * k + RING))
+                    .w(px(rig::BOX.0 * k))
+                    .h(px(rig::BOX.1 * k))
+                    .child(paint(him, px(0.)).absolute().inset_0())
                     .children(badge.map(|i| {
                         div()
                             .absolute()
-                            .right(px(-4. * k))
-                            .bottom(px(-2. * k))
+                            .left(px(46. * k))
+                            .bottom(px(3. * k))
                             .size(px(23. * k))
                             .rounded_full()
                             .bg(t.accent)

@@ -142,21 +142,94 @@ fn area(cx: &App) -> (Bounds<Pixels>, Option<DisplayId>) {
 #[cfg(target_os = "linux")]
 pub use x11::Grip;
 
-/// Only X11 needs it: the others give the keyboard and take it back by themselves.
+/// The window, for what gpui does not do: who has the keyboard (X11), and that nothing but the card takes the pointer.
 #[cfg(not(target_os = "linux"))]
-pub struct Grip;
+pub struct Grip {
+    window: isize,
+    through: std::cell::Cell<bool>,
+}
 
 #[cfg(not(target_os = "linux"))]
 impl Grip {
-    pub fn take(_: isize) -> Option<Self> {
-        None
+    pub fn take(window: isize) -> Option<Self> {
+        (window != 0).then(|| Self { window, through: std::cell::Cell::new(false) })
     }
-    pub fn cut(&self, _: (i32, i32, i32, i32), _: i32) {}
+    /// The others give the keyboard by themselves, and take it back.
     pub fn again(&self) {}
     pub fn has_it(&self) -> bool {
         false
     }
     pub fn give_back(&self) {}
+    pub fn cut(&self, _: (i32, i32, i32, i32), _: i32) {}
+    pub fn reach(&self, _: (i32, i32, i32, i32), _: i32) {}
+
+    /// Out of the card the window lets the pointer through to what is under it. These systems only know of whole windows,
+    /// so it follows the pointer: with each picture, whether it is over the card (in pixels of the window).
+    pub fn follow(&self, (x, y, w, h): (i32, i32, i32, i32)) {
+        let Some((px, py)) = pointer_in(self.window) else { return };
+        let out = !((x..x + w).contains(&px) && (y..y + h).contains(&py));
+        if self.through.replace(out) != out {
+            let_through(self.window, out);
+        }
+    }
+}
+
+/// In pixels, from the corner of the window.
+#[cfg(windows)]
+fn pointer_in(window: isize) -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut p = POINT { x: 0, y: 0 };
+    // SAFETY: a place of ours to write in; the window is alive while the pill is.
+    (unsafe { GetCursorPos(&mut p) != 0 && ScreenToClient(window as _, &mut p) != 0 }).then_some((p.x, p.y))
+}
+
+/// As winit's `set_cursor_hittest`: a layered and transparent window is not seen by the pointer.
+/// https://learn.microsoft.com/windows/win32/winmsg/window-features#layered-windows
+#[cfg(windows)]
+fn let_through(window: isize, yes: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_LAYERED, WS_EX_TRANSPARENT};
+    let bits = (WS_EX_LAYERED | WS_EX_TRANSPARENT) as isize;
+    // SAFETY: our own window's style, on its own thread.
+    unsafe {
+        let now = GetWindowLongPtrW(window as _, GWL_EXSTYLE);
+        SetWindowLongPtrW(window as _, GWL_EXSTYLE, if yes { now | bits } else { now & !bits });
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn pointer_in(view: isize) -> Option<(i32, i32)> {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::{NSPoint, NSRect};
+    let view = view as *mut AnyObject;
+    // SAFETY: the view of our window, alive while the pill is; documented AppKit messages, on the main thread.
+    unsafe {
+        let w: *mut AnyObject = msg_send![view, window];
+        if w.is_null() {
+            return None;
+        }
+        // (from its lower left corner, in points)
+        let p: NSPoint = msg_send![w, mouseLocationOutsideOfEventStream];
+        let b: NSRect = msg_send![view, bounds];
+        let k: f64 = msg_send![w, backingScaleFactor];
+        Some(((p.x * k) as i32, ((b.size.height - p.y) * k) as i32))
+    }
+}
+
+/// https://developer.apple.com/documentation/appkit/nswindow/ignoresmouseevents
+#[cfg(target_os = "macos")]
+fn let_through(view: isize, yes: bool) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    // SAFETY: as above.
+    unsafe {
+        let w: *mut AnyObject = msg_send![view as *mut AnyObject, window];
+        if !w.is_null() {
+            let _: () = msg_send![w, setIgnoresMouseEvents: yes];
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -259,8 +332,19 @@ mod x11 {
 
         /// Only this much of the window is there: `at` in pixels, with round corners.
         pub fn cut(&self, at: (i32, i32, i32, i32), radius: i32) {
+            self.shape(SK::BOUNDING, at, radius);
+        }
+
+        /// The pointer goes through the rest, to what is under it.
+        pub fn reach(&self, at: (i32, i32, i32, i32), radius: i32) {
+            self.shape(SK::INPUT, at, radius);
+        }
+
+        pub fn follow(&self, _: (i32, i32, i32, i32)) {}
+
+        fn shape(&self, what: SK, at: (i32, i32, i32, i32), radius: i32) {
             let rows = rounded(at, radius);
-            let _ = self.c.shape_rectangles(SO::SET, SK::BOUNDING, ClipOrdering::UNSORTED, self.window, 0, 0, &rows);
+            let _ = self.c.shape_rectangles(SO::SET, what, ClipOrdering::UNSORTED, self.window, 0, 0, &rows);
             let _ = self.c.flush();
         }
     }

@@ -16,6 +16,26 @@ use crate::motion::cubic_bezier;
 /// The part of the plane that is drawn: what he takes out goes well beyond his 200 by 200 box. Left, top and side.
 pub const VIEW: (f32, f32, f32) = (-70., -150., 400.);
 
+/// His place in the pill: always this wide and this high, whatever he does and whatever he holds, so that nothing beside him
+/// moves and nothing is cut. He is drawn smaller to fit in it with what he takes out ([`Rig::boxed`]).
+pub const BOX: (f32, f32) = (68., 61.);
+/// The left side and the ground of what is drawn in [`BOX`]: nothing goes beyond (measured by a test).
+const LEFT: f32 = -27.;
+const GROUND: f32 = 202.;
+
+/// How much of it all fits in [`BOX`], with `has` in his hand: from its measures, the highest and the farthest it goes.
+fn fit(has: Option<Prop>) -> f32 {
+    let (top, right) = match has {
+        None => (-76., 250.),
+        Some(Prop::Torch) => (-160., 334.),
+        Some(Prop::Sun) => (-112., 288.),
+        Some(Prop::Plane) => (-76., 334.),
+        Some(Prop::Alarm) => (-76., 312.),
+        Some(_) => (-76., 292.),
+    };
+    (BOX.0 / (right - LEFT)).min(BOX.1 / (GROUND - top))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Pose {
     #[default]
@@ -219,6 +239,8 @@ pub struct Rig {
     typed: usize,
     still: bool,
     seed: u32,
+    /// The size he is drawn in.
+    fit: f32,
     v: [f32; PARTS],
     d: [f32; PARTS],
     g: [f32; PARTS],
@@ -243,6 +265,7 @@ impl Rig {
             typed: 0,
             still: false,
             seed: seed | 1,
+            fit: fit(None),
             v,
             d: [0.; PARTS],
             g: REST,
@@ -321,8 +344,11 @@ impl Rig {
             self.d[PROP] = 0.;
         }
         self.since += dt;
+        // (he makes room before it is out)
+        let to = fit(self.has).min(fit(self.want));
+        self.fit += (to - self.fit) * (1. - (-dt * if to < self.fit { 26. } else { 9. }).exp());
         self.g[PROP] = 0.;
-        if let Some(p) = self.has.filter(|_| self.has == self.want) {
+        if let Some(p) = self.has.filter(|_| self.has == self.want && self.fit < to * 1.06) {
             self.g[PROP] = 1.;
             if !p.worn() {
                 self.g[ROT] += 5.;
@@ -356,6 +382,7 @@ impl Rig {
         }
         self.aim(0.3, 0.4);
         self.has = self.want;
+        self.fit = fit(self.has);
         self.g[PROP] = if self.has.is_some() { 1. } else { 0. };
         self.g[X] = 0.;
         self.g[Y] = 0.;
@@ -511,12 +538,22 @@ impl Rig {
 
     /// This moment, as SVG.
     pub fn svg(&self, hues: &Hues) -> String {
+        let (x, y, side) = VIEW;
+        self.over(hues, (x, y, side, side))
+    }
+
+    /// The same in [`BOX`]: with [`image_in`].
+    pub fn boxed(&self, hues: &Hues) -> String {
+        let (w, h) = (BOX.0 / self.fit, BOX.1 / self.fit);
+        self.over(hues, (LEFT, GROUND - h, w, h))
+    }
+
+    fn over(&self, hues: &Hues, (x, y, wide, high): (f32, f32, f32, f32)) -> String {
         let (v, d) = (&self.v, &self.d);
         let mut o = String::with_capacity(6000);
-        let (x, y, side) = VIEW;
         let _ = write!(
             o,
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{side}" viewBox="{x} {y} {side} {side}"><defs><linearGradient id="ray" gradientUnits="userSpaceOnUse" x1="0" y1="-42" x2="0" y2="-241.5"><stop offset="0" stop-color="#fff3b0" stop-opacity=".95"/><stop offset=".5" stop-color="#f7e08a" stop-opacity=".42"/><stop offset="1" stop-color="#f7e08a" stop-opacity="0"/></linearGradient></defs>"##
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="{wide}" height="{high}" viewBox="{x} {y} {wide} {high}"><defs><linearGradient id="ray" gradientUnits="userSpaceOnUse" x1="0" y1="-42" x2="0" y2="-241.5"><stop offset="0" stop-color="#fff3b0" stop-opacity=".95"/><stop offset=".5" stop-color="#f7e08a" stop-opacity=".42"/><stop offset="1" stop-color="#f7e08a" stop-opacity="0"/></linearGradient></defs>"##
         );
         let s = (v[SQ] + d[Y].abs() * 0.0004).clamp(-0.35, 0.35);
         let p = v[PROP];
@@ -643,7 +680,7 @@ impl Rig {
             return;
         }
         let at = if it.worn() {
-            self.body(s, -95. * (1. - p))
+            self.body(s, -48. * (1. - p))
         } else {
             format!(
                 "translate({:.2} {:.2}) rotate({:.2}) scale({:.3})",
@@ -1103,6 +1140,21 @@ pub fn pixmap(svg: &str, px: u32) -> Option<tiny_skia::Pixmap> {
     Some(pixmap)
 }
 
+/// What [`Rig::boxed`] draws, `k` pixels for each of [`BOX`].
+fn pixmap_in(svg: &str, k: f32) -> Option<tiny_skia::Pixmap> {
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).ok()?;
+    let mut pixmap = tiny_skia::Pixmap::new((BOX.0 * k).ceil() as u32, (BOX.1 * k).ceil() as u32)?;
+    let to = BOX.0 * k / tree.size().width();
+    resvg::render(&tree, tiny_skia::Transform::from_scale(to, to), &mut pixmap.as_mut());
+    Some(pixmap)
+}
+
+/// The same as the picture GPUI paints.
+pub fn image_in(svg: &str, k: f32) -> Option<gpui::RenderImage> {
+    let p = pixmap_in(svg, k.clamp(0.1, 16.))?;
+    picture(p.width(), p.height(), p.take())
+}
+
 /// `svg` as the picture GPUI paints.
 pub fn image(svg: &str, px: u32) -> Option<gpui::RenderImage> {
     let p = pixmap(svg, px)?;
@@ -1237,6 +1289,74 @@ mod tests {
                 assert!(prop == Prop::Torch || !touches_the_edge(&p), "{prop:?} at {secs}");
             }
         }
+    }
+
+    /// The sides of his box that something touches: it would be cut there.
+    fn cut(p: &tiny_skia::Pixmap) -> String {
+        let (w, h) = (p.width(), p.height());
+        let any = |f: &dyn Fn(u32, u32) -> bool| p.pixels().iter().enumerate().any(|(i, c)| c.alpha() > 24 && f(i as u32 % w, i as u32 / w));
+        let sides: [(&str, bool); 4] = [("left", any(&|x, _| x == 0)), ("top", any(&|_, y| y == 0)), ("right", any(&|x, _| x == w - 1)), ("bottom", any(&|_, y| y == h - 1))];
+        sides.iter().filter(|(_, c)| *c).map(|(n, _)| *n).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Everything he does, with everything he takes out, one after another as in the pill: nothing is ever cut.
+    #[test]
+    fn all_of_him_is_always_inside_his_box() {
+        let mut wrong = Vec::new();
+        let mut see = |r: &mut Rig, what: String, secs: f32, loud: f32| {
+            let mut sides = std::collections::BTreeSet::new();
+            for i in 0..(secs * 60.) as usize {
+                r.step(1. / 60., loud);
+                if i % 4 == 0 {
+                    let c = cut(&pixmap_in(&r.boxed(&moss()), 1.5).expect("drawn"));
+                    if !c.is_empty() {
+                        sides.insert(format!("{c} at {:.2}", i as f32 / 60.));
+                    }
+                }
+            }
+            if !sides.is_empty() {
+                wrong.push(format!("{what}: {sides:?}"));
+            }
+        };
+        let mut r = after(Pose::Idle, None, 1.);
+        for pose in Pose::ALL {
+            r.to(pose, true);
+            see(&mut r, format!("{pose:?}"), 7., 1.);
+        }
+        for pose in [Pose::Done, Pose::Ask, Pose::Write] {
+            for prop in Prop::ALL {
+                r.to(pose, true);
+                r.take(Some(prop));
+                see(&mut r, format!("{pose:?} with {prop:?}"), 4., 1.);
+            }
+            r.take(None);
+            see(&mut r, format!("{pose:?}, putting it away"), 1., 0.);
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// To look at: `FOLIO_RIG_SHEET=<file.png> cargo test -p folio-ui rig_sheet -- --ignored`.
+    #[test]
+    #[ignore = "a picture, for the eyes"]
+    fn rig_sheet() {
+        let Some(file) = std::env::var_os("FOLIO_RIG_SHEET") else { return };
+        let k = 3.;
+        let all: Vec<(Pose, Option<Prop>)> = Pose::ALL.iter().map(|p| (*p, None)).chain(Prop::ALL.iter().map(|p| (Pose::Done, Some(*p)))).collect();
+        let (w, h) = (BOX.0 * k, BOX.1 * k);
+        let gap = 8.;
+        let rows = all.len().div_ceil(6) as f32;
+        let mut sheet = tiny_skia::Pixmap::new((6. * (w + gap)) as u32, (rows * (h + gap)) as u32).expect("a sheet");
+        sheet.fill(tiny_skia::Color::from_rgba8(200, 60, 60, 255));
+        let mut card = tiny_skia::Pixmap::new(w as u32, h as u32).expect("a box");
+        card.fill(tiny_skia::Color::from_rgba8(30, 30, 29, 255));
+        for (i, (pose, prop)) in all.into_iter().enumerate() {
+            let (x, y) = ((i % 6) as i32 * (w + gap) as i32, (i / 6) as i32 * (h + gap) as i32);
+            let p = pixmap_in(&after(pose, prop, if prop.is_some() { 1.6 } else { 0.5 }).boxed(&moss()), k).expect("drawn");
+            for p in [&card, &p] {
+                sheet.draw_pixmap(x, y, p.as_ref(), &Default::default(), Default::default(), None);
+            }
+        }
+        sheet.save_png(file).expect("saved");
     }
 
     #[test]

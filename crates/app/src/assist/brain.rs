@@ -114,6 +114,8 @@ pub enum Act {
     Always,
     Never,
     NoNumber,
+    /// That is not the number.
+    Number,
     Out(Hand),
     /// To Quill's memory of what was done: the change, undone.
     Undo(i64),
@@ -661,13 +663,13 @@ impl Brain {
             reach::put(&mut self.known.reach, r.clone());
             self.out.push(Do::Reach(r));
         }
-        // What was kept without a number, and now has one.
-        if let Some(r) = was.as_ref().filter(|r| r.number.is_none() && number.is_some()) {
+        // What was kept without a number and now has one, or had a wrong one.
+        if let Some(r) = was.as_ref().filter(|r| number.is_some() && r.number != number) {
             let r = Reach { number: number.clone(), ..r.clone() };
             reach::put(&mut self.known.reach, r.clone());
             self.out.push(Do::Reach(r));
         }
-        if was.is_some() || !b.numbered() {
+        if was.as_ref().map_or(!b.numbered(), |r| By::of(r.via) != Some(b)) {
             let k = reach::key(was.as_ref().map_or(who, |r| r.name.as_str()));
             self.known.here.insert(k.clone(), b);
             self.out.push(Do::Here(k, b));
@@ -872,6 +874,7 @@ impl Brain {
                 self.text(who, None, by, text, true);
             }
             (Act::Send, Waits::Draft { it, .. }) => self.send(it),
+            (Act::Number, Waits::Draft { it, .. }) => self.number(it.who, it.by, it.text, false),
             // What is said or written next is the message.
             (Act::Change, Waits::Draft { it, .. }) => {
                 let text = it.text.clone();
@@ -879,7 +882,7 @@ impl Brain {
                 self.out.push(if self.spoke { Do::Hear } else { Do::Type(text) });
             }
             // (what waited is over: the button is of something that is no longer there)
-            (Act::Yes | Act::Always | Act::Never | Act::By(_) | Act::NoNumber | Act::Send | Act::Change, _) => {}
+            (Act::Yes | Act::Always | Act::Never | Act::By(_) | Act::NoNumber | Act::Number | Act::Send | Act::Change, _) => {}
             (Act::Out(h), _) => self.out.push(Do::Out(h)),
             (a, _) => self.out.push(Do::Act(a)),
         }

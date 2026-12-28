@@ -14,7 +14,7 @@ use folio_quill::Citation;
 use folio_quill::orders::{MediaKey, Order};
 use folio_quill::tools::{Action, Decision, Rule};
 use folio_ui::{Tap, Tokens, tap};
-use folio_ui::mascot::rig::{self, Hues, Pose, Prop, Rig, VIEW};
+use folio_ui::mascot::rig::{self, Hues, Pose, Prop, Rig};
 use folio_ui::motion::cubic_bezier;
 use folio_ui::prelude::*;
 use gpui::prelude::*;
@@ -46,7 +46,9 @@ mod draw;
 const CARD: f32 = 430.;
 const BAR: f32 = 63.;
 const RING: f32 = 1.5;
-const QUILL: f32 = 52.;
+/// Where his box begins (`rig::BOX`), and the words: 10 px after the farthest that anything of his goes.
+const HIM: f32 = 2.;
+const TEXT: f32 = HIM + rig::BOX.0 + 10.;
 /// What of a copied text is seen, and what of it goes.
 const PEEK: usize = 160;
 const COPIED: usize = 24_000;
@@ -79,8 +81,6 @@ pub struct Pill {
     level: f32,
     ring: f32,
     turned: f32,
-    gap: f32,
-    big: f32,
     high: f32,
     want: Rc<Cell<f32>>,
     bar: Rc<Cell<f32>>,
@@ -165,8 +165,6 @@ impl Pill {
             level: 0.05,
             ring: 0.,
             turned: 0.,
-            gap: 60.,
-            big: 1.,
             high: 0.,
             want: Rc::default(),
             bar: Rc::default(),

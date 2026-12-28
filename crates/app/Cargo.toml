@@ -148,7 +148,7 @@ gpui_platform = { version = "0.3.0", features = ["font-kit"] }
 # Touch ID / the Mac password asked with LocalAuthentication before reading it. MIT OR Apache-2.0 / MIT.
 security-framework = "3"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError", "NSArray", "NSBundle", "NSCalendar", "NSDate", "NSEnumerator", "NSURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError", "NSArray", "NSBundle", "NSCalendar", "NSDate", "NSEnumerator", "NSGeometry", "NSURL", "objc2-core-foundation"] }
 # «Calendario del sistema» on macOS (syscal/macos.rs): the Mac's Calendar read through EventKit, and the
 # calendar colours converted to sRGB with Core Graphics. Zlib OR Apache-2.0 OR MIT.
 objc2-event-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-graphics", "EKTypes", "EKEventStore", "EKCalendar", "EKCalendarItem", "EKEvent", "EKAlarm", "EKSource", "EKObject", "EKParticipant"] }

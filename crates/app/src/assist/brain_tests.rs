@@ -39,6 +39,10 @@ fn whom_is_asked_once_by_what_and_the_number_once() {
     // And never again.
     assert!(hear(&mut b, "Dile a Ana que ya he llegado").is_empty());
     assert!(matches!(&b.seen, Seen::Draft { it, .. } if it.by == By::WhatsApp && !it.fresh));
+    // A wrong number is seen, and put right by pressing it; the message stays.
+    b.act(Act::Number);
+    assert_eq!(hear(&mut b, "+34 600 000 001"), [Do::Reach(Reach::new("Ana", Some("+34600000001"), Via::WhatsApp).unwrap())]);
+    assert!(matches!(&b.seen, Seen::Draft { it, .. } if it.number.as_deref() == Some("+34600000001") && it.text == "Ya he llegado"));
 }
 
 #[test]
