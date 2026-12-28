@@ -6,6 +6,8 @@ pub fn enabled() -> bool {
     false
 }
 
+pub fn install(_: &mut App) {}
+
 pub fn toggle(_: &mut App) {}
 
 pub mod settings {
