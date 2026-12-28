@@ -60,6 +60,8 @@ impl Harness {
                     None => Ok(Box::new(crate::speakers::testing::Loudness) as Box<dyn crate::speakers::Diarizer>),
                 })
             })),
+            // the "phrase" is anything loud
+            wake: Some(std::sync::Arc::new(|_, _| Ok(Box::new(|x: &[i16]| x.iter().any(|s| s.unsigned_abs() > 5_000)) as crate::worker::Ear))),
         };
         let thread = std::thread::spawn(move || serve(BufReader::new(r), emit, backend));
         Self { tx: Some(w), rx, seen: Vec::new(), thread: Some(thread) }
@@ -149,6 +151,31 @@ fn the_monitor_measures_levels_retargets_writes_nothing_and_yields_to_start() {
     h.until(5, |e| matches!(e, Event::Monitoring { mic: None, system: None }));
     h.send(&Command::Monitor { source: files(Some(d.path().join("loud.wav")), None) });
     h.until(5, |e| matches!(e, Event::Monitoring { mic: Some(_), .. }));
+    h.close();
+}
+
+#[test]
+fn the_wake_phrase_closes_the_microphone_before_it_is_told() {
+    use crate::proto::WakeArgs;
+    let d = tempfile::tempdir().unwrap();
+    let a = file(d.path(), "a.wav", 5_000, &[(1_000, 500)]);
+    let quiet = file(d.path(), "q.wav", 20_000, &[]);
+    let before = std::fs::read_dir(d.path()).unwrap().count();
+    let wake = |mic: &Path| Command::Wake { listen: Some(WakeArgs { source: Source::Files { mic: Some(mic.into()), system: None, speed: 2.0 }, models: d.path().into(), sensitivity: Default::default() }) };
+    let mut h = Harness::new();
+    h.send(&wake(&a));
+    h.until(5, |e| matches!(e, Event::Waking { mic: Some(_), .. }));
+    h.until(5, |e| matches!(e, Event::Waking { mic: None, error: None }));
+    h.until(5, |e| matches!(e, Event::Heard));
+    // stopped when asked, and by a recording: nothing is said to have been heard
+    h.send(&wake(&quiet));
+    h.until(5, |e| matches!(e, Event::Waking { mic: Some(_), .. }));
+    h.send(&Command::Wake { listen: None });
+    h.until(5, |e| matches!(e, Event::Waking { mic: None, .. }));
+    h.send(&wake(&d.path().join("missing.wav")));
+    h.until(5, |e| matches!(e, Event::Waking { mic: None, error: Some(_) }));
+    assert_eq!(h.seen.iter().filter(|e| matches!(e, Event::Heard)).count(), 1);
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), before);
     h.close();
 }
 

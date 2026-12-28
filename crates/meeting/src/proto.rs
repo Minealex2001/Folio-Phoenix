@@ -27,7 +27,9 @@ use serde_json::Value;
 /// separates as before; an older app does not send it.
 /// 9: `far` in `start` (somebody else will hear it: only record) and `recorded` when it stops; `recover` finishes with what
 /// they heard and only needs a model for what they did not. An older worker transcribes as always.
-pub const PROTOCOL: u32 = 9;
+/// 10: `wake` («Oye Quill»: the microphone is listened to for the phrase alone) and its `waking`, `heard`. An older worker answers
+/// `wake` with a `log` line and nothing else.
+pub const PROTOCOL: u32 = 10;
 
 /// Key of `meta` (in `start`, or sent later with `meta`) with how many people should be heard on the
 /// system track: the calendar event's attendees minus the owner, who is on the microphone. A soft hint
@@ -195,8 +197,21 @@ pub enum Command {
     /// `monitor_level` ~10 times a second; every buffer is dropped once measured. `None` closes them.
     /// Sending it again re-targets; `start` closes it first.
     Monitor { source: Option<Source> },
+    /// Listen for «Oye Quill» ([`crate::wake`]) with only the microphone of `listen`: `waking` when it is open, `heard` once
+    /// when it is said, and the microphone is closed (`waking` with `None`) before anything else is done with it. The sound goes
+    /// nowhere. `None` stops; sending it again starts over; `start` stops it first.
+    Wake { listen: Option<WakeArgs> },
     Ping,
     Shutdown,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WakeArgs {
+    pub source: Source,
+    /// The models folder, with [`crate::wake::MODELS`] in it.
+    pub models: PathBuf,
+    #[serde(default)]
+    pub sensitivity: crate::wake::Sensitivity,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -330,6 +345,14 @@ pub enum Event {
     Monitoring { mic: Option<String>, system: Option<String> },
     /// ~10 per second while monitoring. Levels 0..=1 on the same scale as `level`.
     MonitorLevel { mic: f32, system: f32 },
+    /// Listening for the wake phrase with this microphone; `None`: it is closed, `error` when it was not asked to.
+    Waking {
+        mic: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// «Oye Quill» has been said. The microphone is already closed.
+    Heard,
 }
 
 impl Event {
@@ -381,6 +404,16 @@ mod tests {
             Command::Start(a) => assert!(a.live && !a.resume && a.language.is_none() && a.speakers.is_none()),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn wake_round_trips() {
+        let c = Command::Wake { listen: Some(WakeArgs { source: Source::Devices { mic: Some(String::new()), system: None }, models: "m".into(), sensitivity: crate::wake::Sensitivity::High }) };
+        let s = serde_json::to_string(&c).unwrap();
+        assert!(s.contains(r#""cmd":"wake""#) && s.contains(r#""sensitivity":"high""#), "{s}");
+        assert_eq!(serde_json::from_str::<Command>(&s).unwrap(), c);
+        assert_eq!(serde_json::from_str::<Command>(r#"{"cmd":"wake","listen":null}"#).unwrap(), Command::Wake { listen: None });
+        assert_eq!(Event::Heard.to_line(), r#"{"ev":"heard"}"#);
     }
 
     #[test]

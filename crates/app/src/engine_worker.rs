@@ -560,6 +560,8 @@ impl WorkerEngine {
                     self.monitor_levels = Some((mic, system));
                 }
             }
+            // «Oye Quill»: this engine never asks for it
+            Event::Waking { .. } | Event::Heard => {}
         }
     }
 

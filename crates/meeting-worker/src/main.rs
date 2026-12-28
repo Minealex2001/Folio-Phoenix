@@ -212,11 +212,11 @@ mod diar {
     /// records, and calling into sherpa would end the process). macOS links it statically; Linux loads its
     /// two shared libraries at start from the worker's folder (`$ORIGIN`), so a worker that runs has them.
     #[cfg(not(windows))]
-    fn sherpa_ready() -> bool {
+    pub fn sherpa_ready() -> bool {
         true
     }
     #[cfg(windows)]
-    fn sherpa_ready() -> bool {
+    pub fn sherpa_ready() -> bool {
         let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) else { return false };
         ["sherpa-onnx-c-api.dll", "onnxruntime.dll"].iter().all(|d| dir.join(d).is_file())
     }
@@ -284,6 +284,12 @@ fn main() {
         threads: threads() as u32,
         loader: Box::new(loader),
         diarizer: diar::available().then(|| Box::new(|m| diar::loader(m, threads() as i32)) as Box<dyn Fn(_) -> _ + Send + Sync>),
+        wake: diar::sherpa_ready().then(|| {
+            std::sync::Arc::new(|dir: &std::path::Path, s| {
+                let mut w = folio_meeting::wake::Wake::with(dir, s)?;
+                Ok(Box::new(move |x: &[i16]| w.feed(x)) as folio_meeting::worker::Ear)
+            }) as folio_meeting::worker::WakeLoader
+        }),
     };
     let emit = emitter(Box::new(std::io::stdout()));
     serve(BufReader::new(std::io::stdin()), emit, backend);

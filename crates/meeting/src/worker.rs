@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-use crate::proto::{Command, Event, Gpu, Lane, PROTOCOL, ProblemKind, Source, SpeakerModels, WorkerStatus};
+use crate::proto::{Command, Event, Gpu, Lane, PROTOCOL, ProblemKind, Source, SpeakerModels, WakeArgs, WorkerStatus};
 use crate::session::{self, Config, Ctl, Emit, Split};
 use crate::source::{AudioSource, FileSource};
 use crate::speakers::DiarLoader;
@@ -24,7 +24,13 @@ pub struct Backend {
     pub loader: Box<dyn Fn(PathBuf, bool) -> Loader + Send + Sync>,
     /// A loader for the speaker models (`None`: this worker cannot separate speakers).
     pub diarizer: Option<Box<dyn Fn(SpeakerModels) -> DiarLoader + Send + Sync>>,
+    /// An ear for the wake phrase: the models folder, the sensitivity (`None`: this worker cannot).
+    pub wake: Option<WakeLoader>,
 }
+
+/// Given the microphone at 16 kHz, piece by piece: has it just been said?
+pub type Ear = Box<dyn FnMut(&[i16]) -> bool>;
+pub type WakeLoader = Arc<dyn Fn(&std::path::Path, crate::wake::Sensitivity) -> Result<Ear, String> + Send + Sync>;
 
 /// An event writer shared by the command loop and the session thread.
 pub fn emitter(out: Box<dyn Write + Send>) -> Emit {
@@ -44,6 +50,7 @@ struct Running {
     busy: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
     monitor: Option<Monitor>,
+    wake: Option<Listening>,
 }
 
 fn open_source(source: &Source) -> Result<Box<dyn AudioSource>, (ProblemKind, String)> {
@@ -97,6 +104,58 @@ impl Drop for Monitor {
     }
 }
 
+/// The microphone, only for «Oye Quill»: every piece is dropped once the ear has had it. Closed when it is stopped (dropped) and
+/// when the phrase is said.
+struct Listening {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Listening {
+    fn start(a: WakeArgs, load: Option<WakeLoader>, emit: Emit) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let st = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("folio-wake".into())
+            .spawn(move || {
+                let mut heard = false;
+                // the model first: the microphone is not open for nothing
+                let r = load.ok_or_else(|| "this worker has no wake phrase".to_string()).and_then(|l| l(&a.models, a.sensitivity)).and_then(|mut ear| {
+                    let only_mic = match a.source {
+                        Source::Devices { mic, .. } => Source::Devices { mic: Some(mic.unwrap_or_default()), system: None },
+                        f => f,
+                    };
+                    let mut src = open_source(&only_mic).map_err(|e| e.1)?;
+                    emit(Event::Waking { mic: src.names().0, error: None });
+                    while !heard && !st.load(Ordering::SeqCst) {
+                        std::thread::sleep(web_time::Duration::from_millis(100));
+                        let p = src.pull();
+                        heard = ear(&p.mic.iter().map(|s| crate::dsp::to_i16(*s)).collect::<Vec<_>>());
+                        if p.ended {
+                            break;
+                        }
+                    }
+                    Ok(())
+                });
+                emit(Event::Waking { mic: None, error: r.err() });
+                if heard && !st.load(Ordering::SeqCst) {
+                    emit(Event::Heard);
+                }
+            })
+            .expect("spawn wake");
+        Self { stop, thread: Some(thread) }
+    }
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
 /// Who hears that it ended may ask for another at once: by then nothing is going on.
 fn free_at_end(emit: Emit, busy: Arc<AtomicBool>) -> Emit {
     Arc::new(move |e| {
@@ -111,7 +170,7 @@ fn free_at_end(emit: Emit, busy: Arc<AtomicBool>) -> Emit {
 /// cleanly (its audio and journal complete) before returning.
 pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
     let backend = Arc::new(backend);
-    let mut run = Running { ctl: None, busy: Arc::new(AtomicBool::new(false)), thread: None, monitor: None };
+    let mut run = Running { ctl: None, busy: Arc::new(AtomicBool::new(false)), thread: None, monitor: None, wake: None };
     for line in input.lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
@@ -145,6 +204,7 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                 }
                 // the session owns the devices from here
                 run.monitor = None;
+                run.wake = None;
                 let (mic, system) = match &a.source {
                     Source::Devices { mic, system } => (mic.is_some(), system.is_some()),
                     Source::Files { mic, system, .. } => (mic.is_some(), system.is_some()),
@@ -217,11 +277,18 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                     run.monitor = Some(Monitor::start(s, emit.clone()));
                 }
             }
+            Command::Wake { listen } => {
+                run.wake = None;
+                if let Some(a) = listen {
+                    run.wake = Some(Listening::start(a, backend.wake.clone(), emit.clone()));
+                }
+            }
             Command::Shutdown => break,
         }
     }
     // end of input or shutdown: a recording stops and finishes (dropping the control channel stops it)
     run.monitor = None;
+    run.wake = None;
     run.ctl = None;
     if let Some(t) = run.thread.take() {
         let _ = t.join();
