@@ -2173,7 +2173,6 @@ class Pictures {
         snap("assist-memory")
     }
 
-    /** The assistant as it speaks, thinks and asks to look on the internet: in both themes, with large letters, on a tablet and still. */
     /** «Oye Quill» in the settings: each thing it lacks, and listening. */
     @Test
     fun assistant_oye() {
@@ -2215,7 +2214,7 @@ class Pictures {
         org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true)
         look()
         assertEquals(null, app.oye.lacks())
-        assertEquals("now it does", 1, services())
+        assertTrue("now it does", services() > 0)
         app.oye.tell(Oye.At.Listening)
         rest()
         snap("assist-oye-on")
@@ -2241,6 +2240,174 @@ class Pictures {
         assertEquals(null, notices.getNotification(OyeService.ID))
     }
 
+    /** What is heard after «Oye Quill»: nothing goes to a cloud without a yes. */
+    @Test
+    fun assistant_unsure() {
+        val app = screen.activity.application as FolioPhone
+        app.likes.ownMic(false)
+        app.likes.aloud("never")
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun use(who: String, model: String) = runBlocking { withContext(app.calls) { app.folio.quillUse(who, null, model, null) } }
+        // It has no key: if something were sent, it would end there.
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it); app.folio.quillUse("mistral", null, "mistral-small-latest", null); it.quillAllow() } } }
+        screen.runOnUiThread { phone.opened(nb) }
+        rest(1500)
+        org.robolectric.shadows.ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+        val started = ArrayList<android.content.Intent>()
+        var closed = 0
+        val stage = object : Stage {
+            override val locked = false
+            override fun start(i: android.content.Intent) = started.add(i)
+            override fun need(permission: String, then: (Boolean) -> Unit) = then(true)
+            override fun unlock(then: () -> Unit) = then()
+            override fun close() { closed++ }
+        }
+        fun pass(ms: Long) { screen.runOnUiThread { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(ms)) }; rest(200) }
+        lateinit var a: Assistant
+        val life = Life()
+        fun until(what: String, f: () -> Boolean) { repeat(60) { if (f()) return; pass(100) }; throw AssertionError("$what: ${a.seen}") }
+        val quiet = object : Sound { override fun read(b: ByteArray) = -1; override fun end() {} }
+        fun window() {
+            screen.runOnUiThread {
+                a = Assistant(app, kotlinx.coroutines.MainScope(), stage)
+                screen.activity.setContent { FolioTheme(phone.likes) { androidx.compose.runtime.key(a) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFF22324A), androidx.compose.ui.graphics.Color(0xFF6D6A54))))) { AssistantWindow(a, life) } } } }
+            }
+            rest()
+        }
+        /** The phrase, and [said] after it. */
+        fun called(said: String) {
+            window()
+            screen.runOnUiThread { a.called(quiet) }
+            until("it listens") { a.seen == Seen.Listening }
+            screen.runOnUiThread { a.said(said) }
+        }
+        val asks = trOf("assist-oye-send", "who" to "Mistral")
+        fun card() = (a.seen as? Seen.Asks) ?: (a.body as? Seen.Asks)
+        fun carded(you: String) { until("it asks") { card()?.says == asks }; assertEquals(you, card()?.you); assertEquals("nothing was sent nor written", null, a.talk.chat) }
+        fun over() = screen.runOnUiThread { a.end() }
+        val q = "¿Dónde van las tomateras?"
+
+        for (theme in listOf("light", "dark")) {
+            app.likes.theme(theme)
+            called(q)
+            carded(q)
+            rest(300)
+            live(life, Mode.Rest)
+            snap("assist-unsure-$theme")
+            // By its button.
+            screen.onNodeWithText(tr("assist-oye-send-yes")).performClick()
+            until("it goes") { a.talk.turns.size == 1 && !a.talk.busy }
+            assertEquals(q, a.talk.turns[0].question)
+            // And from then on it is not asked.
+            screen.runOnUiThread { a.hear("¿Y los pimientos?", true) }
+            until("the next one goes") { a.talk.turns.size == 2 && !a.talk.busy }
+            assertEquals(0, closed)
+            over()
+        }
+
+        // Said: yes, and no.
+        called(q)
+        carded(q)
+        until("it listens for the answer") { a.seen == Seen.Listening }
+        assertEquals("the question stays over it", asks, card()?.says)
+        screen.runOnUiThread { a.said("Sí") }
+        until("it goes") { a.talk.turns.size == 1 && !a.talk.busy }
+        over()
+        called(q)
+        carded(q)
+        screen.runOnUiThread { a.hear("No", true) }
+        assertEquals(1, closed)
+        assertEquals("the words are nowhere", "" to null, a.words to a.talk.chat)
+        over()
+        called(q)
+        carded(q)
+        screen.onNodeWithText(tr("assist-not-now")).performClick()
+        rest()
+        assertEquals(2, closed)
+        over()
+
+        // Nobody answers.
+        called(q)
+        carded(q)
+        pass(5000)
+        assertEquals("not yet", 2, closed)
+        pass(4000)
+        until("it goes as it came") { closed == 3 }
+        assertEquals("" to null, a.words to a.talk.chat)
+        pass(9000)
+        assertEquals("once", 3, closed)
+        over()
+
+        // Others go on talking: it is asked once more, and no more.
+        called(q)
+        carded(q)
+        screen.runOnUiThread { a.hear("¿Qué hay hoy en la tele?", true) }
+        carded("¿Qué hay hoy en la tele?")
+        screen.runOnUiThread { a.hear("Pues no lo sé, mira tú", true) }
+        until("it leaves") { closed == 4 }
+        assertEquals(null, a.talk.chat)
+        over()
+
+        // What the phone does by itself is done; the rest of the sentence is asked.
+        val lens = org.robolectric.shadows.ShadowCameraCharacteristics.newCameraCharacteristics()
+        org.robolectric.Shadows.shadowOf(lens).set(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE, true)
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.hardware.camera2.CameraManager::class.java)).addCamera("0", lens)
+        called("Pon un temporizador de cinco minutos")
+        until("at once") { (a.seen as? Seen.Done)?.title == "5:00" }
+        over()
+        called("Enciende la linterna y dime qué tengo mañana")
+        until("the torch, at once") { (a.seen as? Seen.Done)?.title == tr("mobile-assist-torch-on") }
+        carded("Dime qué tengo mañana")
+        over()
+
+        // The browser is out of the phone too.
+        started.clear()
+        called("Busca en internet el tiempo en Lugo")
+        until("it asks") { card()?.says == trOf("assist-oye-send", "who" to "Google") }
+        assertTrue(started.isEmpty())
+        screen.runOnUiThread { a.hear("Sí", true) }
+        pass(1000)
+        assertEquals("www.google.com", started.single().data?.host)
+        over()
+
+        // By the button, or once touched, as always.
+        window()
+        screen.runOnUiThread { a.listen(); a.said(q) }
+        until("it goes") { a.talk.turns.size == 1 && !a.talk.busy }
+        over()
+        window()
+        screen.runOnUiThread { a.called(quiet); a.touched(); a.hear(q) }
+        until("it goes") { a.talk.turns.size == 1 && !a.talk.busy }
+        over()
+
+        // What answers in the phone answers, and asks before it goes to the internet, though it is allowed.
+        use("fake", "fake")
+        called(q)
+        until("it answers") { a.seen == Seen.Answer && a.talk.turns.size == 1 && !a.talk.busy && a.turn?.trouble == null }
+        over()
+        runBlocking { withContext(app.calls) { app.folio.setQuillWeb(true, "basic", "", null); app.folio.setQuillCity("") } }
+        assertEquals("basic", runBlocking { withContext(app.calls) { app.folio.quillWeb().engine } })
+        use("fake", "fake-tool:web_search:{\"query\":\"horario biblioteca\"}")
+        called("¿A qué hora cierra la biblioteca?")
+        until("it asks before it looks") { card()?.says == tr("quillcore-web-ask") }
+        rest(300)
+        live(life, Mode.Rest)
+        snap("assist-unsure-web")
+        screen.onNodeWithText(tr("assist-not-now")).performClick()
+        until("it answers without it") { a.seen == Seen.Answer && !a.talk.busy }
+        assertFalse(a.turn!!.steps.any { it.look.name == "DONE" })
+        val before = closed
+        screen.runOnUiThread { a.hear("¿Y a qué hora abre?", true) }
+        until("it asks again") { card()?.says == tr("quillcore-web-ask") }
+        pass(9000)
+        until("nobody answers") { closed == before + 1 }
+        over()
+        assertEquals("what was chosen stays", "basic" to true, runBlocking { withContext(app.calls) { app.folio.quillWeb().run { engine to on } } })
+        app.likes.aloud("spoken")
+    }
+
+    /** The assistant as it speaks, thinks and asks to look on the internet: in both themes, with large letters, on a tablet and still. */
     @Test
     fun assistant_looks() {
         val app = screen.activity.application as FolioPhone

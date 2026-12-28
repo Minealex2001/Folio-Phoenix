@@ -267,6 +267,7 @@ class OyeService : Service() {
     private val awake by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "folio:oye") }
     private val main = Handler(Looper.getMainLooper())
     private var listener: Listener? = null
+    private var begun = false
     private var told: Oye.At? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -283,7 +284,9 @@ class OyeService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (listener == null) {
+        // It may be asked to start twice at once: one listens, or the other would go on after «Parar».
+        if (!begun) {
+            begun = true
             @Suppress("WakelockTimeout") if (!awake.isHeld) awake.acquire()
             app.oye.tell(Oye.At.Listening)
             thread(name = "oye-quill") { listen() }

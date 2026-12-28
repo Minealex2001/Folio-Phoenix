@@ -460,11 +460,11 @@ private fun Bar(a: Assistant, rig: Rig) {
     }
 }
 
-private fun Assistant.type0() { words = ""; type() }
+private fun Assistant.type0() { touched(true); words = ""; type() }
 
 @Composable
 private fun Mic(a: Assistant, goesOn: Boolean = false, quiet: Boolean = false) =
-    if (quiet) IconBtn("mic", tr("mobile-assist-speak")) { a.listen() } else Big("mic", tr("mobile-assist-speak")) { a.listen(goesOn || a.seen == Seen.Idle || a.seen == Seen.Answer) }
+    if (quiet) IconBtn("mic", tr("mobile-assist-speak")) { a.touched(); a.listen() } else Big("mic", tr("mobile-assist-speak")) { a.touched(); a.listen(goesOn || a.seen == Seen.Idle || a.seen == Seen.Answer) }
 
 @Composable
 private fun Keys(a: Assistant) = IconBtn("keyboard", tr("mobile-assist-write")) { a.type0() }

@@ -112,7 +112,14 @@ ordenador; también en el menú de la bandeja. Necesita la píldora encendida y 
 - **Lo dicho detrás de la frase no se pierde:** al oírla (`heard`), el trabajador sigue guardando en su memoria desde el final de la frase (`Wake::end`) y el mismo
   proceso hace el dictado (`start` con `after_wake`), que no escribe nada en el disco. Si nadie lo pide en 5 s, lo tira. Con la píldora ya abierta, sigue en ella.
 - Con el idioma de Reuniones en automático, la orden se escucha en el de la interfaz: es demasiado corta para que Whisper lo acierte.
-- **Sin nada detrás** se cierra a los 5 s, en silencio. Si era un falso aviso y alguien sigue hablando, eso se le pregunta a Quill: no hay forma de saberlo.
+- **Sin nada detrás** se cierra a los 5 s, en silencio.
+- **Antes de mandarlo a la nube pide confirmación** (dueño, 2026-12-28), por si era un falso aviso: abierta con la frase, si lo primero no es una orden del equipo y contesta un
+  proveedor de la nube, la tarjeta enseña lo entendido y «¿Se lo pregunto? Se enviará a …». Hasta el «sí» (dicho o con el botón) no se envía, no se guarda como chat ni se busca nada.
+  Con «no», o con 8 s sin respuesta, se cierra en silencio y lo oído se olvida; si alguien sigue hablando de otra cosa, vuelve a preguntar una vez y a la segunda se cierra. Tras el sí
+  no pregunta más en esa píldora. Si faltaba el permiso del proveedor, sale solo esa tarjeta. Escribir y pulsar Intro no pregunta: no se escribe por error.
+  - Las órdenes (temporizador, volumen, abrir, «busca … en internet») y los modelos del equipo, directos. Si un modelo del equipo quiere internet, pregunta antes aunque la web ya esté
+    permitida (`WebHow::first`), sin guardar nada; con «no» contesta sin ella. Con el atajo o la bandeja no cambia nada.
+  - En el código: `Known::confirm` y `Waits::Go` (`brain.rs`), `Pill::doubt` (`view.rs`).
 - No cuenta como llamada detectada: `calls.rs` ya descarta el trabajador de Folio, y donde el sistema no dice quién (macOS 13) se descarta mientras escucha él.
 - En la web no existe (`assist/none.rs`).
 - **Probado** en Linux: el trabajador con voces sintéticas, el detector y Whisper de verdad, y la app con esos sonidos en lugar del micrófono. Sin probar con un micrófono, una voz ni una
@@ -132,10 +139,16 @@ teléfono. Sin probar en un teléfono y sin compilar todavía para arm64 (lo hac
 - **Al oírla** abre `AssistActivity` y le da lo dicho desde la frase (`Tail`, cuatro segundos en memoria y lo que siga), que va por el tubo de `Voice`. Lo que quede de la frase
   lo quita `after_phrase`. Si el reconocedor no admite el sonido de Folio, la ventana escucha de nuevo y **esa orden hay que repetirla**. Si nadie dice nada en unos
   segundos, se cierra en silencio. Con el teléfono bloqueado, lo mismo que con el botón, y enciende la pantalla.
+- **Antes de enviar algo a la nube, se enseña lo oído y se pregunta** (dueño, 2026-12-28; `Assistant.sends`): si la ventana la abrió la frase, lo que el teléfono no hace él solo
+  y contesta un proveedor en la nube (`QuillNow.local`) no se envía ni se escribe en la libreta hasta un «sí», dicho o pulsado. Lo mismo con «busca en internet…», que abre
+  Google. Con «no», o a los ocho segundos sin respuesta, se cierra en silencio y lo oído se olvida; si contestan otra cosa se pregunta una vez más, y a la segunda se cierra. Tras el
+  «sí», o si alguien toca el micrófono o el teclado, no se vuelve a preguntar en esa ventana. Un modelo del teléfono contesta sin preguntar, pero antes de buscar en internet pide permiso aunque
+  esté permitido (`QuillChat::ask_heard`). Abierta con el botón, nada cambia.
 - **Batería, calculada y no medida:** en silencio solo se mide el volumen, pero el teléfono no puede dormirse. Con los valores de ejemplo de Android (3 mA dormido, 50 mA
   más despierto; [tabla](https://source.android.com/docs/core/power/values)) son hasta 1.200 mAh al día, una cuarta parte de una batería de 5.000 mAh. Un teléfono de hoy
   debería gastar menos: hay que medirlo.
 - **APK:** sherpa-onnx ya iba para los hablantes y su biblioteca trae ya el detector de frases (mirado en la de arm64): no añade ninguna.
 - **Play Protect:** no nombra ninguno de los permisos nuevos; el manifiesto fusionado no tiene ninguno de los que mira `tools/ci/android-signed.sh`.
 - `VoiceInteractionService` solo sustituye al reconocedor del teléfono en Android 10 y 11; desde 12 sería la vía para escuchar tras reiniciar sin tocar nada.
-- **Probado** en el ordenador: el bucle con un micrófono de mentira (`OyeTest`), la ficha (`Pictures.assistant_oye`) y la ventana (`Pictures.assistant`).
+- **Probado** en el ordenador: el bucle con un micrófono de mentira (`OyeTest`), la ficha (`Pictures.assistant_oye`), la ventana (`Pictures.assistant`) y la pregunta antes de
+  enviar (`Pictures.assistant_unsure`, `quill_web.rs`).

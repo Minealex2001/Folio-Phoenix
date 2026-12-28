@@ -316,3 +316,41 @@ fn gemini_nano_without_permission_answers_with_what_it_has() {
     let t = end(&c);
     assert!(!t.left && t.trouble.is_none() && t.cites.is_empty() && !p.folio.quill_web().asked, "{t:?}");
 }
+
+/// What was heard after «Oye Quill» does not go to the internet by itself, not even where that is allowed.
+#[test]
+fn what_was_heard_asks_even_when_it_is_allowed() {
+    let (at, asked) = engine();
+    let p = phone();
+    p.folio.set_quill_web(true, Some("searxng".into()), at, None).unwrap();
+    let heard = |c: &Arc<QuillChat>, q: &str| {
+        assert!(c.clone().ask_heard(q.into()).unwrap());
+        until("it asks", || last(c).card)
+    };
+    p.searching(r#"{"query":"horario"}|web_search:{"query":"otra cosa"}"#);
+    let c = p.chat();
+    let k = heard(&c, "¿A qué hora cierra?");
+    assert!(k.web && k.into == "SearXNG" && asked.lock().unwrap().is_empty(), "{k:?}");
+    c.decide(k.call, QuillAnswer::Never);
+    let t = end(&c);
+    assert!(t.steps.len() == 2 && t.steps.iter().all(|s| s.look == StepLook::Failed) && !t.left, "{t:?}");
+    assert!(asked.lock().unwrap().is_empty(), "nor the second time");
+    // With a yes, the whole question; and what is allowed in the settings stays as it was.
+    let k = heard(&c, "¿A qué hora cierra?");
+    c.decide(k.call, QuillAnswer::Once);
+    assert!(end(&c).steps.iter().all(|s| s.look == StepLook::Done));
+    assert_eq!(*asked.lock().unwrap(), ["horario", "otra cosa"]);
+    assert_eq!(p.folio.quill_web().engine.as_deref(), Some("searxng"));
+    // Asked by hand, as always.
+    ask(&c, "¿Y mañana?");
+
+    // The same with Gemini Nano, that searches before answering.
+    nano(&p, "SEARCH: precio de la luz");
+    let c = p.chat();
+    let k = heard(&c, "¿Cuánto cuesta la luz?");
+    c.decide(k.call, QuillAnswer::Never);
+    assert!(!end(&c).left && asked.lock().unwrap().len() == 2);
+    let k = heard(&c, "¿Cuánto cuesta la luz?");
+    c.decide(k.call, QuillAnswer::Once);
+    assert!(end(&c).left && asked.lock().unwrap().len() == 3);
+}

@@ -299,6 +299,8 @@ pub(super) struct Turn {
     /// The apps whose tools were used.
     pub apps: Vec<String>,
     pub end: End,
+    /// It was heard after «Oye Quill», and perhaps nobody said it: the internet is asked for, also where it is allowed.
+    pub heard: bool,
     /// The answer in the notebook.
     pub msg: Option<i64>,
     /// What a computer wrote with it and the phone does not read.
@@ -329,6 +331,7 @@ impl Turn {
             web: Webs::default(),
             apps: Vec::new(),
             end: End::Going(tr!("quillset-service-searching")),
+            heard: false,
             msg: None,
             extra: Map::new(),
         }
@@ -785,7 +788,7 @@ impl QuillChat {
             .map_err(|e| anyhow!(e))
     }
 
-    fn put(self: Arc<Self>, question: String, page: Option<String>, photo: Option<Vec<u8>>, asks: Asks) -> Result<bool> {
+    fn put(self: Arc<Self>, question: String, page: Option<String>, photo: Option<Vec<u8>>, asks: Asks, heard: bool) -> Result<bool> {
         let images = photo.map(|p| ImagePart::new("image/jpeg", p)).into_iter().collect();
         let question = question.trim().to_string();
         if question.is_empty() || self.busy.swap(true, Ordering::SeqCst) {
@@ -798,7 +801,7 @@ impl QuillChat {
             };
             let at = {
                 let mut turns = lock(&self.turns);
-                turns.push(Turn { asks, ..Turn::new(question, open, images) });
+                turns.push(Turn { asks, heard, ..Turn::new(question, open, images) });
                 turns.len() - 1
             };
             self.turn(at, |_| ());
@@ -1046,7 +1049,13 @@ impl QuillChat {
 
     /// The same with a photograph (JPEG), already as small as it is going to be sent. `plan`: the steps first.
     pub fn ask_with(self: Arc<Self>, question: String, page: Option<String>, photo: Option<Vec<u8>>, plan: bool) -> Result<bool> {
-        self.put(question, page, photo, if plan { Asks::Plan } else { Asks::Nothing })
+        self.put(question, page, photo, if plan { Asks::Plan } else { Asks::Nothing }, false)
+    }
+
+    /// The same with what was heard after «Oye Quill», until somebody says yes to something: before its words go to the
+    /// internet it asks, also where that is allowed.
+    pub fn ask_heard(self: Arc<Self>, question: String) -> Result<bool> {
+        self.put(question, None, None, Asks::Nothing, true)
     }
 
     /// «Hacerlo», or go on from where it was left.
@@ -1054,7 +1063,7 @@ impl QuillChat {
         let of = turn as usize;
         let Some(from) = self.quietly(of, |t| t.plan.as_ref().filter(|p| p.done < p.steps.len() && !matches!(p.state, PlanState::Running | PlanState::Dropped)).map(|p| p.done)).flatten() else { return Ok(false) };
         let page = self.quietly(of, |t| t.open.as_ref().map(|o| o.page_id.clone())).flatten();
-        self.put(tr!("quillui-chat-plan-go-question"), page, None, Asks::Carry { of, from })
+        self.put(tr!("quillui-chat-plan-go-question"), page, None, Asks::Carry { of, from }, false)
     }
 
     /// Its steps, as the person left them.
@@ -1078,7 +1087,7 @@ impl QuillChat {
     /// Another one with a change: this one goes.
     pub fn plan_change(self: Arc<Self>, turn: u32, what: String) -> Result<bool> {
         let page = self.quietly(turn as usize, |t| t.open.as_ref().map(|o| o.page_id.clone())).flatten();
-        let went = self.clone().put(what, page, None, Asks::Plan)?;
+        let went = self.clone().put(what, page, None, Asks::Plan, false)?;
         if went {
             self.plan_drop(turn, false)?;
         }
@@ -1120,7 +1129,7 @@ impl QuillChat {
             match turns.last_mut().filter(|t| !matches!(t.end, End::Done) && t.changes.is_empty()) {
                 None => None,
                 Some(t) => {
-                    let new = Turn { msg: t.msg, asks: t.asks, ..Turn::new(t.question.clone(), t.open.clone(), t.images.clone()) };
+                    let new = Turn { msg: t.msg, asks: t.asks, heard: t.heard, ..Turn::new(t.question.clone(), t.open.clone(), t.images.clone()) };
                     *t = new;
                     Some(at)
                 }

@@ -171,8 +171,69 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
     /** «Oye Quill» opened it, and nothing else has been said yet: since when. */
     private var called = 0L
 
+    /** «Oye Quill» opened it, and nobody has said yes nor touched it since: what it hears may be said to nobody. */
+    private var unsure = false
+    /** Closes it if nobody answers. */
+    private var doubt: Job? = null
+    /** It was answered with something else. */
+    private var other = false
+
+    /** Somebody is there: the button, the microphone or the keyboard. */
+    fun touched(writes: Boolean = false) {
+        unsure = false
+        if (writes) doubt?.cancel() else if (doubt?.isActive == true) expects()
+    }
+
+    private fun meant() { unsure = false; other = false; doubt?.cancel() }
+
+    /** An answer is waited for, not counting what is being said on either side. */
+    private fun expects() {
+        doubt?.cancel()
+        doubt = scope.launch {
+            var left = ANSWER
+            for (i in 0 until 30_000 / 250) {
+                if (left <= 0) break
+                delay(250)
+                val saying = words.isNotBlank() && (seen == Seen.Listening || seen == Seen.Typing)
+                if (!mouth.on && !saying) left -= 250
+            }
+            forget()
+        }
+    }
+
+    /** It goes as it came, and what was heard is nowhere. */
+    private fun forget() {
+        val d = doubt
+        doubt = null
+        later?.cancel()
+        deaf()
+        mouth.hush()
+        waits = null
+        rest = emptyList()
+        words = ""
+        close()
+        d?.cancel()
+    }
+
+    /** What was heard is seen before it goes to [who], and only a yes sends it. */
+    private fun sends(text: String, who: String, then: () -> Unit) {
+        val says = trWith("assist-oye-send", "who", who)
+        val yes = { meant(); words = text; then() }
+        show(Seen.Asks(says, text, deeds = listOf(Deed(tr("assist-not-now"), ::forget), Deed(tr("assist-oye-send-yes"), yes)), hint = tr("assist-say-or-tap"), mic = true), says, true) { t ->
+            when (reply(t)) {
+                Reply.Yes -> { yes(); true }
+                Reply.No -> { forget(); true }
+                // Something else is asked once; twice, it is a conversation of others.
+                else -> if (other) { forget(); true } else { other = true; false }
+            }
+        }
+        expects()
+    }
+
     /** It was opened by the phrase: [first] is what was being said. */
     fun called(first: Sound) {
+        unsure = true
+        other = false
         called = SystemClock.elapsedRealtime()
         if (likes.ownMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return listen(first = first)
         // This phone's recogniser takes no sound but its own: what is said is heard from now on.
@@ -230,6 +291,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
     }
     override fun nothing() {
         if (seen != Seen.Listening) return
+        if (doubt?.isActive == true) return listen(true, silent = true)
         if (called == 0L) return quiet()
         // The phrase alone, and the order comes now; or it was not said, and it goes as it came.
         if (SystemClock.elapsedRealtime() - called < PATIENCE) listen(silent = true) else close()
@@ -259,6 +321,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         val t = text.trim()
         if (t.isEmpty()) return
         later?.cancel()
+        doubt?.cancel()
         deaf()
         called = 0L
         spoke = spoken
@@ -341,7 +404,10 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
             is Order.Go -> leave(Seen.Done("map-pin", o.place, prop = Prop.Pin)) { hands.go(o.place) }
             Order.Wifi -> out(hands.net())
             Order.Bluetooth -> out(hands.bluetooth())
-            is Order.Web -> leave(Seen.Done("search", o.text, prop = Prop.Window)) { hands.web(o.text) }
+            is Order.Web -> {
+                val f = { leave(Seen.Done("search", o.text, prop = Prop.Window)) { hands.web(o.text) } }
+                if (unsure) sends(o.text, "Google", f) else f()
+            }
             is Order.Task -> note("tasks", "mobile-assist-task", { it.tellTask(o.line, today(), likes.into(it.id()).ifEmpty { null }) }) { understood(o.line, today()).let { u -> Told("", "", u.title, u.day, u.minute, "") } }
             is Order.Event -> note("calendar", "mobile-assist-event", { it.tellEvent(o.line, today(), likes.calendar.ifEmpty { null }) }) { understood(o.line, today()).let { u -> Told("", "", u.title, u.day ?: today(), u.minute, "") } }
             // What was not understood of the sentence is asked on its own, after what was done.
@@ -551,9 +617,12 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
             val (now, may) = withContext(app.calls) { runCatching { app.folio.quillNow() to n.quillAllowed() }.getOrNull() } ?: return@launch shut()
             if (now == null) return@launch show(Seen.Failed(tr("mobile-assist-nobody-answers"), elsewhere(), Deed(tr("mobile-assist-choose"), ::toQuill)))
             if (!may) {
-                val yes = { scope.launch { withContext(app.calls) { runCatching { n.quillAllow() } }; ask(text) }; Unit }
-                return@launch show(Seen.Asks(trWith("mobile-quill-consent", "to", now.place), text, deeds = listOf(Deed(tr("mobile-no"), ::rest), Deed(tr("quillset-consent-then-ask"), yes))))
+                val yes = { meant(); scope.launch { withContext(app.calls) { runCatching { n.quillAllow() } }; ask(text) }; Unit }
+                show(Seen.Asks(trWith("mobile-quill-consent", "to", now.place), text, deeds = listOf(Deed(tr("mobile-no")) { if (unsure) forget() else rest() }, Deed(tr("quillset-consent-then-ask"), yes))))
+                if (unsure) expects()
+                return@launch
             }
+            if (unsure && !now.local) return@launch sends(text, now.name) { ask(text) }
             withContext(app.calls) { runCatching { app.folio.quillWeb().on }.getOrDefault(false) }.let { on -> if (on || likes.whereabouts != "here") tellCity() }
             val t = talk
             t.busy = true
@@ -562,7 +631,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
             web = null
             show(Seen.Answer)
             if (aloud()) mouth.begin { if (likes.goesOn && spoke && seen == Seen.Answer) listen(true) }
-            val went = withContext(app.calls) { runCatching { (t.chat ?: n.quillOpen(null, false, t).also { t.chat = it }).ask(text, null) }.getOrDefault(false) }
+            val went = withContext(app.calls) { runCatching { (t.chat ?: n.quillOpen(null, false, t).also { t.chat = it }).run { if (unsure) askHeard(text) else ask(text, null) } }.getOrDefault(false) }
             if (!went) { t.busy = false; show(Seen.Failed(tr("mobile-assist-failed"), elsewhere())) }
         }
     }
@@ -616,11 +685,13 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
             val usable = now.engines.filter { it.usable && it.id != null }
             web = Net(card, now, usable.firstOrNull { it.id == now.engine } ?: usable.firstOrNull())
             net(true)
+            if (unsure) expects()
         }
     }
 
     private fun net(first: Boolean = false) {
         val w = web ?: return
+        doubt?.cancel()
         val city = city()
         val ways = listOfNotNull(
             if (w.page) Way("globe", w.card.into, null) { site(w.card.lines.firstOrNull()?.text ?: return@Way) } else w.engine?.let { e -> Way("globe", e.name, tr(if (w.place && city != "") "assist-web-only-place" else "assist-web-only")) { engines() } },
@@ -636,15 +707,18 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
 
     private fun allow() {
         val w = web ?: return
+        meant()
         scope.launch {
             tellCity()
-            withContext(app.calls) { runCatching { app.folio.setQuillWeb(true, w.engine?.id, w.now.url, null) } }
+            // (asked again only for having been heard: what was chosen in the settings stays)
+            if (!w.now.on || !(w.page || w.engine?.id == w.now.engine)) withContext(app.calls) { runCatching { app.folio.setQuillWeb(true, w.engine?.id, w.now.url, null) } }
             answer(QuillAnswer.ONCE)
         }
     }
 
     private fun answer(a: QuillAnswer) {
         val w = web ?: return
+        doubt?.cancel()
         mouth.hush()
         if (aloud()) mouth.begin { if (likes.goesOn && spoke && seen == Seen.Answer) listen(true) }
         decide(w.card.call, a)
@@ -652,14 +726,18 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
 
     private fun engines() {
         val w = web ?: return
+        doubt?.cancel()
         val ways = w.now.engines.filter { it.id != null && it.usable }.map { e -> Way("globe", e.name, e.about.ifEmpty { null }, e.id == w.engine?.id) { w.engine = e; net() } } +
             Way("search", tr("assist-engine-other"), tr("assist-engine-other-sub")) { toQuill() }
         show(Seen.Asks(null, ways = ways, hint = tr("assist-web-with")))
     }
 
-    private fun places(): Unit = show(Seen.Asks(null, ways = wheres(app, likes, { f -> window.need(Manifest.permission.ACCESS_COARSE_LOCATION, f) }, { show(Seen.Towns { likes.whereabouts("city:$it"); net() }); words = "" }) {
-        scope.launch { if (likes.whereabouts == "here" && !tellCity()) { show(Seen.Failed(tr("assist-no-place"), listOf(Way("map-pin", tr("assist-where-ask")) { likes.whereabouts("weather"); places() }))) } else net() }
-    }, hint = tr("assist-where-ask"), prop = Prop.Pin))
+    private fun places() {
+        doubt?.cancel()
+        show(Seen.Asks(null, ways = wheres(app, likes, { f -> window.need(Manifest.permission.ACCESS_COARSE_LOCATION, f) }, { show(Seen.Towns { likes.whereabouts("city:$it"); net() }); words = "" }) {
+            scope.launch { if (likes.whereabouts == "here" && !tellCity()) { show(Seen.Failed(tr("assist-no-place"), listOf(Way("map-pin", tr("assist-where-ask")) { likes.whereabouts("weather"); places() }))) } else net() }
+        }, hint = tr("assist-where-ask"), prop = Prop.Pin))
+    }
 
     /** The city that goes with a question. `null`: nobody has said; empty: none. */
     private fun city(): String? = when (val w = likes.whereabouts) {
@@ -707,6 +785,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
     /** The window is gone. */
     fun end() {
         later?.cancel()
+        doubt?.cancel()
         deaf()
         mouth.end()
         sounds.end()
@@ -724,6 +803,8 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
     companion object {
         /** How long an order is waited for after the phrase. */
         private const val PATIENCE = 5000L
+        /** And a yes, before what was heard goes out of the phone. */
+        private const val ANSWER = 8000L
         fun iconOf(v: Via) = when (v) { Via.WHATS_APP -> "message-square"; Via.SMS -> "smartphone"; Via.TELEGRAM -> "send"; Via.SHARE -> "external-link" }
         fun nameOf(v: Via) = tr(when (v) { Via.WHATS_APP -> "assist-via-whatsapp"; Via.SMS -> "assist-via-sms"; Via.TELEGRAM -> "assist-via-telegram"; Via.SHARE -> "assist-via-other" })
 
@@ -796,7 +877,7 @@ class AssistActivity : ComponentActivity(), Stage {
     /** The button again: it listens again. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (::a.isInitialized) a.listen()
+        if (::a.isInitialized) { a.touched(); a.listen() }
     }
 
     override fun onStop() {

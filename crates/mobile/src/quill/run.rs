@@ -185,7 +185,7 @@ fn allow_web(chat: &QuillChat, at: usize, cancel: &CancelToken, folio: &Arc<Inne
 
 /// For a model without tools: it says whether the question needs the internet, and Folio searches once.
 #[allow(clippy::too_many_arguments)]
-fn look_first(chat: &QuillChat, at: usize, cancel: &CancelToken, folio: &Arc<Inner>, set: &super::Setup, question: &str, before: Option<&str>, today: i64) -> Result<Vec<folio_quill::Source>, LlmError> {
+fn look_first(chat: &QuillChat, at: usize, cancel: &CancelToken, folio: &Arc<Inner>, set: &super::Setup, question: &str, before: Option<&str>, today: i64, heard: bool) -> Result<Vec<folio_quill::Source>, LlmError> {
     let kind = set.kind;
     let mut web = web_of(folio, kind, &[], false);
     if !web.asks && web.search.is_none() {
@@ -204,7 +204,7 @@ fn look_first(chat: &QuillChat, at: usize, cancel: &CancelToken, folio: &Arc<Inn
     };
     let line = folio_quill::web::describe_call(&call);
     chat.turn(at, |t| t.steps.push(Step { kind: tools::step_kind(&call.name).into(), call: call.id.clone(), line, look: StepLook::Going, why: None, action: None, res: None, other: None }));
-    if web.asks {
+    if web.asks || heard {
         if !allow_web(chat, at, cancel, folio, kind, &call) {
             if cancel.is_cancelled() {
                 return Err(LlmError::cancelled());
@@ -254,7 +254,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
     }
     index(chat, cancel)?;
 
-    let Some((mut question, open, images, asks)) = chat.quietly(at, |t| (t.question.clone(), t.open.clone(), t.images.clone(), t.asks)) else { return Err(LlmError::cancelled()) };
+    let Some((mut question, open, images, asks, heard)) = chat.quietly(at, |t| (t.question.clone(), t.open.clone(), t.images.clone(), t.asks, t.heard)) else { return Err(LlmError::cancelled()) };
     let attached = lock(&chat.pages).clone();
     let mut steps = 0;
     if let Asks::Carry { of, from } = asks {
@@ -299,7 +299,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
     let mut results = false;
     if kind == ProviderKind::Nano && asks == Asks::default() {
         let before = past.history.last().map(|t| t.question.clone());
-        let mut found = look_first(chat, at, cancel, &folio, &set, &question, before.as_deref(), today)?;
+        let mut found = look_first(chat, at, cancel, &folio, &set, &question, before.as_deref(), today, heard)?;
         results = !found.is_empty();
         // First: if not all fits, it is the last that is left out.
         found.append(&mut sources);
@@ -387,7 +387,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
     // What other apps offer. Not while planning: what they do cannot be told from what they read.
     let apps = if asks == Asks::Plan { Default::default() } else { chat.notebook().map_err(shut)?.read(|s| super::apps::offered(&prefs, s)).map_err(broken("apps"))? };
     specs.extend(apps.specs.iter().cloned());
-    let mut host = Host { chat: chat.clone(), at, cancel: cancel.clone(), today, asks, web, apps, folio, kind, given };
+    let mut host = Host { chat: chat.clone(), at, cancel: cancel.clone(), today, asks, web, heard, web_no: false, apps, folio, kind, given };
     let mut on_event = |ev: AgentEvent| {
         chat.turn(at, |t| match ev {
             // What came before was said on the way to its tools.
@@ -436,6 +436,10 @@ struct Host {
     today: i64,
     asks: Asks,
     web: WebTurn,
+    /// See `Turn::heard`; no longer, after a yes.
+    heard: bool,
+    /// It was, and it was said no: not in this question.
+    web_no: bool,
     apps: TurnTools,
     folio: Arc<Inner>,
     kind: ProviderKind,
@@ -460,11 +464,16 @@ impl ToolHost for Host {
             return ToolOutcome::ok("Noted.");
         }
         if folio_quill::web::is_web(&call.name) {
-            let asks = self.web.needs_ok(call);
+            if self.web_no {
+                return self.web.refuse();
+            }
+            let asks = self.heard || self.web.needs_ok(call);
             if asks {
                 if !allow_web(&self.chat, self.at, &self.cancel, &self.folio, self.kind, call) {
+                    self.web_no = self.heard;
                     return self.web.refuse();
                 }
+                self.heard = false;
                 self.web = web_of(&self.folio, self.kind, &self.given, true);
             }
             let city = super::reach::city(&self.folio);
