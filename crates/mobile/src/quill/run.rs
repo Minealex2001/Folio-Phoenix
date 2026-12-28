@@ -283,7 +283,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
             // What came before was said on the way to its tools.
             AgentEvent::Round(n) if n > 1 => t.text.clear(),
             AgentEvent::ToolStarted { tool, .. } if tool == plan::T_STEP_DONE => {}
-            AgentEvent::ToolStarted { call_id, summary, .. } => t.steps.push(Step { call: call_id, line: summary, look: StepLook::Going, why: None, action: None, res: None, other: None }),
+            AgentEvent::ToolStarted { call_id, tool, summary } => t.steps.push(Step { kind: tools::step_kind(&tool).into(), call: call_id, line: summary, look: StepLook::Going, why: None, action: None, res: None, other: None }),
             AgentEvent::ToolFinished { call_id, ok, summary } => {
                 if let Some(s) = t.step(&call_id) {
                     (s.look, s.why) = if ok { (StepLook::Done, None) } else { (StepLook::Failed, Some(summary)) };

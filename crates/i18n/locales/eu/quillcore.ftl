@@ -72,3 +72,11 @@ quillcore-pictures-drops = { $n ->
 quillcore-pictures-no-limit = Mugarik gabe
 quillcore-pictures-no-model = Gako honek ez du marrazten duen eredurik.
 quillcore-tools-picture = Irudi bat prestatzen
+
+# -- Asistente --
+quillcore-reach-other = Beste aplikazio bat
+quillcore-reach-nobody = Pertsonaren izena falta da
+quillcore-web-ask = Interneten bilatuko dut?
+quillcore-web-ask-page = Orri hau irekiko dut?
+quillcore-web-ask-note = Bilatzen dena bakarrik bidaltzen da.
+quillcore-web-ask-note-city = Bilatzen dena eta hiria bakarrik bidaltzen dira.

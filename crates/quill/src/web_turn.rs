@@ -33,6 +33,8 @@ pub const MAX_SEARCH_CHARS: usize = 8_000;
 pub struct WebPrefs {
     /// «Dejar que Quill use la web» (off by default).
     pub enabled: bool,
+    /// The person said yes or no. Until then the first call to a web tool asks ([`WebTurn::asks`]).
+    pub asked: bool,
     /// The engine id (`folio_web::engines::Engine::id`); `None`: «Solo leer enlaces».
     pub engine: Option<String>,
     /// The user's SearXNG address.
@@ -42,15 +44,17 @@ pub struct WebPrefs {
 impl WebPrefs {
     pub fn from_json(v: Option<&Value>) -> Self {
         let Some(v) = v else { return Self::default() };
-        Self {
-            enabled: v.get("enabled").and_then(Value::as_bool).unwrap_or(false),
-            engine: v.get("engine").and_then(Value::as_str).filter(|e| *e == PROVIDER || Engine::from_id(e).is_some()).map(str::to_string),
-            searxng_url: v.get("searxngUrl").and_then(Value::as_str).unwrap_or("").to_string(),
-        }
+        let enabled = v.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+        let engine = v.get("engine").and_then(Value::as_str).filter(|e| *e == PROVIDER || Engine::from_id(e).is_some()).map(str::to_string);
+        let searxng_url = v.get("searxngUrl").and_then(Value::as_str).unwrap_or("").to_string();
+        // Before there was `asked`, every file said `enabled: false` from the start: only one with something else
+        // chosen says that somebody was there.
+        let asked = v.get("asked").and_then(Value::as_bool).unwrap_or(false) || enabled || engine.is_some() || !searxng_url.is_empty();
+        Self { enabled, asked, engine, searxng_url }
     }
 
     pub fn to_json(&self) -> Value {
-        json!({ "enabled": self.enabled, "engine": self.engine, "searxngUrl": self.searxng_url })
+        json!({ "enabled": self.enabled, "asked": self.asked, "engine": self.engine, "searxngUrl": self.searxng_url })
     }
 
     pub fn engine(&self) -> Option<Engine> {
@@ -387,7 +391,7 @@ mod tests {
     fn prefs_load_old_files_and_round_trip() {
         assert_eq!(WebPrefs::from_json(None), WebPrefs::default());
         assert!(!WebPrefs::default().enabled, "off by default");
-        let p = WebPrefs { enabled: true, engine: Some("brave".into()), searxng_url: "https://s.example".into() };
+        let p = WebPrefs { enabled: true, asked: true, engine: Some("brave".into()), searxng_url: "https://s.example".into() };
         assert_eq!(WebPrefs::from_json(Some(&p.to_json())), p);
         // an engine this Folio does not know is dropped (back to «Solo leer enlaces»)
         assert_eq!(WebPrefs::from_json(Some(&json!({"enabled": true, "engine": "google"}))).engine, None);
@@ -403,9 +407,9 @@ mod tests {
         let names: Vec<String> = t.specs().into_iter().map(|s| s.name).collect();
         assert_eq!(names, vec![T_READ_WEB.to_string()]);
         // SearXNG without its address: no search
-        let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some("searxng".into()), searxng_url: " ".into() }, P, |_| None);
+        let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some("searxng".into()), searxng_url: " ".into(), ..Default::default() }, P, |_| None);
         assert!(t.search.is_none());
-        let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some("searxng".into()), searxng_url: "https://s.example".into() }, P, |_| None);
+        let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some("searxng".into()), searxng_url: "https://s.example".into(), ..Default::default() }, P, |_| None);
         assert_eq!(t.specs().len(), 2);
         // the provider's own search, without a provider to run it as a tool (not Gemini): no `web_search`
         let t = WebTurn::resolve(&WebPrefs { enabled: true, engine: Some(PROVIDER.into()), ..Default::default() }, P, |_| None);

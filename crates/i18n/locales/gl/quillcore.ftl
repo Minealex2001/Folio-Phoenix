@@ -72,3 +72,11 @@ quillcore-pictures-drops = { $n ->
 quillcore-pictures-no-limit = Sen límite
 quillcore-pictures-no-model = Esta clave non ten ningún modelo que debuxe.
 quillcore-tools-picture = Preparando unha imaxe
+
+# -- Asistente --
+quillcore-reach-other = Outra aplicación
+quillcore-reach-nobody = Falta o nome da persoa
+quillcore-web-ask = Busco en internet?
+quillcore-web-ask-page = Abro esta páxina?
+quillcore-web-ask-note = Só lle chega o que se busca.
+quillcore-web-ask-note-city = Só lle chega o que se busca e a cidade.

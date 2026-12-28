@@ -83,6 +83,8 @@ pub enum StepLook {
 /// Something Quill did besides answering.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct QuillStep {
+    /// What it is, never in words: `notes`, `calendar`, `tasks`, `memory`, `web-search`, `web-read` or `other`.
+    pub kind: String,
     pub line: String,
     pub look: StepLook,
     /// What was answered to its card, in words.
@@ -115,7 +117,7 @@ pub enum QuillAnswer {
 pub struct QuillCard {
     pub call: String,
     pub title: String,
-    /// The kind of change, as in the settings.
+    /// The kind of change, as in the settings; `web`: whether the internet may be used from now on (`Never`: not now).
     pub action: String,
     /// Where it lands.
     pub into: String,
@@ -125,6 +127,9 @@ pub struct QuillCard {
     pub can_always: bool,
     pub only_no: bool,
     pub forever: bool,
+    /// Of `web`: what is searched for depends on where the person is, and nobody has said it
+    /// ([`crate::Folio::set_quill_city`]).
+    pub needs_place: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -182,6 +187,8 @@ pub trait QuillEars: Send + Sync {
 
 pub(super) struct Step {
     pub call: String,
+    /// [`QuillStep::kind`]
+    pub kind: String,
     pub line: String,
     pub look: StepLook,
     pub why: Option<String>,
@@ -428,6 +435,7 @@ impl Step {
         let tool = self.other.as_ref().and_then(|o| o["ext"]["tool"].as_str());
         let label = self.action.map(Action::label).or(tool).unwrap_or_default();
         QuillStep {
+            kind: self.kind.clone(),
             line: match (&self.why, self.look) {
                 (Some(w), StepLook::Failed) if !w.is_empty() => format!("{}: {w}", self.line),
                 _ => self.line.clone(),
@@ -456,15 +464,18 @@ impl Step {
             (None, Some(a)) => json!({ "action": a.id(), "res": self.res.map(res_id) }),
             (None, None) => Value::Null,
         };
-        json!({ "line": self.line, "ok": self.look == StepLook::Done, "err": self.why, "card": card })
+        json!({ "kind": self.kind, "line": self.line, "ok": self.look == StepLook::Done, "err": self.why, "card": card })
     }
 
     fn from_json(i: usize, v: &Value) -> Step {
         let card = v.get("card").filter(|c| !c.is_null());
         let action = card.and_then(|c| c.get("action")).and_then(Value::as_str).and_then(Action::from_id);
+        let line = v.get("line").and_then(Value::as_str).unwrap_or_default();
         Step {
             call: format!("stored-{i}"),
-            line: v.get("line").and_then(Value::as_str).unwrap_or_default().into(),
+            // (a computer does not write it)
+            kind: v.get("kind").and_then(Value::as_str).unwrap_or(if folio_quill::web::searched_query(line).is_some() { "web-search" } else { "other" }).into(),
+            line: line.into(),
             look: if v.get("ok").and_then(Value::as_bool) == Some(true) { StepLook::Done } else { StepLook::Failed },
             why: v.get("err").and_then(Value::as_str).map(str::to_string),
             action,
@@ -531,6 +542,7 @@ pub(super) fn card_of(call: &str, plan: &Plan, can_always: bool, tainted: bool, 
         can_always,
         only_no: third_is_no(plan.action, tainted),
         forever: !plan.undoable,
+        needs_place: false,
     }
 }
 
@@ -564,6 +576,7 @@ pub(super) fn app_card(call: &str, t: &folio_quill::ext_mcp::Target, args: &Valu
         can_always,
         only_no: tainted,
         forever: t.tool.destructive,
+        needs_place: false,
     }
 }
 

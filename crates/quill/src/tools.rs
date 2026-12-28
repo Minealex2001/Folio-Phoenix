@@ -388,6 +388,20 @@ fn fold_arg(s: &str) -> String {
     s.trim().to_lowercase().replace('á', "a").replace('é', "e").replace('í', "i").replace('ó', "o").replace('ú', "u")
 }
 
+/// What a tool is about, for whoever draws it: never in words.
+pub fn step_kind(tool: &str) -> &'static str {
+    match tool {
+        crate::web::T_WEB_SEARCH => "web-search",
+        crate::web::T_READ_WEB => "web-read",
+        T_LIST_TASKS | T_CREATE_TASK | T_UPDATE_TASK => "tasks",
+        T_LIST_EVENTS | T_LIST_CALENDARS | T_CREATE_EVENT | T_EDIT_EVENT | T_DELETE_EVENT => "calendar",
+        T_SEARCH_MEMORY | T_SAVE_MEMORY | T_FORGET_MEMORY => "memory",
+        T_SET_APPEARANCE => "other",
+        t if find(t).is_some() => "notes",
+        _ => "other",
+    }
+}
+
 // ------------------------------------------------------------------ registry
 //
 // Everything here is read by the model only, so it is written in English whatever the interface language
@@ -1156,6 +1170,13 @@ pub fn refused_message(action: Action, once: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_tool_is_about_something() {
+        for (t, k) in [(T_SEARCH, "notes"), (T_CREATE_PAGE, "notes"), (T_LIST_EVENTS, "calendar"), (T_UPDATE_TASK, "tasks"), (T_SAVE_MEMORY, "memory"), (crate::web::T_WEB_SEARCH, "web-search"), (crate::web::T_READ_WEB, "web-read"), ("jira__search", "other")] {
+            assert_eq!(step_kind(t), k, "{t}");
+        }
+    }
 
     fn check_schema(v: &Value, path: &str) {
         let o = v.as_object().unwrap_or_else(|| panic!("{path}: not an object"));

@@ -106,3 +106,6 @@ quillui-memory-warn = Perquè Quill aprengui ({ $what }), n'enviarà el text a {
 quillui-memory-warn-send = Envia a { $provider }
 quillui-memory-deleted = Record esborrat. Quill ja no el fa servir.
 quillui-memory-options = Opcions de la memòria
+quillui-memory-reach = Com escric a cada persona
+quillui-memory-reach-desc = Es desa el primer cop que tries
+quillui-memory-reach-forget = Oblida

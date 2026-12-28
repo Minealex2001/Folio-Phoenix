@@ -106,3 +106,6 @@ quillui-memory-warn = Para aprender { $what }, Quill enviará o seu texto a { $p
 quillui-memory-warn-send = Enviar a { $provider }
 quillui-memory-deleted = Recordo borrado. Quill xa non o usa.
 quillui-memory-options = Opcións da memoria
+quillui-memory-reach = Como lle escribo a cada persoa
+quillui-memory-reach-desc = Gárdase a primeira vez que elixes
+quillui-memory-reach-forget = Esquecer

@@ -87,7 +87,7 @@ pub use error::Problem;
 pub use meeting_more::{AgendaPoint, Commitment, HelpNow, MeetingAsk, MeetingHint, MeetingKeys, MeetingTalk};
 pub use more::{LinkTarget, Told, link_target};
 pub use clash::{Clash, ClashAnswer, ClashChoice};
-pub use orders::{MediaKey, Order, order};
+pub use orders::{MediaKey, Order, PowerAct, Reply, Via, order, orders, reply};
 pub use inner::{Within, InnerAct};
 pub use graph::{GraphLook, GraphSection, GraphSpot, GraphTie};
 pub use history::{Against, Tie, Ties, Version, VersionLook, VersionMark, VersionRow};
@@ -101,7 +101,7 @@ pub use about::{Borrowed, Fall, Falls, borrowed, borrowed_text, fell};
 pub use voices::{EarVoices, MeetingVoice, SavedVoice, VoiceLook, VoicesBack};
 pub use meeting::{AudioLook, EarModel, Ears, Lost, MeetCloud, MeetingAction, MeetingAudio, MeetingItem, MeetingLook, MeetingMark, MeetingPoint, MeetingSeen, RecordLook, RecordNow, Recording, Summing, Turn};
 pub use notebook::Notebook;
-pub use quill::{AppDoor, QuillApp, QuillAppAs, QuillAppSign, QuillPasted, QuillTool, QuillConn, QuillLevel, QuillLevels, QuillOption, QuillTask, QuillUsage, TaskPick, thousands, QuillWriter, WriterInk, WriterLook, WriterState, WriterWhat, writer_languages, DrawLook, quill_flow_filled, MemoryGroup, PlanLook, QuillEngine, QuillFact, QuillFlow, QuillHint, QuillLearns, QuillMemoryKind, QuillMemoryLook, QuillPage, QuillPlan, QuillWeb, Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillDraw, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillPainter, QuillProvider, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook};
+pub use quill::{AppDoor, QuillApp, QuillAppAs, QuillAppSign, QuillPasted, QuillTool, QuillConn, QuillLevel, QuillLevels, QuillOption, QuillTask, QuillUsage, TaskPick, thousands, QuillWriter, WriterInk, WriterLook, WriterState, WriterWhat, writer_languages, DrawLook, quill_flow_filled, MemoryGroup, PlanLook, QuillEngine, QuillFact, QuillFlow, QuillHint, QuillLearns, QuillMemoryKind, QuillMemoryLook, QuillPage, QuillPlan, QuillWeb, Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillDraw, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillPainter, QuillProvider, QuillReach, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook, city_near};
 pub use kanban::{Kanban, KanbanAct, KanbanCard, KanbanClash, KanbanExt, KanbanLane, TaskAct, TaskMore, TaskStep};
 pub use data::{Data, DataAct, DataCell, DataChoice, DataFile, DataGroup, DataLook, DataPart, DataProp, DataPull, DataRow, DataSort, DataTest, DataTests, DataView, data_functions, data_kinds, data_looks, data_ops, data_sums};
 pub use rich::{Drawing, FileLook, Grid, GridAct, Inks, draw_source};
@@ -276,6 +276,8 @@ pub(crate) struct Inner {
     pub(crate) found: Mutex<Option<folio_sync::Found>>,
     /// Who is changing Quill's settings.
     quill_prefs: Mutex<()>,
+    /// Where the questions about what is near are asked from. Only its name; empty: the person would rather not say.
+    quill_city: Mutex<Option<String>>,
     pub(crate) settings: settings::Shared,
 }
 
@@ -362,7 +364,7 @@ impl Folio {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("folio-cloud").enable_all().build().map_err(anyhow::Error::from)?;
         let place = Place { data_dir: data.clone(), secrets: Arc::new(Secrets(vault)) };
         quill::begin(&data, &place.secrets);
-        let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None), nano: Mutex::new(None), hearing: Default::default(), sharing: Default::default(), found: Mutex::new(None), quill_prefs: Mutex::new(()), settings: Default::default() };
+        let inner = Inner { data, place, device, rt, listener, going: Mutex::new(Going::None), signed: Mutex::new(None), open: Mutex::new(None), nano: Mutex::new(None), hearing: Default::default(), sharing: Default::default(), found: Mutex::new(None), quill_prefs: Mutex::new(()), quill_city: Mutex::new(None), settings: Default::default() };
         Ok(Arc::new(Folio(Arc::new(inner))))
     }
 

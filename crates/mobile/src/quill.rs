@@ -12,6 +12,7 @@ mod nano;
 mod flows;
 mod memory;
 mod pictures;
+mod reach;
 mod run;
 mod tasks;
 mod web;
@@ -42,6 +43,7 @@ pub use chat::{PlanLook, QuillHint, QuillPage, QuillPlan, QuillAnswer, QuillCard
 pub use pictures::{DrawLook, QuillDraw, QuillPainter};
 pub use flows::{QuillFlow, quill_flow_filled};
 pub use memory::{MemoryGroup, QuillFact, QuillLearns, QuillMemoryKind, QuillMemoryLook};
+pub use reach::{QuillReach, city_near};
 pub use web::{QuillEngine, QuillWeb};
 pub use writer::{QuillWriter, WriterInk, WriterLook, WriterState, WriterWhat, writer_languages};
 pub use tasks::{QuillOption, QuillTask, QuillUsage, TaskPick, thousands};
@@ -177,6 +179,8 @@ struct Prefs {
     /// The user's own instructions, written on a computer.
     own: String,
     web: WebPrefs,
+    /// By what each person is written to.
+    reach: Vec<folio_quill::reach::Reach>,
     /// The model of each thing, as the desktop writes it: "same", "off" or a connection and its model.
     tasks: BTreeMap<String, Value>,
     /// Tokens a month, by connection: to be told once.
@@ -218,6 +222,7 @@ impl Prefs {
             cloud_far: v.get("cloudFar").and_then(Value::as_bool).unwrap_or(false),
             own: v.get("own").and_then(Value::as_str).unwrap_or_default().to_string(),
             web: WebPrefs::from_json(v.get("web")),
+            reach: folio_quill::reach::from_json(v.get("reach")),
             tasks: v.get("tasks").and_then(Value::as_object).map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default(),
             limits: v.get("limits").and_then(Value::as_object).map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_u64()?))).collect()).unwrap_or_default(),
             levels: v.get("contextLevels").and_then(Value::as_object).map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_u64()? as u32))).collect()).unwrap_or_default(),
@@ -234,7 +239,7 @@ impl Prefs {
 
     fn write(&self, me: &Inner) -> Res<()> {
         let rules: HashMap<&str, &str> = self.rules.iter().filter_map(|(a, r)| Some((a.id(), match r { Rule::Always => "always", Rule::Never => "never", Rule::Ask => return None }))).collect();
-        let v = json!({ "provider": self.provider.map(ProviderKind::id), "models": self.models, "regions": self.regions, "rules": rules, "connections": self.conns, "picks": self.picks, "cloudFar": self.cloud_far, "own": self.own, "web": self.web.to_json(), "tasks": self.tasks, "limits": self.limits, "contextLevels": self.levels, "externalMcp": self.apps.to_json() });
+        let v = json!({ "provider": self.provider.map(ProviderKind::id), "models": self.models, "regions": self.regions, "rules": rules, "connections": self.conns, "picks": self.picks, "cloudFar": self.cloud_far, "own": self.own, "web": self.web.to_json(), "reach": folio_quill::reach::to_json(&self.reach), "tasks": self.tasks, "limits": self.limits, "contextLevels": self.levels, "externalMcp": self.apps.to_json() });
         let to = me.data.join("quill.json");
         let new = me.data.join("quill.json.new");
         std::fs::write(&new, serde_json::to_vec(&v)?)?;
@@ -669,6 +674,10 @@ pub(crate) fn shared(me: &Inner, out: &mut Here) {
     out.insert("quill/instructions".into(), if p.own.is_empty() { Mine::Plain } else { Mine::Is(json!(p.own).to_string()) });
     let web = &p.web;
     out.insert("quill/web/enabled".into(), if web.enabled { Mine::Is("true".into()) } else { Mine::Plain });
+    out.insert("quill/web/asked".into(), if web.asked { Mine::Is("true".into()) } else { Mine::Plain });
+    for r in &p.reach {
+        out.insert(format!("quill/reach/{}", folio_quill::reach::key(&r.name)), Mine::Is(r.to_json().to_string()));
+    }
     out.insert("quill/web/engine".into(), web.engine.as_ref().map_or(Mine::Plain, |e| Mine::Is(json!(e).to_string())));
     out.insert("quill/web/searxngUrl".into(), if web.searxng_url.is_empty() { Mine::Plain } else { Mine::Is(json!(web.searxng_url).to_string()) });
     for e in Engine::ALL.into_iter().filter(|e| e.needs() == Needs::Key) {
@@ -776,6 +785,12 @@ pub(crate) fn take(me: &Inner, came: &[(String, String)]) -> Res<()> {
                 }
                 (Some(("externalMcp", id)), None) => p.apps.servers.retain(|s| s.id != *id || !s.is_remote()),
                 (Some(("cloud", "eu")), v) => p.cloud_far = v.as_ref().and_then(Value::as_bool) == Some(false),
+                (Some(("reach", who)), v) => {
+                    folio_quill::reach::forget(&mut p.reach, who);
+                    if let Some(r) = v.as_ref().and_then(folio_quill::reach::Reach::from_json) {
+                        folio_quill::reach::put(&mut p.reach, r);
+                    }
+                }
                 (Some(("web", f)), v) => {
                     let mut now = p.web.to_json();
                     now[f] = v.clone().unwrap_or_default();

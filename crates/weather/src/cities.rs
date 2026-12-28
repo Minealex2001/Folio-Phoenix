@@ -93,6 +93,30 @@ pub fn find(text: &str, most: usize) -> Vec<Place> {
     out
 }
 
+/// How far the nearest city may be, in kilometres.
+const FAR: f64 = 100.;
+
+/// The city of the list nearest to a place, by the name it has in the language of the interface or its own. Nobody is
+/// asked. `None`: there is none in a hundred kilometres, or that is no place.
+pub fn nearest(lat: f64, lon: f64) -> Option<Place> {
+    if !(lat.abs() <= 90. && lon.abs() <= 180.) {
+        return None;
+    }
+    let far = |line: &str| -> Option<f64> {
+        let mut c = line.rsplit('\t').skip(1);
+        let (x, y) = (c.next()?.parse::<f64>().ok()?, c.next()?.parse::<f64>().ok()?);
+        if (y - lat).abs() > FAR / 111. {
+            return None;
+        }
+        // The shortest way round, on a sphere.
+        let (a, b, d) = (y.to_radians(), lat.to_radians(), (x - lon).to_radians());
+        let h = ((a - b) / 2.).sin().powi(2) + a.cos() * b.cos() * (d / 2.).sin().powi(2);
+        Some(2. * 6371. * h.sqrt().min(1.).asin())
+    };
+    let (_, line) = list().0.lines().filter_map(|l| Some((far(l)?, l))).filter(|(d, _)| *d <= FAR).min_by(|a, b| a.0.total_cmp(&b.0))?;
+    read(line, 0)
+}
+
 /// A line, called by its `j`th name.
 fn read(line: &str, j: usize) -> Option<Place> {
     let c: Vec<&str> = line.split('\t').collect();
@@ -104,6 +128,19 @@ fn read(line: &str, j: usize) -> Option<Place> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_nearest_city() {
+        let at = |lat, lon| nearest(lat, lon).map(|p| (p.name, p.country)).unwrap_or_default();
+        let is = |n: &str, c: &str| (n.to_string(), c.to_string());
+        assert_eq!(at(41.65, -0.89), is("Zaragoza", "ES"));
+        assert_eq!(at(42.24, -8.72), is("Vigo", "ES"));
+        assert_eq!(at(-33.87, 151.21), is("Sydney", "AU"));
+        // Across the line where the days change.
+        assert_eq!(nearest(-16.8, -179.99).map(|p| p.country), nearest(-16.8, 179.99).map(|p| p.country));
+        assert!(nearest(0., -30.).is_none(), "the middle of the ocean");
+        assert!(nearest(f64::NAN, 0.).is_none() && nearest(91., 0.).is_none());
+    }
 
     #[test]
     fn a_city_by_any_of_its_names() {
