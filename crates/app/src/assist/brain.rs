@@ -271,6 +271,10 @@ pub enum Do {
     Type(String),
     /// Close the answer's card: yes, or only this no.
     Card(bool),
+    /// It was said to him: nothing more is asked before a question goes.
+    Sure,
+    /// It was not: he goes, and what was heard with him.
+    Close,
 }
 
 /// What it has to know before it is told something.
@@ -285,6 +289,10 @@ pub struct Known {
     pub notebook: bool,
     /// The prefix of the country, to write a number whole.
     pub prefix: Option<&'static str>,
+    /// «Oye Quill» opened it and nobody has said yet that it was meant: who would get what was heard. Nothing goes before a yes.
+    pub confirm: Option<String>,
+    /// The same, for what would be looked for in the browser: its search engine.
+    pub engine: Option<String>,
 }
 
 /// What takes the next words before they are a new order.
@@ -302,6 +310,8 @@ enum Waits {
     Rows,
     /// A card of Quill: `yes`, whether a word is enough.
     Card { yes: bool, no: bool },
+    /// Whether what was heard goes to somebody else's computer.
+    Go(Box<Do>),
 }
 
 #[derive(Debug, Default)]
@@ -430,9 +440,12 @@ impl Brain {
         }
         self.spoke = spoken;
         let before = std::mem::replace(&mut self.words, t.to_string());
-        let card = matches!(self.waits, Waits::Card { .. });
+        let card = matches!(self.waits, Waits::Card { .. } | Waits::Go(_));
         if self.answered(t) {
             if card {
+                if self.kept == Some(Seen::Answer) {
+                    self.quiet();
+                }
                 // (the question that is being answered stays over its answer)
                 self.words = before;
             }
@@ -500,13 +513,16 @@ impl Brain {
                 self.out.push(Do::Listen(what));
             }
             Order::Go { place } => self.part(Done::new(IconName::MapPin, place.clone(), Prop::Pin), Hand::Url(format!("https://www.google.com/maps/search/?api=1&query={}", enc(&place)))),
-            Order::Web { text } => self.part(Done::new(IconName::Search, text.clone(), Prop::Window), Hand::Web(text)),
+            Order::Web { text } => match self.known.engine.clone() {
+                Some(e) => self.wants_a_yes(e, Do::Part(Hand::Web(text))),
+                None => self.browse(text),
+            },
             Order::Open { name } => self.out.push(Do::Open(name)),
             Order::Write { who, text, via } => self.write(who, text, via),
             Order::Task { line } => self.out.push(Do::Look(Note::Task, line)),
             Order::Event { line } => self.out.push(Do::Look(Note::Event, line)),
             Order::Power { what } => self.power(what),
-            Order::Copied { ask } => self.out.push(Do::Copied(ask)),
+            Order::Copied { ask } => self.go_out(Do::Copied(ask)),
             // What was not understood of the sentence is asked on its own, after what was done.
             Order::Rest { text } => {
                 self.words = text.clone();
@@ -526,7 +542,41 @@ impl Brain {
         if !self.known.notebook {
             return self.shut();
         }
-        self.out.push(Do::Ask(said));
+        self.go_out(Do::Ask(said));
+    }
+
+    /// A question. If it could have been heard by mistake, it is seen first, and by whom it would be answered.
+    fn go_out(&mut self, d: Do) {
+        match self.known.confirm.clone() {
+            Some(who) => self.wants_a_yes(who, d),
+            None => self.out.push(d),
+        }
+    }
+
+    fn browse(&mut self, text: String) {
+        self.part(Done::new(IconName::Search, text.clone(), Prop::Window), Hand::Web(text));
+    }
+
+    fn wants_a_yes(&mut self, who: String, d: Do) {
+        self.rest.clear();
+        let says = tr!("assist-oye-send", who = who.as_str());
+        let deeds = vec![deed(tr!("assist-not-now"), Act::Rest, false), deed(tr!("assist-oye-send-yes"), Act::Yes, true)];
+        self.show(Seen::Asks(Asks { says: Some(says.clone()), deeds, hint: Some(tr!("assist-say-or-tap")), ..Default::default() }), Some(says), true, Waits::Go(Box::new(d)));
+    }
+
+    fn goes(&mut self, d: Do) {
+        self.waits = Waits::No;
+        (self.known.confirm, self.known.engine) = (None, None);
+        self.out.push(Do::Sure);
+        match d {
+            Do::Part(Hand::Web(text)) => self.browse(text),
+            d => self.out.push(d),
+        }
+    }
+
+    /// It waits to know whether what was heard was said to him.
+    pub fn unsure(&self) -> bool {
+        matches!(self.waits, Waits::Go(_))
     }
 
     /// The question went: what is seen is Quill's answer.
@@ -778,6 +828,17 @@ impl Brain {
                 }
                 _ => false,
             },
+            Waits::Go(d) => match r {
+                Reply::Yes => {
+                    self.goes(*d);
+                    true
+                }
+                Reply::No => {
+                    self.out.push(Do::Close);
+                    true
+                }
+                _ => false,
+            },
             Waits::HowLong => {
                 if r == Reply::No {
                     return self.no();
@@ -874,6 +935,8 @@ impl Brain {
     pub fn act(&mut self, a: Act) {
         let waits = self.waits.clone();
         match (a, waits) {
+            (Act::Rest, Waits::Go(_)) => self.out.push(Do::Close),
+            (Act::Yes, Waits::Go(d)) => self.goes(*d),
             (Act::Rest, _) => self.rest(),
             (Act::Yes, Waits::Power(what)) => self.yes_power(what),
             (Act::Yes, Waits::Note(_)) => {

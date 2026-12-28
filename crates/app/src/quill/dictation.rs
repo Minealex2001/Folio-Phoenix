@@ -72,6 +72,10 @@ impl Dictation {
     pub fn active(&self) -> bool {
         self.state != DictState::Idle
     }
+    /// Somebody is speaking, or it is being written down.
+    pub fn takes_words(&self) -> bool {
+        self.state == DictState::Transcribing || (self.listening() && self.loud)
+    }
     pub fn listening(&self) -> bool {
         matches!(self.state, DictState::Listening { .. })
     }

@@ -231,6 +231,8 @@ impl Pill {
                 move |_, _, cx| {
                     me.update(cx, |this, cx| {
                         this.held = Some(Instant::now());
+                        // (somebody is there)
+                        this.doubt = false;
                         this.listen(cx)
                     })
                     .ok();
@@ -282,9 +284,9 @@ impl Pill {
         measured(row, self.bar.clone())
     }
 
-    /// A question of the bar itself: it does not grow.
+    /// A question of the bar itself: it does not grow. (Before something heard goes out, the words are seen.)
     fn short_ask(&self) -> bool {
-        matches!(&self.brain.seen, Seen::Asks(a) if a.ways.is_empty() && a.item.is_none() && !a.deeds.is_empty())
+        matches!(&self.brain.seen, Seen::Asks(a) if a.ways.is_empty() && a.item.is_none() && !a.deeds.is_empty()) && !self.brain.unsure()
     }
 
     fn enough(&mut self, cx: &mut Context<Self>) {

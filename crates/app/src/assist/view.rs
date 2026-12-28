@@ -13,6 +13,7 @@ use folio_music::system::Order as Tune;
 use folio_quill::Citation;
 use folio_quill::orders::{MediaKey, Order, Reply, reply};
 use folio_quill::tools::{Action, Decision, Rule};
+use folio_web::engines::BrowserEngine;
 use folio_ui::{Tap, Tokens, tap};
 use folio_ui::mascot::rig::{self, Hues, Pose, Prop, Rig};
 use folio_ui::motion::cubic_bezier;
@@ -38,7 +39,7 @@ use crate::quill::changes::{ChangeState, LiveBody};
 use crate::quill::chat::{Place, egress_label};
 use crate::quill::dictation::DictState;
 use crate::quill::permission_card;
-use crate::quill::service::{AfterConsent, QuillEvent, QuillHub, Surface, TurnState, UiTurn};
+use crate::quill::service::{AfterConsent, QuillEvent, QuillHub, Surface, TurnState, UiTurn, short_label};
 use crate::textarea::TextArea;
 
 mod draw;
@@ -47,6 +48,9 @@ mod draw;
 const CARD: f32 = 430.;
 const BAR: f32 = 63.;
 const RING: f32 = 1.5;
+/// How long it waits to be told that something heard was said to him, and how often it looks (ms).
+const UNANSWERED: u64 = 8000;
+const STEP: u64 = 250;
 /// Where his box begins (`rig::BOX`), and the words: 10 px after the farthest that anything of his goes.
 const HIM: f32 = 2.;
 const TEXT: f32 = HIM + rig::BOX.0 + 10.;
@@ -115,6 +119,14 @@ pub struct Pill {
     seen_active: bool,
     /// Opened by «Oye Quill», with nothing asked yet.
     woken: bool,
+    /// Opened by «Oye Quill», and nobody has said yet that it was meant: before a question leaves the computer it asks.
+    doubt: bool,
+    /// Without an answer to that, in ms (`None`: it is not asking).
+    unanswered: Option<u64>,
+    /// It asked, and was told something else.
+    twice: bool,
+    /// The card already said aloud.
+    called: Option<String>,
     soon: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
@@ -193,6 +205,10 @@ impl Pill {
             missing: false,
             seen_active: false,
             woken: false,
+            doubt: false,
+            unanswered: None,
+            twice: false,
+            called: None,
             soon: None,
             _subs: subs,
         }
@@ -240,6 +256,8 @@ impl Pill {
             FieldEvent::Changed => {
                 let n = input.read(cx).value().chars().count();
                 if n > 0 {
+                    // (nobody writes by mistake)
+                    self.doubt = false;
                     self.mouth.hush();
                     self.after = None;
                     if self.brain.seen == Seen::Listening {
@@ -274,6 +292,13 @@ impl Pill {
         self.copied = None;
         self.waiting = None;
         self.missing = false;
+        if self.asks_first(cx) {
+            self.unanswered = Some(0);
+            // Twice something else: they are talking, and not to him.
+            if !matches!(reply(&text), Reply::Yes | Reply::No) && std::mem::replace(&mut self.twice, true) {
+                return self.not_for_me(cx);
+            }
+        }
         if self.consent && !matches!(reply(&text), Reply::Yes | Reply::No) {
             self.consent = false;
             self.with_hub(cx, |h, cx| h.consent_answer(false, cx));
@@ -296,7 +321,81 @@ impl Pill {
                 folio_i18n::Lang::En | folio_i18n::Lang::Es => None,
                 _ => Some("34"),
             }),
+            confirm: self.doubt.then(|| self.hub.as_ref()?.read(cx).apart_goes_to()).flatten().map(|k| short_label(k).to_string()),
+            engine: self.doubt.then(|| browser(cx).0.name().to_string()),
         };
+    }
+
+    // -- «Oye Quill», heard by mistake
+
+    /// It is asking whether it goes on, and it is not known whether anybody is there.
+    fn asks_first(&self, cx: &App) -> bool {
+        self.doubt && (self.brain.unsure() || self.consent || self.asks_web(cx).is_some())
+    }
+
+    /// The card of the internet that waits.
+    fn asks_web(&self, cx: &App) -> Option<String> {
+        live(self.turn_of(cx)?).filter(|(_, b)| matches!(b, LiveBody::Web(_))).map(|(id, _)| id.to_string())
+    }
+
+    /// Nobody answers: it goes in silence.
+    fn count(&mut self, cx: &mut Context<Self>) {
+        if self.unanswered.is_some() || !self.asks_first(cx) {
+            return;
+        }
+        self.unanswered = Some(0);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(STEP)).await;
+                let on = this.update(cx, |this, cx| {
+                    if this.going.is_some() || !this.asks_first(cx) {
+                        this.unanswered = None;
+                        return false;
+                    }
+                    let busy = this.mouth.on() || this.brain.seen == Seen::Typing || this.hub.as_ref().is_some_and(|h| h.read(cx).dictation.takes_words());
+                    let ms = if busy { 0 } else { this.unanswered.unwrap_or(0) + STEP };
+                    this.unanswered = Some(ms);
+                    if ms >= UNANSWERED {
+                        this.not_for_me(cx);
+                    }
+                    ms < UNANSWERED
+                });
+                if !on.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Nothing was sent, and what was heard goes with the window.
+    fn not_for_me(&mut self, cx: &mut Context<Self>) {
+        crate::diag::info("assistant: it was not for him", &[]);
+        if std::mem::take(&mut self.consent) {
+            self.with_hub(cx, |h, cx| h.consent_answer(false, cx));
+        } else if self.asks_web(cx).is_some() {
+            self.answer_card(Decision::No, cx);
+        }
+        self.close(cx);
+    }
+
+    /// A card that is said, and waits for its answer.
+    fn call(&mut self, text: String, listens: bool, cx: &mut Context<Self>) {
+        self.mouth.hush();
+        let listens = listens && self.brain.spoke;
+        self.after = listens.then_some(After::Hear);
+        if self.aloud(cx) {
+            self.say(text, cx);
+        } else if listens {
+            self.wait_to_hear(cx);
+        }
+    }
+
+    fn wait_to_hear(&mut self, cx: &mut Context<Self>) {
+        self.soon = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(900)).await;
+            this.update(cx, |this, cx| this.said(cx)).ok();
+        }));
     }
 
     fn with_hub<R>(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut QuillHub, &mut Context<QuillHub>) -> R) -> Option<R> {
@@ -310,6 +409,7 @@ impl Pill {
             let d = self.brain.out.remove(0);
             self.perform(d, window, cx);
         }
+        self.count(cx);
         cx.notify();
     }
 
@@ -349,14 +449,12 @@ impl Pill {
 
     fn perform(&mut self, d: Do, window: &mut Window, cx: &mut Context<Self>) {
         match d {
-            Do::Say { text, listens } => {
+            Do::Say { text: Some(t), listens } => self.call(t, listens, cx),
+            Do::Say { text: None, listens } => {
                 self.mouth.hush();
-                let listens = listens && self.brain.spoke;
-                self.after = listens.then_some(After::Hear);
-                match text.filter(|_| self.aloud(cx)) {
-                    Some(t) => self.say(t, cx),
-                    None if listens => self.after_ms(900, window, cx, |this, _, cx| this.said(cx)),
-                    None => {}
+                self.after = (listens && self.brain.spoke).then_some(After::Hear);
+                if self.after.is_some() {
+                    self.wait_to_hear(cx);
                 }
             }
             Do::Chime(c) => self.chime(c, cx),
@@ -462,6 +560,8 @@ impl Pill {
                 self.brain.typing();
             }
             Do::Card(yes) => self.answer_card(if yes { Decision::AllowOnce } else { Decision::No }, cx),
+            Do::Sure => self.doubt = false,
+            Do::Close => self.not_for_me(cx),
         }
     }
 
@@ -649,6 +749,7 @@ impl Pill {
     /// «Oye Quill» has just been said to it. `opened` by that: with nothing asked, it closes.
     pub(super) fn woken(&mut self, l: Listener, opened: bool, cx: &mut Context<Self>) {
         self.woken = opened;
+        self.doubt |= opened;
         self.listen_to(Some(l), cx);
     }
 
@@ -712,28 +813,44 @@ impl Pill {
         let fresh = !std::mem::replace(&mut self.begun, true);
         self.told = false;
         self.scroll.set_offset(point(px(0.), px(0.)));
-        self.turn = h.update(cx, |h, cx| h.ask_apart(q, fresh, copied, cx));
+        let doubt = self.doubt;
+        self.turn = h.update(cx, |h, cx| h.ask_apart(q, fresh, copied, doubt, cx));
         if self.turn.is_none() {
             if !h.read(cx).consent.as_ref().is_some_and(|c| matches!(c.then, AfterConsent::Apart(_))) {
                 return self.brain.nobody();
             }
             self.consent = true;
         }
-        let likes = likes::get(cx);
-        self.after = (likes.goes_on && self.brain.spoke).then_some(After::Hear);
+        self.goes_on(cx);
         self.brain.asking();
         if self.consent {
             self.brain.card(Some((true, true)));
+            // (this card is also the one that asks whether it was meant)
+            if self.doubt
+                && let Some(k) = h.read(cx).consent.as_ref().map(|c| c.kind)
+            {
+                self.call(tr!("assist-pc-allow-title", name = k.label()), true, cx);
+                self.count(cx);
+            }
         }
+    }
+
+    /// Once it has answered, it listens again.
+    fn goes_on(&mut self, cx: &App) {
+        self.after = (likes::get(cx).goes_on && self.brain.spoke).then_some(After::Hear);
     }
 
     fn agree(&mut self, yes: bool, cx: &mut Context<Self>) {
         let Some(h) = self.hub.clone() else { return };
-        self.consent = false;
+        if !yes && self.doubt {
+            return self.not_for_me(cx);
+        }
+        (self.consent, self.doubt) = (false, false);
         h.update(cx, |h, cx| h.consent_answer(yes, cx));
         if yes {
             self.turn = h.read(cx).apart.as_ref().and_then(|c| c.turns.last()).map(|t| t.id);
             self.brain.asking();
+            self.goes_on(cx);
         } else {
             self.brain.rest();
         }
@@ -745,6 +862,9 @@ impl Pill {
             return self.agree(d == Decision::AllowOnce, cx);
         }
         let Some((id, call)) = self.turn_of(cx).and_then(|t| Some((t.id, live(t)?.0.to_string()))) else { return };
+        if self.asks_web(cx).is_some() && d != Decision::No && std::mem::take(&mut self.doubt) {
+            self.goes_on(cx);
+        }
         self.with_hub(cx, |h, cx| h.answer_card(id, &call, d, cx));
     }
 
@@ -776,6 +896,13 @@ impl Pill {
         if !self.consent {
             self.brain.card(card);
         }
+        if self.doubt
+            && let Some(id) = self.asks_web(cx).filter(|id| self.called.as_ref() != Some(id))
+        {
+            self.called = Some(id);
+            self.call(tr!("quillcore-web-ask"), true, cx);
+            self.count(cx);
+        }
         if !self.told && self.brain.seen == Seen::Answer {
             if self.aloud(cx) && card.is_none() {
                 self.say_answer(&text, over, cx);
@@ -801,6 +928,13 @@ impl Pill {
             return self.close(cx);
         }
         match heard {
+            // (what was asked goes on being seen, until its time is over)
+            Err(_) if self.asks_first(cx) => {
+                if self.brain.seen == Seen::Listening {
+                    self.brain.quiet();
+                }
+            }
+            Ok(t) if t.trim().is_empty() && self.asks_first(cx) => return self.not_for_me(cx),
             Ok(t) if !t.trim().is_empty() => self.hear(t, true, window, cx),
             Ok(_) => self.brain.quiet(),
             Err(why) if self.missing => {
@@ -848,10 +982,13 @@ fn what(h: &Hand) -> &'static str {
 
 /// With the browser's search engine chosen in Folio; if none was, the one most people have.
 fn web(q: &str, cx: &App) -> String {
-    use folio_web::engines::BrowserEngine;
-    let p = cx.try_global::<crate::prefs::PrefsGlobal>().map(|g| (g.0.browser_engine(), g.0.browser_search_server.clone()));
-    let (e, server) = p.unwrap_or((None, None));
-    e.and_then(|e| e.url(q, server.as_deref())).or_else(|| BrowserEngine::Google.url(q, None)).unwrap_or_default()
+    let (e, server) = browser(cx);
+    e.url(q, server.as_deref()).unwrap_or_default()
+}
+
+fn browser(cx: &App) -> (BrowserEngine, Option<String>) {
+    let p = cx.try_global::<crate::prefs::PrefsGlobal>().and_then(|g| Some((g.0.browser_engine()?, g.0.browser_search_server.clone())));
+    p.filter(|(e, server)| e.url("a", server.as_deref()).is_some()).unwrap_or((BrowserEngine::Google, None))
 }
 
 fn volume(n: u8) -> Done {

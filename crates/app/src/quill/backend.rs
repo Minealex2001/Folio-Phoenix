@@ -395,6 +395,8 @@ pub struct HostSetup {
     pub copilot_tools: bool,
     /// Ajustes › Quill › Web: `buscar_web` / `leer_web` for Quill's own loop (`web_tools.rs`).
     pub web: super::web_tools::WebPrefs,
+    /// It asks before the web, even if it is allowed ([`super::host::WebHow::first`]).
+    pub wary: bool,
     /// The city of the questions: only its name (that of «El tiempo» in Inicio).
     pub city: Option<String>,
     /// Somebody can draw: `create_image` is offered.

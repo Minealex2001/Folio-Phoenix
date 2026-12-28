@@ -116,10 +116,10 @@ ordenador; también en el menú de la bandeja. Necesita la píldora encendida y 
 - **Antes de mandarlo a la nube pide confirmación** (dueño, 2026-12-28), por si era un falso aviso: abierta con la frase, si lo primero no es una orden del equipo y contesta un
   proveedor de la nube, la tarjeta enseña lo entendido y «¿Se lo pregunto? Se enviará a …». Hasta el «sí» (dicho o con el botón) no se envía, no se guarda como chat ni se busca nada.
   Con «no», o con 8 s sin respuesta, se cierra en silencio y lo oído se olvida; si alguien sigue hablando de otra cosa, vuelve a preguntar una vez y a la segunda se cierra. Tras el sí
-  no pregunta más en esa píldora. Si faltaba el permiso del proveedor, sale solo esa tarjeta. Escribir y pulsar Intro no pregunta: no se escribe por error.
-  - Las órdenes (temporizador, volumen, abrir, «busca … en internet») y los modelos del equipo, directos. Si un modelo del equipo quiere internet, pregunta antes aunque la web ya esté
+  no pregunta más en esa píldora. Si faltaba el permiso del proveedor, sale solo esa tarjeta. Tocar el micrófono o teclear también vale como que hay alguien: ya no pregunta. Mientras alguien habla, los 8 s no corren.
+  - Las órdenes (temporizador, volumen, abrir…) y los modelos del equipo, directos. «Busca … en internet» también pregunta, con el nombre del buscador. Si un modelo del equipo quiere internet, pregunta antes aunque la web ya esté
     permitida (`WebHow::first`), sin guardar nada; con «no» contesta sin ella. Con el atajo o la bandeja no cambia nada.
-  - En el código: `Known::confirm` y `Waits::Go` (`brain.rs`), `Pill::doubt` (`view.rs`).
+  - En el código: `Known::confirm`, `Known::engine` y `Waits::Go` (`brain.rs`), `Pill::doubt` (`view.rs`).
 - No cuenta como llamada detectada: `calls.rs` ya descarta el trabajador de Folio, y donde el sistema no dice quién (macOS 13) se descarta mientras escucha él.
 - En la web no existe (`assist/none.rs`).
 - **Probado** en Linux: el trabajador con voces sintéticas, el detector y Whisper de verdad, y la app con esos sonidos en lugar del micrófono. Sin probar con un micrófono, una voz ni una

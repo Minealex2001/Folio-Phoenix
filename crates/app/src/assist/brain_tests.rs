@@ -249,3 +249,77 @@ fn a_card_that_only_its_button_answers_says_so() {
     assert!(b.by_button());
     assert!(hear(&mut b, "sí").is_empty() && b.by_button(), "it goes on waiting");
 }
+
+/// Opened by «Oye Quill», with an answer that comes from somebody else's computer.
+#[test]
+fn what_was_heard_by_mistake_goes_nowhere_without_a_yes() {
+    let doubt = || brain(Known { confirm: Some("OpenAI".into()), ..open() });
+    let heard = "¿Qué tengo que hacer mañana?";
+    let mut b = doubt();
+    assert!(hear(&mut b, heard).is_empty());
+    let Seen::Asks(a) = &b.seen else { panic!("{:?}", b.seen) };
+    assert_eq!(a.says, Some(tr!("assist-oye-send", who = "OpenAI")));
+    assert_eq!(a.deeds.iter().map(|d| d.act.clone()).collect::<Vec<_>>(), [Act::Rest, Act::Yes]);
+    assert!(b.unsure() && b.words == heard);
+    // It goes on being seen while it listens, and a «sí» is not the question.
+    b.listening();
+    assert!(b.unsure() && matches!(b.body(), Some(Seen::Asks(_))));
+    assert_eq!(hear(&mut b, "sí"), [Do::Sure, Do::Ask(heard.into())]);
+    assert!(b.words == heard && !b.unsure());
+    // From then on, as always.
+    assert_eq!(hear(&mut b, "¿Y pasado mañana?"), [Do::Ask("¿Y pasado mañana?".into())]);
+
+    let mut b = doubt();
+    hear(&mut b, heard);
+    b.act(Act::Yes);
+    assert_eq!(done(&mut b), [Do::Sure, Do::Ask(heard.into())]);
+    for no in ["no", "ahora no"] {
+        let mut b = doubt();
+        hear(&mut b, heard);
+        assert_eq!(hear(&mut b, no), [Do::Close]);
+    }
+    let mut b = doubt();
+    hear(&mut b, heard);
+    b.act(Act::Rest);
+    assert_eq!(done(&mut b), [Do::Close]);
+    // Something else said meanwhile takes its place, and is asked about too; an order is done.
+    let mut b = doubt();
+    hear(&mut b, heard);
+    assert!(hear(&mut b, "¿Quién ganó ayer?").is_empty() && b.unsure());
+    assert_eq!(hear(&mut b, "baja el volumen"), [Do::Quick(vec![Order::Volume { steps: -3 }])]);
+    assert!(!b.unsure());
+}
+
+#[test]
+fn with_a_doubt_the_orders_are_done_and_only_the_rest_asks() {
+    let doubt = || brain(Known { confirm: Some("OpenAI".into()), ..open() });
+    let mut b = doubt();
+    assert_eq!(hear(&mut b, "pon un temporizador de diez minutos"), [Do::Quick(vec![Order::Timer { seconds: 600 }])]);
+    assert!(!b.unsure());
+    // What was not understood of the sentence.
+    b.rest = vec![Order::Rest { text: "cuéntame algo".into() }];
+    b.next();
+    assert!(done(&mut b).is_empty() && b.unsure() && b.words == "cuéntame algo");
+    // What is not found in the computer would be asked.
+    let mut b = doubt();
+    assert!(matches!(&hear(&mut b, "busca el presupuesto de la cocina")[..], [Do::Find { .. }]));
+    b.found(Vec::new(), "busca el presupuesto de la cocina".into());
+    assert!(done(&mut b).is_empty() && b.unsure());
+    // The clipboard is not even read before the yes.
+    b.slow(Order::Copied { ask: "Resúmelo".into() });
+    assert!(done(&mut b).is_empty() && b.unsure());
+    b.act(Act::Yes);
+    assert_eq!(done(&mut b), [Do::Sure, Do::Copied("Resúmelo".into())]);
+}
+
+/// «Busca … en internet»: the words leave the computer too, whoever answers the questions.
+#[test]
+fn what_would_be_looked_for_in_the_browser_asks_too() {
+    let said = "busca en internet hoteles en Roma";
+    let goes = [Do::Part(Hand::Web("hoteles en Roma".into()))];
+    assert_eq!(hear(&mut brain(open()), said), goes);
+    let mut b = brain(Known { engine: Some("Qwant".into()), ..open() });
+    assert!(hear(&mut b, said).is_empty() && b.unsure());
+    assert!(matches!(&b.seen, Seen::Asks(a) if a.says == Some(tr!("assist-oye-send", who = "Qwant"))));
+    assert_eq!(hear(&mut b, "vale"), [vec![Do::Sure], goes.to_vec()].concat());
+}

@@ -341,6 +341,8 @@ pub struct QuillHub {
     pub(crate) next_turn: u64,
     // -- sheets --
     pub(crate) consent: Option<ConsentAsk>,
+    /// The question being sent may have been heard by mistake: it asks before it looks on the internet, even if it may.
+    wary: bool,
     pub(crate) consent_presence: Presence,
     /// The conversation whose row is asking «¿Borrar la conversación?».
     pub(crate) delete_target: Option<String>,
@@ -506,6 +508,7 @@ impl QuillHub {
             in_bg: false,
             next_turn: 1,
             consent: None,
+            wary: false,
             consent_presence: Presence::new(false),
             delete_target: None,
             setup: Default::default(),
@@ -990,12 +993,21 @@ impl QuillHub {
         r
     }
 
-    /// The assistant asks, in its own conversation. `copied`: with a text of another program in it. Its turn, if it was sent.
-    pub(crate) fn ask_apart(&mut self, question: String, fresh: bool, copied: bool, cx: &mut Context<Self>) -> Option<u64> {
-        self.in_apart(fresh, |h| {
+    /// The assistant asks, in its own conversation. `copied`: with a text of another program in it; `wary`: [`Self::wary`]. Its
+    /// turn, if it was sent.
+    pub(crate) fn ask_apart(&mut self, question: String, fresh: bool, copied: bool, wary: bool, cx: &mut Context<Self>) -> Option<u64> {
+        self.wary = wary;
+        let turn = self.in_apart(fresh, |h| {
             h.chat.copied |= copied;
             h.ask(question, Surface::Panel, cx).then(|| h.chat.turns.last().map(|t| t.id)).flatten()
-        })
+        });
+        self.wary = false;
+        turn
+    }
+
+    /// The assistant's next question goes to somebody else's computer, and it may: its provider.
+    pub(crate) fn apart_goes_to(&self) -> Option<ProviderKind> {
+        super::learn::task_kind(&self.prefs, QTask::Chat).filter(|k| self.prefs.enabled && needs_consent(*k) && self.prefs.has_consent(*k))
     }
 
     /// The assistant went away (the one that asked `turn`): what it was still answering goes on behind, as any other.
@@ -1107,6 +1119,7 @@ impl QuillHub {
             external: self.prefs.external.clone(),
             copilot_tools: setup.kind == ProviderKind::Copilot && self.prefs.copilot_tools && self.prefs.tools,
             web: self.prefs.web.clone(),
+            wary: self.wary,
             city: cx.try_global::<crate::prefs::PrefsGlobal>().and_then(|g| g.0.home_weather.place.as_ref().map(|p| p.name.clone())),
             pictures: self.painter().is_some(),
             tools: self.prefs.tools,
@@ -1830,7 +1843,7 @@ impl QuillHub {
                     self.input(surface).update(cx, |f, cx| f.clear(cx));
                 }
             }
-            AfterConsent::Apart(q) => drop(self.ask_apart(q, false, false, cx)),
+            AfterConsent::Apart(q) => drop(self.ask_apart(q, false, false, false, cx)),
             AfterConsent::Test => self.setup_test(cx),
             AfterConsent::Inline | AfterConsent::Picture(super::draw::DrawThen::Page) => {}
             AfterConsent::Picture(super::draw::DrawThen::Chat(turn, key)) => self.draw_go(turn, key, cx),
@@ -2281,6 +2294,7 @@ async fn ask_thread(
             Box::new(move || backend::make_provider(&setup, &engine, &cancel, &mut |_| {}).ok()) as Box<dyn Fn() -> Option<Box<dyn folio_llm::ChatProvider>> + Send + Sync>
         }),
         city: host.city.clone(),
+        first: host.wary,
     };
     let mut ext_specs = external.specs.clone();
     ext_specs.extend(web.specs());
