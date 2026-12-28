@@ -942,6 +942,11 @@ impl Render for HomeView {
         };
         let notes: Vec<AnyElement> = if empty_notebook { Vec::new() } else { under.into_iter().filter_map(|p| self.part(p, false, plan.as_ref(), &t, window, cx)).map(|el| enter(div().child(el), "notes", 3).into_any_element()).collect() };
 
+        // Always in sight at the end, as on the phone.
+        let arrange = Button::new("home-arrange-end", folio_i18n::tr!("shell-home-arrange"))
+            .ghost()
+            .icon(IconName::LayoutGrid)
+            .on_click(cx.listener(|this, _, _, cx| this.arrange(true, cx)));
         let arranger = self.arranging.then(|| self.arranger(&t, cx));
         // The columns follow the room there is (sidebar, panels and window all change it).
         let (columns, phone) = (more::look(cx).columns, t.phone.is_some());
@@ -987,7 +992,7 @@ impl Render for HomeView {
                         .child(measure)
                         .map(|d| match arranger {
                             Some(a) => d.child(enter(div().child(a), "arrange", 0)),
-                            None => d.child(enter(div().child(self.header.clone()), "hero", 0)).child(body).children(notes),
+                            None => d.child(enter(div().child(self.header.clone()), "hero", 0)).child(body).children(notes).child(enter(div().flex().justify_center().child(arrange), "arrange-button", 4)),
                         }),
                 ),
         )
