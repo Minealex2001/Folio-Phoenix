@@ -869,6 +869,17 @@ impl Music {
         self.sounding_here().and(self.soloist.clone())
     }
 
+    /// For the assistant: `play`, how it has to be (none: the other way round); `skip`, forward or back. `false`: Folio sees nothing playing.
+    pub(crate) fn press(&mut self, play: Option<bool>, skip: Option<bool>, cx: &mut Context<Self>) -> bool {
+        let Some(n) = self.now() else { return false };
+        if let Some(forward) = skip {
+            self.skip(forward, cx);
+        } else if play != Some(n.on) {
+            self.toggle(cx);
+        }
+        true
+    }
+
     pub(super) fn toggle(&mut self, cx: &mut Context<Self>) {
         let Some(n) = self.now() else { return };
         if n.other {

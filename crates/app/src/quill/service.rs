@@ -777,6 +777,11 @@ impl QuillHub {
         }
     }
 
+    /// A turn of the conversation on screen, or of the one that goes on behind.
+    pub(crate) fn turn(&self, id: u64) -> Option<&UiTurn> {
+        self.chat.turns.iter().chain(self.bg.iter().flat_map(|c| &c.turns)).find(|t| t.id == id)
+    }
+
     pub(crate) fn busy(&self) -> bool {
         self.running.is_some() || self.ctx.compacting.is_some()
     }

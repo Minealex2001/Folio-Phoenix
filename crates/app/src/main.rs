@@ -7,6 +7,8 @@
 mod app;
 mod app_menu;
 mod ask;
+#[cfg_attr(target_arch = "wasm32", path = "assist/none.rs")]
+mod assist;
 mod app_menu_ui;
 mod crash;
 mod deep_link;
@@ -665,6 +667,7 @@ fn run_window(app: gpui::Application, startup: Startup, settings_dir: Option<Pat
                 // The tray window carries the instance's class name, so a second start can find it.
                 let rx = tray::create(tray_class.as_deref().unwrap_or("Folio.Tray"));
                 shell::install(main, hwnd, rx, cx);
+                assist::install(cx);
                 // gpui ignores `show: false` on Linux (it maps every window it opens): hide it now.
                 if background && cfg!(target_os = "linux") {
                     shell::hide_main(cx);

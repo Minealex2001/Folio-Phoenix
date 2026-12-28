@@ -82,6 +82,8 @@ pub struct Card {
 /// One tool call of the turn.
 #[derive(Clone, Debug)]
 pub struct Step {
+    /// Its tool (`folio_quill::tools`), while the turn is alive.
+    pub tool: String,
     pub call_id: String,
     pub line: String,
     pub state: StepState,
@@ -153,8 +155,8 @@ impl TurnActs {
         match ev {
             // (the plan's own card says it)
             AgentEvent::ToolStarted { tool, .. } if tool == folio_quill::plan::T_STEP_DONE => {}
-            AgentEvent::ToolStarted { call_id, summary, .. } => {
-                self.steps.push(Step { call_id: call_id.clone(), line: summary.clone(), state: StepState::Running, card: None });
+            AgentEvent::ToolStarted { call_id, summary, tool } => {
+                self.steps.push(Step { tool: tool.clone(), call_id: call_id.clone(), line: summary.clone(), state: StepState::Running, card: None });
             }
             AgentEvent::ToolFinished { call_id, ok, summary } => {
                 if let Some(s) = self.step(call_id) {
@@ -180,7 +182,7 @@ impl TurnActs {
     fn put_card(&mut self, call_id: String, card: Card) {
         match self.step(&call_id) {
             Some(s) => s.card = Some(card),
-            None => self.steps.push(Step { call_id, line: String::new(), state: StepState::Running, card: Some(card) }),
+            None => self.steps.push(Step { tool: String::new(), call_id, line: String::new(), state: StepState::Running, card: Some(card) }),
         }
     }
 
@@ -379,7 +381,7 @@ impl TurnActs {
                 };
                 Some(Card { subject, live: None, resolution: Some(c.get("res").and_then(Value::as_str).and_then(res_from).unwrap_or(Resolution::Cancelled)) })
             });
-            out.steps.push(Step { call_id: format!("stored-{i}"), line: s.get("line").and_then(Value::as_str).unwrap_or("").to_string(), state, card });
+            out.steps.push(Step { tool: String::new(), call_id: format!("stored-{i}"), line: s.get("line").and_then(Value::as_str).unwrap_or("").to_string(), state, card });
         }
         out
     }

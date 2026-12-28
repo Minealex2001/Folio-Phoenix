@@ -39,11 +39,24 @@ pub struct Dictation {
     pub levels: Vec<f32>,
     /// Bumped on each start, so an old timer stops.
     run: u64,
+    /// For the assistant (`crate::assist`): what comes of it is left in `heard`, not written in the chat, and it stops by
+    /// itself when the person does.
+    pub aside: bool,
+    pub heard: Option<Result<String, String>>,
+    /// Somebody has spoken, and since when nobody does.
+    loud: bool,
+    hushed: Option<Instant>,
 }
+
+/// Quiet for this long after speaking: that was all.
+const PAUSE: Duration = Duration::from_millis(1600);
+/// Nobody says anything at all.
+const NOBODY: Duration = Duration::from_secs(8);
+const LOUD: f32 = 0.12;
 
 impl Default for Dictation {
     fn default() -> Self {
-        Self { state: DictState::Idle, surface: Surface::Panel, engine: None, levels: Vec::new(), run: 0 }
+        Self { state: DictState::Idle, surface: Surface::Panel, engine: None, levels: Vec::new(), run: 0, aside: false, heard: None, loud: false, hushed: None }
     }
 }
 
@@ -91,16 +104,37 @@ impl QuillHub {
     /// The microphone button (and Esc while dictating).
     pub(crate) fn dictation_toggle(&mut self, surface: Surface, cx: &mut Context<Self>) {
         match self.dictation.state {
-            DictState::Idle => self.dictation_start(surface, cx),
+            DictState::Idle => {
+                self.dictation.aside = false;
+                self.dictation_start(surface, cx)
+            }
             DictState::Listening { .. } => self.dictation_stop(cx),
             DictState::Transcribing => {}
+        }
+    }
+
+    /// The same for the assistant.
+    pub(crate) fn dictation_aside(&mut self, cx: &mut Context<Self>) {
+        if self.dictation.state == DictState::Idle {
+            self.dictation.aside = true;
+            self.dictation.heard = None;
+            self.dictation_start(Surface::Panel, cx);
+        }
+    }
+
+    /// Why there are no words.
+    fn dictation_says(&mut self, why: String) {
+        if self.dictation.aside {
+            self.dictation.heard = Some(Err(why));
+        } else {
+            self.compose.notice = Some(why);
         }
     }
 
     fn dictation_start(&mut self, surface: Surface, cx: &mut Context<Self>) {
         if let Some(why) = unavailable(self) {
             crate::diag::debug("dictation: unavailable", &[("reason", crate::diag::text(&why))]);
-            self.compose.notice = Some(format!("{why}."));
+            self.dictation_says(format!("{why}."));
             cx.notify();
             return;
         }
@@ -120,7 +154,7 @@ impl QuillHub {
             Err(EngineError::ModelMissing { name, size_mb }) => {
                 crate::diag::info("dictation: transcription model missing", &[("model", crate::diag::text(&name)), ("mb", size_mb.into())]);
                 let (m, st) = engine.model_state();
-                self.compose.notice = Some(match st {
+                let why = match st {
                     crate::meeting_models::ModelState::Downloading(..) | crate::meeting_models::ModelState::Verifying => {
                         folio_i18n::tr!("quillui-misc-dict-downloading", name = name.as_str())
                     }
@@ -128,13 +162,14 @@ impl QuillHub {
                         self.dictation_model = Some(m);
                         folio_i18n::tr!("quillui-misc-dict-needs-model", name = name.as_str(), mb = size_mb)
                     }
-                });
+                };
+                self.dictation_says(why);
                 cx.notify();
                 return;
             }
             Err(e) => {
                 crate::diag::warn("dictation: could not start", &[("error", crate::diag::text(format!("{e:?}")))]);
-                self.compose.notice = Some(dictation_error(&e));
+                self.dictation_says(dictation_error(&e));
                 cx.notify();
                 return;
             }
@@ -145,6 +180,8 @@ impl QuillHub {
         self.dictation.surface = surface;
         self.dictation.state = DictState::Listening { since: Instant::now() };
         self.dictation.levels.clear();
+        self.dictation.loud = false;
+        self.dictation.hushed = None;
         self.dictation.run += 1;
         let run = self.dictation.run;
         cx.spawn(async move |this, cx| {
@@ -202,7 +239,9 @@ impl QuillHub {
             self.dictation_stop(cx);
         }
         if let DictState::Listening { since } = self.dictation.state {
-            if since.elapsed() >= Duration::from_secs(MAX_SECS) {
+            let d = &self.dictation;
+            let over = d.aside && if d.loud { d.hushed.is_some_and(|t| t.elapsed() >= PAUSE) } else { since.elapsed() >= NOBODY };
+            if over || since.elapsed() >= Duration::from_secs(MAX_SECS) {
                 self.dictation_stop(cx);
             }
         }
@@ -212,6 +251,11 @@ impl QuillHub {
             match ev {
                 EngineEvent::Level { mic, .. } => {
                     self.dictation.levels.push(mic.clamp(0.0, 1.0));
+                    if mic >= LOUD {
+                        (self.dictation.loud, self.dictation.hushed) = (true, None);
+                    } else if self.dictation.hushed.is_none() {
+                        self.dictation.hushed = Some(Instant::now());
+                    }
                     let n = self.dictation.levels.len();
                     if n > 24 {
                         self.dictation.levels.drain(..n - 24);
@@ -242,6 +286,7 @@ impl QuillHub {
         self.dictation.state = DictState::Idle;
         self.dictation.run += 1;
         match res {
+            r if self.dictation.aside => self.dictation.heard = Some(r),
             Ok(text) if text.is_empty() => self.compose.notice = Some(folio_i18n::tr!("quillui-misc-dict-silent")),
             Ok(text) => {
                 let surface = self.dictation.surface;
