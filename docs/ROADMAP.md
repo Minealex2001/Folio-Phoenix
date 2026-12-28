@@ -848,7 +848,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 42 | Fecha y hora destacadas | Hecho | Fecha y saludo; la hora, con el módulo «Reloj» | |
 | 42 | Reloj: 12 o 24 horas, segundos, zona horaria | Hecho | «Personalizar Inicio»: 12 horas, segundos y zona horaria |
 | 42 | Una o dos columnas, automático o forzado | Hecho | Automático, una o dos, en «Personalizar Inicio» |
-| 42 | Reordenar, mostrar y ocultar módulos | Hecho | «Personalizar Inicio»: arrastrar, subir, ocultar y añadir módulos |
+| 42 | Reordenar, mostrar y ocultar módulos | Hecho | «Personalizar Inicio»: arrastrar (también de una columna a la otra), subir, ocultar y añadir módulos |
 | 42 | Módulo Folio Cloud | Hecho | Cuenta, estado, espacio y conflictos; sin cuenta, «Entrar» |  |
 | 42 | Módulo estado de la libreta | Hecho | Módulo «Libreta»: cifrado, nube, tamaño, última copia |
 | 42 | Módulo de bienvenida | Hecho | «Primera semana» | |
