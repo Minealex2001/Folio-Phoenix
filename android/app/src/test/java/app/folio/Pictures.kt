@@ -2240,6 +2240,32 @@ class Pictures {
         assertEquals(null, notices.getNotification(OyeService.ID))
     }
 
+    /** The window itself, as Android opens it: with the button, and again with it open. */
+    @Test
+    fun assistant_window() {
+        val app = screen.activity.application as FolioPhone
+        app.likes.ownMic(false)
+        app.likes.aloud("never")
+        rest(1000)
+        org.robolectric.shadows.ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        lateinit var w: org.robolectric.android.controller.ActivityController<AssistActivity>
+        screen.runOnUiThread { w = org.robolectric.Robolectric.buildActivity(AssistActivity::class.java).setup() }
+        fun said(): Seen {
+            val f = AssistActivity::class.java.getDeclaredField("a").apply { isAccessible = true }
+            return (f.get(w.get()) as Assistant).seen
+        }
+        fun until(what: String, f: () -> Boolean) { repeat(60) { if (f()) return; rest(100) }; throw AssertionError("$what: ${said()}") }
+        until("it listens") { said() == Seen.Listening }
+        assertTrue(app.helping)
+        screen.runOnUiThread { w.newIntent(android.content.Intent(android.content.Intent.ACTION_ASSIST)) }
+        until("it listens again") { said() == Seen.Listening }
+        screen.runOnUiThread { w.pause().stop() }
+        assertTrue("it goes away with something else in front", w.get().isFinishing)
+        screen.runOnUiThread { w.destroy() }
+        until("it lets go") { !app.helping }
+    }
+
     /** What is heard after «Oye Quill»: nothing goes to a cloud without a yes. */
     @Test
     fun assistant_unsure() {
