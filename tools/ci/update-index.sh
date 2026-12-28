@@ -16,8 +16,9 @@ fi
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 if [ "$CHANNEL" = nightly ]; then TAG=nightly; VERSION="$NIGHTLY_VERSION"; elif [ "$CHANNEL" = beta ]; then TAG="v$VERSION-beta"; else TAG="v$VERSION"; fi
 BASE_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
-cargo build --release -p folio-sign
 SIGN=target/release/folio-sign
+# Compiled once for the whole Release (release.yml: signer). An artifact loses its permission to run.
+if [ -f "$SIGN" ]; then chmod +x "$SIGN"; else cargo build --release -p folio-sign; fi
 NOTES="$RUNNER_TEMP/notes.txt"
 # What the app shows: the changes section of the release notes publish.sh wrote (the release already
 # exists here), without the download notes above it, which only matter on the GitHub page.

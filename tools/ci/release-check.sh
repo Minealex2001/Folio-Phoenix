@@ -50,7 +50,8 @@ elif what == "upload":
     for f in files(a[3:]): shutil.copy(f, d)
 else: sys.exit("gh of paper: what is " + " ".join(a))
 E
-printf '#!/bin/sh\nmkdir -p target/release && cp "%s" target/release/folio-sign\n' "$SIGN" > "$T/bin/cargo"
+# folio-sign, compiled only if it did not come with the Release (the first time here), and then as an artifact leaves it: not to be run.
+printf '#!/bin/sh\n[ ! -e target/release/folio-sign ] || exit 1\nmkdir -p target/release && cp "%s" target/release/folio-sign\n' "$SIGN" > "$T/bin/cargo"
 chmod +x "$T/bin/gh" "$T/bin/cargo"
 
 # --- a repository of paper, with these scripts
@@ -71,6 +72,7 @@ publish() { # channel, version, files of dist…
   local ch=$1 ver=$2; shift 2
   rm -rf dist index; mkdir dist
   for f in "$@"; do echo "$f of $ver" > "dist/$f"; done
+  if [ -e target/release/folio-sign ]; then chmod -x target/release/folio-sign; fi
   PAPER="$T/gh" RUNNER_TEMP="$T" PATH="$T/bin:$PATH" CHANNEL=$ch BASE=$B NIGHTLY_VERSION=$ver ANDROID_SIGNED=true GH_TOKEN=x \
     GITHUB_REPOSITORY=a/b GITHUB_SHA=$(git rev-parse HEAD) FOLIO_UPDATE_SIGNING_KEY=$KEY bash tools/ci/publish.sh > "$T/out" 2>&1
 }

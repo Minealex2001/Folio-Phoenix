@@ -117,6 +117,20 @@ jobs:
           fi
           cat "$GITHUB_OUTPUT"
 
+  # What signs the update index and the page, compiled once while the installers are: each publish-* compiled it again, four
+  # minutes to upload a file in seconds, one after another.
+  signer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --locked --release -p folio-sign
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signer
+          path: target/release/folio-sign
+          retention-days: 7
+
   windows:
     needs: meta
     if: (!inputs.sistemas || inputs.sistemas == 'todo' || contains(inputs.sistemas, 'windows') || contains(inputs.sistemas, 'store'))
@@ -733,7 +747,7 @@ jobs:
 
   # windows's installers go out as soon as its build finishes (tools/ci/publish.sh).
   publish-windows:
-    needs: [meta, windows]
+    needs: [meta, windows, signer]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -752,6 +766,12 @@ jobs:
         with:
           name: windows
           path: dist
+      # If it did not come, it is compiled here (update-index.sh).
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: signer
+          path: target/release
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -763,7 +783,7 @@ jobs:
 
   # linux's installers go out as soon as its build finishes (tools/ci/publish.sh).
   publish-linux:
-    needs: [meta, linux]
+    needs: [meta, linux, signer]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.linux.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -782,6 +802,12 @@ jobs:
         with:
           name: linux
           path: dist
+      # If it did not come, it is compiled here (update-index.sh).
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: signer
+          path: target/release
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -793,7 +819,7 @@ jobs:
 
   # macos's installers go out as soon as its build finishes (tools/ci/publish.sh).
   publish-macos:
-    needs: [meta, macos]
+    needs: [meta, macos, signer]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -812,6 +838,12 @@ jobs:
         with:
           name: macos
           path: dist
+      # If it did not come, it is compiled here (update-index.sh).
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: signer
+          path: target/release
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -823,7 +855,7 @@ jobs:
 
   # The APK, as soon as it is built.
   publish-android:
-    needs: [meta, android]
+    needs: [meta, android, signer]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -842,6 +874,12 @@ jobs:
         with:
           name: android
           path: dist
+      # If it did not come, it is compiled here (update-index.sh).
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: signer
+          path: target/release
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -898,8 +936,8 @@ jobs:
   # only if it is asked for («Sistemas» with `web`), and to the one to try it.
   # Without the secrets nothing is uploaded: the page stays as an artifact. Setup: docs/FOLIO_WEB.md.
   web:
-    needs: page
-    if: contains(inputs.sistemas, 'web') || (github.ref == 'refs/heads/master' && (!inputs.sistemas || inputs.sistemas == 'todo'))
+    needs: [page, signer]
+    if: ${{ !cancelled() && needs.page.result == 'success' && (contains(inputs.sistemas, 'web') || (github.ref == 'refs/heads/master' && (!inputs.sistemas || inputs.sistemas == 'todo'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
@@ -911,6 +949,12 @@ jobs:
         with:
           name: folio-web
           path: folio-web
+      - uses: actions/download-artifact@v7
+        if: github.ref == 'refs/heads/master'
+        continue-on-error: true
+        with:
+          name: signer
+          path: target/release
       # So that Folio on a computer can tell that the page is Folio's (crates/update/src/page.rs). Only master's: what a branch
       # puts to be tried says it is not signed.
       - name: Sign
@@ -919,12 +963,12 @@ jobs:
           KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
         run: |
           if [ -z "$KEY" ]; then echo "::notice::FOLIO_UPDATE_SIGNING_KEY is not set: the page is not signed."; exit 0; fi
-          cargo build --locked -q -p folio-sign
+          if [ -f target/release/folio-sign ]; then chmod +x target/release/folio-sign; else cargo build --locked -q --release -p folio-sign; fi
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           if [ "$FOLIO_CHANNEL" = nightly ]; then
             v="$v-nightly.$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M HEAD)+$(git rev-parse --short=7 HEAD)"
           fi
-          FOLIO_UPDATE_SIGNING_KEY="$KEY" target/debug/folio-sign web --channel "$FOLIO_CHANNEL" --version "$v" folio-web
+          FOLIO_UPDATE_SIGNING_KEY="$KEY" target/release/folio-sign web --channel "$FOLIO_CHANNEL" --version "$v" folio-web
       - name: Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TOKEN }}
@@ -951,7 +995,7 @@ jobs:
 
   # The server without Docker, for Linux and Windows (docs/FOLIO_CLOUD_PROPIO.md), next to the installers of Folio.
   publish-cloud:
-    needs: [meta, cloud-image]
+    needs: [meta, cloud-image, signer]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.cloud-image.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -971,6 +1015,12 @@ jobs:
           pattern: folio-cloud-*
           merge-multiple: true
           path: dist
+      # If it did not come, it is compiled here (update-index.sh).
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: signer
+          path: target/release
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

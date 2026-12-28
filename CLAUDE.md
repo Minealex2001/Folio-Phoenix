@@ -569,7 +569,8 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   (`save-if`); las demás ramas leen la suya. La CI compila con `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
   Que quepan (2026-12-29: Windows y macOS no encontraban nunca la suya): `lean.sh` antes de `rust-cache` y `cache-end.sh` al final del trabajo; una caché por
   trabajo que de verdad la necesite (`shared-key` para leer la de otro) y `caches.sh` borra las viejas y dice cuánto ocupan. En un trabajo de la CI, siempre
-  los mismos paquetes (`$PACKAGES`, `tests-of.sh`): con otro `-p`, cargo recompila cientos. La web se compila una vez por Release (`page`).
+  los mismos paquetes (`$PACKAGES`, `tests-of.sh`): con otro `-p`, cargo recompila cientos. La web y la herramienta que firma se compilan una vez por Release (`page`, `signer`):
+  un `publish-*` solo sube ficheros.
   whisper.cpp se compila para cualquier PC (`GGML_NATIVE=OFF` en `release.yml` y `x.ps1`, comprobado con `tools/ci/any-cpu.sh`): si no, sale a la medida del
   procesador de GitHub y las reuniones se cierran en los demás.
   sherpa-onnx descarga sus librerías a `target/sherpa-onnx-prebuilt`, fuera de `target/worker`, y la caché no las
