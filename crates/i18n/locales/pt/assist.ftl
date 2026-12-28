@@ -105,3 +105,5 @@ assist-oye-cost = Tudo fica no celular e nada é guardado. O ponto do microfone 
 assist-oye-listens = O Quill está ouvindo «Oye Quill»
 assist-oye-asleep = «Oye Quill» está em pausa
 assist-oye-asleep-sub = Toque para voltar a ouvir
+assist-oye-send = Posso perguntar? Será enviado para { $who }
+assist-oye-send-yes = Perguntar

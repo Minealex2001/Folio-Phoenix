@@ -105,3 +105,5 @@ assist-oye-cost = It all stays on the phone and nothing is kept. The microphone 
 assist-oye-listens = Quill is listening for “Oye Quill”
 assist-oye-asleep = “Oye Quill” is paused
 assist-oye-asleep-sub = Tap to listen again
+assist-oye-send = Shall I ask? It will be sent to { $who }
+assist-oye-send-yes = Ask

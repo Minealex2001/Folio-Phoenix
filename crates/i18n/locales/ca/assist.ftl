@@ -105,3 +105,5 @@ assist-oye-cost = Tot es queda al telèfon i no es desa. Es veu sempre el punt d
 assist-oye-listens = Quill escolta «Oye Quill»
 assist-oye-asleep = «Oye Quill» està en pausa
 assist-oye-asleep-sub = Toca perquè torni a escoltar
+assist-oye-send = Ho pregunto? S'enviarà a { $who }
+assist-oye-send-yes = Preguntar

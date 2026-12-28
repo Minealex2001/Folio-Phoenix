@@ -105,3 +105,5 @@ assist-oye-cost = Dena telefonoan geratzen da eta ez da ezer gordetzen. Mikrofon
 assist-oye-listens = Quill «Oye Quill» entzuteko zain dago
 assist-oye-asleep = «Oye Quill» pausatuta dago
 assist-oye-asleep-sub = Ukitu berriro entzuteko
+assist-oye-send = Galdetuko dut? { $who } zerbitzura bidaliko da
+assist-oye-send-yes = Galdetu
