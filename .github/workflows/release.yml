@@ -2,7 +2,7 @@ name: Release
 
 # Builds the installers (Windows setup made by folio-setup, macOS dmg, Linux AppImage), checks that each one installs and
 # starts on its runner, and publishes them as a GitHub release, with the APK for Android and the server (folio-cloud).
-# It also updates the web (web.yml) and the Docker image of the server (cloud-image.yml), in every channel, nightly
+# It also updates the web and the Docker image of the server (cloud-image.yml), in every channel, nightly
 # included (the owner, 2026-12-26). Run by hand: Actions > Release > Run
 # workflow. "nightly" replaces the release tagged `nightly`; "beta" and "stable" create v<version> (beta as
 # a pre-release). Only master publishes: pushes to cloud/** and runs by hand on any other branch build and
@@ -402,6 +402,8 @@ jobs:
         with:
           name: microsoft-store
           path: dist/store/*
+      - run: tools/ci/cache-end.sh
+        shell: bash
 
   macos:
     needs: meta
@@ -545,6 +547,8 @@ jobs:
           path: |
             dist/${{ needs.meta.outputs.base }}-macos-arm64.dmg
             dist/${{ needs.meta.outputs.base }}-macos-arm64.app.zip
+      - run: tools/ci/cache-end.sh
+        shell: bash
 
   linux:
     needs: meta
@@ -650,6 +654,8 @@ jobs:
         with:
           name: linux
           path: dist/${{ needs.meta.outputs.base }}-linux-x86_64.AppImage
+      - run: tools/ci/cache-end.sh
+        shell: bash
 
   # Folio for Android (android/, docs/FOLIO_MOVIL.md), for a phone. A nightly is the debug build, Folio Nightly
   # (app.folio.nightly); beta and stable, app.folio, which is only published signed with the owner's key.
@@ -660,6 +666,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
       FOLIO_VERSION: ${{ needs.meta.outputs.version }}
       BASE: ${{ needs.meta.outputs.base }}
     steps:
@@ -667,10 +674,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+      - run: tools/ci/lean.sh
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          # The one of `android` in ci.yml, which builds the same and more: for that, its name has to come out the same (that
+          # variable and lean.sh are part of it).
+          shared-key: android
+          save-if: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -838,20 +848,94 @@ jobs:
           FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
         run: bash tools/ci/publish.sh
 
-  # app.folio.com.es (web.yml), which only runs from here.
-  web:
+  # Folio in the browser, compiled once: for app.folio.com.es (web) and for the server (cloud-image).
+  page:
     needs: meta
-    # From another branch, only if it is asked for («Sistemas» with `web`), and to the one to try it.
+    if: contains(inputs.sistemas, 'web') || contains(inputs.sistemas, 'cloud') || (github.ref == 'refs/heads/master' && (!inputs.sistemas || inputs.sistemas == 'todo'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: wasm-bindgen (the version in Cargo.lock)
+        run: |
+          v=$(cargo metadata --locked --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "wasm-bindgen"))')
+          cargo install wasm-bindgen-cli --version "$v" --locked --root "$RUNNER_TEMP/wb"
+      # What it says it is in Ajustes and in the panel, as tools/windows/cloud-image.ps1 does. Beta and stable: Cargo.toml's.
+      - name: Version
+        if: env.FOLIO_CHANNEL == 'nightly'
+        run: echo "FOLIO_VERSION=${{ needs.meta.outputs.version }}+$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+      - run: |
+          tools/web/build.sh "$RUNNER_TEMP/server/web"
+          tools/web/build.sh "$RUNNER_TEMP/folio-web" site
+        env:
+          WASM_BINDGEN: ${{ runner.temp }}/wb/bin/wasm-bindgen
+      - uses: actions/upload-artifact@v7
+        with:
+          name: folio-web-server
+          path: ${{ runner.temp }}/server
+          include-hidden-files: true
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: folio-web
+          path: ${{ runner.temp }}/folio-web
+          include-hidden-files: true # .well-known
+          retention-days: 7
+      - run: tools/ci/cache-end.sh
+        shell: bash
+
+  # app.folio.com.es, on Cloudflare Pages (decided by the owner on 2026-12-23). A nightly updates the one to try it (branch
+  # `nightly` of the project); a beta or stable, app.folio.com.es (branch `main`, the production one). From another branch,
+  # only if it is asked for («Sistemas» with `web`), and to the one to try it.
+  # Without the secrets nothing is uploaded: the page stays as an artifact. Setup: docs/FOLIO_WEB.md.
+  web:
+    needs: page
     if: contains(inputs.sistemas, 'web') || (github.ref == 'refs/heads/master' && (!inputs.sistemas || inputs.sistemas == 'todo'))
-    uses: ./.github/workflows/web.yml
-    with:
-      # Only master reaches app.folio.com.es.
-      channel: ${{ github.ref == 'refs/heads/master' && inputs.channel || 'nightly' }}
-    secrets: inherit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: web-${{ github.ref == 'refs/heads/master' && inputs.channel || 'nightly' }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: folio-web
+          path: folio-web
+      # So that Folio on a computer can tell that the page is Folio's (crates/update/src/page.rs). Only master's: what a branch
+      # puts to be tried says it is not signed.
+      - name: Sign
+        if: github.ref == 'refs/heads/master'
+        env:
+          KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then echo "::notice::FOLIO_UPDATE_SIGNING_KEY is not set: the page is not signed."; exit 0; fi
+          cargo build --locked -q -p folio-sign
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$FOLIO_CHANNEL" = nightly ]; then
+            v="$v-nightly.$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M HEAD)+$(git rev-parse --short=7 HEAD)"
+          fi
+          FOLIO_UPDATE_SIGNING_KEY="$KEY" target/debug/folio-sign web --channel "$FOLIO_CHANNEL" --version "$v" folio-web
+      - name: Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BRANCH: ${{ github.ref == 'refs/heads/master' && (inputs.channel || 'nightly') != 'nightly' && 'main' || 'nightly' }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::notice::CLOUDFLARE_PAGES_TOKEN is not set: nothing was uploaded."; exit 0; fi
+          # The first time there is no project yet.
+          npx --yes wrangler@4 pages project list | grep -qw folio-web || npx --yes wrangler@4 pages project create folio-web --production-branch main
+          npx --yes wrangler@4 pages deploy folio-web --project-name folio-web --branch "$BRANCH" --commit-hash "$GITHUB_SHA"
 
   # The image of the server for whoever wants one of their own (cloud-image.yml), with the same version.
   cloud-image:
-    needs: meta
+    needs: [meta, page]
     # From another branch, only if it is asked for («Sistemas» with `cloud`): it is built and checked, not published.
     if: contains(inputs.sistemas, 'cloud') || (github.ref == 'refs/heads/master' && (!inputs.sistemas || inputs.sistemas == 'todo'))
     permissions:

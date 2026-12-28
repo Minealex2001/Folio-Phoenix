@@ -7,7 +7,7 @@ lista para servirse: son solo ficheros. Hay dos sitios desde los que se abre:
   IP de casa, el navegador avisa del certificado la primera vez: es el del propio servidor.
 - **`app.folio.com.es`**, en Cloudflare Pages (decidido por el dueño, 2026-12-23): `tools/web/build.sh <carpeta> site`.
 
-## Despliegue (`.github/workflows/web.yml`)
+## Despliegue (`.github/workflows/release.yml`, `page` y `web`)
 
 - Solo la sube la Release (dueño, 2026-12-29), no cada cambio en `master`: ahí la CI solo la comprueba.
 - La web de pruebas (rama `nightly` del proyecto de Pages) está en <https://nightly.folio-web-6wm.pages.dev>. Ojo: `folio-web.pages.dev`, sin `-6wm`, es de otra persona.

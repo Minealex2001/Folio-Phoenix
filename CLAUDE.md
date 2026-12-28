@@ -205,7 +205,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   nunca `std::fs`, `std::time::Instant` ni `tokio::spawn`; si no, la web deja de compilar o de funcionar.
   C5c hecha (2026-12-23): `crates/app` entera en el navegador (`web.rs`, `web/`, `docs/FOLIO_WEB.md`); probada en Chromium. En `crates/app`:
   `crate::threads`, `crate::picker` (ficheros y portapapeles) y `clock::ago`, nunca `std::thread`, `cx.prompt_for_paths` ni restar a un `Instant`.
-  `app.folio.com.es` va en Cloudflare Pages (`web.yml`; a mano desde una rama, Release con «Sistemas» `web`); cada Folio Cloud lleva la suya
+  `app.folio.com.es` va en Cloudflare Pages (a mano desde una rama, Release con «Sistemas» `web`); cada Folio Cloud lleva la suya
   (`site.rs`). Cloudflare automático en el panel (`home/cloudflare.rs`), sin probar con una cuenta real.
   C5d empezada (2026-12-23): Quill con la clave del usuario, web instalable y sin conexión, «Descargar Folio» (`desktop_only.rs`). Lo que espera a un
   modelo va con `threads::job` y las funciones `_later`, nunca bloqueando un hilo. Al sincronizar, lo escrito sale cada 0,5 s (`WriterHandle::set_live`).
@@ -567,6 +567,9 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   Hace falta glibc 2.39 o posterior; lo comprueba `tools/ci/glibc.sh` en la CI y en la Release.
 - Caché de GitHub (2026-12-14): 10 GB por repositorio y se borra lo más viejo. Solo `master` guarda caché
   (`save-if`); las demás ramas leen la suya. La CI compila con `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
+  Que quepan (2026-12-29: Windows y macOS no encontraban nunca la suya): `lean.sh` antes de `rust-cache` y `cache-end.sh` al final del trabajo; una caché por
+  trabajo que de verdad la necesite (`shared-key` para leer la de otro) y `caches.sh` borra las viejas y dice cuánto ocupan. En un trabajo de la CI, siempre
+  los mismos paquetes (`$PACKAGES`, `tests-of.sh`): con otro `-p`, cargo recompila cientos. La web se compila una vez por Release (`page`).
   whisper.cpp se compila para cualquier PC (`GGML_NATIVE=OFF` en `release.yml` y `x.ps1`, comprobado con `tools/ci/any-cpu.sh`): si no, sale a la medida del
   procesador de GitHub y las reuniones se cierran en los demás.
   sherpa-onnx descarga sus librerías a `target/sherpa-onnx-prebuilt`, fuera de `target/worker`, y la caché no las

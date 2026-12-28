@@ -11,13 +11,13 @@ set -euo pipefail
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$(mktemp -d)}"
 # gnome-keyring creates and unlocks the "login" collection with the password on stdin.
 printf 'folio-ci' | gnome-keyring-daemon --unlock --components=secrets --daemonize >/dev/null
-cargo test -p folio-app --bin folio -- --ignored real_secret_service_round_trip
+cargo test ${PACKAGES:--p folio-app} --bin folio -- --ignored real_secret_service_round_trip
 
 [ -n "${FOLIO_BIN:-}" ] || exit 0
 SHOTS="${SHOTS:-$(mktemp -d)}"
 mkdir -p "$SHOTS"
 DATA="$(mktemp -d)"
-FOLIO_QUICK_E2E_DIR="$DATA" cargo test -p folio-app --bin folio -- --ignored --exact \
+FOLIO_QUICK_E2E_DIR="$DATA" cargo test ${PACKAGES:--p folio-app} --bin folio -- --ignored --exact \
   quick_unlock::tests::ci_seed_notebook_with_quick_unlock --nocapture
 DB="$(find "$DATA" -name '*.db' -not -path '*trash*' | head -n1)"
 [ -n "$DB" ] || { echo "no notebook was seeded"; exit 1; }

@@ -104,20 +104,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - run: tools/ci/lean.sh
+        shell: bash
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: tools/ci/release-check.sh
+      - run: tools/ci/cache-end.sh
+        shell: bash
 
   windows:
     needs: scope
     if: needs.scope.outputs.windows == 'true'
     runs-on: windows-latest
     env:
-      CARGO_ARGS: ${{ needs.scope.outputs.cargo_args }}
+      PACKAGES: ${{ needs.scope.outputs.cargo_args }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - run: tools/ci/lean.sh
+        shell: bash
       - uses: Swatinem/rust-cache@v2
         with:
           # The repository has 10 GB of caches and evicts the oldest: only master's whole run saves one, and
@@ -130,11 +136,11 @@ jobs:
           $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
       - name: Build
-        run: cargo test $($env:CARGO_ARGS -split ' ') --no-run
+        run: cargo test $($env:PACKAGES -split ' ') --no-run
       - name: Tests (whole workspace, or the packages chosen)
         env:
           FOLIO_MEDIA_REQUIRED: "1"
-        run: cargo test $($env:CARGO_ARGS -split ' ') --no-fail-fast -- --test-threads=4
+        run: cargo test $($env:PACKAGES -split ' ') --no-fail-fast -- --test-threads=4
       # Folio Cloud without Docker: a real service of Windows (docs/FOLIO_CLOUD_PROPIO.md).
       - name: Folio Cloud as a service
         if: needs.scope.outputs.all == 'true'
@@ -147,19 +153,23 @@ jobs:
         if: needs.scope.outputs.app == 'true'
         continue-on-error: true
         timeout-minutes: 10
-        run: cargo test -p folio-app --bin folio -- --ignored --nocapture real_system_calendar_probe
+        run: cargo test $($env:PACKAGES -split ' ') --bin folio -- --ignored --nocapture real_system_calendar_probe
+      - run: tools/ci/cache-end.sh
+        shell: bash
 
   macos:
     needs: scope
     if: needs.scope.outputs.macos == 'true'
     runs-on: macos-latest
     env:
-      CARGO_ARGS: ${{ needs.scope.outputs.cargo_args }}
+      PACKAGES: ${{ needs.scope.outputs.cargo_args }}
       PURE_ARGS: ${{ needs.scope.outputs.pure_args }}
       APP: ${{ needs.scope.outputs.app }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - run: tools/ci/lean.sh
+        shell: bash
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ needs.scope.outputs.all == 'true' && github.ref == 'refs/heads/master' }}
@@ -172,7 +182,7 @@ jobs:
           xcodebuild -version
       - name: Build (app and every test target, or the packages chosen)
         run: |
-          cargo test $CARGO_ARGS --no-run
+          cargo test $PACKAGES --no-run
           if [ "$APP" = true ]; then cargo build -p folio-app; fi
       - name: Tests (pure crates and the app's system pieces)
         env:
@@ -180,14 +190,14 @@ jobs:
           # crates/media/tests/play.rs: a video is played for real, and no player is a failure.
           FOLIO_MEDIA_REQUIRED: "1"
         run: |
-          if [ -n "$PURE_ARGS" ]; then cargo test $PURE_ARGS; fi
-          if [ "$APP" = true ]; then cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS; fi
+          if [ -n "$PURE_ARGS" ]; then tools/ci/tests-of.sh $PURE_ARGS; fi
+          if [ "$APP" = true ]; then cargo test $PACKAGES --bin folio -- $APP_UNIT_TESTS; fi
       # Calendario del sistema: the real EventKit answering (its unit tests run above, in APP_UNIT_TESTS).
       # The probe never prompts and never fails for a missing permission; it prints only the status (and,
       # if already granted, how many calendars: no names, no events).
       - name: System calendar (EventKit)
         if: needs.scope.outputs.app == 'true'
-        run: cargo test -p folio-app --bin folio -- --ignored --nocapture real_system_calendar_probe
+        run: cargo test $PACKAGES --bin folio -- --ignored --nocapture real_system_calendar_probe
       # Desbloqueo rápido: the real keychain (a throwaway default keychain), everything but Touch ID.
       - name: Quick unlock (keychain)
         if: needs.scope.outputs.app == 'true'
@@ -196,7 +206,7 @@ jobs:
           security unlock-keychain -p folio-ci "$RUNNER_TEMP/folio-ci.keychain-db"
           security list-keychains -d user -s "$RUNNER_TEMP/folio-ci.keychain-db"
           security default-keychain -s "$RUNNER_TEMP/folio-ci.keychain-db"
-          cargo test -p folio-app --bin folio -- --ignored --nocapture real_keychain_round_trip
+          cargo test $PACKAGES --bin folio -- --ignored --nocapture real_keychain_round_trip
       - name: Folio.app (debug, without the worker)
         if: needs.scope.outputs.app == 'true'
         run: |
@@ -214,6 +224,8 @@ jobs:
           name: Folio-macos-debug
           path: ${{ runner.temp }}/Folio-macos-debug.zip
           retention-days: 14
+      - run: tools/ci/cache-end.sh
+        shell: bash
 
   # What Finder and the Dock show as Folio's icon (NSWorkspace, tools/macos/icon-check.swift), on the
   # default macOS image and on macOS 27 (the Xcode 27 image, label `xcode-27`:
@@ -275,13 +287,15 @@ jobs:
           name: macos-icon-${{ matrix.runner }}
           path: ${{ runner.temp }}/shown
           retention-days: 14
+      - run: tools/ci/cache-end.sh
+        shell: bash
 
   linux:
     needs: scope
     if: needs.scope.outputs.linux == 'true'
     runs-on: ubuntu-24.04 # as in release.yml
     env:
-      CARGO_ARGS: ${{ needs.scope.outputs.cargo_args }}
+      PACKAGES: ${{ needs.scope.outputs.cargo_args }}
       PURE_ARGS: ${{ needs.scope.outputs.pure_args }}
       APP: ${{ needs.scope.outputs.app }}
     steps:
@@ -306,30 +320,32 @@ jobs:
             appstreamcli validate-tree --no-net "$RUNNER_TEMP/appdir-$ch"
           done
       - uses: dtolnay/rust-toolchain@stable
+      - run: tools/ci/lean.sh
+        shell: bash
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ubuntu-24.04
+          shared-key: linux
           save-if: ${{ needs.scope.outputs.all == 'true' && github.ref == 'refs/heads/master' }}
       - name: Build (app and every test target, or the packages chosen)
         run: |
-          cargo test $CARGO_ARGS --no-run
+          cargo test $PACKAGES --no-run
           if [ "$APP" = true ]; then cargo build -p folio-app; tools/ci/glibc.sh target/debug/folio; fi
       - name: Tests (pure crates and the app's system pieces)
         env:
           FOLIO_MEDIA_REQUIRED: "1"
         run: |
-          if [ -n "$PURE_ARGS" ]; then cargo test $PURE_ARGS; fi
-          if [ "$APP" = true ]; then cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS; fi
+          if [ -n "$PURE_ARGS" ]; then tools/ci/tests-of.sh $PURE_ARGS; fi
+          if [ "$APP" = true ]; then cargo test $PACKAGES --bin folio -- $APP_UNIT_TESTS; fi
       # A small load of the Folio Cloud server (the full one is by hand: crates/cloud-server/tests/load.rs).
       - name: Load test (folio-cloud, 200 devices)
-        if: ${{ contains(env.CARGO_ARGS, '--workspace') || contains(env.CARGO_ARGS, '-p folio-cloud ') || endsWith(env.CARGO_ARGS, '-p folio-cloud') }}
+        if: ${{ contains(env.PACKAGES, '--workspace') || contains(env.PACKAGES, '-p folio-cloud ') || endsWith(env.PACKAGES, '-p folio-cloud') }}
         env:
           FOLIO_LOAD_CLIENTS: 200
           FOLIO_LOAD_SECS: 10
           FOLIO_LOAD_MAX_MIB: 250
         run: |
           ulimit -n 8192
-          cargo test -p folio-cloud --test load -- --ignored --nocapture
+          cargo test $PACKAGES --test load -- --ignored --nocapture
       # The macOS disk image's background (Quill on the hill, in both languages) is drawn by folio-icons; it needs
       # no Mac, so a mistake shows here and not in the Release. The pictures are kept to look at.
       - name: DMG background picture
@@ -379,6 +395,8 @@ jobs:
           name: Folio-linux-x86_64-debug
           path: target/debug/folio
           retention-days: 14
+      - run: tools/ci/cache-end.sh
+        shell: bash
 
   # The Folio Cloud server's image, built and tried with Caddy in front. It is not published.
   cloud-image:
@@ -408,6 +426,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+      - run: tools/ci/lean.sh
+        shell: bash
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ needs.scope.outputs.all == 'true' && github.ref == 'refs/heads/master' }}
@@ -423,6 +443,8 @@ jobs:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
       - name: Folio itself for the browser
         run: cargo check --locked --target wasm32-unknown-unknown -p folio-app
+      - run: tools/ci/cache-end.sh
+        shell: bash
 
   # Folio for Android (android/, docs/FOLIO_MOVIL.md): the APK of a phone, as an artifact, and the whole app
   # touched on an emulator against a real Folio Cloud. The runners of Linux have KVM:
@@ -437,8 +459,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
+      - run: tools/ci/lean.sh
+        shell: bash
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: android # Release reads it too
           save-if: ${{ needs.scope.outputs.all == 'true' && github.ref == 'refs/heads/master' }}
       - uses: actions/setup-java@v5
         with:
@@ -490,20 +515,25 @@ jobs:
         with:
           name: folio-android
           path: android/app/build/outputs/apk/debug/app-debug.apk
+      - run: tools/ci/cache-end.sh
+        shell: bash
 
   # Every screen of Folio for Android with the real core, without a phone (Pictures.kt, docs/FOLIO_MOVIL.md, «Ver las
   # pantallas sin teléfono»). The core is the one of this computer: nothing is built for Android, so no NDK (`-x core`).
   android-screens:
     needs: scope
     if: needs.scope.outputs.android == 'true' && (needs.scope.outputs.all == 'true' || contains(needs.scope.outputs.cargo_args, 'folio-mobile'))
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # as `linux`, whose cache it reads
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - run: tools/ci/lean.sh
+        shell: bash
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ needs.scope.outputs.all == 'true' && github.ref == 'refs/heads/master' }}
+          shared-key: linux
+          save-if: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -623,3 +653,17 @@ jobs:
         run: cargo test --release -p folio-llm --test engine_real -- --ignored --nocapture real_download
       - name: Load, stream, cancel, embed, idle unload, kill the worker
         run: cargo test --release -p folio-llm --test engine_real -- --ignored --nocapture --test-threads=1 real_engine
+
+  # GitHub's 10 GB of caches, for what is used (tools/ci/caches.sh). Outside master it only says what there is.
+  caches:
+    needs: [release-check, windows, macos, linux, web, android]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - run: tools/ci/caches.sh ${{ github.ref == 'refs/heads/master' && 'clean' || '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -24,4 +24,4 @@ mkdir -p -m 700 "$scratch/run"
 # Another language than the developer's would change the calendar names EDS gives back.
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 LANGUAGE=
 
-dbus-run-session -- cargo test -p folio-app --bin folio -- --ignored --nocapture real_eds_round_trip
+dbus-run-session -- cargo test ${PACKAGES:--p folio-app} --bin folio -- --ignored --nocapture real_eds_round_trip
