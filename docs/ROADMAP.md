@@ -703,7 +703,8 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 27 | Importar Notion (ZIP) | Hecho | Con teamspaces como secciones o libretas aparte, y propiedades. Corregido con una exportación real; solo por ZIP, sin conectar la cuenta | |
+| 27 | Importar Notion (ZIP) | Hecho | Con teamspaces como secciones o libretas aparte, propiedades, archivos, relaciones como enlaces y fechas con fin. Comprobado con una exportación real; por ZIP (HTML o Markdown) o conectando con Notion, esto último sin probar con una cuenta real (`docs/PLAN_IMPORTAR.md`) | |
+| 27 | Importar Evernote (`.enex`) | Hecho | Etiquetas, tareas, archivos y enlaces entre notas; sin probar con una exportación real | |
 | 27 | Importar HTML | Hecho | Ficheros `.html` sueltos o una carpeta de páginas, con enlaces entre ellas e imágenes | |
 | 27 | Importar Markdown | Hecho | Ficheros, carpetas y Obsidian; también pegado | |
 | 28 | Exportar Markdown | Hecho | Página, subárbol o libreta | |
@@ -847,7 +848,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 | 42 | Fecha y hora destacadas | Hecho | Fecha y saludo; la hora, con el módulo «Reloj» | |
 | 42 | Reloj: 12 o 24 horas, segundos, zona horaria | Hecho | «Personalizar Inicio»: 12 horas, segundos y zona horaria |
 | 42 | Una o dos columnas, automático o forzado | Hecho | Automático, una o dos, en «Personalizar Inicio» |
-| 42 | Reordenar, mostrar y ocultar módulos | Hecho | «Personalizar Inicio»: arrastrar, subir, ocultar y añadir módulos |
+| 42 | Reordenar, mostrar y ocultar módulos | Hecho | «Personalizar Inicio»: arrastrar (también de una columna a la otra), subir, ocultar y añadir módulos |
 | 42 | Módulo Folio Cloud | Hecho | Cuenta, estado, espacio y conflictos; sin cuenta, «Entrar» |  |
 | 42 | Módulo estado de la libreta | Hecho | Módulo «Libreta»: cifrado, nube, tamaño, última copia |
 | 42 | Módulo de bienvenida | Hecho | «Primera semana» | |

@@ -39,6 +39,11 @@ resvg = { version = "0.49", default-features = false, features = ["text", "syste
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "png-format"] }
 # Equations and Mermaid diagrams drawn in HTML (SVG) and PDF (sharp PNG) exports.
 folio-formula = { path = "../formula" }
+# Evernote notebooks (.enex): XML read as it comes, files named by their MD5, and the hour of a task in this
+# computer's zone. MIT; MIT OR Apache-2.0 (all three already in the lockfile).
+quick-xml = { version = "0.42", features = ["escape-html"] }
+md-5 = "0.11"
+iana-time-zone = "0.1"
 # OneNote notebooks (.one, .onetoc2, .onepkg through the `cab` crate), read only. MPL-2.0: file-level
 # copyleft, used unmodified as a dependency. typed-path and time: the types its API takes and returns.
 typed-path = "0.12"

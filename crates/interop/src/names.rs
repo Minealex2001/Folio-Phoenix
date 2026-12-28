@@ -129,6 +129,14 @@ pub fn relative(from_dir: &[String], to: &[String]) -> String {
     parts.join("/")
 }
 
+/// A file name safe on every system, and as a link (`%`, `#`).
+pub fn link_safe_name(name: &str) -> String {
+    let (stem, ext) = split_ext(name.trim());
+    let clean = |s: &str| s.chars().map(|c| if c.is_control() || r#"\/:*?"<>|%#"#.contains(c) { '_' } else { c }).collect::<String>();
+    let stem: String = clean(stem).chars().take(80).collect();
+    format!("{}{}", safe_stem(stem.trim().trim_matches('.'), "file"), clean(ext).chars().take(12).collect::<String>())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +157,9 @@ mod tests {
         assert_eq!(safe_stem("🌱 Jardín 日本", "x"), "🌱 Jardín 日本");
         assert_eq!(safe_file_name("Foto.JPG", "archivo"), "Foto.jpg");
         assert_eq!(safe_file_name("../../etc/passwd", "archivo"), "..-..-etc-passwd"); // ggignore
+        assert_eq!(link_safe_name(" 50% #1/a?.png"), "50_ _1_a_.png");
+        assert_eq!(link_safe_name("con.txt"), "con_.txt");
+        assert_eq!(link_safe_name(""), "file");
     }
 
     #[test]

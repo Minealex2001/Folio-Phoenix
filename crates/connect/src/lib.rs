@@ -12,6 +12,8 @@ pub mod desk;
 pub mod http;
 pub mod linked;
 pub mod notice;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod notion;
 pub mod sync;
 pub mod tracker;
 

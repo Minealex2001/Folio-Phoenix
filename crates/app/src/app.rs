@@ -805,6 +805,7 @@ impl FolioApp {
                 }
                 self.notebook_prefs_opened(&n.info.db, n.notebook_prefs.as_deref(), cx);
                 self.backup_notebook_opened(cx);
+                self.impex_go_on(cx);
                 self.history.update(cx, |h, _| h.set_context(Some(n.info.db.clone()), Some(n.writer.clone())));
                 self.links.update(cx, |l, cx| l.set_context(Some(n.info.db.clone()), Some(n.writer.clone()), cx));
                 self.refresh_trash_count(cx);
@@ -846,7 +847,7 @@ impl FolioApp {
             return;
         }
         // The rest of the app can be used while something is imported or exported: it needs this notebook.
-        if self.impex_running(cx) {
+        if self.impex_holds(cx) {
             self.toast_info(folio_i18n::tr!("data-impex-wait"), cx);
             return;
         }

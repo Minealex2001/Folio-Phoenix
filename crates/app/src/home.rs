@@ -688,7 +688,7 @@ impl HomeView {
                     .flex_col()
                     .gap(t.space_3)
                     .child(div().text_color(t.text_muted).child(folio_i18n::tr!("shell-home-nothing-today-block")))
-                    .children((!crate::peers::reader(cx)).then(|| div().flex().gap(t.space_2).child(add_task).child(add_event))),
+                    .children((!crate::peers::reader(cx)).then(|| div().flex().flex_wrap().gap(t.space_2).child(add_task).child(add_event))),
             );
         } else {
             col = col.child(self.lines(&plan.today, t, cx));
@@ -765,7 +765,7 @@ impl HomeView {
         tabbable(card, t).into_any_element()
     }
 
-    fn notes_block(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn notes_block(&self, tight: bool, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let year = folio_store::queries::civil_from_days(self.clock.today()).0;
         let (title, filtered) = match self.selected_day {
             Some(day) => (folio_i18n::tr!("shell-home-notes-of", date = compact_date(day, year)), true),
@@ -789,7 +789,7 @@ impl HomeView {
                 col = col.child(div().text_color(t.text_muted).child(msg));
             } else {
                 let look = HomeHeaderPrefs::current(cx).cover_look(&self.clock);
-                let mut grid = div().grid().grid_cols(3).gap_x(t.space_3_5).gap_y(t.space_5);
+                let mut grid = div().grid().grid_cols(if tight { 2 } else { 3 }).gap_x(t.space_3_5).gap_y(t.space_5);
                 for (i, p) in pages.iter().enumerate() {
                     grid = grid.child(self.note_card(p, i, look, t, cx));
                 }
@@ -860,11 +860,12 @@ impl HomeView {
         Some(capture.into_any_element())
     }
 
-    fn part(&mut self, p: HomePart, plan: Option<&Plan>, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// `side`: in the narrow column.
+    fn part(&mut self, p: HomePart, side: bool, plan: Option<&Plan>, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         match p {
             HomePart::Today => Some(self.today_block(plan, t, cx)),
             HomePart::Next => self.next_block(plan?, t, cx),
-            HomePart::Writing => Some(self.notes_block(t, cx)),
+            HomePart::Writing => Some(self.notes_block(side && !self.narrow, t, cx)),
             HomePart::Calendar => Some(self.calendar_block(t, cx)),
             HomePart::Capture => self.capture_block(t, cx),
             other => self.part_extra(other, t, window, cx),
@@ -872,13 +873,13 @@ impl HomeView {
     }
 
     /// The parts of the narrow column: beside the day, or under it when there is no room.
-    fn side(&mut self, list: Vec<HomePart>, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn side(&mut self, list: Vec<HomePart>, plan: Option<&Plan>, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let width = t.sidebar_width + t.space_5;
         let under = self.narrow && t.phone.is_none();
         let mut cal = None;
         let mut rest = div().min_w_0().flex().flex_col().gap(if t.phone.is_some() { t.space_6 } else { t.space_5 });
         for p in list {
-            let Some(el) = self.part(p, None, t, window, cx) else { continue };
+            let Some(el) = self.part(p, true, plan, t, window, cx) else { continue };
             // Under the day, the calendar and what goes with it share the line.
             if under && p == HomePart::Calendar {
                 cal = Some(div().w(width).flex_none().child(el));
@@ -912,7 +913,7 @@ impl Render for HomeView {
 
         let (main, mut side, mut under) = parts::current(cx).columns();
         // A day picked in the calendar shows its notes, wherever they are.
-        if self.selected_day.is_some() && !main.contains(&HomePart::Writing) && !under.contains(&HomePart::Writing) {
+        if self.selected_day.is_some() && ![&main, &side].iter().any(|c| c.contains(&HomePart::Writing)) && !under.contains(&HomePart::Writing) {
             under.insert(0, HomePart::Writing);
         }
         if t.phone.is_some() {
@@ -930,17 +931,22 @@ impl Render for HomeView {
                 )
                 .into_any_element()
         } else {
-            div().flex().flex_col().gap(t.space_5).children(main.into_iter().filter_map(|p| self.part(p, plan.as_ref(), &t, window, cx)).collect::<Vec<_>>()).into_any_element()
+            div().flex().flex_col().gap(t.space_5).children(main.into_iter().filter_map(|p| self.part(p, false, plan.as_ref(), &t, window, cx)).collect::<Vec<_>>()).into_any_element()
         };
         let day = enter(div().min_w_0().when(!self.narrow, |d| d.flex_1()).child(day), "day", 1);
-        let side = (!side.is_empty()).then(|| enter(div().flex_none().child(self.side(side, &t, window, cx)), "side", 2));
+        let side = (!side.is_empty()).then(|| enter(div().flex_none().child(self.side(side, plan.as_ref(), &t, window, cx)), "side", 2));
         let body = if self.narrow {
             div().flex().flex_col().gap(t.space_8).child(day).children(side)
         } else {
             div().flex().items_start().gap(t.space_10).child(day).children(side)
         };
-        let notes: Vec<AnyElement> = if empty_notebook { Vec::new() } else { under.into_iter().filter_map(|p| self.part(p, plan.as_ref(), &t, window, cx)).map(|el| enter(div().child(el), "notes", 3).into_any_element()).collect() };
+        let notes: Vec<AnyElement> = if empty_notebook { Vec::new() } else { under.into_iter().filter_map(|p| self.part(p, false, plan.as_ref(), &t, window, cx)).map(|el| enter(div().child(el), "notes", 3).into_any_element()).collect() };
 
+        // Always in sight at the end, as on the phone.
+        let arrange = Button::new("home-arrange-end", folio_i18n::tr!("shell-home-arrange"))
+            .ghost()
+            .icon(IconName::LayoutGrid)
+            .on_click(cx.listener(|this, _, _, cx| this.arrange(true, cx)));
         let arranger = self.arranging.then(|| self.arranger(&t, cx));
         // The columns follow the room there is (sidebar, panels and window all change it).
         let (columns, phone) = (more::look(cx).columns, t.phone.is_some());
@@ -986,7 +992,7 @@ impl Render for HomeView {
                         .child(measure)
                         .map(|d| match arranger {
                             Some(a) => d.child(enter(div().child(a), "arrange", 0)),
-                            None => d.child(enter(div().child(self.header.clone()), "hero", 0)).child(body).children(notes),
+                            None => d.child(enter(div().child(self.header.clone()), "hero", 0)).child(body).children(notes).child(enter(div().flex().justify_center().child(arrange), "arrange-button", 4)),
                         }),
                 ),
         )

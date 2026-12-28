@@ -38,9 +38,14 @@ mod inline;
 pub mod kanban;
 mod mdin;
 mod mdout;
+mod notion_html;
 mod notion_props;
+mod notion_rows;
 mod notion_spaces;
+pub mod notion_api;
+pub mod notion_text;
 mod obsidian;
+mod evernote;
 #[cfg_attr(target_arch = "wasm32", path = "onenote_web.rs")]
 pub mod onenote;
 pub mod task_block;

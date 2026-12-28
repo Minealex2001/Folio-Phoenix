@@ -63,7 +63,7 @@ impl FolioApp {
         match f {
             Flow::Meeting | Flow::Space => false,
             Flow::Setup => self.quill.hub.read(cx).setup.working(),
-            Flow::Impex => self.impex_running(cx),
+            Flow::Impex => self.impex_holds(cx),
             Flow::Restore => self.restore_running(),
             Flow::Template => self.tpl_busy(),
             Flow::Link => self.link_panel_busy(cx),

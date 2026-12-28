@@ -738,6 +738,12 @@ Sin verificar o verde:
   de la barra lateral: a un lienzo, tarjeta de página (`canvas_cards::drop_zone_at`); al texto de una página, enlace
   (con Alt, página incrustada; `page_ext.rs`). Un grupo se arrastra también desde su fondo vacío (Mayús: rectángulo).
   Complementos al importar: Dataview como código, Tasks (fecha y prioridad), Excalidraw con su imagen exportada.
+- **Importar de otras aplicaciones** (dueño, 2026-12-28; plan en `docs/PLAN_IMPORTAR.md`): hechos los ZIP de Notion, en Markdown (`interop/src/notion_rows.rs`)
+  y en HTML (`notion_html.rs`, el recomendado: trae más), Evernote (`evernote.rs`, sin probar con un `.enex` real) y la pantalla «¿De dónde vienes?»
+  (`impex_ui/from.rs`). «Conectar con Notion» (opción aparte; `connect/src/notion.rs` copia el espacio en `<datos>/importing/notion`, `interop/src/notion_api.rs`
+  hace la libreta, `impex_ui/notion.rs`): el permiso, en el llavero solo mientras dura; se corta y sigue. Sin probar con una cuenta real; pruebas con
+  `FOLIO_TEST_NOTION=http://127.0.0.1:<puerto>` (debug). Todos los pasos de importar y exportar comparten marco (dueño, 2026-12-28): `impex_ui/frame.rs`
+  (paisaje con «de dónde ⋯ Folio», título grande) y `ended.rs` (el final: cifras, y plegado lo que cambió o se quedó fuera); un paso nuevo entra en `rank` y `before`. Siguen: Word, Keep, Trello, Logseq y Roam.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);
