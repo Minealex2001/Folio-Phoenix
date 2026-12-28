@@ -36,6 +36,9 @@ impl Mixer {
 pub fn power(_: Power) -> Result<(), Failed> {
     Err(Failed::NotHere)
 }
+pub fn locked() -> bool {
+    false
+}
 pub fn index(_: &Wanted, _: Option<&Path>, _: &dyn Fn() -> bool) -> Option<Vec<PathBuf>> {
     Some(Vec::new())
 }

@@ -29,7 +29,9 @@ use serde_json::Value;
 /// they heard and only needs a model for what they did not. An older worker transcribes as always.
 /// 10: `wake` («Oye Quill»: the microphone is listened to for the phrase alone) and its `waking`, `heard`. An older worker answers
 /// `wake` with a `log` line and nothing else.
-pub const PROTOCOL: u32 = 10;
+/// 11: after `heard` the microphone stays open a moment, and what was said since the phrase waits in memory for a `start` with
+/// `after_wake`, which begins with it; `waking` says the kind of its problem. The app does not listen with an older worker.
+pub const PROTOCOL: u32 = 11;
 
 /// Key of `meta` (in `start`, or sent later with `meta`) with how many people should be heard on the
 /// system track: the calendar event's attendees minus the owner, who is on the microphone. A soft hint
@@ -140,6 +142,10 @@ pub struct StartArgs {
     /// Only record: what is said is heard elsewhere afterwards ([`crate::far`]), then [`Command::Recover`]. No model is used.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub far: bool,
+    /// What is asked of Quill after [`Event::Heard`]: it begins just after the phrase, kept in memory until now, on the microphone
+    /// that is already open. Nothing of it is written on the disk: no session folder, no audio in `finished`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub after_wake: bool,
 }
 
 /// The model files of speaker separation: pyannote segmentation 3.0 and CAM++ (the block engine, always
@@ -198,8 +204,9 @@ pub enum Command {
     /// Sending it again re-targets; `start` closes it first.
     Monitor { source: Option<Source> },
     /// Listen for «Oye Quill» ([`crate::wake`]) with only the microphone of `listen`: `waking` when it is open, `heard` once
-    /// when it is said, and the microphone is closed (`waking` with `None`) before anything else is done with it. The sound goes
-    /// nowhere. `None` stops; sending it again starts over; `start` stops it first.
+    /// when it is said. The microphone then stays open some seconds for a `start` with `after_wake`; if none comes it is closed
+    /// (`waking` with `None`) and what was kept is dropped. The sound never leaves the memory of this process. `None` stops;
+    /// sending it again starts over; any other `start` stops it first.
     Wake { listen: Option<WakeArgs> },
     Ping,
     Shutdown,
@@ -350,8 +357,10 @@ pub enum Event {
         mic: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<ProblemKind>,
     },
-    /// «Oye Quill» has been said. The microphone is already closed.
+    /// «Oye Quill» has been said. The microphone waits for a `start` with `after_wake`.
     Heard,
 }
 
@@ -387,6 +396,7 @@ mod tests {
             meta: serde_json::json!({"page": "p1"}),
             speakers: Some(SpeakerModels { segmentation: "s.onnx".into(), embedding: "e.onnx".into(), community1: Some("c1".into()) }),
             far: false,
+            after_wake: false,
         });
         let s = serde_json::to_string(&c).unwrap();
         assert!(!s.contains('\n') && s.contains(r#""cmd":"start""#), "{s}");

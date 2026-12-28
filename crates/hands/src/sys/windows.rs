@@ -21,6 +21,7 @@ use windows::Win32::Security::{AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, Looku
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx, CoTaskMemFree, CoUninitialize};
 use windows::Win32::System::Power::{GetPwrCapabilities, SYSTEM_POWER_CAPABILITIES, SetSuspendState};
 use windows::Win32::System::Shutdown::{EWX_POWEROFF, EWX_REBOOT, EWX_SHUTDOWN, ExitWindowsEx, LockWorkStation, SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_OTHER, SHTDN_REASON_MINOR_OTHER};
+use windows::Win32::System::StationsAndDesktops::{CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::UI::Shell::{
     ASSOCF, ASSOCF_IS_PROTOCOL, ASSOCF_NONE, ASSOCSTR, ASSOCSTR_APPID, ASSOCSTR_FRIENDLYAPPNAME, AssocQueryStringW, BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI,
@@ -193,6 +194,17 @@ pub fn power(to: Power) -> Result<(), Failed> {
             let how = if to == Power::Restart { EWX_REBOOT } else { EWX_SHUTDOWN | EWX_POWEROFF };
             unsafe { ExitWindowsEx(how, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_MINOR_OTHER | SHTDN_REASON_FLAG_PLANNED) }.map_err(failed)
         }
+    }
+}
+
+/// While it is locked (or an administrator is being asked for), the keyboard belongs to a desktop that no program can open.
+pub fn locked() -> bool {
+    match unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) } {
+        Ok(d) => {
+            let _ = unsafe { CloseDesktop(d) };
+            false
+        }
+        Err(_) => true,
     }
 }
 

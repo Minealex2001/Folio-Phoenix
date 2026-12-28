@@ -61,7 +61,7 @@ impl Harness {
                 })
             })),
             // the "phrase" is anything loud
-            wake: Some(std::sync::Arc::new(|_, _| Ok(Box::new(|x: &[i16]| x.iter().any(|s| s.unsigned_abs() > 5_000)) as crate::worker::Ear))),
+            wake: Some(std::sync::Arc::new(|_, _| Ok(Box::new(|x: &[i16]| x.iter().any(|s| s.unsigned_abs() > 5_000).then_some(8_000_usize)) as crate::worker::Ear))),
         };
         let thread = std::thread::spawn(move || serve(BufReader::new(r), emit, backend));
         Self { tx: Some(w), rx, seen: Vec::new(), thread: Some(thread) }
@@ -107,6 +107,7 @@ fn start(dir: &Path, mic: Option<PathBuf>, system: Option<PathBuf>, speed: f32, 
         meta: serde_json::json!({"title": "Prueba"}),
         speakers: None,
         far: false,
+        after_wake: false,
     })
 }
 
@@ -155,7 +156,7 @@ fn the_monitor_measures_levels_retargets_writes_nothing_and_yields_to_start() {
 }
 
 #[test]
-fn the_wake_phrase_closes_the_microphone_before_it_is_told() {
+fn the_wake_phrase_waits_a_moment_for_somebody_and_closes_the_microphone() {
     use crate::proto::WakeArgs;
     let d = tempfile::tempdir().unwrap();
     let a = file(d.path(), "a.wav", 5_000, &[(1_000, 500)]);
@@ -165,16 +166,49 @@ fn the_wake_phrase_closes_the_microphone_before_it_is_told() {
     let mut h = Harness::new();
     h.send(&wake(&a));
     h.until(5, |e| matches!(e, Event::Waking { mic: Some(_), .. }));
-    h.until(5, |e| matches!(e, Event::Waking { mic: None, error: None }));
     h.until(5, |e| matches!(e, Event::Heard));
+    h.until(9, |e| matches!(e, Event::Waking { mic: None, error: None, .. }));
     // stopped when asked, and by a recording: nothing is said to have been heard
     h.send(&wake(&quiet));
     h.until(5, |e| matches!(e, Event::Waking { mic: Some(_), .. }));
     h.send(&Command::Wake { listen: None });
     h.until(5, |e| matches!(e, Event::Waking { mic: None, .. }));
     h.send(&wake(&d.path().join("missing.wav")));
-    h.until(5, |e| matches!(e, Event::Waking { mic: None, error: Some(_) }));
+    h.until(5, |e| matches!(e, Event::Waking { mic: None, error: Some(_), kind: Some(_) }));
     assert_eq!(h.seen.iter().filter(|e| matches!(e, Event::Heard)).count(), 1);
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), before);
+    h.close();
+}
+
+#[test]
+fn what_is_said_right_after_the_phrase_begins_the_dictation_and_nothing_is_written() {
+    use crate::proto::WakeArgs;
+    let d = tempfile::tempdir().unwrap();
+    let model = fake_model(d.path());
+    // something before, the phrase at 6 s, the order just after it
+    let a = file(d.path(), "a.wav", 20_000, &[(6_000, 400), (6_600, 1_500)]);
+    let before = std::fs::read_dir(d.path()).unwrap().count();
+    let mut h = Harness::new();
+    h.send(&Command::Wake { listen: Some(WakeArgs { source: Source::Files { mic: Some(a.clone()), system: None, speed: 4.0 }, models: d.path().into(), sensitivity: Default::default() }) });
+    h.until(5, |e| matches!(e, Event::Heard));
+    // whoever listens takes its time
+    std::thread::sleep(Duration::from_millis(700));
+    let Command::Start(s) = start(&d.path().join("s"), Some(a.clone()), None, 1.0, &model) else { unreachable!() };
+    h.send(&Command::Start(StartArgs { after_wake: true, live: false, ..s.clone() }));
+    let Event::Finished { lines, audio, duration_ms, .. } = h.until(30, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. })) else { panic!() };
+    // half a second before it was noticed, not the 6 s; and nothing missing until the end
+    assert!((14_000..=14_700).contains(&duration_ms), "{duration_ms}");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].start_ms < 700 && lines[0].end_ms > 2_000, "{lines:?}");
+    assert_eq!(audio, None);
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), before);
+    // the phrase itself does not count as somebody speaking: nobody is waited for because of it
+    let loud = h.seen.iter().filter(|e| matches!(e, Event::Level { mic, .. } if *mic > 0.1)).count();
+    assert!(loud >= 1);
+    // with nobody waiting, it is a dictation as any other
+    h.send(&Command::Start(StartArgs { after_wake: true, live: false, source: Source::Files { mic: Some(a), system: None, speed: 0.0 }, ..s }));
+    let Event::Finished { duration_ms, audio, .. } = h.until(30, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. })) else { panic!() };
+    assert_eq!((duration_ms, audio), (20_000, None));
     assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), before);
     h.close();
 }

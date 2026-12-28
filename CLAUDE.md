@@ -289,9 +289,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   **Asistente del teléfono** (dueño, 2026-12-24, maqueta `crates/ui/mockup/asistente/`): `Assistant.kt`, `Hands.kt`, `ui/{Assistant,QuillRig}.kt`; contrato en `docs/ASISTENTE.md`. Lo que se dice lo entiende
   `crates/quill/src/orders.rs` (también en el ordenador) sin modelo (linterna, llamar, alarma…). No puede servir solo para la libreta: también maneja el teléfono. Sin probar en un teléfono.
   **En el ordenador** (2026-12-28, `crates/app/src/assist/`, `docs/ASISTENTE.md`): píldora sobre cualquier programa, **un añadido: el chat de Folio no cambia** (conversación propia,
-  `QuillHub::apart`). Quill cabe siempre en `rig::BOX`. Pruebas con `FOLIO_ASSIST_FAKE`, `FOLIO_ASSIST_HEAR` y `FOLIO_ASSIST_CLEAR`. Windows y macOS, solo compila.
+  `QuillHub::apart`). Quill cabe siempre en `rig::BOX`. Pruebas con `FOLIO_ASSIST_FAKE`, `_HEAR`, `_CLEAR`, `_LOCKED` y `FOLIO_WAKE_WAV`. Windows y macOS, solo compila.
   Lo que se hace con el equipo (programas, volumen, archivos, energía, voz), en `crates/hands` (`folio-hands`). **Por dónde se escribe a cada persona se pregunta una vez** y se cambia en la
-  memoria de Quill; nada se envía ni se apaga sin un «sí». «Oye Quill» (`crates/meeting/src/wake.rs`, protocolo 10): hecho y medido, sin ajuste hasta que decida el dueño.
+  memoria de Quill; nada se envía ni se apaga sin un «sí». **«Oye Quill»** (`crates/meeting/src/wake.rs`; en el ordenador, `assist/ear.rs` y
+  protocolo 11: recompilar con `./x.ps1 worker`): un ajuste normal, apagado de serie (dueño, 2026-12-28). El sonido nunca sale de la memoria ni va al registro.
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de
   invitación que abren la app (`passkey.rs`, `Passkeys.kt`): solo cuando el servidor conoce la firma de Folio (`crates/cloud-server/android-cert.txt`, con su
   huella desde el 2026-12-27; pasos en `docs/FOLIO_MOVIL.md`). Sin probar en un teléfono.

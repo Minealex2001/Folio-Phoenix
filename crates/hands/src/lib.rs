@@ -156,6 +156,11 @@ pub fn power(to: Power) -> Result<(), Failed> {
     told("hands: the power order was not taken", sys::power(to))
 }
 
+/// Whether the session of the system is locked now. `false` when nobody says.
+pub fn locked() -> bool {
+    sys::locked()
+}
+
 /// Files of the person whose name fits `said` («el pdf del contrato»; with «carpeta», folders), the best first and at
 /// most `most`; between equals, the newest. It ends by itself in a few seconds, or as soon as `cancel` is true.
 pub fn files(said: &str, most: usize, cancel: &AtomicBool) -> Vec<PathBuf> {
@@ -198,6 +203,7 @@ mod tests {
         let all = apps();
         assert!(all.iter().all(|p| !p.name.is_empty() && !p.id.is_empty()));
         let _ = best(&all, "el navegador");
+        assert!(!locked());
         let v = voices();
         assert!(v.iter().all(|v| !v.id.is_empty()));
         let volume = sys::Mixer::new().and_then(|m| m.level());

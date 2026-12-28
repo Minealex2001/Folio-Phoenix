@@ -16,7 +16,7 @@ use gpui::Context;
 
 use super::service::{QuillHub, Surface};
 use crate::engine::{EngineError, EngineEvent, MeetingEngine, StartConfig};
-use crate::engine_worker::WorkerEngine;
+use crate::engine_worker::{Listener, WorkerEngine};
 
 /// Longest dictation; it stops by itself after this.
 pub const MAX_SECS: u64 = 5 * 60;
@@ -46,17 +46,25 @@ pub struct Dictation {
     /// Somebody has spoken, and since when nobody does.
     loud: bool,
     hushed: Option<Instant>,
+    /// Without a word, it stops after this.
+    nobody: Duration,
+    /// Its own chime does not count as somebody speaking.
+    chime: Option<Instant>,
 }
 
 /// Quiet for this long after speaking: that was all.
 const PAUSE: Duration = Duration::from_millis(1600);
 /// Nobody says anything at all.
 const NOBODY: Duration = Duration::from_secs(8);
+/// The same after «Oye Quill», which may not have been said.
+const NOBODY_WOKEN: Duration = Duration::from_secs(5);
+/// What the chime takes to be heard and to go.
+const CHIME: Duration = Duration::from_millis(700);
 const LOUD: f32 = 0.12;
 
 impl Default for Dictation {
     fn default() -> Self {
-        Self { state: DictState::Idle, surface: Surface::Panel, engine: None, levels: Vec::new(), run: 0, aside: false, heard: None, loud: false, hushed: None }
+        Self { state: DictState::Idle, surface: Surface::Panel, engine: None, levels: Vec::new(), run: 0, aside: false, heard: None, loud: false, hushed: None, nobody: NOBODY, chime: None }
     }
 }
 
@@ -114,14 +122,21 @@ impl QuillHub {
     }
 
     /// The same for the assistant.
-    pub(crate) fn dictation_aside(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn dictation_aside(&mut self, woken: Option<Listener>, cx: &mut Context<Self>) {
         if self.dictation.state == DictState::Idle {
             self.dictation.aside = true;
             self.dictation.heard = None;
-            if !self.dictation_pretend(cx) {
-                self.dictation_start(Surface::Panel, cx);
+            if woken.is_some() || !self.dictation_pretend(cx) {
+                self.dictation_begin(Surface::Panel, woken, cx);
             }
+        } else if let Some(l) = woken {
+            l.close();
         }
+    }
+
+    /// The assistant is sounding its chime now.
+    pub(crate) fn dictation_chimes(&mut self) {
+        self.dictation.chime = Some(Instant::now());
     }
 
     /// Debug: `FOLIO_ASSIST_HEAR=<file>` is what is heard, a line each time, with no microphone nor engine.
@@ -168,22 +183,34 @@ impl QuillHub {
     }
 
     fn dictation_start(&mut self, surface: Surface, cx: &mut Context<Self>) {
+        self.dictation_begin(surface, None, cx);
+    }
+
+    /// `woken`: «Oye Quill» has just been said to it, and it begins with what came after.
+    fn dictation_begin(&mut self, surface: Surface, woken: Option<Listener>, cx: &mut Context<Self>) {
         if let Some(why) = unavailable(self) {
             crate::diag::debug("dictation: unavailable", &[("reason", crate::diag::text(&why))]);
             self.dictation_says(format!("{why}."));
+            woken.map(Listener::close);
             cx.notify();
             return;
         }
-        let Some(exe) = crate::engine_worker::worker_exe() else { return };
-        let Some(data) = crate::meeting_prefs::dir(cx).or_else(|| crate::paths::data_dir().ok()) else { return };
+        let Some(exe) = crate::engine_worker::worker_exe() else { return woken.map(Listener::close).unwrap_or_default() };
+        let Some(data) = crate::meeting_prefs::dir(cx).or_else(|| crate::paths::data_dir().ok()) else { return woken.map(Listener::close).unwrap_or_default() };
         let sessions = WorkerEngine::dictation_dir();
         // a dictation cut short last time (Folio closed mid-way) leaves nothing behind
         let _ = folio_store::fs::remove_dir_all(&sessions);
         let mut engine = WorkerEngine::for_dictation(exe, &data, sessions, debug_source());
         let mut choice = crate::meeting_prefs::choice(cx);
+        let after = woken.is_some();
+        if let Some(l) = woken {
+            engine = engine.after(l);
+        }
         choice.speakers = false;
         engine.set_choice(choice);
         let language = Some(crate::meeting_prefs::get(cx).language).filter(|l| !l.is_empty() && l != "auto");
+        // An order is too short for Whisper to know in what language it is.
+        let language = language.or_else(|| after.then(|| folio_i18n::lang().code().to_string()));
         let cfg = StartConfig { title: folio_i18n::tr!("quillui-misc-dict-title"), language, mic: true, system: false, live_transcript: false, expected_speakers: None, far: false };
         match engine.start(&cfg) {
             Ok(()) => crate::diag::info("dictation: listening", &[("language", cfg.language.clone().map(crate::diag::text).into()), ("max_s", MAX_SECS.into())]),
@@ -199,12 +226,14 @@ impl QuillHub {
                         folio_i18n::tr!("quillui-misc-dict-needs-model", name = name.as_str(), mb = size_mb)
                     }
                 };
+                engine.let_go();
                 self.dictation_says(why);
                 cx.notify();
                 return;
             }
             Err(e) => {
                 crate::diag::warn("dictation: could not start", &[("error", crate::diag::text(format!("{e:?}")))]);
+                engine.let_go();
                 self.dictation_says(dictation_error(&e));
                 cx.notify();
                 return;
@@ -218,6 +247,8 @@ impl QuillHub {
         self.dictation.levels.clear();
         self.dictation.loud = false;
         self.dictation.hushed = None;
+        self.dictation.chime = None;
+        self.dictation.nobody = if after { NOBODY_WOKEN } else { NOBODY };
         self.dictation.run += 1;
         let run = self.dictation.run;
         cx.spawn(async move |this, cx| {
@@ -276,7 +307,7 @@ impl QuillHub {
         }
         if let DictState::Listening { since } = self.dictation.state {
             let d = &self.dictation;
-            let over = d.aside && if d.loud { d.hushed.is_some_and(|t| t.elapsed() >= PAUSE) } else { since.elapsed() >= NOBODY };
+            let over = d.aside && if d.loud { d.hushed.is_some_and(|t| t.elapsed() >= PAUSE) } else { since.elapsed() >= d.nobody };
             if over || since.elapsed() >= Duration::from_secs(MAX_SECS) {
                 self.dictation_stop(cx);
             }
@@ -287,7 +318,9 @@ impl QuillHub {
             match ev {
                 EngineEvent::Level { mic, .. } => {
                     self.dictation.levels.push(mic.clamp(0.0, 1.0));
-                    if mic >= LOUD {
+                    // (the first tells what was said before the chime)
+                    let own = self.dictation.levels.len() > 1 && self.dictation.chime.is_some_and(|t| t.elapsed() < CHIME);
+                    if mic >= LOUD && !own {
                         (self.dictation.loud, self.dictation.hushed) = (true, None);
                     } else if self.dictation.hushed.is_none() {
                         self.dictation.hushed = Some(Instant::now());

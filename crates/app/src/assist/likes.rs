@@ -31,6 +31,8 @@ pub struct Bell {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Likes {
     pub on: bool,
+    /// «Oye Quill».
+    pub oye: bool,
     /// Under the menu bar, at the right; if not, at the bottom.
     pub top: bool,
     pub aloud: Aloud,
@@ -49,6 +51,7 @@ impl Default for Likes {
     fn default() -> Self {
         Self {
             on: true,
+            oye: false,
             top: cfg!(target_os = "macos"),
             aloud: Aloud::default(),
             voice: None,
@@ -67,6 +70,7 @@ impl Likes {
     fn to_json(&self) -> Value {
         json!({
             "on": self.on,
+            "oye": self.oye,
             "top": self.top,
             "aloud": match self.aloud { Aloud::Spoken => "spoken", Aloud::Always => "always", Aloud::Never => "never" },
             "voice": self.voice,
@@ -85,6 +89,7 @@ impl Likes {
         let on = |k: &str, d: bool| v[k].as_bool().unwrap_or(d);
         Self {
             on: on("on", d.on),
+            oye: on("oye", d.oye),
             top: on("top", d.top),
             aloud: match v["aloud"].as_str() {
                 Some("always") => Aloud::Always,
@@ -155,6 +160,7 @@ mod tests {
     #[test]
     fn it_comes_back_as_it_was() {
         let l = Likes {
+            oye: true,
             aloud: Aloud::Always,
             voice: Some("v".into()),
             speed: Speed::Fast,
@@ -166,5 +172,6 @@ mod tests {
         };
         assert_eq!(Likes::from_json(&l.to_json()), l);
         assert_eq!(Likes::from_json(&json!({ "aloud": 3, "bells": [1], "writeBy": { "a": "sms" } })), Likes::default());
+        assert!(!Likes::default().oye, "nobody is listened to without having asked for it");
     }
 }

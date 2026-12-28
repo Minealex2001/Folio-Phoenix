@@ -5,15 +5,18 @@
 //! - `view.rs`, `view/draw.rs`: the pill. `voice.rs`: what it says aloud.
 //! - `place.rs`: where it stands and who has the keyboard, on each system.
 //! - `hands.rs`: what it does to the computer (`folio-hands`). `work.rs`: to the notebook. `bells.rs`: timers and alarms.
+//! - `ear.rs`: «Oye Quill».
 //! - `likes.rs`: what was chosen for this computer. `settings.rs`: Ajustes › Quill › «En el ordenador».
 //!
 //! Tests (debug builds only): `FOLIO_ASSIST_FAKE=<file>` opens, sends, sounds and switches off nothing: it writes there what
 //! it would have done, and the files it finds are the ones beside it. `FOLIO_ASSIST_HEAR=<file>` is what is heard, a line each time it
-//! listens. `FOLIO_ASSIST_CLEAR=1` paints the pill as with a
+//! listens. `FOLIO_WAKE_WAV=<file>`: what the microphone of «Oye Quill» hears, once each time the file is there
+//! (it is renamed). `FOLIO_ASSIST_LOCKED=<file>`: the session of the system is locked while it exists. `FOLIO_ASSIST_CLEAR=1` paints the pill as with a
 //! compositor on an X11 without one.
 
 mod bells;
 mod brain;
+mod ear;
 mod hands;
 mod likes;
 mod place;
@@ -44,6 +47,21 @@ pub fn install(cx: &mut App) {
     likes::load(cx);
     settings::install(cx);
     bells::wait(cx);
+    ear::install(cx);
+}
+
+/// «Oye Quill» is on. `None`: there is nothing to switch from the menus.
+pub fn oye(cx: &App) -> Option<bool> {
+    ear::on(cx)
+}
+
+pub fn toggle_oye(cx: &mut App) {
+    ear::toggle(cx);
+}
+
+/// Folio itself has the microphone open for «Oye Quill».
+pub fn hears(cx: &App) -> bool {
+    ear::state(cx) == ear::State::Listening
 }
 
 pub fn enabled() -> bool {
@@ -83,7 +101,12 @@ pub fn toggle(cx: &mut App) {
             return;
         }
     }
-    open(cx);
+    open(None, cx);
+}
+
+/// It is opening, closing, speaking or thinking: «Oye Quill» waits. (With only something on it, it goes on being called.)
+fn occupied(cx: &mut App) -> bool {
+    OPENING.with_borrow(|o| *o) || PILL.with_borrow(|p| *p).is_some_and(|p| p.update(cx, |p, _, cx| p.occupied(cx)).unwrap_or(false))
 }
 
 /// In its window, if it is there.
@@ -93,7 +116,15 @@ fn with_pill(cx: &mut App, f: impl FnOnce(&mut Window, &mut App)) {
     }
 }
 
-fn open(cx: &mut App) {
+/// `woken`: by «Oye Quill», with what has been said since.
+fn open(woken: Option<crate::engine_worker::Listener>, cx: &mut App) {
+    let mut woken = woken;
+    if woken.is_some()
+        && let Some(p) = PILL.with_borrow(|p| *p)
+        && p.update(cx, |p, _, cx| woken.take().map(|l| p.woken(l, false, cx))).is_ok()
+    {
+        return;
+    }
     let Some(main) = crate::shell::main_window(cx) else { return };
     if OPENING.replace(true) {
         return;
@@ -102,7 +133,7 @@ fn open(cx: &mut App) {
     let l = likes::get(cx);
     let spot = place::spot(l.top, view::scale(folio_ui::tokens(cx)), cx);
     let offer = !l.offered && !key_of(cx).on;
-    crate::diag::info("assistant: opened", &[("top", l.top.into()), ("see_through", spot.clear.into())]);
+    crate::diag::info("assistant: opened", &[("top", l.top.into()), ("see_through", spot.clear.into()), ("by_voice", woken.is_some().into())]);
     let (top, clear) = (l.top, spot.clear);
     let opts = |kind| WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(spot.bounds)),
@@ -135,7 +166,12 @@ fn open(cx: &mut App) {
         };
         OPENING.set(false);
         match opened {
-            Ok(p) => PILL.set(Some(p)),
+            Ok(p) => {
+                PILL.set(Some(p));
+                if let Some(l) = woken {
+                    p.update(cx, |p, _, cx| p.woken(l, true, cx)).ok();
+                }
+            }
             Err(e) => crate::diag::warn("assistant: could not open its window", &[("error", crate::diag::err(&e))]),
         }
     })

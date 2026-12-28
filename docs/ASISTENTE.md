@@ -82,8 +82,10 @@ Una ventana propia (`WindowKind::PopUp`) con la píldora de la maqueta; abajo en
   el puntero en Windows (`WS_EX_TRANSPARENT`) y macOS (`ignoresMouseEvents`).
 - **Lo que se teclea mientras se abre** no se pierde en X11: el servidor retiene el teclado hasta que la píldora lo tiene (`x11::hold`, 0,9 s como mucho).
 - Sin composición de ventanas (X11 sin compositor) sale una ventana recortada, sin luz.
+- **Bloquear en macOS** usa una función privada del sistema (`crates/hands/src/sys/macos.rs`): no hay otra pública. Se queda así (dueño, 2026-12-28).
 - Pruebas (debug): `FOLIO_ASSIST_FAKE=<fichero>` no abre, apaga ni envía nada y apunta ahí lo que habría hecho; `FOLIO_ASSIST_HEAR=<fichero>`, lo que «oye», una línea
-  cada vez; `FOLIO_ASSIST_CLEAR=1`, como si hubiera compositor.
+  cada vez; `FOLIO_ASSIST_CLEAR=1`, como si hubiera compositor; `FOLIO_WAKE_WAV=<wav>`, lo que oye «Oye Quill» en vez del micrófono, una vez cada vez que
+  el fichero aparece (lo renombra); `FOLIO_ASSIST_LOCKED=<fichero>`, sesión bloqueada mientras exista.
 
 ## Estado
 
@@ -94,10 +96,27 @@ Una ventana propia (`WindowKind::PopUp`) con la píldora de la maqueta; abajo en
 
 ### «Oye Quill»: medido (2026-12-28)
 
-Motor en `folio_meeting::wake` (tres ficheros, 26,5 MB; en el ordenador, dentro del trabajador de reuniones, protocolo 10). Cifras, modelo y licencia en
+Motor en `folio_meeting::wake` (tres ficheros, 26,5 MB; en el ordenador, dentro del trabajador de reuniones, protocolo 11). Cifras, modelo y licencia en
 `crates/meeting/eval/2026-12-28/oye-quill.md`. Con voces sintéticas que no se usaron para ajustarlo: 66 % sola, 90 % con una orden detrás; 0,7 falsos avisos por
 hora de lectura en español. No llega al 85 % puesto como mínimo; el dueño, con las cifras
 delante, lo quiere como un ajuste normal, apagado de serie.
+
+**En el ordenador** (2026-12-28; `assist/ear.rs`, fila en `assist/settings.rs`): Ajustes › Quill › «En el ordenador» › «Oye Quill», apagado de serie y solo de ese
+ordenador; también en el menú de la bandeja. Necesita la píldora encendida y usa el micrófono de Reuniones.
+
+- **Encenderlo** baja el modelo (26,5 MB) con las descargas de Reuniones: comprobado, con «Cancelar» y «Reintentar», y con «Origen de los modelos» (la réplica vale también
+  para él, y sus ficheros se pueden importar). La fila dice qué pasa: descargando, escuchando, sin micrófono, sin permiso, en pausa por una reunión, sin motor o motor antiguo.
+- **Escucha** un trabajador de reuniones propio (unos 90 MB), también con Folio en la bandeja. Se cierra del todo durante una reunión, un dictado, mientras Quill piensa o habla y con
+  la sesión del sistema bloqueada (`folio_hands::locked`), y vuelve solo. Si se cae o falta el micrófono, lo intenta a los 5, 10, 20… segundos (30 como mucho si es el
+  micrófono, 5 minutos si no); si el equipo ha estado suspendido, empieza de nuevo.
+- **Lo dicho detrás de la frase no se pierde:** al oírla (`heard`), el trabajador sigue guardando en su memoria desde el final de la frase (`Wake::end`) y el mismo
+  proceso hace el dictado (`start` con `after_wake`), que no escribe nada en el disco. Si nadie lo pide en 5 s, lo tira. Con la píldora ya abierta, sigue en ella.
+- Con el idioma de Reuniones en automático, la orden se escucha en el de la interfaz: es demasiado corta para que Whisper lo acierte.
+- **Sin nada detrás** se cierra a los 5 s, en silencio. Si era un falso aviso y alguien sigue hablando, eso se le pregunta a Quill: no hay forma de saberlo.
+- No cuenta como llamada detectada: `calls.rs` ya descarta el trabajador de Folio, y donde el sistema no dice quién (macOS 13) se descarta mientras escucha él.
+- En la web no existe (`assist/none.rs`).
+- **Probado** en Linux: el trabajador con voces sintéticas, el detector y Whisper de verdad, y la app con esos sonidos en lugar del micrófono. Sin probar con un micrófono, una voz ni una
+  suspensión de verdad; Windows y macOS, solo compila.
 
 **En Android** (2026-12-28; `Oye.kt`, `ui/Oye.kt`, `crates/mobile/src/wake.rs`): Ajustes › Asistente del teléfono › «Oye Quill», apagado de serie y solo de ese
 teléfono. Sin probar en un teléfono y sin compilar todavía para arm64 (lo hace la CI).

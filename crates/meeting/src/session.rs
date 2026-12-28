@@ -86,6 +86,8 @@ struct Core {
     far: bool,
     /// Lines somebody else heard: they keep their words, whoever speaks.
     whole: bool,
+    /// Nothing goes to the disk.
+    fleeting: bool,
 }
 
 impl Core {
@@ -187,8 +189,8 @@ impl Core {
         }
         let lines = dedupe_echo(lines);
         (self.emit)(Event::Progress { step: Step::Speakers, done: 1, total: 1 });
-        let audio = match write_final_audio(&self.dir, segs, &self.emit) {
-            Ok(p) => Some(p),
+        let audio = match (!self.fleeting).then(|| write_final_audio(&self.dir, segs, &self.emit)).transpose() {
+            Ok(p) => p,
             Err(e) => {
                 (self.emit)(Event::Problem { kind: ProblemKind::Unexpected, message: folio_i18n::tr!("meet-lib-write-audio", error = e.to_string()), free_mb: None });
                 None
@@ -383,8 +385,18 @@ fn catch_up(core: &mut Core, dir: &Path, st: &journal::State) {
 
 /// Run a recording until `Stop` (or the end of a file source, or the control channel closing), then
 /// finish. Blocking: the worker runs it on its own thread.
-pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader, ctl: Receiver<Ctl>, emit: Emit) {
-    let journal = match Journal::open(&cfg.dir) {
+pub fn record(cfg: Config, source: Box<dyn AudioSource>, loader: Loader, ctl: Receiver<Ctl>, emit: Emit) {
+    run(cfg, source, loader, ctl, emit, None);
+}
+
+/// What is asked after «Oye Quill»: nothing of it goes to the disk. The first `before` samples may still be the
+/// phrase: they are heard, but they are not a sign that somebody goes on speaking (`level`).
+pub fn record_spoken(cfg: Config, source: Box<dyn AudioSource>, loader: Loader, ctl: Receiver<Ctl>, emit: Emit, before: usize) {
+    run(cfg, source, loader, ctl, emit, Some(before));
+}
+
+fn run(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader, ctl: Receiver<Ctl>, emit: Emit, spoken: Option<usize>) {
+    let journal = match if spoken.is_some() { Ok(Journal::nowhere()) } else { Journal::open(&cfg.dir) } {
         Ok(j) => j,
         Err(e) => {
             emit(Event::Failed { kind: ProblemKind::Unexpected, message: folio_i18n::tr!("meet-lib-write-dir", dir = cfg.dir.display().to_string(), error = e.to_string()) });
@@ -393,7 +405,7 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
     };
     let (tx, rx) = channel();
     let queue = if cfg.far { Queue::lazy(loader, tx) } else { Queue::start(loader, tx) };
-    let mut core = Core { dir: cfg.dir.clone(), journal, emit: emit.clone(), language: cfg.language.clone(), model_name: cfg.model_name.clone(), queue, results: rx, lines: Vec::new(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: cfg.speakers.take(), far: cfg.far, whole: false };
+    let mut core = Core { dir: cfg.dir.clone(), journal, emit: emit.clone(), language: cfg.language.clone(), model_name: cfg.model_name.clone(), queue, results: rx, lines: Vec::new(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: cfg.speakers.take(), far: cfg.far, whole: false, fleeting: spoken.is_some() };
 
     let mut segs: Vec<(u32, i64, u32)> = Vec::new();
     let mut t_samples: u64 = 0;
@@ -419,6 +431,7 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
     let (mut pend_m, mut pend_s): (Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new());
     let (mut buf_m, mut buf_s): (Vec<i16>, Vec<i16>) = (Vec::new(), Vec::new());
     let mut seg_t0 = origin;
+    let mut before = spoken.unwrap_or(0);
     let mut seg_n = segs.iter().map(|s| s.0).max().unwrap_or(0);
     let mut paused = false;
     // muted tracks: [mic, system]
@@ -434,6 +447,11 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
     let mut told: Vec<ProblemKind> = Vec::new();
 
     let write_seg = |n: u32, t0: i64, m: &mut Vec<i16>, s: &mut Vec<i16>, core: &mut Core, segs: &mut Vec<(u32, i64, u32)>| {
+        if core.fleeting {
+            m.clear();
+            s.clear();
+            return;
+        }
         let frames = m.len();
         let inter: Vec<i16> = m.iter().zip(s.iter()).flat_map(|(a, b)| [*a, *b]).collect();
         match crate::wav::write_atomic(&journal::seg_path(&core.dir, n), SEG_CHANNELS, SEG_RATE, &inter) {
@@ -496,8 +514,10 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
             }
         }
         if !paused && !pulled.mic.is_empty() {
-            lvl_m.extend_from_slice(&pulled.mic);
-            lvl_s.extend_from_slice(&pulled.system);
+            let old = before.min(pulled.mic.len());
+            before -= old;
+            lvl_m.extend_from_slice(&pulled.mic[old..]);
+            lvl_s.extend_from_slice(&pulled.system[old..]);
             pend_m.extend_from_slice(&pulled.mic);
             pend_s.extend_from_slice(&pulled.system);
             let n = pulled.mic.len();
@@ -633,7 +653,7 @@ pub fn recover(dir: &Path, loader: Loader, language: Option<String>, model_name:
     let (tx, rx) = channel();
     let language = language.or(st.language.clone());
     let model_name = if model_name.is_empty() { st.model.clone() } else { model_name };
-    let mut core = Core { dir: dir.to_path_buf(), journal, emit: emit.clone(), language, model_name, queue: Queue::lazy(loader, tx), results: rx, lines: st.texts.iter().filter(|l| !l.text.is_empty()).cloned().chain(crate::far::lines(&st, &st.far)).collect(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: None, far: false, whole: st.far_until > 0 };
+    let mut core = Core { dir: dir.to_path_buf(), journal, emit: emit.clone(), language, model_name, queue: Queue::lazy(loader, tx), results: rx, lines: st.texts.iter().filter(|l| !l.text.is_empty()).cloned().chain(crate::far::lines(&st, &st.far)).collect(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: None, far: false, whole: st.far_until > 0, fleeting: false };
     // a crash during speaker separation is not repeated: the recording is finished without it
     if st.speakers_tried && st.finished.is_none() && speakers.is_some() {
         emit(Event::Log { message: "speakers: skipped (the previous attempt did not finish)".into() });

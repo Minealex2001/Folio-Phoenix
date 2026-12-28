@@ -287,7 +287,7 @@ fn main() {
         wake: diar::sherpa_ready().then(|| {
             std::sync::Arc::new(|dir: &std::path::Path, s| {
                 let mut w = folio_meeting::wake::Wake::with(dir, s)?;
-                Ok(Box::new(move |x: &[i16]| w.feed(x)) as folio_meeting::worker::Ear)
+                Ok(Box::new(move |x: &[i16]| w.feed(x).then(|| w.end())) as folio_meeting::worker::Ear)
             }) as folio_meeting::worker::WakeLoader
         }),
     };

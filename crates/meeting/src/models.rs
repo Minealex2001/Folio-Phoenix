@@ -18,10 +18,14 @@ use crate::proto::Gpu;
 
 pub const BASE_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
 
+const HF: &str = "https://huggingface.co/";
+const WHISPER: &str = "ggerganov/whisper.cpp/resolve/main/";
+
 /// The Whisper base URL on `endpoint`: Hugging Face or a mirror with its paths (`<endpoint>/<repo>/resolve/…`),
-/// such as an organisation's Artifactory or Nexus. The speaker models come from GitHub and keep their URL.
+/// such as an organisation's Artifactory or Nexus. The speaker models come from GitHub and keep their URL; what is in another
+/// repository of Hugging Face («Oye Quill») comes from the same endpoint.
 pub fn base_url_at(endpoint: &str) -> String {
-    format!("{}/ggerganov/whisper.cpp/resolve/main/", endpoint.trim_end_matches('/'))
+    format!("{}/{WHISPER}", endpoint.trim_end_matches('/'))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +36,7 @@ pub struct ModelSpec {
     pub label: &'static str,
     pub bytes: u64,
     pub sha256: &'static str,
-    /// The whole URL, when the file is not under the Whisper base URL.
+    /// The whole URL, when the file is not in Whisper's repository ([`ModelSpec::url`] changes Hugging Face for the mirror).
     pub url: Option<&'static str>,
     /// The download is a `.tar.bz2`: the member kept (as `file`). `bytes` and `sha256` are the archive's.
     pub unpack: Option<&'static str>,
@@ -53,7 +57,12 @@ impl ModelSpec {
         (self.bytes / 1_000_000) as u32
     }
     pub fn url(&self, base: &str) -> String {
-        self.url.map(str::to_string).unwrap_or_else(|| format!("{base}{}", self.file))
+        match (self.url.map(|u| u.strip_prefix(HF).ok_or(u)), base.strip_suffix(WHISPER)) {
+            (Some(Err(u)), _) => u.to_string(),
+            // of another repository of the same place
+            (Some(Ok(path)), Some(place)) => format!("{place}{path}"),
+            _ => format!("{base}{}", self.file),
+        }
     }
 }
 
@@ -563,6 +572,10 @@ mod tests {
             assert_eq!(m.sha256.len(), 64, "{}", m.id);
             assert!(m.url(BASE_URL).starts_with("https://github.com/k2-fsa/sherpa-onnx/releases/download/"));
         }
+        let wake = &crate::wake::MODELS[0];
+        assert_eq!(Some(wake.url(BASE_URL).as_str()), wake.url);
+        assert!(wake.url(&base_url_at("https://art.example.com/hf/")).starts_with("https://art.example.com/hf/bookbot/sherpa-onnx-"));
+        assert_eq!(wake.url("http://127.0.0.1:9/"), format!("http://127.0.0.1:9/{}", wake.file));
         assert_eq!(choice(&[], 8).id, "small-q5_1");
         assert_eq!(choice(&[Gpu { name: "iGPU".into(), vram_mb: 512 }], 8).id, "small-q5_1");
         assert_eq!(choice(&[], 2).id, "base-q8_0");

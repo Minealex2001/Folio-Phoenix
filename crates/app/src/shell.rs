@@ -108,6 +108,7 @@ fn state(cx: &App) -> Option<State> {
         recording: app.meet.is_recording(),
         // Locking closes the notebook a recording is about to be stored in: not while one runs.
         quill: crate::assist::enabled(),
+        oye: crate::assist::oye(cx),
         can_lock: unlocked && app.current_is_encrypted() && !app.meet.busy() && !app.sec.busy,
     })
 }
@@ -146,7 +147,7 @@ pub(crate) fn run(c: Cmd, cx: &mut App) {
     let Some(main) = cx.try_global::<Shell>().map(|s| s.main) else { return };
     crate::diag::info(
         "tray: menu or icon action",
-        &[("action", match c { Cmd::Show => "show", Cmd::Search => "search", Cmd::Quill => "ask Quill", Cmd::Toggle => "show or hide", Cmd::QuickTask => "quick task", Cmd::ToggleMeeting => "start or stop a meeting", Cmd::NewMeeting => "new meeting", Cmd::Lock => "lock", Cmd::StopRecording => "stop recording", Cmd::Quit => "quit", Cmd::QuitIfIdle => "quit if idle" }.into())],
+        &[("action", match c { Cmd::Show => "show", Cmd::Search => "search", Cmd::Quill => "ask Quill", Cmd::Oye => "wake phrase", Cmd::Toggle => "show or hide", Cmd::QuickTask => "quick task", Cmd::ToggleMeeting => "start or stop a meeting", Cmd::NewMeeting => "new meeting", Cmd::Lock => "lock", Cmd::StopRecording => "stop recording", Cmd::Quit => "quit", Cmd::QuitIfIdle => "quit if idle" }.into())],
     );
     match c {
         Cmd::Show => show_main(cx),
@@ -173,6 +174,7 @@ pub(crate) fn run(c: Cmd, cx: &mut App) {
             }
         }
         Cmd::Quill => crate::assist::toggle(cx),
+        Cmd::Oye => crate::assist::toggle_oye(cx),
         Cmd::Search => {
             show_main(cx);
             main.update(cx, |app, window, cx| app.open_search(window, cx)).ok();

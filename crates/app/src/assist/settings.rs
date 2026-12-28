@@ -4,10 +4,12 @@ use folio_hands::Voice;
 use folio_i18n::tr;
 use folio_ui::forms::{Segmented, SettingsGroup, SettingsRow, SettingsSection};
 use folio_ui::Dropdown;
+use folio_ui::motion::fade_in;
 use folio_ui::prelude::*;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, Global, Window, div};
+use gpui::{AnyElement, App, Context, Entity, Global, SharedString, Window, div, px};
 
+use super::ear::{self, Coming, State};
 use super::likes::{self, Aloud, Likes};
 use super::voice::speeds;
 use crate::cloud::prefs_sync::only_here;
@@ -25,6 +27,13 @@ pub struct AssistSettings {
 pub fn install(cx: &mut App) {
     let p = cx.new(|_| AssistSettings { voices: None, asked: false, speaker: Default::default() });
     cx.set_global(Pane(p));
+}
+
+/// What the row of «Oye Quill» says has changed.
+pub(super) fn refresh(cx: &mut App) {
+    if let Some(p) = cx.try_global::<Pane>().map(|p| p.0.clone()) {
+        p.update(cx, |_, cx| cx.notify());
+    }
 }
 
 pub fn section(cx: &App) -> AnyElement {
@@ -90,6 +99,7 @@ impl Render for AssistSettings {
             let control = div().flex().items_center().gap(t.space_3).child(caps).child(Switch::new("assist-keys", key.on).on_change(|on, _, cx| super::set_key(on, cx)));
             main = main.row(row.control(control));
         }
+        main = main.row(only_here(oye_row(&l, &t, cx), cx));
         main = main.row(only_here(SettingsRow::new(tr!("assist-pc-where")).control(seg("assist-where", vec![(false, tr!("assist-pc-bottom")), (true, tr!("assist-pc-top"))], l.top, |l, v| l.top = v)), cx));
 
         let aloud = vec![(Aloud::Spoken, tr!("assist-aloud-spoken")), (Aloud::Always, tr!("assist-aloud-always")), (Aloud::Never, tr!("assist-aloud-never"))];
@@ -123,6 +133,37 @@ impl Render for AssistSettings {
             .child(SettingsSection::new(tr!("assist-set-voice")).child(voice))
             .child(SettingsSection::new(tr!("assist-set-messages")).child(messages))
     }
+}
+
+/// «Oye Quill»: what it is doing goes under its name.
+fn oye_row(l: &Likes, t: &Tokens, cx: &App) -> SettingsRow {
+    let state = if l.oye { ear::state(cx) } else { State::Off };
+    let says = match state {
+        State::Off | State::Model | State::Starting | State::Aside => tr!("assist-pc-oye-sub"),
+        State::Listening => tr!("assist-pc-oye-on"),
+        State::Meeting => tr!("assist-pc-oye-meeting"),
+        State::NoMic => tr!("assist-pc-oye-no-mic"),
+        State::Denied => tr!("assist-pc-oye-denied"),
+        State::NoWorker => tr!("assist-pc-oye-no-engine"),
+        State::OldWorker => tr!("assist-pc-oye-old-engine"),
+        State::Failed => tr!("assist-pc-oye-failed"),
+    };
+    let row = SettingsRow::new(tr!("assist-pc-oye")).description(says).control(Switch::new("assist-oye", l.oye).on_change(|on, _, cx| ear::set(on, cx)));
+    if state != State::Model {
+        return row;
+    }
+    let small = |s: String, color| div().flex_none().text_size(t.text_sm).text_color(color).child(SharedString::from(s));
+    let line = div().w_full().flex().flex_wrap().items_center().gap(t.space_3);
+    let line = match ear::coming() {
+        Coming::On(done, total) => line
+            .child(div().flex_1().min_w(px(80.)).child(ProgressBar::new(done as f32 / total.max(1) as f32).tone(Tone::Accent).animated("assist-oye-model")))
+            .child(small(tr!("meet-glue-dl-progress", done = crate::meeting_models::size_label(done), total = crate::meeting_models::size_label(total)), t.text_muted))
+            .child(Button::new("assist-oye-cancel", tr!("common-cancel")).sm().ghost().on_click(|_, _, cx| ear::set(false, cx))),
+        Coming::Stopped(why) => line
+            .child(small(why, t.text_muted).flex_1().min_w_0())
+            .child(Button::new("assist-oye-again", tr!("meet-glue-dl-retry")).sm().outline().on_click(|_, _, cx| ear::set(true, cx))),
+    };
+    row.below(fade_in(line, "assist-oye-coming", t))
 }
 
 impl AssistSettings {

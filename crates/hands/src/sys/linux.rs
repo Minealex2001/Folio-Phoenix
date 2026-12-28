@@ -324,16 +324,19 @@ fn manager(c: &Connection, again: bool) -> Option<Result<(), Failed>> {
     }
 }
 
+/// Who locks each desktop, and whether its order takes a text.
+const LOCKERS: [(&str, &str, bool); 5] = [
+    // GNOME also owns the name of freedesktop.org, but only KDE locks with it.
+    ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", false),
+    ("org.cinnamon.ScreenSaver", "/org/cinnamon/ScreenSaver", true),
+    ("org.mate.ScreenSaver", "/org/mate/ScreenSaver", false),
+    ("org.xfce.ScreenSaver", "/org/xfce/ScreenSaver", false),
+    ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", false),
+];
+
 fn lock() -> Result<(), Failed> {
     if let Ok(c) = bus(false) {
-        // GNOME also owns the name of freedesktop.org, but only KDE locks with it.
-        for (name, path, says) in [
-            ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", false),
-            ("org.cinnamon.ScreenSaver", "/org/cinnamon/ScreenSaver", true),
-            ("org.mate.ScreenSaver", "/org/mate/ScreenSaver", false),
-            ("org.xfce.ScreenSaver", "/org/xfce/ScreenSaver", false),
-            ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", false),
-        ] {
+        for (name, path, says) in LOCKERS {
             if owned(&c, name) {
                 let done = if says { c.call_method(Some(name), path, Some(name), "Lock", &("",)) } else { c.call_method(Some(name), path, Some(name), "Lock", &()) };
                 if done.is_ok() {
@@ -347,13 +350,36 @@ fn lock() -> Result<(), Failed> {
     c.call_method(Some(LOGIND), SESSION.0, Some(SESSION.1), "Lock", &()).map_err(refused)?;
     let end = Instant::now() + Duration::from_secs(3);
     while Instant::now() < end {
-        let hint = c.call_method(Some(LOGIND), SESSION.0, Some("org.freedesktop.DBus.Properties"), "Get", &(SESSION.1, "LockedHint")).ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedValue>().ok());
-        if hint.is_some_and(|v| bool::try_from(v).unwrap_or(false)) {
+        if hinted(&c) {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(150));
     }
     Err(other("nobody said that it is locked"))
+}
+
+/// logind was told that it is locked.
+fn hinted(c: &Connection) -> bool {
+    let hint = c.call_method(Some(LOGIND), SESSION.0, Some("org.freedesktop.DBus.Properties"), "Get", &(SESSION.1, "LockedHint")).ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedValue>().ok());
+    hint.is_some_and(|v| bool::try_from(v).unwrap_or(false))
+}
+
+pub fn locked() -> bool {
+    // Asked every few seconds: the two connections are kept while they work.
+    static KEPT: Mutex<[Option<Connection>; 2]> = Mutex::new([None, None]);
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    for (i, c) in kept.iter_mut().enumerate() {
+        if c.as_ref().is_some_and(|c| c.inner().is_closed()) {
+            *c = None;
+        }
+        if c.is_none() {
+            *c = bus(i == 1).ok();
+        }
+    }
+    let active = |c: &Connection| {
+        LOCKERS.iter().any(|(name, path, _)| owned(c, name) && c.call_method(Some(*name), *path, Some(*name), "GetActive", &()).ok().and_then(|m| m.body().deserialize().ok()).unwrap_or(false))
+    };
+    kept[1].as_ref().is_some_and(hinted) || kept[0].as_ref().is_some_and(active)
 }
 
 // -- Files

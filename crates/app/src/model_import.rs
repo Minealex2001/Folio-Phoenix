@@ -1,6 +1,6 @@
 //! «Importar desde un fichero»: install a model the user already has (downloaded on another computer, from a
 //! shared folder or a USB stick) without the network. Folio recognises which model it is by its size among every
-//! catalogue (Quill's engine, its vision projectors, Whisper, speaker separation), copies it while computing its
+//! catalogue (Quill's engine, its vision projectors, Whisper, speaker separation, «Oye Quill»), copies it while computing its
 //! SHA-256 and keeps it only if it is that model's official file. The source is only read. One import at a time.
 
 use std::path::{Path, PathBuf};
@@ -39,7 +39,7 @@ impl Target {
 /// Every model Folio can import.
 pub fn all() -> Vec<Target> {
     let llm = folio_llm::catalog::all().chain(folio_llm::catalog::PROJECTORS.iter().map(|(_, p)| p)).map(Target::Llm);
-    let meeting = folio_meeting::models::CATALOG.iter().chain(folio_meeting::models::SPEAKER_MODELS.iter()).map(Target::Meeting);
+    let meeting = folio_meeting::models::CATALOG.iter().chain(folio_meeting::models::SPEAKER_MODELS.iter()).chain(folio_meeting::wake::MODELS.iter()).map(Target::Meeting);
     llm.chain(meeting).collect()
 }
 

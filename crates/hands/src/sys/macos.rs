@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use dispatch2::DispatchQueue;
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, define_class, msg_send, sel};
 use objc2_app_kit::{NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
 use objc2_avf_audio::{AVSpeechBoundary, AVSpeechSynthesisVoice, AVSpeechSynthesisVoiceTraits, AVSpeechSynthesizer, AVSpeechSynthesizerDelegate, AVSpeechUtterance, AVSpeechUtteranceDefaultSpeechRate};
@@ -22,7 +22,7 @@ use objc2_core_audio::{
     AudioObjectGetPropertyData, AudioObjectHasProperty, AudioObjectID, AudioObjectIsPropertySettable, AudioObjectPropertyAddress, AudioObjectSetPropertyData, kAudioDevicePropertyMute, kAudioDevicePropertyVolumeScalar,
     kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
 };
-use objc2_foundation::{NSError, NSFileManager, NSRange, NSString, NSURL};
+use objc2_foundation::{NSDictionary, NSError, NSFileManager, NSRange, NSString, NSURL};
 
 use crate::files::Wanted;
 use crate::names::Role;
@@ -231,6 +231,19 @@ fn loginwindow(event: &str) -> Result<(), Failed> {
     } else {
         Err(other(format!("osascript {}", o.status.code().unwrap_or(-1))))
     }
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGSessionCopyCurrentDictionary() -> *mut NSDictionary<NSString, AnyObject>;
+}
+
+pub fn locked() -> bool {
+    autoreleasepool(|_| {
+        // (none: there is nobody at a screen)
+        let Some(about) = (unsafe { Retained::from_raw(CGSessionCopyCurrentDictionary()) }) else { return false };
+        about.objectForKey(&NSString::from_str("CGSSessionScreenIsLocked")).is_some_and(|v| unsafe { msg_send![&*v, boolValue] })
+    })
 }
 
 /// macOS has no public way of locking (`CGSession -suspend` went away with macOS 11): this is what the Apple menu calls,

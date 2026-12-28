@@ -124,6 +124,23 @@ pub fn pause_if(m: &ModelSpec) {
     NEXT.lock().unwrap().retain(|n| n.id != m.id);
 }
 
+/// Stop downloading `specs` and forget what was fetched of them. Not on the UI thread: it waits for the download to end.
+pub fn drop_download(specs: &'static [ModelSpec]) {
+    for m in specs {
+        pause_if(m);
+        if let Some(d) = dir()
+            && matches!(models::on_disk(&d, m), OnDisk::Partial(_))
+        {
+            models::delete(&d, m).ok();
+        }
+    }
+    // (what was waiting behind them)
+    let mut dl = DL.lock().unwrap();
+    if dl.is_none() {
+        *dl = next();
+    }
+}
+
 /// Pause the download; what was fetched stays for a later [`download`].
 pub fn pause() {
     NEXT.lock().unwrap().clear();
@@ -178,6 +195,21 @@ pub fn download_all(specs: &'static [ModelSpec]) {
     let first = todo.remove(0);
     download(first);
     *NEXT.lock().unwrap() = todo;
+}
+
+/// The same without stopping another download that is going on: after it.
+pub fn download_after(specs: &'static [ModelSpec]) {
+    if !downloading() {
+        return download_all(specs);
+    }
+    let Some(dir) = dir() else { return };
+    let going = DL.lock().unwrap().as_ref().map(|d| d.model.id);
+    let mut q = NEXT.lock().unwrap();
+    for m in specs {
+        if Some(m.id) != going && models::on_disk(&dir, m) != OnDisk::Ready && !q.iter().any(|n| n.id == m.id) {
+            q.push(m);
+        }
+    }
 }
 
 /// Waiting for another download to finish.

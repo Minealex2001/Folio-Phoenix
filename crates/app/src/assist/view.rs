@@ -31,6 +31,7 @@ use super::place::{EDGE, FULL, Grip, W};
 use super::voice::Mouth;
 use super::{bells, work};
 use crate::app::{Dest, FolioApp};
+use crate::engine_worker::Listener;
 use crate::field::FieldEvent;
 use crate::quill::answer_text::{self, Para, ParaKind};
 use crate::quill::changes::{ChangeState, LiveBody};
@@ -112,6 +113,8 @@ pub struct Pill {
     looking: Option<Arc<AtomicBool>>,
     missing: bool,
     seen_active: bool,
+    /// Opened by «Oye Quill», with nothing asked yet.
+    woken: bool,
     soon: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
@@ -189,6 +192,7 @@ impl Pill {
             looking: None,
             missing: false,
             seen_active: false,
+            woken: false,
             soon: None,
             _subs: subs,
         }
@@ -633,13 +637,34 @@ impl Pill {
     // -- hearing
 
     pub(super) fn listen(&mut self, cx: &mut Context<Self>) {
+        self.woken = false;
+        self.listen_to(None, cx);
+    }
+
+    pub(super) fn occupied(&self, cx: &App) -> bool {
+        let thinks = self.turn_of(cx).is_some_and(|t| !matches!(t.state, TurnState::Done { .. } | TurnState::Failed { .. } | TurnState::Cancelled));
+        self.is_going() || self.mouth.on() || thinks
+    }
+
+    /// «Oye Quill» has just been said to it. `opened` by that: with nothing asked, it closes.
+    pub(super) fn woken(&mut self, l: Listener, opened: bool, cx: &mut Context<Self>) {
+        self.woken = opened;
+        self.listen_to(Some(l), cx);
+    }
+
+    fn listen_to(&mut self, woken: Option<Listener>, cx: &mut Context<Self>) {
         self.mouth.hush();
         self.after = None;
         self.soon = None;
         self.input.update(cx, |i, cx| i.clear(cx));
-        let Some(h) = self.hub.clone() else { return };
-        h.update(cx, |h, cx| h.dictation_aside(cx));
+        let Some(h) = self.hub.clone() else {
+            return woken.map(Listener::close).unwrap_or_default();
+        };
+        h.update(cx, |h, cx| h.dictation_aside(woken, cx));
         if h.read(cx).dictation.aside && h.read(cx).dictation.listening() {
+            if likes::get(cx).sounds {
+                h.update(cx, |h, _| h.dictation_chimes());
+            }
             self.chime(Chime::Listen, cx);
             self.brain.listening();
         }
@@ -770,6 +795,11 @@ impl Pill {
     }
 
     fn heard(&mut self, heard: Result<String, String>, window: &mut Window, cx: &mut Context<Self>) {
+        // It was not said to him: he goes as he came. (Two letters are what is left of his name.)
+        if std::mem::take(&mut self.woken) && heard.as_ref().is_ok_and(|t| t.chars().filter(|c| c.is_alphanumeric()).count() < 3) {
+            crate::diag::info("assistant: nobody asked for anything", &[]);
+            return self.close(cx);
+        }
         match heard {
             Ok(t) if !t.trim().is_empty() => self.hear(t, true, window, cx),
             Ok(_) => self.brain.quiet(),
