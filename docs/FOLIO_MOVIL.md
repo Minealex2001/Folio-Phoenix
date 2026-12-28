@@ -352,7 +352,7 @@ firma con ella también la de desarrollo, y los teléfonos se enteran de las ver
 
 ## Asistente del teléfono (2026-12-24)
 
-Maqueta: `crates/ui/mockup/asistente/`. Quill se abre con el botón del asistente, encima de cualquier aplicación.
+Maqueta: `crates/ui/mockup/asistente/` (lo hecho es `v1.html`; la segunda versión, `index.html`, espera la validación del dueño). Quill se abre con el botón del asistente, encima de cualquier aplicación.
 
 - **Ventana:** `AssistActivity` atiende `ACTION_ASSIST`, que basta para el papel de asistente
   (<https://source.android.com/docs/core/permissions/android-roles>). No se usa un `VoiceInteractionService`: obligaría a dar
