@@ -694,7 +694,6 @@ mobile-assist-speak = Speak
 mobile-assist-hint = Ask for something
 mobile-assist-no-mic = Folio cannot use the microphone. Write it.
 mobile-assist-no-voice = Voice is not available now. Write it.
-mobile-assist-locked = Unlock to go on.
 mobile-assist-unlock = Unlock
 mobile-assist-torch-on = Flashlight on
 mobile-assist-torch-off = Flashlight off

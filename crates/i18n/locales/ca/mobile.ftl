@@ -694,7 +694,6 @@ mobile-assist-speak = Parla
 mobile-assist-hint = Pregunta o demana alguna cosa
 mobile-assist-no-mic = Folio no pot usar el micròfon. Escriu-ho.
 mobile-assist-no-voice = La veu no està disponible ara. Escriu-ho.
-mobile-assist-locked = Desbloqueja per continuar.
 mobile-assist-unlock = Desbloqueja
 mobile-assist-torch-on = Llanterna encesa
 mobile-assist-torch-off = Llanterna apagada

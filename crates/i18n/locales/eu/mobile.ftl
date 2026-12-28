@@ -694,7 +694,6 @@ mobile-assist-speak = Hitz egin
 mobile-assist-hint = Galdetu edo eskatu zerbait
 mobile-assist-no-mic = Foliok ezin du mikrofonoa erabili. Idatzi.
 mobile-assist-no-voice = Ahotsa ez dago erabilgarri orain. Idatzi.
-mobile-assist-locked = Desblokeatu jarraitzeko.
 mobile-assist-unlock = Desblokeatu
 mobile-assist-torch-on = Linterna piztuta
 mobile-assist-torch-off = Linterna itzalita
