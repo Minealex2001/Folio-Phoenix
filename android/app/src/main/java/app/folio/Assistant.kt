@@ -145,8 +145,6 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
     private var rest: List<() -> Unit> = emptyList()
     private var later: Job? = null
 
-    init { scope.launch { snapshotFlow { turn to talk.busy }.collect { (t, busy) -> if (t != null) came(t, busy) } } }
-
     private fun play(what: Chime) { sounds.play(what); if (likes.buzzes) window.buzz(what) }
 
     private fun aloud() = likes.aloud == "always" || (likes.aloud == "spoken" && spoke)
@@ -799,6 +797,9 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
             if (mine && wrote && !app.watched) Meanwhile.now(app)
         }
     }
+
+    // The last of all: in a window it runs at once, before anything written under it exists.
+    init { scope.launch { snapshotFlow { turn to talk.busy }.collect { (t, busy) -> if (t != null) came(t, busy) } } }
 
     companion object {
         /** How long an order is waited for after the phrase. */
