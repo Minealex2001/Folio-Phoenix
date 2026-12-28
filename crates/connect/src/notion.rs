@@ -72,7 +72,7 @@ pub struct Seen {
 impl Seen {
     /// Minutes left, once it can be told.
     pub fn minutes(&self) -> Option<usize> {
-        (self.fresh >= 10 && self.secs > 3.).then(|| ((self.secs / self.fresh as f64 * self.left as f64) / 60.).ceil() as usize)
+        (self.fresh >= 10 && self.secs > 3. && self.left > 0).then(|| ((self.secs / self.fresh as f64 * self.left as f64) / 60.).ceil() as usize)
     }
 }
 

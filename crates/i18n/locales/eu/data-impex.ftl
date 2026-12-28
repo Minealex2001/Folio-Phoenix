@@ -20,10 +20,6 @@ data-impex-n-canvases = { $count ->
         [one] { $count } oihal (.canvas), bakoitza bere orrian.
        *[other] { $count } oihal (.canvas), bakoitza bere orrian.
     }
-data-impex-n-onenote = { $count ->
-        [one] OneNote-tik irakurrita: orri { $count }.
-       *[other] OneNote-tik irakurrita: { $count } orri.
-    }
 data-impex-n-evernote = { $count ->
         [one] Evernote-tik irakurrita: ohar { $count }.
        *[other] Evernote-tik irakurrita: { $count } ohar.
@@ -58,7 +54,7 @@ data-impex-no-notebook-made = Ez da koadernorik sortu.
 data-impex-is-obsidian = Obsidian-en gordailu gisa ezagutu da.
 data-impex-import-approx = Gutxi gorabehera inportatutakoa:
 data-impex-per-teamspace = Koaderno berrietan, teamspace bakoitzeko bat («{ $name }»), enkriptatu gabe: Ezarpenak atalean enkripta ditzakezu.
-data-impex-new-notebook-plain = «{ $name }» koaderno berrian, enkriptatu gabe: Ezarpenak atalean enkripta dezakezu.
+data-impex-new-notebook-plain = «{ $name }» koaderno berrian, enkriptatu gabe.
 data-impex-import-done = Inportazioa amaitu da
 data-impex-import-cancelled = Inportazioa bertan behera utzi da
 data-impex-no-page-made = Ez da orririk sortu.
@@ -90,7 +86,6 @@ data-impex-old-att-failed = { $count ->
         [one] Ezin izan da eranskin { $count } irakurri
        *[other] Ezin izan dira { $count } eranskin irakurri
     }
-data-impex-old-left-behind = Ekarri ez dena (bertsio honetan oraindik ez dago, edo falta zen):
 data-impex-old-done = Koadernoa inportatu da
 data-impex-stage-preparing = Prestatzen
 data-impex-old-brought = Ekarri dira: orriak eta azpiorriak beren ordenarekin, blokeak, zereginak, zakarrontzia eta eranskinak.
@@ -126,7 +121,6 @@ data-impex-loose-pages = Orri solteak
 data-impex-note-pages = Koaderno oso bat ekartzeko (OneNote, Evernote, Notion, Obsidian, aurreko Folio…), koaderno berri bat sortzen da: erabili «Inportatu koaderno bat». Ez da ezer gainidazten. Ez da ezer internetetik deskargatzen.
 data-impex-cancelling = Bertan behera uzten…
 data-impex-preparing = Prestatzen…
-data-impex-progress-of = { $done }/{ $total }
 data-impex-loose-pages-detail = Markdown fitxategiak (.md), testukoak (.txt), web-orriak (.html) edo taulak (.csv). Fitxategi bakoitza koaderno honetako orri bat bihurtzen da.
 data-impex-cancel-note-old = Bertan behera utz dezakezu: ez da ezer erdizka geratuko. Aurreko Folioren koadernoa ez da aldatzen.
 data-impex-cancel-note = Bertan behera utz dezakezu: ez da ezer erdizka geratuko.
@@ -139,7 +133,6 @@ data-impex-process-stopped = prozesua gelditu da
 data-impex-section-kept = Koaderno hau lehen bezala geratzen da; ez da koadernorik sortu.
 data-impex-section-trashed = Atala koaderno honetako zakarrontzian dago (30 egun).
 data-impex-section-trash-failed = Koaderno berria eginda dago, baina ezin izan da atala zakarrontzira bidali eta hemen jarraitzen du: { $error }
-data-impex-copy-approx = Gutxi gorabehera kopiatutakoa:
 data-impex-section-done = Atala koaderno berri batera eraman da
 data-impex-cancelled = Bertan behera utzita
 data-impex-exporting = Esportatzen…
@@ -173,7 +166,6 @@ data-impex-ts-sections-detail = Ohikoena: dena elkarrekin, Quillek dena ikusten 
 data-impex-ts-sections-here = Teamspace bakoitza koaderno honen atal gisa
 data-impex-ts-own-detail = Bereizita: pasahitza, blokeoa eta Quillen memoria beraienak. Enkriptatu gabe sortzen dira.
 data-impex-section-trash = Prest dagoenean, atala koaderno honetako zakarrontzira pasako da, eta 30 egunez berreskura daiteke bertatik.
-data-impex-copy-skipped = Kopiatu ez dena:
 data-impex-section-failed = Ezin izan da atala eraman
 data-impex-section-default = Atala
 data-impex-zip-detail = Fitxategi bakar bat, gordetzeko edo bidaltzeko erosoa.
@@ -255,12 +247,38 @@ data-impex-notion-stopping = Gelditzen…
 data-impex-notion-stop = Gelditu
 data-impex-notion-behind = Jarraitu atzeko planoan
 data-impex-notion-halted = Notion-eko inportazioa erdizka geratu da
-data-impex-notion-halted-kept = Ekarritakoa gordeta dago: konektatu berriro Notion-ekin jarraitzeko.
 data-impex-notion-ready = { $count ->
         [one] Notion: orri { $count } koaderno berri batean
        *[other] Notion: { $count } orri koaderno berri batean
     }
 data-impex-notion-see = Ikusi
-data-impex-notion-forgotten = Baimena ordenagailu honetatik ezabatu da. Notion-en ken dezakezu orain.
 data-impex-notion-not-forgotten = Baimena ezin izan da giltzatakotik ezabatu: kendu Notion-en.
 data-impex-notion-revoke = Kendu Notion-en
+data-impex-here = Hemen dago
+data-impex-here-of = Zure { $app } hemen dago
+data-impex-word-pages = { $count ->
+        [one] orri
+       *[other] orri
+    }
+data-impex-word-databases = { $count ->
+        [one] datu-base
+       *[other] datu-base
+    }
+data-impex-word-files = { $count ->
+        [one] fitxategi
+       *[other] fitxategi
+    }
+data-impex-changed = { $count ->
+        [one] Gauza bat pixka bat aldatu da
+       *[other] { $count } gauza pixka bat aldatu dira
+    }
+data-impex-left-out = { $count ->
+        [one] Gauza bat kanpoan geratu da
+       *[other] { $count } gauza kanpoan geratu dira
+    }
+data-impex-notion-cut = Erdizka geratu da
+data-impex-notion-go-on = Jarraitu
+data-impex-notion-halted-kept = Ekarritakoa gordeta dago.
+data-impex-notion-forgotten = Baimena ordenagailu honetatik ezabatuta
+data-impex-of-pages = { $total } orritik
+data-impex-of = { $total }(e)tik

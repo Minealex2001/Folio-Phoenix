@@ -3,7 +3,6 @@
 use std::path::Path;
 
 use folio_ui::Tokens;
-use folio_ui::overlays::DialogButton;
 use gpui::{AnyElement, Context, Entity};
 use zeroize::Zeroizing;
 
@@ -39,17 +38,20 @@ impl ImpexView {
     pub fn is_bringing(&self) -> bool {
         false
     }
-    pub(crate) fn open_made(&mut self, _: &mut Context<Self>) {}
+    pub(super) fn far_count(&self) -> (usize, usize) {
+        (0, 1)
+    }
+    pub(super) fn far_go_on(&mut self, _: &mut Context<Self>) {}
     pub(super) fn connect(&self, _: &Tokens, _: &mut Context<Self>) -> Vec<AnyElement> {
         Vec::new()
     }
     pub(super) fn pick(&self, _: &Tokens, _: &mut Context<Self>) -> Vec<AnyElement> {
         Vec::new()
     }
-    pub(super) fn copying(&self, _: &Tokens, _: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn copying(&self, _: &Tokens) -> Vec<AnyElement> {
         Vec::new()
     }
-    pub(super) fn far_revoke(&self) -> Option<DialogButton> {
+    pub(super) fn far_revoke(&self) -> Option<AnyElement> {
         None
     }
     pub(crate) fn far_pill(&self, _: &gpui::App) -> Option<gpui::Div> {

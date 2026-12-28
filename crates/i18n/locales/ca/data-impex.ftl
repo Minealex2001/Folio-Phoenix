@@ -20,10 +20,6 @@ data-impex-n-canvases = { $count ->
         [one] { $count } llenç (.canvas), cadascun a la seva pàgina.
        *[other] { $count } llenços (.canvas), cadascun a la seva pàgina.
     }
-data-impex-n-onenote = { $count ->
-        [one] Llegit de OneNote: { $count } pàgina.
-       *[other] Llegit de OneNote: { $count } pàgines.
-    }
 data-impex-n-evernote = { $count ->
         [one] Llegit d'Evernote: { $count } nota.
        *[other] Llegit d'Evernote: { $count } notes.
@@ -58,7 +54,7 @@ data-impex-no-notebook-made = No s'ha creat cap llibreta.
 data-impex-is-obsidian = Reconegut com a volta d'Obsidian.
 data-impex-import-approx = El que s'ha importat de manera aproximada:
 data-impex-per-teamspace = En llibretes noves, una per teamspace («{ $name }»), sense xifrar: les pots xifrar a Configuració.
-data-impex-new-notebook-plain = A la llibreta nova «{ $name }», sense xifrar: la pots xifrar a Configuració.
+data-impex-new-notebook-plain = A la llibreta nova «{ $name }», sense xifrar.
 data-impex-import-done = Importació acabada
 data-impex-import-cancelled = Importació cancel·lada
 data-impex-no-page-made = No s'ha creat cap pàgina.
@@ -90,7 +86,6 @@ data-impex-old-att-failed = { $count ->
         [one] { $count } adjunt que no s'ha pogut llegir
        *[other] { $count } adjunts que no s'han pogut llegir
     }
-data-impex-old-left-behind = El que no s'ha portat (encara no existeix en aquesta versió, o faltava):
 data-impex-old-done = Llibreta importada
 data-impex-stage-preparing = Preparant
 data-impex-old-brought = S'ha portat: pàgines i subpàgines amb el seu ordre, blocs, tasques, la paperera i els adjunts.
@@ -126,7 +121,6 @@ data-impex-loose-pages = Pàgines soltes
 data-impex-note-pages = Per portar una llibreta sencera (OneNote, Evernote, Notion, Obsidian, el Folio anterior…) es crea una llibreta nova: fes servir «Importa una llibreta». No se sobreescriu res. No es baixa res d'internet.
 data-impex-cancelling = Cancel·lant…
 data-impex-preparing = Preparant…
-data-impex-progress-of = { $done } de { $total }
 data-impex-loose-pages-detail = Fitxers Markdown (.md), de text (.txt), pàgines web (.html) o taules (.csv). Cada fitxer passa a ser una pàgina d'aquesta llibreta.
 data-impex-cancel-note-old = Pots cancel·lar: no quedarà res a mitges. La llibreta del Folio anterior no es modifica.
 data-impex-cancel-note = Pots cancel·lar: no quedarà res a mitges.
@@ -139,7 +133,6 @@ data-impex-process-stopped = el procés s'ha aturat
 data-impex-section-kept = Aquesta llibreta es queda com estava; no s'ha creat cap llibreta.
 data-impex-section-trashed = La secció és a la paperera d'aquesta llibreta (30 dies).
 data-impex-section-trash-failed = La llibreta nova està feta, però la secció no s'ha pogut enviar a la paperera i continua aquí: { $error }
-data-impex-copy-approx = El que s'ha copiat de manera aproximada:
 data-impex-section-done = Secció passada a una llibreta nova
 data-impex-cancelled = Cancel·lat
 data-impex-exporting = Exportant…
@@ -173,7 +166,6 @@ data-impex-ts-sections-detail = El més habitual: tot junt, Quill ho veu tot.
 data-impex-ts-sections-here = Cada teamspace com una secció d'aquesta llibreta
 data-impex-ts-own-detail = Separades: contrasenya, bloqueig i memòria de Quill propis. Es creen sense xifrar.
 data-impex-section-trash = Quan estigui a punt, la secció passarà a la paperera d'aquesta llibreta, on es pot recuperar durant 30 dies.
-data-impex-copy-skipped = El que no s'ha copiat:
 data-impex-section-failed = No s'ha pogut passar la secció
 data-impex-section-default = Secció
 data-impex-zip-detail = Un sol fitxer, còmode per desar o enviar.
@@ -255,12 +247,38 @@ data-impex-notion-stopping = Aturant…
 data-impex-notion-stop = Atura
 data-impex-notion-behind = Continua en segon pla
 data-impex-notion-halted = La importació de Notion va quedar a mitges
-data-impex-notion-halted-kept = El que s’ha portat es desa: torna a connectar amb Notion per continuar.
 data-impex-notion-ready = { $count ->
         [one] Notion: { $count } pàgina en una llibreta nova
        *[other] Notion: { $count } pàgines en una llibreta nova
     }
 data-impex-notion-see = Mostra
-data-impex-notion-forgotten = El permís s’ha esborrat d’aquest equip. A Notion ja el pots treure.
 data-impex-notion-not-forgotten = El permís no s’ha pogut esborrar del clauer: treu-lo a Notion.
 data-impex-notion-revoke = Treu-lo a Notion
+data-impex-here = Ja és aquí
+data-impex-here-of = El teu { $app } ja és aquí
+data-impex-word-pages = { $count ->
+        [one] pàgina
+       *[other] pàgines
+    }
+data-impex-word-databases = { $count ->
+        [one] base de dades
+       *[other] bases de dades
+    }
+data-impex-word-files = { $count ->
+        [one] fitxer
+       *[other] fitxers
+    }
+data-impex-changed = { $count ->
+        [one] Una cosa ha canviat una mica
+       *[other] { $count } coses han canviat una mica
+    }
+data-impex-left-out = { $count ->
+        [one] Una cosa s’ha quedat fora
+       *[other] { $count } coses s’han quedat fora
+    }
+data-impex-notion-cut = S’ha quedat a mitges
+data-impex-notion-go-on = Continua
+data-impex-notion-halted-kept = El que s’ha portat està desat.
+data-impex-notion-forgotten = Permís esborrat d’aquest equip
+data-impex-of-pages = de { $total } pàgines
+data-impex-of = de { $total }

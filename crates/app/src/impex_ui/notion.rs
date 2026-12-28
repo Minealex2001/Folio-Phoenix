@@ -15,7 +15,6 @@ use folio_connect::notion::{API, Choice, Inventory, Notion, Run, Stop, begin, co
 use folio_connect::Error;
 use folio_interop::Progress;
 use folio_ui::forms::{CheckRow, Segmented};
-use folio_ui::overlays::DialogButton;
 use folio_ui::prelude::*;
 use folio_ui::primitives::ProgressBar;
 use folio_ui::surfaces::{Callout, CalloutTone};
@@ -25,8 +24,10 @@ use gpui::{AnyElement, Context, Entity, SharedString, div, px};
 use web_time::Duration;
 use zeroize::Zeroizing;
 
+use super::ended::Ended;
+use super::frame::{number, numbers};
 use super::from::numbered;
-use super::{ImpexEvent, ImpexView, Phase, import_lines, make_notebook};
+use super::{ImpexEvent, ImpexView, Phase, make_notebook};
 use crate::acct_secrets::{KeyringState, keyring, probe_keyring};
 use crate::field::TextField;
 
@@ -86,7 +87,7 @@ enum Msg {
     Copied,
     Stopped(Stop),
     /// Whether the permission is no longer in the keyring too.
-    Made(Result<(folio_interop::ImportReport, String), String>, bool),
+    Made(Result<(folio_interop::ImportReport, String, String), String>, bool),
 }
 
 fn base() -> String {
@@ -290,6 +291,7 @@ impl ImpexView {
         self.far.busy = true;
         self.far.stopped = false;
         self.phase = Phase::Copying;
+        self.far.field.update(cx, |f, cx| f.clear(cx));
         cx.notify();
         let (tx, rx) = crate::threads::channel();
         let _ = crate::threads::Builder::new().name("notion-copy".into()).spawn(move || {
@@ -327,7 +329,7 @@ impl ImpexView {
                 let _ = std::fs::remove_file(dir.join(MAKING));
                 drop_copy(&dir);
             }
-            let _ = tx.send(Msg::Made(made.map_err(|e| format!("{e:#}")), gone));
+            let _ = tx.send(Msg::Made(made.map(|(r, id)| (r, id, name)).map_err(|e| format!("{e:#}")), gone));
         });
         self.task = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -369,7 +371,10 @@ impl ImpexView {
                         self.far.error = Some(folio_i18n::tr!("data-impex-notion-expired"));
                     }
                     s => {
-                        self.summary = Some((folio_i18n::tr!("data-impex-notion-halted"), vec![stop_text(&s), folio_i18n::tr!("data-impex-notion-halted-kept")], true));
+                        let seen = self.far.run.seen();
+                        let mut e = Ended::bad(folio_i18n::tr!("data-impex-notion-cut"), stop_text(&s)).counted(seen.pages, seen.databases, seen.files).noted(folio_i18n::tr!("data-impex-notion-halted-kept"));
+                        e.halted = true;
+                        self.summary = Some(e);
                         self.phase = Phase::Done;
                     }
                 }
@@ -384,21 +389,25 @@ impl ImpexView {
                 self.far.half = None;
                 let cancelled = self.progress.is_cancelled();
                 self.summary = Some(match r {
-                    Ok((r, id)) => {
-                        let mut lines = import_lines(&r);
-                        lines.push(if gone { folio_i18n::tr!("data-impex-notion-forgotten") } else { folio_i18n::tr!("data-impex-notion-not-forgotten") });
+                    Ok((r, id, name)) => {
+                        let sub = folio_i18n::tr!("data-impex-new-notebook-plain", name = name.as_str());
                         self.open_notebook = Some(id);
                         if !self.presence.is_open() {
                             cx.emit(ImpexEvent::Ended { text: folio_i18n::tr!("data-impex-notion-ready", count = r.pages as i64), made: true });
                         }
-                        (folio_i18n::tr!("data-impex-import-done"), lines, false)
+                        Ended::import(&r, self.source, sub).noted(if gone { folio_i18n::tr!("data-impex-notion-forgotten") } else { folio_i18n::tr!("data-impex-notion-not-forgotten") })
                     }
-                    Err(_) if cancelled => (folio_i18n::tr!("data-impex-import-cancelled"), vec![folio_i18n::tr!("data-impex-no-notebook-made")], true),
+                    Err(_) if cancelled => Ended::bad(folio_i18n::tr!("data-impex-import-cancelled"), folio_i18n::tr!("data-impex-no-notebook-made")),
                     Err(e) => {
                         if !self.presence.is_open() {
                             cx.emit(ImpexEvent::Ended { text: folio_i18n::tr!("data-impex-import-failed"), made: false });
                         }
-                        (folio_i18n::tr!("data-impex-import-failed"), vec![e, folio_i18n::tr!("data-impex-no-notebook-made"), folio_i18n::tr!("data-impex-notion-halted-kept")], true)
+                        {
+                            self.far.half = self.far_dir().and_then(|(_, d)| left(&d));
+                            let mut e = Ended::bad(folio_i18n::tr!("data-impex-import-failed"), e).noted(folio_i18n::tr!("data-impex-no-notebook-made"));
+                            e.halted = self.far.half.is_some();
+                            e
+                        }
                     }
                 });
                 self.phase = Phase::Done;
@@ -418,11 +427,9 @@ impl ImpexView {
         self.far.busy
     }
 
-    /// Open the notebook just made (from the notice).
-    pub(crate) fn open_made(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.open_notebook.take() {
-            cx.emit(ImpexEvent::NewNotebook(id));
-        }
+    /// «Seguir», after something cut it.
+    pub(super) fn far_go_on(&mut self, cx: &mut Context<Self>) {
+        if self.far.token.is_some() { self.start_copy(None, cx) } else { self.open_connect(cx) }
     }
 
     pub(super) fn far_half(&self) -> bool {
@@ -431,11 +438,10 @@ impl ImpexView {
 
     // -- screens ------------------------------------------------------------------------------
 
-    pub(super) fn connect(&self, t: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn connect(&self, t: &Tokens, _: &mut Context<Self>) -> Vec<AnyElement> {
         let open = Button::new("notion-open", folio_i18n::tr!("data-impex-notion-open")).trailing_icon(IconName::ArrowUpRight).on_click(|_, _, cx| crate::kinds::open_url(cx, TOKENS));
         let note = |s: String| div().text_size(t.text_sm).text_color(t.text_muted).child(s).into_any_element();
         let mut out = vec![
-            self.heading(t, folio_i18n::tr!("data-impex-notion-connect"), folio_i18n::tr!("data-impex-notion-reads"), Some(Phase::NotionWays), cx),
             numbered(
                 t,
                 vec![
@@ -469,13 +475,13 @@ impl ImpexView {
     }
 
     pub(super) fn pick(&self, t: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut list = div().id("notion-top").flex().flex_col().gap(t.space_1).max_h(px(320.)).overflow_y_scroll();
+        let mut list = div().id("notion-top").flex().flex_col().max_h(px(320.)).overflow_y_scroll();
         for (i, top) in self.far.inventory.iter().flat_map(|i| &i.top).enumerate() {
             let me = cx.entity().downgrade();
             let title = if top.title.trim().is_empty() { folio_i18n::tr!("common-untitled") } else { top.title.clone() };
             let title = top.icon.as_ref().map(|e| format!("{e} {title}")).unwrap_or(title);
             let detail = if top.database { folio_i18n::tr!("data-impex-n-databases", count = 1) } else { folio_i18n::tr!("data-impex-n-pages", count = top.pages as i64) };
-            list = list.child(div().flex_none().child(CheckRow::new(SharedString::from(format!("nt-{i}")), self.far.on.get(i).copied().unwrap_or_default(), title).detail(detail).on_change(move |v, _, cx| {
+            list = list.child(div().flex_none().py(t.space_1_5).border_t_1().border_color(t.border_subtle).child(CheckRow::new(SharedString::from(format!("nt-{i}")), self.far.on.get(i).copied().unwrap_or_default(), title).detail(detail).on_change(move |v, _, cx| {
                 me.update(cx, |this, cx| {
                     if let Some(o) = this.far.on.get_mut(i) {
                         *o = v;
@@ -495,7 +501,6 @@ impl ImpexView {
             .ok();
         });
         vec![
-            self.heading(t, folio_i18n::tr!("data-impex-notion-pick"), folio_i18n::tr!("data-impex-notion-pick-sub"), Some(Phase::Connect), cx),
             list.into_any_element(),
             div().flex().items_center().gap(t.space_3).pt(t.space_2).child(div().flex_1().min_w_0().child(folio_i18n::tr!("data-impex-notion-each"))).child(seg).into_any_element(),
             div()
@@ -506,23 +511,27 @@ impl ImpexView {
         ]
     }
 
+    /// Read, of how many.
+    pub(super) fn far_count(&self) -> (usize, usize) {
+        let s = self.far.run.seen();
+        let done = s.pages + s.databases + s.closed;
+        // (what a page links to is known only once it is read: the list says better at first)
+        (done, (done + s.left).max(self.chosen_pages()).max(1))
+    }
+
     /// How much of it, and what to say of it.
     fn far_state(&self) -> (f32, String) {
         if self.phase == Phase::Running {
             let (done, total, _) = self.progress.snapshot();
             return (if total > 0 { (done as f32 / total as f32).min(1.) } else { 0. }, folio_i18n::tr!("data-impex-notion-making"));
         }
-        let s = self.far.run.seen();
-        let done = s.pages + s.databases + s.closed;
-        // (what a page links to is known only once it is read: the list says better at first)
-        let known = self.far.inventory.as_ref().filter(|_| self.far.on.iter().all(|o| *o)).map_or(0, |i| i.pages + i.databases);
-        let total = (done + s.left).max(known).max(1);
+        let (done, total) = self.far_count();
         (done as f32 / total as f32, folio_i18n::tr!("data-impex-notion-of", done = done as i64, total = total as i64))
     }
 
-    pub(super) fn copying(&self, t: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn copying(&self, t: &Tokens) -> Vec<AnyElement> {
         let s = self.far.run.seen();
-        let (frac, count) = self.far_state();
+        let (done, total) = self.far_count();
         let side = if self.far.run.stop.load(Ordering::Relaxed) {
             folio_i18n::tr!("data-impex-notion-stopping")
         } else if s.offline {
@@ -530,29 +539,21 @@ impl ImpexView {
         } else {
             s.minutes().map(|m| folio_i18n::tr!("data-impex-notion-left", count = m as i64)).unwrap_or_default()
         };
-        let sub = if self.over_app { folio_i18n::tr!("data-impex-notion-meanwhile") } else { folio_i18n::tr!("data-impex-notion-reads") };
-        let mut out = vec![
-            self.heading(t, folio_i18n::tr!("data-impex-notion-bringing"), sub, None, cx),
-            div()
-                .flex()
-                .items_center()
-                .gap(t.space_3)
-                .pt(t.space_4)
-                .child(div().flex_1().min_w_0().text_color(t.text).child(count))
-                .child(div().text_size(t.text_sm).text_color(if s.offline { t.warning } else { t.text_muted }).child(side))
-                .into_any_element(),
-            ProgressBar::new(frac).animated("notion-progress").into_any_element(),
-        ];
+        let mut nums = vec![number(t, done.to_string().into_any_element(), folio_i18n::tr!("data-impex-of-pages", total = total as i64))];
         if s.files > 0 {
-            out.push(div().text_size(t.text_sm).text_color(t.text_muted).child(folio_i18n::tr!("data-impex-n-attachments", count = s.files as i64)).into_any_element());
+            nums.push(number(t, s.files.to_string().into_any_element(), folio_i18n::tr!("data-impex-word-files", count = s.files as i64)));
         }
-        out
+        vec![
+            numbers(t, nums),
+            ProgressBar::new(done as f32 / total as f32).animated("notion-progress").into_any_element(),
+            div().min_h(t.control_sm).text_size(t.text_sm).text_color(if s.offline { t.warning } else { t.text_muted }).child(side).into_any_element(),
+        ]
     }
 
     /// «Quitarlo en Notion ↗», at the end.
-    pub(super) fn far_revoke(&self) -> Option<DialogButton> {
+    pub(super) fn far_revoke(&self) -> Option<AnyElement> {
         (self.source == super::Source::Notion && self.far.run.seen().pages > 0 && self.open_notebook.is_some())
-            .then(|| DialogButton::new(folio_i18n::tr!("data-impex-notion-revoke")).on_click(|_, _, cx| crate::kinds::open_url(cx, TOKENS)))
+            .then(|| Button::new("notion-revoke", folio_i18n::tr!("data-impex-notion-revoke")).trailing_icon(IconName::ArrowUpRight).on_click(|_, _, cx| crate::kinds::open_url(cx, TOKENS)).into_any_element())
     }
 
     /// Its place in the status bar while the column is closed.

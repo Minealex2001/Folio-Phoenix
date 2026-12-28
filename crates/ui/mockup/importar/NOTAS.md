@@ -6,6 +6,8 @@
 |---|---|---|
 | ¿De dónde vienes? | Una lista de siete formatos con su explicación | Primero la aplicación; después, solo sus pasos |
 | Notion | Solo el ZIP | «Conectar con Notion» o el ZIP |
+| Terminado | Una lista de frases | Rehecha entera a petición del dueño (2026-12-28: «es feísima»): paisaje, título, cifras, y plegado lo que cambió o se quedó fuera. Para todo lo que se importa y exporta |
+| Todo el panel | Un icono y un título, como cualquier diálogo | Mismo diseño que «Terminado» (dueño, 2026-12-28): paisaje fijo con «de dónde ⋯ Folio» y la flecha de volver; los pasos se deslizan debajo. Está hecho directamente en Folio (`impex_ui/frame.rs`): los pasos de `index.html` siguen con el aspecto anterior |
 | Trayendo | La columna, hasta que acaba | Puede seguir en segundo plano, en la barra de estado |
 
 Lo que dice Notion (<https://developers.notion.com>, leído el 2026-12-28) y condiciona el diseño:

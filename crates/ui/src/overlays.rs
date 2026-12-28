@@ -1234,6 +1234,7 @@ pub struct Dialog {
     step: Option<(usize, bool)>,
     on_backdrop: Option<ClickHandler>,
     actions: Vec<AnyElement>,
+    banner: Option<(Pixels, AnyElement)>,
     children: Vec<AnyElement>,
 }
 
@@ -1269,8 +1270,14 @@ impl Dialog {
             step: None,
             on_backdrop: None,
             actions: Vec::new(),
+            banner: None,
             children: Vec::new(),
         }
+    }
+    /// A picture over everything else, from edge to edge and this high; it stays while the steps change. It rounds its own upper corners.
+    pub fn banner(mut self, height: Pixels, el: impl IntoElement) -> Self {
+        self.banner = Some((height, el.into_any_element()));
+        self
     }
     /// A dialog of several steps: changing `n` slides the new contents in (from the right going `forward`,
     /// else from the left), and the body's height glides whenever its contents change size.
@@ -1493,6 +1500,18 @@ impl RenderOnce for Dialog {
                 slide_in(contents, replay_id("dialog-step-in", n), &t, edge, t.space_4, t.motion_slow).into_any_element()
             }
             None => contents.into_any_element(),
+        };
+        let contents = match self.banner {
+            // It stays while the steps slide under it.
+            Some((h, el)) => div()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .gap(t.space_5)
+                .child(div().relative().flex_none().h(h).mt(-t.space_5).mx(-t.space_5).overflow_hidden().child(el))
+                .child(contents)
+                .into_any_element(),
+            None => contents,
         };
         if place != Place::Center {
             let card = raised(&t).id("dialog-card").occlude().flex().flex_col().when(stepped, |d| d.overflow_hidden()).text_color(t.text).child(contents);

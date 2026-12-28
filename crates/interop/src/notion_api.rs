@@ -49,7 +49,11 @@ pub fn import(store: &mut Store, copy: &Path, sections: bool, temp_dir: Option<&
     let mut report = crate::import::commit(store, prep, &opts.limits, progress)?;
     let mut all = notes;
     all.merge(std::mem::take(&mut report.approximations));
-    report.approximations = all;
+    // A page that did not come is not a change on the way.
+    let unshared = tr!("store-import-note-notion-unshared");
+    let (out, changed) = all.0.into_iter().partition(|i| i.0 == unshared);
+    report.approximations = crate::Tally(changed);
+    report.skipped.merge(crate::Tally(out));
     report.databases = databases;
     Ok(report)
 }

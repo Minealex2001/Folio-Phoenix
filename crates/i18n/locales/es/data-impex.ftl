@@ -20,10 +20,6 @@ data-impex-n-canvases = { $count ->
         [one] { $count } lienzo (.canvas), cada uno en su página.
        *[other] { $count } lienzos (.canvas), cada uno en su página.
     }
-data-impex-n-onenote = { $count ->
-        [one] Leído de OneNote: { $count } página.
-       *[other] Leído de OneNote: { $count } páginas.
-    }
 data-impex-n-evernote = { $count ->
         [one] Leído de Evernote: { $count } nota.
        *[other] Leído de Evernote: { $count } notas.
@@ -58,7 +54,7 @@ data-impex-no-notebook-made = No se ha creado ninguna libreta.
 data-impex-is-obsidian = Reconocido como bóveda de Obsidian.
 data-impex-import-approx = Lo que se importó de forma aproximada:
 data-impex-per-teamspace = En libretas nuevas, una por teamspace («{ $name }»), sin cifrar: puedes cifrarlas en Ajustes.
-data-impex-new-notebook-plain = En la libreta nueva «{ $name }», sin cifrar: puedes cifrarla en Ajustes.
+data-impex-new-notebook-plain = En la libreta nueva «{ $name }», sin cifrar.
 data-impex-import-done = Importación terminada
 data-impex-import-cancelled = Importación cancelada
 data-impex-no-page-made = No se ha creado ninguna página.
@@ -90,7 +86,6 @@ data-impex-old-att-failed = { $count ->
         [one] { $count } adjunto que no se pudo leer
        *[other] { $count } adjuntos que no se pudieron leer
     }
-data-impex-old-left-behind = Lo que no se ha traído (aún no existe en esta versión, o faltaba):
 data-impex-old-done = Libreta importada
 data-impex-stage-preparing = Preparando
 data-impex-old-brought = Se ha traído: páginas y subpáginas con su orden, bloques, tareas, la papelera y los adjuntos.
@@ -126,7 +121,6 @@ data-impex-loose-pages = Páginas sueltas
 data-impex-note-pages = Para traer una libreta entera (OneNote, Evernote, Notion, Obsidian, el Folio anterior…) se crea una libreta nueva: usa «Importar una libreta». No se sobrescribe nada. Nada se descarga de internet.
 data-impex-cancelling = Cancelando…
 data-impex-preparing = Preparando…
-data-impex-progress-of = { $done } de { $total }
 data-impex-loose-pages-detail = Archivos Markdown (.md), de texto (.txt), páginas web (.html) o tablas (.csv). Cada archivo pasa a ser una página de esta libreta.
 data-impex-cancel-note-old = Puedes cancelar: no quedará nada a medias. La libreta del Folio anterior no se modifica.
 data-impex-cancel-note = Puedes cancelar: no quedará nada a medias.
@@ -139,7 +133,6 @@ data-impex-process-stopped = el proceso se ha detenido
 data-impex-section-kept = Esta libreta se queda como estaba; no se ha creado ninguna libreta.
 data-impex-section-trashed = La sección está en la papelera de esta libreta (30 días).
 data-impex-section-trash-failed = La libreta nueva está hecha, pero la sección no se pudo mandar a la papelera y sigue aquí: { $error }
-data-impex-copy-approx = Lo que se copió de forma aproximada:
 data-impex-section-done = Sección pasada a una libreta nueva
 data-impex-cancelled = Cancelado
 data-impex-exporting = Exportando…
@@ -173,7 +166,6 @@ data-impex-ts-sections-detail = Lo normal: todo junto, Quill lo ve todo.
 data-impex-ts-sections-here = Cada teamspace como una sección de esta libreta
 data-impex-ts-own-detail = Separadas: contraseña, bloqueo y memoria de Quill propios. Se crean sin cifrar.
 data-impex-section-trash = Cuando esté lista, la sección pasará a la papelera de esta libreta, donde se puede recuperar durante 30 días.
-data-impex-copy-skipped = Lo que no se copió:
 data-impex-section-failed = No se pudo pasar la sección
 data-impex-section-default = Sección
 data-impex-zip-detail = Un solo archivo, cómodo para guardar o enviar.
@@ -255,12 +247,38 @@ data-impex-notion-stopping = Deteniendo…
 data-impex-notion-stop = Detener
 data-impex-notion-behind = Seguir en segundo plano
 data-impex-notion-halted = La importación de Notion quedó a medias
-data-impex-notion-halted-kept = Lo traído se guarda: vuelve a conectar con Notion para seguir.
 data-impex-notion-ready = { $count ->
         [one] Notion: { $count } página en una libreta nueva
        *[other] Notion: { $count } páginas en una libreta nueva
     }
 data-impex-notion-see = Ver
-data-impex-notion-forgotten = El permiso se ha borrado de este equipo. En Notion puedes quitarlo ya.
 data-impex-notion-not-forgotten = El permiso no se pudo borrar del llavero: quítalo en Notion.
 data-impex-notion-revoke = Quitarlo en Notion
+data-impex-here = Ya está aquí
+data-impex-here-of = Tu { $app } ya está aquí
+data-impex-word-pages = { $count ->
+        [one] página
+       *[other] páginas
+    }
+data-impex-word-databases = { $count ->
+        [one] base de datos
+       *[other] bases de datos
+    }
+data-impex-word-files = { $count ->
+        [one] archivo
+       *[other] archivos
+    }
+data-impex-changed = { $count ->
+        [one] Una cosa ha cambiado un poco
+       *[other] { $count } cosas han cambiado un poco
+    }
+data-impex-left-out = { $count ->
+        [one] Una cosa se ha quedado fuera
+       *[other] { $count } cosas se han quedado fuera
+    }
+data-impex-notion-cut = Se quedó a medias
+data-impex-notion-go-on = Seguir
+data-impex-notion-halted-kept = Lo traído está guardado.
+data-impex-notion-forgotten = Permiso borrado de este equipo
+data-impex-of-pages = de { $total } páginas
+data-impex-of = de { $total }

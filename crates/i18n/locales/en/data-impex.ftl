@@ -20,10 +20,6 @@ data-impex-n-canvases = { $count ->
         [one] { $count } canvas (.canvas), each on its own page.
        *[other] { $count } canvases (.canvas), each on its own page.
     }
-data-impex-n-onenote = { $count ->
-        [one] Read from OneNote: { $count } page.
-       *[other] Read from OneNote: { $count } pages.
-    }
 data-impex-n-evernote = { $count ->
         [one] Read from Evernote: { $count } note.
        *[other] Read from Evernote: { $count } notes.
@@ -58,7 +54,7 @@ data-impex-no-notebook-made = No notebook was created.
 data-impex-is-obsidian = Recognized as an Obsidian vault.
 data-impex-import-approx = What was imported approximately:
 data-impex-per-teamspace = In new notebooks, one per teamspace (“{ $name }”), unencrypted: you can encrypt them in Settings.
-data-impex-new-notebook-plain = In the new notebook “{ $name }”, unencrypted: you can encrypt it in Settings.
+data-impex-new-notebook-plain = In the new notebook “{ $name }”, unencrypted.
 data-impex-import-done = Import finished
 data-impex-import-cancelled = Import cancelled
 data-impex-no-page-made = No page was created.
@@ -90,7 +86,6 @@ data-impex-old-att-failed = { $count ->
         [one] { $count } attachment that could not be read
        *[other] { $count } attachments that could not be read
     }
-data-impex-old-left-behind = What wasn't brought over (doesn't exist in this version yet, or was missing):
 data-impex-old-done = Notebook imported
 data-impex-stage-preparing = Preparing
 data-impex-old-brought = Brought over: pages and subpages in order, blocks, tasks, the Trash and attachments.
@@ -126,7 +121,6 @@ data-impex-loose-pages = Loose pages
 data-impex-note-pages = To bring in a whole notebook (OneNote, Evernote, Notion, Obsidian, the previous Folio…) a new notebook is created: use “Import a notebook”. Nothing is overwritten. Nothing is downloaded from the internet.
 data-impex-cancelling = Cancelling…
 data-impex-preparing = Preparing…
-data-impex-progress-of = { $done } of { $total }
 data-impex-loose-pages-detail = Markdown (.md), text (.txt), web page (.html) or table (.csv) files. Each file becomes a page in this notebook.
 data-impex-cancel-note-old = You can cancel: nothing will be left half-done. The previous Folio notebook is not modified.
 data-impex-cancel-note = You can cancel: nothing will be left half-done.
@@ -139,7 +133,6 @@ data-impex-process-stopped = the process has stopped
 data-impex-section-kept = This notebook stays as it was; no notebook was created.
 data-impex-section-trashed = The section is in this notebook's Trash (30 days).
 data-impex-section-trash-failed = The new notebook is ready, but the section couldn't be moved to the Trash and is still here: { $error }
-data-impex-copy-approx = What was copied approximately:
 data-impex-section-done = Section moved to a new notebook
 data-impex-cancelled = Cancelled
 data-impex-exporting = Exporting…
@@ -173,7 +166,6 @@ data-impex-ts-sections-detail = The usual choice: all together, Quill sees every
 data-impex-ts-sections-here = Each teamspace as a section of this notebook
 data-impex-ts-own-detail = Separate: each has its own password, lock and Quill memory. They are created unencrypted.
 data-impex-section-trash = When it is ready, the section will go to this notebook's Trash, where it can be recovered for 30 days.
-data-impex-copy-skipped = What wasn't copied:
 data-impex-section-failed = Couldn't move the section
 data-impex-section-default = Section
 data-impex-zip-detail = A single file, handy to store or send.
@@ -255,12 +247,38 @@ data-impex-notion-stopping = Stopping…
 data-impex-notion-stop = Stop
 data-impex-notion-behind = Go on in the background
 data-impex-notion-halted = The import from Notion was left halfway
-data-impex-notion-halted-kept = What came is kept: connect to Notion again to go on.
 data-impex-notion-ready = { $count ->
         [one] Notion: { $count } page in a new notebook
        *[other] Notion: { $count } pages in a new notebook
     }
 data-impex-notion-see = See
-data-impex-notion-forgotten = The token has been deleted from this computer. You can remove it in Notion now.
 data-impex-notion-not-forgotten = The token could not be deleted from the keychain: remove it in Notion.
 data-impex-notion-revoke = Remove it in Notion
+data-impex-here = It is here
+data-impex-here-of = Your { $app } is here
+data-impex-word-pages = { $count ->
+        [one] page
+       *[other] pages
+    }
+data-impex-word-databases = { $count ->
+        [one] database
+       *[other] databases
+    }
+data-impex-word-files = { $count ->
+        [one] file
+       *[other] files
+    }
+data-impex-changed = { $count ->
+        [one] One thing changed a little
+       *[other] { $count } things changed a little
+    }
+data-impex-left-out = { $count ->
+        [one] One thing was left out
+       *[other] { $count } things were left out
+    }
+data-impex-notion-cut = It was left halfway
+data-impex-notion-go-on = Go on
+data-impex-notion-halted-kept = What came is kept.
+data-impex-notion-forgotten = Token deleted from this computer
+data-impex-of-pages = of { $total } pages
+data-impex-of = of { $total }

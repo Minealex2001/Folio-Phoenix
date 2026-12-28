@@ -27,7 +27,7 @@ pub(super) enum Source {
 }
 
 impl Source {
-    const APPS: [Source; 4] = [Source::Notion, Source::OneNote, Source::Evernote, Source::Obsidian];
+    pub(super) const APPS: [Source; 4] = [Source::Notion, Source::OneNote, Source::Evernote, Source::Obsidian];
 
     /// The name of its logo (`crates/ui/assets/services`).
     pub(super) fn logo(self) -> &'static str {
@@ -97,6 +97,10 @@ pub(super) fn numbered(t: &Tokens, lines: Vec<(String, Option<AnyElement>)>) -> 
             .flex()
             .items_center()
             .gap(t.space_3)
+            .min_h(t.control_lg)
+            .py(t.space_1_5)
+            .border_t_1()
+            .border_color(t.border_subtle)
             .child(
                 div()
                     .flex_none()
@@ -115,7 +119,7 @@ pub(super) fn numbered(t: &Tokens, lines: Vec<(String, Option<AnyElement>)>) -> 
             .children(end);
         fade_in(row, SharedString::from(format!("step-{i}")), t).into_any_element()
     });
-    div().flex().flex_col().gap(t.space_3).py(t.space_2).children(rows).into_any_element()
+    div().flex().flex_col().pb(t.space_2).children(rows).into_any_element()
 }
 
 impl ImpexView {
@@ -124,38 +128,13 @@ impl ImpexView {
         cx.notify();
     }
 
-    /// Back arrow, logo, name and a line.
-    pub(super) fn heading(&self, t: &Tokens, title: String, sub: String, back: Option<Phase>, cx: &mut Context<Self>) -> AnyElement {
-        let arrow = back.map(|to| {
-            IconButton::new("impex-back", IconName::ArrowLeft).tooltip(folio_i18n::tr!("common-back")).on_click(cx.listener(move |this, _, _, cx| {
-                this.left(cx);
-                this.go(to, cx)
-            }))
-        });
-        div()
-            .flex()
-            .items_center()
-            .gap(t.space_3)
-            .children(arrow)
-            .children(service_tile(t, self.source.logo(), t.control_lg))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(title))
-                    .child(div().text_color(t.text_muted).child(sub)),
-            )
-            .into_any_element()
+    /// What the steps of an application come after.
+    pub(super) fn before_steps(&self) -> Phase {
+        if self.source == Source::Notion && CONNECT { Phase::NotionWays } else { Phase::Choose }
     }
 
-    /// A step back was taken.
-    fn left(&mut self, cx: &mut Context<Self>) {
-        if self.phase == Phase::Connect {
-            self.far_stop(cx);
-            self.far_leave(true, cx);
-        }
+    pub(super) fn steps_title(&self) -> String {
+        if self.source == Source::Notion { folio_i18n::tr!("data-impex-notion-zip-title") } else { self.source.name().to_string() }
     }
 
     fn pick_app(&mut self, app: Source, cx: &mut Context<Self>) {
@@ -238,12 +217,8 @@ impl ImpexView {
         out
     }
 
-    pub(super) fn steps(&self, t: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let zip = self.source == Source::Notion;
-        let title = if zip { folio_i18n::tr!("data-impex-notion-zip-title") } else { self.source.name().to_string() };
-        let back = if zip && CONNECT { Phase::NotionWays } else { Phase::Choose };
+    pub(super) fn steps(&self, t: &Tokens) -> Vec<AnyElement> {
         let mut out = vec![
-            self.heading(t, title, folio_i18n::tr!("data-impex-from-offline"), Some(back), cx),
             numbered(t, self.source.steps().into_iter().map(|s| (s, None)).collect()),
         ];
         if self.source == Source::OneNote {
@@ -277,7 +252,6 @@ impl ImpexView {
                 .into_any_element()
         };
         vec![
-            self.heading(t, "Notion".into(), folio_i18n::tr!("data-impex-notion-how"), Some(Phase::Choose), cx),
             way("notion-connect", folio_i18n::tr!("data-impex-notion-connect"), folio_i18n::tr!("data-impex-notion-connect-detail"), Some(folio_i18n::tr!("data-impex-notion-more")), Phase::Connect, cx),
             way("notion-zip", folio_i18n::tr!("data-impex-notion-zip"), folio_i18n::tr!("data-impex-notion-zip-detail"), None, Phase::Steps, cx),
         ]
