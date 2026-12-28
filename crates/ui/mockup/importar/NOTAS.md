@@ -16,4 +16,6 @@ Lo que dice Notion (<https://developers.notion.com>, leído el 2026-12-28) y con
 - Las direcciones de los archivos caducan en una hora: se descargan al leer cada página.
 
 Los pasos de Evernote, OneNote y el ZIP hay que comprobarlos en cada aplicación antes de escribirlos en Folio.
-Los logotipos son letras provisionales.
+Logotipos (dueño, 2026-12-28: «quiero los iconos»), marcas de sus propietarios, solo para identificar cada aplicación: Notion, de «SVG Logos» (CC0-1.0);
+Evernote, de «Simple Icons» (CC0-1.0); OneNote y Obsidian, de «selfh.st icons» (CC-BY-4.0, piden citar el origen). Al hacerlo en Folio van a
+`crates/ui/assets/services`, con una versión clara del de Notion para los temas oscuros.
