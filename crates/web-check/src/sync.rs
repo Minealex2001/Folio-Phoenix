@@ -28,7 +28,8 @@ pub async fn run(v: Value) -> Result<Value> {
         let here = enter(server, email, password).await?;
         HERE.set(Some(here));
     }
-    HERE.with_borrow(|h| {
+    let wrote = !v["edit"].is_null() || !v["add"].is_null();
+    let now = HERE.with_borrow(|h| {
         let h = h.as_ref().context("not in yet")?;
         let mut s = h.store.lock().expect("the store");
         let pair = |k: &str| Some((v[k][0].as_str()?, v[k][1].as_str()?));
@@ -43,7 +44,13 @@ pub async fn run(v: Value) -> Result<Value> {
         let files = s.list_attachments()?;
         let picture = files.iter().any(|f| s.read_attachment(&f.hash).is_ok_and(|b| b == crate::picture()));
         Ok(json!({ "blocks": blocks, "picture": picture }))
-    })
+    });
+    // What is written reaches the browser's storage a moment later (`folio_store::web`): a tab closed right after the
+    // answer has to have it.
+    if wrote && now.is_ok() {
+        folio_store::web::saved().await?;
+    }
+    now
 }
 
 async fn enter(server: &str, email: &str, password: &str) -> Result<Here> {
