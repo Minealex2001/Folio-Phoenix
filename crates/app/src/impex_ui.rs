@@ -35,7 +35,13 @@ use crate::writer::WriterHandle;
 use folio_core::extensions::{ExporterDesc, ids};
 
 mod from;
+#[cfg(not(target_arch = "wasm32"))]
+mod notion;
+#[cfg(target_arch = "wasm32")]
+#[path = "impex_ui/notion_none.rs"]
+mod notion;
 use from::Source;
+pub(crate) use notion::halfway;
 
 /// The registered exporters this build can write, in registry order: the format chosen in the
 /// dialog is an index into this list.
@@ -70,6 +76,8 @@ pub enum ImpexEvent {
     NewNotebook(String),
     /// A Folio backup was picked: restore it (the backups flow takes over).
     Restore(PathBuf),
+    /// What went on with the column closed ended; `made`: there is a notebook to open.
+    Ended { text: String, made: bool },
 }
 
 #[derive(Clone)]
@@ -103,6 +111,10 @@ enum Phase {
     Steps,
     /// Notion: connect, or an exported ZIP.
     NotionWays,
+    /// «Conectar con Notion» (`notion.rs`): the permission, what to bring, and the copy.
+    Connect,
+    Pick,
+    Copying,
 }
 
 /// A file that enters an open notebook as a page (anything else is a notebook of its own).
@@ -175,6 +187,7 @@ pub struct ImpexView {
     ts_own: bool,
     /// The application the notes come from.
     source: Source,
+    far: notion::Far,
     _subs: Vec<Subscription>,
 }
 
@@ -232,6 +245,13 @@ impl ImpexView {
             }
             FieldEvent::Escape => {}
         })];
+        let far_field = cx.new(|cx| TextField::secret("notion-token", &folio_i18n::tr!("data-impex-notion-paste"), cx));
+        let mut subs = subs;
+        subs.push(cx.subscribe(&far_field, |this, _, ev: &FieldEvent, cx| {
+            if matches!(ev, FieldEvent::Submit) {
+                this.far_ask(cx)
+            }
+        }));
         let data = match &job {
             Job::ImportNew { data } => Some(data.clone()),
             _ => None,
@@ -251,6 +271,7 @@ impl ImpexView {
             ts_sources: Vec::new(),
             ts_own: false,
             source: Source::Files,
+            far: notion::Far::new(far_field),
             _subs: subs,
             job,
             phase: Phase::Choose,
@@ -295,12 +316,21 @@ impl ImpexView {
 
     /// An import or export, or an old-notebook migration, is under way.
     pub fn is_running(&self) -> bool {
-        self.phase == Phase::Running || self.old_run.is_some()
+        self.phase == Phase::Running || self.old_run.is_some() || self.far.busy
     }
 
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
-        if self.phase == Phase::Running || self.old_run.is_some() {
+        if self.is_running() {
+            // What comes from Notion goes on with the column closed.
+            if self.far.busy && self.over_app {
+                self.presence.set(false, tokens(cx).motion_base, cx);
+                cx.notify();
+            }
             return;
+        }
+        if matches!(self.phase, Phase::Connect | Phase::Pick) {
+            self.far_stop(cx);
+            self.far_leave(true, cx);
         }
         self.old_pw.update(cx, |f, cx| f.clear(cx));
         self.presence.set(false, tokens(cx).motion_base, cx);
@@ -579,26 +609,7 @@ impl ImpexView {
                 let (data, name) = (data.clone(), name.clone());
                 let (tx, rx) = crate::threads::channel();
                 let _ = crate::threads::Builder::new().name("importar-libreta-nueva".into()).spawn(move || {
-                    let r = (|| -> anyhow::Result<(folio_interop::ImportReport, Option<String>)> {
-                        crate::paths::guard_not_old_app_data(&data).map_err(anyhow::Error::msg)?;
-                        let info = crate::notebooks::create(&data, name.trim())?;
-                        let res = (|| {
-                            let opts_s = folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024, ..Default::default() };
-                            let mut store = folio_store::Store::create(&info.db, opts_s)?;
-                            let rep = folio_interop::import(&mut store, &opts, &p)?;
-                            store.checkpoint()?;
-                            Ok(rep)
-                        })();
-                        match res {
-                            Ok(rep) => Ok((rep, Some(info.id))),
-                            Err(e) => {
-                                if let Err(r) = folio_store::fs::remove_dir_all(&info.dir) {
-                                    crate::diag::warn("import: could not delete the half-made notebook", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
-                                }
-                                Err(e)
-                            }
-                        }
-                    })();
+                    let r = make_notebook(&data, &name, |store, _| folio_interop::import(store, &opts, &p)).map(|(r, id)| (r, Some(id)));
                     let _ = tx.send(r.map_err(|e| format!("{e:#}")));
                 });
                 rx
@@ -640,30 +651,7 @@ impl ImpexView {
                 let nothing = if matches!(this.job, Job::ImportNew { .. }) || own { folio_i18n::tr!("data-impex-no-notebook-made") } else { folio_i18n::tr!("data-impex-no-page-made") };
                 this.summary = Some(match res {
                     Ok((r, notebook)) => {
-                        let mut lines = vec![format!(
-                            "{}{} · {}",
-                            counts_line(r.pages as usize, r.blocks as usize, r.attachments as usize),
-                            if r.databases > 0 { format!(" · {}", folio_i18n::tr!("data-impex-n-databases", count = r.databases as i64)) } else { String::new() },
-                            secs(r.elapsed)
-                        )];
-                        if r.notion {
-                            lines.push(folio_i18n::tr!("data-impex-is-notion"));
-                        }
-                        if r.onenote > 0 {
-                            lines.push(folio_i18n::tr!("data-impex-n-onenote", count = r.onenote as i64));
-                        }
-                        if r.evernote > 0 {
-                            lines.push(folio_i18n::tr!("data-impex-n-evernote", count = r.evernote as i64));
-                        }
-                        if r.obsidian {
-                            lines.push(folio_i18n::tr!("data-impex-is-obsidian"));
-                            lines.extend(r.vault_notes.iter().cloned());
-                        }
-                        if r.canvases > 0 {
-                            lines.push(folio_i18n::tr!("data-impex-n-canvases", count = r.canvases as i64));
-                        }
-                        tally_lines(&folio_i18n::tr!("data-impex-import-approx"), &r.approximations, &mut lines);
-                        tally_lines(&folio_i18n::tr!("data-impex-import-skipped"), &r.skipped, &mut lines);
+                        let mut lines = import_lines(&r);
                         if r.sections > 0 {
                             lines.push(folio_i18n::tr!("data-impex-n-sections", count = r.sections as i64));
                         }
@@ -1174,6 +1162,56 @@ fn new_store(db: &std::path::Path) -> anyhow::Result<folio_store::Store> {
     folio_store::Store::create(db, opts)
 }
 
+/// What came, what changed on the way and what did not come.
+fn import_lines(r: &folio_interop::ImportReport) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{}{} · {}",
+        counts_line(r.pages as usize, r.blocks as usize, r.attachments as usize),
+        if r.databases > 0 { format!(" · {}", folio_i18n::tr!("data-impex-n-databases", count = r.databases as i64)) } else { String::new() },
+        secs(r.elapsed)
+    )];
+    if r.notion {
+        lines.push(folio_i18n::tr!("data-impex-is-notion"));
+    }
+    if r.onenote > 0 {
+        lines.push(folio_i18n::tr!("data-impex-n-onenote", count = r.onenote as i64));
+    }
+    if r.evernote > 0 {
+        lines.push(folio_i18n::tr!("data-impex-n-evernote", count = r.evernote as i64));
+    }
+    if r.obsidian {
+        lines.push(folio_i18n::tr!("data-impex-is-obsidian"));
+        lines.extend(r.vault_notes.iter().cloned());
+    }
+    if r.canvases > 0 {
+        lines.push(folio_i18n::tr!("data-impex-n-canvases", count = r.canvases as i64));
+    }
+    tally_lines(&folio_i18n::tr!("data-impex-import-approx"), &r.approximations, &mut lines);
+    tally_lines(&folio_i18n::tr!("data-impex-import-skipped"), &r.skipped, &mut lines);
+    lines
+}
+
+/// A new notebook in `data` made by `fill`; removed again if that fails or is cancelled.
+fn make_notebook(data: &std::path::Path, name: &str, fill: impl FnOnce(&mut folio_store::Store, &crate::notebooks::NotebookInfo) -> anyhow::Result<folio_interop::ImportReport>) -> anyhow::Result<(folio_interop::ImportReport, String)> {
+    crate::paths::guard_not_old_app_data(data).map_err(anyhow::Error::msg)?;
+    let info = crate::notebooks::create(data, name.trim())?;
+    let res = (|| {
+        let mut store = new_store(&info.db)?;
+        let rep = fill(&mut store, &info)?;
+        store.checkpoint()?;
+        Ok(rep)
+    })();
+    match res {
+        Ok(rep) => Ok((rep, info.id)),
+        Err(e) => {
+            if let Err(r) = folio_store::fs::remove_dir_all(&info.dir) {
+                crate::diag::warn("import: could not delete the half-made notebook", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
+            }
+            Err(e)
+        }
+    }
+}
+
 /// «Cada teamspace en su propia libreta»: a new notebook in `data` per teamspace, with its pages at the top (the
 /// ZIP is extracted once). All or nothing: a failure or a cancel removes the notebooks made so far. The
 /// reports added up, and the first notebook.
@@ -1372,6 +1410,9 @@ impl Render for ImpexView {
         if std::mem::take(&mut self.focus_pw) && self.phase == Phase::OldUnlock {
             self.old_pw.update(cx, |f, cx| f.focus(window, cx));
         }
+        if std::mem::take(&mut self.far.focus) && self.phase == Phase::Connect {
+            self.far.field.update(cx, |f, cx| f.focus(window, cx));
+        }
         let export = matches!(self.job, Job::Export { .. });
         let (title, sub, icon, danger) = match (self.phase, &self.summary) {
             (Phase::Done, Some((title, _, bad))) => (title.clone(), None, if *bad { IconName::CircleAlert } else { IconName::CircleCheck }, *bad),
@@ -1395,7 +1436,7 @@ impl Render for ImpexView {
             _ if export => (folio_i18n::tr!("data-impex-export-title"), Some(folio_i18n::tr!("data-impex-export-sub", formats = spoken_list(exporters().iter().map(|(e, _)| e.label.as_str())).as_str())), IconName::Upload, false),
             (Phase::IsNotebook, _) => (folio_i18n::tr!("data-impex-is-nb-title"), None, IconName::BookOpen, false),
             _ if matches!(self.job, Job::Import { .. }) => (folio_i18n::tr!("data-impex-pages-title"), Some(folio_i18n::tr!("data-impex-pages-sub", name = self.notebook.as_str())), IconName::Download, false),
-            (Phase::Steps | Phase::NotionWays, _) => (String::new(), None, IconName::Download, false), // (its own heading: `from.rs`)
+            (Phase::Steps | Phase::NotionWays | Phase::Connect | Phase::Pick | Phase::Copying, _) => (String::new(), None, IconName::Download, false), // (its own heading: `from.rs`)
             _ => (folio_i18n::tr!("data-impex-from-title"), Some(folio_i18n::tr!("data-impex-from-sub")), IconName::Download, false),
         };
         let body = match self.phase {
@@ -1407,6 +1448,9 @@ impl Render for ImpexView {
             Phase::Choose => self.sources(&t, cx),
             Phase::Steps => self.steps(&t, cx),
             Phase::NotionWays => self.notion_ways(&t, cx),
+            Phase::Connect => self.connect(&t, cx),
+            Phase::Pick => self.pick(&t, cx),
+            Phase::Copying => self.copying(&t, cx),
             Phase::Running => self.running(&t),
             Phase::Done => self.done(&t),
             Phase::OldList => self.old_list(&t, cx),
@@ -1468,6 +1512,24 @@ impl Render for ImpexView {
                         .on_click(cx.listener(move |this, _, _, cx| this.pick_sources(folders, cx))),
                 )
             }
+            Phase::Connect => {
+                let cancel = if self.far_half() {
+                    DialogButton::new(folio_i18n::tr!("data-impex-notion-discard")).on_click(cx.listener(|this, _, _, cx| {
+                        this.far_leave(false, cx);
+                        this.close(cx)
+                    }))
+                } else {
+                    DialogButton::new(folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                };
+                d.action(cancel).action(DialogButton::new(folio_i18n::tr!("common-continue")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.far_ask(cx))))
+            }
+            Phase::Pick => d
+                .action(DialogButton::new(folio_i18n::tr!("common-cancel")).on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                .action(DialogButton::new(folio_i18n::tr!("data-impex-notion-bring")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.far_bring(cx)))),
+            Phase::Copying => {
+                let d = d.action(DialogButton::new(folio_i18n::tr!("data-impex-notion-stop")).on_click(cx.listener(|this, _, _, cx| this.far_stop(cx))));
+                if self.over_app { d.action(DialogButton::new(folio_i18n::tr!("data-impex-notion-behind")).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.close(cx)))) } else { d }
+            }
             Phase::Running => d.action(DialogButton::new(folio_i18n::tr!("common-cancel")).kind(DialogButtonKind::Danger).on_click(cx.listener(|this, _, _, cx| {
                 this.progress.cancel();
                 if let Some(r) = &this.old_run {
@@ -1491,9 +1553,9 @@ impl Render for ImpexView {
                         .kind(DialogButtonKind::Primary)
                         .on_click(cx.listener(|this, _, _, cx| this.start_old_import(cx))),
                 ),
-            Phase::Done => d.action(DialogButton::new(if self.open_notebook.is_some() { folio_i18n::tr!("data-impex-open-notebook") } else { folio_i18n::tr!("common-close") }).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
+            Phase::Done => self.far_revoke().into_iter().fold(d, |d, b| d.action(b)).action(DialogButton::new(if self.open_notebook.is_some() { folio_i18n::tr!("data-impex-open-notebook") } else { folio_i18n::tr!("common-close") }).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
         };
-        if self.phase != Phase::Running && self.old_run.is_none() {
+        if !self.is_running() || self.far.busy {
             d = d.on_backdrop_click(cx.listener(|this, _, _, cx| this.close(cx)));
         }
         let d = crate::ask::aside(d, self.over_app, &t);

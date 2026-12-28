@@ -736,7 +736,9 @@ Sin verificar o verde:
   Complementos al importar: Dataview como código, Tasks (fecha y prioridad), Excalidraw con su imagen exportada.
 - **Importar de otras aplicaciones** (dueño, 2026-12-28; plan en `docs/PLAN_IMPORTAR.md`): hechos los ZIP de Notion, en Markdown (`interop/src/notion_rows.rs`)
   y en HTML (`notion_html.rs`, el recomendado: trae más), Evernote (`evernote.rs`, sin probar con un `.enex` real) y la pantalla «¿De dónde vienes?»
-  (`impex_ui/from.rs`). Siguen: conectar con Notion por internet (aprobado, como opción aparte), Word, Keep, Trello, Logseq y Roam.
+  (`impex_ui/from.rs`). «Conectar con Notion» (opción aparte; `connect/src/notion.rs` copia el espacio en `<datos>/importing/notion`, `interop/src/notion_api.rs`
+  hace la libreta, `impex_ui/notion.rs`): el permiso, en el llavero solo mientras dura; se corta y sigue. Sin probar con una cuenta real; pruebas con
+  `FOLIO_TEST_NOTION=http://127.0.0.1:<puerto>` (debug). Siguen: Word, Keep, Trello, Logseq y Roam.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);

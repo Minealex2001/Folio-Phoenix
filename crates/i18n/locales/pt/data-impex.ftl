@@ -214,3 +214,53 @@ data-impex-notion-zip-detail = Sem internet. Mantém os espaços de equipe.
 data-impex-note-new = Será criado um caderno novo com o que for importado, sem criptografia (você pode criptografá-lo depois em Configurações). Nada é baixado da internet.
 data-impex-is-notion = Reconhecido como exportação do Notion.
 data-impex-notion-step-2 = Formato “HTML”, que traz mais que “Markdown e CSV” (também serve). Se aparecer “Incluir páginas privadas”, ative.
+data-impex-notion-reads = O Folio só lê: não muda nada lá.
+data-impex-notion-token-1 = Abra a página de permissões do Notion.
+data-impex-notion-token-2 = Clique em “New token”, dê um nome e escolha 7 dias.
+data-impex-notion-token-3 = “Create token”, copie e cole aqui.
+data-impex-notion-open = Abrir o Notion
+data-impex-notion-paste = Cole a permissão
+data-impex-notion-refused = O Notion não aceita. Copie por inteiro ou crie outra.
+data-impex-notion-expired = O Notion não aceita mais a permissão. Crie outra para continuar.
+data-impex-notion-offline = Sem conexão com o Notion.
+data-impex-notion-disk = Não foi possível salvar no disco: { $error }
+data-impex-notion-said = O Notion respondeu com um erro ({ $error }).
+data-impex-notion-nothing = Essa permissão não alcança nenhuma página.
+data-impex-notion-listing = { $count ->
+        [one] { $count } página encontrada…
+       *[other] { $count } páginas encontradas…
+    }
+data-impex-notion-keyring = Fica no chaveiro deste computador e é apagada no final.
+data-impex-notion-memory = Este computador não tem chaveiro: a permissão é esquecida ao fechar o Folio.
+data-impex-notion-owner = Nos planos gratuito e Business, por padrão só quem é proprietário do espaço pode criá-la.
+data-impex-notion-half = Ficou pela metade. Com a permissão, continua de onde parou.
+data-impex-notion-discard = Descartar o que veio
+data-impex-notion-pick = O que você quer trazer?
+data-impex-notion-pick-sub = As páginas de primeiro nível, com tudo o que há dentro.
+data-impex-notion-each = Cada uma chega como
+data-impex-notion-as-section = Seção
+data-impex-notion-as-page = Página
+data-impex-notion-new = caderno novo
+data-impex-notion-bring = Trazer
+data-impex-notion-bringing = Trazendo do Notion
+data-impex-notion-meanwhile = Você pode fechar isto e continuar o que estava fazendo.
+data-impex-notion-making = Montando o caderno…
+data-impex-notion-of = { $done } de { $total } páginas
+data-impex-notion-left = { $count ->
+        [one] falta cerca de { $count } min
+       *[other] faltam uns { $count } min
+    }
+data-impex-notion-waiting = Sem conexão: continua quando voltar.
+data-impex-notion-stopping = Parando…
+data-impex-notion-stop = Parar
+data-impex-notion-behind = Continuar em segundo plano
+data-impex-notion-halted = A importação do Notion ficou pela metade
+data-impex-notion-halted-kept = O que veio fica salvo: conecte-se de novo ao Notion para continuar.
+data-impex-notion-ready = { $count ->
+        [one] Notion: { $count } página em um caderno novo
+       *[other] Notion: { $count } páginas em um caderno novo
+    }
+data-impex-notion-see = Ver
+data-impex-notion-forgotten = A permissão foi apagada deste computador. No Notion você já pode removê-la.
+data-impex-notion-not-forgotten = Não foi possível apagar a permissão do chaveiro: remova-a no Notion.
+data-impex-notion-revoke = Remover no Notion

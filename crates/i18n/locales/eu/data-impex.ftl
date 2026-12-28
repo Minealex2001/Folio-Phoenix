@@ -214,3 +214,53 @@ data-impex-notion-zip-detail = Internetik gabe. Lantaldeen espazioak gordetzen d
 data-impex-note-new = Koaderno berri bat sortuko da inportatutakoarekin, enkriptatu gabe (gero Ezarpenak atalean enkripta dezakezu). Ez da ezer internetetik deskargatzen.
 data-impex-is-notion = Notionen esportazio gisa ezagutua.
 data-impex-notion-step-2 = «HTML» formatua, «Markdown y CSV» baino gehiago dakarrena (hori ere balio du). «Incluir páginas privadas» agertzen bada, aktibatu.
+data-impex-notion-reads = Folio-k irakurri besterik ez du egiten: ez du ezer aldatzen han.
+data-impex-notion-token-1 = Ireki Notion-en baimenen orria.
+data-impex-notion-token-2 = Sakatu «New token», jarri izen bat eta aukeratu 7 egun.
+data-impex-notion-token-3 = «Create token», kopiatu eta itsatsi hemen.
+data-impex-notion-open = Ireki Notion
+data-impex-notion-paste = Itsatsi baimena
+data-impex-notion-refused = Notion-ek ez du onartzen. Kopiatu osorik edo sortu beste bat.
+data-impex-notion-expired = Notion-ek ez du baimena onartzen dagoeneko. Sortu beste bat jarraitzeko.
+data-impex-notion-offline = Ez dago Notion-ekin konexiorik.
+data-impex-notion-disk = Ezin izan da diskoan gorde: { $error }
+data-impex-notion-said = Notion-ek errore batekin erantzun du ({ $error }).
+data-impex-notion-nothing = Baimen hori ez da inongo orritara iristen.
+data-impex-notion-listing = { $count ->
+        [one] Orri { $count } aurkitu da…
+       *[other] { $count } orri aurkitu dira…
+    }
+data-impex-notion-keyring = Ordenagailu honetako giltzatakoan gordetzen da, eta amaitzean ezabatzen da.
+data-impex-notion-memory = Ordenagailu honek ez du giltzatakorik: baimena ahaztu egiten da Folio ixtean.
+data-impex-notion-owner = Doako eta Business planetan, berez espazioaren jabeak bakarrik sor dezake.
+data-impex-notion-half = Erdizka geratu zen. Baimenarekin, zegoen lekutik jarraituko du.
+data-impex-notion-discard = Baztertu ekarritakoa
+data-impex-notion-pick = Zer ekarri nahi duzu?
+data-impex-notion-pick-sub = Lehen mailako orriak, barruko guztiarekin.
+data-impex-notion-each = Bakoitza honela iristen da
+data-impex-notion-as-section = Atala
+data-impex-notion-as-page = Orria
+data-impex-notion-new = koaderno berria
+data-impex-notion-bring = Ekarri
+data-impex-notion-bringing = Notion-etik ekartzen
+data-impex-notion-meanwhile = Hau itxi eta zurearekin jarraitu dezakezu.
+data-impex-notion-making = Koadernoa egiten…
+data-impex-notion-of = { $done } / { $total } orri
+data-impex-notion-left = { $count ->
+        [one] { $count } min inguru falta da
+       *[other] { $count } min inguru falta dira
+    }
+data-impex-notion-waiting = Konexiorik gabe: itzultzean jarraituko du.
+data-impex-notion-stopping = Gelditzen…
+data-impex-notion-stop = Gelditu
+data-impex-notion-behind = Jarraitu atzeko planoan
+data-impex-notion-halted = Notion-eko inportazioa erdizka geratu da
+data-impex-notion-halted-kept = Ekarritakoa gordeta dago: konektatu berriro Notion-ekin jarraitzeko.
+data-impex-notion-ready = { $count ->
+        [one] Notion: orri { $count } koaderno berri batean
+       *[other] Notion: { $count } orri koaderno berri batean
+    }
+data-impex-notion-see = Ikusi
+data-impex-notion-forgotten = Baimena ordenagailu honetatik ezabatu da. Notion-en ken dezakezu orain.
+data-impex-notion-not-forgotten = Baimena ezin izan da giltzatakotik ezabatu: kendu Notion-en.
+data-impex-notion-revoke = Kendu Notion-en

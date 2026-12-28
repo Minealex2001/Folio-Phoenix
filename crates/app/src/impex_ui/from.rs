@@ -79,7 +79,7 @@ impl Source {
 }
 
 /// «Conectar con Notion» can be offered (a browser cannot ask Notion).
-const CONNECT: bool = false;
+const CONNECT: bool = cfg!(not(target_arch = "wasm32"));
 
 /// The tile of a source that is not an application.
 fn plain_tile(t: &Tokens, icon: IconName) -> gpui::Div {
@@ -151,7 +151,12 @@ impl ImpexView {
     }
 
     /// A step back was taken.
-    fn left(&mut self, _cx: &mut Context<Self>) {}
+    fn left(&mut self, cx: &mut Context<Self>) {
+        if self.phase == Phase::Connect {
+            self.far_stop(cx);
+            self.far_leave(true, cx);
+        }
+    }
 
     fn pick_app(&mut self, app: Source, cx: &mut Context<Self>) {
         self.source = app;
@@ -259,7 +264,7 @@ impl ImpexView {
                 .border_color(t.border)
                 .cursor_pointer()
                 .hover(|s| s.bg(t.surface_hover))
-                .on_click(cx.listener(move |this, _, _, cx| this.go(to, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| if to == Phase::Connect { this.open_connect(cx) } else { this.go(to, cx) }))
                 .child(
                     div()
                         .flex()
@@ -273,7 +278,7 @@ impl ImpexView {
         };
         vec![
             self.heading(t, "Notion".into(), folio_i18n::tr!("data-impex-notion-how"), Some(Phase::Choose), cx),
-            way("notion-connect", folio_i18n::tr!("data-impex-notion-connect"), folio_i18n::tr!("data-impex-notion-connect-detail"), Some(folio_i18n::tr!("data-impex-notion-more")), Phase::Steps, cx),
+            way("notion-connect", folio_i18n::tr!("data-impex-notion-connect"), folio_i18n::tr!("data-impex-notion-connect-detail"), Some(folio_i18n::tr!("data-impex-notion-more")), Phase::Connect, cx),
             way("notion-zip", folio_i18n::tr!("data-impex-notion-zip"), folio_i18n::tr!("data-impex-notion-zip-detail"), None, Phase::Steps, cx),
         ]
     }

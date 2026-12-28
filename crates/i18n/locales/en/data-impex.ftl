@@ -214,3 +214,53 @@ data-impex-notion-zip-detail = No internet. Keeps the teamspaces.
 data-impex-note-new = A new notebook will be created with what you import, unencrypted (you can encrypt it later in Settings). Nothing is downloaded from the internet.
 data-impex-is-notion = Recognized as a Notion export.
 data-impex-notion-step-2 = “HTML” format, which brings more than “Markdown & CSV” (that works too). If you see “Include private pages”, turn it on.
+data-impex-notion-reads = Folio only reads: it changes nothing there.
+data-impex-notion-token-1 = Open Notion’s tokens page.
+data-impex-notion-token-2 = Press “New token”, give it a name and choose 7 days.
+data-impex-notion-token-3 = “Create token”, copy it and paste it here.
+data-impex-notion-open = Open Notion
+data-impex-notion-paste = Paste the token
+data-impex-notion-refused = Notion does not accept it. Copy all of it or create another.
+data-impex-notion-expired = Notion no longer accepts the token. Create another to go on.
+data-impex-notion-offline = Cannot reach Notion.
+data-impex-notion-disk = Could not save to disk: { $error }
+data-impex-notion-said = Notion answered with an error ({ $error }).
+data-impex-notion-nothing = That token does not reach any page.
+data-impex-notion-listing = { $count ->
+        [one] { $count } page found…
+       *[other] { $count } pages found…
+    }
+data-impex-notion-keyring = It is kept in this computer’s keychain and deleted at the end.
+data-impex-notion-memory = This computer has no keychain: the token is forgotten when Folio closes.
+data-impex-notion-owner = On the free and Business plans, by default only the owner of the workspace can create it.
+data-impex-notion-half = It was left halfway. With the token, it goes on from there.
+data-impex-notion-discard = Discard what came
+data-impex-notion-pick = What do you want to bring?
+data-impex-notion-pick-sub = The top-level pages, with everything inside.
+data-impex-notion-each = Each one comes as a
+data-impex-notion-as-section = Section
+data-impex-notion-as-page = Page
+data-impex-notion-new = new notebook
+data-impex-notion-bring = Bring
+data-impex-notion-bringing = Bringing from Notion
+data-impex-notion-meanwhile = You can close this and carry on.
+data-impex-notion-making = Making the notebook…
+data-impex-notion-of = { $done } of { $total } pages
+data-impex-notion-left = { $count ->
+        [one] about { $count } min left
+       *[other] about { $count } min left
+    }
+data-impex-notion-waiting = Offline: it goes on when it is back.
+data-impex-notion-stopping = Stopping…
+data-impex-notion-stop = Stop
+data-impex-notion-behind = Go on in the background
+data-impex-notion-halted = The import from Notion was left halfway
+data-impex-notion-halted-kept = What came is kept: connect to Notion again to go on.
+data-impex-notion-ready = { $count ->
+        [one] Notion: { $count } page in a new notebook
+       *[other] Notion: { $count } pages in a new notebook
+    }
+data-impex-notion-see = See
+data-impex-notion-forgotten = The token has been deleted from this computer. You can remove it in Notion now.
+data-impex-notion-not-forgotten = The token could not be deleted from the keychain: remove it in Notion.
+data-impex-notion-revoke = Remove it in Notion

@@ -214,3 +214,53 @@ data-impex-notion-zip-detail = Sen internet. Conserva os espazos de equipo.
 data-impex-note-new = Crearase unha libreta nova co importado, sen cifrar (podes cifrala despois en Axustes). Non se descarga nada de internet.
 data-impex-is-notion = Recoñecido como exportación de Notion.
 data-impex-notion-step-2 = Formato «HTML», que trae máis ca «Markdown y CSV» (tamén vale). Se sae «Incluir páginas privadas», actívao.
+data-impex-notion-reads = Folio só le: non cambia nada alí.
+data-impex-notion-token-1 = Abre a páxina de permisos de Notion.
+data-impex-notion-token-2 = Preme «New token», ponlle un nome e escolle 7 días.
+data-impex-notion-token-3 = «Create token», cópiao e pégao aquí.
+data-impex-notion-open = Abrir Notion
+data-impex-notion-paste = Pega o permiso
+data-impex-notion-refused = Notion non o acepta. Cópiao enteiro ou crea outro.
+data-impex-notion-expired = Notion xa non acepta o permiso. Crea outro para seguir.
+data-impex-notion-offline = Non hai conexión con Notion.
+data-impex-notion-disk = Non se puido gardar no disco: { $error }
+data-impex-notion-said = Notion contestou cun erro ({ $error }).
+data-impex-notion-nothing = Ese permiso non chega a ningunha páxina.
+data-impex-notion-listing = { $count ->
+        [one] { $count } páxina atopada…
+       *[other] { $count } páxinas atopadas…
+    }
+data-impex-notion-keyring = Gárdase no chaveiro deste equipo e bórrase ao rematar.
+data-impex-notion-memory = Este equipo non ten chaveiro: o permiso esquécese ao pechar Folio.
+data-impex-notion-owner = Nos plans gratuíto e Business, de serie só o pode crear quen é propietario do espazo.
+data-impex-notion-half = Quedou a medias. Co permiso, segue onde ía.
+data-impex-notion-discard = Descartar o traído
+data-impex-notion-pick = Que queres traer?
+data-impex-notion-pick-sub = As páxinas de primeiro nivel, con todo o de dentro.
+data-impex-notion-each = Cada unha chega como
+data-impex-notion-as-section = Sección
+data-impex-notion-as-page = Páxina
+data-impex-notion-new = libreta nova
+data-impex-notion-bring = Traer
+data-impex-notion-bringing = Traendo de Notion
+data-impex-notion-meanwhile = Podes pechar isto e seguir co teu.
+data-impex-notion-making = Facendo a libreta…
+data-impex-notion-of = { $done } de { $total } páxinas
+data-impex-notion-left = { $count ->
+        [one] queda arredor de { $count } min
+       *[other] quedan uns { $count } min
+    }
+data-impex-notion-waiting = Sen conexión: segue ao volver.
+data-impex-notion-stopping = Detendo…
+data-impex-notion-stop = Deter
+data-impex-notion-behind = Seguir en segundo plano
+data-impex-notion-halted = A importación de Notion quedou a medias
+data-impex-notion-halted-kept = O traído gárdase: volve conectar con Notion para seguir.
+data-impex-notion-ready = { $count ->
+        [one] Notion: { $count } páxina nunha libreta nova
+       *[other] Notion: { $count } páxinas nunha libreta nova
+    }
+data-impex-notion-see = Ver
+data-impex-notion-forgotten = O permiso borrouse deste equipo. En Notion xa o podes quitar.
+data-impex-notion-not-forgotten = O permiso non se puido borrar do chaveiro: quítao en Notion.
+data-impex-notion-revoke = Quitalo en Notion

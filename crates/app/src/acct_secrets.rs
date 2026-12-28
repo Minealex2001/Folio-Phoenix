@@ -121,6 +121,11 @@ pub fn best_place(notebook_encrypted: bool) -> Place {
     }
 }
 
+/// The system keyring, if there is one (`probe_keyring` must have run): for what belongs to no notebook.
+pub fn keyring() -> Option<Arc<dyn SecretStore>> {
+    (keyring_state() == KeyringState::Available).then(|| shared().keyring.clone() as Arc<dyn SecretStore>)
+}
+
 /// The store for a place. `Notebook` needs the notebook's database and writer.
 pub fn store_for(place: Place, db: &std::path::Path, writer: &WriterHandle) -> Arc<dyn SecretStore> {
     let s = shared();

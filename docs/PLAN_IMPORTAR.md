@@ -7,10 +7,10 @@ Pedido por el dueño el 2026-12-28: mejorar Notion, «el más usado», y poder i
 | 1 | ZIP «Markdown y CSV» de Notion, sin las pérdidas que tenía | Hecho (2026-12-28) |
 | 2 | ZIP en HTML de Notion | Hecho (2026-12-28), comprobado con la exportación real del dueño; es el que recomienda Folio |
 | 3 | Evernote (`.enex`) | Hecho (2026-12-28); sin probar con una exportación real |
-| 4 | Conectar con Notion por su API, sin ZIP | Sin hacer; antes, maqueta |
+| 4 | Conectar con Notion por su API, sin ZIP | Hecho (2026-12-28); probado contra un Notion de mentira, sin cuenta real |
 | 5 | Word (`.docx`, también Google Docs), Google Keep (Takeout), Trello (JSON) | Sin hacer |
 | 6 | Logseq y Roam | Sin hacer |
-| — | «¿De dónde vienes?»: pantalla con cada aplicación y cómo exportar de ella; Notas de Apple, Bear y Craft salen en Markdown y necesitan solo la guía | Sin hacer; antes, maqueta |
+| — | «¿De dónde vienes?»: pantalla con cada aplicación y cómo exportar de ella; Notas de Apple, Bear y Craft salen en Markdown y necesitan solo la guía | Hecha (2026-12-28) para Notion, OneNote, Evernote y Obsidian; las guías de Notas de Apple, Bear y Craft, sin hacer |
 
 ## 1. El ZIP de Markdown (hecho)
 
