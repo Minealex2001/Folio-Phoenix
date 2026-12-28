@@ -3370,6 +3370,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "folio-hands"
+version = "0.1.0"
+dependencies = [
+ "folio-log",
+]
+
+[[package]]
 name = "folio-i18n"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,11 @@
+[package]
+name = "folio-hands"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "What Quill does with the computer: programs, volume, power, files, a voice and its sounds"
+
+# Not for the browser. No GPUI here: the app calls it from background threads.
+[dependencies]
+folio-log.workspace = true
