@@ -36,7 +36,7 @@ fn from_nothing_to_a_server_of_ones_own() {
     h.ok("POST", "/api/own/password", json!({ "password": pw }));
     assert!(h.cookie.is_some());
     // Whoever comes later is not the owner.
-    let mut other = Home { child: Command::new("true").spawn().unwrap(), folio: h.folio.clone(), panel: h.panel.clone(), cookie: None, said: Default::default() };
+    let mut other = Home { child: Command::new("true").spawn().unwrap(), folio: h.folio.clone(), panel: h.panel.clone(), cookie: None, said: Default::default(), again: 0 };
     other.no("POST", "/api/own/password", json!({ "password": new_password() }), "conflict");
     other.no("GET", "/api/own/restorable", Value::Null, "conflict");
     other.no("POST", "/api/own/restore", json!({ "id": "x" }), "conflict");
