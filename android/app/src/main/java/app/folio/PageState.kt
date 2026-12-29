@@ -95,8 +95,17 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     /** The toggles that are shut, while the page is open. */
     var folded: Set<String> by mutableStateOf(emptySet())
         private set
-    /** Those that are seen: not what is inside a toggle that is shut. */
-    val seen by derivedStateOf { val h = hidden(lines); lines.filter { it.id !in h } }
+    /** Those that are seen: not what is inside a toggle that is shut, nor what is in a column, that its columns show. */
+    val seen by derivedStateOf { val h = hidden(lines); lines.filter { it.id !in h && it.row.lead == null } }
+
+    /** Where [l] is among those that are seen: in columns, where they are. */
+    fun placeOf(l: Line): Int {
+        val i = lines.indexOf(l)
+        return seen.indexOfLast { lines.indexOf(it) <= i }.coerceAtLeast(0)
+    }
+
+    /** The lines in the column's place that points at [lead]. */
+    fun inColumn(lead: String): List<Line> { val h = hidden(lines); return lines.filter { it.row.lead == lead && it.id !in h } }
 
     private fun hidden(all: List<Line>): Set<String> {
         if (folded.isEmpty()) return emptySet()
@@ -398,8 +407,9 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
 
     fun shift(l: Line, by: Int) {
         val i = lines.indexOf(l)
-        if (i + by !in lines.indices) return
-        lines.add(i + by, lines.removeAt(i))
+        if (i + by !in lines.indices && l.row.lead == null) return
+        // (columns and what goes past them take more than one place: it is seen once it is done)
+        if (lines.getOrNull(i + by)?.row?.lead == null && listOf(l, lines.getOrNull(i + by)).none { it == null || it.row.lead != null || it.row.kind == "column_list" }) lines.add(i + by, lines.removeAt(i))
         again = true
         act { nb.shift(id, l.id, by) }
     }
@@ -408,7 +418,7 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         l.saving?.cancel()
         val i = lines.indexOf(l)
         lines.remove(l)
-        focus = lines.getOrNull(i - 1)?.takeIf { it.row.writable }?.id
+        focus = lines.getOrNull(i - 1)?.takeIf { it.row.writable && it.row.lead == l.row.lead }?.id
         again = true
         act { nb.deleteBlock(id, l.id) }
     }
@@ -456,9 +466,9 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     fun placed(l: Line) {
         val i = lines.indexOf(l)
         // Below what is shut goes after what it has inside, and what is shut takes its own along.
-        val own = if (l.id in folded) lines.toList().let { all -> val at = was?.indexOf(l.id) ?: -1; was.orEmpty().drop(at + 1).takeWhile { w -> all.firstOrNull { it.id == w }?.let { it.row.depth > l.row.depth } == true } } else emptyList()
+        val own = if (l.id in folded || l.row.kind == "column_list") lines.toList().let { all -> val at = was?.indexOf(l.id) ?: -1; was.orEmpty().drop(at + 1).takeWhile { w -> all.firstOrNull { it.id == w }?.let { it.row.depth > l.row.depth } == true } } else emptyList()
         val rest = lines.filter { it.id != l.id && it.id !in own }
-        val h = hidden(rest)
+        val h = hidden(rest) + rest.filter { it.row.lead != null }.map { it.id }
         var j = lines.take(i).count { it.id != l.id && it.id !in own } - 1
         while (j >= 0 && j + 1 < rest.size && rest[j + 1].id in h) j++
         val after = rest.getOrNull(j)?.id
@@ -501,17 +511,26 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
 
     /** Where something is put, when what asks for it takes the cursor meanwhile. */
     var into: String? = null
+    /** The columns and the one of them where it goes, if it is in a column. */
+    var column: Pair<String, Int>? = null
+    /** The column that asks for something to be put in it. */
+    var wants by mutableStateOf<Pair<String, Int>?>(null)
 
     /** [f] puts a block called `next` after the one with the cursor, or at the end. */
     private fun put(then: (String) -> Unit = {}, stay: Boolean = false, f: (after: String?, next: String) -> Unit) {
         val at = lines.firstOrNull { it.id == into } ?: current
         into = null
+        val col = column
+        column = null
         val next = UUID.randomUUID().toString()
         val after = at?.id ?: lines.lastOrNull()?.id
         at?.let(::write)
         focus = if (stay) next else null
         again = true
-        act({ then(next) }) { f(after, next) }
+        act({ then(next) }) {
+            f(after, next)
+            col?.let { (of, i) -> nb.intoColumn(id, of, i.toUInt(), next) }
+        }
     }
 
     fun picture(bytes: ByteArray, name: String) = put { after, next -> nb.addPicture(id, after, bytes, name, next) }

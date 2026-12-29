@@ -153,7 +153,9 @@ pub fn prepare(store: &Store, ask: &Asked) -> Result<Ready> {
     for (m, blocks) in picked.iter().zip(&all) {
         let mut shown = crate::obsidian::expand_embeds(store, blocks.clone(), &mut vec![m.id.clone()]);
         shown.retain(|b| !is_blank(b));
-        let toc = shown
+        let shown_flat = shown;
+        let shown = folio_core::columns::gather(shown_flat.clone());
+        let toc = shown_flat
             .iter()
             .filter_map(|b| Some(Heading { level: heading(b)?, text: line(&inline::plain(&b.text)), id: anchor(&b.id) }))
             .filter(|h| !h.text.is_empty())
@@ -297,6 +299,8 @@ fn each_text(b: &mut Block, f: &mut dyn FnMut(&str) -> Option<String>) {
 
 fn copy_page(m: &folio_core::PageMeta, blocks: Vec<Block>, files: &mut Files, assets: &Assets) -> CopyPage {
     let mut out = Vec::with_capacity(blocks.len());
+    // Only what the columns point at keeps its name.
+    let named: HashSet<String> = blocks.iter().filter(|b| b.kind == folio_core::columns::LIST).flat_map(|b| folio_core::columns::refs(&b.text)).collect();
     for mut b in blocks {
         if b.kind == "meeting_note" {
             // As the page shows it: its name and its summary.
@@ -312,7 +316,9 @@ fn copy_page(m: &folio_core::PageMeta, blocks: Vec<Block>, files: &mut Files, as
             let a = addresses(s, &mut |a| assets.info_of(a).and_then(|i| files.attachment(i)).map(|n| format!("{FILE}{n}")).unwrap_or_default());
             links(a.as_deref().unwrap_or(s), &|p| files.pages.contains_key(p)).or(a)
         });
-        b.id = String::new();
+        if !named.contains(&b.id) {
+            b.id = String::new();
+        }
         out.push(b);
     }
     let parent = m.parent_id.clone().filter(|p| files.pages.contains_key(p) && files.pages[&m.id] > 0);

@@ -33,13 +33,14 @@ impl PageView {
     fn can_group(&self, n: usize) -> bool {
         let Some(r) = self.contiguous_selection() else { return false };
         let blocks: Vec<Block> = self.doc.blocks[r].iter().map(|b| b.to_core()).collect();
-        group_plan(&blocks, n, &mut String::new).is_some()
+        group_plan(&folio_core::columns::gather(blocks), n, &mut String::new).is_some()
     }
 
     /// The selected blocks become a columns block in their place (one undo step), selected.
     pub(crate) fn group_into_columns(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(r) = self.contiguous_selection() else { return };
         let blocks: Vec<Block> = self.doc.blocks[r.clone()].iter().map(|b| b.to_core()).collect();
+        let blocks = folio_core::columns::gather(blocks);
         let Some(cols) = group_plan(&blocks, n, &mut || composite::new_inner_id("col")) else { return };
         let depth = self.doc.blocks[r.start].depth;
         let block = Block { id: String::new(), kind: composite::COLUMNS.into(), text: cols.encode(), depth, checked: None, extra: Default::default() };
@@ -63,7 +64,7 @@ impl PageView {
         if !matches!(&self.doc.blocks[ix].kind, Kind::Other(n) if &**n == composite::COLUMNS) {
             return;
         }
-        let Some(blocks) = ungroup_blocks(&self.doc.blocks[ix].source) else { return };
+        let Some(blocks) = self.doc.whole_columns(ix).and_then(|b| ungroup_blocks(&b.text)) else { return };
         let depth = self.doc.blocks[ix].depth;
         if self.editing.is_some() {
             self.end_editing(None, cx);
@@ -71,7 +72,7 @@ impl PageView {
         let old = self.visible_uids();
         let now = self.now_ms();
         self.doc.history.seal();
-        let Some((_, range)) = self.doc.insert_copies(ix, 1, &blocks, depth, now) else { return };
+        let Some((_, range)) = self.doc.insert_copies(ix, self.doc.subtree_end(ix) - ix, &blocks, depth, now) else { return };
         self.doc.history.seal();
         self.sync_rows(&old);
         self.content_changed(cx);
@@ -86,7 +87,7 @@ impl PageView {
         let is_columns = self.doc.index_of(uid).is_some_and(|ix| matches!(&self.doc.blocks[ix].kind, Kind::Other(n) if &**n == composite::COLUMNS));
         if group && self.sel_block_count() >= 2 && self.contiguous_selection().is_some() {
             menu = menu.entry(MenuSeparator);
-            for n in [2usize, 3] {
+            for n in 2..=4usize {
                 let ok = self.can_group(n);
                 menu = menu.entry(
                     MenuItem::new(tr!("editor-blocks-group-columns", n = n as i64)).icon(IconName::PanelLeft).disabled(!ok).on_click(cx.listener(move |this, _, window, cx| {
@@ -133,7 +134,8 @@ mod tests {
         assert_eq!(c.columns.iter().map(|c| c.blocks.len()).collect::<Vec<_>>(), [2, 2, 1]);
         assert_eq!(c.columns[2].blocks[0].text, "");
         assert!(group_plan(&sel[..2], 3, &mut ids()).is_none(), "fewer blocks than columns");
-        assert!(group_plan(&[b("paragraph", "x"), b("database", "y")], 2, &mut ids()).is_none(), "a table does not go in a column");
+        let c = group_plan(&[b("paragraph", "x"), b("database", "y")], 2, &mut ids()).unwrap();
+        assert_eq!(c.columns[1].blocks[0].kind, "database");
     }
 
     #[test]

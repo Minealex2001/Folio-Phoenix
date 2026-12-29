@@ -2,8 +2,8 @@
 //! (`template_button`). Same JSON as the old app (`folio_columns_data.dart`,
 //! `folio_template_button_data.dart`), so notebooks round-trip in both directions:
 //!
-//! * columns: `{"v":2,"columns":[{"blocks":[Block…]}, …]}`, 2 or 3 columns, at least one block in
-//!   each, the ids of the inner blocks unique (repaired when loading);
+//! * columns: `{"v":2,"columns":[{"blocks":[Block…],"width":0.4}, …]}`, 2 to 6 columns (3 in the old app), at least one
+//!   block in each, the ids of the inner blocks unique (repaired when loading);
 //! * template button: `{"v":1,"label":"…","blocks":[Block…]}`.
 //!
 //! The inner blocks use the page's block JSON (`folio_core::Block`). Keys this code does not know
@@ -17,8 +17,9 @@ use serde_json::{Map, Value};
 pub const COLUMNS: &str = "column_list";
 pub const TEMPLATE: &str = "template_button";
 
-/// Kinds a column may hold (the old app's `_allowedTypes`, in its menu order).
-pub const COLUMN_KINDS: [&str; 12] = ["paragraph", "h1", "h2", "h3", "bullet", "numbered", "todo", "quote", "callout", "code", "equation", "divider"];
+/// Kinds written in a column's own text (the old app's `_allowedTypes`, in its menu order). The others are blocks of
+/// the page it points at (`folio_core::columns`).
+pub use folio_core::columns::{WRITTEN as COLUMN_KINDS, canonical};
 
 /// Label of a template button with no label (the old app's Spanish default).
 pub const DEFAULT_LABEL: &str = "Plantilla";
@@ -29,9 +30,9 @@ pub fn is_composite(kind: &str) -> bool {
     kind == COLUMNS || kind == TEMPLATE
 }
 
-/// Whether a column may hold a block of kind `kind` (older spellings included).
+/// Whether a column holds blocks of kind `kind` in its own text (older spellings included).
 pub fn column_kind_ok(kind: &str) -> bool {
-    column_kind_written(kind) || kind == "image"
+    folio_core::columns::written(kind)
 }
 
 /// Those of them made by writing: a picture gets in already made.
@@ -67,19 +68,6 @@ pub fn rewrite_media(text: &str, f: &mut dyn FnMut(&str) -> String) -> String {
     if any { v.to_string() } else { text.to_string() }
 }
 
-/// The canonical spelling of the kinds the old app also wrote differently.
-pub fn canonical(kind: &str) -> &str {
-    match kind {
-        "text" => "paragraph",
-        "heading1" => "h1",
-        "heading2" => "h2",
-        "heading3" => "h3",
-        "bulleted" => "bullet",
-        "checkbox" => "todo",
-        k => k,
-    }
-}
-
 /// A new inner block (id from `id`).
 pub fn inner_block(id: String, kind: &str, text: &str) -> Block {
     Block { id, kind: kind.into(), text: text.into(), depth: 0, checked: (kind == "todo").then_some(false), extra: Map::new() }
@@ -98,7 +86,8 @@ pub fn dedupe_ids<'a>(lists: impl IntoIterator<Item = &'a mut Vec<Block>>, fresh
         for b in list.iter_mut() {
             if b.id.is_empty() || !seen.insert(b.id.clone()) {
                 let mut id = fresh();
-                while seen.contains(&id) {
+                // (who only reads it gives empty ones: they stay)
+                while !id.is_empty() && seen.contains(&id) {
                     id = fresh();
                 }
                 seen.insert(id.clone());
@@ -136,7 +125,9 @@ pub struct Columns {
 }
 
 pub const MIN_COLUMNS: usize = 2;
-pub const MAX_COLUMNS: usize = 3;
+pub const MAX_COLUMNS: usize = 6;
+/// The narrowest a column gets, as a share of the whole.
+pub const MIN_SHARE: f32 = 0.1;
 
 impl Columns {
     pub fn empty(fresh: &mut dyn FnMut() -> String) -> Self {
@@ -145,7 +136,7 @@ impl Columns {
 
     /// The old app's `tryParse`: `None` for blank or non-object text; an empty list gives two empty
     /// columns; a non-object entry becomes a paragraph with its text; one column gets an empty second,
-    /// more than three are cut to three; empty columns get an empty paragraph; ids are made unique.
+    /// more than the most are cut; empty columns get an empty paragraph; ids are made unique.
     pub fn parse(raw: &str, fresh: &mut dyn FnMut() -> String) -> Option<Self> {
         if raw.trim().is_empty() {
             return None;
@@ -218,7 +209,12 @@ impl Columns {
         Value::Object(m).to_string()
     }
 
-    /// A third column (no-op at three).
+    /// The share of the width each column takes; they add up to one.
+    pub fn shares(&self) -> Vec<f32> {
+        shares(self.columns.iter().map(|c| c.extra.get("width").and_then(Value::as_f64)))
+    }
+
+    /// One more column (no-op at the most there can be).
     pub fn add_column(&mut self, fresh: &mut dyn FnMut() -> String) -> bool {
         if self.columns.len() >= MAX_COLUMNS {
             return false;
@@ -240,6 +236,29 @@ impl Columns {
     pub fn all_blocks(&self) -> impl Iterator<Item = &Block> {
         self.columns.iter().flat_map(|c| c.blocks.iter())
     }
+}
+
+/// The widths written in the columns as shares: one that says nothing takes an equal part.
+pub fn shares(written: impl Iterator<Item = Option<f64>>) -> Vec<f32> {
+    let all: Vec<Option<f32>> = written.map(|w| w.map(|w| w as f32).filter(|w| w.is_finite() && *w > 0.)).collect();
+    let even = 1. / all.len().max(1) as f32;
+    let all: Vec<f32> = all.iter().map(|w| w.unwrap_or(even)).collect();
+    let sum: f32 = all.iter().sum();
+    let all: Vec<f32> = all.iter().map(|w| (w / sum).max(MIN_SHARE)).collect();
+    let sum: f32 = all.iter().sum();
+    all.iter().map(|w| w / sum).collect()
+}
+
+/// The shares after dragging the edge between `i` and the next one by `by` (a share too).
+pub fn drag_edge(shares: &[f32], i: usize, by: f32) -> Vec<f32> {
+    let mut s = shares.to_vec();
+    if i + 1 < s.len() {
+        let both = s[i] + s[i + 1];
+        let low = MIN_SHARE.min(both / 2.);
+        s[i] = (s[i] + by).clamp(low, both - low);
+        s[i + 1] = both - s[i];
+    }
+    s
 }
 
 // ------------------------------------------------------------------ template button
@@ -365,6 +384,8 @@ pub fn inner_lines(blocks: &[Block]) -> Vec<String> {
     let mut num = 0;
     blocks
         .iter()
+        // (a block of the page says itself after the columns)
+        .filter(|b| b.kind != folio_core::columns::REF)
         .map(|b| {
             num = if canonical(&b.kind) == "numbered" { num + 1 } else { 0 };
             inner_line(b, num)
@@ -374,22 +395,29 @@ pub fn inner_lines(blocks: &[Block]) -> Vec<String> {
 
 /// Split `blocks` (the selected ones, in page order) into `n` columns as the old app does:
 /// consecutive runs of `ceil(len / n)` blocks, an empty paragraph in a column left without any.
-/// `None` when they cannot go into columns (fewer than `n`, or a kind a column does not hold).
+/// A block and those under it stay together, whole: `folio_core::columns::scatter` takes out those that are not
+/// written in a column. `None` when there are fewer than `n`.
 pub fn group_plan(blocks: &[Block], n: usize, fresh: &mut dyn FnMut() -> String) -> Option<Columns> {
-    if !(MIN_COLUMNS..=MAX_COLUMNS).contains(&n) || blocks.len() < n {
-        return None;
-    }
-    if !blocks.iter().all(|b| column_kind_ok(&b.kind)) {
-        return None;
-    }
-    let per = blocks.len().div_ceil(n);
-    let mut columns = Vec::new();
-    for i in 0..n {
-        let mut part: Vec<Block> = blocks.iter().skip(i * per).take(per).cloned().collect();
-        for b in &mut part {
-            b.depth = 0;
+    let base = blocks.iter().map(|b| b.depth).min()?;
+    let mut groups: Vec<Vec<Block>> = Vec::new();
+    for b in blocks {
+        let mut b = b.clone();
+        b.depth -= base;
+        if column_kind_ok(&b.kind) {
             b.extra.remove("syncGroupId");
         }
+        match groups.last_mut() {
+            Some(g) if b.depth > g[0].depth => g.push(b),
+            _ => groups.push(vec![b]),
+        }
+    }
+    if !(MIN_COLUMNS..=MAX_COLUMNS).contains(&n) || groups.len() < n {
+        return None;
+    }
+    let per = groups.len().div_ceil(n);
+    let mut columns = Vec::new();
+    for i in 0..n {
+        let part: Vec<Block> = groups.iter().skip(i * per).take(per).flatten().cloned().collect();
         if part.is_empty() {
             columns.push(Column::empty(fresh));
         } else {
@@ -401,7 +429,7 @@ pub fn group_plan(blocks: &[Block], n: usize, fresh: &mut dyn FnMut() -> String)
     Some(c)
 }
 
-/// The blocks of a columns block, column after column (the old app's `ungroupColumnsBlock`);
+/// The blocks of a columns block (whole: see `folio_core::columns::gather`), column after column (the old app's `ungroupColumnsBlock`);
 /// empty columns' lone empty paragraph is left out. `None` for text that is not columns.
 pub fn ungroup_blocks(source: &str) -> Option<Vec<Block>> {
     let c = Columns::parse(source, &mut String::new)?;
@@ -431,6 +459,12 @@ mod tests {
     }
 
     #[test]
+    fn blocks_without_a_name_are_read() {
+        let c = r#"{"v":2,"columns":[{"blocks":[{"type":"block","ref":"x"},{"type":"block","ref":"y"}]},{"blocks":[]}]}"#;
+        assert_eq!(Columns::load(c, &mut String::new).columns[0].blocks.len(), 2);
+    }
+
+    #[test]
     fn pictures_go_in_columns() {
         let c = r#"{"v":2,"columns":[{"blocks":[{"id":"a","type":"image","text":"1.png"}]},{"blocks":[{"id":"b","type":"image","text":"Un pie","url":"2.png"},{"id":"c","type":"paragraph","text":"image"}]}]}"#;
         let new = rewrite_media(c, &mut |u| format!("attachments/{u}"));
@@ -440,6 +474,9 @@ mod tests {
         assert_eq!(word_count(COLUMNS, c), 3);
         assert_eq!(inner_lines(&v.columns[1].blocks), ["![Un pie](attachments/2.png)", "image"]);
         assert!(column_kind_ok("image") && !column_kind_written("image") && !column_kind_ok("database"));
+        assert_eq!(shares([Some(0.25), Some(0.75)].into_iter()), [0.25, 0.75]);
+        assert_eq!(shares([None, None].into_iter()), [0.5, 0.5]);
+        assert!(drag_edge(&[0.5, 0.5], 0, 0.9)[1] < 0.11);
     }
 
     fn ids() -> impl FnMut() -> String {
@@ -471,8 +508,8 @@ mod tests {
         let one = Columns::parse(r#"{"columns":[{"blocks":[]}]}"#, &mut ids()).unwrap();
         assert_eq!(one.columns.len(), 2);
         assert!(one.columns.iter().all(|c| c.blocks.len() == 1 && c.blocks[0].kind == "paragraph"));
-        let four = Columns::parse(r#"{"columns":["a","b","c","d"]}"#, &mut ids()).unwrap();
-        assert_eq!(four.columns.len(), 3);
+        let four = Columns::parse(r#"{"columns":["a","b","c","d","e","f","g"]}"#, &mut ids()).unwrap();
+        assert_eq!(four.columns.len(), MAX_COLUMNS);
         assert_eq!(four.columns[2].blocks[0].text, "c");
         assert_eq!(Columns::parse(r#"{"columns":[]}"#, &mut ids()).unwrap().columns.len(), 2);
         assert!(Columns::parse("", &mut ids()).is_none());
@@ -502,15 +539,17 @@ mod tests {
     }
 
     #[test]
-    fn adding_and_removing_columns_keeps_two_to_three() {
+    fn adding_and_removing_columns_keeps_the_limits() {
         let mut f = ids();
         let mut c = Columns::empty(&mut f);
         assert!(!c.remove_column(0));
-        assert!(c.add_column(&mut f));
+        for _ in 2..MAX_COLUMNS {
+            assert!(c.add_column(&mut f));
+        }
         assert!(!c.add_column(&mut f));
-        assert_eq!(c.columns.len(), 3);
+        assert_eq!(c.columns.len(), MAX_COLUMNS);
         assert!(c.remove_column(1));
-        assert_eq!(c.columns.len(), 2);
+        assert_eq!(c.columns.len(), MAX_COLUMNS - 1);
     }
 
     #[test]
@@ -566,6 +605,32 @@ mod tests {
         assert_eq!(back.len(), 2, "{md}");
         assert_eq!((back[0].kind.as_str(), back[0].text.as_str()), (COLUMNS, cols));
         assert_eq!((back[1].kind.as_str(), back[1].text.as_str()), (TEMPLATE, tpl.as_str()));
+    }
+
+    #[test]
+    fn a_table_in_a_column_travels_whole() {
+        let blk = |id: &str, kind: &str, text: &str, depth: u32| Block { id: id.into(), kind: kind.into(), text: text.into(), depth, checked: None, extra: Map::new() };
+        let cols = r#"{"v":2,"columns":[{"width":0.7,"blocks":[{"id":"a","type":"h2","text":"Izquierda"},{"id":"r","type":"block","ref":"t"}]},{"width":0.3,"blocks":[{"id":"c","type":"paragraph","text":"der"}]}]}"#;
+        let page = vec![blk("l", COLUMNS, cols, 0), blk("t", "table", r#"{"v":1,"cols":2,"cells":["uno","dos"]}"#, 1), blk("p", "toggle", "Pliega", 1), blk("q", "paragraph", "hondo", 2)];
+        let whole = folio_core::columns::gather(page);
+        assert_eq!(whole.len(), 1);
+        let md = crate::mdout::render(&whole, &mut NoLinks);
+        assert!(md.contains("| uno | dos |") && md.contains("hondo"), "{md}");
+        let back = crate::mdin::parse(&md, &mut std::collections::HashMap::<String, String>::new()).blocks;
+        assert_eq!(back.iter().map(|b| (b.kind.as_str(), b.depth)).collect::<Vec<_>>(), [(COLUMNS, 0), ("table", 1), ("toggle", 1), ("paragraph", 2)], "{md}");
+        assert_eq!(folio_core::columns::refs(&back[0].text), [back[1].id.clone(), back[2].id.clone()]);
+        assert_eq!(Columns::parse(&back[0].text, &mut ids()).unwrap().shares(), [0.7, 0.3]);
+
+        // Copied to a new page, the columns point at the blocks of that page.
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = folio_store::Store::create(dir.path().join("a.folio"), folio_store::StoreOptions::default()).unwrap();
+        s.insert_pages(&[folio_store::NewPage { id: "p".into(), parent: None, title: "P".into(), emoji: None, extra: Map::new(), blocks: whole, attachment_refs: Vec::new() }], &|| false).unwrap();
+        let (a, new) = (s.load_blocks("p").unwrap(), s.duplicate_page("p", false, "Q").unwrap());
+        let b = s.load_blocks(&new).unwrap();
+        for l in [&a, &b] {
+            assert_eq!(folio_core::columns::refs(&l[0].text), [l[1].id.clone(), l[2].id.clone()]);
+        }
+        assert!(a[1].id != b[1].id && b.len() == 4);
     }
 
     #[test]

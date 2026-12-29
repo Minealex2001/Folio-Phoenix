@@ -3726,6 +3726,15 @@ class Pictures {
         rest(2500)
         snap("inner-sheet")
         assertEquals(listOf("A favor", "Ahorra agua", "Y tiempo"), with { nb.inside(page, "cols") }.lists[0].map { it.text })
+        // Any block goes in a column, and it is asked for from its sheet.
+        screen.onNodeWithText(tr("mobile-insert")).performClick()
+        rest(1500)
+        screen.onAllNodesWithText(tr("shell-ext-cmd-chart-label")).onFirst().performClick()
+        repeat(60) { if (with { nb.inside(page, "cols") }.lists[0].last().kind == "database") return@repeat; rest(200) }
+        assertEquals("database", with { nb.inside(page, "cols") }.lists[0].last().kind)
+        screen.runOnUiThread { phone.goBack() }
+        rest(2500)
+        snap("inner-chart")
     }
 
     /** What joins the pages of a notebook. */
@@ -4373,6 +4382,22 @@ class Pictures {
         window(1280, 800)
         assertEquals(Shape.Side, phone.shape)
         snap("wide-home")
+        // The columns, side by side.
+        val aside = runBlocking { withContext(app.calls) {
+            nb.createPage(null, "Gastos del huerto").also { p ->
+                nb.add(p, null, "column_list", "", null, "cols")
+                val b = nb.inside(p, "cols").lists[0][0].id
+                nb.innerAct(p, "cols", InnerAct.Write(0u, b, "", "Lo que falta por comprar antes de la primavera"))
+                nb.innerAct(p, "cols", InnerAct.Widths(listOf(.35f, .65f)))
+                nb.add(p, "cols", "table", "", null, "grid"); nb.intoColumn(p, "cols", 1u, "grid")
+                nb.add(p, "cols", "paragraph", "Debajo de las columnas", null, "after")
+            }
+        } }
+        ui { phone.go(Place.Page(aside)) }
+        rest(3000)
+        snap("wide-columns")
+        ui { phone.goBack() }
+        rest(1500)
         ui { phone.section = 1 }
         snap("wide-tasks")
         ui { phone.section = 2 }

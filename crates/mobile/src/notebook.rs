@@ -557,7 +557,7 @@ impl Notebook {
     }
 
     pub fn delete_block(&self, page: String, block: String) -> Result<()> {
-        self.change(&page, None, |s| s.delete_block(&page, &block).map(|_| ()))
+        self.change(&page, None, |s| crate::more::remove(s, &page, &[block]))
     }
 
     /// A block called `id` after `after`, or at the end.

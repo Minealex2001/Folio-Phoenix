@@ -350,7 +350,22 @@ fn stored_text(b: &Block, rw: &mut Rewrites) -> String {
         "drive" => crate::drive::rewrite_urls(&b.text, &mut |u| rw.address(u)),
         k if crate::composite::is_composite(k) => {
             let t = crate::composite::rewrite_media(&b.text, &mut |u| rw.address(u));
-            rw.text(&t)
+            let Ok(mut v) = serde_json::from_str::<Value>(&t) else { return rw.text(&t) };
+            // The blocks that are in a column whole: each as it would be written in the page.
+            let mut any = false;
+            for b in v.get_mut("columns").and_then(Value::as_array_mut).into_iter().flatten().filter_map(|c| c.get_mut("blocks")?.as_array_mut()).flatten() {
+                if b["type"].as_str().is_none_or(crate::composite::column_kind_ok) {
+                    continue;
+                }
+                let Ok(mut whole) = serde_json::from_value::<Block>(b.clone()) else { continue };
+                whole.text = stored_text(&whole, rw);
+                if let Some(u) = whole.extra.get("url").and_then(Value::as_str).map(str::to_string) {
+                    whole.extra.insert("url".into(), Value::String(rw.address(&u)));
+                }
+                *b = serde_json::to_value(&whole).unwrap_or(Value::Null);
+                any = true;
+            }
+            if any { v.to_string() } else { rw.text(&t) }
         }
         _ => rw.text(&b.text),
     }

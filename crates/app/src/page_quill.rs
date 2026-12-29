@@ -359,8 +359,12 @@ impl PageView {
 
     /// The selected blocks Quill can work on: a run of text blocks without gaps (None otherwise).
     pub(crate) fn quill_sel_blocks(&self) -> Option<Vec<usize>> {
-        let picked: Vec<usize> = self.visible.iter().copied().filter(|&i| self.is_selected(i)).collect();
-        let contiguous = picked.windows(2).all(|w| self.visible_pos(w[1]) == self.visible_pos(w[0]).map(|p| p + 1));
+        let picked: Vec<usize> = self.shown.iter().copied().filter(|&i| self.is_selected(i)).collect();
+        let contiguous = picked.first().is_some_and(|&f| {
+            let all = self.neighbours(f);
+            let from = all.binary_search(&f).unwrap_or(0);
+            all[from..].starts_with(&picked)
+        });
         (!picked.is_empty() && contiguous && picked.iter().all(|&i| self.doc.blocks[i].kind.is_text())).then_some(picked)
     }
 
@@ -601,7 +605,7 @@ impl PageView {
         let mut items = Vec::new();
         let mut texts = Vec::new();
         if matches!(target, Target::Page) {
-            for &i in &self.visible {
+            for &i in &self.shown {
                 let b = &self.doc.blocks[i];
                 if b.kind.is_text() && !b.source.trim().is_empty() && b.extra.get(MARK) != Some(&Value::Bool(true)) {
                     items.push(b.uid);

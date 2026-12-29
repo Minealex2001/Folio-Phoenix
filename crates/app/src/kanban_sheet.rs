@@ -316,7 +316,7 @@ impl BoardView {
                 }
             }
             CompositeEvent::Resized | CompositeEvent::Focused => cx.notify(),
-            CompositeEvent::Insert(_) | CompositeEvent::Leave { .. } | CompositeEvent::ReadOnly => {}
+            CompositeEvent::Insert(_) | CompositeEvent::Leave { .. } | CompositeEvent::Enter { .. } | CompositeEvent::Make { .. } | CompositeEvent::Scatter(_) | CompositeEvent::ReadOnly => {}
         }));
         let sub_new = cx.new(|cx| TextArea::new("kb-sheet-subnew", &folio_i18n::tr!("views-kanban-subtask-ph"), cx).max_chars(200));
         subs.push(cx.subscribe(&sub_new, move |this, f, ev: &FieldEvent, cx| match ev {

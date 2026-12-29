@@ -40,7 +40,7 @@ a{color:var(--accent)}a.mention{text-decoration:none;border-bottom:1px solid var
 mark{color:inherit;border-radius:3px;padding:0 .1em}.hl-yellow{background:#fff3a3}.hl-green{background:#bbfabb}.hl-pink{background:#ffb8eb}.hl-blue{background:#adccff}.hl-orange{background:#ffb86c}
 figure{margin:0}figure.canvas{margin:.6em 0}figure.canvas svg{max-width:100%;height:auto;border:1px solid #e3e6e1;border-radius:8px}
 .drawn{margin:.8em 0;text-align:center}.drawn img{max-width:100%;height:auto;display:inline;margin:0}
-.cols{display:flex;gap:1.5em;align-items:flex-start}.col{flex:1;min-width:0}
+.cols{display:flex;gap:1.5em;align-items:flex-start}.col{flex:1;min-width:0}.w1{flex:1}.w2{flex:2}.w3{flex:3}.w4{flex:4}.w5{flex:5}.w6{flex:6}.w7{flex:7}.w8{flex:8}.w9{flex:9}.w10{flex:10}.w11{flex:11}.w12{flex:12}@media(max-width:600px){.cols{display:block}}
 .template{border:1px dashed #b9b6a8;border-radius:8px;padding:.6em 1em;margin:.6em 0}
 @media print{body{background:#fff}main{padding:0}a{color:var(--ink)}}
 "#;
@@ -207,8 +207,9 @@ fn composite_html(b: &Block, links: &mut PageLinks) -> String {
     if b.kind == composite::COLUMNS {
         let c = Columns::load(&b.text, &mut String::new);
         let mut h = String::from("<div class=\"cols\">");
-        for col in &c.columns {
-            h.push_str(&format!("<div class=\"col\">\n{}</div>", blocks_html(&col.blocks, links)));
+        // In twelfths: a published page takes no styles of its own.
+        for (col, share) in c.columns.iter().zip(c.shares()) {
+            h.push_str(&format!("<div class=\"col w{}\">\n{}</div>", ((share * 12.).round() as u32).clamp(1, 12), blocks_html(&col.blocks, links)));
         }
         h.push_str("</div>");
         return h;

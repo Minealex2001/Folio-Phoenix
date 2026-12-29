@@ -33,7 +33,7 @@ pub(crate) struct Text {
 }
 
 pub(crate) fn read(md: &str, page: &str, world: &mut dyn World) -> Text {
-    let mut r = Reader { world, page, notes: Tally::default(), talks: Vec::new(), columns: 0 };
+    let mut r = Reader { world, page, notes: Tally::default(), talks: Vec::new() };
     let mut blocks = Blocks::default();
     r.blocks(&md.replace("\r\n", "\n"), 0, &mut blocks);
     Text { blocks, notes: r.notes, talks: r.talks }
@@ -258,8 +258,6 @@ struct Reader<'a> {
     page: &'a str,
     notes: Tally,
     talks: Vec<(String, String)>,
-    /// Inside columns, which hold little.
-    columns: usize,
 }
 
 /// Tags that are part of a line.
@@ -640,16 +638,14 @@ impl Reader<'_> {
                 self.lines("callout", inner, depth, extra, out);
             }
             "columns" => {
-                self.columns += 1;
                 let columns = Self::within(inner, "column")
                     .into_iter()
-                    .map(|(_, inner)| {
+                    .map(|(t, inner)| {
                         let mut c = Blocks::default();
                         self.blocks(&inner, 0, &mut c);
-                        c
+                        (t.attr("ratio").or(t.attr("width")).and_then(|w| w.trim_end_matches('%').parse::<f64>().ok()).map(|w| w / 100.), c)
                     })
                     .collect();
-                self.columns -= 1;
                 out.columns(columns, depth, &mut self.notes, self.page);
             }
             "tabs" => {
@@ -710,7 +706,7 @@ impl Reader<'_> {
             "database" => {
                 let url = t.attr("url").unwrap_or("");
                 let of = [t.attr("data-source-url"), Some(url)].into_iter().flatten().filter_map(id_of).collect::<Vec<_>>();
-                let here = t.attr("inline") != Some("false") && self.columns == 0;
+                let here = t.attr("inline") != Some("false");
                 if here && let Some(b) = of.iter().find_map(|id| self.world.database(id)) {
                     for mut b in b.0 {
                         if depth > 0 {
@@ -1050,10 +1046,11 @@ mod tests {
         assert_eq!(crate::table::parse(&t[0].1), [["a", "**b**"], ["", "d"]]);
         let c = got("<columns>\n<column ratio=\"50\">\nizq\n</column>\n<column ratio=\"50\">\n## der\n</column>\n</columns>");
         assert_eq!(c[0].0, "column_list");
-        // What a column of Folio cannot hold goes out of them.
-        is(&format!("<columns><column>\na\n</column><column>\n<database url=\"https://www.notion.so/{P}\" inline=\"true\">DB</database>\n</column></columns>").replace("<columns><column>\na\n</column><column>\n<database", "<p>\nx\n</p>\n<columns><column><toggle>t</toggle></column><column>\n<database"), &[
-            ("paragraph", "x", 0), ("toggle", "t", 0), ("paragraph", &format!("[DB](folio://open/{P})"), 0),
-        ]);
+        // Any block, and the width of each.
+        let c = got(&format!("<columns><column ratio=\"30\">\n<toggle>t</toggle>\n</column><column ratio=\"70\">\n<database url=\"https://www.notion.so/{D}\" data-source-url=\"collection://{D}\" inline=\"true\">DB</database>\n</column><column></column></columns>"));
+        let v: serde_json::Value = serde_json::from_str(&c[0].1).unwrap();
+        assert_eq!((&v["columns"][0]["width"], &v["columns"][0]["blocks"][0]["type"], &v["columns"][1]["blocks"][0]["type"]), (&json!(0.3), &json!("toggle"), &json!("database")));
+        assert_eq!(v["columns"].as_array().unwrap().len(), 3, "an empty one leaves its room");
     }
 
     #[test]

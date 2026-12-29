@@ -12,7 +12,9 @@
 //! edited. Read-only inner blocks are drawn with the page's inline renderer (`blocks::rich_text`).
 
 use folio_i18n::tr;
+use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 use web_time::Instant;
 
 use folio_core::Block;
@@ -23,8 +25,8 @@ use folio_ui::prelude::Menu;
 use folio_ui::primitives::{Checkbox, IconButton};
 use folio_ui::{Icon, IconName, tokens};
 use gpui::{
-    AnimationExt, AnyElement, AppContext, Context, Entity, EventEmitter, FontWeight, IntoElement, MouseButton, ParentElement, Pixels,
-    Point, Render, SharedString, Styled, StyledText, Subscription, TextLayout, Window, div, prelude::*, px,
+    AnimationExt, AnyElement, App, AppContext, Bounds, Context, Entity, EventEmitter, FontWeight, IntoElement, MouseButton, ParentElement, Pixels,
+    Point, Render, SharedString, Styled, StyledText, Subscription, TextLayout, WeakEntity, Window, canvas, div, prelude::*, px,
 };
 use serde_json::{Map, Value};
 
@@ -102,8 +104,15 @@ pub enum CompositeEvent {
     Focused,
     /// A link of the text was followed (`new_tab`: with Ctrl).
     Follow { url: String, new_tab: bool },
+    /// The block's text is now this, with whole blocks in it that go in the page.
+    Scatter(String),
     /// Escape: back to the page.
     Done,
+    /// The caret goes to the block of the page the column points at with `id`.
+    Enter { id: String, nav: Nav },
+    /// The command `command` of the `/` menu makes a block of the page at that place of the column. `json`: what the
+    /// columns say meanwhile.
+    Make { json: String, col: usize, at: usize, command: &'static str },
     /// The caret left the first (`up`) or last inner block: go to the page block before / after.
     Leave { up: bool, x: Option<Pixels> },
 }
@@ -135,7 +144,43 @@ fn code_like(b: &DocBlock) -> bool {
     matches!(b.kind, Kind::Code { .. }) || type_name(b) == "equation"
 }
 
-/// Blocks pasted into a column: the kinds a column holds (toggles become paragraphs; others are left out).
+/// The block of the page an entry of a column points at.
+fn pointed(b: &DocBlock) -> Option<&str> {
+    folio_core::columns::of_ref(&b.type_name, &b.extra)
+}
+
+/// Where a block let go over a column would be.
+#[derive(Clone, Copy, Debug)]
+pub struct ColumnDrop {
+    pub col: usize,
+    pub at: usize,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+}
+
+/// Where the columns and their entries were drawn last.
+#[derive(Default)]
+struct Places {
+    cols: Vec<Bounds<Pixels>>,
+    rows: std::collections::HashMap<(usize, usize), Bounds<Pixels>>,
+}
+
+/// The edge between two columns, being dragged.
+struct EdgeDrag {
+    ix: usize,
+    from: f32,
+    width: f32,
+    start: Vec<f32>,
+    now: Vec<f32>,
+}
+
+/// The space between two columns, where they are stretched.
+const GUTTER: f32 = 16.;
+/// Columns with less room than this go one below another.
+const NARROW: f32 = 560.;
+
+/// Blocks pasted into a description or a page inside another: the kinds it can write (toggles become paragraphs; others are left out).
 pub fn column_paste(items: &[Block]) -> Vec<Block> {
     items
         .iter()
@@ -193,6 +238,10 @@ pub struct CompositeView {
     other_note: &'static str,
     /// Height of the clickable strip under a document (a new line goes there).
     below_h: f32,
+    /// The page these columns are in, and their block: it draws those of its blocks that go in a column.
+    host: Option<(WeakEntity<PageView>, u64)>,
+    places: Rc<RefCell<Places>>,
+    edge: Option<EdgeDrag>,
     _subs: Vec<Subscription>,
 }
 
@@ -246,6 +295,9 @@ impl CompositeView {
             pictures: Default::default(),
             other_note: folio_i18n::tr_static!("editor-blocks-inserted-as-is"),
             below_h: 40.,
+            host: None,
+            places: Default::default(),
+            edge: None,
             _subs: subs,
         };
         v.load(&source, cx);
@@ -625,7 +677,8 @@ impl CompositeView {
     fn navigate(&mut self, l: usize, ix: usize, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
         let d = &self.lists[l];
         let up = matches!(nav, Nav::Up(_) | Nav::Left);
-        let target = if up { (0..ix).rev().find(|&i| editable(&d.blocks[i])) } else { (ix + 1..d.blocks.len()).find(|&i| editable(&d.blocks[i])) };
+        let ok = |i: &usize| editable(&d.blocks[*i]) || pointed(&d.blocks[*i]).is_some();
+        let target = if up { (0..ix).rev().find(ok) } else { (ix + 1..d.blocks.len()).find(ok) };
         let Some(t) = target else {
             let x = match nav {
                 Nav::Up(x) | Nav::Down(x) => Some(x),
@@ -638,6 +691,11 @@ impl CompositeView {
             cx.emit(CompositeEvent::Leave { up, x });
             return;
         };
+        if let Some(id) = pointed(&d.blocks[t]).map(str::to_string) {
+            self.stop_editing(cx);
+            cx.emit(CompositeEvent::Enter { id, nav });
+            return;
+        }
         let (uid, len) = (d.blocks[t].uid, d.blocks[t].source.len());
         let sel = if matches!(nav, Nav::Left) { len..len } else { 0..0 };
         self.start_inner(l, uid, sel, false, window, cx);
@@ -651,10 +709,121 @@ impl CompositeView {
         }
     }
 
+    /// Column and entry of the block of the page `id`.
+    pub(crate) fn place_of(&self, id: &str) -> Option<(usize, usize)> {
+        self.lists.iter().enumerate().find_map(|(l, d)| Some((l, d.blocks.iter().position(|b| pointed(b) == Some(id))?)))
+    }
+
+    pub(crate) fn navigate_from(&mut self, id: &str, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((l, ix)) = self.place_of(id) {
+            self.navigate(l, ix, nav, window, cx);
+        }
+    }
+
+    /// The caret to what is where something just went: above it, or else there.
+    pub(crate) fn focus_near(&mut self, (l, ix): (usize, usize), window: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = self.lists.get(l) else { return };
+        let ok = |i: &usize| editable(&d.blocks[*i]) || pointed(&d.blocks[*i]).is_some();
+        let n = d.blocks.len();
+        let Some(i) = (0..ix.min(n)).rev().find(ok).or_else(|| (ix.min(n)..n).find(ok)) else { return };
+        let b = &d.blocks[i];
+        match pointed(b).map(str::to_string) {
+            Some(id) => cx.emit(CompositeEvent::Enter { id, nav: Nav::Left }),
+            None => {
+                let (uid, len) = (b.uid, b.source.len());
+                self.start_inner(l, uid, len..len, false, window, cx);
+            }
+        }
+    }
+
+    pub(crate) fn set_host(&mut self, page: WeakEntity<PageView>, uid: u64) {
+        self.host = Some((page, uid));
+    }
+
+    /// Where a block let go at `pos` would be, if that is over a column. (Close to the top and the bottom it goes above or
+    /// below the columns.)
+    pub(crate) fn drop_at(&self, pos: Point<Pixels>) -> Option<ColumnDrop> {
+        let places = self.places.borrow();
+        let (col, b) = places.cols.iter().enumerate().find(|(_, b)| b.contains(&pos))?;
+        let edge = px(6.).min(b.size.height * 0.2);
+        if pos.y < b.top() + edge || pos.y > b.bottom() - edge {
+            return None;
+        }
+        let n = self.lists.get(col)?.blocks.len();
+        let rows: Vec<Bounds<Pixels>> = (0..n).map_while(|i| places.rows.get(&(col, i)).copied()).collect();
+        let at = rows.iter().position(|r| pos.y < r.center().y).unwrap_or(rows.len());
+        let y = rows.get(at).map(|r| r.top()).or_else(|| rows.last().map(|r| r.bottom())).unwrap_or(b.top());
+        Some(ColumnDrop { col, at, x: f32::from(b.left()) + 20., y: f32::from(y), width: f32::from(b.size.width) - 26. })
+    }
+
+    /// The width a block of the page has in its column.
+    pub(crate) fn width_at(&self, id: &str) -> Option<f32> {
+        let (l, _) = self.place_of(id)?;
+        Some(f32::from(self.places.borrow().cols.get(l)?.size.width) - 28.)
+    }
+
+    /// The columns in a page too narrow for them.
+    fn stacked(&self, cx: &App) -> bool {
+        let width = self.host.as_ref().and_then(|(p, _)| p.upgrade()).map(|p| p.read(cx).hdr.list_w.get()).filter(|w| *w > 0.);
+        tokens(cx).phone.is_some() || width.is_some_and(|w| w < NARROW)
+    }
+
+    fn shares(&self) -> Vec<f32> {
+        if let Some(e) = &self.edge {
+            return e.now.clone();
+        }
+        composite::shares((0..self.lists.len()).map(|l| self.col_extra.get(l)?.get("width")?.as_f64()))
+    }
+
+    fn edge_down(&mut self, ix: usize, x: Pixels, cx: &mut Context<Self>) {
+        if self.editor.read(cx).is_read_only() {
+            return cx.emit(CompositeEvent::ReadOnly);
+        }
+        let width: f32 = self.places.borrow().cols.iter().map(|b| f32::from(b.size.width)).sum();
+        let start = self.shares();
+        self.edge = Some(EdgeDrag { ix, from: f32::from(x), width: width.max(1.), now: start.clone(), start });
+        cx.notify();
+    }
+
+    fn edge_move(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let Some(e) = &mut self.edge else { return };
+        e.now = composite::drag_edge(&e.start, e.ix, (f32::from(x) - e.from) / e.width);
+        // Two that are almost the same are the same.
+        let (a, b) = (e.now[e.ix], e.now[e.ix + 1]);
+        if (a - b).abs() < 0.015 {
+            (e.now[e.ix], e.now[e.ix + 1]) = ((a + b) / 2., (a + b) / 2.);
+        }
+        cx.emit(CompositeEvent::Resized);
+        cx.notify();
+    }
+
+    fn edge_up(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.edge.take() else { return };
+        if e.now != e.start {
+            self.set_shares(Some(&e.now), cx);
+        }
+        cx.notify();
+    }
+
+    /// The width of each column; `None`: all the same.
+    fn set_shares(&mut self, shares: Option<&[f32]>, cx: &mut Context<Self>) {
+        self.col_extra.resize(self.lists.len(), Map::new());
+        for (l, extra) in self.col_extra.iter_mut().enumerate() {
+            match shares {
+                Some(s) => drop(extra.insert("width".into(), Value::from((s[l] as f64 * 1000.).round() / 1000.))),
+                None => drop(extra.remove("width")),
+            }
+        }
+        cx.emit(CompositeEvent::Seal);
+        self.commit(false, cx);
+        cx.emit(CompositeEvent::Resized);
+    }
+
     /// Ctrl+V with blocks copied inside Folio: they go after the block being edited (an empty
-    /// paragraph is replaced). Columns keep only the kinds a column holds.
+    /// paragraph is replaced). In columns, those that are not written in them become blocks of the page.
     fn paste_blocks(&mut self, l: usize, ix: usize, items: Vec<folio_core::Block>, window: &mut Window, cx: &mut Context<Self>) {
         let items = match self.mode {
+            Mode::Columns if !items.iter().all(|b| composite::column_kind_ok(&b.kind)) => return self.paste_whole(l, ix, items, cx),
             Mode::Columns | Mode::Document => column_paste(&items),
             Mode::Template => items.into_iter().map(|mut b| {
                 b.extra.remove("syncGroupId");
@@ -679,6 +848,25 @@ impl CompositeView {
                 self.start_inner(l, uid, len..len, false, window, cx);
             }
         }
+    }
+
+    /// Pasted blocks a column does not write: the page takes them out of the text it is given.
+    fn paste_whole(&mut self, l: usize, ix: usize, items: Vec<Block>, cx: &mut Context<Self>) {
+        let b = &self.lists[l].blocks[ix];
+        let blank = matches!(b.kind, Kind::Paragraph) && crate::text::is_blank(&b.source);
+        let mut c = Columns::load(&self.encode(), &mut String::new);
+        let base = items.iter().map(|b| b.depth).min().unwrap_or(0);
+        let items = folio_core::columns::gather(items).into_iter().map(|mut b| {
+            b.depth -= base;
+            if composite::column_kind_ok(&b.kind) {
+                b.id = composite::new_inner_id("col");
+            }
+            b
+        });
+        let at = if blank { ix } else { ix + 1 };
+        c.columns[l].blocks.splice(at..at + usize::from(blank), items);
+        self.stop_editing(cx);
+        cx.emit(CompositeEvent::Scatter(c.encode()));
     }
 
     // -- actions from the controls --------------------------------------------------------------
@@ -771,8 +959,16 @@ impl CompositeView {
         let mut d = Self::list_doc(vec![composite::inner_block(composite::new_inner_id(prefix), "paragraph", "")], prefix);
         let uid = d.blocks[0].uid;
         d.history.seal();
+        // The new one has the room of the others, shared.
+        let n = self.lists.len() as f32;
+        let shares: Vec<f32> = self.shares().iter().map(|s| s * n / (n + 1.)).chain([1. / (n + 1.)]).collect();
         self.lists.push(d);
-        self.col_extra.push(Map::new());
+        self.col_extra.resize(self.lists.len(), Map::new());
+        if self.col_extra.iter().any(|e| e.contains_key("width")) {
+            for (e, s) in self.col_extra.iter_mut().zip(shares) {
+                e.insert("width".into(), Value::from((s as f64 * 1000.).round() / 1000.));
+            }
+        }
         let l = self.lists.len() - 1;
         self.mark_appeared(l, None);
         cx.emit(CompositeEvent::Seal);
@@ -986,6 +1182,9 @@ impl CompositeView {
 
     /// One inner block as a row of its column.
     fn inner_row(&self, l: usize, b: &DocBlock, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(id) = pointed(b) {
+            return self.page_blocks(id, theme, cx);
+        }
         let t = tokens(cx).clone();
         let line_h = theme.body_line_height();
         let uid = b.uid;
@@ -1155,9 +1354,44 @@ impl CompositeView {
         }
     }
 
+    /// The blocks of the page that go here, as the page draws them. (Nothing until they arrive, if they are on their way
+    /// from another computer.)
+    fn page_blocks(&self, id: &str, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let t = tokens(cx).clone();
+        let mut out = div().w_full().flex().flex_col();
+        let Some((page, list)) = self.host.as_ref().and_then(|(p, uid)| Some((p.upgrade()?, *uid))) else { return out.into_any_element() };
+        // The grips hang where those of the column do.
+        let mut theme = theme.clone();
+        theme.content_pad_x = px(20.);
+        let weak = page.downgrade();
+        let app: &App = cx;
+        let p = page.read(app);
+        let all = p.in_column(list, id);
+        let base = all.first().map_or(0, |&i| p.doc.blocks[i].depth);
+        for i in all {
+            out = out.child(p.render_block_at(i, base, &weak, &theme, &t, app));
+        }
+        // (the page has its margin on both sides; a column has one)
+        div().w_full().overflow_x_hidden().child(div().mr(px(-20.)).child(out)).into_any_element()
+    }
+
     fn list_el(&self, l: usize, theme: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let blocks: Vec<DocBlock> = self.lists[l].blocks.clone();
-        blocks.iter().map(|b| self.inner_row(l, b, theme, cx)).collect()
+        let track = self.mode == Mode::Columns;
+        blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let row = self.inner_row(l, b, theme, cx);
+                if !track {
+                    return row;
+                }
+                let places = self.places.clone();
+                div().relative().w_full().child(row).child(canvas(move |b, _, _| {
+                    places.borrow_mut().rows.insert((l, i), b);
+                }, |_, _, _, _| {}).absolute().size_full().top_0().left_0()).into_any_element()
+            })
+            .collect()
     }
 
     /// "+ Añadir bloque" under a list (shown while the list is hovered).
@@ -1205,11 +1439,78 @@ impl CompositeView {
             .child(label)
     }
 
-    fn render_columns(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// The space between columns `l` and `l + 1`: dragging it stretches one and narrows the other; two clicks and all are
+    /// the same.
+    fn gutter(&self, l: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.edge.as_ref().is_some_and(|e| e.ix == l);
+        let group = SharedString::from(format!("col-edge{l}"));
+        div()
+            .id(("col-edge", l))
+            .group(group.clone())
+            .w(px(GUTTER))
+            .flex_none()
+            .flex()
+            .justify_center()
+            .cursor(gpui::CursorStyle::ResizeColumn)
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                window.prevent_default();
+                if ev.click_count == 2 {
+                    this.edge = None;
+                    this.set_shares(None, cx);
+                } else {
+                    this.edge_down(l, ev.position.x, cx);
+                }
+            }))
+            .child(div().w(px(2.)).h_full().rounded_full().bg(theme.accent).map(|d| if on { d } else { d.opacity(0.).group_hover(group, |s| s.opacity(0.5)) }))
+            .into_any_element()
+    }
+
+    fn edge_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.edge.as_ref()?;
+        let me = cx.entity().downgrade();
+        Some(
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    let w = me.clone();
+                    window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, _, cx| {
+                        if phase == gpui::DispatchPhase::Bubble {
+                            w.update(cx, |v, cx| if ev.pressed_button == Some(MouseButton::Left) { v.edge_move(ev.position.x, cx) } else { v.edge_up(cx) }).ok();
+                        }
+                    });
+                    let w = me.clone();
+                    window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, cx| {
+                        if phase == gpui::DispatchPhase::Bubble {
+                            w.update(cx, |v, cx| v.edge_up(cx)).ok();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0()
+            .into_any_element(),
+        )
+    }
+
+    fn render_columns(&mut self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
         let n = self.lists.len();
-        let mut row = div().w_full().flex().gap(px(16.));
+        let stacked = self.stacked(cx);
+        {
+            let mut p = self.places.borrow_mut();
+            p.rows.clear();
+            p.cols.resize(n, Bounds::default());
+        }
+        let shares = self.shares();
+        let mut row = div().w_full().flex().when(stacked, |d| d.flex_col().gap(px(4.)));
         for l in 0..n {
+            // (the one being dragged is where the hand is; anything else glides)
+            let share = if self.edge.is_some() { shares[l] } else { folio_ui::motion::glided(("col-share", l), &t, shares[l], t.motion_base, 0., window, cx) };
+            let places = self.places.clone();
+            if l > 0 && !stacked {
+                row = row.child(self.gutter(l - 1, theme, cx));
+            }
             let group = SharedString::from(format!("col{l}"));
             let editing_here = self.editing.is_some_and(|(el, _)| el == l);
             // Remove (only with three columns): a small button in the column's corner, on hover.
@@ -1243,8 +1544,9 @@ impl CompositeView {
             let col = div()
                 .id(("col", l))
                 .group(group.clone())
-                .flex_1()
+                .map(|d| if stacked { d.w_full() } else { d.flex_grow(share).flex_shrink(1.).flex_basis(px(0.)) })
                 .min_w_0()
+                .child(canvas(move |b, _, _| if let Some(c) = places.borrow_mut().cols.get_mut(l) { *c = b }, |_, _, _, _| {}).absolute().size_full().top_0().left_0())
                 .flex()
                 .flex_col()
                 .pr(px(6.))
@@ -1290,7 +1592,8 @@ impl CompositeView {
                         .child(Icon::new(IconName::Plus).size(theme.icon_size).color(theme.text_faint)),
                 )
         });
-        div().relative().w_full().child(row).children(add).into_any_element()
+        // The grips hang in the margin: the first column starts where the text of the page does, and the last one ends there.
+        div().relative().w_full().child(div().flex().flex_col().ml(px(-21.)).mr(px(-7.)).child(row)).children(add).children(self.edge_layer(cx)).into_any_element()
     }
 
     /// The blocks, and the space under them (a press there goes on writing).
@@ -1458,7 +1761,7 @@ impl Render for CompositeView {
         crate::formula_view::note_scale(window.scale_factor());
         self.want_pictures(cx);
         let body = match self.mode {
-            Mode::Columns => self.render_columns(&theme, cx),
+            Mode::Columns => self.render_columns(&theme, window, cx),
             Mode::Template => self.render_template(&theme, window, cx),
             Mode::Document => self.render_document(&theme, cx),
         };
@@ -1479,7 +1782,8 @@ impl Render for CompositeView {
             .group("composite")
             .w_full()
             .my(px(4.))
-            .text_size(theme.body_size)
+            // (columns are part of the page: their letters are as big as its own)
+            .when(self.mode != Mode::Columns, |d| d.text_size(theme.body_size))
             .line_height(theme.body_line_height())
             .text_color(theme.text)
             // Presses inside the block are the block's: the page must not start a selection or take focus.
@@ -1524,8 +1828,10 @@ impl PageView {
                     });
                 }
                 None => {
+                    let page = cx.entity().downgrade();
                     let v = cx.new(|cx| {
                         let mut v = CompositeView::new(mode, src, window, cx);
+                        v.set_host(page, uid);
                         v.set_locked(locked, cx);
                         v.set_pictures(writer.clone(), cache.clone(), auto, cx);
                         v
@@ -1582,6 +1888,16 @@ impl PageView {
                 if !typing {
                     self.doc.history.seal();
                 }
+                // A column that goes takes with it the blocks of the page it had.
+                if self.doc.blocks[ix].source.contains("\"ref\"") {
+                    let left = folio_core::columns::refs(json);
+                    if folio_core::columns::refs(&self.doc.blocks[ix].source).iter().any(|r| !left.contains(r)) {
+                        let json = json.clone();
+                        self.structural_quiet(cx, |doc, now| doc.write_columns(ix, &json, now));
+                        self.doc.history.seal();
+                        return;
+                    }
+                }
                 if self.doc.edit_text(ix, json, 0..0, 0..0, *typing, now) {
                     self.doc.blocks[ix].refresh();
                     self.remeasure_block(ix);
@@ -1622,19 +1938,28 @@ impl PageView {
                 let blocks = blocks.clone();
                 self.structural(window, cx, move |doc, now| doc.insert_copies(at, 0, &blocks, depth, now).map(|(e, _)| e));
             }
+            CompositeEvent::Enter { id, nav } => self.enter_column(uid, id, *nav, window, cx),
+            CompositeEvent::Make { json, col, at, command } => self.make_in_column(crate::columns::Into { list: uid, col: *col, at: *at }, json, command, window, cx),
+            CompositeEvent::Scatter(json) => {
+                let Some(ix) = self.doc.index_of(uid) else { return };
+                let json = json.clone();
+                self.structural_quiet(cx, |doc, now| doc.scatter_columns(ix, json, now));
+                self.refresh_composites(window, cx);
+            }
             CompositeEvent::Leave { up, x } => {
                 let Some(ix) = self.doc.index_of(uid) else { return };
-                let Some(pos) = self.visible_pos(ix) else { return };
+                let all = self.neighbours(ix);
+                let Ok(pos) = all.binary_search(&ix) else { return };
                 let ok = |p: &usize| {
-                    let k = &self.doc.blocks[self.visible[*p]].kind;
+                    let k = &self.doc.blocks[all[*p]].kind;
                     k.is_editable() || matches!(k, Kind::Table) || crate::task_view::is_task(k)
                 };
-                let target = if *up { (0..pos).rev().find(ok) } else { (pos + 1..self.visible.len()).find(ok) };
+                let target = if *up { (0..pos).rev().find(ok) } else { (pos + 1..all.len()).find(ok) };
                 let Some(t) = target else {
                     window.focus(&self.focus_handle, cx);
                     return;
                 };
-                let b = &self.doc.blocks[self.visible[t]];
+                let b = &self.doc.blocks[all[t]];
                 let (tuid, len) = (b.uid, b.source.len());
                 let sel = if *up && x.is_none() { len..len } else { 0..0 };
                 self.start_editing(tuid, sel, false, true, window, cx);

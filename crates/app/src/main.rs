@@ -144,6 +144,7 @@ mod page_embed_glue;
 mod drive_extra;
 mod drive_viewer;
 mod drive_dialogs;
+mod columns;
 mod composite_pictures;
 mod composite_view;
 mod composite_group;

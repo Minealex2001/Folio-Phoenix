@@ -141,12 +141,12 @@ fun PageScreen(phone: Phone, page: PageState) {
         phone.seek = null
         page.unfold(l.id)
         delay(60)
-        list.animateScrollToItem(page.seen.indexOf(l) + 1)
+        list.animateScrollToItem(page.placeOf(l) + 1)
     }
     val choosing = page.chosen.isNotEmpty()
     val shape = LocalShape.current
     val beside = shape == Shape.Side
-    val onLine = { i: Int -> page.panel = false; page.lines.getOrNull(i)?.let { l -> page.unfold(l.id); scope.launch { list.animateScrollToItem(page.seen.indexOf(l) + 1) } }; Unit }
+    val onLine = { i: Int -> page.panel = false; page.lines.getOrNull(i)?.let { l -> page.unfold(l.id); scope.launch { list.animateScrollToItem(page.placeOf(l) + 1) } }; Unit }
     // Beside the page it stays from one page to another.
     LaunchedEffect(page.panel, beside) { if (page.panel && beside) { page.panel = false; phone.likes.panel(true) } }
     Row(Modifier.fillMaxSize()) {
@@ -209,9 +209,10 @@ fun PageScreen(phone: Phone, page: PageState) {
     val close = { over = null }
     PropsSheet(page)
     PutSheets(phone, page, put)
+    page.wants?.let { InsertSheet(phone, page, put, it) { page.wants = null } }
     when (over) {
         Over.Menu -> PageMenu(phone, page, close)
-        Over.Insert -> InsertSheet(phone, page, put, close)
+        Over.Insert -> InsertSheet(phone, page, put, onClose = close)
         Over.Kind -> Kinds(page.current?.row?.kind, close) { k -> page.current?.let { page.kind(it, k) } }
         Over.KindAll -> {
             val fits by produceState(emptyList<Int>(), page.chosen) { value = page.fits(page.chosen) }

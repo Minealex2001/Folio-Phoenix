@@ -177,16 +177,15 @@ impl Blocks {
         self.0.push(o);
     }
 
-    /// Side by side if Folio's columns can hold them (two or three, simple blocks); else one below another.
-    pub fn columns(&mut self, columns: Vec<Blocks>, depth: u32, notes: &mut Tally, page: &str) {
-        let columns: Vec<Blocks> = columns.into_iter().filter(|c| !c.0.is_empty()).collect();
-        let fits = (crate::composite::MIN_COLUMNS..=crate::composite::MAX_COLUMNS).contains(&columns.len())
-            && columns.iter().flat_map(|c| &c.0).all(|b| b["type"].as_str().is_some_and(crate::composite::column_kind_ok));
-        if !fits {
+    /// Side by side, each with its share of the width if it says one; one below another only if they are too many.
+    pub fn columns(&mut self, columns: Vec<(Option<f64>, Blocks)>, depth: u32, notes: &mut Tally, page: &str) {
+        // (an empty one is there to leave room, if there is something to leave it to)
+        let columns = if columns.iter().filter(|c| !c.1.0.is_empty()).count() == 0 { Vec::new() } else { columns };
+        if !(crate::composite::MIN_COLUMNS..=crate::composite::MAX_COLUMNS).contains(&columns.len()) {
             if columns.len() > 1 {
                 notes.add(&tr!("store-import-note-notion-columns"), Some(page));
             }
-            for mut b in columns.into_iter().flat_map(|c| c.0) {
+            for mut b in columns.into_iter().flat_map(|c| c.1.0) {
                 let d = b.get("depth").and_then(Value::as_u64).unwrap_or(0) + u64::from(depth);
                 if d > 0 {
                     b.insert("depth".into(), json!(d.min(8)));
@@ -197,7 +196,7 @@ impl Blocks {
         }
         let columns: Vec<Value> = columns
             .into_iter()
-            .map(|c| {
+            .map(|(width, c)| {
                 let blocks: Vec<Value> = c
                     .0
                     .into_iter()
@@ -210,7 +209,10 @@ impl Blocks {
                         Value::Object(b)
                     })
                     .collect();
-                json!({ "blocks": blocks })
+                match width {
+                    Some(w) => json!({ "blocks": blocks, "width": w }),
+                    None => json!({ "blocks": blocks }),
+                }
             })
             .collect();
         self.push(crate::composite::COLUMNS, &json!({"v": 2, "columns": columns}).to_string(), depth, None, Map::new());
@@ -609,7 +611,8 @@ impl Body {
                     let before = std::mem::take(&mut self.out);
                     self.kids(&k, &Ctx::default());
                     self.flush("paragraph", &Ctx::default());
-                    columns.push(std::mem::replace(&mut self.out, before));
+                    let width = k.attr("style").and_then(|s| s.split(';').find_map(|s| s.trim().strip_prefix("width:")?.trim().strip_suffix('%')?.parse::<f64>().ok())).map(|w| w / 100.);
+                    columns.push((width, std::mem::replace(&mut self.out, before)));
                 }
                 self.out.columns(columns, ctx.depth, &mut self.notes, &self.title);
             }

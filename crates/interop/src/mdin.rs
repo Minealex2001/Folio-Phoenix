@@ -531,13 +531,30 @@ impl Builder<'_> {
     }
 
     /// A block written whole by a `folio-block` marker.
-    fn block_from(&mut self, v: &Value) -> Option<Block> {
+    fn block_from(&mut self, v: &Value) -> Option<Vec<Block>> {
         let o = v.as_object()?;
+        // Columns with blocks of the page in them: those are taken out first, and each is read as what it is.
+        if o.get("type")? == folio_core::columns::LIST {
+            let depth = o.get("depth").and_then(Value::as_u64).map_or(self.depth(), |d| d.min(64) as u32);
+            let list = Block { id: String::new(), kind: folio_core::columns::LIST.into(), text: o.get("text").and_then(Value::as_str).unwrap_or_default().to_string(), depth, checked: None, extra: Map::new() };
+            let mut parts = folio_core::columns::scatter(vec![list]);
+            if parts.len() > 1 {
+                for (i, b) in parts.iter_mut().enumerate() {
+                    let mut own = Map::from_iter([("type".to_string(), Value::from(b.kind.clone())), ("text".into(), Value::from(b.text.clone())), ("extra".into(), Value::Object(b.extra.clone()))]);
+                    if i == 0 {
+                        own = Map::from_iter(o.iter().map(|(k, v)| (k.clone(), v.clone())));
+                        own.insert("text".into(), Value::from(b.text.clone()));
+                    }
+                    self.apply(b, &own);
+                }
+                return Some(parts);
+            }
+        }
         let kind = o.get("type")?.as_str()?.to_string();
         let mut b = Block { id: String::new(), kind, text: String::new(), depth: 0, checked: None, extra: Map::new() };
         b.depth = self.depth();
         self.apply(&mut b, o);
-        Some(b)
+        Some(vec![b])
     }
 
     fn apply(&mut self, b: &mut Block, o: &Map<String, Value>) {
@@ -596,7 +613,9 @@ impl Builder<'_> {
         if t.starts_with(MARK_BLOCK) {
             self.flush();
             if let Some(b) = marker_json(t, MARK_BLOCK).and_then(|v| self.block_from(&v)) {
-                self.push_block(b);
+                for b in b {
+                    self.push_block(b);
+                }
                 self.merge_into = None;
                 self.skip = !t.ends_with("/-->");
             }

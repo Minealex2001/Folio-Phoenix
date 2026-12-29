@@ -128,9 +128,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
-fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
+fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false, base: Int = 0) {
     val r = l.row
-    val left by animateDpAsState((r.depth.toInt().coerceAtMost(8) * 22).dp, label = "depth")
+    val left by animateDpAsState(((r.depth.toInt() - base).coerceIn(0, 8) * 22).dp, label = "depth")
     val ground = r.ground?.let { groundOf(it) }
     val behind by animateColorAsState(ground ?: Color.Transparent, label = "ground")
     Row(Modifier.fillMaxWidth().padding(start = left).then(if (ground != null) Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp)).background(behind).padding(horizontal = 10.dp, vertical = 3.dp) else Modifier)) {
@@ -172,7 +172,7 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
             "database" -> if (still) Told(r) else DataCard(phone, page, l)
             "drive" -> if (still) Told(r) else DriveCard(phone, page, l)
             "equation", "mermaid" -> Drawn(phone, page, l, still)
-            "column_list" -> if (still) Told(r) else Columns(phone, page, l)
+            "column_list" -> if (still) Told(r) else Columns(phone, page, l, base)
             "template_button" -> if (still) Told(r) else TemplateButton(phone, page, l)
             "file", "audio", "video" -> if (r.file == null && r.way != null) Way(phone, r) else if (r.seen == true && r.kind == "video") Film(phone, r) else if (r.seen == true && r.kind == "file") PdfInPage(phone, page, r) else FileCard(phone, r)
             else -> if (r.way != null) Way(phone, r) else if (r.writable || r.label.isEmpty()) Words(phone, page, l) else Told(r)

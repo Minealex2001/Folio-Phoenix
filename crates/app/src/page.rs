@@ -320,6 +320,10 @@ pub struct PageView {
     /// Indices into `doc.blocks` currently shown (children of collapsed
     /// toggles hidden); ascending.
     pub(crate) visible: Vec<usize>,
+    /// The blocks drawn, in their order: `visible` and those inside columns.
+    pub(crate) shown: Vec<usize>,
+    /// Where each block is (`columns.rs`).
+    pub(crate) slots: Vec<Option<folio_core::columns::Slot>>,
     pub list_state: ListState,
     pub timings: Option<Timings>,
     pub(crate) pending_first_frame: Option<Instant>,
@@ -522,6 +526,8 @@ impl PageView {
             page_id: None,
             zen: false,
             visible: Vec::new(),
+            shown: Vec::new(),
+            slots: Vec::new(),
             list_state,
             timings: None,
             pending_first_frame: None,
@@ -665,6 +671,8 @@ impl PageView {
         self.doc_epoch += 1;
         self.doc = Doc::new(Vec::new(), None);
         self.visible.clear();
+        self.shown.clear();
+        self.slots.clear();
         self.heights.borrow_mut().clear();
         self.rows_dirty = true;
         self.list_state.reset(0);
@@ -700,6 +708,8 @@ impl PageView {
         self.doc_epoch += 1;
         self.doc = Doc::new(Vec::new(), None);
         self.visible.clear();
+        self.shown.clear();
+        self.slots.clear();
         self.heights.borrow_mut().clear();
         self.rows_dirty = true;
         self.editing = None;
@@ -961,6 +971,8 @@ impl PageView {
 
     pub(crate) fn recompute_visible(&mut self) {
         self.visible.clear();
+        self.shown.clear();
+        self.slots = crate::columns::slots(&self.doc.blocks);
         let mut hide_deeper_than: Option<u32> = None;
         // On a page with a board the tasks live inside it: they are its cards, edited there,
         // and are not drawn a second time as blocks. Without a board they show as blocks again.
@@ -975,7 +987,10 @@ impl PageView {
             if has_board && matches!(&b.kind, Kind::Other(n) if &**n == "task") {
                 continue;
             }
-            self.visible.push(i);
+            self.shown.push(i);
+            if self.slots[i].is_none() {
+                self.visible.push(i);
+            }
             if matches!(b.kind, Kind::Toggle) && b.collapsed {
                 hide_deeper_than = Some(b.depth);
             }
@@ -1008,6 +1023,12 @@ impl PageView {
             self.list_state.splice(start..start + removed, added);
             self.focus_row_stale = true;
             self.sb.cause.set(self.sb.cause.get() | CAUSE_STRUCT);
+        }
+        // What the columns hold is not in the list: their rows are measured again.
+        for &i in &self.visible {
+            if crate::columns::holds(&self.doc.blocks[i]) {
+                self.remeasure_block(i);
+            }
         }
     }
 
@@ -1113,14 +1134,33 @@ impl PageView {
 
     /// Tell the height model a block's text changed (typing).
     pub(crate) fn note_text_changed(&self, block_ix: usize) {
-        if let Some(row) = self.row_for_block(block_ix) {
+        if let Some(row) = self.row_for_block(block_ix).filter(|_| self.slot(block_ix).is_none()) {
             let b = &self.doc.blocks[block_ix];
             let nl = b.source.bytes().filter(|&c| c == b'\n').count() as u32;
             self.heights.borrow_mut().update_text(row, b.source.len() as u32, nl);
         }
     }
 
-    pub(crate) fn row_for_block(&self, block_ix: usize) -> Option<usize> {
+    pub(crate) fn slot(&self, ix: usize) -> Option<folio_core::columns::Slot> {
+        self.slots.get(ix).copied().flatten()
+    }
+
+    /// The blocks drawn where the columns `list` point at the block `id`.
+    pub(crate) fn in_column(&self, list: u64, id: &str) -> Vec<usize> {
+        let Some(l) = self.doc.index_of(list) else { return Vec::new() };
+        let end = self.doc.subtree_end(l);
+        let lo = self.shown.partition_point(|&i| i <= l);
+        self.shown[lo..].iter().copied().take_while(|&i| i < end).filter(|&i| self.slot(i).is_some_and(|s| s.list == l && self.doc.blocks[s.lead].id == id)).collect()
+    }
+
+    /// The row a block is in: its own, or the one of the columns it is inside of.
+    pub(crate) fn row_for_block(&self, mut block_ix: usize) -> Option<usize> {
+        if self.shown.binary_search(&block_ix).is_err() {
+            return None;
+        }
+        while let Some(s) = self.slot(block_ix) {
+            block_ix = s.list;
+        }
         self.visible
             .binary_search(&block_ix)
             .ok()
@@ -1764,24 +1804,38 @@ impl PageView {
         self.structural(window, cx, |doc, now| doc.enter(ix, sel, now));
     }
 
-    pub(crate) fn visible_pos(&self, ix: usize) -> Option<usize> {
-        self.visible.binary_search(&ix).ok()
+    /// The blocks drawn one after another where `ix` is: the page, or its place in a column.
+    pub(crate) fn neighbours(&self, ix: usize) -> Vec<usize> {
+        match self.slot(ix) {
+            None => self.visible.clone(),
+            here => self.shown.iter().copied().filter(|&i| self.slot(i) == here).collect(),
+        }
+    }
+
+    fn beside(&self, ix: usize, down: bool) -> Option<usize> {
+        let all = self.neighbours(ix);
+        let p = all.binary_search(&ix).ok()?;
+        if down { all.get(p + 1).copied() } else { p.checked_sub(1).map(|p| all[p]) }
     }
 
     pub(crate) fn on_backspace_at_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.editing_ix() else { return };
-        let prev = self
-            .visible_pos(ix)
-            .and_then(|p| p.checked_sub(1))
-            .map(|p| self.visible[p]);
+        let prev = self.beside(ix, false);
+        // The first of its place in a column, empty: it goes, and the caret to what is above it there.
+        if let (None, Some(s)) = (prev, self.slot(ix)) {
+            let b = &self.doc.blocks[ix];
+            if matches!(b.kind, Kind::Paragraph) && crate::text::is_blank(&b.source) {
+                let (list, id) = (self.doc.blocks[s.list].uid, b.id.clone());
+                self.leave_column(list, &id, window, cx);
+                return;
+            }
+        }
         self.structural(window, cx, |doc, now| doc.backspace_at_start(ix, prev, now));
     }
 
     pub(crate) fn on_delete_at_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.editing_ix() else { return };
-        let next = self
-            .visible_pos(ix)
-            .and_then(|p| self.visible.get(p + 1).copied());
+        let next = self.beside(ix, true);
         self.structural(window, cx, |doc, now| doc.delete_at_end(ix, next, now));
     }
 
@@ -1795,19 +1849,25 @@ impl PageView {
 
     /// Move the caret to the previous/next editable block.
     pub(crate) fn navigate(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pos) = self.editing_ix().and_then(|ix| self.visible_pos(ix)) else {
-            return;
-        };
+        let Some(from) = self.editing_ix() else { return };
+        let all = self.neighbours(from);
+        let Ok(pos) = all.binary_search(&from) else { return };
         let editable = |p: &usize| {
-            let k = &self.doc.blocks[self.visible[*p]].kind;
+            let k = &self.doc.blocks[all[*p]].kind;
             k.is_editable() || matches!(k, Kind::Table) || crate::task_view::is_task(k)
         };
         let target = match nav {
             Nav::Up(_) | Nav::Left => (0..pos).rev().find(editable),
-            Nav::Down(_) | Nav::Right => (pos + 1..self.visible.len()).find(editable),
+            Nav::Down(_) | Nav::Right => (pos + 1..all.len()).find(editable),
         };
-        let Some(target) = target else { return };
-        let block = &self.doc.blocks[self.visible[target]];
+        let Some(target) = target else {
+            if let Some(s) = self.slot(from) {
+                let (list, lead) = (self.doc.blocks[s.list].uid, self.doc.blocks[s.lead].id.clone());
+                self.navigate_column(list, &lead, nav, window, cx);
+            }
+            return;
+        };
+        let block = &self.doc.blocks[all[target]];
         let (uid, len) = (block.uid, block.source.len());
         let sel = match nav {
             Nav::Left => len..len,
@@ -2044,94 +2104,101 @@ impl PageView {
         b.extra.contains_key("imageWidth") || self.ext.resize.as_ref().is_some_and(|r| r.uid == b.uid)
     }
 
+    /// One block with everything around it (grip, selection, comments…). `base`: the depth that counts as none, for the
+    /// blocks inside a column.
+    pub(crate) fn render_block_at(&self, block_ix: usize, base: u32, weak: &WeakEntity<Self>, theme: &Theme, tk: &folio_ui::Tokens, cx: &App) -> AnyElement {
+        let block = &self.doc.blocks[block_ix];
+        let peers = self.peers.get(&*block.id).cloned().unwrap_or_default();
+        let remarks = self.remarks.get(&*block.id).filter(|_| !matches!(block.kind, Kind::Code { .. } | Kind::Table)).cloned().unwrap_or_default();
+        let editor = self
+            .editing
+            .filter(|&uid| uid == block.uid)
+            .and_then(|_| self.editor.as_ref())
+            .map(|(e, _)| {
+                let el = e.clone().into_any_element();
+                let el = if remarks.is_empty() {
+                    el
+                } else {
+                    let w = e.clone();
+                    crate::remarks::over(el, e.read(cx).text(), &remarks, move |head, cx| w.read(cx).bounds_at(head).map(|b| (b.origin, b.size.height)))
+                };
+                if peers.is_empty() || matches!(block.kind, Kind::Code { .. } | Kind::Table) {
+                    return el;
+                }
+                let e = e.clone();
+                crate::peers::over(el, peers.clone(), move |head, cx| e.read(cx).bounds_at(head).map(|b| (b.origin, b.size.height)))
+            });
+        let (cell, scroll) = if matches!(block.kind, Kind::Table) {
+            (self.ext.editing_cell.filter(|_| self.editing == Some(block.uid)), Some(self.table_scroll_handle(block.uid)))
+        } else if matches!(block.kind, Kind::Code { .. }) {
+            (None, Some(self.table_scroll_handle(block.uid)))
+        } else {
+            (None, None)
+        };
+        let image = if matches!(block.kind, Kind::Image) {
+            let r = crate::image::resolve(&block.source, &block.extra);
+            let state = match crate::page_ext::image_key(&r.source) {
+                Some(k) => {
+                    let mut map = self.ext.images.borrow_mut();
+                    let wait = matches!(&r.source, crate::image::Source::Remote(u) if !self.remote_ok(u));
+                    let st = map.entry(k.clone()).or_insert_with(|| {
+                        if wait {
+                            return ImgState::RemoteOff;
+                        }
+                        self.ext.pending_images.borrow_mut().push((k.clone(), r.source.clone()));
+                        ImgState::Loading
+                    });
+                    st.clone()
+                }
+                _ => ImgState::Loading,
+            };
+            let caption = crate::image::caption(&r, &block.extra);
+            Some(crate::blocks::ImageUi {
+                source: r.source,
+                state,
+                factor: self.image_factor(block),
+                caption: caption.into(),
+            })
+        } else {
+            None
+        };
+        let el = render_block(
+            block,
+            RowCtx {
+                theme,
+                page: weak,
+                block_ix,
+                collapsed: block.collapsed,
+                editor,
+                cell,
+                scroll,
+                image,
+                copied: self.ext.copied == Some(block.uid),
+                dir: self.ext.dir.clone(),
+                kinds: crate::kinds::row_ui(self, block),
+                still: tk.reduce_motion,
+                peers,
+                remarks,
+                factor: self.image_factor(block),
+                sized: self.image_sized(block),
+            base,
+            },
+        );
+        let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);
+        let el = self.quill_row(block, el, weak, cx);
+        let el = if crate::page_ext::is_web_saving(&block.source) { web_saving(el, block.uid, tk) } else { el };
+        let el = match self.landed {
+            Some((uid, epoch)) if uid == block.uid => landed_glow(el, uid, epoch, tk),
+            _ => el,
+        };
+        self.conflict_row(&block.id, el, theme.content_pad_x, tk, cx)
+    }
+
     pub(crate) fn render_row(&self, row: usize, weak: &WeakEntity<Self>, theme: &Theme, tk: &folio_ui::Tokens, cx: &App) -> AnyElement {
         let inner: AnyElement = if row < HEADER_ROWS {
             self.conflict_header(self.render_header(theme, weak, cx), tk, cx)
         } else if let Some(&block_ix) = self.visible.get(row - HEADER_ROWS) {
-            let block = &self.doc.blocks[block_ix];
-            let peers = self.peers.get(&*block.id).cloned().unwrap_or_default();
-            let remarks = self.remarks.get(&*block.id).filter(|_| !matches!(block.kind, Kind::Code { .. } | Kind::Table)).cloned().unwrap_or_default();
-            let editor = self
-                .editing
-                .filter(|&uid| uid == block.uid)
-                .and_then(|_| self.editor.as_ref())
-                .map(|(e, _)| {
-                    let el = e.clone().into_any_element();
-                    let el = if remarks.is_empty() {
-                        el
-                    } else {
-                        let w = e.clone();
-                        crate::remarks::over(el, e.read(cx).text(), &remarks, move |head, cx| w.read(cx).bounds_at(head).map(|b| (b.origin, b.size.height)))
-                    };
-                    if peers.is_empty() || matches!(block.kind, Kind::Code { .. } | Kind::Table) {
-                        return el;
-                    }
-                    let e = e.clone();
-                    crate::peers::over(el, peers.clone(), move |head, cx| e.read(cx).bounds_at(head).map(|b| (b.origin, b.size.height)))
-                });
-            let (cell, scroll) = if matches!(block.kind, Kind::Table) {
-                (self.ext.editing_cell.filter(|_| self.editing == Some(block.uid)), Some(self.table_scroll_handle(block.uid)))
-            } else if matches!(block.kind, Kind::Code { .. }) {
-                (None, Some(self.table_scroll_handle(block.uid)))
-            } else {
-                (None, None)
-            };
-            let image = if matches!(block.kind, Kind::Image) {
-                let r = crate::image::resolve(&block.source, &block.extra);
-                let state = match crate::page_ext::image_key(&r.source) {
-                    Some(k) => {
-                        let mut map = self.ext.images.borrow_mut();
-                        let wait = matches!(&r.source, crate::image::Source::Remote(u) if !self.remote_ok(u));
-                        let st = map.entry(k.clone()).or_insert_with(|| {
-                            if wait {
-                                return ImgState::RemoteOff;
-                            }
-                            self.ext.pending_images.borrow_mut().push((k.clone(), r.source.clone()));
-                            ImgState::Loading
-                        });
-                        st.clone()
-                    }
-                    _ => ImgState::Loading,
-                };
-                let caption = crate::image::caption(&r, &block.extra);
-                Some(crate::blocks::ImageUi {
-                    source: r.source,
-                    state,
-                    factor: self.image_factor(block),
-                    caption: caption.into(),
-                })
-            } else {
-                None
-            };
-            let el = render_block(
-                block,
-                RowCtx {
-                    theme,
-                    page: weak,
-                    block_ix,
-                    collapsed: block.collapsed,
-                    editor,
-                    cell,
-                    scroll,
-                    image,
-                    copied: self.ext.copied == Some(block.uid),
-                    dir: self.ext.dir.clone(),
-                    kinds: crate::kinds::row_ui(self, block),
-                    still: tk.reduce_motion,
-                    peers,
-                    remarks,
-                    factor: self.image_factor(block),
-                    sized: self.image_sized(block),
-                },
-            );
-            let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);
-            let el = self.quill_row(block, el, weak, cx);
-            let el = if crate::page_ext::is_web_saving(&block.source) { web_saving(el, block.uid, tk) } else { el };
-            let el = match self.landed {
-                Some((uid, epoch)) if uid == block.uid => landed_glow(el, uid, epoch, tk),
-                _ => el,
-            };
-            self.conflict_row(&block.id, el, theme.content_pad_x, tk, cx)
+            self.render_block_at(block_ix, 0, weak, theme, tk, cx)
         } else {
             let mut footer = div().h(px(160.));
             if self.doc.blocks.is_empty() {
@@ -2175,7 +2242,7 @@ impl PageView {
         let grip = div()
             .id(("grip", uid as usize))
             .absolute()
-            .left(theme.content_pad_x - px(26.))
+            .left((theme.content_pad_x - px(26.)).max(px(0.)))
             .top(px(4.))
             .w(px(20.))
             .h(px(22.))

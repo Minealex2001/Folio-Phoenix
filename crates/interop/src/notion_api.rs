@@ -1179,7 +1179,7 @@ fn convert(dir: &Path, sections: bool, progress: &Progress) -> Result<(Tally, us
     fs::write(root.join(MARK), "")?;
     let mut copy = Copy::read(dir)?;
     let total = copy.items.len();
-    // Which databases show inside a page (not all can: a column of Folio holds no table).
+    // Which databases show inside a page.
     let with: Vec<String> = copy.items.iter().filter(|(_, i)| i.db.is_none() && i.kids.iter().any(|k| copy.items[k].db.is_some())).map(|(k, _)| k.clone()).collect();
     for id in with {
         copy.text(&id, "", true);

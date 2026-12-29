@@ -193,6 +193,8 @@ pub struct RowCtx<'a> {
     pub factor: f32,
     /// It has a width of its own: chosen, or being dragged.
     pub sized: bool,
+    /// The depth of the blocks around it that are not under any other (inside a column).
+    pub base: u32,
 }
 
 /// What an image block needs to draw itself.
@@ -425,7 +427,7 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
         .relative()
         .w_full()
         .py(theme.block_gap)
-        .pl(theme.indent_per_depth * block.depth as f32)
+        .pl(theme.indent_per_depth * block.depth.saturating_sub(rc.base) as f32)
         .child(body)
         .into_any_element()
 }
