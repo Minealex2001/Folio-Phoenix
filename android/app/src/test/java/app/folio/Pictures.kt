@@ -3512,6 +3512,53 @@ class Pictures {
         snap("things-source")
     }
 
+    /** A chart: in its page, whole, touched, and set up in other ways. */
+    @Test
+    fun chart() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun until(what: String, f: () -> Boolean) { repeat(100) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with { nb.createPage(null, "Cuentas de casa") }
+        with { nb.add(page, nb.page(page).rows.last().id, "chart", "", null, "data") }
+        fun act(a: DataAct) = with { nb.dataAct(page, "data", a) }
+        fun data() = with { nb.data(page, "data", null, "") }
+        val (_, tag, amount) = data().props.map { it.id }
+        act(DataAct.Unit(amount, "€"))
+        for ((t, k, n) in listOf(Triple("Alquiler", "Casa", "620"), Triple("Supermercado", "Comida", "214,5"), Triple("Luz y agua", "Casa", "96,2"), Triple("Cena", "Ocio", "48"), Triple("Abono de tren", "Transporte", "40"))) {
+            act(DataAct.AddRow(t, null, "", null))
+            val row = data().rows.last().id
+            act(DataAct.Text(row, tag, k))
+            act(DataAct.Text(row, amount, n))
+        }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(page)) }
+        rest(4000)
+        snap("chart-page")
+        val shown = androidx.compose.ui.test.hasContentDescription("Casa", substring = true)
+        screen.onNode(shown).performClick()
+        rest(2500)
+        snap("chart-whole")
+        // The biggest one is on the right of the top.
+        screen.onNode(shown).performTouchInput { click(Offset(centerX + 70.dp.toPx(), centerY)) }
+        rest(1500)
+        snap("chart-rows")
+        screen.onNodeWithText("Alquiler").assertExists()
+        screen.onNodeWithText("Alquiler").performClick()
+        rest(1500)
+        screen.onAllNodesWithText("620,00", substring = true).onFirst().assertExists()
+        screen.runOnUiThread { phone.goBack(); phone.go(Place.Data(page, "data", true)) }
+        rest(2000)
+        screen.onNodeWithText(tr("editor-db-ui-chart-options")).performClick()
+        rest(1500)
+        snap("chart-options")
+        screen.onNodeWithText(tr("editor-db-chart-column")).performClick()
+        until("it is of columns") { with { nb.dataChartOptions(page, "data", data().view, 0xFF5E7A2Eu, false) }.options.first { it.what == "kind" }.now == "column" }
+        rest(1500)
+        snap("chart-column")
+    }
+
     /** A database seen in every way, filtered, put in order, and with a file and a formula. */
     @Test
     fun database() {

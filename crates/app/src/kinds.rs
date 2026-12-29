@@ -456,6 +456,7 @@ impl PageView {
     pub(crate) fn slash_kind_spec(action: SlashAction) -> Option<KindSpec> {
         Some(match action {
             SlashAction::Board => KindSpec { name: "kanban", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Chart => KindSpec { name: "database", text: folio_core::database::Database::with_chart().encode(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Database => KindSpec { name: "database", text: folio_core::database::Database::empty().encode(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Canvas => KindSpec { name: "canvas", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Task => KindSpec { name: "task", text: String::new(), extra: Vec::new(), pick: false, edit_title: true },

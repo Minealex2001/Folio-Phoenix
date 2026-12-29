@@ -12,6 +12,7 @@ mod board;
 mod calendar;
 mod cards;
 mod cells;
+pub(crate) mod chart;
 pub mod host;
 pub(crate) mod media;
 mod menus;
@@ -29,6 +30,17 @@ use crate::model::{DocBlock, Kind};
 
 /// Height of the block inside the page (it scrolls inside).
 pub const BLOCK_H: f32 = 480.;
+
+/// About how tall it is before it is laid out (the list measures it then): a chart is as tall as what it shows.
+pub fn height(b: &DocBlock) -> f32 {
+    // (the text of a big table is not read just for this)
+    if b.source.len() < 200_000 && b.source.contains("\"chart\"") {
+        if Database::parse_in(&b.source, folio_core::database::place_in(&b.extra)).is_some_and(|d| d.active_view().ty == folio_core::database::ViewType::Chart) {
+            return 330.;
+        }
+    }
+    BLOCK_H
+}
 
 pub fn is_database(b: &DocBlock) -> bool {
     matches!(&b.kind, Kind::Other(n) if &**n == "database")

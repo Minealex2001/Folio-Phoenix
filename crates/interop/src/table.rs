@@ -91,8 +91,8 @@ fn split_row(line: &str) -> Vec<String> {
 /// A `database` block as rows of text: the header and the rows of its active view, sorted as
 /// the view sorts them (its filter is not applied: an export keeps every row). `None` when the
 /// block cannot be read.
-pub fn database_rows(text: &str) -> Option<Vec<Vec<String>>> {
-    let db = folio_core::database::Database::parse(text)?;
+pub fn database_rows(b: &folio_core::Block) -> Option<Vec<Vec<String>>> {
+    let db = folio_core::database::Database::parse_in(&b.text, folio_core::database::place_in(&b.extra))?;
     let now_ms = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     let (head, rows) = folio_core::database::export_table(&db, folio_core::database::Ctx { now_ms, offset_ms: 0 });
     // Web addresses and e-mails stay links in the exported table.
@@ -118,7 +118,7 @@ pub fn database_as_table(b: &folio_core::Block) -> Option<folio_core::Block> {
     if b.kind != "database" {
         return None;
     }
-    let rows = database_rows(&b.text)?;
+    let rows = database_rows(b)?;
     let mut t = b.clone();
     t.kind = "table".into();
     t.text = encode(&rows);

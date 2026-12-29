@@ -429,6 +429,10 @@ mod tests {
         meeting.extra.insert("url".into(), "attachments/audio.wav".into());
         let mut deep = b("bullet", "con ==marca== y `code`");
         deep.depth = 2;
+        let mut chart = folio_core::database::Database::with_chart();
+        let (tag, amount) = (chart.properties[1].id.clone(), chart.properties[2].id.clone());
+        chart.add_row_with(&[(&tag, "Ocio & más".into()), (&amount, 12.into())]);
+        let chart = chart.encode();
         let blocks = vec![
             b("h2", "Plan & más"),
             b("paragraph", &format!("Va a [Día 1](folio://open/{kid}) y no a [Secreta](folio://open/{other}), [web](https://e.org/?a=1&b=2) [mal](folio-cosa:1)")),
@@ -436,6 +440,7 @@ mod tests {
             b("equation", "a^2"),
             b("canvas", &folio_core::canvas::template(folio_core::canvas::Template::Swot).encode()),
             b("table", "a|b\n1|2"),
+            b("database", &chart),
             b("pageEmbed", &serde_json::json!({ "pageId": other }).to_string()),
             deep,
             meeting,
@@ -448,7 +453,7 @@ mod tests {
         assert_eq!((r.manifest.pages.len(), r.manifest.pages[1].parent, r.manifest.author.as_deref()), (2, Some(0), Some("Ana")));
         assert_eq!(r.manifest.pages[0].toc[0].text, "Plan & más");
         let h = shown(&r, 0);
-        for there in ["P:Día 1", "no a Secreta", "F:image/png", "F:image/svg+xml", "hl-yellow", "class=\"li d2\"", "Se decidió.", "https://e.org/?a=1&amp;b=2", "mal"] {
+        for there in ["P:Día 1", "no a Secreta", "F:image/png", "F:image/svg+xml", "hl-yellow", "class=\"li d2\"", "Se decidió.", "class=\"chart drawn\"", "Ocio &amp; más · 12 · 100", "https://e.org/?a=1&amp;b=2", "mal"] {
             assert!(h.contains(there), "{there}: {h}");
         }
         let whole = serde_json::to_string(&r.manifest).unwrap() + &r.files.iter().filter_map(|d| if let Data::Bytes(b) = d { Some(String::from_utf8_lossy(b).into_owned()) } else { None }).collect::<String>();

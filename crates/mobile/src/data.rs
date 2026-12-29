@@ -1,13 +1,15 @@
 //! The databases of a page, as on the desktop: `folio_core::database` says what each view shows and does what is
-//! asked of it.
+//! asked of it. The chart views are in `chart.rs`.
 
 use anyhow::{Context as _, Result as Res, ensure};
+use folio_core::database::chart::{Mark, What};
 use folio_core::database::{BarDrag, Condition, Database, FilterOp, Group, Logic, PropType, Property, SortSpec, View, ViewType, Zoom, formula, query, value};
 use folio_interop::cell_files as files;
 use folio_store::attachments::attachment_hash_from_path;
 use serde_json::Value;
 
 use crate::Result;
+use crate::chart::ChartMark;
 use crate::notebook::Notebook;
 use crate::page;
 use crate::rich::block_of;
@@ -36,7 +38,7 @@ pub struct Data {
 pub struct DataView {
     pub id: String,
     pub name: String,
-    /// `table`, `list`, `board`, `calendar`, `gallery` or `timeline`.
+    /// `table`, `list`, `board`, `calendar`, `gallery`, `timeline` or `chart`.
     pub kind: String,
 }
 
@@ -79,6 +81,8 @@ pub struct DataProp {
     /// The name of its kind, for people.
     pub says: String,
     pub options: Vec<String>,
+    /// What its numbers are of («€»), if they are of something.
+    pub unit: Option<String>,
     /// It works itself out: nobody writes it.
     pub computed: bool,
     /// The view shows it.
@@ -206,6 +210,8 @@ pub enum DataAct {
     DropProp { prop: String },
     Formula { prop: String, text: String },
     Sums { prop: String, follows: Option<String>, takes: Option<String>, does: String },
+    /// `unit`: nothing to take it away.
+    Unit { prop: String, unit: String },
     AddOption { prop: String, name: String },
     RenameOption { prop: String, was: String, name: String },
     MoveOption { prop: String, name: String, by: i32 },
@@ -221,6 +227,9 @@ pub enum DataAct {
     Look { view: String, part: DataPart, prop: Option<String> },
     Columns { view: String, n: u32 },
     Zoom { view: String, zoom: String },
+    /// One of [`crate::chart::ChartOption`].
+    Chart { view: String, what: String, to: String },
+    ChartWords { view: String, caption: String, marks: Vec<ChartMark> },
     Sort { view: String, by: Vec<DataSort> },
     /// `prop`: the first one, if `None`.
     AddTest { view: String, path: Vec<u32>, prop: Option<String> },
@@ -232,7 +241,7 @@ pub enum DataAct {
     DropTests { view: String, path: Vec<u32> },
 }
 
-fn ctx() -> value::Ctx {
+pub(crate) fn ctx() -> value::Ctx {
     let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     value::Ctx { now_ms, offset_ms: crate::calendar::offset_at(now_ms) }
 }
@@ -301,6 +310,7 @@ fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
                 kind: p.ty.stored().into(),
                 says: p.ty.label().into(),
                 options: p.options.clone(),
+                unit: p.unit.clone(),
                 computed: p.ty.is_computed(),
                 shown: shown.contains(&p.id.as_str()),
                 formula: p.formula.clone(),
@@ -447,6 +457,11 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
             (p.rollup_relation, p.rollup_target, p.rollup_op) = (follows, takes, Some(does));
             true
         }
+        DataAct::Unit { prop, unit } => {
+            let unit = Some(unit.trim().to_string()).filter(|u| !u.is_empty());
+            let p = db.property_mut(&prop).context("the property is gone")?;
+            std::mem::replace(&mut p.unit, unit.clone()) != unit
+        }
         DataAct::AddOption { prop, name } => db.add_option(&prop, &name),
         DataAct::RenameOption { prop, was, name } => db.rename_option(&prop, &was, &name),
         DataAct::MoveOption { prop, name, by } => db.move_option(&prop, &name, by),
@@ -481,6 +496,13 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
         }
         DataAct::Zoom { view, zoom } => {
             seen(db, &view)?.timeline_zoom = Zoom::from_stored(&zoom).context("not a scale")?;
+            true
+        }
+        DataAct::Chart { view, what, to } => db.set_chart_option(&view, What::from_stored(&what).context("not an option")?, &to),
+        DataAct::ChartWords { view, caption, marks } => {
+            let c = &mut seen(db, &view)?.chart;
+            c.caption = caption.trim().into();
+            c.marks = marks.into_iter().map(|m| Mark { value: m.value, label: m.label.trim().into() }).collect();
             true
         }
         DataAct::Sort { view, by } => {
@@ -555,7 +577,7 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
     })
 }
 
-fn read(b: &folio_core::Block) -> Res<Database> {
+pub(crate) fn read(b: &folio_core::Block) -> Res<Database> {
     if b.text.trim().is_empty() { Ok(Database::empty()) } else { Database::parse_in(&b.text, folio_core::database::place_in(&b.extra)).context(folio_i18n::tr!("editor-db-ui-couldnt-read-this-database")) }
 }
 
@@ -679,6 +701,24 @@ mod tests {
         assert!(act(&mut db, DataAct::DropRow { row }).unwrap());
         assert!(data(&db, None, "").rows.is_empty());
         assert!(act(&mut db, DataAct::AddProp { name: "x".into(), kind: "nope".into() }).is_err());
+    }
+
+    #[test]
+    fn a_chart_is_set_up_and_its_unit_is_read() {
+        let mut db = Database::with_chart();
+        let (v, tag) = (db.active_view().id.clone(), db.properties[1].options[0].clone());
+        act(&mut db, DataAct::AddRow { title: "Luz".into(), prop: Some("p_tag".into()), value: tag, view: None }).unwrap();
+        let r = db.rows[0].id.clone();
+        act(&mut db, DataAct::Text { row: r, prop: "p_amount".into(), text: "1200,5".into() }).unwrap();
+        assert!(act(&mut db, DataAct::Unit { prop: "p_amount".into(), unit: " € ".into() }).unwrap());
+        assert!(act(&mut db, DataAct::Chart { view: v.clone(), what: "kind".into(), to: "bar".into() }).unwrap());
+        assert!(!act(&mut db, DataAct::Chart { view: v.clone(), what: "kind".into(), to: "bar".into() }).unwrap());
+        act(&mut db, DataAct::ChartWords { view: v.clone(), caption: " Casa ".into(), marks: vec![ChartMark { value: 900., label: "Tope".into() }] }).unwrap();
+        let c = &db.view(&v).unwrap().chart;
+        assert_eq!((c.kind.stored(), c.caption.as_str(), c.marks.len()), ("bar", "Casa", 1));
+        let d = data(&db, None, "");
+        assert_eq!((d.props[2].unit.as_deref(), d.rows[0].cells[2].text.as_str(), d.rows[0].cells[2].raw.as_str()), (Some("€"), "1.200,50\u{a0}€", "1200.5"));
+        assert!(act(&mut db, DataAct::Chart { view: v, what: "nope".into(), to: "bar".into() }).is_err());
     }
 
     #[test]

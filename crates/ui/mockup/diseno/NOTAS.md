@@ -1,6 +1,6 @@
 # Diseño de las páginas: notas de la maqueta (2026-12-29)
 
-**Pendiente de que la apruebe el dueño.** Pedido el 2026-12-29: que Folio pueda tener la variedad de diseño de Notion y que llegue al importar.
+**Aprobada por el dueño (2026-12-29), también el cambio de las bases de datos.** Pedido el 2026-12-29: que Folio pueda tener la variedad de diseño de Notion y que llegue al importar.
 Sobre una captura de la app de ese día. Cifras y páginas, inventadas.
 
 | Pantalla | Hoy | Qué cambia |

@@ -98,9 +98,10 @@ pub enum ViewType {
     Calendar,
     Gallery,
     Timeline,
+    Chart,
 }
 
-names!(ViewType { Table = "table", List = "list", Board = "board", Calendar = "calendar", Gallery = "gallery", Timeline = "timeline" });
+names!(ViewType { Table = "table", List = "list", Board = "board", Calendar = "calendar", Gallery = "gallery", Timeline = "timeline", Chart = "chart" });
 
 impl ViewType {
     pub fn label(self) -> &'static str {
@@ -111,6 +112,7 @@ impl ViewType {
             ViewType::Calendar => folio_i18n::tr_static!("editor-db-view-calendar"),
             ViewType::Gallery => folio_i18n::tr_static!("editor-db-view-gallery"),
             ViewType::Timeline => folio_i18n::tr_static!("editor-db-view-timeline"),
+            ViewType::Chart => folio_i18n::tr_static!("editor-db-view-chart"),
         }
     }
 }
@@ -304,6 +306,8 @@ pub struct Property {
     /// The stored type when it is not one we know (written back unchanged).
     pub raw_type: Option<String>,
     pub options: Vec<String>,
+    /// What its numbers are of: «€», «%» (new in this app: `unit`).
+    pub unit: Option<String>,
     pub formula: Option<String>,
     pub relation_target: Option<String>,
     pub back_relation: Option<String>,
@@ -323,6 +327,7 @@ impl Property {
             ty,
             raw_type: None,
             options: Vec::new(),
+            unit: None,
             formula: None,
             relation_target: None,
             back_relation: None,
@@ -369,6 +374,8 @@ pub struct View {
     pub timeline_end: Option<String>,
     pub timeline_group_by: Option<String>,
     pub timeline_zoom: Zoom,
+    /// How its chart is (new in this app: `chart`).
+    pub chart: super::chart::Chart,
     pub filter: Option<Group>,
     pub visible: Vec<String>,
     pub sorts: Vec<SortSpec>,
@@ -395,6 +402,7 @@ impl View {
             timeline_end: None,
             timeline_group_by: None,
             timeline_zoom: Zoom::Week,
+            chart: Default::default(),
             filter: None,
             visible: Vec::new(),
             sorts: Vec::new(),
@@ -534,6 +542,7 @@ const PROP_KEYS: &[&str] = &[
     "name",
     "type",
     "options",
+    "unit",
     "formulaExpression",
     "relationTargetDatabaseId",
     "rollupRelationPropertyId",
@@ -555,6 +564,7 @@ impl Property {
             ty: ty.unwrap_or(PropType::Text),
             raw_type: if ty.is_none() { Some(raw.to_string()) } else { None },
             options: strings(m, "options"),
+            unit: s_opt(m, "unit").filter(|u| !u.trim().is_empty()),
             formula: s_opt(m, "formulaExpression"),
             relation_target: s_opt(m, "relationTargetDatabaseId"),
             back_relation: s_opt(m, "backRelationPropertyId"),
@@ -581,6 +591,7 @@ impl Property {
                 m.insert(k.into(), v.clone().into());
             }
         };
+        opt("unit", &self.unit);
         opt("formulaExpression", &self.formula);
         opt("relationTargetDatabaseId", &self.relation_target);
         opt("rollupRelationPropertyId", &self.rollup_relation);
@@ -627,6 +638,7 @@ const VIEW_KEYS: &[&str] = &[
     "timelineEndDatePropertyId",
     "timelineGroupByPropertyId",
     "timelineZoom",
+    "chart",
     "filter",
     "filters",
     "visiblePropertyIds",
@@ -673,6 +685,7 @@ impl View {
             timeline_end: s_opt(m, "timelineEndDatePropertyId"),
             timeline_group_by: s_opt(m, "timelineGroupByPropertyId"),
             timeline_zoom: m.get("timelineZoom").and_then(Value::as_str).and_then(Zoom::from_stored).unwrap_or(Zoom::Week),
+            chart: m.get("chart").and_then(Value::as_object).map(super::chart::Chart::from_json).unwrap_or_default(),
             filter,
             visible: strings(m, "visiblePropertyIds"),
             sorts: m.get("sorts").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_object).map(SortSpec::from_json).collect()).unwrap_or_default(),
@@ -704,6 +717,9 @@ impl View {
         opt(&mut m, "timelineGroupByPropertyId", &self.timeline_group_by);
         if self.timeline_zoom != Zoom::Week {
             m.insert("timelineZoom".into(), self.timeline_zoom.stored().into());
+        }
+        if self.ty == ViewType::Chart || self.chart != Default::default() {
+            m.insert("chart".into(), self.chart.to_json());
         }
         if let Some(f) = &self.filter {
             m.insert("filter".into(), f.to_json());

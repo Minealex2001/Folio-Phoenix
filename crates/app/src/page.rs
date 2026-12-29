@@ -2433,6 +2433,8 @@ impl Render for PageView {
                     el
                 })
                 .size_full();
+                let room = self.db_options_room(cx);
+                let rows = div().size_full().pr(room).child(rows);
                 let weak = cx.entity().downgrade();
                 div()
                     .relative()
@@ -2477,7 +2479,8 @@ impl Render for PageView {
                             |_, _, _, _| {},
                         )
                         .absolute()
-                        .size_full(),
+                        .inset_0()
+                        .right(room),
                     )
                     .child(rows)
                     .child(tree_zone)
@@ -2492,6 +2495,7 @@ impl Render for PageView {
                     .children(self.render_board_full(cx))
                     .children(self.render_drive_full(cx))
                     .children(self.render_db_full(cx))
+                    .children(self.render_db_options(window, cx))
                     .children(self.render_canvas_full(cx))
                     .children(self.render_media_full(cx))
                     .children(self.render_formula_full(cx))

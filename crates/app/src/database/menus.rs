@@ -17,7 +17,7 @@ type Act = Box<dyn Fn(&mut DatabaseView, &MouseDownEvent, &mut Window, &mut Cont
 
 impl DatabaseView {
     /// A clickable menu row.
-    fn item(&self, t: &Tokens, id: String, icon: Option<IconName>, text: &str, checked: bool, danger: bool, act: Act, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn item(&self, t: &Tokens, id: String, icon: Option<IconName>, text: &str, checked: bool, danger: bool, act: Act, cx: &Context<Self>) -> AnyElement {
         ui::row(t, icon, text, checked, danger)
             .id(SharedString::from(id))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
@@ -90,6 +90,9 @@ impl DatabaseView {
             Pop::Property(p) => {
                 if let Some(p) = db.property(p) {
                     self.field("prop-name", &p.name, &tr!("editor-db-ui-name"), true, window, cx);
+                    if p.ty == PropType::Number {
+                        self.field("prop-unit", p.unit.as_deref().unwrap_or(""), &tr!("editor-db-ui-unit-hint"), false, window, cx);
+                    }
                 }
             }
             Pop::AddProperty => {
@@ -151,6 +154,14 @@ impl DatabaseView {
                     let id = id.clone();
                     self.change(cx, |db| db.rename_property(&id, &name));
                 }
+                if let Some(unit) = self.field_text("prop-unit", cx) {
+                    let unit = Some(unit.trim().to_string()).filter(|u| !u.is_empty());
+                    self.change(cx, |db| {
+                        let Some(p) = db.property_mut(id).filter(|p| p.unit != unit) else { return false };
+                        p.unit = unit;
+                        true
+                    });
+                }
             }
             Pop::PropConfig(id) => {
                 let id = id.clone();
@@ -189,7 +200,7 @@ impl DatabaseView {
     }
 
     /// Change the data without writing it yet (a filter value while it is typed).
-    fn preview(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Database)) {
+    pub(super) fn preview(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Database)) {
         if let Some(db) = self.db.as_mut() {
             f(db);
             self.pending = true;
@@ -198,7 +209,7 @@ impl DatabaseView {
     }
 
     /// Write what [`preview`] changed.
-    fn flush(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn flush(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.pending) {
             self.change(cx, |_| true);
         }
@@ -213,7 +224,7 @@ impl DatabaseView {
         let submit = matches!(ev, FieldEvent::Submit);
         let Some((pop, _)) = self.pop.clone() else { return };
         match key {
-            "view-name" | "prop-name" | "formula" if submit => {
+            "view-name" | "prop-name" | "prop-unit" | "formula" if submit => {
                 self.close_pop(cx);
                 window.focus(&self.focus, cx);
             }
@@ -388,6 +399,8 @@ impl DatabaseView {
             Pop::Date { row, prop } => (px(268.), self.pop_date(t, row, prop, window, cx)),
             Pop::Relation { row, prop } => (px(280.), self.pop_relation(t, row, prop, window, cx)),
             Pop::Files { row, prop } => (px(300.), self.pop_files(t, row, prop, window, cx)),
+            Pop::Chart(what) => (px(260.), self.pop_chart(t, *what, cx)),
+            Pop::ChartRows(name, rows) => (px(300.), self.pop_chart_rows(t, name, rows, cx)),
         };
         let content = ui::panel(t, width).child(div().id("db-pop-scroll").flex().flex_col().min_h_0().overflow_y_scroll().children(body));
         let weak = cx.entity().downgrade();
@@ -561,6 +574,13 @@ impl DatabaseView {
                 rows.push(ui::label(t, &tr!("editor-db-ui-group-by")));
                 rows.extend(self.prop_choices(t, "tg", |ty| matches!(ty, PropType::Select | PropType::Checkbox | PropType::Text), view.timeline_group_by.as_deref(), Some(&tr!("editor-db-ui-no-grouping")), |v, p| v.timeline_group_by = p, cx));
             }
+            ViewType::Chart => {
+                rows.push(ui::sep(t));
+                rows.push(self.item(t, "db-chart-opts".into(), Some(IconName::SlidersHorizontal), &tr!("editor-db-ui-chart-options"), false, false, Box::new(|this, _, _, cx| {
+                    this.close_pop(cx);
+                    this.toggle_chart_panel(true, cx);
+                }), cx));
+            }
             _ => {}
         }
         rows.push(ui::sep(t));
@@ -600,6 +620,10 @@ impl DatabaseView {
                 }))
                 .into_any_element(),
         );
+        if p.ty == PropType::Number {
+            let unit = self.field("prop-unit", p.unit.as_deref().unwrap_or(""), &tr!("editor-db-ui-unit-hint"), false, window, cx);
+            rows.push(div().flex().items_center().gap(t.space_2).pl(t.space_2).pr(t.space_1).py(t.space_0_5).text_size(t.text_sm).child(div().flex_1().text_color(t.text).child(tr!("editor-db-ui-unit"))).child(div().w(t.space_8 * 3.).child(unit)).into_any_element());
+        }
         if matches!(p.ty, PropType::Select | PropType::MultiSelect | PropType::Formula | PropType::Rollup | PropType::Relation | PropType::AiGenerated) {
             let id = p.id.clone();
             let label = match p.ty {

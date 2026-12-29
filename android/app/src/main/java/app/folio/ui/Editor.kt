@@ -97,6 +97,7 @@ private val MORE = listOf(
     Triple("table", "table", "mobile-kind-table"),
     Triple("kanban", "square-kanban", "mobile-kind-kanban"),
     Triple("database", "layout-grid", "mobile-kind-database"),
+    Triple("chart", "chart-pie", "shell-ext-cmd-chart-label"),
     Triple("drive", "folder", "mobile-kind-drive"),
     Triple("column_list", "columns-2", "shell-ext-block-column-list-label"),
     Triple("template_button", "layers", "shell-ext-block-template-button-label"),
@@ -288,7 +289,7 @@ class Putting(private val phone: Phone, private val page: PageState) {
                 when (kind) {
                     "canvas" -> phone.go(Place.Canvas(page.id, it, true))
                     "kanban" -> phone.go(Place.Kanban(page.id, it, true))
-                    "database" -> phone.go(Place.Data(page.id, it, true))
+                    "database", "chart" -> phone.go(Place.Data(page.id, it, true))
                     "drive" -> phone.go(Place.Drive(page.id, it, true))
                     "equation", "mermaid" -> page.asked = it
                 }

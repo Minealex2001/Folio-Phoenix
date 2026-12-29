@@ -146,5 +146,5 @@ store-import-note-notion-unshared = Ekarri ez diren orrietarako estekak: Notion 
 store-import-notion-summary = Laburpena
 store-import-notion-transcript = Transkripzioa
 store-import-note-notion-results = Notionen formulak eta agregazioak: emaitza ekartzen da
-store-import-note-notion-views = Foliok ez dituen Notionen ikuspegiak (grafikoak, mapak…)
+store-import-note-notion-views = Foliok ez dituen Notionen ikuspegiak (formularioak, mapak…)
 store-import-note-notion-filters = Foliok ez dituen iragazkiak: ikuspegia iragazi gabe dator

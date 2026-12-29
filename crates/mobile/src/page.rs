@@ -447,7 +447,8 @@ pub fn shift(s: &mut Store, page: &str, block: &str, by: i32) -> Result<()> {
 
 /// A block called `id` after `after` (`None`: at the end). `task`: a real task, with its title.
 pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &str, due: Option<&str>, id: &str) -> Result<()> {
-    let mut b = new_block(id, kind, text, 0);
+    // A chart is a database seen as one.
+    let mut b = new_block(id, if kind == "chart" { "database" } else { kind }, text, 0);
     match kind {
         "task" => {
             let mut m = Map::new();
@@ -465,6 +466,7 @@ pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &st
         // Its columns are the usual ones.
         "kanban" => {}
         "database" => b.text = folio_core::database::Database::empty().encode(),
+        "chart" => b.text = folio_core::database::Database::with_chart().encode(),
         "drive" => b.text = folio_interop::drive_data::DriveData::default().encode(),
         "equation" | "mermaid" => {}
         "column_list" => b.text = folio_interop::composite::Columns::empty(&mut || folio_interop::composite::new_inner_id("m")).encode(),

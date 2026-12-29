@@ -271,7 +271,7 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
             if url.is_empty() { (text_md(&title, ""), None) } else { (format!("[{}]({})", title.replace('[', "\\[").replace(']', "\\]"), url.replace(' ', "%20")), None) }
         }
         "task" => (task_md(b), Some(2)),
-        "database" => match crate::table::database_rows(&b.text) {
+        "database" => match crate::table::database_rows(b) {
             Some(rows) => (table_md(&rows, rw), None),
             None => (format!("*{}*", tr!("store-export-database")), None),
         },

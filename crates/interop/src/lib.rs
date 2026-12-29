@@ -15,6 +15,7 @@
 pub mod article;
 pub mod cal;
 pub mod code;
+mod chart;
 pub mod composite;
 pub mod conflicts;
 pub mod dates;

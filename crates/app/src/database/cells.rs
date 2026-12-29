@@ -50,6 +50,10 @@ pub fn cell_view(t: &Tokens, db: &Database, row: &Row, p: &Property, ctx: Ctx, w
                 .into_any_element();
         }
     };
+    let number = |v: &Value| match (v.as_f64(), &p.unit) {
+        (Some(f), Some(u)) => value::pretty_num(f, Some(u)),
+        _ => value::display(v),
+    };
     match p.ty {
         PropType::Text | PropType::AiGenerated => {
             // Links (web addresses, page mentions) read as links; Ctrl+click opens them.
@@ -78,8 +82,8 @@ pub fn cell_view(t: &Tokens, db: &Database, row: &Row, p: &Property, ctx: Ctx, w
             .text_decoration_color(folio_ui::mix(t.accent_text, t.surface_sunken, 0.45))
             .child(SharedString::from(value::display(&v)))
             .into_any_element(),
-        PropType::Number if right => div().w_full().flex().justify_end().child(text(value::display(&v))).into_any_element(),
-        PropType::Number => text(value::display(&v)),
+        PropType::Number if right => div().w_full().flex().justify_end().child(text(number(&v))).into_any_element(),
+        PropType::Number => text(number(&v)),
         PropType::Date => text(value::pretty_date(&value::display(&v))),
         PropType::Checkbox => check(t, v == Value::Bool(true)),
         PropType::Select => {
@@ -94,7 +98,8 @@ pub fn cell_view(t: &Tokens, db: &Database, row: &Row, p: &Property, ctx: Ctx, w
         }
         PropType::Formula | PropType::Rollup => match v {
             Value::Bool(b) => check(t, b),
-            Value::Number(_) if right => div().w_full().flex().justify_end().child(muted(value::display(&v))).into_any_element(),
+            Value::Number(_) if right => div().w_full().flex().justify_end().child(muted(number(&v))).into_any_element(),
+            v @ Value::Number(_) => muted(number(&v)),
             other => muted(value::display(&other)),
         },
     }

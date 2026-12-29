@@ -489,6 +489,13 @@ fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f
         if !b.id.is_empty() {
             w.anchors.entry(b.id.clone()).or_insert((w.pages.len(), w.y));
         }
+        if let Some(c) = crate::chart::drawn(b, ((RIGHT - LEFT - indent) / 0.75).max(200.0)) {
+            let x0 = LEFT + indent + (b.depth as f32 * 18.0).min(180.0);
+            if crate::chart::png(&c, 3.0).is_some_and(|png| w.picture(&png, c.width * 0.75, c.height * 0.75, x0)) {
+                counters.truncate(b.depth as usize);
+                continue;
+            }
+        }
         let as_table = crate::table::database_as_table(b);
         let b = as_table.as_ref().unwrap_or(b);
         let d = b.depth as usize;

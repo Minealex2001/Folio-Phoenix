@@ -146,5 +146,5 @@ store-import-note-notion-unshared = Enlaces a páginas que no se han traído: si
 store-import-notion-summary = Resumen
 store-import-notion-transcript = Transcripción
 store-import-note-notion-results = Fórmulas y agregaciones de Notion: se trae su resultado
-store-import-note-notion-views = Vistas de Notion que Folio no tiene (gráficos, mapas…)
+store-import-note-notion-views = Vistas de Notion que Folio no tiene (formularios, mapas…)
 store-import-note-notion-filters = Filtros que Folio no tiene: la vista llega sin filtrar

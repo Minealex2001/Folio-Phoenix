@@ -43,7 +43,7 @@ pub fn shape(b: &DocBlock, m: &Metrics, gap2: f32) -> Shape {
         "task" => crate::task_view::shape(b, m, gap2),
         "kanban" => Shape::Fixed(gap2 + 8. + crate::kanban_board::BLOCK_H),
         "column_list" | "template_button" => crate::composite_view::shape(b, m, gap2),
-        "database" => Shape::Fixed(gap2 + 8. + crate::database::BLOCK_H),
+        "database" => Shape::Fixed(gap2 + 8. + crate::database::height(b)),
         "canvas" => Shape::Fixed(gap2 + 8. + crate::canvas_view::BLOCK_H),
         "meeting_note" => Shape::Fixed(gap2 + 8. + crate::meeting_card::CARD_H),
         "drive" => Shape::Fixed(gap2 + 8. + crate::drive_view::BLOCK_H),

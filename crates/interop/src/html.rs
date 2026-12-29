@@ -227,7 +227,8 @@ pub(crate) fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
     let mut body = String::new();
     let mut counters: Vec<u32> = Vec::new();
     for b in blocks {
-        let as_table = crate::table::database_as_table(b);
+        let as_chart = crate::chart::drawn(b, 680.);
+        let as_table = if as_chart.is_none() { crate::table::database_as_table(b) } else { None };
         let b = as_table.as_ref().unwrap_or(b);
         let d = b.depth as usize;
         counters.resize(counters.len().max(d + 1), 0);
@@ -256,6 +257,11 @@ pub(crate) fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
             "callout" => format!("<div class=\"{}\"><span>{}</span><div>{}</div></div>", and("callout"), esc(folio_core::icon::text(Some(s(b, "icon"))).unwrap_or("💡")), t(links)),
             "divider" => "<hr>".into(),
             "code" => format!("<pre{indent}><code>{}</code></pre>", esc(&b.text)),
+            _ if as_chart.is_some() => {
+                let Some(c) = as_chart else { continue };
+                let src = links.picture(None, "image/svg+xml", c.svg.into());
+                format!("<div class=\"{}\"><img width=\"{:.0}\" height=\"{:.0}\" alt=\"{}\" src=\"{src}\"></div>", and("chart drawn"), c.width, c.height, esc(&c.alt))
+            }
             // Drawn as SVG in an <img> (nothing in it can run); the source is the alternative text.
             k if drawn.is_some() => {
                 let (svg, w, h) = drawn.unwrap_or_default();

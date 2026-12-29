@@ -40,6 +40,8 @@ pub enum SlashAction {
     Board,
     /// Database block (typed rows, several views).
     Database,
+    /// A database that starts with its chart.
+    Chart,
     /// Infinite canvas block.
     Canvas,
     /// LaTeX equation block.
@@ -104,6 +106,7 @@ const NATIVE: &[(&str, SlashAction, IconName)] = &[
     ("folio.command.task", SlashAction::Task, IconName::ListChecks),
     ("folio.command.board", SlashAction::Board, IconName::LayoutGrid),
     ("folio.command.database", SlashAction::Database, IconName::Table),
+    ("folio.command.chart", SlashAction::Chart, IconName::ChartPie),
     ("folio.command.canvas", SlashAction::Canvas, IconName::Pencil),
     ("folio.command.equation", SlashAction::Equation, IconName::Hash),
     ("folio.command.mermaid", SlashAction::Mermaid, IconName::GitBranch),

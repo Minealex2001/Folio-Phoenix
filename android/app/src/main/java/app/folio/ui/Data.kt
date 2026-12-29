@@ -71,6 +71,7 @@ import app.folio.Line
 import app.folio.PageState
 import app.folio.Phone
 import app.folio.Place
+import app.folio.core.ChartHit
 import app.folio.core.Data
 import app.folio.core.DataAct
 import app.folio.core.DataCell
@@ -86,7 +87,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-internal val LOOKS = mapOf("table" to "table", "list" to "list", "board" to "layout-grid", "calendar" to "calendar", "gallery" to "image", "timeline" to "activity")
+internal val LOOKS = mapOf("table" to "table", "list" to "list", "board" to "layout-grid", "calendar" to "calendar", "gallery" to "image", "timeline" to "activity", "chart" to "chart-pie")
 
 /** What a row says besides its title. */
 internal fun Data.about(r: DataRow) = props.indices.drop(1).filter { props[it].shown }.mapNotNull { i ->
@@ -109,7 +110,8 @@ fun DataCard(phone: Phone, page: PageState, l: Line) {
             Text(d.views.firstOrNull { it.id == d.view }?.name ?: tr("mobile-kind-database"), Modifier.weight(1f).padding(start = 10.dp), colors.strong, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             Text(trOf("mobile-data-count", "n" to d.rows.size), color = colors.faint, style = MaterialTheme.typography.bodySmall)
         }
-        for (r in d.rows.take(4)) { Divide(14.dp); RowLine(d, r, null) }
+        if (d.views.firstOrNull { it.id == d.view }?.kind == "chart") ChartOf(phone, page.id, l.id, d.view, "", page.edited, Modifier.padding(14.dp, 0.dp, 14.dp, 14.dp))
+        else for (r in d.rows.take(4)) { Divide(14.dp); RowLine(d, r, null) }
     }
 }
 
@@ -125,6 +127,7 @@ fun DataScreen(phone: Phone, at: Place.Data) {
     var making by remember { mutableStateOf<Pair<String?, String>?>(null) }
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     var prop by rememberSaveable { mutableStateOf<String?>(null) }
+    var touched by remember { mutableStateOf<ChartHit?>(null) }
     var done by remember { mutableIntStateOf(0) }
     LaunchedEffect(at, view, find, read, phone.edits) {
         try {
@@ -166,6 +169,7 @@ fun DataScreen(phone: Phone, at: Place.Data) {
                     Chip(if (by > 0) trOf("editor-db-ui-sort-n", "n" to by) else tr("editor-db-ui-sort"), "arrow-down", by > 0) { sheet = "sort" }
                     Chip(if (hidden > 0) trOf("editor-db-ui-props-hidden", "n" to hidden) else tr("editor-db-ui-properties"), "list-checks", hidden > 0) { prop = null; sheet = "props" }
                     Chip(tr("editor-db-ui-view"), "sliders-horizontal") { sheet = "view" }
+                    if (d.views.firstOrNull { it.id == d.view }?.kind == "chart") Chip(tr("editor-db-ui-chart-options"), "chart-pie") { sheet = "chart" }
                 }
             }
             androidx.compose.animation.AnimatedVisibility(finding) { Box(Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp)) { Seek(find, tr("mobile-search"), focus = true) { find = it } } }
@@ -179,6 +183,7 @@ fun DataScreen(phone: Phone, at: Place.Data) {
                     }
                     else if (kind == "board") Groups(d, writable, { row = it }, { making = it }, ::act)
                     else if (kind == "calendar") Days(d, writable, { row = it }) { making = d.look.date to it }
+                    else if (kind == "chart") Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 4.dp, 16.dp, 110.dp)) { ChartOf(phone, at.page, at.block, d.view, find, read to phone.edits) { touched = it } }
                     else if (d.rows.isEmpty()) Text(tr(if (d.total > 0u) "editor-db-ui-no-rows-match-the-filter-or-search" else "mobile-data-empty"), Modifier.align(Alignment.Center).padding(36.dp), colors.faint)
                     else if (kind == "table") Rows(d) { row = it }
                     else if (kind == "gallery") Cards(phone, d) { row = it }
@@ -191,6 +196,12 @@ fun DataScreen(phone: Phone, at: Place.Data) {
     }
     if (d == null) return
     d.rows.firstOrNull { it.id == row }?.let { r -> RowSheet(phone, at, d, r, writable, { row = null }, { read++; done++; phone.look() }, ::act) }
+    touched?.let { hit ->
+        Sheet({ touched = null }) {
+            SheetTitle(hit.name.ifBlank { tr("mobile-untitled") }, hit.says)
+            LazyColumn(Modifier.heightIn(max = 460.dp)) { items(d.rows.filter { it.id in hit.rows }, { it.id }) { r -> RowLine(d, r) { touched = null; row = r.id } } }
+        }
+    }
     making?.let { (prop, value) ->
         var name by remember { mutableStateOf("") }
         fun make() { if (name.isBlank()) return; making = null; act(DataAct.AddRow(name.trim(), prop, value, d.view)) }
@@ -205,6 +216,7 @@ fun DataScreen(phone: Phone, at: Place.Data) {
             for (k in dataLooks()) Item(k.name, onClick = { sheet = null; act(DataAct.AddView(k.id)) }, lead = { Lead(LOOKS[k.id] ?: "table") })
         }
         "view" -> ViewSheet(d, { sheet = null }, ::act)
+        "chart" -> ChartSheet(phone, at, d.view, read to phone.edits, { sheet = null }, ::act)
         "filter" -> FilterSheet(d, { sheet = null }, ::act)
         "sort" -> SortSheet(d, { sheet = null }, ::act)
         "props" -> PropsSheet(phone, at, d, prop, { prop = it }, { sheet = null }, { sheet = "filter" }, ::act)

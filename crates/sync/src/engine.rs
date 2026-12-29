@@ -3250,8 +3250,12 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(hub.head(nb), 3, "two batches from A, one from B");
-        let st = eb.status().borrow().clone();
-        assert_eq!(st.notebooks[&nb].cursor, 3);
+        // (A may have B's change before B has heard that it was taken)
+        while eb.status().borrow().notebooks[&nb].cursor < 3 {
+            assert!(Instant::now() < deadline, "B never heard that its batch was taken");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(eb.status().borrow().notebooks[&nb].cursor, 3);
         ea.stop().await;
         eb.stop().await;
     }

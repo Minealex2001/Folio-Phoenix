@@ -70,7 +70,7 @@ private val FACE = mapOf(
 )
 
 @Composable
-private fun Tall(onClose: () -> Unit, title: String?, content: @Composable ColumnScope.() -> Unit) = Sheet(onClose) {
+internal fun Tall(onClose: () -> Unit, title: String?, content: @Composable ColumnScope.() -> Unit) = Sheet(onClose) {
     Column(Modifier.heightIn(max = 640.dp).verticalScroll(rememberScrollState())) {
         if (title != null) Text(title, Modifier.padding(bottom = 10.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
         content()
@@ -79,11 +79,11 @@ private fun Tall(onClose: () -> Unit, title: String?, content: @Composable Colum
 }
 
 @Composable
-private fun Note(text: String) = Text(text, Modifier.padding(2.dp, 8.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+internal fun Note(text: String) = Text(text, Modifier.padding(2.dp, 8.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Flow(content: @Composable () -> Unit) = FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) { content() }
+internal fun Flow(content: @Composable () -> Unit) = FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) { content() }
 
 /** One of the properties that serve for something; `none`, if it can go without. */
 @Composable
@@ -292,6 +292,10 @@ private fun ColumnScope.OneProp(phone: Phone, at: Place.Data, d: Data, p: DataPr
             Which(tr("editor-db-ui-property-to-summarize"), d.copy(props = d.props.filter { it.kind != "rollup" }), null, p.takes) { act(DataAct.Sums(p.id, p.follows, it, does)) }
             Label(tr("editor-db-ui-calculation"))
             Flow { for (o in dataSums()) Chip(o.name, on = o.id == does) { act(DataAct.Sums(p.id, p.follows, p.takes, o.id)) } }
+        }
+        "number" -> {
+            Box(Modifier.height(14.dp))
+            Kept(p.unit.orEmpty(), { act(DataAct.Unit(p.id, it)) }) { text, done, change -> Field(text, tr("editor-db-ui-unit"), hint = tr("editor-db-ui-unit-hint"), onDone = done, onChange = change) }
         }
         "relation" -> Note(tr("editor-db-ui-each-cell-links-to-other-rows-of-thi"))
         "aiGenerated" -> Note(tr("editor-db-ui-its-shown-and-edited-as-text-generat"))

@@ -137,6 +137,9 @@ impl Database {
             clear(&mut v.timeline_start);
             clear(&mut v.timeline_end);
             clear(&mut v.timeline_group_by);
+            clear(&mut v.chart.x);
+            clear(&mut v.chart.y);
+            clear(&mut v.chart.by);
             v.visible.retain(|p| p != id);
             v.sorts.retain(|s| s.property_id != id);
             v.column_widths.retain(|(p, _)| p != id);
@@ -336,6 +339,7 @@ impl Database {
             ViewType::Calendar if v.calendar_date.as_deref().and_then(|g| self.property(g)).is_none() => v.calendar_date = dates.first().cloned(),
             // A new gallery shows the pictures of the first files property, when there is one.
             ViewType::Gallery if v.gallery_image.is_none() => v.gallery_image = first(PropType::Files),
+            ViewType::Chart => v.chart.fill(self),
             ViewType::Timeline => {
                 if v.timeline_start.as_deref().and_then(|g| self.property(g)).is_none() {
                     v.timeline_start = dates.first().cloned();

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use folio_core::database::value::{num_value, pretty_date};
+use folio_core::database::chart::{Agg, Chart, ChartKind, Mark, Order, Split, Step, Tall, Theme};
 use folio_core::database::{Condition, Database, FilterOp, Group, Logic, PropType, Property, Row, SortSpec, View, ViewType};
 use folio_core::{Highlight, Marks, Span};
 use folio_i18n::tr;
@@ -312,6 +313,18 @@ struct Col {
     was: String,
     /// Of a state: its groups, with their id, their name and the options in each.
     groups: Vec<(String, String, Vec<String>)>,
+    /// What its numbers are of.
+    unit: Option<&'static str>,
+}
+
+impl Col {
+    /// As a property of a page, where a number has no unit of its own.
+    fn paged(&self) -> String {
+        match self.unit {
+            Some(u) => format!("{} ({u})", self.name),
+            None => self.name.clone(),
+        }
+    }
 }
 
 /// The value of a formula or an item of a rollup inside it, as `(type, value)`.
@@ -456,7 +469,7 @@ impl Copy {
             let ty = p["type"].as_str().unwrap_or("");
             let conf = &p[ty];
             let theirs = (crate::names::decode_percent(p["id"].as_str().unwrap_or("")), name.clone());
-            let mut col = Col { id: if n == 0 { "p_title".into() } else { format!("p_c{n}") }, theirs, name: name.clone(), ty: PropType::Text, page: "text", options: Vec::new(), cells: Vec::new(), end: false, was: ty.to_string(), groups: Vec::new() };
+            let mut col = Col { id: if n == 0 { "p_title".into() } else { format!("p_c{n}") }, theirs, name: name.clone(), ty: PropType::Text, page: "text", options: Vec::new(), cells: Vec::new(), end: false, was: ty.to_string(), groups: Vec::new(), unit: None };
             let options = || -> Vec<String> { conf["options"].as_array().into_iter().flatten().filter_map(|o| o["name"].as_str().map(str::to_string)).collect() };
             let vals: Vec<Value> = rows.iter().map(|r| r["properties"][name.as_str()].clone()).collect();
             let same = |v: String| (Value::String(v.clone()), if v.is_empty() { Value::Null } else { Value::String(crate::inline::plain(&v)) });
@@ -476,8 +489,7 @@ impl Copy {
                     let format = conf["format"].as_str().unwrap_or("number");
                     let times = if format == "percent" { 100. } else { 1. };
                     if let Some(s) = currency(format) {
-                        self.notes.add(&tr!("store-import-note-notion-units"), Some(name));
-                        col.name = format!("{name} ({s})");
+                        col.unit = Some(s);
                     }
                     (col.ty, col.page) = (PropType::Number, "number");
                     col.cells = vals.iter().map(|v| v["number"].as_f64().map(|f| num_value((f * times * 1e9).round() / 1e9)).unwrap_or(Value::Null)).map(|v| (v.clone(), v)).collect();
@@ -605,7 +617,7 @@ impl Copy {
             });
             match end {
                 Some(e) => {
-                    let first = Col { id: e.id.trim_end_matches('e').to_string(), name: name.clone(), ty: PropType::Date, page: "date", options: Vec::new(), cells: vals.iter().map(|v| { let d = if v["type"] == "date" { &v["date"] } else { inner(v).1 }; let a = d["start"].as_str().map(moment).unwrap_or_default(); (json!(a), a.get(..10).and_then(crate::notion_props::ms_of).map(Value::from).unwrap_or(Value::Null)) }).collect(), end: false, theirs: e.theirs.clone(), was: ty.to_string(), groups: Vec::new() };
+                    let first = Col { id: e.id.trim_end_matches('e').to_string(), name: name.clone(), ty: PropType::Date, page: "date", options: Vec::new(), cells: vals.iter().map(|v| { let d = if v["type"] == "date" { &v["date"] } else { inner(v).1 }; let a = d["start"].as_str().map(moment).unwrap_or_default(); (json!(a), a.get(..10).and_then(crate::notion_props::ms_of).map(Value::from).unwrap_or(Value::Null)) }).collect(), end: false, theirs: e.theirs.clone(), was: ty.to_string(), groups: Vec::new(), unit: None };
                     out.push(first);
                     out.push(e);
                 }
@@ -663,7 +675,7 @@ impl Copy {
             let views: Vec<Value> = db["views"].as_array().into_iter().flatten().filter(|v| plain_id(v["data_source_id"].as_str().unwrap_or("")) == *ds || v["data_source_id"].is_null() && of.len() == 1).cloned().collect();
             if linked {
                 let name = title.clone().filter(|_| of.len() == 1).unwrap_or_else(|| self.items[&home].title.clone());
-                // Only charts: Folio has none, and the table is one click away.
+                // Nothing that can be shown (a form, a map): the table is one click away.
                 if !views.iter().any(|v| v["type"].as_str().and_then(view_type).is_some()) {
                     let to = self.target(&home).map_or(home, |t| t.1);
                     out.push("paragraph", &link(&name, &to), 0, None, Map::new());
@@ -715,6 +727,7 @@ impl Copy {
             .map(|c| {
                 let mut p = Property::new(&c.id, &c.name, c.ty);
                 p.options = c.options.clone();
+                p.unit = c.unit.map(str::to_string);
                 p.relation_target = (c.ty == PropType::Relation).then(|| "local-db".to_string());
                 p
             })
@@ -803,6 +816,7 @@ impl Copy {
                 out.timeline_start = Some(day?.id.clone());
                 out.timeline_end = of(&conf["end_date_property_id"]).filter(|c| c.ty == PropType::Date).map(|c| c.id.clone()).or_else(|| end_of(day?));
             }
+            ViewType::Chart => out.chart = chart_of(conf, &of, cols.iter().find(|c| c.was == "title").map_or("", |c| c.id.as_str())),
             ViewType::Gallery => out.gallery_image = of(&conf["cover"]["property_id"]).map(|c| c.id.clone()),
             _ => {}
         }
@@ -884,7 +898,7 @@ impl Copy {
             match v {
                 Value::String(s) => Some(Value::String(name(s)?)),
                 Value::Array(a) => a.iter().map(|x| Some(Value::String(name(x.as_str()?)?))).collect::<Option<Vec<_>>>().map(Value::Array),
-                Value::Number(n) if col.name != col.theirs.1 && col.name.ends_with("(%)") => Some(num_value(n.as_f64()? * 100.)),
+                Value::Number(n) if col.unit == Some("%") => Some(num_value(n.as_f64()? * 100.)),
                 Value::Number(_) | Value::Bool(_) => Some(v.clone()),
                 _ => None,
             }
@@ -914,6 +928,61 @@ impl Copy {
     }
 }
 
+/// A chart. What has no place in Folio's (limits of the axis, colours by value…) is left as Folio does it.
+fn chart_of<'a>(conf: &Value, of: &dyn Fn(&Value) -> Option<&'a Col>, first: &str) -> Chart {
+    let is = |k: &str| conf[k].as_str().unwrap_or("");
+    let group = |k: &str| of(&conf[k]["property_id"]);
+    let mut c = Chart { kind: ChartKind::from_stored(is("chart_type")).unwrap_or(ChartKind::Column), ..Chart::default() };
+    // (one column for each row, when it does not group: its value is what is added)
+    let (x, plain) = (group("x_axis").or_else(|| of(&conf["x_axis_property_id"])), of(&conf["y_axis_property_id"]));
+    c.x = Some(x.map_or_else(|| first.to_string(), |c| c.id.clone()));
+    let by = conf["x_axis"]["group_by"].as_str().or(conf["stack_by"]["group_by"].as_str()).unwrap_or("");
+    c.step = Step::from_stored(by).unwrap_or(Step::Month);
+    let y = if c.kind == ChartKind::Number { &conf["value"] } else { &conf["y_axis"] };
+    let agg = match y["aggregator"].as_str().unwrap_or(if plain.is_some() { "sum" } else { "count" }) {
+        "count_values" | "not_empty" => Agg::Filled,
+        "average" => Agg::Avg,
+        "percent_empty" => Agg::PercentEmpty,
+        "percent_not_empty" => Agg::PercentFilled,
+        "percent_checked" => Agg::PercentChecked,
+        "percent_unchecked" => Agg::PercentUnchecked,
+        a => Agg::from_stored(a).unwrap_or(Agg::Count),
+    };
+    let measured = of(&y["property_id"]).or(plain);
+    if let Some(m) = measured.filter(|m| agg.fits(m.ty)) {
+        (c.agg, c.y) = (agg, Some(m.id.clone()));
+    }
+    let days = x.is_some_and(|c| c.ty == PropType::Date);
+    c.order = match is("sort") {
+        "x_ascending" if !days => Order::Az,
+        "x_descending" => Order::Za,
+        "y_ascending" => Order::Low,
+        "y_descending" => Order::High,
+        _ => Order::Own,
+    };
+    c.by = group("stack_by").map(|c| c.id.clone());
+    c.split = match is("group_style") {
+        "percent" => Split::Percent,
+        "side_by_side" => Split::Beside,
+        _ => Split::Stacked,
+    };
+    c.theme = Theme::from_stored(is("color_theme")).unwrap_or(Theme::Accent);
+    c.tall = match is("height") {
+        "extra_large" => Tall::Huge,
+        h => Tall::from_stored(h).unwrap_or(Tall::Medium),
+    };
+    c.legend = is("legend_position") != "off" || is("donut_labels").starts_with("name");
+    c.labels = if c.kind == ChartKind::Donut { is("donut_labels") != "none" } else { conf["show_data_labels"] == true };
+    c.all = conf["hide_empty_groups"] == false;
+    c.running = conf["cumulative"] == true;
+    c.smooth = conf["smooth_line"] == true;
+    c.axis_names = !matches!(is("axis_labels"), "" | "none");
+    let times = if measured.is_some_and(|m| m.unit == Some("%")) { 100. } else { 1. };
+    c.marks = conf["reference_lines"].as_array().into_iter().flatten().filter_map(|l| Some(Mark { value: l["value"].as_f64()? * times, label: l["label"].as_str().unwrap_or("").trim().into() })).collect();
+    c.caption = conf["caption"].as_str().unwrap_or("").trim().into();
+    c
+}
+
 fn view_type(name: &str) -> Option<ViewType> {
     Some(match name {
         "table" => ViewType::Table,
@@ -922,6 +991,7 @@ fn view_type(name: &str) -> Option<ViewType> {
         "calendar" => ViewType::Calendar,
         "gallery" => ViewType::Gallery,
         "timeline" => ViewType::Timeline,
+        "chart" => ViewType::Chart,
         _ => return None,
     })
 }
@@ -1073,7 +1143,7 @@ impl Writer<'_> {
                     .iter()
                     .filter(|c| c.was != "title")
                     .map(|c| {
-                        let mut o = json!({"id": format!("n{}{}", &own[..own.len().min(6)], c.id), "name": c.name, "type": c.page});
+                        let mut o = json!({"id": format!("n{}{}", &own[..own.len().min(6)], c.id), "name": c.paged(), "type": c.page});
                         if let Some((_, v)) = c.cells.get(n).filter(|x| !x.1.is_null()) {
                             o["value"] = v.clone();
                         }
@@ -1209,7 +1279,11 @@ mod tests {
                  "filter": {"and": [{"property": "%3Aes", "status": {"equals": "Hecho"}}, {"or": [{"property": "Avance", "number": {"greater_than": 0.05}}, {"property": "Doble", "formula": {"number": {"is_empty": true}}}]}]},
                  "configuration": {"group_by": {"type": "status", "property_id": ":es"}, "properties": [{"property_id": "title", "visible": true}, {"property_id": ":es", "visible": true}, {"property_id": "cl", "visible": false}]}},
                 {"name": "Reciente", "type": "timeline", "data_source_id": DS, "filter": {"property": "Cuándo", "date": {"past_week": {}}}, "configuration": {"date_property_id": "cu"}},
-                {"name": "Gráfico", "type": "chart", "data_source_id": DS},
+                {"name": "Gráfico", "type": "chart", "data_source_id": DS, "configuration": {
+                    "type": "chart", "chart_type": "donut", "x_axis": {"type": "status", "property_id": "%3Aes", "group_by": "option"}, "y_axis": {"aggregator": "sum", "property_id": "av"},
+                    "sort": "y_descending", "color_theme": "red", "height": "large", "legend_position": "side", "donut_labels": "none", "hide_empty_groups": true,
+                    "reference_lines": [{"id": "l", "value": 0.5, "label": "Meta", "color": "red", "dash_style": "dash"}]}},
+                {"name": "Alta", "type": "form", "data_source_id": DS},
             ],
         }));
     }
@@ -1242,16 +1316,20 @@ mod tests {
         let names: Vec<(&str, PropType)> = db.properties.iter().map(|p| (p.name.as_str(), p.ty)).collect();
         use PropType::*;
         assert_eq!(names[..2], [("Nombre", Text), ("Estado", Select)]);
-        for want in [("Clave", Text), ("Avance (%)", Number), ("Cuándo", Date), ("Cuándo (fin)", Date), ("Quién", Text), ("Adjunto", Files), ("Bloquea", Relation), ("Doble", Number)] {
+        for want in [("Clave", Text), ("Avance", Number), ("Cuándo", Date), ("Cuándo (fin)", Date), ("Quién", Text), ("Adjunto", Files), ("Bloquea", Relation), ("Doble", Number)] {
             assert!(names.contains(&want), "{want:?} {names:?}");
         }
         let cell = |r: usize, n: &str| db.rows[r].values[&db.properties.iter().find(|p| p.name == n).unwrap().id].clone();
         assert_eq!(db.row_page(&db.rows[0]), Some(of("Pintar").id));
-        assert_eq!((cell(0, "Avance (%)"), cell(0, "Cuándo"), cell(0, "Cuándo (fin)"), cell(0, "Clave"), cell(0, "Quién")), (json!(7), json!("2026-05-06T10:30"), json!("2026-05-07"), json!("T-3"), json!("Ana")));
+        assert_eq!((cell(0, "Avance"), cell(0, "Cuándo"), cell(0, "Cuándo (fin)"), cell(0, "Clave"), cell(0, "Quién")), (json!(7), json!("2026-05-06T10:30"), json!("2026-05-07"), json!("T-3"), json!("Ana")));
         assert_eq!(cell(0, "Bloquea"), json!([db.rows[1].id]));
         assert!(cell(0, "Adjunto")[0].as_str().unwrap().starts_with("[notas.md](attachments/"), "{}", cell(0, "Adjunto"));
         assert_eq!(db.properties[1].options, ["Por hacer", "Hecho"]);
-        assert_eq!(db.views.iter().map(|v| (v.name.as_str(), v.ty)).collect::<Vec<_>>(), [("Tablero", ViewType::Board), ("Reciente", ViewType::Timeline)]);
+        assert_eq!(db.views.iter().map(|v| (v.name.as_str(), v.ty)).collect::<Vec<_>>(), [("Tablero", ViewType::Board), ("Reciente", ViewType::Timeline), ("Gráfico", ViewType::Chart)]);
+        let c = &db.views[2].chart;
+        let (est, ava) = (db.properties[1].id.clone(), db.properties.iter().find(|p| p.name == "Avance").unwrap());
+        assert_eq!((c.kind, c.agg, c.order, c.theme, c.tall, c.labels, c.legend), (ChartKind::Donut, Agg::Sum, Order::High, Theme::Red, Tall::Large, false, true));
+        assert_eq!((c.x.clone(), c.y.clone(), ava.unit.as_deref(), c.marks[0].value), (Some(est), Some(ava.id.clone()), Some("%"), 50.));
         let v = &db.views[0];
         assert_eq!(v.group_by.as_deref(), Some(db.properties[1].id.as_str()));
         assert!(v.sorts[0].desc && v.visible.len() == names.len() - 1);
@@ -1263,7 +1341,7 @@ mod tests {
         assert_eq!((prop("Estado")["type"].clone(), prop("Estado")["value"].clone(), prop("Bloquea")["value"].clone()), (json!("status"), json!("Hecho"), json!("Lijar")));
         assert_eq!(store.load_blocks(&of("Pintar").id).unwrap()[0].text, "Dentro");
         let notes: Vec<String> = report.approximations.lines();
-        assert!(notes.iter().any(|n| n.contains("sin filtrar")) && notes.iter().any(|n| n.contains("gráficos")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains("sin filtrar")) && notes.iter().any(|n| n.contains("formularios")), "{notes:?}");
         assert!(report.skipped.lines().is_empty(), "{:?}", report.skipped.lines());
     }
 
@@ -1275,6 +1353,7 @@ mod tests {
         const P1: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb3";
         const LINK: &str = "ddddddddddddddddddddddddddddddd5";
         const CHART: &str = "ddddddddddddddddddddddddddddddd6";
+        const FORM: &str = "ddddddddddddddddddddddddddddddd7";
         let tmp = tempfile::tempdir().unwrap();
         let mut store = Store::create(tmp.path().join("n.folio"), Default::default()).unwrap();
         let copy = tmp.path().join("copy");
@@ -1294,13 +1373,14 @@ mod tests {
         let name = json!({"id": "title", "type": "title", "title": rich("Obra")});
         let row = json!({"id": P1, "parent": {"type": "data_source_id", "data_source_id": PS}, "properties": {"Nombre": name}});
         put(&format!("db/{PDB}.json"), json!({"database": {"title": rich("Proyectos")}, "sources": [{"source": {"id": PS, "properties": {"Nombre": {"id": "title", "type": "title", "title": {}}}}, "rows": [row]}], "views": []}));
-        put(&format!("pages/{P1}.json"), json!({"markdown": format!("<database url=\"https://www.notion.so/{LINK}\">Tareas</database>\n\n<database url=\"https://www.notion.so/{CHART}\">Tareas</database>")}));
+        put(&format!("pages/{P1}.json"), json!({"markdown": format!("<database url=\"https://www.notion.so/{LINK}\">Tareas</database>\n\n<database url=\"https://www.notion.so/{CHART}\">Tareas</database>\n\n<database url=\"https://www.notion.so/{FORM}\">Tareas</database>")}));
         put(&format!("db/{LINK}.json"), json!({"database": {"title": []}, "sources": [], "views": [
             {"name": "Pendientes", "type": "board", "data_source_id": DS, "filter": null, "configuration": {"group_by": {"type": "status", "property_id": ":es"}},
              "quick_filters": {"Estado": {"status": {"group_does_not_equal": "g3"}}, "Avance": {}}},
             {"name": "Todas", "type": "table", "data_source_id": DS, "filter": null, "quick_filters": null},
         ]}));
         put(&format!("db/{CHART}.json"), json!({"database": {"title": []}, "sources": [], "views": [{"name": "Reparto", "type": "chart", "data_source_id": DS}]}));
+        put(&format!("db/{FORM}.json"), json!({"database": {"title": []}, "sources": [], "views": [{"name": "Alta", "type": "form", "data_source_id": DS}]}));
         let mut a = read(&format!("pages/{A}.json"));
         a["markdown"] = json!(format!("{}\n\n<database url=\"https://www.notion.so/{PDB}\">Proyectos</database>", a["markdown"].as_str().unwrap()));
         put(&format!("pages/{A}.json"), a);
@@ -1311,13 +1391,13 @@ mod tests {
         let of = |t: &str| tree.iter().find(|e| e.meta.title == t).unwrap().meta.id.clone();
         let tables = |p: &str| store.load_blocks(&of(p)).unwrap().into_iter().filter(|b| b.kind == "database").collect::<Vec<_>>();
         let (home, there) = (tables("Casa"), tables("Obra"));
-        assert_eq!((home.len(), there.len()), (2, 1));
+        assert_eq!((home.len(), there.len()), (2, 2));
         // The same text in both, together from now on; each shows its own views.
         assert_eq!(home[0].text, there[0].text);
         assert!(home[0].extra[folio_store::SYNC_GROUP].is_string() && home[0].extra[folio_store::SYNC_GROUP] == there[0].extra[folio_store::SYNC_GROUP]);
         assert!(!home[0].extra.contains_key(folio_core::database::PLACE) && !home[1].extra.contains_key(folio_store::SYNC_GROUP));
         let views = |b: &folio_core::Block| Database::parse_in(&b.text, folio_core::database::place_in(&b.extra)).unwrap().views;
-        assert_eq!(views(&home[0]).iter().map(|v| v.name.clone()).collect::<Vec<_>>(), ["Tablero", "Reciente"]);
+        assert_eq!(views(&home[0]).iter().map(|v| v.name.clone()).collect::<Vec<_>>(), ["Tablero", "Reciente", "Gráfico"]);
         let own = views(&there[0]);
         assert_eq!(own.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["Pendientes", "Todas"]);
         // A whole group of states is each of them.
@@ -1328,7 +1408,8 @@ mod tests {
         let col = db.properties.iter().find(|p| p.name == "Proyecto").unwrap();
         let c = &own[1].filter.as_ref().unwrap().conditions[0];
         assert_eq!((c.op, c.value.clone(), c.property_id.as_str()), (FilterOp::Contains, Some(json!(format!("[Obra](folio://open/{})", of("Obra")))), col.id.as_str()));
-        // Of one with only charts, a link to the table.
+        // One with only a chart is the chart; of one with only a form, a link to the table.
+        assert_eq!(views(&there[1]).iter().map(|v| (v.name.clone(), v.ty)).collect::<Vec<_>>(), [("Reparto".into(), ViewType::Chart)]);
         let last = store.load_blocks(&of("Obra")).unwrap().pop().unwrap();
         assert_eq!(last.text, format!("[Tareas](folio://open/{})", of("Casa")));
         assert!(report.skipped.lines().is_empty(), "{:?}", report.skipped.lines());

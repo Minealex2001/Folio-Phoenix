@@ -30,6 +30,8 @@ pub enum DbEvent {
     Write(String),
     /// &tr!("editor-db-ui-full-screen") (`true`) or &tr!("editor-db-ui-back-to-the-page") (`false`).
     Fullscreen(bool),
+    /// The column with the options of the chart opens or closes.
+    Options(bool),
     /// A link to a page in a cell (`folio://open/<id>`) was opened.
     OpenPage { page_id: String, block: Option<String>, new_tab: bool },
 }
@@ -50,6 +52,9 @@ pub enum Pop {
     Date { row: String, prop: String },
     Relation { row: String, prop: String },
     Files { row: String, prop: String },
+    /// An option of the chart, and the rows behind one of its slices.
+    Chart(folio_core::database::chart::What),
+    ChartRows(String, Vec<String>),
 }
 
 /// A chooser opened from inside a popover (a property, an operator, a type…).
@@ -161,6 +166,9 @@ pub struct DatabaseView {
     /// The tab strip; it brings the shown view's tab into sight when the view changes.
     tabs_scroll: ScrollHandle,
     tab_to_show: std::cell::Cell<bool>,
+    pub(super) chart: super::chart::ChartUi,
+    /// Where the chart starts, in the window.
+    pub(super) chart_top: Rc<std::cell::Cell<Pixels>>,
 }
 
 impl EventEmitter<DbEvent> for DatabaseView {}
@@ -226,6 +234,8 @@ impl DatabaseView {
             bar: None,
             tabs_scroll: ScrollHandle::new(),
             tab_to_show: std::cell::Cell::new(true),
+            chart: Default::default(),
+            chart_top: Default::default(),
         };
         me.load(text);
         me
@@ -319,6 +329,11 @@ impl DatabaseView {
         let before = db.active_view().id.clone();
         if !f(db) {
             return false;
+        }
+        let left = self.chart.open && (db.active_view().id != before || db.active_view().ty != ViewType::Chart);
+        if left {
+            self.chart.open = false;
+            cx.emit(DbEvent::Options(false));
         }
         if db.active_view().id != before {
             self.view_epoch += 1;
@@ -544,6 +559,8 @@ impl DatabaseView {
                 window.focus(&self.focus, cx);
             } else if self.drag.take().is_some() || self.bar.take().is_some() {
                 cx.notify();
+            } else if self.chart.open {
+                self.toggle_chart_panel(false, cx);
             } else if self.sheet.is_some() && self.sheet_presence.is_open() {
                 self.close_sheet(cx);
             } else if self.selected.take().is_some() {
@@ -812,15 +829,21 @@ impl DatabaseView {
             ViewType::Calendar => self.render_calendar(t, cx),
             ViewType::Gallery => self.render_gallery(t, cx),
             ViewType::Timeline => self.render_timeline(t, cx),
+            ViewType::Chart => self.render_chart(t, window, cx),
         };
         // Changing the view: the new one fades and slides in.
         let id = folio_ui::motion::replay_id("db-view-in", self.view_epoch);
         let still = t.reduce_motion;
-        let el = div().relative().size_full().child(body);
+        let el = div().relative().map(|d| if self.flows() { d.w_full() } else { d.size_full() }).child(body);
         if self.view_epoch == 0 {
             return el.into_any_element();
         }
         el.with_animation(id, folio_ui::motion::anim(t, t.motion_base, t.ease_out), move |e, v| e.opacity(v).top(if still { px(0.) } else { px(6. * (1. - v)) })).into_any_element()
+    }
+
+    /// In the page, as tall as what it shows.
+    fn flows(&self) -> bool {
+        !self.full && self.active().ty == ViewType::Chart
     }
 
     /// A property by id (cloned, for closures).
@@ -867,12 +890,12 @@ impl Render for DatabaseView {
         if self.db.is_none() {
             return root.h(px(super::BLOCK_H)).my(px(4.)).child(self.render_unreadable(&t, cx));
         }
-        root = if self.full { root.size_full().px(t.space_6).pt(t.space_4).pb(t.space_3) } else { root.h(px(super::BLOCK_H)).my(px(4.)) };
+        root = if self.full { root.size_full().px(t.space_6).pt(t.space_4).pb(t.space_3) } else if self.flows() { root.my(px(4.)) } else { root.h(px(super::BLOCK_H)).my(px(4.)) };
         let content = self.render_content(&t, window, cx);
         root = root
             .child(self.render_header(&t, cx))
             .child(self.render_toolbar(&t, cx))
-            .child(div().relative().flex_1().min_h_0().rounded(t.radius_md).border_1().border_color(t.border_subtle).bg(t.surface_sunken).overflow_hidden().child(content))
+            .child(if self.active().ty == ViewType::Chart { div().relative().when(!self.flows(), |d| d.flex_1().min_h_0()).child(content) } else { div().relative().flex_1().min_h_0().rounded(t.radius_md).border_1().border_color(t.border_subtle).bg(t.surface_sunken).overflow_hidden().child(content) })
             .children(self.render_drag_layer(&t, cx))
             .children(self.render_sheet(&t, window, cx))
             .children(self.render_pop(&t, window, cx));

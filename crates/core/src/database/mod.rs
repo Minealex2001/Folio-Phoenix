@@ -3,6 +3,7 @@
 //! clock (the caller passes "now"), so all of it is tested here and shared by the app and the
 //! exporters.
 
+pub mod chart;
 mod edit;
 pub mod formula;
 mod model;

@@ -19,11 +19,14 @@ pub struct DbState {
     pub full: Option<(u64, Bounds<Pixels>)>,
     pub full_presence: folio_ui::motion::Presence,
     pub page_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The chart whose options are in the right column.
+    pub options: Option<u64>,
+    pub options_presence: folio_ui::motion::Presence,
 }
 
 impl DbState {
     pub fn new() -> Self {
-        Self { views: HashMap::new(), dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default() }
+        Self { views: HashMap::new(), dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default(), options: None, options_presence: folio_ui::motion::Presence::new(false) }
     }
 }
 
@@ -93,6 +96,20 @@ impl PageView {
                 self.content_changed(cx);
             }
             DbEvent::Fullscreen(on) => self.set_db_fullscreen(uid, *on, window, cx),
+            DbEvent::Options(on) => {
+                // (only one at a time)
+                if *on && let Some((v, _)) = self.ext.db.options.filter(|o| *o != uid).and_then(|o| self.ext.db.views.get(&o)) {
+                    v.clone().update(cx, |v, cx| v.toggle_chart_panel(false, cx));
+                }
+                if *on || self.ext.db.options == Some(uid) {
+                    if *on {
+                        self.ext.db.options = Some(uid);
+                    }
+                    let hold = folio_ui::tokens(cx).motion_base;
+                    self.ext.db.options_presence.set(*on, hold, cx);
+                }
+                cx.notify();
+            }
             DbEvent::OpenPage { page_id, block, new_tab } => self.open_link_target(page_id.clone(), block.clone(), *new_tab, cx),
         }
     }
@@ -114,6 +131,38 @@ impl PageView {
             self.ext.db.full_presence.set(false, hold, cx);
             window.focus(&self.focus_handle, cx);
         }
+    }
+
+    /// The options of a chart, in a column at the right of the page (at the bottom, on a phone).
+    pub(crate) fn render_db_options(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use folio_ui::motion::{Edge, present};
+        use gpui::{IntoElement, ParentElement, Styled, InteractiveElement, div, px};
+        let uid = self.ext.db.options?;
+        if !self.ext.db.options_presence.mounted() {
+            self.ext.db.options = None;
+            return None;
+        }
+        let view = self.ext.db.views.get(&uid)?.0.clone();
+        let t = folio_ui::tokens(cx).clone();
+        let inside = view.update(cx, |v, cx| v.render_chart_panel(window, cx));
+        let card = div().id("db-options").size_full().bg(t.surface_raised).border_1().border_color(t.border).rounded(t.radius_lg).shadow(t.shadow_raised()).overflow_hidden().child(inside);
+        let edge = if t.phone.is_some() { Edge::Bottom } else { Edge::Right };
+        let moving = present(&self.ext.db.options_presence, card, "db-options", &t, edge, px(24.), cx)?;
+        let place = div().absolute().child(moving);
+        Some(match t.phone {
+            Some(_) => place.left(t.space_2).right(t.space_2).bottom(t.space_2).h(gpui::relative(0.62)),
+            None => place.top(t.space_2).right(t.space_2).bottom(t.space_2).w(options_width(&t)),
+        }.into_any_element())
+    }
+
+    /// What the options take from the right of the page, so that the chart is seen while it is set up. Nothing where
+    /// they would leave too little: there they go over it.
+    pub(crate) fn db_options_room(&self, cx: &gpui::App) -> gpui::Pixels {
+        use gpui::px;
+        let t = folio_ui::tokens(cx);
+        let wide = options_width(t) + t.space_2;
+        let page = self.ext.db.page_bounds.get().size.width;
+        if self.ext.db.options.is_some() && self.ext.db.options_presence.is_open() && t.phone.is_none() && page - wide > px(560.) { wide } else { px(0.) }
     }
 
     /// The full-screen database: grows out of the block's place and shrinks back into it.
@@ -141,6 +190,7 @@ impl PageView {
         let opening = self.ext.db.full_presence.is_open();
         let id = folio_ui::motion::replay_id("db-full", self.ext.db.full_presence.epoch());
         let still = t.reduce_motion;
+        let room = self.db_options_room(cx);
         let panel = div()
             .absolute()
             .bg(t.bg_content)
@@ -152,10 +202,14 @@ impl PageView {
                 let lerp = |a: f32, b: f32| px(a + (b - a) * k);
                 e.left(lerp(f32::from(from.origin.x), 0.))
                     .top(lerp(f32::from(from.origin.y), 0.))
-                    .w(lerp(f32::from(from.size.width), f32::from(w)))
+                    .w(lerp(f32::from(from.size.width), f32::from(w - room)))
                     .h(lerp(f32::from(from.size.height), f32::from(h)))
             });
         out.push(div().absolute().top_0().left_0().size_full().child(panel).into_any_element());
         out
     }
+}
+
+fn options_width(t: &folio_ui::Tokens) -> gpui::Pixels {
+    t.side_panel_width.max(gpui::px(340.))
 }

@@ -57,6 +57,7 @@ pub fn view_icon(ty: ViewType) -> IconName {
         ViewType::Calendar => IconName::Calendar,
         ViewType::Gallery => IconName::Image,
         ViewType::Timeline => IconName::Clock,
+        ViewType::Chart => IconName::ChartPie,
     }
 }
 

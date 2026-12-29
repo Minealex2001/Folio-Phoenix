@@ -12,6 +12,7 @@ mod pdf;
 mod about;
 mod cloud;
 mod calendar;
+mod chart;
 mod carry;
 mod clash;
 mod copies;
