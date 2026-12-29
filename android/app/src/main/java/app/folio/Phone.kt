@@ -729,8 +729,13 @@ class Phone(app: Application) : AndroidViewModel(app) {
         renew.look()
         val after = shutsAfter
         shutsAfter = null
-        if (after != null && meets.going == null && SystemClock.elapsedRealtime() - leftAt >= after.toLong() * 60_000) return shut()
-        if (notebook != null) {
+        val away = SystemClock.elapsedRealtime() - leftAt
+        fun due(minutes: UInt?) = minutes != null && meets.going == null && away >= minutes.toLong() * 60_000
+        if (due(after)) return shut()
+        // Android stopped Folio before it had read when the notebook shuts: it is read now.
+        val n = notebook
+        if (after == null && secret && n != null) viewModelScope.launch { if (due(withContext(calls) { runCatching { n.shutsAfter() }.getOrNull() }) && notebook === n) shut() }
+        if (n != null) {
             viewModelScope.launch(calls) { phone.folio.outOfSight(false); phone.folio.online(true) }
             look()
             readDiary()

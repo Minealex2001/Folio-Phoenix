@@ -60,7 +60,15 @@ th { background: var(--panel); color: var(--strong); font-weight: 600; }
 .note { color: var(--muted); font-size: 14.5px; }
 .meta { color: var(--muted); font-size: 14.5px; }
 mark { padding: 0 .15em; border-radius: 3px; background: #fff3a3; color: var(--mark); }
+/* (a coloured letter on a highlight is a dark one in the dark too: the ground is light) */
+.ink-gray { color: #66645f; } .ink-brown { color: #87573f; } .ink-orange { color: #a04d08; } .ink-yellow { color: #7f5c0a; } .ink-green { color: #356f4a; }
+.ink-blue { color: #256893; } .ink-purple { color: #7c4f9d; } .ink-pink { color: #a83a74; } .ink-red { color: #b63430; }
+@media (prefers-color-scheme: dark) {
+  :not(mark) > .ink-gray { color: #a8a9a0; } :not(mark) > .ink-brown { color: #cfa48c; } :not(mark) > .ink-orange { color: #e8a068; } :not(mark) > .ink-yellow { color: #dcbb62; }
+  :not(mark) > .ink-green { color: #8cc496; } :not(mark) > .ink-blue { color: #88b9e6; } :not(mark) > .ink-purple { color: #c0a2ea; } :not(mark) > .ink-pink { color: #e895c1; } :not(mark) > .ink-red { color: #f09088; }
+}
 .hl-green { background: #bbfabb; } .hl-pink { background: #ffb8eb; } .hl-blue { background: #adccff; } .hl-orange { background: #ffb86c; }
+.hl-gray { background: #cacfd9; } .hl-brown { background: #d8b89a; } .hl-purple { background: #d2b3ff; } .hl-red { background: #ff9fb8; }
 .d1 { margin-left: 1.5em; } .d2 { margin-left: 3em; } .d3 { margin-left: 4.5em; } .d4 { margin-left: 6em; }
 .d5, .d6, .d7, .d8 { margin-left: 7.5em; }
 .cols { display: flex; gap: 28px; align-items: flex-start; } .col { flex: 1; min-width: 0; }

@@ -70,10 +70,13 @@ pub struct Tokens {
     pub accent_faint: Hsla,
     pub accent_border: Hsla,
     pub accent_highlight: Hsla,
-    /// Highlighter colours behind highlighted text: yellow, green, pink, blue, orange (the order of
-    /// `folio_core::Highlight::ALL`). Muted in the dark theme so light text stays readable on them
-    /// (text contrast 6.9–9.6:1 dark, 10.7–12.7:1 light).
-    pub highlighters: [Hsla; 5],
+    /// Highlighter colours behind highlighted text, in the order of `folio_core::Highlight::ALL`. Muted
+    /// in the dark theme so light text stays readable on them (text contrast 6.9–9.8:1 dark, 10.3–12.7:1
+    /// light).
+    pub highlighters: [Hsla; 9],
+    /// Colours of letters, in the order of `folio_core::Ink::ALL`: at least 4.5:1 on the page and on
+    /// a block with the background of any of them.
+    pub inks: [Hsla; 9],
     pub selection: Hsla,
     /// Readable accent-tinted text or icon on `accent_soft` (avatar initial, player artwork).
     pub accent_text: Hsla,
@@ -297,7 +300,28 @@ fn blend(a: Hsla, b: Hsla, t: f32) -> Hsla {
     Rgba { r: l(a.r, b.r), g: l(a.g, b.g), b: l(a.b, b.b), a: l(a.a, b.a) }.into()
 }
 
+/// The colour of an ink on a dark page (on a light one it is `Ink::rgb`).
+fn ink_on_dark(i: folio_core::Ink) -> u32 {
+    use folio_core::Ink::*;
+    match i {
+        Gray => 0xa8a9a0,
+        Brown => 0xcfa48c,
+        Orange => 0xe8a068,
+        Yellow => 0xdcbb62,
+        Green => 0x8cc496,
+        Blue => 0x88b9e6,
+        Purple => 0xc0a2ea,
+        Pink => 0xe895c1,
+        Red => 0xf09088,
+    }
+}
+
 impl Tokens {
+    /// The background of a whole block in a highlighter colour: half of it, over the page.
+    pub fn block_ground(&self, highlighter: Hsla) -> Hsla {
+        blend(self.bg_content, highlighter, 0.5)
+    }
+
     /// These tokens with their colours `t` of the way (0 to 1) from those of `from`: a change of theme or accent on
     /// its way. All else (sizes, fonts) is already the new.
     pub fn arriving(&self, from: &Tokens, t: f32) -> Tokens {
@@ -315,6 +339,9 @@ impl Tokens {
             success, violet, focus_ring
         );
         for (n, (a, b)) in n.highlighters.iter_mut().zip(from.highlighters.iter().zip(&self.highlighters)) {
+            *n = blend(*a, *b, t);
+        }
+        for (n, (a, b)) in n.inks.iter_mut().zip(from.inks.iter().zip(&self.inks)) {
             *n = blend(*a, *b, t);
         }
         n
@@ -437,7 +464,11 @@ impl Tokens {
             accent_highlight: hex(0),
             selection: hex(0),
             accent_text: hex(0),
-            highlighters: [p(0x5c4e12, 0xfbe98a), p(0x2e4b29, 0xc8edb4), p(0x582a47, 0xf8c8e2), p(0x24405f, 0xc6dafa), p(0x5e3719, 0xfbcfa0)],
+            highlighters: [p(0x5c4e12, 0xfbe98a), p(0x2e4b29, 0xc8edb4), p(0x582a47, 0xf8c8e2), p(0x24405f, 0xc6dafa), p(0x5e3719, 0xfbcfa0), p(0x3d3e39, 0xdedcd5), p(0x4a372b, 0xe8d3c4), p(0x412f5c, 0xdfd0f5), p(0x5f2a28, 0xfac5bf)],
+            inks: folio_core::Ink::ALL.map(|i| {
+                let (r, g, b) = i.rgb();
+                p(ink_on_dark(i), u32::from_be_bytes([0, r, g, b]))
+            }),
 
             danger: p(0xe5735f, 0xc2412d),
             danger_soft: p(0x2a1d1a, 0xfbe9e5),
@@ -672,6 +703,24 @@ mod tests {
             }
         }
         assert!((contrast(hex(0), hex(0xffffff)) - 21.).abs() < 0.01);
+    }
+
+    #[test]
+    fn coloured_letters_can_be_read() {
+        let mut oled = Tokens::with_fonts(Appearance::Dark, &[]);
+        oled.set_accent(hex(Tokens::DEFAULT_ACCENT_DARK));
+        oled.set_oled();
+        for t in [Tokens::with_fonts(Appearance::Light, &[]), Tokens::with_fonts(Appearance::Dark, &[]), oled] {
+            for (n, ink) in t.inks.into_iter().enumerate() {
+                assert!(contrast(ink, t.bg_content) >= 4.5, "{:?} ink {n}", t.appearance);
+                for h in t.highlighters {
+                    assert!(contrast(ink, t.block_ground(h)) >= 4.5, "{:?} ink {n} on a block", t.appearance);
+                }
+            }
+            for h in t.highlighters {
+                assert!(contrast(t.text, h) >= 6.5 && contrast(t.text, t.block_ground(h)) >= 6.5);
+            }
+        }
     }
 
     #[test]

@@ -128,14 +128,18 @@ impl DatabaseView {
         if view.ty == folio_core::database::ViewType::Calendar {
             let Some(prop) = view.calendar_date.clone() else { return };
             let Ok(day) = to.parse::<i64>() else { return };
+            let from = d.from.parse::<i64>().unwrap_or(day);
             let row = d.row.clone();
             self.change(cx, |db| {
-                // Keep the time of day when the date had one.
-                let old = db.row(&row).and_then(|r| r.values.get(&prop)).map(value::display).unwrap_or_default();
-                let mut new = value::DateTime::from_day(day).iso_date();
-                if old.len() > 10 {
-                    new.push_str(&old[10..]);
-                }
+                // It keeps its time and how long it is: it moves as many days as it was carried.
+                let was = db.row(&row).and_then(|r| r.values.get(&prop)).and_then(|v| value::When::parse(&value::display(v)));
+                let new = match was {
+                    Some(w) => {
+                        let by = (day - from) * value::DAY_MS;
+                        value::When { at: value::DateTime(w.at.0 + by), end: w.end.map(|e| value::DateTime(e.0 + by)), ..w }.iso()
+                    }
+                    None => value::DateTime::from_day(day).iso_date(),
+                };
                 db.set_value(&row, &prop, Value::String(new))
             });
             return;

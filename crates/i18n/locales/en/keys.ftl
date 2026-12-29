@@ -19,6 +19,7 @@ keys-new-page = New page
 keys-task = Quick capture
 keys-quill = Quill
 keys-highlight = Highlight
+keys-ink = Text color
 keys-bold = Bold
 keys-italic = Italic
 keys-code = Code

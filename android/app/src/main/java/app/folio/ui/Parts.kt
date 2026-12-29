@@ -81,7 +81,7 @@ private val Bouncy = spring<Float>(dampingRatio = .55f, stiffness = Spring.Stiff
 
 /** What is touched shrinks a little while it is held. */
 @Composable
-private fun pressed(s: MutableInteractionSource): Float {
+internal fun pressed(s: MutableInteractionSource): Float {
     val held by s.collectIsPressedAsState()
     return animateFloatAsState(if (held) .94f else 1f, Bouncy, label = "held").value
 }

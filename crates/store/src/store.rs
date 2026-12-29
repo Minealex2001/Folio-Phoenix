@@ -950,6 +950,7 @@ impl Store {
         self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let was: Option<String> = tx.prepare_cached("SELECT title FROM pages WHERE id = ?1")?.query_row([page_id], |r| r.get(0)).optional()?;
         let n = tx
             .prepare_cached("UPDATE pages SET title = ?1 WHERE id = ?2")?
             .execute(params![title, page_id])?;
@@ -957,7 +958,9 @@ impl Store {
             return Ok(false);
         }
         log_op(&tx, &actor, Some(page_id), None, "page.rename", Some(&serde_json::json!({ "title": title }).to_string()))?;
+        let pages = crate::related::name_row(&tx, &actor, page_id, was.as_deref().unwrap_or(""), title)?;
         crate::crdt::commit(tx, &mut self.crdt)?;
+        self.synced.extend(pages);
         Ok(true)
     }
 
@@ -1306,13 +1309,18 @@ pub(crate) fn fresh_block_id(page_id: &str) -> String {
 
 /// The pages it reached through a synced block ([`crate::synced`]).
 pub(crate) fn update_text(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str, text: &str) -> Result<Vec<String>> {
+    let before = crate::related::before(tx, seq)?;
     tx.prepare_cached("UPDATE blocks SET text = ?1 WHERE seq = ?2")?.execute(params![text, seq])?;
     crate::links::process_dirty(tx)?;
     log_op(tx, actor, Some(page), Some(id), "block.text", Some(&serde_json::json!({ "text": text }).to_string()))?;
-    match crate::synced::group_of(tx, seq)? {
-        Some(g) => crate::synced::spread(tx, actor, seq, &g, &BlockPatch { text: Some(String::new()), ..Default::default() }),
-        None => Ok(Vec::new()),
+    let mut pages = match crate::synced::group_of(tx, seq)? {
+        Some(g) => crate::synced::spread(tx, actor, seq, &g, &BlockPatch { text: Some(String::new()), ..Default::default() })?,
+        None => Vec::new(),
+    };
+    if let Some(b) = before {
+        pages.extend(crate::related::mirror(tx, actor, seq, &b)?);
     }
+    Ok(pages)
 }
 
 pub(crate) fn patch_is_empty(p: &BlockPatch) -> bool {
@@ -1322,6 +1330,7 @@ pub(crate) fn patch_is_empty(p: &BlockPatch) -> bool {
 pub(crate) fn update_fields(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str, patch: &BlockPatch) -> Result<Vec<String>> {
     use rusqlite::types::Value as Sql;
     let group = crate::synced::group_of(tx, seq)?;
+    let before = if patch.text.is_some() { crate::related::before(tx, seq)? } else { None };
     let mut sets: Vec<&str> = Vec::new();
     let mut vals: Vec<Sql> = Vec::new();
     if let Some(t) = &patch.text {
@@ -1355,10 +1364,14 @@ pub(crate) fn update_fields(tx: &Connection, actor: &OpActor, seq: i64, page: &s
     .to_string();
     log_op(tx, actor, Some(page), Some(id), "block.update", Some(&payload))?;
     // (a block that joins a group, or leaves it, changes nobody)
-    match group {
-        Some(g) if patch.extra.is_none() || crate::synced::group_of(tx, seq)?.as_ref() == Some(&g) => crate::synced::spread(tx, actor, seq, &g, patch),
-        _ => Ok(Vec::new()),
+    let mut pages = match group {
+        Some(g) if patch.extra.is_none() || crate::synced::group_of(tx, seq)?.as_ref() == Some(&g) => crate::synced::spread(tx, actor, seq, &g, patch)?,
+        _ => Vec::new(),
+    };
+    if let Some(b) = before {
+        pages.extend(crate::related::mirror(tx, actor, seq, &b)?);
     }
+    Ok(pages)
 }
 
 fn delete_row(tx: &Connection, actor: &OpActor, seq: i64, page: &str, id: &str) -> Result<()> {

@@ -51,6 +51,9 @@ pub const MAX_WORDS: usize = 400;
 /// A heading closes the current chunk only if it already has this many words (tiny sections merge).
 pub const MIN_SECTION_WORDS: usize = 80;
 
+/// In a database read whole: what it says ([`folio_core::database::Database::in_words`]).
+pub const IN_WORDS: &str = "inWords";
+
 /// The page or event a chunk was made from is identified by the caller; a chunk only needs this context.
 pub struct ChunkCtx<'a> {
     /// Local zone's UTC offset (ms) at a UTC instant (ms), for meeting and event times.
@@ -287,6 +290,7 @@ fn block_text(b: &Block) -> Option<String> {
         "equation" => format!("Ecuación: {t}"),
         "mermaid" => format!("Diagrama:\n{t}"),
         "table" => table_text(t)?,
+        "database" if str_of(&b.extra, IN_WORDS).is_some() => str_of(&b.extra, IN_WORDS)?.to_string(),
         "database" | "canvas" => folio_store::readable::readable_text(&b.kind, t)?,
         "column_list" => columns_text(t)?,
         "bookmark" | "embed" => {

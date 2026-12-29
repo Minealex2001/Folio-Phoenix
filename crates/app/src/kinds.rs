@@ -755,9 +755,9 @@ impl PageView {
         let tk = tokens(cx).clone();
         let theme = cx.global::<crate::theme::Theme>();
         let swatch = |id: (&'static str, usize), fill: gpui::Hsla, ring: gpui::Hsla, selected: bool, label: &str, glyph: Option<&'static str>| {
-            let _ = label;
-            div()
-                .id(id)
+            let label = gpui::SharedString::from(label.to_string());
+            folio_ui::tap(id)
+                .tooltip(folio_ui::primitives::Tooltip::text(label))
                 .size(tk.control_sm)
                 .flex_none()
                 .flex()
@@ -771,7 +771,7 @@ impl PageView {
                 .text_size(tk.text_xs)
                 .when_some(glyph, |d, g| d.text_color(tk.text_secondary).child(g))
         };
-        let mut texts = div().flex().gap(tk.space_1_5);
+        let mut texts = div().flex().flex_wrap().gap(tk.space_1_5);
         let no_color = swatch(("ap-t", 99), tk.chip, tk.border, cur.text.is_none(), &tr!("editor-blocks-default"), Some("A")).on_click(cx.listener({
             let cur = cur.clone();
             move |this, _, _, cx| {
@@ -779,7 +779,7 @@ impl PageView {
             }
         }));
         texts = texts.child(no_color);
-        for (n, (role, label)) in appearance::text_roles().into_iter().enumerate() {
+        for (n, (role, label)) in appearance::text_roles().into_iter().chain(appearance::colours()).enumerate() {
             let c = appearance::text_color(theme, role).unwrap_or(tk.text);
             let selected = cur.text.as_deref() == Some(role);
             let cur = cur.clone();
@@ -792,7 +792,7 @@ impl PageView {
                     })),
             );
         }
-        let mut bgs = div().flex().gap(tk.space_1_5);
+        let mut bgs = div().flex().flex_wrap().gap(tk.space_1_5);
         let none = swatch(("ap-b", 99), tk.bg_content, tk.border, cur.bg.is_none(), &tr!("editor-blocks-no-background"), None).on_click(cx.listener({
             let cur = cur.clone();
             move |this, _, _, cx| {
@@ -800,7 +800,7 @@ impl PageView {
             }
         }));
         bgs = bgs.child(none);
-        for (n, (role, label)) in appearance::bg_roles().into_iter().enumerate() {
+        for (n, (role, label)) in appearance::bg_roles().into_iter().chain(appearance::colours()).enumerate() {
             let (fill, border) = appearance::bg_colors(theme, role).unwrap_or((tk.chip, tk.border));
             let selected = cur.bg.as_deref() == Some(role);
             let cur = cur.clone();
@@ -837,14 +837,14 @@ impl PageView {
             },
         ));
         let pop = Popover::new()
-            .width(tk.menu_width + tk.space_6)
+            .width(nine_wide(&tk))
             .child(folio_ui::primitives::SectionLabel::new(tr!("editor-blocks-text-color")))
             .child(div().px(tk.space_2).child(texts))
             .child(folio_ui::primitives::SectionLabel::new(tr!("editor-blocks-background")))
             .child(div().px(tk.space_2).child(bgs))
             .child(folio_ui::primitives::SectionLabel::new(tr!("editor-blocks-size")))
             .child(div().px(tk.space_2).child(sizes))
-            .child(Menu::new().width(tk.menu_width + tk.space_2).entry(MenuSeparator).entry(reset));
+            .child(Menu::new().within().width(nine_wide(&tk) - tk.space_4).entry(MenuSeparator).entry(reset));
         let weak = cx.entity().downgrade();
         let dismiss = move |_: &mut Window, cx: &mut App| {
             weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
@@ -854,39 +854,56 @@ impl PageView {
         floating_presence(pos, pop, &self.ext.menu_presence, dismiss, cx)
     }
 
-    /// The colours of «Resaltar»: five highlighter swatches (the one of the selection ringed) and
-    /// «Quitar resaltado». A colour recolours the highlight the selection is in, or highlights it.
+    /// The colours of the text: nine of the letters and nine of «Resaltar» (the ones of the selection
+    /// ringed), each with its «Quitar». A colour changes the one the selection is in, or puts it.
     pub(crate) fn render_highlight_menu(&self, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::markup::HighlightOp;
-        use folio_core::Highlight;
+        use crate::markup::{HighlightOp, InkOp};
+        use folio_core::{Highlight, Ink};
         let tk = tokens(cx).clone();
         let marks = cx.global::<crate::theme::Theme>().marks;
         let here = self.editor.as_ref().and_then(|(e, _)| e.read(cx).highlight_here());
-        let mut row = div().flex().gap(tk.space_1_5);
+        let ink_here = self.editor.as_ref().and_then(|(e, _)| e.read(cx).ink_here());
+        let inks = cx.global::<crate::theme::Theme>().inks;
+        let swatch = |id: (&'static str, usize), fill: gpui::Hsla, letter: gpui::Hsla, selected: bool, name: &'static str| {
+            folio_ui::tap(id)
+                .size(tk.control_sm)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(fill)
+                .border_2()
+                .border_color(if selected { tk.accent } else { tk.border })
+                .cursor_pointer()
+                .text_size(tk.text_xs)
+                .text_color(letter)
+                .child("A")
+                .tooltip(folio_ui::primitives::Tooltip::text(name))
+        };
+        let mut row = div().flex().flex_wrap().gap(tk.space_1_5);
         for (n, h) in Highlight::ALL.into_iter().enumerate() {
-            let selected = here == Some(h);
-            row = row.child(
-                folio_ui::tap(("hl-c", n))
-                    .size(tk.control_sm)
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(crate::theme::mark(&marks, h))
-                    .border_2()
-                    .border_color(if selected { tk.accent } else { tk.border })
-                    .cursor_pointer()
-                    .text_size(tk.text_xs)
-                    .text_color(tk.text)
-                    .child("A")
-                    .tooltip(folio_ui::primitives::Tooltip::text(highlight_name(h)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.close_block_menu(cx);
-                        this.format(crate::page::Format::Highlight(Some(HighlightOp::Set(h))), window, cx);
-                    })),
-            );
+            row = row.child(swatch(("hl-c", n), crate::theme::mark(&marks, h), tk.text, here == Some(h), highlight_name(h)).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.close_block_menu(cx);
+                    this.format(crate::page::Format::Highlight(Some(HighlightOp::Set(h))), window, cx);
+                },
+            )));
         }
+        let mut letters = div().flex().flex_wrap().gap(tk.space_1_5);
+        for (n, i) in Ink::ALL.into_iter().enumerate() {
+            let look = swatch(("ink-c", n), tk.bg_content, crate::theme::ink(&inks, i), ink_here == Some(i), folio_interop::look::ink_name(i));
+            letters = letters.child(look.font_weight(gpui::FontWeight::BOLD).on_click(cx.listener(move |this, _, window, cx| {
+                this.close_block_menu(cx);
+                this.format(crate::page::Format::Ink(InkOp::Set(i)), window, cx);
+            })));
+        }
+        let plain = MenuItem::new(tr!("editor-blocks-remove-ink")).id(("ink-off", 0usize)).icon(IconName::X).disabled(ink_here.is_none()).on_click(cx.listener(
+            move |this, _, window, cx| {
+                this.close_block_menu(cx);
+                this.format(crate::page::Format::Ink(InkOp::Remove), window, cx);
+            },
+        ));
         let remove = MenuItem::new(tr!("editor-blocks-remove-highlight")).id(("hl-off", 0usize)).icon(IconName::X).disabled(here.is_none()).on_click(cx.listener(
             move |this, _, window, cx| {
                 this.close_block_menu(cx);
@@ -894,10 +911,12 @@ impl PageView {
             },
         ));
         let pop = Popover::new()
-            .width(tk.menu_width)
+            .width(nine_wide(&tk))
+            .child(folio_ui::primitives::SectionLabel::new(tr!("editor-blocks-ink")))
+            .child(div().px(tk.space_2).child(letters))
             .child(folio_ui::primitives::SectionLabel::new(tr!("editor-blocks-highlight")))
             .child(div().px(tk.space_2).child(row))
-            .child(Menu::new().width(tk.menu_width - tk.space_4).entry(MenuSeparator).entry(remove));
+            .child(Menu::new().within().width(nine_wide(&tk) - tk.space_4).entry(MenuSeparator).entry(plain).entry(remove));
         let weak = cx.entity().downgrade();
         let dismiss = move |_: &mut Window, cx: &mut App| {
             weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
@@ -1165,16 +1184,17 @@ mod tests {
     }
 }
 
-/// The Spanish name of a highlight colour (menu tooltips).
+/// How wide a popover is for nine swatches in a row.
+fn nine_wide(t: &folio_ui::Tokens) -> gpui::Pixels {
+    // (its border too)
+    let w = t.control_sm * 9. + t.space_1_5 * 8. + (t.space_3 + t.space_2) * 2. + px(2.);
+    // On a narrow phone they go in two rows.
+    t.phone.map_or(w, |p| w.min(p - t.space_6))
+}
+
+/// The name of a highlight colour (menu tooltips).
 pub(crate) fn highlight_name(h: folio_core::Highlight) -> &'static str {
-    use folio_core::Highlight::*;
-    match h {
-        Yellow => "Amarillo",
-        Green => "Verde",
-        Pink => "Rosa",
-        Blue => "Azul",
-        Orange => "Naranja",
-    }
+    folio_core::Ink::from_name(h.id()).map_or("", folio_interop::look::ink_name)
 }
 
 /// «Resaltar» as a split button for the format bars: the highlighter (a strip under it in the colour it
@@ -1188,7 +1208,7 @@ pub(crate) fn highlight_button(
 ) -> AnyElement {
     let t = tokens(cx).clone();
     let colour = crate::theme::mark(&cx.global::<crate::theme::Theme>().marks, crate::editor::last_highlight());
-    let tip = format!("Resaltar ({})", crate::keymap::text("highlight"));
+    let tip = tr!("editor-blocks-highlight-with", shortcut = crate::keymap::text("highlight"));
     let part = |sub: &'static str| {
         folio_ui::tap((id, if sub == "m" { 0usize } else { 1 }))
             .h(px(28.))
@@ -1210,7 +1230,7 @@ pub(crate) fn highlight_button(
     let chevron = part("c")
         .w(px(14.))
         .child(folio_ui::Icon::new(IconName::ChevronDown).size(t.icon_xs).color(t.text_muted))
-        .tooltip(folio_ui::primitives::Tooltip::text("Color del resaltado"))
+        .tooltip(folio_ui::primitives::Tooltip::text(tr!("editor-blocks-text-colours")))
         .when(!disabled, |d| d.on_click(menu));
     div().flex().items_center().child(main_el).child(chevron).into_any_element()
 }

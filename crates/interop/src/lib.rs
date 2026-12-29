@@ -17,6 +17,7 @@ pub mod cal;
 pub mod code;
 mod cards;
 mod chart;
+mod map;
 pub mod composite;
 pub mod conflicts;
 pub mod dates;

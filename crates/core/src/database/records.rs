@@ -32,11 +32,23 @@ fn time_of(s: &str) -> Option<i64> {
 }
 
 /// A date as Notion writes it ("December 1, 2026", "1 de diciembre de 2026", either with a
-/// time; a range "A → B" gives its start), or ISO, as `YYYY-MM-DD[THH:MM]`.
+/// time; a range "A → B" is one too), or ISO, as `YYYY-MM-DD[THH:MM]`.
 pub fn parse_human_date(s: &str) -> Option<String> {
-    let s = s.split('→').next()?.trim();
+    if let Some((a, b)) = s.split_once('→') {
+        let a = parse_human_date(a)?;
+        // («10:00 → 11:30», of the same day)
+        let same = || time_of(b).map(|m| format!("{}T{:02}:{:02}", &a[..10], m / 60, m % 60));
+        return Some(match parse_human_date(b).or_else(same) {
+            Some(b) => super::value::When::parse(&format!("{a}/{b}")).map(super::value::When::iso).unwrap_or(a),
+            None => a,
+        });
+    }
+    let s = s.trim();
     if s.is_empty() {
         return None;
+    }
+    if let Some(w) = super::value::When::parse(s).filter(|w| w.end.is_some()) {
+        return Some(w.iso());
     }
     if let Some(d) = parse_date(s) {
         return Some(if d.ms_of_day() == 0 && s.len() <= 10 { d.iso_date() } else { d.iso()[..16].to_string() });
@@ -116,6 +128,17 @@ fn infer(values: &[&str]) -> PropType {
 }
 
 impl Database {
+    /// Its rows in words, one to a line, with what is worked out and the titles of what they are related to.
+    pub fn in_words(&self, ctx: super::value::Ctx) -> String {
+        let row = |r: &Row| {
+            let cells = self.properties.iter().filter_map(|p| Some((p, crate::parse_inline(&super::query::cell_text(self, r, p, ctx)).into_iter().map(|s| s.text).collect::<String>())).filter(|(_, t)| !t.trim().is_empty()));
+            cells.map(|(p, t)| if p.id == self.title_property().id { t } else { format!("{}: {t}", p.name) }).collect::<Vec<_>>().join(" · ")
+        };
+        self.rows.iter().map(row).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
+    }
+}
+
+impl Database {
     /// A database with `header` as property names and `rows` as rows (missing cells empty).
     /// The views are the usual ones (table, list, and a board / calendar when a selection or a
     /// date column exists).
@@ -190,6 +213,14 @@ impl Database {
 mod tests {
     use super::*;
 
+    #[test]
+    fn rows_in_words() {
+        let mut db = Database::from_records(&s(&["Nombre", "Coste"]), &[s(&["Luz", "12"]), s(&["Agua", ""])]);
+        let n = db.properties[1].id.clone();
+        db.property_mut(&n).unwrap().unit = Some("€".into());
+        assert_eq!(db.in_words(Default::default()), "Luz · Coste: 12\u{a0}€\nAgua");
+    }
+
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
     }
@@ -200,7 +231,7 @@ mod tests {
         assert_eq!(parse_human_date("1 de diciembre de 2026").as_deref(), Some("2026-12-01"));
         assert_eq!(parse_human_date("December 1, 2026 3:05 PM").as_deref(), Some("2026-12-01T15:05"));
         assert_eq!(parse_human_date("2026-03-04").as_deref(), Some("2026-03-04"));
-        assert_eq!(parse_human_date("March 2, 2026 → March 5, 2026").as_deref(), Some("2026-03-02"));
+        assert_eq!(parse_human_date("March 2, 2026 → March 5, 2026").as_deref(), Some("2026-03-02/2026-03-05"));
         assert_eq!(parse_human_date("hola"), None);
         assert_eq!(parse_human_date("12"), None);
     }

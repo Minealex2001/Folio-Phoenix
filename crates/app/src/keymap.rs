@@ -34,6 +34,7 @@ pub static COMMANDS: &[Command] = &[
     cmd!("task", "keys-task", "mod-shift-t", crate::capture::QuickTask => ROOT_CONTEXT),
     cmd!("quill", "keys-quill", "mod-j", crate::app::ToggleQuill => ROOT_CONTEXT, crate::page_quill::QuillInline => "FolioPage"),
     cmd!("highlight", "keys-highlight", "mod-shift-h", crate::editor::ToggleHighlight => crate::editor::CONTEXT),
+    cmd!("ink", "keys-ink", "mod-shift-l", crate::editor::ToggleInk => crate::editor::CONTEXT),
     cmd!("bold", "keys-bold", "mod-b", crate::editor::ToggleBold => crate::editor::CONTEXT),
     cmd!("italic", "keys-italic", "mod-i", crate::editor::ToggleItalic => crate::editor::CONTEXT),
     cmd!("code", "keys-code", "mod-e", crate::editor::ToggleCode => crate::editor::CONTEXT),

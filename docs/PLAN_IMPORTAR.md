@@ -20,10 +20,9 @@ Pedido por el dueño el 2026-12-28: mejorar Notion, «el más usado», y poder i
 - **Filas con el mismo título**: cada una abre su página; se distinguen por sus propiedades.
 - **Orden de Notion**: las subpáginas, por el sitio de su enlace en la página; las filas, por el CSV. En la raíz no viene, y van por título.
 - **Archivos de una propiedad**: se importan y van en la columna, de tipo «Archivos». Una página suelta, sin su base de datos, los lleva al final.
-- **Relaciones**: en la tabla, enlaces a sus páginas. No son una relación de Folio, que solo funciona dentro de una misma base de datos.
-- **Fechas con fin**: el fin va en otra propiedad, «Nombre (fin)», y la tabla gana una vista de cronología. En la tabla se conserva la hora; las
-  propiedades de página de Folio no la tienen.
-- **Precios y porcentajes**: número, con el símbolo en el nombre de la columna. Con dos monedas en la misma columna, texto como antes.
+- **Relaciones**: de verdad, entre las tablas del ZIP (2026-12-29). Si la otra tabla no viene, enlaces a sus páginas.
+- **Fechas con hora y con fin**: en la misma propiedad (2026-12-29). Solo en una página suelta, cuya tabla no viene, el fin va en otra.
+- **Precios y porcentajes**: número, con su unidad. Con dos monedas en la misma columna, texto como antes.
 - **`<details>`**: desplegable, también dentro de una lista. Vale para cualquier Markdown.
 - **Enlaces a `notion.so`** de una página que venía en el ZIP: a esa página. YouTube, Vimeo y Spotify solos en una línea: incrustados.
 
@@ -38,8 +37,8 @@ Markdown y siguen el mismo camino. Trae de más: desplegables (también los tít
 fondo, portadas, iconos (los de Notion, como el emoji más parecido), descripción, comentarios (al final de la página, en un desplegable) y el **tipo de
 cada propiedad**, que ya no se deduce.
 
-- Las columnas de Folio son dos o tres, con texto e imágenes (2026-12-29); con archivos, tablas o desplegables dentro no caben: quedan una debajo de otra, y se dice.
-- Se pierden los colores de letra. Las bases de datos siguen sin sus vistas ni sus filtros: no vienen en ningún ZIP.
+- Una columna de Folio lleva cualquier bloque (2026-12-29).
+- Los colores de letra y de fondo se conservan, también los de un bloque entero. Las bases de datos siguen sin sus vistas ni sus filtros: no vienen en ningún ZIP.
 - Con las dos exportaciones reales del dueño, las mismas 225 páginas, 22 bases de datos y 160 filas. Sin ver en una exportación real: ecuaciones, marcadores
   web, relaciones y los comentarios dentro del texto.
 - De paso, en los dos ZIP: la carpeta de subpáginas de dos páginas con el mismo título (`Título 1ab8-8110`) va con la suya.
@@ -54,7 +53,7 @@ cada propiedad**, que ya no se deduce.
 - Tareas: tareas de Folio, con fecha, hora, repetición y aviso. El recordatorio de una nota pasa a ser una tarea al principio de ella.
 - Enlaces entre notas: el fichero no trae identificadores, así que van a la única nota con ese título; si no está o se repite, siguen abriendo Evernote.
 - Varios `.enex`, o una carpeta con ellos: cada libreta, una carpeta. Un fichero cortado da lo que tiene.
-- Se pierden los colores del texto. Lo cifrado no se puede abrir: queda un aviso con su pista.
+- Los colores del texto pasan al más parecido de los nueve de Folio. Lo cifrado no se puede abrir: queda un aviso con su pista.
 
 ## 4. La API de Notion
 
@@ -77,7 +76,7 @@ Lo que se perdía en la prueba del dueño, y qué se hizo:
 - **Los valores de las filas**: desde la versión `2026-12-01`, la consulta de filas solo da el título si no se piden las demás propiedades
   (`filter_properties`, <https://developers.notion.com/guides/get-started/upgrade-guide-2026-12-01>). No se pedían, y todas las columnas llegaban vacías.
 - **Filtros**: también los rápidos (`quick_filters`) y los de un grupo de estados. En la página de una fila (un proyecto) Notion no da el filtro «las de este
-  proyecto»: si hay una sola relación con esa tabla y alguna fila la usa, se pone, y se dice. Una fila nueva
+  proyecto»: si hay una sola relación con esa tabla y alguna fila la usa, se pone. Una fila nueva
   hecha ahí nace con ese enlace (`View::defaults`).
 - **Imágenes en columnas**: se quedan en su columna. **De otras webs** (y portadas): se traen al copiar; de las que ya no están, se dice.
 - Lo que Notion no da y sigue sin venir: Gist, Loom y objetos de otras aplicaciones, y los filtros que su API no cuenta.
@@ -92,7 +91,7 @@ unos 50 documentos de las pruebas de bibliotecas públicas, y con lo que escribe
 
 - Un documento, una página. El título es el del estilo «Título»; si no, el nombre del fichero.
 - Títulos, listas, casillas, código, citas, tablas, imágenes, resaltados, enlaces, notas al pie, comentarios, índice y ecuaciones. Las fechas, del documento.
-- Los cambios sin aceptar entran como aceptados. No se conservan encabezados, pies, colores ni gráficos; los dibujos EMF, WMF y TIFF quedan como archivo.
+- Los cambios sin aceptar entran como aceptados. Los colores del texto pasan al más parecido. No se conservan encabezados, pies ni gráficos; los dibujos EMF, WMF y TIFF quedan como archivo.
 - Junto a notas en Markdown (Obsidian, Notion), un `.docx` sigue siendo un archivo adjunto de ellas, no una página.
 - Google Docs: Archivo › Descargar › Word (<https://support.google.com/docs/answer/49114>).
 
@@ -125,5 +124,25 @@ crean y se cambian en Folio igual, en el ordenador, en la web y en Android, y sa
    pestaña. Se llevan de sitio por su nombre y se ensanchan por el borde. En el teléfono, una debajo de otra; al tocarla se abre entera.
 
 De Notion se traen por la API (`GET /v1/views/{id}`, <https://developers.notion.com/reference/retrieve-a-view>) la configuración de cada vista y las filas de
-sus «dashboards». No vienen: mapas y formularios, y los paneles que mezclan tablas distintas (cada vista queda en su tabla). El alto fijo de una fila de
+sus «dashboards». No vienen: los paneles que mezclan tablas distintas (cada vista queda en su tabla). El alto fijo de una fila de
 Notion no se usa: cada vista mide lo que enseña.
+
+## Lo que Notion tenía y Folio no (2026-12-29)
+
+El dueño: «si se importa bien y añadiendo todas esas funciones que tiene Notion que nosotros no tenemos». Todo es de Folio, no de la importación: se crea y
+se cambia aquí igual, en el ordenador, en la web y en Android, y sale al exportar y al publicar.
+
+1. **Relaciones entre tablas** (`around.rs`, `folio_store::related`): una propiedad apunta a otra base de datos de la libreta y, si se quiere, se ve en las
+   dos. Lo escrito en un lado llega solo al otro, también con la otra página cerrada. Una base de datos a la que se apunta tiene su `syncGroupId`.
+2. **Resúmenes** (`rollup.rs`) de la tabla relacionada, con todos los cálculos de Notion, y **fórmulas** (`formula/`) con el idioma de Notion
+   (<https://www.notion.com/help/formula-syntax>): listas, `let`, `map`, `filter`, fechas y texto con formato; saltan por las relaciones.
+3. **La página de una fila** (`rowOf` en la página) enseña su fila de verdad bajo el título: lo que se cambia ahí cambia en la tabla. Cualquier fila se abre como página (`Store::open_row`) y
+   las dos se llaman siempre igual: cambiar el nombre en un sitio lo cambia en el otro.
+4. **Fechas** con hora y con fin en una sola propiedad (`value::When`); el calendario las ocupa enteras.
+5. **Personas** («Yo» en un filtro), **lugares** (`geo.rs`), **creada, cambiada, por quién** e **identificador** (`stamp.rs`).
+6. **Filtros** (`filter.rs`): los de Notion, con momentos («hace una semana», «esta semana»), personas, filas relacionadas y «alguno, todos, ninguno».
+7. **Formulario** (`form.rs`) y **mapa** (`map.rs`, con las costas de Natural Earth, dominio público, dentro de Folio: sin internet), vistas nuevas.
+8. **Colores de letra** y de fondo, en el texto y en el bloque.
+
+Sin venir de Notion, porque su API no lo da: lo que hace un botón, los bloques a medida de otras aplicaciones y los archivos que dice no tener. Se dice, con
+un enlace a Notion. En los ZIP, además, Notion deja fuera las vistas y los filtros.

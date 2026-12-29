@@ -13,23 +13,26 @@
 //! - `highlight`: the colour id (`yellow`, `green`…), `link`: the address (mentions are
 //!   `folio://…` links in the text format, so they are links here too). Both expand none: text typed
 //!   next to them is not part of them.
+//! - `ink`: the colour of the letters (`red`, `blue`…), added on 2026-12-29; it expands none like the
+//!   highlight. A Folio from before does not know the key: it reads the text without that colour and
+//!   leaves the mark where it is, also when it edits the text around it.
 //! - `math`: an inline formula is ONE character, U+FFFC, whose `math` mark holds the whole source
 //!   `\( … \)`. Concurrent edits cannot split it: deleting the character removes the whole formula,
 //!   nothing can be typed inside it, and two edits of the same formula are two writes of one mark
 //!   value (the later wins, both are whole formulas). Each formula is marked on its own character,
 //!   so two equal formulas side by side stay two.
 
-use folio_core::{Highlight, Marks, Span};
+use folio_core::{Highlight, Ink, Marks, Span};
 use loro::{ExpandType, LoroText, LoroValue, StyleConfig, StyleConfigMap, TextDelta, UpdateOptions, UpdateTimeoutError};
 
 /// The character that stands for an inline formula in the CRDT text.
 pub(crate) const PLACEHOLDER: char = '\u{FFFC}';
 
 const BOOL_KEYS: [&str; 5] = ["bold", "italic", "code", "strike", "underline"];
-const VALUE_KEYS: [&str; 3] = ["highlight", "link", "math"];
+const VALUE_KEYS: [&str; 4] = ["highlight", "link", "math", "ink"];
 
 /// Every mark key, in a fixed order.
-pub(crate) const KEYS: [&str; 8] = ["bold", "italic", "code", "strike", "underline", "highlight", "link", "math"];
+pub(crate) const KEYS: [&str; 9] = ["bold", "italic", "code", "strike", "underline", "highlight", "link", "math", "ink"];
 
 /// The style configuration every page document uses (the expansion of a mark is recorded in its
 /// operation, so all devices must agree on it).
@@ -69,7 +72,7 @@ pub(crate) fn is_rich_kind(kind: &str) -> bool {
     )
 }
 
-/// A mark value: `true` for the flags, a string for highlight, link and math.
+/// A mark value: `true` for the flags, a string for highlight, link, math and ink.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum V {
     On,
@@ -130,6 +133,7 @@ impl Content {
                     m.highlight.map(|h| V::S(h.id().to_string())),
                     s.link.clone().map(V::S),
                     m.math.then(|| V::S(s.text.clone())),
+                    m.ink.map(|i| V::S(i.id().to_string())),
                 ];
                 for (k, v) in vals.into_iter().enumerate() {
                     marks[k].push(v);
@@ -180,6 +184,7 @@ impl Content {
                 strike: flag(3, i),
                 underline: flag(4, i),
                 highlight: s_val(5, i).map(|id| Highlight::ALL.into_iter().find(|h| h.id() == id).unwrap_or_default()),
+                ink: s_val(8, i).and_then(|id| Ink::from_name(&id)),
                 math: math.is_some(),
             };
             let link = s_val(6, i);
@@ -303,6 +308,8 @@ mod tests {
             "a **bold** and *italic* [link](https://e.com/x) ==mark== =={green}g== `code` ~~s~~ <u>u</u>",
             r"formula \(x^2\) and \(x^2\)\(y\) here",
             "[mention](folio://open/p1#b2) end",
+            "~={red}a **b** ==c===~ =={purple}d== [~={blue}l=~](https://e.com)",
+            r"~={green}\(x\)=~",
             "",
         ] {
             apply(&t, &Content::of_block_text(s, true)).unwrap();
@@ -310,6 +317,44 @@ mod tests {
             let back = Content::read(&t).to_block_text(true);
             assert_eq!(back, s, "{s}");
         }
+    }
+
+    /// Between a Folio that knows the letter colours and one that does not: the old one reads and
+    /// edits the text without them, and they are still there for the new one.
+    #[test]
+    fn an_older_folio_keeps_the_letter_colours() {
+        let new = doc();
+        new.set_peer_id(1).unwrap();
+        let tn = new.get_text("t");
+        apply(&tn, &Content::of_block_text("a ~={red}red word=~ here", true)).unwrap();
+        new.commit();
+
+        let old = LoroDoc::new();
+        old.set_peer_id(2).unwrap();
+        let mut styles = StyleConfigMap::new();
+        for k in BOOL_KEYS {
+            styles.insert(k.into(), StyleConfig { expand: ExpandType::After });
+        }
+        for k in ["highlight", "link", "math"] {
+            styles.insert(k.into(), StyleConfig { expand: ExpandType::None });
+        }
+        old.config_text_style(styles);
+        old.import(&new.export(loro::ExportMode::Snapshot).unwrap()).unwrap();
+        let to = old.get_text("t");
+        assert_eq!(to.to_string(), "a red word here");
+        let known = to.to_delta();
+        assert!(known.iter().any(|d| matches!(d, TextDelta::Insert { insert, .. } if insert == "red word")));
+        // What it does with an edit: a diff of the text and marks of the keys it knows.
+        update(&to, "a red big word here!").unwrap();
+        to.mark(0..1, "bold", true).unwrap();
+        old.commit();
+        let snapshot = old.export(loro::ExportMode::Snapshot).unwrap();
+        new.import(&old.export(loro::ExportMode::updates(&new.oplog_vv())).unwrap()).unwrap();
+        assert_eq!(Content::read(&tn).to_block_text(true), "**a** ~={red}red big word=~ here!");
+        // Also from a whole document it saved.
+        let again = doc();
+        again.import(&snapshot).unwrap();
+        assert_eq!(Content::read(&again.get_text("t")).to_block_text(true), "**a** ~={red}red big word=~ here!");
     }
 
     #[test]

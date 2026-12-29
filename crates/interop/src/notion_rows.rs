@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use folio_core::database::parse_human_date;
-use folio_core::database::value::{num_value, parse_num};
+use folio_core::database::value::{When, num_value, parse_num};
 use folio_i18n::tr;
 
 use crate::Tally;
@@ -107,11 +107,19 @@ fn amount(s: &str) -> Option<(f64, String)> {
     Some((grouped(&format!("{neg}{}", &s[a..b]))?, unit.to_string()))
 }
 
+/// From when to when, as Folio writes it.
+fn together(a: String, b: Option<String>) -> String {
+    match b {
+        Some(b) => When::parse(&format!("{a}/{b}")).map(When::iso).unwrap_or(a),
+        None => a,
+    }
+}
+
 enum What {
-    /// Dates in one format; with ranges, the name of the property their ends go to.
+    /// Dates in one format; with ranges, the name of the property their ends go to (none: they stay together).
     Date { dmy: bool, end: Option<String> },
-    /// Numbers without their unit, which goes to the property's name.
-    Number { name: String },
+    /// Numbers without their unit, which goes to the property's name, if it has no other place.
+    Number { name: String, unit: String },
 }
 
 struct Edit {
@@ -124,8 +132,9 @@ struct Edit {
 pub(crate) struct Edits(Vec<Edit>);
 
 impl Edits {
-    /// From the CSV (the first column, the title, is left alone).
-    pub(crate) fn of(header: &[String], rows: &[Vec<String>], types: &crate::notion_props::Types, notes: &mut Tally) -> Edits {
+    /// From the CSV (the first column, the title, is left alone). `alone`: they are not of a table but of loose pages,
+    /// whose dates have no end and whose numbers no unit.
+    pub(crate) fn of(alone: bool, header: &[String], rows: &[Vec<String>], types: &crate::notion_props::Types, notes: &mut Tally) -> Edits {
         let mut out = Vec::new();
         for (c, name) in header.iter().enumerate().skip(1) {
             let name = name.trim();
@@ -138,7 +147,7 @@ impl Edits {
             }
             let dmy = day_first(vals.iter().copied());
             if let Some(d) = vals.iter().map(|v| dates(v, dmy)).collect::<Option<Vec<_>>>() {
-                let end = d.iter().any(|d| d.1.is_some()).then(|| {
+                let end = (alone && d.iter().any(|d| d.1.is_some())).then(|| {
                     notes.add(&tr!("store-import-note-notion-date-range"), Some(name));
                     tr!("store-import-notion-date-end", name = name)
                 });
@@ -149,11 +158,11 @@ impl Edits {
                 if n.iter().any(|(x, u)| u != unit && *x != 0.) {
                     continue;
                 }
-                let named = if unit.is_empty() || name.contains(unit) { name.to_string() } else { format!("{name} ({unit})") };
+                let named = if !alone || unit.is_empty() || name.contains(unit) { name.to_string() } else { format!("{name} ({unit})") };
                 if named != name {
                     notes.add(&tr!("store-import-note-notion-units"), Some(name));
                 }
-                out.push(Edit { name: name.into(), what: What::Number { name: named } });
+                out.push(Edit { name: name.into(), what: What::Number { name: named, unit: unit.into() } });
             }
         }
         Edits(out)
@@ -166,12 +175,15 @@ impl Edits {
             match &e.what {
                 What::Date { dmy, end } => {
                     let Some((a, b)) = dates(&props[i].1, *dmy) else { continue };
-                    props[i].1 = a;
-                    if let (Some(end), Some(b)) = (end, b) {
-                        props.insert(i + 1, (end.clone(), b));
+                    match (end, b) {
+                        (Some(end), Some(b)) => {
+                            props[i].1 = a;
+                            props.insert(i + 1, (end.clone(), b));
+                        }
+                        (_, b) => props[i].1 = together(a, b),
                     }
                 }
-                What::Number { name } => {
+                What::Number { name, .. } => {
                     props[i].0 = name.clone();
                     if let Some((n, _)) = amount(&props[i].1) {
                         props[i].1 = num_value(n).to_string();
@@ -191,16 +203,18 @@ impl Edits {
                         r.resize(r.len().max(header.len()), String::new());
                         let d = dates(&r[c], *dmy);
                         let (a, b) = d.map_or((r[c].clone(), None), |(a, b)| (a, b));
-                        r[c] = a;
                         if end.is_some() {
+                            r[c] = a;
                             r.insert(c + 1, b.unwrap_or_default());
+                        } else {
+                            r[c] = together(a, b);
                         }
                     }
                     if let Some(end) = end {
                         header.insert(c + 1, end.clone());
                     }
                 }
-                What::Number { name } => {
+                What::Number { name, .. } => {
                     header[c] = name.clone();
                     for r in rows.iter_mut() {
                         if let Some(v) = r.get_mut(c)
@@ -214,12 +228,9 @@ impl Edits {
         }
     }
 
-    /// The date properties with an end: (start, end).
-    pub(crate) fn range(&self) -> Option<(&str, &str)> {
-        self.0.iter().find_map(|e| match &e.what {
-            What::Date { end: Some(end), .. } => Some((e.name.as_str(), end.as_str())),
-            _ => None,
-        })
+    /// What the numbers of each column are of.
+    pub(crate) fn units(&self) -> Vec<(String, String)> {
+        self.0.iter().filter_map(|e| if let What::Number { unit, .. } = &e.what { Some((e.name.clone(), unit.clone())) } else { None }).filter(|u| !u.1.is_empty()).collect()
     }
 }
 
@@ -356,7 +367,11 @@ mod tests {
     fn the_table_and_the_pages_change_alike() {
         let mut header = s(&["Name", "When", "Cost", "Note"]);
         let mut rows = vec![s(&["A", "May 1, 2024 → May 3, 2024", "$1,200", "x"]), s(&["B", "May 2, 2024", "$0.5"]), s(&["C"])];
-        let e = Edits::of(&header, &rows, &Default::default(), &mut Tally::default());
+        let alike = Edits::of(false, &header, &rows, &Default::default(), &mut Tally::default());
+        let (mut h, mut r) = (header.clone(), rows.clone());
+        alike.table(&mut h, &mut r);
+        assert_eq!((h, r[0].clone(), alike.units()), (header.clone(), s(&["A", "2024-05-01/2024-05-03", "1200", "x"]), vec![("Cost".to_string(), "$".to_string())]));
+        let e = Edits::of(true, &header, &rows, &Default::default(), &mut Tally::default());
         e.table(&mut header, &mut rows);
         assert_eq!(header, ["Name", "When", "When (fin)", "Cost ($)", "Note"]);
         assert_eq!(rows[0], ["A", "2024-05-01", "2024-05-03", "1200", "x"]);
@@ -366,7 +381,7 @@ mod tests {
         let p: Vec<(&str, &str)> = p.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
         assert_eq!(p, [("Cost ($)", "1200"), ("When", "2024-05-01"), ("When (fin)", "2024-05-03")]);
         // Two currencies in a column, or anything that is not a number: as it was.
-        assert!(Edits::of(&s(&["N", "C"]), &[s(&["a", "$3"]), s(&["b", "€3"])], &Default::default(), &mut Tally::default()).0.is_empty());
+        assert!(Edits::of(true, &s(&["N", "C"]), &[s(&["a", "$3"]), s(&["b", "€3"])], &Default::default(), &mut Tally::default()).0.is_empty());
     }
 
     #[test]

@@ -120,6 +120,10 @@ impl FolioApp {
             return;
         }
         self.publish_changed();
+        if !p.pages.is_empty() || p.all {
+            let who = self.cloud.read(cx).called();
+            crate::database::around::saved(who, cx);
+        }
         if p.files || p.all {
             // The views that could not find a file look again.
             crate::attach::arrived();

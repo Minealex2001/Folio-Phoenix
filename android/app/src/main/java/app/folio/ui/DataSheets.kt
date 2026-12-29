@@ -48,6 +48,7 @@ import app.folio.core.DataPart
 import app.folio.core.DataProp
 import app.folio.core.DataRow
 import app.folio.core.DataSort
+import app.folio.core.DataTakes
 import app.folio.core.DataTest
 import app.folio.core.DataView
 import app.folio.core.Problem
@@ -57,7 +58,6 @@ import app.folio.core.dataCards
 import app.folio.core.dataLooks
 import app.folio.core.dataOps
 import app.folio.core.dataSteps
-import app.folio.core.dataSums
 import app.folio.core.tr
 import app.folio.core.trOf
 import app.folio.said
@@ -67,9 +67,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
-private val FACE = mapOf(
+internal val FACE = mapOf(
     "text" to "type", "number" to "hash", "select" to "tag", "multiSelect" to "list-checks", "date" to "calendar", "checkbox" to "circle-check", "url" to "globe", "email" to "mail", "phone" to "phone",
     "files" to "paperclip", "relation" to "arrow-up-right", "rollup" to "layers", "formula" to "sigma", "aiGenerated" to "sparkles",
+    "person" to "user", "place" to "map-pin", "createdTime" to "clock", "editedTime" to "clock", "createdBy" to "user", "editedBy" to "user", "uniqueId" to "hash",
 )
 
 @Composable
@@ -116,7 +117,7 @@ internal fun ViewSheet(d: Data, onClose: () -> Unit, act: (DataAct) -> Unit) = T
         val wides = listOf(3, 4, 6, 8, 12)
         Choose(listOf("¼", "⅓", "½", "⅔", "1"), wides.indexOf(d.wide.toInt())) { act(DataAct.Widen(v.id, wides[it].toUInt())) }
     }
-    val dates = listOf("date", "formula")
+    val dates = listOf("date", "createdTime", "editedTime", "formula", "rollup")
     @Composable fun switch(name: String, on: Boolean, set: (Boolean) -> Unit) = Item(name, onClick = { set(!on) }) { Toggle(on, name, set) }
     @Composable fun cards() {
         Label(tr("editor-db-ui-card-size"))
@@ -127,6 +128,7 @@ internal fun ViewSheet(d: Data, onClose: () -> Unit, act: (DataAct) -> Unit) = T
     }
     when (v.kind) {
         "board" -> { Which(tr("editor-db-ui-group-by"), d, listOf("select"), look.group) { set(DataPart.GROUP, it) }; cards() }
+        "map" -> Which(tr("editor-db-ui-map-place"), d, listOf("place", "formula", "rollup"), look.map) { set(DataPart.MAP, it) }
         "calendar" -> Which(tr("editor-db-ui-calendar-date"), d, dates, look.date) { set(DataPart.DATE, it) }
         "gallery" -> {
             cards()
@@ -177,6 +179,8 @@ internal fun FilterSheet(d: Data, onClose: () -> Unit, act: (DataAct) -> Unit) =
                 if (i > 0) Divide(12.dp)
                 val at = "${g.path}/$i"
                 Test(d, t, open?.takeIf { it.startsWith("$at:") }?.last(), { open = if (it == null || open == "$at:$it") null else "$at:$it" }, { open = null; act(DataAct.DropTest(d.view, g.path, i.toUInt())) }) { act(DataAct.Test(d.view, g.path, i.toUInt(), it)) }
+                val eaches = listOf("any", "every", "none")
+                t.each?.let { e -> Choose(eaches.map { tr("editor-db-ui-each-$it") }, eaches.indexOf(e), Modifier.padding(12.dp, 0.dp, 12.dp, 12.dp)) { act(DataAct.TestEach(d.view, g.path, i.toUInt(), eaches[it])) } }
             }
         }
         Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(6.dp)) {
@@ -208,18 +212,24 @@ private fun Test(d: Data, t: DataTest, open: Char?, onOpen: (Char?) -> Unit, onD
         }
     }
     if (t.takes) Box(Modifier.padding(0.dp, 8.dp, 8.dp, 0.dp)) {
-        when (p?.kind) {
-            "select", "multiSelect" -> {
-                val many = t.op == "inList"
-                if (p.options.isEmpty()) Note(tr("editor-db-ui-this-property-has-no-options"))
-                Flow { for (o in p.options) { val on = if (many) o in t.list else o == t.value; Chip(o, on = on) { set(if (many) t.copy(list = if (on) t.list - o else t.list + o) else t.copy(value = o)) } } }
-            }
-            "checkbox" -> Choose(listOf(tr("editor-db-ui-checked"), tr("editor-db-ui-unchecked")), if (t.on) 0 else 1) { set(t.copy(on = it == 0)) }
-            "date" -> {
+        val all = t.values
+        when {
+            all != null -> {
+                val many = t.op == "inList" || t.op == "notInList"
+                // A date that is a day: chosen in the calendar.
+                val day = dateOf(t.value)
+                val exact = p?.date == true && all.none { it.id == t.value && it.id.isNotEmpty() }
                 var picking by remember { mutableStateOf(false) }
-                Chip(dateOf(t.value)?.let { dayText("$it") } ?: tr("mobile-pick-day"), "calendar", t.value.isNotBlank()) { picking = true }
-                if (picking) DayPicker(dateOf(t.value) ?: LocalDate.now(), { picking = false }) { picking = false; set(t.copy(value = "$it")) }
+                if (all.isEmpty()) Note(tr(if (p?.kind == "relation") "editor-db-ui-there-are-no-other-rows-to-link" else "editor-db-ui-this-property-has-no-options"))
+                Flow {
+                    for (o in all) {
+                        val on = if (many) o.id in t.list else if (o.id.isEmpty()) exact && day != null else o.id == t.value
+                        Chip(if (on && o.id.isEmpty()) dayText("$day") else o.name, if (o.id.isEmpty()) "calendar" else null, on) { if (o.id.isEmpty()) picking = true else set(if (many) t.copy(list = if (on) t.list - o.id else t.list + o.id) else t.copy(value = o.id)) }
+                    }
+                }
+                if (picking) DayPicker(day ?: LocalDate.now(), { picking = false }) { picking = false; set(t.copy(value = "$it")) }
             }
+            p?.kind == "checkbox" -> Choose(listOf(tr("editor-db-ui-checked"), tr("editor-db-ui-unchecked")), if (t.on) 0 else 1) { set(t.copy(on = it == 0)) }
             else -> key(t.prop, t.op) { Kept(t.value, { set(t.copy(value = it)) }) { text, done, change -> Field(text, tr("editor-db-ui-value"), onDone = done, onChange = change) } }
         }
     }
@@ -312,15 +322,32 @@ private fun ColumnScope.OneProp(phone: Phone, at: Place.Data, d: Data, p: DataPr
         "rollup" -> {
             val does = p.does ?: "count"
             Which(tr("editor-db-ui-relation"), d, listOf("relation"), p.follows) { act(DataAct.Sums(p.id, it, p.takes, does)) }
-            Which(tr("editor-db-ui-property-to-summarize"), d.copy(props = d.props.filter { it.kind != "rollup" }), null, p.takes) { act(DataAct.Sums(p.id, p.follows, it, does)) }
-            Label(tr("editor-db-ui-calculation"))
-            Flow { for (o in dataSums()) Chip(o.name, on = o.id == does) { act(DataAct.Sums(p.id, p.follows, p.takes, o.id)) } }
+            // Those of the table it follows.
+            val of by produceState(emptyList<DataTakes>(), p.follows, phone.edits) { value = p.follows?.let { f -> withContext(phone.calls) { runCatching { phone.notebook?.dataTakes(at.page, at.block, f) }.getOrNull() } } ?: emptyList() }
+            if (of.isNotEmpty()) {
+                Label(tr("editor-db-ui-property-to-summarize"))
+                Flow { for (q in of) Chip(q.name, FACE[q.kind], q.id == p.takes) { act(DataAct.Sums(p.id, p.follows, q.id, if (q.does.any { it.id == does }) does else "count")) } }
+                Label(tr("editor-db-ui-calculation"))
+                Flow { for (o in (of.firstOrNull { it.id == p.takes } ?: of.first()).does) Chip(o.name, on = o.id == does) { act(DataAct.Sums(p.id, p.follows, p.takes, o.id)) } }
+            }
         }
-        "number" -> {
+    }
+    when (p.kind) {
+        "uniqueId" -> { Box(Modifier.height(14.dp)); Kept(p.unit.orEmpty(), { act(DataAct.Unit(p.id, it)) }) { text, done, change -> Field(text, tr("editor-db-ui-id-before"), hint = "TAR", onDone = done, onChange = change) } }
+        "number", "formula", "rollup" -> {
             Box(Modifier.height(14.dp))
             Kept(p.unit.orEmpty(), { act(DataAct.Unit(p.id, it)) }) { text, done, change -> Field(text, tr("editor-db-ui-unit"), hint = tr("editor-db-ui-unit-hint"), onDone = done, onChange = change) }
         }
-        "relation" -> Note(tr("editor-db-ui-each-cell-links-to-other-rows-of-thi"))
+        "relation" -> {
+            val nb = phone.notebook
+            val all by produceState(emptyList<DataChoice>(), phone.edits) { value = withContext(phone.calls) { runCatching { nb?.dataTables(at.page, at.block) }.getOrNull() } ?: emptyList() }
+            val now = p.target ?: all.firstOrNull()?.id
+            Label(tr("editor-db-ui-relates-to"))
+            Flow { for (t in all) Chip(t.name, "table", t.id == now) { if (t.id != now) phone.call(f = { nb?.dataRelate(at.page, at.block, p.id, t.id) }, then = { phone.look() }) } }
+            val name = tr(if (now == all.firstOrNull()?.id) "editor-db-ui-relation-both-here" else "editor-db-ui-relation-both")
+            fun both(on: Boolean) = phone.call(f = { nb?.dataBoth(at.page, at.block, p.id, on) }, then = { phone.look() })
+            Item(name, onClick = { both(!p.both) }) { Toggle(p.both, name) { both(it) } }
+        }
         "aiGenerated" -> Note(tr("editor-db-ui-its-shown-and-edited-as-text-generat"))
     }
     Box(Modifier.height(14.dp))
@@ -386,28 +413,30 @@ private fun FormulaOf(phone: Phone, at: Place.Data, d: Data, p: DataProp, act: (
 // -- cells
 
 @Composable
-private fun CellName(p: DataProp) = Text(p.name, Modifier.padding(start = 2.dp, bottom = 7.dp), colors.muted, style = MaterialTheme.typography.labelSmall)
+internal fun CellName(p: DataProp) = Text(p.name, Modifier.padding(start = 2.dp, bottom = 7.dp), colors.muted, style = MaterialTheme.typography.labelSmall)
 
 /** The rows it is linked to. */
 @Composable
-internal fun RelationCell(phone: Phone, at: Place.Data, r: DataRow, p: DataProp, c: DataCell, act: (DataAct) -> Unit) {
+internal fun RelationCell(phone: Phone, at: Place.Data, d: Data, r: DataRow, p: DataProp, c: DataCell, onNew: () -> Unit = { phone.look() }, act: (DataAct) -> Unit) {
     var more by remember { mutableStateOf(false) }
     var find by remember { mutableStateOf("") }
-    val all by produceState<List<DataChoice>>(emptyList(), r.id, phone.edits) { phone.notebook?.let { nb -> value = withContext(phone.calls) { runCatching { nb.dataRows(at.page, at.block) }.getOrDefault(emptyList()) } } }
+    val all by produceState<List<DataChoice>>(emptyList(), r.id, phone.edits) { phone.notebook?.let { nb -> value = withContext(phone.calls) { runCatching { nb.dataRelated(at.page, at.block, p.id) }.getOrDefault(emptyList()) } } }
     @Composable fun DataChoice.says() = name.ifBlank { tr("mobile-untitled") }
     fun set(id: String) = act(DataAct.Many(r.id, p.id, if (id in c.list) c.list - id else c.list + id))
     Column(Modifier.fillMaxWidth()) {
         CellName(p)
         Flow {
-            for (o in all.filter { it.id in c.list }) Chip(o.says(), "x", true) { set(o.id) }
+            for (id in c.list) (all.firstOrNull { it.id == id })?.let { o -> Chip(o.says(), "x", true) { set(id) } }
             Chip(tr("mobile-add"), "plus", more) { more = !more }
         }
         AnimatedVisibility(more) {
             Column(Modifier.padding(top = 10.dp)) {
                 val rest = all.filter { it.id != r.id && it.id !in c.list && it.name.contains(find.trim(), true) }
-                if (all.size > 8) Seek(find, tr("editor-db-ui-search-rows")) { find = it }
-                if (rest.isEmpty()) Note(tr("editor-db-ui-there-are-no-other-rows-to-link"))
+                Seek(find, tr("editor-db-ui-search-rows")) { find = it }
+                if (rest.isEmpty() && find.isBlank()) Note(tr("editor-db-ui-there-are-no-other-rows-to-link"))
                 for (o in rest.take(8)) Item(o.says(), onClick = { set(o.id) }) { Glyph("plus", null, size = 16.dp, tint = colors.faint) }
+                // One that is not there yet, made and linked. (A form has no row to link it to.)
+                if (find.isNotBlank() && r.id.isNotEmpty() && all.none { it.name.equals(find.trim(), true) }) Item(trOf("editor-db-ui-create-option", "name" to find.trim()), onClick = { val t = find.trim(); find = ""; phone.call(f = { phone.notebook?.dataRelatedNew(at.page, at.block, p.id, r.id, t) }, then = { onNew() }) }, lead = { Lead("plus") })
             }
         }
     }

@@ -7,13 +7,16 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -53,6 +57,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -184,6 +189,7 @@ private val LISTS = setOf("bullet", "numbered", "todo", "toggle")
 @Composable
 fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: () -> Unit, onComment: (String, String) -> Unit, onLink: () -> Unit, onMention: () -> Unit, put: Putting) {
     var words by remember { mutableStateOf(false) }
+    var paints by remember { mutableStateOf(false) }
     val code = l.row.kind == "code"
     val picked = !l.field.selection.collapsed && !code
     val list = l.row.kind in LISTS
@@ -196,9 +202,18 @@ fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: 
             last?.let { Text(tr(it), Modifier.padding(12.dp, 6.dp).clip(RoundedCornerShape(11.dp)).background(colors.raised).border(1.dp, colors.line, RoundedCornerShape(11.dp)).padding(horizontal = 9.dp, vertical = 4.dp), colors.second, style = MaterialTheme.typography.labelSmall) }
         }
         HorizontalDivider(color = colors.lineStrong)
-        AnimatedContent(picked || (words && !code), Modifier.background(colors.raised).navigationBarsPadding(), label = "tools") { marks ->
+        AnimatedContent(if (code || !(picked || words)) 0 else if (paints) 2 else 1, Modifier.background(colors.raised).navigationBarsPadding(), label = "tools") { at ->
             Row(Modifier.fillMaxWidth().height(48.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (marks) {
+                if (at == 2) {
+                    IconBtn("chevron-left", tr("mobile-back")) { paints = false }
+                    Between()
+                    val c = colors
+                    for (id in INK_IDS) Letter(tr("mobile-ink") + ": " + tr("mobile-marker-$id"), inkOf(id, c)!!) { page.paint(l, true, id) }
+                    IconBtn("x", tr("mobile-ink-off")) { page.paint(l, true, null) }
+                    Between()
+                    for (id in MARKER_IDS) Letter(tr("mobile-highlight") + ": " + tr("mobile-marker-$id"), c.text, markerOf(id, c)!!) { page.paint(l, false, id) }
+                    IconBtn("x", tr("mobile-highlight-off")) { page.paint(l, false, null) }
+                } else if (at == 1) {
                     if (picked) IconBtn("quill", tr("mobile-quill-block")) { l.field.selection.let { s -> phone.quill.pen(page, listOf(l.id), s.min, s.max) } }
                     if (!picked) { IconBtn("chevron-left", tr("mobile-back")) { words = false }; Between() }
                     else if (phone.talks.can) IconBtn("message-square", tr("cloud-talk-comment")) { onComment(l.id, l.field.selection.let { s -> l.field.text.substring(s.min, s.max) }) }
@@ -207,6 +222,7 @@ fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: 
                     IconBtn("underline", tr("mobile-block-underline")) { page.wrap(l, "<u>", "</u>") }
                     IconBtn("strikethrough", tr("mobile-block-strike")) { page.wrap(l, "~~") }
                     IconBtn("highlighter", tr("mobile-highlight")) { page.wrap(l, "==") }
+                    IconBtn("palette", tr("mobile-ink")) { paints = true }
                     IconBtn("code", tr("mobile-block-code")) { page.wrap(l, "`") }
                     IconBtn("link", tr("editor-blocks-link"), onClick = onLink)
                 } else {
@@ -226,6 +242,15 @@ fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: 
                 }
             }
         }
+    }
+}
+
+/** A colour of the letters, or of what is behind them, to choose. */
+@Composable
+private fun Letter(name: String, ink: Color, behind: Color = colors.surface, size: Dp = 44.dp, onClick: () -> Unit) {
+    val s = remember { MutableInteractionSource() }
+    Box(Modifier.size(size).scale(pressed(s)).clip(CircleShape).clickable(s, LocalIndication.current, role = Role.Button, onClick = onClick).semantics { contentDescription = name }, Alignment.Center) {
+        Box(Modifier.size(size * .66f).clip(CircleShape).background(behind).border(1.dp, colors.line, CircleShape), Alignment.Center) { Text("A", color = ink, style = MaterialTheme.typography.labelMedium) }
     }
 }
 
@@ -369,8 +394,10 @@ private fun LookOf(page: PageState, l: Line, onClose: () -> Unit) = Sheet(onClos
     }
     Label(tr("editor-blocks-text-color"))
     Row { dot(r.tint == null, "default", colors.surface, colors.text) { put(tint = null) }; for (k in listOf("subtle", "primary", "secondary", "tertiary", "error")) dot(r.tint == k, "role-$k", colors.surface, tintOf(k) ?: colors.text) { put(tint = k) } }
+    FlowRow { for (k in INK_IDS) dot(r.tint == k, "colour-$k", colors.surface, tintOf(k) ?: colors.text) { put(tint = k) } }
     Label(tr("editor-blocks-background"))
     Row { dot(r.ground == null, "no-background", colors.content, colors.text) { put(ground = null) }; for (k in listOf("surface", "primary", "secondary", "tertiary", "error")) dot(r.ground == k, if (k == "surface") "role-neutral" else "role-$k", groundOf(k) ?: colors.chip, colors.text) { put(ground = k) } }
+    FlowRow { for (k in INK_IDS) dot(r.ground == k, "colour-$k", groundOf(k) ?: colors.chip, colors.text) { put(ground = k) } }
     Label(tr("editor-blocks-size"))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((n, f) in listOf("S" to .85f, "M" to 1f, "L" to 1.15f, "XL" to 1.3f)) Chip(n, on = kotlin.math.abs(r.scale - f) < .005f) { put(scale = f) } }
     if (r.tint != null || r.ground != null || r.scale != 1f) TextBtn(tr("editor-blocks-reset")) { put(null, null, 1f) }
@@ -418,10 +445,10 @@ fun BlockMenu(phone: Phone, page: PageState, l: Line, onClose: () -> Unit) {
             }
             if (l.text.isNotBlank()) Ask(tr("mobile-quill-block"), "quill") { onClose(); if (page.writable) phone.quill.pen(page, listOf(l.id)) else phone.quill.show("«${l.text.trim()}»\n") }
             if (l.row.lead == null) Ask(tr("mobile-choose"), "square-check") { onClose(); page.choose(l.id) }
-            if (words && l.row.kind != "code") Row(Modifier.padding(12.dp, 8.dp), Arrangement.spacedBy(6.dp)) {
-                for ((id, tint) in MARKER) {
+            if (words && l.row.kind != "code") FlowRow(Modifier.padding(12.dp, 8.dp), Arrangement.spacedBy(6.dp), maxItemsInEachRow = 5) {
+                for (id in MARKER_IDS) {
                     val say = tr("mobile-highlight") + ": " + tr("mobile-marker-$id")
-                    Box(Modifier.size(34.dp).clip(CircleShape).clickable(role = Role.Button) { onClose(); page.highlight(l, id) }.semantics { contentDescription = say }, Alignment.Center) { Box(Modifier.size(22.dp).clip(CircleShape).background(tint)) }
+                    Box(Modifier.size(34.dp).clip(CircleShape).clickable(role = Role.Button) { onClose(); page.highlight(l, id) }.semantics { contentDescription = say }, Alignment.Center) { Box(Modifier.size(24.dp).clip(CircleShape).background(markerOf(id, colors)!!).border(1.dp, colors.line, CircleShape)) }
                 }
             }
             HorizontalDivider(color = colors.line)

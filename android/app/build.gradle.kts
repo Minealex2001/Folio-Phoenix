@@ -148,6 +148,9 @@ android {
             t.jvmArgs("--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED")
             t.systemProperty("jna.library.path", providers.gradleProperty("folio.host").getOrElse(""))
             t.systemProperty("robolectric.graphicsMode", "NATIVE")
+            // Android itself, which it fetches when it runs: from the same place as the rest of it (settings.gradle.kts).
+            t.systemProperty("robolectric.dependency.repo.id", "central-copy")
+            t.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
             t.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
             t.systemProperty("folio.pictures", providers.gradleProperty("folio.pictures").getOrElse(layout.buildDirectory.dir("pictures").get().asFile.path))
             t.systemProperty("user.language", "es")

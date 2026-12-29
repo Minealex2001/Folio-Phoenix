@@ -98,7 +98,16 @@ impl Indexer {
         let ctx = ChunkCtx { offset_at: &*self.offset_at };
         Ok(match kind {
             QUILL_SRC_PAGE => match store.quill_page_source(id)? {
-                Some(p) if !p.trashed => chunk_page(&p.id, &p.title, &p.blocks, &ctx),
+                Some(mut p) if !p.trashed => {
+                    // (what a database says is also in others: its relations)
+                    for b in p.blocks.iter_mut().filter(|b| b.kind == "database") {
+                        if let Some(db) = store.database(b)? {
+                            let now_ms = folio_store::notebooks::now_ms() as i64;
+                            b.extra.insert(crate::chunk::IN_WORDS.into(), db.in_words(folio_core::database::Ctx { now_ms, offset_ms: (self.offset_at)(now_ms) }).into());
+                        }
+                    }
+                    chunk_page(&p.id, &p.title, &p.blocks, &ctx)
+                }
                 _ => Vec::new(),
             },
             QUILL_SRC_EVENT | QUILL_SRC_ITEM => store.quill_event_source(kind, id)?.map(|e| vec![chunk_event(&e, &ctx)]).unwrap_or_default(),

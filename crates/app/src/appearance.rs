@@ -2,13 +2,14 @@
 //! colours of the theme and the height of a row. The page applies it when drawing a text block (`blocks.rs`)
 //! and the grip menu changes it (`kinds.rs`).
 
+use folio_core::Ink;
 use gpui::Hsla;
 
 use crate::heights::Shape;
 use crate::model::DocBlock;
 use crate::theme::Theme;
 
-pub use folio_interop::look::{Appearance, SCALES, bg_roles, canon, read, text_roles};
+pub use folio_interop::look::{Appearance, SCALES, bg_roles, canon, colours, read, text_roles};
 
 /// Appearance of `b`; default for blocks that are not text.
 pub fn of(b: &DocBlock) -> Appearance {
@@ -17,7 +18,11 @@ pub fn of(b: &DocBlock) -> Appearance {
 
 /// Text colour of a role, `None` for the default / unknown ones.
 pub fn text_color(theme: &Theme, role: &str) -> Option<Hsla> {
-    Some(match canon(role)? {
+    let role = canon(role)?;
+    if let Some(i) = Ink::from_name(role) {
+        return Some(crate::theme::ink(&theme.inks, i));
+    }
+    Some(match role {
         "subtle" => theme.text_muted,
         "primary" => theme.link,
         "secondary" => theme.info,
@@ -32,7 +37,12 @@ pub fn text_color(theme: &Theme, role: &str) -> Option<Hsla> {
 /// Fill and border of a background role.
 pub fn bg_colors(theme: &Theme, role: &str) -> Option<(Hsla, Hsla)> {
     let tint = |c: Hsla, a: f32| Hsla { a, ..c };
-    Some(match canon(role)? {
+    let role = canon(role)?;
+    if let Some(i) = Ink::from_name(role) {
+        let fill = crate::theme::mark(&theme.grounds, folio_core::Highlight::from_name(role));
+        return Some((fill, tint(crate::theme::ink(&theme.inks, i), 0.34)));
+    }
+    Some(match role {
         "surface" | "subtle" => (theme.surface, theme.border),
         "primary" => (theme.accent_soft, tint(theme.accent, 0.38)),
         "secondary" => (theme.info_soft, tint(theme.info, 0.38)),

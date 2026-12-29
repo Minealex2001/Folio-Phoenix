@@ -109,7 +109,7 @@ fn rich_text_of(
                 return (run.range.clone(), style);
             }
             let style = HighlightStyle {
-                color: run.link.then_some(theme.link),
+                color: m.ink.map(|i| crate::theme::ink(&theme.inks, i)).or(run.link.then_some(theme.link)),
                 font_weight: m.bold.then_some(FontWeight::BOLD),
                 font_style: m.italic.then_some(FontStyle::Italic),
                 background_color: if m.code { Some(theme.inline_code_bg) } else { m.highlight.map(|h| crate::theme::mark(&theme.marks, h)) },

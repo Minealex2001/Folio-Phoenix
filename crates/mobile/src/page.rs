@@ -1,7 +1,7 @@
 //! A page as the phone shows and edits it.
 
 use anyhow::{Context as _, Result, ensure};
-use folio_core::{columns, Block, Highlight};
+use folio_core::{columns, Block, Highlight, Ink, PaintOp};
 use folio_quill::writer;
 use folio_store::attachments::attachment_hash_from_path;
 use folio_store::merge::{map_offset, merge_block_text, text_edits};
@@ -115,6 +115,8 @@ pub struct Piece {
     pub underline: bool,
     /// `yellow`, `green`…
     pub highlight: Option<String>,
+    /// The colour of the letters: `red`, `blue`…
+    pub ink: Option<String>,
     pub link: Option<String>,
 }
 
@@ -130,9 +132,42 @@ pub fn pieces(text: &str) -> Vec<Piece> {
             strike: s.marks.strike,
             underline: s.marks.underline,
             highlight: s.marks.highlight.map(|h: Highlight| h.id().to_string()),
+            ink: s.marks.ink.map(|i: Ink| i.id().to_string()),
             link: s.link,
         })
         .collect()
+}
+
+/// A text painted, and what is selected in it now (in UTF-16 units, as Kotlin counts).
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Painted {
+    pub text: String,
+    pub from: u32,
+    pub to: u32,
+}
+
+/// What is selected of a text in a colour: of its letters (`letters`) or of what is behind. The colour it had
+/// already, or none, takes it away.
+#[uniffi::export]
+pub fn paint_part(text: String, from: u32, to: u32, letters: bool, color: Option<String>) -> Painted {
+    fn go<C: folio_core::Paint>(text: &str, sel: std::ops::Range<usize>, c: Option<C>) -> (String, std::ops::Range<usize>) {
+        let op = c.map_or(PaintOp::Remove, |c| if folio_core::paint_at(text, sel.clone()) == Some(c) { PaintOp::Remove } else { PaintOp::Set(c) });
+        folio_core::paint(text, sel, op)
+    }
+    let bytes = |n: u32| {
+        let mut left = n as usize;
+        text.char_indices().find(|(_, c)| if left == 0 { true } else { left = left.saturating_sub(c.len_utf16()); false }).map_or(text.len(), |(i, _)| i)
+    };
+    let sel = bytes(from)..bytes(to);
+    let (text, sel) = if letters { go(&text, sel, color.and_then(|c| Ink::from_name(&c))) } else { go(&text, sel, color.map(|c| Highlight::from_name(&c))) };
+    let units = |b: usize| text[..b].encode_utf16().count() as u32;
+    Painted { from: units(sel.start), to: units(sel.end), text }
+}
+
+/// The whole text highlighted in a colour, or without it if it was that one.
+#[uniffi::export]
+pub fn paint_all(text: String, color: Option<String>) -> String {
+    folio_core::paint_whole(&text, color.map(|c| Highlight::from_name(&c)))
 }
 
 pub fn plain(text: &str) -> String {
@@ -584,5 +619,27 @@ impl Task {
             tags: t.tags,
             assignee: t.assignee,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_and_grounds_take_their_colour() {
+        let p = pieces("a ~={red}b=~ =={purple}c==");
+        assert_eq!(p.iter().map(|p| (p.text.as_str(), p.ink.as_deref(), p.highlight.as_deref())).collect::<Vec<_>>(), [
+            ("a ", None, None), ("b", Some("red"), None), (" ", None, None), ("c", None, Some("purple")),
+        ]);
+        // Counted as Kotlin does: the smile is two.
+        let red = || Some("red".to_string());
+        let on = paint_part("😀 hola".into(), 3, 7, true, red());
+        assert_eq!((on.text.as_str(), on.from, on.to), ("😀 ~={red}hola=~", 10, 14));
+        let off = paint_part(on.text.clone(), on.from, on.to, true, red());
+        assert_eq!((off.text.as_str(), off.from, off.to), ("😀 hola", 3, 7));
+        assert_eq!(paint_part(on.text, on.from, on.to, false, Some("gray".into())).text, "😀 ~={red}=={gray}hola===~");
+        assert_eq!(paint_all("=={gray}a==".into(), Some("gray".into())), "a");
+        assert_eq!(paint_all("a ==b==".into(), Some("gray".into())), "=={gray}a b==");
     }
 }

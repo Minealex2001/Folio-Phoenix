@@ -14,7 +14,7 @@
 
 use std::ops::Range;
 
-use folio_core::{Highlight, Marks};
+use folio_core::{Highlight, Ink, Marks};
 
 const MAX_DEPTH: usize = 32;
 
@@ -82,8 +82,6 @@ pub struct Parsed {
     pub links: Vec<LinkSpan>,
     /// Inline formulas `\( … \)`, whole (delimiters included), in source order, one line each.
     pub maths: Vec<Range<usize>>,
-    /// Highlights (`==…==`, `=={green}…==`) with their colour; also in `constructs`.
-    pub highlights: Vec<(Construct, Highlight)>,
 }
 
 struct Parser<'a> {
@@ -94,7 +92,6 @@ struct Parser<'a> {
     constructs: Vec<Construct>,
     links: Vec<LinkSpan>,
     maths: Vec<Range<usize>>,
-    highlights: Vec<(Construct, Highlight)>,
     _text: &'a str,
 }
 
@@ -115,7 +112,6 @@ pub fn parse(text: &str) -> Parsed {
         constructs: Vec::new(),
         links: Vec::new(),
         maths: Vec::new(),
-        highlights: Vec::new(),
         _text: text,
     };
     p.range(0, n, Marks::default(), false, 0);
@@ -138,7 +134,6 @@ pub fn parse(text: &str) -> Parsed {
         constructs: p.constructs,
         links: p.links,
         maths: p.maths,
-        highlights: p.highlights,
     }
 }
 
@@ -250,7 +245,7 @@ fn find_emph_close(chars: &[char], from: usize, end: usize, m: char, n: usize) -
 fn find_pair_close(chars: &[char], from: usize, end: usize, c: char) -> Option<usize> {
     let mut j = from;
     while j < end {
-        if let Some(next) = skip_special(chars, j, end) {
+        if let Some(next) = skip_special(chars, j, end).or_else(|| folio_core::skip_ink(chars, j, end)) {
             j = next;
             continue;
         }
@@ -495,6 +490,23 @@ impl Parser<'_> {
                         i += 1;
                     }
                 }
+                '~' if folio_core::ink_open(&self.chars, i, end).is_some() => {
+                    let close = folio_core::ink_open(&self.chars, i, end)
+                        .and_then(|(inner, ink)| Some((inner, ink, folio_core::find_ink_close(&self.chars, inner, end)?)));
+                    if let Some((inner, ink, cs)) = close {
+                        self.emit(lit, i, marks, link, false);
+                        let mut m = marks;
+                        m.ink = Some(ink);
+                        self.emit(i, inner, marks, link, true);
+                        self.range(inner, cs, m, link, depth + 1);
+                        self.emit(cs, cs + 2, marks, link, true);
+                        self.construct((i, inner), (cs, cs + 2));
+                        i = cs + 2;
+                        lit = i;
+                    } else {
+                        i += 1;
+                    }
+                }
                 '=' if i + 2 < end
                     && self.chars[i + 1] == '='
                     && folio_core::highlight_open(&self.chars, i, end).is_some() =>
@@ -508,8 +520,6 @@ impl Parser<'_> {
                         self.range(inner, cs, m, link, depth + 1);
                         self.emit(cs, cs + 2, marks, link, true);
                         self.construct((i, inner), (cs, cs + 2));
-                        let c = Construct { open: self.offs[i]..self.offs[inner], close: self.offs[cs]..self.offs[cs + 2] };
-                        self.highlights.push((c, colour));
                         i = cs + 2;
                         lit = i;
                     } else {
@@ -719,72 +729,10 @@ pub fn toggle_math(text: &str, sel: Range<usize>) -> (String, Range<usize>) {
     (out, after..after)
 }
 
-/// What the «Resaltar» button (and Ctrl+Shift+H) and its colour menu do to the selection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HighlightOp {
-    /// The button: highlight in this colour, or take the highlight away if there is one.
-    Toggle(Highlight),
-    /// A colour of the menu: highlight in it, or recolour the highlight the selection is in.
-    Set(Highlight),
-    /// «Quitar resaltado».
-    Remove,
-}
-
-/// Apply `op` to the selection. The highlight it touches (the caret inside, or any overlap) is taken
-/// whole: recoloured or removed, never split. Returns the new text and selection.
-pub fn highlight(text: &str, sel: Range<usize>, op: HighlightOp) -> (String, Range<usize>) {
-    let sel = crate::text::clamp_char(text, sel.start.min(sel.end))..crate::text::clamp_char(text, sel.start.max(sel.end));
-    let inner = if sel.is_empty() { sel.clone() } else { trim_range(text, &sel) };
-    let parsed = parse(text);
-    let hit = parsed.highlights.iter().find(|(c, _)| {
-        if inner.is_empty() { c.open.end <= inner.start && inner.start <= c.close.start } else { inner.start < c.close.end && c.open.start < inner.end }
-    });
-    // Moves an offset of the old text past an edit that replaced `at` by `new_len` bytes.
-    let shift = |o: usize, at: &Range<usize>, new_len: usize| -> usize {
-        if o >= at.end { o - at.len() + new_len } else if o > at.start { at.start + new_len.min(o - at.start) } else { o }
-    };
-    match (hit, op) {
-        (Some((c, _)), HighlightOp::Remove | HighlightOp::Toggle(_)) => {
-            let out = format!("{}{}{}", &text[..c.open.start], &text[c.open.end..c.close.start], &text[c.close.end..]);
-            if sel.is_empty() {
-                let o = shift(sel.start.min(c.close.start), &c.open, 0);
-                return (out, o..o);
-            }
-            let start = c.open.start;
-            (out, start..start + (c.close.start - c.open.end))
-        }
-        (Some((c, old)), HighlightOp::Set(new)) => {
-            if *old == new {
-                return (text.to_string(), sel);
-            }
-            let opener = new.opener();
-            let out = format!("{}{}{}", &text[..c.open.start], opener, &text[c.open.end..]);
-            (out, shift(sel.start, &c.open, opener.len())..shift(sel.end, &c.open, opener.len()))
-        }
-        (None, HighlightOp::Remove) => (text.to_string(), sel),
-        (None, HighlightOp::Toggle(h) | HighlightOp::Set(h)) => {
-            let opener = h.opener();
-            if inner.is_empty() {
-                let c = inner.start;
-                // The caret in an empty pair the button just made: take it away again.
-                if matches!(op, HighlightOp::Toggle(_)) && text[..c].ends_with(opener.as_str()) && text[c..].starts_with("==") {
-                    let out = format!("{}{}", &text[..c - opener.len()], &text[c + 2..]);
-                    return (out, c - opener.len()..c - opener.len());
-                }
-                let out = format!("{}{opener}=={}", &text[..c], &text[c..]);
-                return (out, c + opener.len()..c + opener.len());
-            }
-            let out = format!("{}{opener}{}=={}", &text[..inner.start], &text[inner.clone()], &text[inner.end..]);
-            (out, inner.start + opener.len()..inner.end + opener.len())
-        }
-    }
-}
-
-/// The colour of the highlight the selection is in, if any (the menu marks it).
-pub fn highlight_at(text: &str, sel: Range<usize>) -> Option<Highlight> {
-    let parsed = parse(text);
-    parsed.highlights.iter().find(|(c, _)| c.open.start <= sel.start && sel.end <= c.close.end).map(|(_, h)| *h)
-}
+/// What the «Resaltar» button (and Ctrl+Shift+H) and its colour menu do to the selection; the same
+/// for the colour of the letters.
+pub type HighlightOp = folio_core::PaintOp<Highlight>;
+pub type InkOp = folio_core::PaintOp<Ink>;
 
 // ---------------------------------------------------------------------------
 // Splitting inside a formatted run
@@ -956,35 +904,62 @@ mod tests {
 
     #[test]
     fn highlight_colours() {
-        use HighlightOp::*;
-        let (t, s) = highlight("di hola ya", 3..7, Toggle(Highlight::Yellow));
+        use folio_core::PaintOp::*;
+        use folio_core::{paint, paint_at};
+        let (t, s) = paint("di hola ya", 3..7, Toggle(Highlight::Yellow));
         assert_eq!(t, "di ==hola== ya");
         assert_eq!(&t[s.clone()], "hola");
         assert!(parse(&t).segs.iter().any(|g| g.marks.highlight == Some(Highlight::Yellow) && &t[g.range.clone()] == "hola"));
         // Recolour (also from a part of it), then back to yellow, then remove.
-        let (t2, s2) = highlight(&t, 6..7, Set(Highlight::Green));
+        let (t2, s2) = paint(&t, 6..7, Set(Highlight::Green));
         assert_eq!(t2, "di =={green}hola== ya");
         assert_eq!(&t2[s2], "o");
         let p = parse(&t2);
         assert!(p.segs.iter().any(|g| g.marks.highlight == Some(Highlight::Green) && &t2[g.range.clone()] == "hola"));
         assert!(p.segs.iter().any(|g| g.marker && &t2[g.range.clone()] == "=={green}"));
-        let (t3, _) = highlight(&t2, 12..14, Set(Highlight::Yellow));
+        let (t3, _) = paint(&t2, 12..14, Set(Highlight::Yellow));
         assert_eq!(t3, "di ==hola== ya");
-        let (t4, s4) = highlight(&t2, 12..16, Remove);
+        let (t4, s4) = paint(&t2, 12..16, Remove::<Highlight>);
         assert_eq!(t4, "di hola ya");
         assert_eq!(&t4[s4], "hola");
         // The button on a highlight of another colour takes it away; with the caret inside too.
-        assert_eq!(highlight(&t2, 12..12, Toggle(Highlight::Blue)).0, "di hola ya");
+        assert_eq!(paint(&t2, 12..12, Toggle(Highlight::Blue)).0, "di hola ya");
         // Each colour wraps and reads back.
         for h in Highlight::ALL {
-            let (t, s) = highlight("a bc d", 2..4, Set(h));
-            assert_eq!(highlight_at(&t, s.clone()), Some(h), "{t}");
+            let (t, s) = paint("a bc d", 2..4, Set(h));
+            assert_eq!(paint_at(&t, s.clone()), Some(h), "{t}");
             assert_eq!(folio_core::parse_inline(&t).iter().find(|x| x.marks.highlight.is_some()).map(|x| x.text.as_str()), Some("bc"));
         }
         // Empty selection: an empty pair, and the button again takes it away.
-        let (t, s) = highlight("ab", 1..1, Toggle(Highlight::Pink));
+        let (t, s) = paint("ab", 1..1, Toggle(Highlight::Pink));
         assert_eq!((t.as_str(), s.clone()), ("a=={pink}==b", 9..9));
-        assert_eq!(highlight(&t, s, Toggle(Highlight::Pink)), ("ab".to_string(), 1..1));
+        assert_eq!(paint(&t, s, Toggle(Highlight::Pink)), ("ab".to_string(), 1..1));
+    }
+
+    #[test]
+    fn letter_colours() {
+        use folio_core::PaintOp::*;
+        use folio_core::{paint, paint_at};
+        for i in Ink::ALL {
+            let (t, s) = paint("a bc d", 2..4, Toggle(i));
+            assert_eq!((t.as_str(), &t[s.clone()]), (format!("a {}bc=~ d", i.opener()).as_str(), "bc"));
+            assert_eq!(paint_at(&t, s.clone()), Some(i));
+            let p = parse(&t);
+            assert!(p.segs.iter().any(|g| g.marks.ink == Some(i) && !g.marker && &t[g.range.clone()] == "bc"));
+            assert_eq!(p.segs.iter().filter(|g| g.marker).map(|g| &t[g.range.clone()]).collect::<Vec<_>>(), [i.opener().as_str(), "=~"]);
+            assert_eq!(paint(&t, s, Toggle(Ink::Red)).0, "a bc d");
+        }
+        assert_eq!(paint("~={red}ab=~", 7..8, Set(Ink::Blue)), ("~={blue}ab=~".to_string(), 8..9));
+        assert_eq!(paint("~={red}ab=~", 8..8, Remove::<Ink>), ("ab".to_string(), 1..1));
+        let (t, s) = paint("ab", 1..1, Toggle(Ink::Pink));
+        assert_eq!((t.as_str(), s.clone()), ("a~={pink}=~b", 9..9));
+        assert_eq!(paint(&t, s, Toggle(Ink::Pink)), ("ab".to_string(), 1..1));
+        // Highlighted and coloured at once, one inside the other either way.
+        let (t, s) = paint("ab", 0..2, Set(Highlight::Red));
+        let (t, s) = paint(&t, s, Set(Ink::Blue));
+        assert_eq!(t, "=={red}~={blue}ab=~==");
+        assert_eq!((paint_at(&t, s.clone()), paint_at(&t, s)), (Some(Highlight::Red), Some(Ink::Blue)));
+        assert_eq!(split_text("~={red}ab cd=~", 9), ("~={red}ab=~".into(), " ~={red}cd=~".into()));
     }
 
     #[test]

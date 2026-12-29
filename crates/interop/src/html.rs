@@ -39,7 +39,8 @@ a{color:var(--accent)}a.mention{text-decoration:none;border-bottom:1px solid var
 .note{color:var(--faint);font-style:italic}
 .speaker{font-weight:600}
 .d1{margin-left:1.6em}.d2{margin-left:3.2em}.d3{margin-left:4.8em}.d4{margin-left:6.4em}.d5{margin-left:8em}.d6{margin-left:9.6em}.d7{margin-left:11.2em}.d8{margin-left:12.8em}
-mark{color:inherit;border-radius:3px;padding:0 .1em}.hl-yellow{background:#fff3a3}.hl-green{background:#bbfabb}.hl-pink{background:#ffb8eb}.hl-blue{background:#adccff}.hl-orange{background:#ffb86c}
+mark{color:inherit;border-radius:3px;padding:0 .1em}.hl-yellow{background:#fff3a3}.hl-green{background:#bbfabb}.hl-pink{background:#ffb8eb}.hl-blue{background:#adccff}.hl-orange{background:#ffb86c}.hl-gray{background:#cacfd9}.hl-brown{background:#d8b89a}.hl-purple{background:#d2b3ff}.hl-red{background:#ff9fb8}
+.ink-gray{color:#66645f}.ink-brown{color:#87573f}.ink-orange{color:#a04d08}.ink-yellow{color:#7f5c0a}.ink-green{color:#356f4a}.ink-blue{color:#256893}.ink-purple{color:#7c4f9d}.ink-pink{color:#a83a74}.ink-red{color:#b63430}
 figure{margin:0}figure.canvas{margin:.6em 0}figure.canvas svg{max-width:100%;height:auto;border:1px solid #e3e6e1;border-radius:8px}
 .drawn{margin:.8em 0;text-align:center}.drawn img{max-width:100%;height:auto;display:inline;margin:0}
 .cols{display:flex;gap:1.5em;align-items:flex-start}.col{flex:1;min-width:0}.w1{flex:1}.w2{flex:2}.w3{flex:3}.w4{flex:4}.w5{flex:5}.w6{flex:6}.w7{flex:7}.w8{flex:8}.w9{flex:9}.w10{flex:10}.w11{flex:11}.w12{flex:12}@media(max-width:600px){.cols{display:block}}
@@ -76,6 +77,9 @@ fn inline(text: &str, links: &mut PageLinks) -> String {
         }
         if sp.marks.underline {
             t = format!("<u>{t}</u>");
+        }
+        if let Some(i) = sp.marks.ink {
+            t = format!("<span class=\"ink-{}\">{t}</span>", i.id());
         }
         if let Some(h) = sp.marks.highlight {
             t = format!("<mark class=\"hl-{}\">{t}</mark>", h.id());
@@ -237,6 +241,7 @@ fn composite_html(b: &Block, links: &mut PageLinks) -> String {
 
 /// The HTML of a list of blocks (a page body, a column).
 pub(crate) fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
+    crate::table::meet(links.store, blocks);
     let mut body = String::new();
     let mut counters: Vec<u32> = Vec::new();
     // A database is its name and its tables; a chart or a gallery, its name and what is drawn of it.

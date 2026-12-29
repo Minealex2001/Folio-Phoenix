@@ -4,8 +4,8 @@
 use anyhow::{Context as _, Result as Res, ensure};
 use folio_core::database::chart::{Agg, Mark, Step, What};
 use folio_core::database::{Card, TITLE, layout};
-use folio_store::BlockPatch;
-use folio_core::database::{BarDrag, Condition, Database, FilterOp, Group, Logic, PropType, Property, SortSpec, View, ViewType, Zoom, formula, query, value};
+use folio_store::{BlockPatch, Store};
+use folio_core::database::{BarDrag, Condition, filter, rollup_ops, Database, FilterOp, Group, Logic, PropType, Property, SortSpec, View, ViewType, Zoom, formula, query, value};
 use folio_interop::cell_files as files;
 use folio_store::attachments::attachment_hash_from_path;
 use serde_json::Value;
@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::Result;
 use crate::chart::ChartMark;
 use crate::notebook::Notebook;
+use crate::data_more::{self as more, DataForm, DataPin};
 use crate::page;
 use crate::rich::block_of;
 
@@ -48,6 +49,14 @@ pub struct Data {
     pub sorts: Vec<DataSort>,
     /// Rows without the filter nor the search.
     pub total: u32,
+    /// Of a map: the rows that say where they are, and those whose place is not known.
+    pub pins: Vec<DataPin>,
+    pub lost: Vec<DataChoice>,
+    /// Of a form.
+    pub form: Option<DataForm>,
+    /// Everybody named in it, and the names of the reader.
+    pub people: Vec<String>,
+    pub me: Vec<String>,
 }
 
 /// A row of a panel.
@@ -91,6 +100,8 @@ pub struct DataLook {
     pub start: Option<String>,
     pub end: Option<String>,
     pub lanes: Option<String>,
+    /// The property of place of a map.
+    pub map: Option<String>,
     /// `day`, `week` or `month`.
     pub zoom: String,
     /// The start and the end of a bar can be dragged: they are written, not worked out.
@@ -109,6 +120,7 @@ pub enum DataPart {
     End,
     Lanes,
     Rows,
+    Map,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -120,7 +132,7 @@ pub struct DataProp {
     /// The name of its kind, for people.
     pub says: String,
     pub options: Vec<String>,
-    /// What its numbers are of («€»), if they are of something.
+    /// What its numbers are of («€»), if they are of something; of an identifier, what goes before it.
     pub unit: Option<String>,
     /// It works itself out: nobody writes it.
     pub computed: bool,
@@ -131,6 +143,12 @@ pub struct DataProp {
     pub follows: Option<String>,
     pub takes: Option<String>,
     pub does: Option<String>,
+    /// Of a relation: what it points at ([`Notebook::data_tables`]), and whether the other side shows it too.
+    pub target: Option<String>,
+    pub both: bool,
+    /// Its cells hold a list of people, dates, or things that can be opened.
+    pub people: bool,
+    pub date: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -141,7 +159,7 @@ pub struct DataRow {
     pub page: Option<String>,
     /// One for each of [`Data::props`].
     pub cells: Vec<DataCell>,
-    /// Its day in a calendar, or the first and the last of its bar, `YYYY-MM-DD`.
+    /// Its first and its last day in a calendar or in its bar, `YYYY-MM-DD`.
     pub day: Option<String>,
     pub until: Option<String>,
     /// The picture of its card: in the notebook, or an address.
@@ -160,6 +178,16 @@ pub struct DataCell {
     pub on: bool,
     /// Of a cell of files, one for each of `list`.
     pub files: Vec<DataFile>,
+    /// Of a relation, what each points at (of a rollup, its links): `id` is a page, if it has one.
+    pub links: Vec<DataLink>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct DataLink {
+    pub name: String,
+    pub page: Option<String>,
+    /// An address, if it is not a page.
+    pub way: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -209,6 +237,12 @@ pub struct DataTest {
     pub value: String,
     pub list: Vec<String>,
     pub on: bool,
+    /// What it is compared with, as it reads.
+    pub says: String,
+    /// What there is to choose from; `None`, it is written.
+    pub values: Option<Vec<DataChoice>>,
+    /// Over what a summary shows: `any`, `every` or `none` of it. Nothing where it makes no difference.
+    pub each: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -302,6 +336,13 @@ pub enum DataAct {
     Test { view: String, path: Vec<u32>, at: u32, test: DataTest },
     DropTest { view: String, path: Vec<u32>, at: u32 },
     DropTests { view: String, path: Vec<u32> },
+    /// `any`, `every` or `none`.
+    TestEach { view: String, path: Vec<u32>, at: u32, each: String },
+    FormWords { view: String, title: String, intro: String, thanks: String, closed: bool },
+    /// Ask for a property, or change how it is asked.
+    Ask { view: String, prop: String, ask: String, help: String, must: bool },
+    /// So many places; `None`, it is not asked any more.
+    MoveAsk { view: String, prop: String, by: Option<i32> },
 }
 
 pub(crate) fn ctx() -> value::Ctx {
@@ -331,6 +372,9 @@ fn tests(db: &Database, g: &Group, path: Vec<u32>, out: &mut Vec<DataTests>) {
                 value: c.value.as_ref().map(value::display).unwrap_or_default(),
                 list: c.value.as_ref().map(value::list_of).unwrap_or_default(),
                 on: db.property(&c.property_id).is_some_and(|p| value::sanitize(p, c.value.as_ref()) == Value::Bool(true)),
+                says: db.property(&c.property_id).map(|p| filter::value_label(db, p, c)).unwrap_or_default(),
+                values: more::values(db, c),
+                each: db.property(&c.property_id).filter(|p| p.ty == PropType::Rollup && matches!(p.rollup_op.as_deref(), Some("show_original" | "show_unique"))).map(|_| c.extra.get(filter::EACH).and_then(Value::as_str).unwrap_or("any").to_string()),
             })
             .collect(),
     });
@@ -345,7 +389,7 @@ fn totals(db: &Database, v: &View, rows: &[usize], ctx: value::Ctx) -> Vec<DataT
     layout::totals(db, v, rows, ctx).into_iter().map(|t| DataTotal { prop: t.prop, what: t.what.into(), value: t.value }).collect()
 }
 
-fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
+pub(crate) fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
     let ctx = ctx();
     let v = view.and_then(|v| db.view(v)).unwrap_or_else(|| db.active_view());
     let shown: Vec<&str> = db.visible_properties(v).iter().map(|p| p.id.as_str()).collect();
@@ -377,7 +421,13 @@ fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
     let panel = db.panel_of(&v.id);
     let seen = |v: &View| DataView { id: v.id.clone(), name: v.name.clone(), kind: v.ty.stored().into() };
     let tiles = |narrow| db.panel_rows(&v.id, narrow).into_iter().map(|r| DataTiles { all: r.into_iter().map(|(wide, v)| DataTile { view: seen(v), wide: wide.into() }).collect() }).collect();
+    let (pins, lost) = if v.ty == ViewType::Map { more::pins(db, v, &rows) } else { Default::default() };
     Data {
+        pins,
+        lost,
+        form: (v.ty == ViewType::Form).then(|| more::form(db, v)),
+        people: db.people(),
+        me: db.around.me.clone(),
         title: String::new(),
         totals: totals(db, v, &rows, ctx),
         views: db.tabs().into_iter().map(seen).collect(),
@@ -399,12 +449,16 @@ fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
                 says: p.ty.label().into(),
                 options: p.options.clone(),
                 unit: p.unit.clone(),
-                computed: p.ty.is_computed(),
+                computed: p.ty.is_fixed(),
                 shown: shown.contains(&p.id.as_str()),
                 formula: p.formula.clone(),
                 follows: p.rollup_relation.clone(),
                 takes: p.rollup_target.clone(),
                 does: p.rollup_op.clone(),
+                target: p.relation_target.clone().filter(|t| !t.is_empty()),
+                both: p.back_relation.is_some(),
+                people: p.ty.is_people(),
+                date: p.ty.is_date(),
             })
             .collect(),
         groups,
@@ -414,9 +468,9 @@ fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
                 let r = &db.rows[i];
                 let cells = db.properties.iter().map(|p| cell(db, r, p, ctx)).collect();
                 let bar = bars.iter().find(|b| b.row == i);
-                let day = match v.ty {
-                    ViewType::Calendar => v.calendar_date.as_deref().and_then(|p| query::row_day(db, r, p, ctx)),
-                    _ => bar.map(|b| b.start),
+                let days = match v.ty {
+                    ViewType::Calendar => v.calendar_date.as_deref().and_then(|p| query::row_days(db, r, p, ctx)),
+                    _ => bar.map(|b| (b.start, b.end)),
                 };
                 let picture = image.and_then(|p| files::picture_of(&query::resolve(db, r, p, ctx).ok()?, p.ty));
                 DataRow {
@@ -424,8 +478,8 @@ fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
                     title: named.map_or_else(|| db.row_title(r), |p| page::plain(&query::cell_text(db, r, p, ctx))),
                     page: db.row_page(r),
                     cells,
-                    day: day.map(iso),
-                    until: bar.map(|b| iso(b.end)),
+                    day: days.map(|d| iso(d.0)),
+                    until: days.map(|d| iso(d.1)),
                     picture: picture.as_deref().and_then(attachment_hash_from_path),
                     picture_at: picture.as_deref().and_then(way),
                 }
@@ -446,6 +500,7 @@ fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
             start: v.timeline_start.clone(),
             end: v.timeline_end.clone(),
             lanes: v.timeline_group_by.clone(),
+            map: v.map_by.clone(),
             zoom: v.timeline_zoom.stored().into(),
             start_moves,
             end_moves,
@@ -469,8 +524,16 @@ fn cell(db: &Database, r: &folio_core::database::Row, p: &Property, ctx: value::
     } else {
         Vec::new()
     };
+    let links = match p.ty {
+        PropType::Relation => db.linked(r, p).into_iter().map(|l| DataLink { name: l.title, page: l.page, way: None }).collect(),
+        // Those of the texts of others it shows.
+        PropType::Rollup | PropType::Formula => query::computed(db, r, p, ctx)
+            .map(|v| v.spans().into_iter().filter_map(|s| s.link.map(|to| DataLink { name: s.text, page: folio_core::database::page_of_uri(&to), way: way(&to) })).collect())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
     let text = if p.ty == PropType::Files { files.iter().map(|f: &DataFile| f.name.as_str()).collect::<Vec<_>>().join(", ") } else { page::plain(&query::cell_text(db, r, p, ctx)) };
-    DataCell { text, raw: value::display(&is), list, on: is == Value::Bool(true), files }
+    DataCell { text, raw: value::display(&is), list, on: is == Value::Bool(true), files, links }
 }
 
 fn path(p: &[u32]) -> Vec<usize> {
@@ -483,6 +546,13 @@ fn kind_of(k: &str) -> Res<PropType> {
 
 fn look_of(k: &str) -> Res<ViewType> {
     ViewType::from_stored(k).context("not a kind of view")
+}
+
+/// A filter just added.
+fn condition(prop: &str, ty: PropType) -> Condition {
+    let mut c = Condition::new(prop, FilterOp::Equals, None);
+    c.set_op(FilterOp::first_of(ty));
+    c
 }
 
 /// Whether the block changed.
@@ -514,7 +584,7 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
             db.set_value(&row, &prop, Value::Array(list.into_iter().map(Value::String).collect()))
         }
         DataAct::AddRow { title, prop, value, view } => {
-            let mut with = view.and_then(|v| db.view(&v)).map(|v| v.defaults()).unwrap_or_default();
+            let mut with = view.and_then(|v| db.view(&v)).map(|v| db.defaults(v)).unwrap_or_default();
             with.push((db.title_property().id.clone(), Value::String(title)));
             if let Some(p) = prop {
                 with.push((p, Value::String(value)));
@@ -546,7 +616,7 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
             true
         }
         DataAct::Sums { prop, follows, takes, does } => {
-            ensure!(query::rollup_ops().iter().any(|(o, _)| *o == does), "not a calculation");
+            ensure!(rollup_ops().iter().any(|(o, _)| *o == does), "not a calculation");
             let p = db.property_mut(&prop).context("the property is gone")?;
             (p.rollup_relation, p.rollup_target, p.rollup_op) = (follows, takes, Some(does));
             true
@@ -586,6 +656,7 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
                 DataPart::Start => &mut v.timeline_start,
                 DataPart::End => &mut v.timeline_end,
                 DataPart::Lanes => &mut v.timeline_group_by,
+                DataPart::Map => &mut v.map_by,
                 DataPart::Rows => {
                     v.folded.clear();
                     &mut v.rows_by
@@ -644,13 +715,13 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
         }
         DataAct::AddTest { view, path, prop } => {
             let p = prop.and_then(|p| db.property(&p)).unwrap_or(&db.properties[0]);
-            let c = Condition::new(&p.id, FilterOp::first_of(p.ty), None);
+            let c = condition(&p.id, p.ty);
             group(db, &view, &path)?.conditions.push(c);
             true
         }
         DataAct::AddTests { view, path } => {
             let p = &db.properties[0];
-            let c = Condition::new(&p.id, FilterOp::first_of(p.ty), None);
+            let c = condition(&p.id, p.ty);
             let g = group(db, &view, &path)?;
             let mut inner = Group::new(if g.logical == Logic::And { Logic::Or } else { Logic::And });
             inner.conditions.push(c);
@@ -666,12 +737,12 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
             let op = FilterOp::from_stored(&test.op).context("not a comparison")?;
             let c = group(db, &view, &path)?.conditions.get_mut(at as usize).context("the filter is gone")?;
             if c.property_id != test.prop {
-                *c = Condition::new(&test.prop, FilterOp::first_of(ty), None);
+                *c = condition(&test.prop, ty);
             } else if c.op != op {
                 c.set_op(op);
             } else {
                 c.value = Some(match op {
-                    FilterOp::InList => Value::from(test.list),
+                    FilterOp::InList | FilterOp::NotInList => Value::from(test.list),
                     _ if ty == PropType::Checkbox => Value::Bool(test.on),
                     _ => Value::String(test.value),
                 });
@@ -685,6 +756,18 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
             db.tidy_filter(&view);
             true
         }
+        DataAct::TestEach { view, path, at, each } => {
+            ensure!(["any", "every", "none"].contains(&each.as_str()), "not a way to look at a list");
+            group(db, &view, &path)?.conditions.get_mut(at as usize).context("the filter is gone")?.extra.insert(filter::EACH.into(), each.into());
+            true
+        }
+        DataAct::FormWords { view, title, intro, thanks, closed } => {
+            let f = &mut seen(db, &view)?.form;
+            (f.title, f.intro, f.thanks, f.closed) = (title.trim().into(), intro.trim().into(), thanks.trim().into(), closed);
+            true
+        }
+        DataAct::Ask { view, prop, ask, help, must } => more::ask(db, &view, &prop, &ask, &help, must)?,
+        DataAct::MoveAsk { view, prop, by } => more::move_ask(db, &view, &prop, by)?,
         DataAct::DropTests { view, path } => {
             match path.split_last() {
                 None => seen(db, &view)?.filter = None,
@@ -700,8 +783,9 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
     })
 }
 
-pub(crate) fn read(b: &folio_core::Block) -> Res<Database> {
-    if b.text.trim().is_empty() { Ok(Database::empty()) } else { Database::parse_in(&b.text, folio_core::database::place_in(&b.extra)).context(folio_i18n::tr!("editor-db-ui-couldnt-read-this-database")) }
+/// With what its relations point at.
+pub(crate) fn read(s: &Store, b: &folio_core::Block) -> Res<Database> {
+    if b.text.trim().is_empty() { Ok(Database::empty()) } else { s.database(b)?.context(folio_i18n::tr!("editor-db-ui-couldnt-read-this-database")) }
 }
 
 fn choices<T: Copy>(all: &[T], id: impl Fn(T) -> &'static str, name: impl Fn(T) -> &'static str) -> Vec<DataChoice> {
@@ -743,11 +827,6 @@ pub fn data_cards() -> Vec<DataChoice> {
     choices(&Card::ALL, Card::stored, Card::label)
 }
 
-#[uniffi::export]
-pub fn data_sums() -> Vec<DataChoice> {
-    query::rollup_ops().iter().map(|(id, name)| DataChoice { id: (*id).into(), name: (*name).into() }).collect()
-}
-
 /// The functions of a formula: what is written, and how they are used.
 #[uniffi::export]
 pub fn data_functions() -> Vec<DataChoice> {
@@ -761,15 +840,7 @@ impl Notebook {
         self.read(|s| {
             let b = block_of(s, &page, &block)?;
             let title = b.extra.get(TITLE).and_then(Value::as_str).map(page::plain).unwrap_or_default();
-            Ok(Data { title, ..data(&read(&b)?, view.as_deref(), &find) })
-        })
-    }
-
-    /// All its rows, for a relation: the view may not show them.
-    pub fn data_rows(&self, page: String, block: String) -> Result<Vec<DataChoice>> {
-        self.read(|s| {
-            let db = read(&block_of(s, &page, &block)?)?;
-            Ok(db.rows.iter().map(|r| DataChoice { id: r.id.clone(), name: db.row_title(r) }).collect())
+            Ok(Data { title, ..data(&read(s, &b)?, view.as_deref(), &find) })
         })
     }
 
@@ -782,18 +853,14 @@ impl Notebook {
                 s.update_block_fields(&page, &block, &BlockPatch { extra: Some(b.extra), ..Default::default() })?;
                 return Ok(());
             }
-            let mut db = read(&b)?;
-            if act(&mut db, what)? {
-                s.edit_block_text(&page, &block, &b.text, &db.encode())?;
-            }
-            Ok(())
+            more::with(s, &page, &block, |db| act(db, what))
         })
     }
 
     /// What `text` gives in the first row, or what is wrong with it.
     pub fn data_try(&self, page: String, block: String, text: String) -> Result<String> {
         self.read(|s| {
-            let db = read(&block_of(s, &page, &block)?)?;
+            let db = read(s, &block_of(s, &page, &block)?)?;
             Ok(match db.rows.first() {
                 None => folio_i18n::tr!("editor-db-ui-no-rows-to-test-the-formula-on"),
                 Some(r) => match formula::evaluate(&text, &db, r, ctx(), 0) {
@@ -809,7 +876,7 @@ impl Notebook {
     pub fn data_file(&self, page: String, block: String, row: String, prop: String, path: String) -> Result<()> {
         self.change(&page, None, |s| {
             let b = block_of(s, &page, &block)?;
-            let mut db = read(&b)?;
+            let db = read(s, &b)?;
             let p = db.property(&prop).filter(|p| p.ty == PropType::Files).context("the property is gone")?;
             let mut list = value::list_of(&value::sanitize(p, db.row(&row).context("the row is gone")?.values.get(&prop)));
             let (name, at, _) = crate::rich::keep_file(s, std::path::Path::new(&path))?;
@@ -817,10 +884,7 @@ impl Notebook {
                 s.add_attachment_ref(&h, &page, &block)?;
             }
             list.push(files::attachment_entry(&name, &at));
-            if db.set_value(&row, &prop, Value::from(list)) {
-                s.edit_block_text(&page, &block, &b.text, &db.encode())?;
-            }
-            Ok(())
+            more::with(s, &page, &block, |db| Ok(db.set_value(&row, &prop, Value::from(list))))
         })
     }
 }

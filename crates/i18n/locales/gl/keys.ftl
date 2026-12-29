@@ -19,6 +19,7 @@ keys-new-page = Páxina nova
 keys-task = Captura rápida
 keys-quill = Quill
 keys-highlight = Resaltar
+keys-ink = Cor da letra
 keys-bold = Grosa
 keys-italic = Cursiva
 keys-code = Código

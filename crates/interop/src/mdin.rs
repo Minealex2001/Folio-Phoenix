@@ -5,7 +5,7 @@
 //! block so nothing is lost and nothing runs.
 
 use folio_i18n::tr;
-use folio_core::{Block, Highlight, Marks, Span};
+use folio_core::{Block, Highlight, Ink, Marks, Span};
 use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use serde_json::{Map, Value};
 
@@ -236,7 +236,8 @@ pub(crate) fn drop_confluence_macros(md: &str) -> std::borrow::Cow<'_, str> {
 
 /// Parse a Markdown body (front matter already removed).
 pub fn parse(md: &str, r: &mut dyn Resolver) -> Parsed {
-    let md = &*drop_confluence_macros(md);
+    let md = drop_confluence_macros(md);
+    let md = &*hold_inks(&md);
     let opts = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -271,6 +272,17 @@ pub fn parse(md: &str, r: &mut dyn Resolver) -> Parsed {
         b.event(ev);
     }
     b.flush();
+    if md.contains(HELD) {
+        // What was no colour after all (it was in code, in an address…).
+        for x in &mut b.out {
+            x.text = x.text.replace(HELD, "~");
+            if let Ok(t) = serde_json::to_string(&x.extra)
+                && t.contains(HELD)
+            {
+                x.extra = serde_json::from_str(&t.replace(HELD, "~")).unwrap_or_default();
+            }
+        }
+    }
     Parsed { blocks: b.out, refs: b.refs, notes: b.notes }
 }
 
@@ -1002,7 +1014,7 @@ impl Builder<'_> {
 }
 
 /// The colour of an HTML `<mark …>` (lower-cased): a `background` in its style, the nearest of
-/// Folio's five; else a colour name in its class (`highlight-pink`, `highlight-blue_background`,
+/// Folio's; else a colour name in its class (`highlight-pink`, `highlight-blue_background`,
 /// `hltr-green`); else yellow.
 fn mark_colour(tag: &str) -> Highlight {
     if let Some(at) = tag.find("background") {
@@ -1028,10 +1040,78 @@ fn mark_colour(tag: &str) -> Highlight {
     Highlight::Yellow
 }
 
+/// Stands for the `~` of a coloured text while the Markdown is read: to CommonMark `~={red}text=~` would be
+/// struck text.
+const HELD: char = '\u{F8F2}';
+
+/// `~={red}text=~` (Folio's letter colours, and Obsidian's Fast Text Color), found by Folio's own rule
+/// inside each paragraph, with [`HELD`] for its two `~`.
+fn hold_inks(md: &str) -> std::borrow::Cow<'_, str> {
+    if !md.contains("~={") {
+        return md.into();
+    }
+    let mut chars: Vec<char> = md.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' {
+            i += 2;
+            continue;
+        }
+        if folio_core::ink_open(&chars, i, chars.len()).is_some() {
+            let blank = |k: &usize| chars[*k] == '\n' && chars[k + 1..].iter().find(|c| !matches!(c, ' ' | '\t' | '\r')).is_none_or(|c| *c == '\n');
+            let end = (i..chars.len()).find(blank).unwrap_or(chars.len());
+            if let Some(after) = folio_core::skip_ink(&chars, i, end) {
+                chars[i] = HELD;
+                chars[after - 1] = HELD;
+                // (what is inside may be escaped: it stays as it is)
+                i = after;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    chars.into_iter().collect::<String>().into()
+}
+
+/// The coloured texts [`hold_inks`] found, as the ink mark.
+fn inks(spans: Vec<Span>) -> Vec<Span> {
+    if !spans.iter().any(|s| s.text.contains(HELD)) {
+        return spans;
+    }
+    let chars: Vec<(char, usize)> = spans.iter().enumerate().flat_map(|(i, s)| s.text.chars().map(move |c| (c, i))).collect();
+    let held = |k: usize| chars[k].0 == HELD && !spans[chars[k].1].marks.code;
+    // (what `ink_open` reads begins with a `~`)
+    let flat: Vec<char> = chars.iter().map(|c| if c.0 == HELD { '~' } else { c.0 }).collect();
+    let mut out: Vec<Span> = Vec::new();
+    let mut put = |c: char, si: usize, ink: Option<Ink>| {
+        let mut marks = spans[si].marks;
+        marks.ink = ink.or(marks.ink);
+        match out.last_mut() {
+            Some(l) if l.marks == marks && l.link == spans[si].link => l.text.push(c),
+            _ => out.push(Span { text: c.to_string(), marks, link: spans[si].link.clone() }),
+        }
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        if held(i)
+            && let Some((start, ink)) = folio_core::ink_open(&flat, i, flat.len())
+            && let Some(close) = (start + 1..chars.len()).find(|&k| held(k) && chars[k - 1].0 == '=')
+        {
+            (start..close - 1).for_each(|k| put(chars[k].0, chars[k].1, Some(ink)));
+            i = close + 1;
+            continue;
+        }
+        put(chars[i].0, chars[i].1, None);
+        i += 1;
+    }
+    out
+}
+
 /// `==text==` (Obsidian's highlight; CommonMark leaves it as text): the pairs, found by Folio's own
 /// rule (no space inside the markers, never in code or across a link), become the highlight mark.
 /// Unpaired `==` stays text. It runs over the whole block so a pair can enclose other emphasis.
 fn highlights(spans: Vec<Span>) -> Vec<Span> {
+    let spans = inks(spans);
     if !spans.iter().any(|s| s.text.contains("==")) {
         return spans;
     }
@@ -1105,11 +1185,32 @@ mod tests {
     }
 
     #[test]
+    fn letter_colours_are_read() {
+        let one = |md: &str| kinds(md).into_iter().map(|k| k.1).collect::<Vec<_>>();
+        for t in [
+            "a ~={red}rojo **y** más=~ b",
+            "~={red}a=~~={blue}b=~ y ~={green}c=~",
+            "~={red}a **b**=~ [~={red}l=~](https://a.es)",
+            "==~={red}a=~== =={purple}~={gray}b=~==",
+            "~~x ~={pink}a=~~~ y",
+        ] {
+            assert_eq!(one(t), [t]);
+        }
+        // Not a colour: as it was written.
+        assert_eq!(one("`~={red}a=~` y ~=a=~"), ["`~={red}a=~` y ~~=a=~~"]);
+        assert_eq!(one("```\n~={red}a=~\n```"), ["~={red}a=~"]);
+        assert_eq!(folio_core::parse_inline(&one(r"\~={red}a=\~")[0])[0].text, "~={red}a=~");
+        // (a paragraph does not end inside the next one)
+        assert_eq!(folio_core::parse_inline(&one("~={red}a\n\nb=~")[0])[0].text, "~={red}a");
+        assert_eq!(one("| ~={red}t=~ |\n| - |\n| x |")[0].matches("~={red}t=~").count(), 1);
+    }
+
+    #[test]
     fn highlight_markdown() {
         let k = kinds("Di ==hola **mundo**== ya, a == b, `==c==`, ==x\n\n<mark class=\"highlight-yellow\">n</mark> y\n\n| ==t== |\n| - |\n\n<mark style=\"background: #BBFABBA6;\">v</mark> <mark class=\"highlight-red_background\">r</mark> <mark class=\"hltr-blue\">a</mark> <mark style=\"background-color: rgba(255, 184, 108, 0.4)\">o</mark> =={pink}p== <mark class=\"x\">m</mark>\n");
         assert_eq!(k[0].1, "Di ==hola **mundo**== ya, a == b, `==c==`, ==x");
         assert_eq!(k[1].1, "==n== y");
-        assert_eq!(k[3].1, "=={green}v== =={pink}r== =={blue}a== =={orange}o== =={pink}p== ==m==");
+        assert_eq!(k[3].1, "=={green}v== =={red}r== =={blue}a== =={orange}o== =={pink}p== ==m==");
         assert_eq!(crate::table::parse(&k[2].1), vec![vec!["==t=="]]);
     }
 

@@ -55,6 +55,9 @@ import app.folio.core.ClashChoice
 import app.folio.core.CopyAt
 import app.folio.core.DataAct
 import app.folio.core.DataPart
+import app.folio.core.DataWhen
+import app.folio.core.dataPlaces
+import app.folio.core.dataWhenRaw
 import app.folio.core.DrawLook
 import app.folio.core.DriveAct
 import app.folio.core.EventDraft
@@ -1653,7 +1656,8 @@ class Pictures {
         screen.onNodeWithText(tr("data-backup-restore-short")).performClick()
         rest(2500)
         screen.onNodeWithText(tr("data-backup-open-now")).performClick()
-        rest(2500)
+        repeat(60) { if (phone.place != Place.Home) rest(500) }
+        rest(1000)
         assertEquals(Place.Home, phone.place)
         assert(phone.notebook!!.id() != nb.id())
 
@@ -3583,6 +3587,74 @@ class Pictures {
         screen.runOnUiThread { phone.goBack(); phone.page!!.asked = "sum" }
         rest(2500)
         snap("things-source")
+    }
+
+    /** Two databases that point at each other, a map, a form, and the page of a row. */
+    @Test
+    fun related() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun close() = screen.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.Dismiss)).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.Dismiss)
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with { nb.createPage(null, "Trabajo") }
+        fun act(b: String, a: DataAct) = with { nb.dataAct(page, b, a) }
+        fun data(b: String) = with { nb.data(page, b, null, "") }
+        fun prop(b: String, name: String) = data(b).props.first { it.name == name }.id
+        for (b in listOf("clients", "tasks")) with { nb.add(page, nb.page(page).rows.last().id, "database", "", null, b) }
+        act("clients", DataAct.Name("Clientes")); act("tasks", DataAct.Name("Tareas"))
+        for (n in listOf("Panadería Sol", "Taller Ríos")) act("clients", DataAct.AddRow(n, null, "", null))
+        for ((n, k) in listOf("Cliente" to "relation", "Quién" to "person", "Sitio" to "place", "Cuándo" to "date", "Horas" to "number")) act("tasks", DataAct.AddProp(n, k))
+        val client = prop("tasks", "Cliente")
+        val clients = with { nb.dataTables(page, "tasks") }.first { it.name.contains("Clientes") }
+        with { nb.dataRelate(page, "tasks", client, clients.id); nb.dataBoth(page, "tasks", client, true) }
+        val at = with { nb.dataRelated(page, "tasks", client) }
+        assertEquals(listOf("Panadería Sol", "Taller Ríos"), at.map { it.name })
+        listOf(Triple("Pintar la fachada", "Valencia", "Ana Prado"), Triple("Pedir presupuesto", "Madrid", "Luis Gil"), Triple("Revisar contrato", "Lisboa", "Ana Prado")).forEachIndexed { i, (n, city, who) ->
+            act("tasks", DataAct.AddRow(n, null, "", null))
+            val row = data("tasks").rows.last().id
+            act("tasks", DataAct.Many(row, client, listOf(at[i % 2].id)))
+            act("tasks", DataAct.Many(row, prop("tasks", "Quién"), listOf(who)))
+            act("tasks", DataAct.Text(row, prop("tasks", "Sitio"), dataPlaces(city)[1].id))
+            act("tasks", DataAct.Text(row, prop("tasks", "Cuándo"), dataWhenRaw(DataWhen("2027-03-0${i + 1}", "09:30", "2027-03-0${i + 3}", "14:00"))))
+            act("tasks", DataAct.Text(row, prop("tasks", "Horas"), "${i + 2}"))
+        }
+        // The other side says it too, and what they add up to.
+        val back = data("clients").props.last { it.kind == "relation" }.id
+        assertEquals(2, data("clients").rows[0].cells.first { it.links.isNotEmpty() }.links.size)
+        act("clients", DataAct.AddProp("En total", "rollup"))
+        act("clients", DataAct.Sums(prop("clients", "En total"), back, prop("tasks", "Horas"), "sum"))
+        assertEquals("6", data("clients").rows[0].cells.last().text)
+        val row = data("tasks").rows[0].id
+        val own = with { nb.dataPage(page, "tasks", row) }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(page)) }
+        rest(3000)
+        snap("related-page")
+        screen.runOnUiThread { phone.go(Place.Page(own)) }
+        rest(3000)
+        snap("related-row")
+        screen.onNodeWithText("Panadería Sol").assertExists()
+        act("tasks", DataAct.AddView("form"))
+        act("tasks", DataAct.AddView("map"))
+        screen.runOnUiThread { phone.go(Place.Data(page, "tasks", true)) }
+        rest(3000)
+        snap("related-map")
+        assertEquals(3, data("tasks").pins.size)
+        screen.onNodeWithText(data("tasks").views.first { it.kind == "form" }.name).performScrollTo().performClick()
+        rest(2000)
+        snap("related-form")
+        screen.onNodeWithText(tr("editor-db-ui-form-edit")).performScrollTo().performClick()
+        rest(1500)
+        snap("related-form-edit")
+        val table = data("tasks").views.first { it.kind == "table" }
+        screen.onNodeWithText(table.name).performScrollTo().performClick()
+        rest(1500)
+        snap("related-table")
+        screen.onNodeWithText("Pedir presupuesto").performClick()
+        rest(1500)
+        snap("related-sheet")
+        close()
     }
 
     /** A chart: in its page, whole, touched, and set up in other ways. */

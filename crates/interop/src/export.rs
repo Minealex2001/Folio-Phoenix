@@ -219,7 +219,7 @@ pub(crate) struct PageLinks<'a> {
     dir: &'a [String],
     pages: &'a HashMap<String, Vec<String>>,
     assets: &'a mut Assets,
-    store: &'a Store,
+    pub(crate) store: &'a Store,
     /// Block ids a `pageEmbed` or a link to a block points at (Markdown: they get a `^id`; HTML: an anchor).
     embedded: &'a std::collections::HashSet<String>,
     /// Markdown: headings a link points at, by block id (the link names the heading: `Note.md#Heading`).
@@ -406,6 +406,7 @@ pub fn export(store: &Store, opts: &ExportOptions, progress: &Progress) -> Resul
 fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Result<ExportReport> {
     let t0 = Instant::now();
     progress.stage("Preparando", 0);
+    crate::table::forget();
     let picked = collect(store, &opts.scope)?;
     let ext = opts.format.ext();
     let single = matches!(opts.scope, ExportScope::Page(_));
@@ -535,6 +536,7 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
             let blocks = folio_core::columns::gather(blocks);
             let stem = (opts.format == ExportFormat::Markdown).then_some(e.stem.as_str());
             let mut links = PageLinks { dir: &e.dir, pages: &pages, assets: &mut assets, store, embedded: &embedded, headings: &headings, notes: &mut notes, stem, canvases: Vec::new(), here: Default::default(), web: None };
+            crate::table::meet(store, &blocks);
             let bytes: Vec<u8> = match opts.format {
                 ExportFormat::Markdown => {
                     let mut fm: Vec<(String, Value)> = vec![("title".into(), Value::String(e.title.clone())), ("id".into(), Value::String(e.id.clone()))];

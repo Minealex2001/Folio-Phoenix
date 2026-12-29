@@ -2,18 +2,20 @@
 
 use folio_core::Block;
 use folio_core::database::panel::GRID;
-use folio_core::database::{Database, TITLE, ViewType, place_in};
+use folio_core::database::{TITLE, ViewType};
 use serde_json::json;
 
 /// In a block made here: the columns of the panel it takes.
 const WIDE: &str = "panelWide";
+/// And the block it was.
+pub(crate) const OF: &str = "panelOf";
 
 /// The views of the panel `b` shows, row by row, with the columns each takes. `None`: it does not show a panel.
 pub(crate) fn rows(b: &Block) -> Option<Vec<Vec<(u8, Block)>>> {
     if b.kind != "database" || !b.text.contains("\"dashboard\"") {
         return None;
     }
-    let db = Database::parse_in(&b.text, place_in(&b.extra))?;
+    let db = crate::table::read(b)?;
     let v = db.active_view();
     if v.ty != ViewType::Panel {
         return None;
@@ -24,6 +26,7 @@ pub(crate) fn rows(b: &Block) -> Option<Vec<Vec<(u8, Block)>>> {
         let mut extra = b.extra.clone();
         extra.insert(TITLE.into(), json!(name));
         extra.insert(WIDE.into(), json!(wide));
+        extra.insert(OF.into(), json!(b.id));
         (wide, Block { id: String::new(), kind: b.kind.clone(), text: db.encode(), depth: 0, checked: None, extra })
     };
     Some(db.panel_rows(&v.id, false).into_iter().map(|r| r.into_iter().map(|(w, v)| one(w, &v.id, &v.name)).collect()).collect())

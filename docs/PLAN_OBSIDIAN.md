@@ -54,6 +54,10 @@ falta para que «importar mi bóveda» salga bien sin retoques.
    plugin Highlightr, `<mark style="background: #RRGGBBA6;">`; al importar, `<mark>` con estilo (color más cercano), clases
    `hltr-*` y `highlight-*` de Notion, y el color de OneNote más cercano; HTML con su color y caja de color en PDF), `%%comentario%%` (se
    quita y se cuenta en el resumen), `#etiqueta` y `#a/b` en el texto (a etiquetas de la página; el texto se queda).
+   Color de letra (2026-12-29): `~={red}así=~` (`Marks::ink`; la forma del complemento «Fast Text Color»), con el nombre
+   obligatorio y uno de nueve: gris, marrón, naranja, amarillo, verde, azul, morado, rosa y rojo. El resaltado tiene ahora
+   los mismos nueve. Se combina con las demás marcas, se elige en el mismo menú que el resaltado y repite el último con
+   Ctrl+Shift+L. En Markdown se escribe tal cual; en HTML, `<span class="ink-red">`.
 6. **Propiedades** de Obsidian (fecha, número, casilla, lista, texto) → propiedades de Folio con su tipo, como ya se
    hace con Notion (`notion_props.rs`); `aliases` y `cssclasses` se quedan en `frontMatter`.
 7. **Lienzos con tarjetas como Obsidian** (decidido por el dueño, 2026-12-19, «importante»). Corrijo lo que dije

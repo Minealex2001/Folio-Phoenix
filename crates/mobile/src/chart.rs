@@ -163,7 +163,7 @@ impl Notebook {
     /// The chart of a view, `width` dp wide. `accent`: the colour of the app (ARGB).
     pub fn data_chart(&self, page: String, block: String, view: Option<String>, find: String, width: f32, accent: u32, dark: bool) -> Result<Arc<ChartDrawing>> {
         self.read(|s| {
-            let db = read(&block_of(s, &page, &block)?)?;
+            let db = read(s, &block_of(s, &page, &block)?)?;
             let v = view.as_deref().and_then(|v| db.view(v)).unwrap_or_else(|| db.active_view());
             anyhow::ensure!(v.ty == ViewType::Chart, "not a chart");
             let figures = chart::read(&db, v, &query::view_rows(&db, v, ctx(), &find), ctx());
@@ -174,7 +174,7 @@ impl Notebook {
 
     pub fn data_chart_options(&self, page: String, block: String, view: String, accent: u32, dark: bool) -> Result<ChartSetup> {
         self.read(|s| {
-            let db = read(&block_of(s, &page, &block)?)?;
+            let db = read(s, &block_of(s, &page, &block)?)?;
             let c = &db.view(&view).context("the view is gone")?.chart;
             let color = |what: chart::What, id: &str| chart::Theme::from_stored(id).filter(|_| what == chart::What::Theme).map(|t| rgb(chart::base(t, paint(accent, dark))));
             Ok(ChartSetup {
@@ -218,7 +218,7 @@ mod tests {
         page::add(&mut s, &page, None, "chart", "", None, "c").unwrap();
         let b = block_of(&s, &page, "c").unwrap();
         assert_eq!(b.kind, "database");
-        let mut db: Database = read(&b).unwrap();
+        let mut db: Database = Database::parse(&b.text).unwrap();
         let tags = db.properties[1].options.clone();
         for (t, n) in [(0, 30), (1, 10)] {
             db.add_row_with(&[("p_name", format!("fila {t}").into()), ("p_tag", tags[t].clone().into()), ("p_amount", n.into())]);

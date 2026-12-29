@@ -77,9 +77,11 @@ impl DatabaseView {
             }
             let Some(e) = self.tile(&t.view) else { continue };
             let (source, place, host, asked) = (self.source().to_string(), self.place().map(str::to_string), self.host.clone(), self.search_text.clone());
+            let around = self.around.clone();
             e.update(cx, |v, cx| {
                 v.set_within(within());
                 v.set_host(host, cx);
+                v.set_around(around, cx);
                 v.set_source(&source, place, cx);
                 if v.search_text != asked {
                     v.search_text = asked;
@@ -116,6 +118,7 @@ impl DatabaseView {
                 }
             }
             DbEvent::OpenPage { page_id, block, new_tab } => cx.emit(DbEvent::OpenPage { page_id: page_id.clone(), block: block.clone(), new_tab: *new_tab }),
+            DbEvent::Name(g) => cx.emit(DbEvent::Name(g.clone())),
             DbEvent::Title(_) | DbEvent::Fullscreen(_) => {}
         }
         cx.notify();

@@ -6,22 +6,28 @@
 //! - `pages/<id>.json`: `{"page", "markdown", "comments"}`, of every page, also the rows of a database.
 //! - `db/<id>.json`: `{"database", "sources": [{"source", "rows": [page]}], "views"}`.
 //!   One without sources is linked: other views of a database that is elsewhere, the one its views say.
-//! - `people.json`: names by id. `files.json`: files by address (those of Notion, without its query) as `files/<n>/<name>`,
+//! - `people.json`: names by id. `users.json`: `{"name", "email"}` by id. `me.json`: whose the permission is, with its `id`.
+//! - `relations.json`: the data sources that a relation or a rollup reaches and were not brought, with their database.
+//! - `files.json`: files by address (those of Notion, without its query) as `files/<n>/<name>`,
 //!   or empty if it is not there any more.
 //! - `book/`: what is written here (short names: a path of Windows has little room), with the `files/` in it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use folio_core::database::panel::{GRID, Tile};
-use folio_core::database::value::{num_value, pretty_date};
+use folio_core::database::formula::{FVal, Names, from_notion};
+use folio_core::database::filter::EACH;
+use folio_core::database::geo::Place;
+use folio_core::database::value::{Ctx, currency, num_value, pretty_date};
 use folio_core::database::chart::{Agg, Chart, ChartKind, Mark, Order, Split, Step, Tall, Theme};
-use folio_core::database::{Condition, Database, FilterOp, Group, Logic, PropType, Property, Row, SortSpec, View, ViewType};
+use folio_core::database::{Around, LOCAL, ME, computed, Condition, Database, FilterOp, Group, Logic, PropType, Property, Row, SortSpec, View, ViewType};
 use folio_core::{Highlight, Marks, Span};
 use folio_i18n::tr;
 use folio_store::Store;
+use folio_store::related::{ROW_OF, row_of};
 use serde_json::{Map, Value, json};
 
 use crate::import::{ImportOptions, ImportReport};
@@ -59,6 +65,9 @@ pub fn import(store: &mut Store, copy: &Path, sections: bool, temp_dir: Option<&
     report.approximations = crate::Tally(changed);
     report.skipped.merge(crate::Tally(out));
     report.databases = databases;
+    if let Some(name) = json_of(&copy.join("me.json")).and_then(|m| m["name"].as_str().map(str::to_string)).filter(|n| !n.is_empty()) {
+        store.add_me(&name)?;
+    }
     Ok(report)
 }
 
@@ -99,8 +108,13 @@ struct Copy {
     files: HashMap<String, String>,
     /// Databases seen inside a page: that page.
     placed: HashMap<String, String>,
-    /// By data source that others show too: the group of its blocks and those linked databases.
+    /// By data source: what the others call it (the group of its blocks) and the linked databases that show it.
     shown: HashMap<String, (String, Vec<String>)>,
+    /// The tables of all of them as they were first read, by what they are called.
+    first: std::sync::Arc<BTreeMap<String, std::sync::Arc<Database>>>,
+    /// The columns whose result is brought, by data source: Folio cannot work it out.
+    fixed: HashSet<(String, String)>,
+    emails: HashMap<String, String>,
     notes: Tally,
 }
 
@@ -193,6 +207,7 @@ impl Copy {
                 }
                 let mut marks = Marks { bold: on("bold"), italic: on("italic"), strike: on("strikethrough"), code: on("code"), ..Marks::default() };
                 marks.highlight = a["color"].as_str().and_then(|c| c.strip_suffix("_background")).map(Highlight::from_name);
+                marks.ink = a["color"].as_str().and_then(folio_core::Ink::from_name);
                 let href = t["href"].as_str().filter(|h| !h.is_empty());
                 marks.underline = on("underline") && href.is_none();
                 let page = t["mention"].get(t["mention"]["type"].as_str().unwrap_or("")).and_then(|m| m["id"].as_str()).filter(|_| t["mention"]["type"] != "user");
@@ -220,6 +235,10 @@ impl World for Here<'_> {
 
     fn file(&self, url: &str) -> Option<String> {
         self.copy.path(url, &self.up)
+    }
+
+    fn address(&self) -> Option<String> {
+        Some(format!("https://www.notion.so/{}", self.page))
     }
 
     fn database(&mut self, id: &str) -> Option<Blocks> {
@@ -259,80 +278,65 @@ fn moment(s: &str) -> String {
     }
 }
 
-/// The sign of one of Notion's currencies.
-fn currency(format: &str) -> Option<&'static str> {
-    Some(match format {
-        "percent" => "%",
-        "dollar" => "$",
-        "euro" => "€",
-        "pound" => "£",
-        "yen" => "¥",
-        "ruble" => "₽",
-        "rupee" => "₹",
-        "won" => "₩",
-        "yuan" => "CN¥",
-        "real" => "R$",
-        "lira" => "₺",
-        "rupiah" => "Rp",
-        "franc" => "CHF",
-        "krona" | "norwegian_krone" | "danish_krone" => "kr",
-        "zloty" => "zł",
-        "baht" => "฿",
-        "forint" => "Ft",
-        "koruna" => "Kč",
-        "shekel" => "₪",
-        "philippine_peso" => "₱",
-        "dirham" => "AED",
-        "riyal" => "SAR",
-        "ringgit" => "RM",
-        "leu" => "lei",
-        "rand" => "R",
-        "canadian_dollar" => "CA$",
-        "australian_dollar" => "A$",
-        "singapore_dollar" => "S$",
-        "hong_kong_dollar" => "HK$",
-        "new_zealand_dollar" => "NZ$",
-        "new_taiwan_dollar" => "NT$",
-        "mexican_peso" => "MX$",
-        "chilean_peso" => "CLP$",
-        "colombian_peso" => "COP$",
-        "argentine_peso" => "ARS$",
-        "uruguayan_peso" => "UYU$",
-        "peruvian_sol" => "S/",
-        _ => return None,
-    })
-}
-
-/// A column: in the table and as a property of the page of each row.
+/// A column of a table.
+#[derive(Default)]
 struct Col {
     id: String,
     /// Notion's: its id and its name.
     theirs: (String, String),
     name: String,
     ty: PropType,
-    /// The type of a page's property.
-    page: &'static str,
     options: Vec<String>,
-    /// By row: in the table and in its page.
-    cells: Vec<(Value, Value)>,
-    /// The end of a range, not a column of Notion.
-    end: bool,
+    /// By row.
+    cells: Vec<Value>,
     /// Notion's type.
     was: String,
     /// Of a state: its groups, with their id, their name and the options in each.
     groups: Vec<(String, String, Vec<String>)>,
-    /// What its numbers are of.
-    unit: Option<&'static str>,
+    /// What its numbers are of, or what goes before the number of a row.
+    unit: Option<String>,
+    formula: Option<String>,
+    /// The data source of a relation, and the property of it that says the same.
+    to: Option<(String, Option<String>)>,
+    /// The relation, the property there and what is worked out.
+    rollup: Option<(String, String, &'static str)>,
+    /// The address of its people.
+    emails: Map<String, Value>,
 }
 
-impl Col {
-    /// As a property of a page, where a number has no unit of its own.
-    fn paged(&self) -> String {
-        match self.unit {
-            Some(u) => format!("{} ({u})", self.name),
-            None => self.name.clone(),
-        }
+/// The id of a property here: the same in every place that names it.
+fn col_id(theirs: &str) -> String {
+    match theirs {
+        "title" => "p_title".into(),
+        id => id.bytes().fold("p_".to_string(), |s, b| s + &format!("{b:02x}")),
     }
+}
+
+/// What a rollup of Notion works out, here.
+fn rollup_op(f: &str) -> Option<&'static str> {
+    let f = match f {
+        "average" => "avg",
+        f => f,
+    };
+    folio_core::database::rollup_ops().iter().map(|o| o.0).find(|o| *o == f)
+}
+
+/// A date of Notion as Folio keeps it, with its time and its end.
+fn when(d: &Value) -> String {
+    let of = |k: &str| d[k].as_str().map(moment).unwrap_or_default();
+    let (a, b) = (of("start"), of("end"));
+    if b.is_empty() || a.is_empty() { a } else { folio_core::database::When::parse(&format!("{a}/{b}")).map(|w| w.iso()).unwrap_or(a) }
+}
+
+fn place(v: &Value) -> Option<Place> {
+    let word = |k: &str| v[k].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let name = [word("name"), word("address").filter(|a| word("name") != Some(a))].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let at = v["lat"].as_f64().zip(v["lon"].as_f64());
+    (at.is_some() || !name.is_empty()).then(|| Place::new(&name, at))
+}
+
+fn ms(v: &Value) -> Option<Value> {
+    folio_core::database::value::parse_date(v.as_str()?).map(|d| json!(d.0))
 }
 
 /// The value of a formula or an item of a rollup inside it, as `(type, value)`.
@@ -352,10 +356,33 @@ fn inner(v: &Value) -> (&str, &Value) {
     }
 }
 
+/// Whether what Folio works out is what Notion said. Of the texts, only that there is one: a date is not written the same.
+fn agrees(v: &FVal, said: &Value, times: f64) -> bool {
+    let (ty, i) = inner(said);
+    match ty {
+        "number" => match (v.number(), i.as_f64()) {
+            (Some(a), Some(b)) => (a - b * times).abs() <= 1e-6 * (b * times).abs().max(1.),
+            (a, b) => a.unwrap_or(0.) == 0. && b.unwrap_or(0.) == 0.,
+        },
+        "boolean" => v.truthy() == i.as_bool().unwrap_or(false),
+        "date" => match (v.when(), i["start"].as_str().and_then(folio_core::database::value::parse_date)) {
+            (Some(a), Some(b)) => (a.at.day() - b.day()).abs() <= 1,
+            (a, b) => a.is_none() && b.is_none(),
+        },
+        "string" => v.is_empty() == i.as_str().unwrap_or("").trim().is_empty(),
+        _ => true,
+    }
+}
+
 impl Copy {
     fn read(dir: &Path) -> Result<Copy> {
         let map = |n: &str| -> HashMap<String, String> { json_of(&dir.join(n)).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default() };
-        let mut c = Copy { dir: dir.to_path_buf(), items: HashMap::new(), sources: HashMap::new(), people: map("people.json"), files: map("files.json"), placed: HashMap::new(), shown: HashMap::new(), notes: Tally::default() };
+        let mut c = Copy { dir: dir.to_path_buf(), items: HashMap::new(), sources: HashMap::new(), people: map("people.json"), files: map("files.json"), placed: HashMap::new(), shown: HashMap::new(), first: Default::default(), fixed: HashSet::new(), emails: HashMap::new(), notes: Tally::default() };
+        for (id, u) in json_of(&dir.join("users.json")).as_ref().and_then(Value::as_object).into_iter().flatten() {
+            if let Some(e) = u["email"].as_str() {
+                c.emails.insert(id.clone(), e.to_string());
+            }
+        }
         let names = |d: &str| -> Vec<String> {
             let mut v: Vec<String> = fs::read_dir(dir.join(d)).into_iter().flatten().flatten().filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".json")?.to_string())).collect();
             v.sort();
@@ -401,14 +428,65 @@ impl Copy {
                 }
             }
         }
+        for ds in c.sources.keys() {
+            c.shown.insert(ds.clone(), (folio_store::new_sync_group(), Vec::new()));
+        }
         let mut linked: Vec<String> = c.items.keys().filter(|k| c.linked(k)).cloned().collect();
         linked.sort();
         for id in linked {
             for ds in c.linked_to(&id) {
-                c.shown.entry(ds).or_insert_with(|| (folio_store::new_sync_group(), Vec::new())).1.push(id.clone());
+                c.shown.entry(ds).or_default().1.push(id.clone());
             }
         }
+        c.look();
         Ok(c)
+    }
+
+    /// Read every table once, and see that what Folio works out in each column is what Notion said. Where it is not, the
+    /// result is brought as it was.
+    fn look(&mut self) {
+        let mut all: Vec<String> = self.sources.keys().cloned().collect();
+        all.sort();
+        let mut first = BTreeMap::new();
+        for ds in &all {
+            let Some((_, s)) = self.source(ds) else { continue };
+            let rows = s["rows"].as_array().cloned().unwrap_or_default();
+            let cols = self.columns(&s["source"], &rows, &[], "");
+            first.insert(self.shown[ds].0.clone(), std::sync::Arc::new(self.data(ds, &s, &cols)));
+        }
+        self.first = std::sync::Arc::new(first);
+        self.notes = Tally::default();
+        let mut bad = HashSet::new();
+        for ds in &all {
+            let Some((_, s)) = self.source(ds) else { continue };
+            let group = &self.shown[ds].0;
+            let mut db = (*self.first[group]).clone();
+            db.around = Around { tables: self.first.clone(), own: vec![group.clone()], me: Vec::new(), ..Default::default() };
+            let ctx = Ctx { now_ms: folio_store::notebooks::now_ms() as i64, offset_ms: 0 };
+            for p in db.properties.iter().filter(|p| p.ty.is_computed()) {
+                let Some((name, _)) = s["source"]["properties"].as_object().into_iter().flatten().find(|(_, x)| col_id(&crate::names::decode_percent(x["id"].as_str().unwrap_or(""))) == p.id) else { continue };
+                let moves = p.formula.as_deref().is_some_and(|f| f.contains("now(") || f.contains("today("));
+                let times = if folio_core::database::unit_of(&db, p).as_deref() == Some("%") { 100. } else { 1. };
+                let rows = s["rows"].as_array().into_iter().flatten();
+                let (mut tried, mut wrong) = (0, 0);
+                for r in rows {
+                    let said = &r["properties"][name.as_str()];
+                    let Some(row) = r["id"].as_str().and_then(|id| db.row(&format!("r_{}", plain_id(id)))) else { continue };
+                    tried += 1;
+                    match computed(&db, row, p, ctx) {
+                        // (one that cannot be read can never be)
+                        Err(_) => wrong += 1000,
+                        Ok(v) if !moves && !agrees(&v, said, times) => wrong += 1,
+                        Ok(_) => {}
+                    }
+                }
+                // (Notion itself is behind in some: it says so of what goes through many pages)
+                if wrong * 10 > tried {
+                    bad.insert((ds.clone(), p.id.clone()));
+                }
+            }
+        }
+        self.fixed = bad;
     }
 
     fn page(&self, id: &str) -> Option<Value> {
@@ -474,59 +552,53 @@ impl Copy {
         props.sort_by_key(|(_, p)| (p["type"] != "title", p["id"].as_str().map(crate::names::decode_percent).and_then(|id| order.iter().position(|o| *o == id)).unwrap_or(usize::MAX)));
         let mine = plain_id(source["id"].as_str().unwrap_or(""));
         let mut out: Vec<Col> = Vec::new();
-        for (n, (name, p)) in props.iter().enumerate() {
+        for (name, p) in &props {
             let ty = p["type"].as_str().unwrap_or("");
             let conf = &p[ty];
             let theirs = (crate::names::decode_percent(p["id"].as_str().unwrap_or("")), name.clone());
-            let mut col = Col { id: if n == 0 { "p_title".into() } else { format!("p_c{n}") }, theirs, name: name.clone(), ty: PropType::Text, page: "text", options: Vec::new(), cells: Vec::new(), end: false, was: ty.to_string(), groups: Vec::new(), unit: None };
+            let mut col = Col { id: col_id(&theirs.0), theirs, name: name.clone(), was: ty.to_string(), ..Default::default() };
             let options = || -> Vec<String> { conf["options"].as_array().into_iter().flatten().filter_map(|o| o["name"].as_str().map(str::to_string)).collect() };
             let vals: Vec<Value> = rows.iter().map(|r| r["properties"][name.as_str()].clone()).collect();
-            let same = |v: String| (Value::String(v.clone()), if v.is_empty() { Value::Null } else { Value::String(crate::inline::plain(&v)) });
-            let mut ends: Vec<(Value, Value)> = Vec::new();
-            let mut date = |d: &Value, timed: &mut bool| -> (Value, Value) {
-                let of = |k: &str| d[k].as_str().map(moment).unwrap_or_default();
-                let day = |s: &str| s.get(..10).and_then(crate::notion_props::ms_of).map(Value::from).unwrap_or(Value::Null);
-                let (a, b) = (of("start"), of("end"));
-                *timed |= a.len() > 10;
-                ends.push((Value::String(b.clone()), day(&b)));
-                (Value::String(a.clone()), day(&a))
-            };
-            let mut timed = false;
+            let fixed = self.fixed.contains(&(mine.clone(), col.id.clone()));
             match ty {
-                "title" => col.cells = rows.iter().zip(&vals).map(|(r, v)| (Value::String(link(&words(&v["title"]), &plain_id(r["id"].as_str().unwrap_or("")))), Value::Null)).collect(),
+                "title" => col.cells = rows.iter().zip(&vals).map(|(r, v)| Value::String(link(&words(&v["title"]), &plain_id(r["id"].as_str().unwrap_or(""))))).collect(),
                 "number" => {
                     let format = conf["format"].as_str().unwrap_or("number");
                     let times = if format == "percent" { 100. } else { 1. };
-                    if let Some(s) = currency(format) {
-                        col.unit = Some(s);
-                    }
-                    (col.ty, col.page) = (PropType::Number, "number");
-                    col.cells = vals.iter().map(|v| v["number"].as_f64().map(|f| num_value((f * times * 1e9).round() / 1e9)).unwrap_or(Value::Null)).map(|v| (v.clone(), v)).collect();
+                    col.unit = currency(format).map(str::to_string);
+                    col.ty = PropType::Number;
+                    col.cells = vals.iter().map(|v| v["number"].as_f64().map(|f| num_value((f * times * 1e9).round() / 1e9)).unwrap_or(Value::Null)).collect();
                 }
                 "select" | "status" => {
-                    (col.ty, col.page, col.options) = (PropType::Select, if ty == "status" { "status" } else { "select" }, options());
+                    (col.ty, col.options) = (PropType::Select, options());
                     for g in conf["groups"].as_array().into_iter().flatten() {
                         let ids = g["option_ids"].as_array().cloned().unwrap_or_default();
                         let names = conf["options"].as_array().into_iter().flatten().filter(|o| ids.contains(&o["id"])).filter_map(|o| o["name"].as_str().map(str::to_string)).collect();
                         col.groups.push((g["id"].as_str().unwrap_or("").into(), g["name"].as_str().unwrap_or("").into(), names));
                     }
-                    col.cells = vals.iter().map(|v| same(v[ty]["name"].as_str().unwrap_or("").to_string())).collect();
+                    col.cells = vals.iter().map(|v| json!(v[ty]["name"].as_str().unwrap_or(""))).collect();
                 }
                 "multi_select" => {
-                    (col.ty, col.page, col.options) = (PropType::MultiSelect, "multi_select", options());
-                    col.cells = vals.iter().map(|v| Value::Array(v[ty].as_array().into_iter().flatten().filter_map(|o| o["name"].as_str().map(|s| json!(s))).collect())).map(|v| (v.clone(), v)).collect();
+                    (col.ty, col.options) = (PropType::MultiSelect, options());
+                    col.cells = vals.iter().map(|v| Value::Array(v[ty].as_array().into_iter().flatten().filter_map(|o| o["name"].as_str().map(|s| json!(s))).collect())).collect();
                 }
                 "date" => {
-                    (col.ty, col.page) = (PropType::Date, "date");
-                    col.cells = vals.iter().map(|v| date(&v["date"], &mut timed)).collect();
+                    col.ty = PropType::Date;
+                    col.cells = vals.iter().map(|v| json!(when(&v["date"]))).collect();
                 }
-                "created_time" | "last_edited_time" => {
-                    (col.ty, col.page) = (PropType::Date, "date");
-                    col.cells = vals.iter().map(|v| date(&json!({"start": v[ty]}), &mut timed)).collect();
+                // (each row says them of itself: `data`)
+                "created_time" => col.ty = PropType::CreatedTime,
+                "last_edited_time" => col.ty = PropType::EditedTime,
+                "created_by" => col.ty = PropType::CreatedBy,
+                "last_edited_by" => col.ty = PropType::EditedBy,
+                "unique_id" => (col.ty, col.unit) = (PropType::Id, conf["prefix"].as_str().filter(|p| !p.is_empty()).map(str::to_string)),
+                "place" => {
+                    col.ty = PropType::Place;
+                    col.cells = vals.iter().map(|v| json!(place(&v["place"]).map(|p| p.encode()).unwrap_or_default())).collect();
                 }
                 "checkbox" => {
-                    (col.ty, col.page) = (PropType::Checkbox, "checkbox");
-                    col.cells = vals.iter().map(|v| Value::Bool(v["checkbox"].as_bool().unwrap_or(false))).map(|v| (v.clone(), v)).collect();
+                    col.ty = PropType::Checkbox;
+                    col.cells = vals.iter().map(|v| Value::Bool(v["checkbox"].as_bool().unwrap_or(false))).collect();
                 }
                 "url" | "email" | "phone_number" => {
                     col.ty = match ty {
@@ -534,106 +606,101 @@ impl Copy {
                         "email" => PropType::Email,
                         _ => PropType::Phone,
                     };
-                    col.page = if ty == "url" { "url" } else { "text" };
-                    col.cells = vals.iter().map(|v| v[ty].as_str().unwrap_or("").to_string()).map(|v| (json!(v), if v.is_empty() { Value::Null } else { json!(v) })).collect();
+                    col.cells = vals.iter().map(|v| json!(v[ty].as_str().unwrap_or(""))).collect();
                 }
                 "files" => {
                     col.ty = PropType::Files;
-                    for v in &vals {
-                        let items: Vec<(String, String)> = v["files"]
+                    for (r, v) in rows.iter().zip(&vals) {
+                        let items: Vec<String> = v["files"]
                             .as_array()
                             .into_iter()
                             .flatten()
                             .map(|f| {
                                 let name = f["name"].as_str().unwrap_or("").to_string();
                                 let url = f[f["type"].as_str().unwrap_or("file")]["url"].as_str().unwrap_or("");
-                                let entry = match self.path(url, up) {
+                                match self.path(url, up) {
                                     Some(p) => crate::cell_files::attachment_entry(&name, &p),
                                     None if f["type"] == "external" => url.to_string(),
                                     None => {
                                         self.notes.add(&tr!("store-import-note-notion-no-file"), Some(&name));
-                                        name.clone()
+                                        crate::cell_files::attachment_entry(&name, &format!("https://www.notion.so/{}", plain_id(r["id"].as_str().unwrap_or(""))))
                                     }
-                                };
-                                (name, entry)
+                                }
                             })
                             .collect();
-                        let names = items.iter().map(|i| i.0.as_str()).collect::<Vec<_>>().join(", ");
-                        col.cells.push((Value::Array(items.iter().map(|i| json!(i.1)).collect()), if names.is_empty() { Value::Null } else { json!(names) }));
+                        col.cells.push(items.into());
                     }
                 }
-                "people" | "created_by" | "last_edited_by" => {
-                    self.notes.add(&tr!("store-import-note-notion-people"), Some(name));
-                    let who = |v: &Value| match &v[ty] {
-                        Value::Array(a) => a.iter().map(|u| self.person(u)).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "),
-                        u => self.person(u),
-                    };
-                    col.cells = vals.iter().map(|v| same(line(&who(v)))).collect();
+                "people" => {
+                    col.ty = PropType::Person;
+                    for v in &vals {
+                        let who: Vec<&Value> = v["people"].as_array().into_iter().flatten().collect();
+                        for u in &who {
+                            if let Some(e) = u["person"]["email"].as_str().or_else(|| self.emails.get(&plain_id(u["id"].as_str()?)).map(String::as_str)) {
+                                col.emails.insert(self.person(u), json!(e));
+                            }
+                        }
+                        col.cells.push(json!(who.into_iter().map(|u| self.person(u)).filter(|s| !s.is_empty()).collect::<Vec<_>>()));
+                    }
                 }
                 "relation" => {
-                    let itself = conf["data_source_id"].as_str().map(plain_id).as_deref() == Some(&mine);
-                    if itself {
-                        col.ty = PropType::Relation;
-                    }
+                    let to = conf["data_source_id"].as_str().map(plain_id).unwrap_or_default();
+                    // (a table that was not brought: what is known of its pages)
+                    let here = self.sources.contains_key(&to);
                     for v in &vals {
                         let ids: Vec<String> = v["relation"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(plain_id)).collect();
                         let known: Vec<(String, String)> = ids.iter().filter_map(|i| self.target(i)).collect();
                         for _ in known.len()..ids.len() {
                             self.notes.add(&tr!("store-import-note-notion-unshared"), Some(name));
                         }
-                        let links = known.iter().map(|(t, i)| link(t, i)).collect::<Vec<_>>().join(", ");
-                        let names = known.iter().map(|k| k.0.as_str()).collect::<Vec<_>>().join(", ");
-                        let cell = if itself { Value::Array(ids.iter().map(|i| json!(format!("r_{i}"))).collect()) } else { Value::String(links) };
-                        col.cells.push((cell, if names.is_empty() { Value::Null } else { json!(names) }));
+                        col.cells.push(match here {
+                            true => ids.iter().map(|i| json!(format!("r_{i}"))).collect(),
+                            false => json!(known.iter().map(|(t, i)| link(t, i)).collect::<Vec<_>>().join(", ")),
+                        });
                     }
-                    self.notes.add(&tr!("store-import-note-notion-relations"), Some(name));
+                    if here {
+                        let back = conf["dual_property"]["synced_property_id"].as_str().map(|p| col_id(&crate::names::decode_percent(p)));
+                        (col.ty, col.to) = (PropType::Relation, Some((to, back)));
+                    }
+                }
+                "formula" if !fixed && conf["expression"].as_str().is_some_and(|e| !e.trim().is_empty()) => {
+                    (col.ty, col.formula) = (PropType::Formula, conf["expression"].as_str().map(str::to_string));
+                }
+                "rollup" if !fixed && self.rolls(&source["properties"], conf).is_some() => {
+                    (col.ty, col.rollup) = (PropType::Rollup, self.rolls(&source["properties"], conf));
                 }
                 "formula" | "rollup" => {
                     self.notes.add(&tr!("store-import-note-notion-results"), Some(name));
                     let kind = vals.iter().map(inner).find(|(t, v)| !v.is_null() && !t.is_empty() && *t != "unsupported" && *t != "incomplete").map(|x| x.0.to_string()).unwrap_or_default();
                     match kind.as_str() {
                         "number" => {
-                            (col.ty, col.page) = (PropType::Number, "number");
+                            col.ty = PropType::Number;
                             // (a third is not worth sixteen figures)
-                            col.cells = vals.iter().map(|v| inner(v).1.as_f64().map(|n| num_value((n * 1e4).round() / 1e4)).unwrap_or(Value::Null)).map(|v| (v.clone(), v)).collect();
+                            col.cells = vals.iter().map(|v| inner(v).1.as_f64().map(|n| num_value((n * 1e4).round() / 1e4)).unwrap_or(Value::Null)).collect();
                         }
                         "boolean" => {
-                            (col.ty, col.page) = (PropType::Checkbox, "checkbox");
-                            col.cells = vals.iter().map(|v| Value::Bool(inner(v).1.as_bool().unwrap_or(false))).map(|v| (v.clone(), v)).collect();
+                            col.ty = PropType::Checkbox;
+                            col.cells = vals.iter().map(|v| Value::Bool(inner(v).1.as_bool().unwrap_or(false))).collect();
                         }
                         "date" => {
-                            (col.ty, col.page) = (PropType::Date, "date");
-                            col.cells = vals.iter().map(|v| date(inner(v).1, &mut timed)).collect();
+                            col.ty = PropType::Date;
+                            col.cells = vals.iter().map(|v| json!(when(inner(v).1))).collect();
                         }
-                        _ => col.cells = vals.iter().map(|v| same(self.shown(v))).collect(),
+                        _ => col.cells = vals.iter().map(|v| json!(self.shown(v))).collect(),
                     }
                 }
                 // What a page does with it, not a datum.
                 "button" => continue,
-                _ => col.cells = vals.iter().map(|v| same(self.shown(v))).collect(),
+                _ => col.cells = vals.iter().map(|v| json!(self.shown(v))).collect(),
             }
-            if timed {
-                self.notes.add(&tr!("store-import-note-notion-date-time"), Some(name));
-            }
-            for (v, _) in col.cells.iter().filter(|_| col.ty == PropType::Select) {
+            for v in col.cells.iter().filter(|_| col.ty == PropType::Select) {
                 if let Some(s) = v.as_str().filter(|s| !s.is_empty() && !col.options.iter().any(|o| o == s)) {
                     col.options.push(s.to_string());
                 }
             }
-            let end = ends.iter().any(|e| e.0 != "").then(|| {
-                self.notes.add(&tr!("store-import-note-notion-date-range"), Some(name));
-                Col { id: format!("{}e", col.id), name: tr!("store-import-notion-date-end", name = name), cells: ends, end: true, options: Vec::new(), theirs: col.theirs.clone(), was: String::new(), groups: Vec::new(), ..col }
-            });
-            match end {
-                Some(e) => {
-                    let first = Col { id: e.id.trim_end_matches('e').to_string(), name: name.clone(), ty: PropType::Date, page: "date", options: Vec::new(), cells: vals.iter().map(|v| { let d = if v["type"] == "date" { &v["date"] } else { inner(v).1 }; let a = d["start"].as_str().map(moment).unwrap_or_default(); (json!(a), a.get(..10).and_then(crate::notion_props::ms_of).map(Value::from).unwrap_or(Value::Null)) }).collect(), end: false, theirs: e.theirs.clone(), was: ty.to_string(), groups: Vec::new(), unit: None };
-                    out.push(first);
-                    out.push(e);
-                }
-                None => out.push(col),
-            }
+            out.push(col);
         }
-        // Two columns with the same name (the end of a range, a unit) would be one.
+        // Two columns with the same name would be one.
         let mut seen: HashSet<String> = HashSet::new();
         for c in &mut out {
             let base = c.name.clone();
@@ -643,7 +710,77 @@ impl Copy {
                 n += 1;
             }
         }
+        // The formulas, with the names of here. What is a percentage is kept a hundred times larger.
+        let percent = |name: &str| source["properties"][name]["number"]["format"] == "percent";
+        let names: Vec<((String, String), String)> = out.iter().map(|c| (c.theirs.clone(), c.name.clone())).collect();
+        let named = |f: &dyn Fn(&(String, String)) -> bool| names.iter().find(|n| f(&n.0)).map(|n| n.1.clone());
+        for c in &mut out {
+            let Some(f) = &c.formula else { continue };
+            let by_id = |id: &str| named(&|t| t.0 == crate::names::decode_percent(id));
+            let by_name = |n: &str| named(&|t| t.1 == n);
+            let mut f = from_notion(f, &Names { by_id: &by_id, by_name: &by_name });
+            for (t, name) in names.iter().filter(|(t, _)| percent(&t.1)) {
+                let _ = t;
+                let prop = format!("prop({})", json!(name));
+                f = f.replace(&prop, &format!("{prop}.divide(100)"));
+            }
+            c.formula = Some(f);
+        }
         out
+    }
+
+    /// A rollup said as Folio says it, if the table it looks at is here.
+    fn rolls(&self, props: &Value, conf: &Value) -> Option<(String, String, &'static str)> {
+        let op = rollup_op(conf["function"].as_str()?)?;
+        let rel = props.as_object()?.values().find(|p| p["type"] == "relation" && (p["id"] == conf["relation_property_id"] || p["name"] == conf["relation_property_name"]))?;
+        let to = self.source(&plain_id(rel["relation"]["data_source_id"].as_str()?))?.1;
+        let there = to["source"]["properties"].as_object()?;
+        let target = there.iter().find(|(n, p)| p["id"] == conf["rollup_property_id"] || conf["rollup_property_name"] == **n)?.1;
+        let id = |p: &Value| p["id"].as_str().map(|i| col_id(&crate::names::decode_percent(i)));
+        Some((id(rel)?, id(target)?, op))
+    }
+
+    /// The properties and the rows of a data source.
+    fn data(&self, ds: &str, s: &Value, cols: &[Col]) -> Database {
+        let mut t = Database::empty();
+        t.properties = cols
+            .iter()
+            .map(|c| {
+                let mut p = Property::new(&c.id, &c.name, c.ty);
+                p.options = c.options.clone();
+                p.unit = c.unit.clone();
+                p.formula = c.formula.clone();
+                if let Some((to, back)) = &c.to {
+                    p.relation_target = Some(if to == ds { LOCAL.to_string() } else { self.shown[to].0.clone() });
+                    p.back_relation = back.clone().filter(|b| *b != c.id);
+                }
+                if let Some((rel, target, op)) = &c.rollup {
+                    (p.rollup_relation, p.rollup_target, p.rollup_op) = (Some(rel.clone()), Some(target.clone()), Some(op.to_string()));
+                }
+                if !c.emails.is_empty() {
+                    p.extra.insert(folio_core::database::EMAILS.into(), Value::Object(c.emails.clone()));
+                }
+                p
+            })
+            .collect();
+        let number = cols.iter().find(|c| c.ty == PropType::Id).map(|c| c.theirs.1.as_str());
+        t.rows = s["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(n, r)| {
+                let mut row = Row::new(&format!("r_{}", plain_id(r["id"].as_str().unwrap_or(""))));
+                row.values.extend(cols.iter().filter_map(|c| Some((c.id.clone(), c.cells.get(n)?.clone()))));
+                let who = |k: &str| Some(self.person(&r[k])).filter(|w| !w.is_empty()).map(Value::from);
+                use folio_core::database::stamp::*;
+                for (k, v) in [(MADE, ms(&r["created_time"])), (CHANGED, ms(&r["last_edited_time"])), (MADE_BY, who("created_by")), (CHANGED_BY, who("last_edited_by")), (NUMBER, number.map(|n| r["properties"][n]["unique_id"]["number"].clone()).filter(Value::is_number))] {
+                    row.extra.extend(v.map(|v| (k.to_string(), v)));
+                }
+                row
+            })
+            .collect();
+        t
     }
 
     /// Any property in words.
@@ -666,7 +803,7 @@ impl Copy {
             "relation" => i.as_array().into_iter().flatten().filter_map(|r| self.target(&plain_id(r["id"].as_str()?))).map(|(t, i)| link(&t, &i)).collect::<Vec<_>>().join(", "),
             "files" => i.as_array().into_iter().flatten().filter_map(|f| f["name"].as_str()).map(line).collect::<Vec<_>>().join(", "),
             "unique_id" => i["number"].as_i64().map(|n| i["prefix"].as_str().filter(|p| !p.is_empty()).map(|p| format!("{p}-{n}")).unwrap_or_else(|| n.to_string())).unwrap_or_default(),
-            "place" => line(&["name", "address"].iter().filter_map(|k| i[*k].as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")),
+            "place" => place(i).map(|p| line(&p.label())).unwrap_or_default(),
             "verification" => (if i["state"] == "verified" { "✓" } else { "" }).to_string(),
             "rollup" => i["array"].as_array().into_iter().flatten().map(|x| self.shown(x)).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "),
             _ => String::new(),
@@ -685,7 +822,7 @@ impl Copy {
             let views: Vec<Value> = db["views"].as_array().into_iter().flatten().filter(|v| plain_id(v["data_source_id"].as_str().unwrap_or("")) == *ds || v["data_source_id"].is_null() && of.len() == 1).cloned().collect();
             if linked {
                 let name = title.clone().filter(|_| of.len() == 1).unwrap_or_else(|| self.items[&home].title.clone());
-                // Nothing that can be shown (a form, a map): the table is one click away.
+                // Nothing that can be shown: the table is one click away.
                 if !views.iter().any(|v| v["type"].as_str().and_then(view_type).is_some()) {
                     let to = self.target(&home).map_or(home, |t| t.1);
                     out.push("paragraph", &link(&name, &to), 0, None, Map::new());
@@ -739,26 +876,7 @@ impl Copy {
                 cols.extend(self.pictures(kind, &rows, up, cols.len()));
             }
         }
-        let mut t = Database::empty();
-        t.properties = cols
-            .iter()
-            .map(|c| {
-                let mut p = Property::new(&c.id, &c.name, c.ty);
-                p.options = c.options.clone();
-                p.unit = c.unit.map(str::to_string);
-                p.relation_target = (c.ty == PropType::Relation).then(|| "local-db".to_string());
-                p
-            })
-            .collect();
-        t.rows = rows
-            .iter()
-            .enumerate()
-            .map(|(n, r)| {
-                let mut row = Row::new(&format!("r_{}", plain_id(r["id"].as_str().unwrap_or(""))));
-                row.values.extend(cols.iter().map(|c| (c.id.clone(), c.cells.get(n).map(|x| x.0.clone()).unwrap_or(Value::Null))));
-                row
-            })
-            .collect();
+        let mut t = self.data(ds, s, &cols);
         t.views = self.views(&own, &cols, "v");
         if t.views.is_empty() {
             t.views.push(View::new("v_1", ViewType::Table.label(), ViewType::Table));
@@ -771,7 +889,6 @@ impl Copy {
                 if v.filter.is_none() && v.ty != ViewType::Panel && let Some(c) = &about {
                     let mut g = Group::new(Logic::And);
                     g.conditions.push(c.clone());
-                    self.notes.add(&tr!("store-import-note-notion-of-row"), Some(&v.name));
                     v.filter = Some(g);
                 }
                 t.views.push(v);
@@ -791,19 +908,19 @@ impl Copy {
             let first = mentions(page["markdown"].as_str()?).pictures.into_iter().next()?;
             self.path(&first, up).or_else(|| Some(first).filter(|u| u.starts_with("https://") && !self.files.contains_key(u)))
         };
-        let cells: Vec<(Value, Value)> = rows
+        let cells: Vec<Value> = rows
             .iter()
             .map(|r| match of(r) {
-                Some(p) if p.starts_with("https://") => (json!([p]), Value::Null),
-                Some(p) => (json!([crate::cell_files::attachment_entry(p.rsplit('/').next().unwrap_or(&p), &p)]), Value::Null),
-                None => (json!([]), Value::Null),
+                Some(p) if p.starts_with("https://") => json!([p]),
+                Some(p) => json!([crate::cell_files::attachment_entry(p.rsplit('/').next().unwrap_or(&p), &p)]),
+                None => json!([]),
             })
             .collect();
-        if cells.iter().all(|c| c.0 == json!([])) {
+        if cells.iter().all(|c| *c == json!([])) {
             return None;
         }
         let name = if kind == "page_cover" { tr!("store-import-notion-cover") } else { tr!("store-import-notion-picture") };
-        Some(Col { id: format!("p_c{n}p"), theirs: (kind.into(), String::new()), name, ty: PropType::Files, page: "text", options: Vec::new(), cells, end: false, was: kind.into(), groups: Vec::new(), unit: None })
+        Some(Col { id: format!("p_c{n}p"), theirs: (kind.into(), String::new()), name, ty: PropType::Files, cells, was: kind.into(), ..Default::default() })
     }
 
     /// In the page of a row, a linked database shows what is of that row (the tasks of a project), and Notion does not say
@@ -819,11 +936,10 @@ impl Copy {
         })?;
         let mut to = source["properties"].as_object()?.iter().filter(|(_, p)| p["relation"]["data_source_id"].as_str().map(plain_id).as_deref() == Some(&of));
         let (name, _) = to.next().filter(|_| to.next().is_none())?;
-        let col = cols.iter().find(|c| c.theirs.1 == *name).filter(|c| c.cells.iter().any(|x| x.0.as_array().is_some_and(|a| !a.is_empty()) || x.0.as_str().is_some_and(|t| !t.is_empty())))?;
+        let col = cols.iter().find(|c| c.theirs.1 == *name).filter(|c| c.cells.iter().any(|x| x.as_array().is_some_and(|a| !a.is_empty()) || x.as_str().is_some_and(|t| !t.is_empty())))?;
         let title = &self.items[&page].title;
-        // (the link itself: the title is also in that of others, as «Obra» in «Obra 2»)
-        let what = if col.ty == PropType::Relation { title.clone() } else { link(title, &page) };
-        (!title.is_empty()).then(|| Condition::new(&col.id, FilterOp::Contains, Some(json!(what))))
+        let what = if col.ty == PropType::Relation { format!("r_{page}") } else { link(title, &page) };
+        (col.ty == PropType::Relation || !title.is_empty()).then(|| Condition::new(&col.id, FilterOp::Contains, Some(json!(what))))
     }
 
     /// The views `all`, each dashboard with those it shows.
@@ -864,7 +980,7 @@ impl Copy {
         let of = |key: &Value| -> Option<&Col> {
             let k = key.as_str()?;
             let k = crate::names::decode_percent(k);
-            cols.iter().find(|c| !c.end && c.theirs.0 == k).or_else(|| cols.iter().find(|c| !c.end && c.theirs.1 == k))
+            cols.iter().find(|c| c.theirs.0 == k).or_else(|| cols.iter().find(|c| c.theirs.1 == k)).or_else(|| cols.iter().find(|c| c.was == k && k.ends_with("_time")))
         };
         let name = v["name"].as_str().filter(|n| !n.trim().is_empty()).unwrap_or(ty.label());
         // (Folio's boards are of options: without any, its rows at least)
@@ -876,13 +992,19 @@ impl Copy {
             out.group_by = by.map(|c| c.id.clone());
             out.group_by.as_ref()?;
         }
-        let end_of = |c: &Col| cols.iter().find(|e| e.end && e.theirs == c.theirs).map(|e| e.id.clone());
-        let day = of(&conf["date_property_id"]).filter(|c| c.ty == PropType::Date).or_else(|| cols.iter().find(|c| c.ty == PropType::Date));
+        let days = |c: &&Col| c.ty.is_date() || c.ty.is_computed();
+        let day = of(&conf["date_property_id"]).filter(days).or_else(|| cols.iter().find(|c| c.ty == PropType::Date)).or_else(|| cols.iter().find(|c| c.ty.is_date()));
         match ty {
             ViewType::Calendar => out.calendar_date = Some(day?.id.clone()),
             ViewType::Timeline => {
                 out.timeline_start = Some(day?.id.clone());
-                out.timeline_end = of(&conf["end_date_property_id"]).filter(|c| c.ty == PropType::Date).map(|c| c.id.clone()).or_else(|| end_of(day?));
+                out.timeline_end = of(&conf["end_date_property_id"]).filter(days).map(|c| c.id.clone());
+            }
+            ViewType::Form => {
+                out.form.closed = conf["is_form_closed"] == true;
+            }
+            ViewType::Map => {
+                out.map_by = of(&conf["map_by"]).or_else(|| of(&conf["map_by"]["property_id"])).filter(|c| c.ty == PropType::Place).or_else(|| cols.iter().find(|c| c.ty == PropType::Place)).map(|c| c.id.clone());
             }
             ViewType::Chart => out.chart = chart_of(conf, &of, cols.iter().find(|c| c.was == "title").map_or("", |c| c.id.as_str())),
             _ => {}
@@ -959,59 +1081,100 @@ impl Copy {
                 return Some(Rule::Group(g));
             }
         }
-        let col = of(&f["property"])?;
+        // (when a page was made or changed, that may not be a column)
+        let col = of(if f["property"].is_null() { &f["timestamp"] } else { &f["property"] })?;
         let (_, mut rule) = f.as_object()?.iter().find(|(k, v)| *k != "property" && v.is_object())?;
-        // (a formula says the type of its result first)
-        if let Some((k, v)) = rule.as_object()?.iter().next().filter(|(_, v)| v.is_object())
-            && matches!(k.as_str(), "string" | "number" | "checkbox" | "date")
-        {
+        // A formula says first the type of its result, and a rollup, whether it is of any, of all or of none.
+        let mut each = None;
+        while let Some((k, v)) = rule.as_object()?.iter().next().filter(|(k, v)| v.is_object() && !is_stretch(k)) {
+            if let "any" | "every" | "none" = k.as_str() {
+                each = Some(k.clone());
+            }
             rule = v;
         }
         let (op, v) = rule.as_object().filter(|o| o.len() == 1)?.iter().next()?;
-        let one = |op: FilterOp, v: Option<Value>| Some(Rule::One(Condition::new(&col.id, op, v)));
-        let value = || -> Option<Value> {
+        let one = |op: FilterOp, v: Option<Value>| {
+            let mut c = Condition::new(&col.id, op, v);
+            if let Some(e) = &each {
+                c.extra.insert(EACH.into(), json!(e));
+            }
+            Some(Rule::One(c))
+        };
+        if is_stretch(op) {
+            let mut words = op.split('_');
+            let name = format!("{}{}", words.next()?, words.map(|w| w[..1].to_uppercase() + &w[1..]).collect::<String>());
+            return one(FilterOp::Within, Some(json!(name)));
+        }
+        let looks_date = |s: &str| s.len() >= 10 && folio_core::database::value::parse_date(s).is_some();
+        let say = |v: &Value| -> Option<Value> {
             let name = |s: &str| -> Option<String> {
-                match col.was.as_str() {
-                    "people" | "created_by" | "last_edited_by" => self.people.get(&plain_id(s)).cloned(),
-                    // (one of its own rows is looked for by what is read; that of another table, by its link)
-                    "relation" if col.ty == PropType::Relation && op.ends_with("contain") | op.ends_with("contains") => self.target(&plain_id(s)).map(|t| t.0),
-                    "relation" if col.ty == PropType::Relation => Some(format!("r_{}", plain_id(s))),
-                    "relation" => self.target(&plain_id(s)).map(|(t, i)| link(&t, &i)),
-                    // («today» and the like move with the day)
-                    _ if col.ty == PropType::Date => Some(moment(s)).filter(|s| s.starts_with(|c: char| c.is_ascii_digit())),
-                    _ => Some(s.to_string()),
-                }
+                Some(match s {
+                    "me" if matches!(col.was.as_str(), "people" | "created_by" | "last_edited_by") || col.ty.is_computed() => ME.into(),
+                    "today" => "@today".into(),
+                    "tomorrow" => "@tomorrow".into(),
+                    "yesterday" => "@yesterday".into(),
+                    "one_week_ago" => "@weekAgo".into(),
+                    "one_week_from_now" => "@weekAhead".into(),
+                    "one_month_ago" => "@monthAgo".into(),
+                    "one_month_from_now" => "@monthAhead".into(),
+                    s if matches!(col.was.as_str(), "people" | "created_by" | "last_edited_by") => self.people.get(&plain_id(s)).cloned()?,
+                    s if col.ty == PropType::Relation => format!("r_{}", plain_id(s)),
+                    s if col.was == "relation" => self.target(&plain_id(s)).map(|(t, i)| link(&t, &i))?,
+                    // (what a rollup shows of a relation or of people)
+                    s if col.ty.is_computed() && s.len() == 36 && plain_id(s).len() == 32 => self.people.get(&plain_id(s)).cloned().or_else(|| self.target(&plain_id(s)).map(|t| t.0))?,
+                    s if (col.ty.is_date() || col.ty.is_computed()) && looks_date(s) => moment(s),
+                    s if col.ty.is_date() => return Some(s.to_string()).filter(|s| looks_date(s)),
+                    s => s.to_string(),
+                })
             };
             match v {
                 Value::String(s) => Some(Value::String(name(s)?)),
-                Value::Array(a) => a.iter().map(|x| Some(Value::String(name(x.as_str()?)?))).collect::<Option<Vec<_>>>().map(Value::Array),
-                Value::Number(n) if col.unit == Some("%") => Some(num_value(n.as_f64()? * 100.)),
+                Value::Number(n) if col.unit.as_deref() == Some("%") => Some(num_value(n.as_f64()? * 100.)),
                 Value::Number(_) | Value::Bool(_) => Some(v.clone()),
                 _ => None,
             }
         };
-        match op.as_str() {
-            "is_empty" => one(FilterOp::IsEmpty, None),
-            "is_not_empty" => one(FilterOp::IsNotEmpty, None),
-            "equals" | "contains" if v.is_array() => one(FilterOp::InList, Some(value()?)).filter(|_| FilterOp::InList.fits(col.ty)),
-            // (a group of the states: all of them)
-            "group_equals" | "group_does_not_equal" => {
-                let v = v.as_str()?;
-                let of = col.groups.iter().find(|g| g.0 == v || g.1.to_lowercase() == v.to_lowercase())?;
-                let is = op == "group_equals";
-                let mut g = Group::new(if is { Logic::Or } else { Logic::And });
-                g.conditions.extend(of.2.iter().map(|o| Condition::new(&col.id, if is { FilterOp::Equals } else { FilterOp::NotEquals }, Some(json!(o)))));
-                Some(Rule::Group(g)).filter(|_| !of.2.is_empty())
+        // Those that ask for several things at once.
+        if let Some(a) = v.as_array() {
+            let not = op.starts_with("does_not") || op == "group_does_not_equal";
+            if op.starts_with("group_") {
+                let mut g = Group::new(if not { Logic::And } else { Logic::Or });
+                for x in a {
+                    let Rule::Group(x) = states(col, x.as_str()?, !not)? else { return None };
+                    g.groups.push(x);
+                }
+                return Some(Rule::Group(g));
             }
-            _ if v.is_array() => None,
-            "equals" => one(FilterOp::Equals, Some(value()?)),
-            "does_not_equal" => one(FilterOp::NotEquals, Some(value()?)),
-            "contains" => one(FilterOp::Contains, Some(value()?)),
-            "does_not_contain" => one(FilterOp::NotContains, Some(value()?)),
-            "greater_than" | "after" => one(FilterOp::GreaterThan, Some(value()?)),
-            "less_than" | "before" => one(FilterOp::LessThan, Some(value()?)),
-            _ => None,
+            if !matches!(op.as_str(), "equals" | "contains" | "does_not_equal" | "does_not_contain") {
+                return None;
+            }
+            let all = a.iter().map(&say).collect::<Option<Vec<_>>>()?;
+            if FilterOp::InList.fits(col.ty) {
+                return one(if not { FilterOp::NotInList } else { FilterOp::InList }, Some(Value::Array(all)));
+            }
+            let mut g = Group::new(if not { Logic::And } else { Logic::Or });
+            let how = if op.ends_with("equals") || op.ends_with("equal") { [FilterOp::Equals, FilterOp::NotEquals] } else { [FilterOp::Contains, FilterOp::NotContains] };
+            g.conditions = all.into_iter().filter_map(|v| if let Some(Rule::One(c)) = one(how[usize::from(not)], Some(v)) { Some(c) } else { None }).collect();
+            return Some(Rule::Group(g));
         }
+        let op = match op.as_str() {
+            "is_empty" => return one(FilterOp::IsEmpty, None),
+            "is_not_empty" => return one(FilterOp::IsNotEmpty, None),
+            "group_equals" => return states(col, v.as_str()?, true),
+            "group_does_not_equal" => return states(col, v.as_str()?, false),
+            "equals" => FilterOp::Equals,
+            "does_not_equal" => FilterOp::NotEquals,
+            "contains" => FilterOp::Contains,
+            "does_not_contain" => FilterOp::NotContains,
+            "starts_with" => FilterOp::StartsWith,
+            "ends_with" => FilterOp::EndsWith,
+            "greater_than" | "after" => FilterOp::GreaterThan,
+            "less_than" | "before" => FilterOp::LessThan,
+            "greater_than_or_equal_to" | "on_or_after" => FilterOp::AtLeast,
+            "less_than_or_equal_to" | "on_or_before" => FilterOp::AtMost,
+            _ => return None,
+        };
+        one(op, Some(say(v)?))
     }
 }
 
@@ -1039,7 +1202,7 @@ fn chart_of<'a>(conf: &Value, of: &dyn Fn(&Value) -> Option<&'a Col>, first: &st
     if let Some(m) = measured.filter(|m| agg.fits(m.ty)) {
         (c.agg, c.y) = (agg, Some(m.id.clone()));
     }
-    let days = x.is_some_and(|c| c.ty == PropType::Date);
+    let days = x.is_some_and(|c| c.ty.is_date());
     c.order = match is("sort") {
         "x_ascending" if !days => Order::Az,
         "x_descending" => Order::Za,
@@ -1064,7 +1227,7 @@ fn chart_of<'a>(conf: &Value, of: &dyn Fn(&Value) -> Option<&'a Col>, first: &st
     c.running = conf["cumulative"] == true;
     c.smooth = conf["smooth_line"] == true;
     c.axis_names = !matches!(is("axis_labels"), "" | "none");
-    let times = if measured.is_some_and(|m| m.unit == Some("%")) { 100. } else { 1. };
+    let times = if measured.is_some_and(|m| m.unit.as_deref() == Some("%")) { 100. } else { 1. };
     c.marks = conf["reference_lines"].as_array().into_iter().flatten().filter_map(|l| Some(Mark { value: l["value"].as_f64()? * times, label: l["label"].as_str().unwrap_or("").trim().into() })).collect();
     c.caption = conf["caption"].as_str().unwrap_or("").trim().into();
     c
@@ -1080,8 +1243,23 @@ fn view_type(name: &str) -> Option<ViewType> {
         "timeline" => ViewType::Timeline,
         "chart" => ViewType::Chart,
         "dashboard" => ViewType::Panel,
+        "form" | "form_editor" => ViewType::Form,
+        "map" => ViewType::Map,
         _ => return None,
     })
+}
+
+/// `this_week` and the like.
+fn is_stretch(op: &str) -> bool {
+    matches!(op.split_once('_'), Some(("this" | "past" | "next", "week" | "month" | "year")))
+}
+
+/// A group of the states of a column: all of them.
+fn states(col: &Col, group: &str, is: bool) -> Option<Rule> {
+    let of = col.groups.iter().find(|g| g.0 == group || g.1.to_lowercase() == group.to_lowercase())?;
+    let mut g = Group::new(if is { Logic::Or } else { Logic::And });
+    g.conditions.extend(of.2.iter().map(|o| Condition::new(&col.id, if is { FilterOp::Equals } else { FilterOp::NotEquals }, Some(json!(o)))));
+    Some(Rule::Group(g)).filter(|_| !of.2.is_empty())
 }
 
 enum Rule {
@@ -1093,8 +1271,8 @@ struct Writer<'a> {
     copy: Copy,
     root: PathBuf,
     sections: bool,
-    /// The properties of the rows, by id.
-    props: HashMap<String, Value>,
+    /// The row each page is, by id.
+    rows: HashMap<String, Value>,
     progress: &'a Progress,
 }
 
@@ -1154,8 +1332,8 @@ impl Writer<'_> {
                 (object, self.copy.text(id, &up, false))
             }
         };
-        if let Some(p) = self.props.remove(id) {
-            folio.insert("properties".into(), p);
+        if let Some(r) = self.rows.remove(id) {
+            folio.insert(ROW_OF.into(), r);
         }
         let mut inside = dir.to_vec();
         inside.push(n.to_string());
@@ -1218,36 +1396,14 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// What the page of each row of a database says of it.
+    /// Which row each page of a database is: it shows what the table says of it.
     fn properties(&mut self, db: &Value) {
-        let kept = std::mem::take(&mut self.copy.notes);
         for s in db["sources"].as_array().into_iter().flatten() {
-            let views: Vec<&Value> = db["views"].as_array().into_iter().flatten().filter(|v| v["data_source_id"] == s["source"]["id"]).collect();
-            let rows = s["rows"].as_array().cloned().unwrap_or_default();
-            let cols = self.copy.columns(&s["source"], &rows, &views, "");
-            let own = plain_id(s["source"]["id"].as_str().unwrap_or(""));
-            for (n, r) in rows.iter().enumerate() {
-                let props: Vec<Value> = cols
-                    .iter()
-                    .filter(|c| c.was != "title")
-                    .map(|c| {
-                        let mut o = json!({"id": format!("n{}{}", &own[..own.len().min(6)], c.id), "name": c.paged(), "type": c.page});
-                        if let Some((_, v)) = c.cells.get(n).filter(|x| !x.1.is_null()) {
-                            o["value"] = v.clone();
-                        }
-                        if !c.options.is_empty() {
-                            o["options"] = json!(c.options);
-                        }
-                        o
-                    })
-                    .collect();
-                if !props.is_empty() {
-                    self.props.insert(plain_id(r["id"].as_str().unwrap_or("")), Value::Array(props));
-                }
+            let Some((group, _)) = self.copy.shown.get(&plain_id(s["source"]["id"].as_str().unwrap_or(""))) else { continue };
+            for id in s["rows"].as_array().into_iter().flatten().filter_map(|r| r["id"].as_str().map(plain_id)) {
+                self.rows.insert(id.clone(), row_of(group, &format!("r_{id}")));
             }
         }
-        // (said once, by the table)
-        self.copy.notes = kept;
     }
 }
 
@@ -1279,7 +1435,7 @@ fn convert(dir: &Path, sections: bool, progress: &Progress) -> Result<(Tally, us
     top.extend(rest);
     let databases = copy.items.iter().filter(|(id, i)| i.db.is_some() && !copy.linked(id)).count();
     progress.stage("Convirtiendo", total);
-    let mut w = Writer { copy, root, sections, props: HashMap::new(), progress };
+    let mut w = Writer { copy, root, sections, rows: HashMap::new(), progress };
     for (n, id) in top.iter().enumerate() {
         w.write(id, &[], n + 1)?;
     }
@@ -1289,6 +1445,7 @@ fn convert(dir: &Path, sections: bool, progress: &Progress) -> Result<(Tally, us
 #[cfg(test)]
 mod tests {
     use super::*;
+    use folio_core::database::cell_text;
 
     const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1";
     const B: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2";
@@ -1337,7 +1494,7 @@ mod tests {
         let row = |id: &str, title: &str, p: Value| {
             let mut props = p;
             props["Nombre"] = json!({"id": "title", "type": "title", "title": rich(title)});
-            json!({"id": id, "properties": props})
+            json!({"id": id, "created_time": "2026-05-01T08:00:00.000Z", "properties": props})
         };
         let file = json!([{"name": "notas.md", "type": "file", "file": {"url": "https://f.aws/notas?X-Amz-Signature=3"}}]);
         put(&format!("db/{DB}.json"), json!({
@@ -1350,17 +1507,23 @@ mod tests {
                 "Quién": {"id": "qu", "type": "people", "people": {}},
                 "Adjunto": {"id": "ad", "type": "files", "files": {}},
                 "Bloquea": {"id": "bl", "type": "relation", "relation": {"data_source_id": DS}},
-                "Doble": {"id": "do", "type": "formula", "formula": {}},
+                "Doble": {"id": "do", "type": "formula", "formula": {"expression": "{{notion:block_property:av:00000000-0000-0000-0000-000000000000:00000000-0000-0000-0000-000000000000}} * 2"}},
+                "Rara": {"id": "ra", "type": "formula", "formula": {"expression": "algoQueNoHay(1)"}},
+                "Suma": {"id": "su", "type": "rollup", "rollup": {"function": "sum", "relation_property_id": "bl", "relation_property_name": "Bloquea", "rollup_property_id": "av", "rollup_property_name": "Avance"}},
+                "Hecha": {"id": "he", "type": "created_time", "created_time": {}},
+                "Sitio": {"id": "si", "type": "place", "place": {}},
                 "Clave": {"id": "cl", "type": "unique_id", "unique_id": {"prefix": "T"}},
             }}, "rows": [
                 row(R1, "Pintar", json!({
                     "Avance": {"type": "number", "number": 0.07}, "Estado": {"type": "status", "status": {"name": "Hecho"}},
                     "Cuándo": {"type": "date", "date": {"start": "2026-05-06T10:30:00.000+02:00", "end": "2026-05-07"}},
                     "Quién": {"type": "people", "people": [{"id": ANA}]}, "Adjunto": {"type": "files", "files": file},
-                    "Bloquea": {"type": "relation", "relation": [{"id": R2}]}, "Doble": {"type": "formula", "formula": {"type": "number", "number": 4}},
+                    "Bloquea": {"type": "relation", "relation": [{"id": R2}]}, "Doble": {"type": "formula", "formula": {"type": "number", "number": 0.14}},
+                    "Rara": {"type": "formula", "formula": {"type": "string", "string": "sale"}}, "Suma": {"type": "rollup", "rollup": {"type": "number", "number": 0.5, "function": "sum"}},
+                    "Hecha": {"type": "created_time", "created_time": "2026-05-01T08:00:00.000Z"}, "Sitio": {"type": "place", "place": {"name": "Prado", "lat": 40.4138, "lon": -3.6921}},
                     "Clave": {"type": "unique_id", "unique_id": {"prefix": "T", "number": 3}},
                 })),
-                row(R2, "Lijar", json!({"Estado": {"type": "status", "status": null}, "Doble": {"type": "formula", "formula": {"type": "number", "number": null}}})),
+                row(R2, "Lijar", json!({"Avance": {"type": "number", "number": 0.5}, "Estado": {"type": "status", "status": null}, "Doble": {"type": "formula", "formula": {"type": "number", "number": 1}}, "Suma": {"type": "rollup", "rollup": {"type": "number", "number": 0}}})),
             ]}],
             "views": [
                 {"name": "Tablero", "type": "board", "data_source_id": DS, "sorts": [{"property": "Cuándo", "direction": "descending"}],
@@ -1404,16 +1567,21 @@ mod tests {
         let names: Vec<(&str, PropType)> = db.properties.iter().map(|p| (p.name.as_str(), p.ty)).collect();
         use PropType::*;
         assert_eq!(names[..2], [("Nombre", Text), ("Estado", Select)]);
-        for want in [("Clave", Text), ("Avance", Number), ("Cuándo", Date), ("Cuándo (fin)", Date), ("Quién", Text), ("Adjunto", Files), ("Bloquea", Relation), ("Doble", Number)] {
+        for want in [("Clave", Id), ("Avance", Number), ("Cuándo", Date), ("Quién", Person), ("Adjunto", Files), ("Bloquea", Relation), ("Doble", Formula), ("Rara", Text), ("Suma", Rollup), ("Hecha", CreatedTime), ("Sitio", Place)] {
             assert!(names.contains(&want), "{want:?} {names:?}");
         }
         let cell = |r: usize, n: &str| db.rows[r].values[&db.properties.iter().find(|p| p.name == n).unwrap().id].clone();
         assert_eq!(db.row_page(&db.rows[0]), Some(of("Pintar").id));
-        assert_eq!((cell(0, "Avance"), cell(0, "Cuándo"), cell(0, "Cuándo (fin)"), cell(0, "Clave"), cell(0, "Quién")), (json!(7), json!("2026-05-06T10:30"), json!("2026-05-07"), json!("T-3"), json!("Ana")));
+        assert_eq!((cell(0, "Avance"), cell(0, "Cuándo"), cell(0, "Quién"), cell(0, "Rara")), (json!(7), json!("2026-05-06T10:30/2026-05-07T00:00"), json!(["Ana"]), json!("sale")));
+        // What Folio works out is what Notion said, and says it the same way.
+        let ctx = Ctx { now_ms: 1_780_000_000_000, offset_ms: 0 };
+        let read = |r: usize, n: &str| cell_text(&db, &db.rows[r], db.properties.iter().find(|p| p.name == n).unwrap(), ctx);
+        assert_eq!((read(0, "Suma"), read(0, "Clave"), read(0, "Hecha"), read(0, "Sitio")), ("50\u{a0}%".into(), "T-3".into(), "1 may 2026, 08:00".into(), "Prado".into()));
+        assert_eq!(read(0, "Doble"), "0.14");
         assert_eq!(cell(0, "Bloquea"), json!([db.rows[1].id]));
         assert!(cell(0, "Adjunto")[0].as_str().unwrap().starts_with("[notas.md](attachments/"), "{}", cell(0, "Adjunto"));
         assert_eq!(db.properties[1].options, ["Por hacer", "Hecho"]);
-        assert_eq!(db.views.iter().map(|v| (v.name.as_str(), v.ty)).collect::<Vec<_>>(), [("Tablero", ViewType::Board), ("Reciente", ViewType::Timeline), ("Gráfico", ViewType::Chart)]);
+        assert_eq!(db.views.iter().map(|v| (v.name.as_str(), v.ty)).collect::<Vec<_>>(), [("Tablero", ViewType::Board), ("Reciente", ViewType::Timeline), ("Gráfico", ViewType::Chart), ("Alta", ViewType::Form)]);
         let c = &db.views[2].chart;
         let (est, ava) = (db.properties[1].id.clone(), db.properties.iter().find(|p| p.name == "Avance").unwrap());
         assert_eq!((c.kind, c.agg, c.order, c.theme, c.tall, c.labels, c.legend), (ChartKind::Donut, Agg::Sum, Order::High, Theme::Red, Tall::Large, false, true));
@@ -1423,13 +1591,15 @@ mod tests {
         assert!(v.sorts[0].desc && v.visible.len() == names.len() - 1);
         let f = v.filter.as_ref().unwrap();
         assert_eq!((f.conditions[0].value.clone(), f.groups[0].logical, f.groups[0].conditions[0].value.clone()), (Some(json!("Hecho")), Logic::Or, Some(json!(5))));
-        assert!(db.views[1].filter.is_none() && db.views[1].timeline_end.is_some());
-        let props = of("Pintar").extra["properties"].clone();
-        let prop = |n: &str| props.as_array().unwrap().iter().find(|p| p["name"] == n).unwrap().clone();
-        assert_eq!((prop("Estado")["type"].clone(), prop("Estado")["value"].clone(), prop("Bloquea")["value"].clone()), (json!("status"), json!("Hecho"), json!("Lijar")));
+        let week = &db.views[1].filter.as_ref().unwrap().conditions[0];
+        assert_eq!((week.op, week.value.clone()), (FilterOp::Within, Some(json!("pastWeek"))));
+        // The page of a row says what the table says of it.
+        assert!(!of("Pintar").extra.contains_key("properties"));
+        let there = store.row_of(&of("Pintar").extra).unwrap().unwrap();
+        assert_eq!((there.page.as_str(), there.block.id.as_str(), there.row.as_str()), (casa.id.as_str(), blocks[3].id.as_str(), db.rows[0].id.as_str()));
         assert_eq!(store.load_blocks(&of("Pintar").id).unwrap()[0].text, "Dentro");
         let notes: Vec<String> = report.approximations.lines();
-        assert!(notes.iter().any(|n| n.contains("sin filtrar")) && notes.iter().any(|n| n.contains("formularios")), "{notes:?}");
+        assert!(notes.len() == 1 && notes[0].contains("resultado") && notes[0].contains("Rara"), "{notes:?}");
         assert!(report.skipped.lines().is_empty(), "{:?}", report.skipped.lines());
     }
 
@@ -1490,7 +1660,7 @@ mod tests {
         assert_eq!(db.tabs().iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["Resumen", "Todo"]);
         let rows = db.panel_rows(&db.active_view().id, false);
         let rows: Vec<Vec<_>> = rows.iter().map(|r| r.iter().map(|(w, v)| (*w, v.name.as_str())).collect()).collect();
-        assert_eq!(rows, [vec![(4, "uno"), (8, "dos")], vec![(12, "tres")]]);
+        assert_eq!(rows, [vec![(4, "uno"), (4, "mapa"), (4, "dos")], vec![(12, "tres")]]);
     }
 
     /// Two rows of a table of projects whose pages show the tasks of the other table.
@@ -1539,13 +1709,13 @@ mod tests {
         let of = |t: &str| tree.iter().find(|e| e.meta.title == t).unwrap().meta.id.clone();
         let tables = |p: &str| store.load_blocks(&of(p)).unwrap().into_iter().filter(|b| b.kind == "database").collect::<Vec<_>>();
         let (home, there) = (tables("Casa"), tables("Obra"));
-        assert_eq!((home.len(), there.len()), (2, 2));
+        assert_eq!((home.len(), there.len()), (2, 3));
         // The same text in both, together from now on; each shows its own views.
         assert_eq!(home[0].text, there[0].text);
         assert!(home[0].extra[folio_store::SYNC_GROUP].is_string() && home[0].extra[folio_store::SYNC_GROUP] == there[0].extra[folio_store::SYNC_GROUP]);
-        assert!(!home[0].extra.contains_key(folio_core::database::PLACE) && !home[1].extra.contains_key(folio_store::SYNC_GROUP));
+        assert!(!home[0].extra.contains_key(folio_core::database::PLACE) && home[1].extra[folio_store::SYNC_GROUP] != home[0].extra[folio_store::SYNC_GROUP]);
         let views = |b: &folio_core::Block| Database::parse_in(&b.text, folio_core::database::place_in(&b.extra)).unwrap().views;
-        assert_eq!(views(&home[0]).iter().map(|v| v.name.clone()).collect::<Vec<_>>(), ["Tablero", "Reciente", "Gráfico"]);
+        assert_eq!(views(&home[0]).iter().map(|v| v.name.clone()).collect::<Vec<_>>(), ["Tablero", "Reciente", "Gráfico", "Alta"]);
         let own = views(&there[0]);
         assert_eq!(own.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["Pendientes", "Todas"]);
         // A whole group of states is each of them.
@@ -1554,12 +1724,12 @@ mod tests {
         // Notion does not say it, but it was only what is of this project.
         let db = Database::parse(&there[0].text).unwrap();
         let col = db.properties.iter().find(|p| p.name == "Proyecto").unwrap();
+        let there_row = db.rows[0].values[&col.id][0].clone();
         let c = &own[1].filter.as_ref().unwrap().conditions[0];
-        assert_eq!((c.op, c.value.clone(), c.property_id.as_str()), (FilterOp::Contains, Some(json!(format!("[Obra](folio://open/{})", of("Obra")))), col.id.as_str()));
-        // One with only a chart is the chart; of one with only a form, a link to the table.
+        assert_eq!((c.op, c.value.clone(), c.property_id.as_str()), (FilterOp::Contains, Some(there_row.clone()), col.id.as_str()));
+        // One with only a chart is the chart, and one with only a form, the form.
         assert_eq!(views(&there[1]).iter().map(|v| (v.name.clone(), v.ty)).collect::<Vec<_>>(), [("Reparto".into(), ViewType::Chart)]);
-        let last = store.load_blocks(&of("Obra")).unwrap().pop().unwrap();
-        assert_eq!(last.text, format!("[Tareas](folio://open/{})", of("Casa")));
+        assert_eq!(views(&there[2])[0].ty, ViewType::Form);
         assert!(report.skipped.lines().is_empty(), "{:?}", report.skipped.lines());
     }
 

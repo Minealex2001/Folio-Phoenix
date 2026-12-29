@@ -6,6 +6,7 @@
 //! Unknown role names are read tolerantly (the stress vault uses colour names) and are kept as they are
 //! until the user picks something else. Each application gives the roles their colour.
 
+use folio_core::Ink;
 use serde_json::{Map, Value};
 
 /// Smallest and largest scale the old app accepts (`normalized`).
@@ -24,6 +25,27 @@ pub fn text_roles() -> [(&'static str, &'static str); 5] {
         ("tertiary", folio_i18n::tr_static!("editor-blocks-role-tertiary")),
         ("error", folio_i18n::tr_static!("editor-blocks-role-error")),
     ]
+}
+
+/// The nine colours of Notion, for the letters and for the background of a block: the stored name
+/// (the ids of `folio_core::Ink`) and its label.
+pub fn colours() -> [(&'static str, &'static str); 9] {
+    Ink::ALL.map(|i| (i.id(), ink_name(i)))
+}
+
+/// The name of a colour in the current language.
+pub fn ink_name(i: Ink) -> &'static str {
+    match i {
+        Ink::Gray => folio_i18n::tr_static!("editor-blocks-colour-gray"),
+        Ink::Brown => folio_i18n::tr_static!("editor-blocks-colour-brown"),
+        Ink::Orange => folio_i18n::tr_static!("editor-blocks-colour-orange"),
+        Ink::Yellow => folio_i18n::tr_static!("editor-blocks-colour-yellow"),
+        Ink::Green => folio_i18n::tr_static!("editor-blocks-colour-green"),
+        Ink::Blue => folio_i18n::tr_static!("editor-blocks-colour-blue"),
+        Ink::Purple => folio_i18n::tr_static!("editor-blocks-colour-purple"),
+        Ink::Pink => folio_i18n::tr_static!("editor-blocks-colour-pink"),
+        Ink::Red => folio_i18n::tr_static!("editor-blocks-colour-red"),
+    }
 }
 
 /// Background roles of the picker.
@@ -113,17 +135,20 @@ pub fn read(extra: &Map<String, Value>) -> Appearance {
         .normalized()
 }
 
-/// Which role a name stands for. The old app writes the five role names; the colour names
-/// are accepted as aliases so data from other sources still shows a colour.
+/// Which role a name stands for. The old app writes the five role names; the nine colours of
+/// [`colours`] are themselves, and other names are accepted as aliases.
 pub fn canon(role: &str) -> Option<&'static str> {
+    if let Some(i) = Ink::from_name(role) {
+        return Some(i.id());
+    }
     Some(match role.trim().to_ascii_lowercase().as_str() {
-        "subtle" | "gray" | "grey" => "subtle",
+        "subtle" => "subtle",
         "primary" | "accent" => "primary",
-        "secondary" | "blue" => "secondary",
-        "tertiary" | "violet" | "purple" => "tertiary",
-        "error" | "red" => "error",
-        "green" | "success" => "success",
-        "amber" | "yellow" | "orange" | "warning" => "warning",
+        "secondary" => "secondary",
+        "tertiary" | "violet" => "tertiary",
+        "error" => "error",
+        "success" => "success",
+        "amber" | "warning" => "warning",
         "surface" => "surface",
         _ => return None,
     })
@@ -171,7 +196,11 @@ mod tests {
 
     #[test]
     fn aliases_and_unknown_roles() {
-        assert_eq!(canon("red"), Some("error"));
+        assert_eq!(canon("error"), Some("error"));
+        for (id, _) in colours() {
+            assert_eq!(canon(id), Some(id));
+        }
+        assert_eq!(canon("Grey"), Some("gray"));
         assert_eq!(canon("Primary"), Some("primary"));
         assert_eq!(canon("chartreuse"), None);
     }

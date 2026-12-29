@@ -17,7 +17,7 @@ use anyhow::{Result, bail};
 use base64::Engine as _;
 use folio_core::calendar::tz::builtin_offset;
 use folio_core::calendar::{Wall, model::utc_ms};
-use folio_core::{Highlight, Marks, Span};
+use folio_core::{Highlight, Ink, Marks, Span};
 use folio_i18n::tr;
 use md5::{Digest, Md5};
 use quick_xml::Reader;
@@ -640,8 +640,9 @@ impl Body<'_> {
         if let Some(h) = own(attrs, "highlight") {
             c.marks.highlight = Some(Highlight::from_name(h));
         }
-        if css(attrs, "color").or_else(|| attr(attrs, "color")).is_some_and(|v| colour(v).is_some_and(|(r, g, b)| r.max(g).max(b) - r.min(g).min(b) > 24)) {
-            self.lost.add(&tr!("store-import-note-evernote-colors"), Some(self.title));
+        if let Some((r, g, b)) = css(attrs, "color").or_else(|| attr(attrs, "color")).and_then(colour) {
+            let own = r.max(g).max(b) - r.min(g).min(b) > 24;
+            c.marks.ink = own.then(|| Ink::nearest(r as u8, g as u8, b as u8)).flatten();
         }
         match name {
             "b" | "strong" => c.marks.bold = true,
@@ -977,7 +978,7 @@ fn colour(v: &str) -> Option<(i32, i32, i32)> {
     }
     let inner = v.split_once('(')?.1;
     let mut p = inner.split([',', ')', ' ']).filter(|s| !s.is_empty()).map(|s| s.parse::<i32>().ok());
-    Some((p.next()??, p.next()??, p.next()??))
+    Some((p.next()??.clamp(0, 255), p.next()??.clamp(0, 255), p.next()??.clamp(0, 255)))
 }
 
 fn extension(mime: &str) -> &'static str {
@@ -1027,6 +1028,7 @@ mod tests {
             ["paragraph: Uno **dos** *tres* cuatro", "paragraph: suelto\notra", "paragraph: a < b & ñ", "h1: T", "divider: ", "quote: cita"]
         );
         assert_eq!(short(r#"<div><span style="font-weight: bold;">n</span> <span style="--en-highlight:green;background-color: #adffcb;">v</span> <a href="https://a.es"><u>w</u></a> <a href="javascript:x">j</a></div>"#), ["paragraph: **n** =={green}v== [w](https://a.es) j"]);
+        assert_eq!(short(r#"<div><span style="color: rgb(224, 62, 62);">r</span> <span style="color:rgb(20,20,20)">n</span> <font color="\#1A73E8">a</font></div>"#.replace('\\', "").as_str()), ["paragraph: ~={red}r=~ n ~={blue}a=~"]);
     }
 
     #[test]

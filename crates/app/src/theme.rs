@@ -38,7 +38,11 @@ pub struct Theme {
     pub code_bg: Hsla,
     pub inline_code_bg: Hsla,
     /// Behind highlighted text, one per `folio_core::Highlight::ALL` colour.
-    pub marks: [Hsla; 5],
+    pub marks: [Hsla; 9],
+    /// Behind a whole block, in the same order.
+    pub grounds: [Hsla; 9],
+    /// Letters, one per `folio_core::Ink::ALL` colour.
+    pub inks: [Hsla; 9],
     pub callout_bg: Hsla,
     pub callout_border: Hsla,
     pub border: Hsla,
@@ -129,6 +133,8 @@ impl Theme {
             code_bg: t.surface_sunken,
             inline_code_bg: t.accent_highlight,
             marks: t.highlighters,
+            grounds: t.highlighters.map(|h| t.block_ground(h)),
+            inks: t.inks,
             callout_bg: t.accent_faint,
             callout_border: t.accent_border,
             border: t.border_subtle,
@@ -288,7 +294,13 @@ pub fn install(cx: &mut App) {
 
 
 /// The background of a highlight colour from a theme's `marks`.
-pub fn mark(marks: &[Hsla; 5], h: folio_core::Highlight) -> Hsla {
+pub fn mark(marks: &[Hsla; 9], h: folio_core::Highlight) -> Hsla {
     let i = folio_core::Highlight::ALL.iter().position(|x| *x == h).unwrap_or(0);
     marks[i]
+}
+
+/// The colour of an ink from a theme's `inks`.
+pub fn ink(inks: &[Hsla; 9], i: folio_core::Ink) -> Hsla {
+    let at = folio_core::Ink::ALL.iter().position(|x| *x == i).unwrap_or(0);
+    inks[at]
 }

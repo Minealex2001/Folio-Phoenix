@@ -371,6 +371,24 @@ fn style(face: Face, size: f32, color: (u8, u8, u8)) -> Style {
 /// Marks a link (`Style::link`) to a block drawn in this same PDF: a jump, not a URI.
 const JUMP: &str = "\u{1}jump:";
 
+fn marked(m: &folio_core::Marks, base: &Style) -> Style {
+    let mut st = base.clone();
+    st.bold |= m.bold;
+    if m.italic && st.face == Face::Sans {
+        st.face = Face::Italic;
+    }
+    st.strike = m.strike;
+    st.mark = m.highlight;
+    if let Some(i) = m.ink {
+        st.color = i.rgb();
+    }
+    if m.code {
+        st.code = true;
+        st.size = base.size * 0.92;
+    }
+    st
+}
+
 /// Inline text to runs; links to exported pages point to their PDF (relative), links to a block of this page
 /// jump to it inside the PDF, web links stay.
 ///
@@ -380,17 +398,7 @@ fn runs(text: &str, base: &Style, links: &mut PageLinks) -> Vec<(String, Style)>
     parse_inline(text)
         .into_iter()
         .map(|sp| {
-            let mut st = base.clone();
-            st.bold |= sp.marks.bold;
-            if sp.marks.italic && st.face == Face::Sans {
-                st.face = Face::Italic;
-            }
-            st.strike = sp.marks.strike;
-            st.mark = sp.marks.highlight;
-            if sp.marks.code {
-                st.code = true;
-                st.size = base.size * 0.92;
-            }
+            let mut st = marked(&sp.marks, base);
             if let Some(u) = sp.link {
                 let target = if let Some(id) = u.strip_prefix("folio://open/") {
                     let (page, block) = id.split_once('#').map_or((id, None), |(p, b)| (p, Some(crate::names::decode_percent(b))));
@@ -405,7 +413,7 @@ fn runs(text: &str, base: &Style, links: &mut PageLinks) -> Vec<(String, Style)>
                 } else {
                     None
                 };
-                if target.is_some() {
+                if target.is_some() && sp.marks.ink.is_none() {
                     st.color = ACCENT;
                 }
                 st.link = target;
@@ -482,6 +490,7 @@ fn composite_pdf(w: &mut Writer, b: &Block, links: &mut PageLinks, x0: f32) {
 
 /// Draw a list of blocks (a page body, a column) `indent` points right of the margin.
 fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f32) {
+    crate::table::meet(links.store, blocks);
     let body = style(Face::Sans, BODY, INK);
     let lh = BODY * 1.55;
     let mut counters: Vec<u32> = Vec::new();
@@ -779,6 +788,15 @@ fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_take_their_colour() {
+        let base = Style { face: Face::Sans, size: 10., bold: false, color: INK, link: None, strike: false, code: false, mark: None };
+        let r = parse_inline("a ~={red}b=~ =={purple}c==").into_iter().map(|s| (s.text, marked(&s.marks, &base))).collect::<Vec<_>>();
+        assert_eq!(r.iter().map(|(t, s)| (t.as_str(), s.color, s.mark)).collect::<Vec<_>>(), [
+            ("a ", INK, None), ("b", folio_core::Ink::Red.rgb(), None), (" ", INK, None), ("c", INK, Some(folio_core::Highlight::Purple)),
+        ]);
+    }
 
     #[test]
     fn measures_spaces_and_letters() {
