@@ -23,6 +23,32 @@ pub fn to_markdown(text: &str) -> String {
     folio_core::spans_to_markdown_inline(&spans)
 }
 
+/// `md` without the markers of its letter colours (`~={red}a=~` is `a`): for a text file.
+pub(crate) fn without_inks(md: &str) -> std::borrow::Cow<'_, str> {
+    if !md.contains("~={") {
+        return md.into();
+    }
+    let chars: Vec<char> = md.chars().collect();
+    let mut out = String::with_capacity(md.len());
+    let (mut i, mut close) = (0, None);
+    while i < chars.len() {
+        if close == Some(i) {
+            i += 2;
+            close = None;
+        } else if chars[i] == '\\' {
+            out.extend(chars[i..].iter().take(2));
+            i += 2;
+        } else if let Some((inner, after)) = folio_core::ink_open(&chars, i, chars.len()).and_then(|(inner, _)| Some((inner, folio_core::skip_ink(&chars, i, chars.len())?))) {
+            close = Some(after - 2);
+            i = inner;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out.into()
+}
+
 /// Rewrite every `](address)` of a Folio inline text. `f` returns the new address or `None` to keep
 /// it. Code spans are left alone.
 pub fn rewrite_links(text: &str, mut f: impl FnMut(&str) -> Option<String>) -> String {
@@ -125,6 +151,15 @@ mod tests {
         assert_eq!(to_markdown("sin ==nada== más"), "sin ==nada== más");
         // A literal `==x==` is escaped.
         assert_eq!(plain(&to_folio(&[sp("==x==", false, false, None)])), "==x==");
+    }
+
+    #[test]
+    fn letter_colours_stay_in_markdown() {
+        for t in ["~={red}a **b**=~ c", "=={red}~={blue}x=~=="] {
+            let md = to_markdown(t);
+            assert!(md.contains("=~") && md.contains(&t[t.find("~={").unwrap()..][..6]), "{md}");
+        }
+        assert_eq!(without_inks(r"~={red}a *b*=~ `~={red}c=~`"), r"a *b* `~={red}c=~`".replace("~={red}c=~", "c"));
     }
 
     #[test]

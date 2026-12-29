@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Seek};
 
-use folio_core::{Highlight, Marks, Span};
+use folio_core::{Highlight, Ink, Marks, Span};
 use folio_i18n::tr;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -399,7 +399,7 @@ enum After<'a> {
     Rule,
 }
 
-const PLAIN: Marks = Marks { bold: false, italic: false, code: false, strike: false, underline: false, highlight: None, math: false };
+const PLAIN: Marks = Marks { bold: false, italic: false, code: false, strike: false, underline: false, highlight: None, ink: None, math: false };
 
 /// The highlighter closest to one of Word's colours (§ 17.18.40) or to a background (`FFF2CC`).
 fn highlight(v: &str) -> Option<Highlight> {
@@ -407,27 +407,32 @@ fn highlight(v: &str) -> Option<Highlight> {
         "yellow" | "darkYellow" => Highlight::Yellow,
         "green" | "darkGreen" => Highlight::Green,
         "cyan" | "blue" | "darkBlue" | "darkCyan" => Highlight::Blue,
-        "magenta" | "darkMagenta" | "red" | "darkRed" => Highlight::Pink,
+        "magenta" | "darkMagenta" => Highlight::Pink,
+        "red" | "darkRed" => Highlight::Red,
+        "lightGray" | "darkGray" => Highlight::Gray,
         _ => {
             if v.len() != 6 {
                 return None;
             }
             let n = |i: usize| i64::from_str_radix(v.get(i..i + 2)?, 16).ok();
             let (r, g, b) = (n(0)?, n(2)?, n(4)?);
+            // (a grey ground is rather the paper of a table or a quote)
             if r.max(g).max(b) - r.min(g).min(b) < 24 {
                 return None;
             }
-            if r >= g && g >= b {
-                if (r - g) * 2 > r - b { Highlight::Orange } else { Highlight::Yellow }
-            } else if g >= r && g >= b {
-                Highlight::Green
-            } else if b > r {
-                Highlight::Blue
-            } else {
-                Highlight::Pink
-            }
+            Highlight::nearest(r as u8, g as u8, b as u8)
         }
     })
+}
+
+/// The ink closest to a clear colour (`C00000`); none for `auto`, black, white and the greys.
+fn ink(v: &str) -> Option<Ink> {
+    if v.len() != 6 || !v.is_ascii() {
+        return None;
+    }
+    let n = |i: usize| u8::from_str_radix(&v[i..i + 2], 16).ok();
+    let (r, g, b) = (n(0)?, n(2)?, n(4)?);
+    (r.max(g).max(b) - r.min(g).min(b) >= 48).then(|| Ink::nearest(r, g, b))?
 }
 
 impl<'a> Body<'a> {
@@ -669,6 +674,11 @@ impl<'a> Body<'a> {
         m.strike = rpr.on("strike").or_else(|| rpr.on("dstrike")).unwrap_or(m.strike);
         m.code |= font(rpr);
         m.highlight = rpr.val("highlight").and_then(highlight).or_else(|| rpr.child("shd").and_then(|s| s.attr("fill")).and_then(highlight));
+        // A colour of its own. A link already has Folio's, and Word writes its blue on every one; a theme's
+        // grey or a near black is the text's.
+        if let Some(v) = rpr.val("color") {
+            m.ink = if link.is_none() && self.fields.iter().all(|f| address(&f.what).is_none()) { ink(v) } else { None };
+        }
         if rpr.on("vanish") == Some(true) || rpr.on("webHidden") == Some(true) {
             return;
         }

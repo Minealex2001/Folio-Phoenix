@@ -4,7 +4,7 @@
 //! The blocks are read here (tags, lists and fences hold others at any depth); the letters of a line, with
 //! `pulldown-cmark`. What a page, a person, a file or a database is, [`World`] says.
 
-use folio_core::{Highlight, Marks, Span};
+use folio_core::{Highlight, Ink, Marks, Span};
 use folio_i18n::tr;
 use pulldown_cmark::{Event, Options, Parser, Tag as MdTag, TagEnd};
 use serde_json::{Map, json};
@@ -1050,8 +1050,8 @@ impl Reader<'_> {
                         "u" => m.underline = links.last().is_none_or(Option::is_none),
                         "span" => match t.attr("color") {
                             Some(c) if c.ends_with("_bg") || c.ends_with("_background") => m.highlight = Some(Highlight::from_name(c.split('_').next().unwrap_or(c))),
-                            Some(c) if c != "default" => self.notes.add(&tr!("store-import-note-notion-colors"), Some(self.page)),
-                            _ => {}
+                            Some(c) => m.ink = Ink::from_name(c).or(m.ink),
+                            None => {}
                         },
                         "br" => {
                             text("\n", m, &links, &mut mention);
@@ -1260,6 +1260,22 @@ mod tests {
         // A file that is no longer to be had is not a dead address.
         let t = read("<pdf source=\"https://file.notion.so/f/un%20libro.pdf?x=1\"></pdf>", "Casa", &mut Here::default());
         assert_eq!((t.blocks.0[0]["type"].as_str(), t.blocks.0[0]["text"].as_str()), (Some("paragraph"), Some("un libro.pdf")));
+    }
+
+    #[test]
+    fn colours_are_the_ones_of_notion() {
+        for i in Ink::ALL {
+            let id = i.id();
+            is(&format!("un <span color=\"{id}\">color **y** más</span>"), &[("paragraph", &format!("un ~={{{id}}}color **y** más=~"), 0)]);
+            let h = Highlight::from_name(id);
+            is(&format!("<span color=\"{id}_bg\">fondo</span>"), &[("paragraph", &format!("{}fondo==", h.opener()), 0)]);
+            for (color, key) in [(id.to_string(), "textColorRole"), (format!("{id}_background"), "backgroundRole")] {
+                let mut extra = serde_json::Map::new();
+                appearance(&color, &mut extra);
+                assert_eq!(extra["appearance"], json!({ key: id }), "{color}");
+            }
+        }
+        is("<span color=\"default\">a</span>", &[("paragraph", "a", 0)]);
     }
 
     #[test]

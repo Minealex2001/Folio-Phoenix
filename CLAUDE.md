@@ -740,8 +740,9 @@ Sin verificar o verde:
   Hecho (2026-12-19, rama `claude/obsidian`): importador de bóvedas (`interop/src/obsidian.rs`), bloque `pageEmbed`
   (`page_embed*.rs`, vista reutilizable `PageEmbedView`), lienzo con tarjetas de página (editable dentro), enlace y
   archivo, notas en Markdown, flechas por lados, grupos y colores (`canvas_cards.rs`), y `.canvas` al importar y
-  exportar (`interop/src/jsoncanvas.rs`). Resaltado (`==texto==`, `=={green}texto==`; cinco colores por
-  resaltado, «Resaltar» con el último y Ctrl+Shift+H, flecha con los colores; detalle en `docs/PLAN_OBSIDIAN.md`).
+  exportar (`interop/src/jsoncanvas.rs`). Resaltado (`==texto==`, `=={green}texto==`) y color de
+  letra (`~={red}texto=~`, `Marks::ink`, Ctrl+Shift+L; 2026-12-29), los dos con los nueve colores de Notion, que valen también para el color y el fondo de un bloque
+  (`look.rs`); poner y quitar un color, siempre con `folio_core::paint` (ordenador y móvil). Detalle en `docs/PLAN_OBSIDIAN.md`.
   Enlaces a un bloque: `folio://open/<página>#<bloque>` (`mention::block_uri`, `target_of`), «Copiar enlace al bloque»
   en el menú del bloque, `@Título#` en el buscador, importar y exportar `nota#^id` / `nota#Título`. Arrastrar una página
   de la barra lateral: a un lienzo, tarjeta de página (`canvas_cards::drop_zone_at`); al texto de una página, enlace

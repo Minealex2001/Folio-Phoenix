@@ -1414,7 +1414,7 @@ fn notion_html_export() {
     let id = |n: u8| format!("{:032x}", n as u128 * 0x3333_0000_1111);
     let (home, sub, db, r1, r2) = (id(1), id(2), id(3), id(4), id(5));
     let body = format!(
-        "<p class=\"\">Hola <strong>mundo</strong> y <mark class=\"highlight-yellow_background\" data-notion-highlight=\"yellow_background\">marca</mark></p>\
+        "<p class=\"\">Hola <strong>mundo</strong> y <mark class=\"highlight-yellow_background\" data-notion-highlight=\"yellow_background\">marca</mark> <mark class=\"highlight-red\" data-notion-highlight=\"red\">rojo</mark></p>\
 <nav class=\"block-color-gray table_of_contents\"><div class=\"table_of_contents-item\"><a class=\"table_of_contents-link\" href=\"#a\">Uno</a></div></nav>\
 <h2 id=\"a\" class=\"block-color-blue_background\">Uno</h2>\
 <ul class=\"bulleted-list\"><li style=\"list-style-type:disc\">a<ul class=\"bulleted-list\"><li style=\"list-style-type:circle\">b</li></ul></li></ul>\
@@ -1485,8 +1485,8 @@ fn notion_html_export() {
         snap[0].1
     );
     let at = |k: &str| snap[0].1.iter().find(|b| b.0 == k).unwrap();
-    assert_eq!(at("paragraph").1, "Hola **mundo** y ==marca==");
-    assert_eq!(at("h2").4["appearance"]["backgroundRole"], "secondary");
+    assert_eq!(at("paragraph").1, "Hola **mundo** y ==marca== ~={red}rojo=~");
+    assert_eq!(at("h2").4["appearance"]["backgroundRole"], "blue");
     assert_eq!(at("todo").3, Some(true));
     assert_eq!((at("callout").1.as_str(), &at("callout").4["icon"]), ("**Ojo** con esto", &json!("💡")));
     assert_eq!((at("code").1.as_str(), &at("code").4["codeLanguage"]), ("a = 1\nb = \"2\"", &json!("python")));

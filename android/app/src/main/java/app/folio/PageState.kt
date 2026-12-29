@@ -19,6 +19,8 @@ import app.folio.core.PropRow
 import app.folio.core.UndoLook
 import app.folio.core.isMarkdown
 import app.folio.core.merge
+import app.folio.core.paintAll
+import app.folio.core.paintPart
 import app.folio.core.tr
 import java.io.File
 import java.util.UUID
@@ -505,11 +507,9 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
 
     /** The whole text marked with a colour, or without it if it was that one. */
     fun highlight(l: Line, color: String?) {
-        val now = HIGHLIGHT.matchEntire(l.text)
-        val text = now?.groupValues?.get(2) ?: l.text
-        val same = now != null && now.groupValues[1].ifEmpty { "yellow" } == color
-        if (text.isEmpty()) return
-        l.put(if (color == null || same) text else if (color == "yellow") "==$text==" else "=={$color}$text==", 0)
+        val t = paintAll(l.text, color)
+        if (t == l.text) return
+        l.put(t, 0)
         write(l)
         again = true
     }
@@ -706,8 +706,21 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         save(l)
     }
 
+    /**
+     * What is selected in a colour: its letters ([letters]) or what is behind. The one it had already, or none, takes it away.
+     * With nothing selected, what is written next.
+     */
+    fun paint(l: Line, letters: Boolean, color: String?) {
+        if (letters && color != null) lastInk = color
+        val s = l.field.selection
+        val p = paintPart(l.field.text, s.min.toUInt(), s.max.toUInt(), letters, color)
+        l.field = TextFieldValue(p.text, TextRange(p.from.toInt(), p.to.toInt()))
+        save(l)
+    }
+
     companion object {
-        val HIGHLIGHT = Regex("==(?:\\{([a-z]+)\\})?(.+)==")
+        /** The colour of letters used last, that of the shortcut. */
+        var lastInk = "red"
         val THINGS = setOf("divider", "toc", "breadcrumb", "canvas", "column_list", "template_button", "table", "kanban", "database", "chart", "drive", "equation", "mermaid")
         val LISTS = setOf("bullet", "numbered", "todo")
         val SHORTCUTS = listOf("### " to "h3", "## " to "h2", "# " to "h1", "- " to "bullet", "* " to "bullet", "1. " to "numbered", "[] " to "todo", "[ ] " to "todo", "> " to "quote")

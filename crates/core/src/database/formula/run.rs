@@ -15,7 +15,7 @@ use super::super::stamp::stored;
 use super::super::value::{self, Ctx, DAY_MS, DateTime, When, days_from_civil};
 use super::read::{Expr, Op};
 use super::{FUNCTIONS, MAX_DEPTH, usage_text};
-use crate::{Highlight, Marks, Span};
+use crate::{Highlight, Ink, Marks, Span};
 
 /// A formula's value.
 #[derive(Clone, Debug, PartialEq)]
@@ -540,7 +540,7 @@ fn style(spans: &mut [Span], how: &str, on: bool) {
             "c" | "code" => m.code = on,
             _ => match how.strip_suffix("_background") {
                 Some(c) => m.highlight = on.then(|| Highlight::from_name(c)),
-                None => {}
+                None => m.ink = if on { Ink::from_name(how).or(m.ink) } else { m.ink.filter(|_| Ink::from_name(how).is_none()) },
             },
         }
     }

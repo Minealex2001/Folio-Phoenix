@@ -37,6 +37,7 @@ fun Phone.key(e: KeyEvent): Boolean {
         shift -> when (code) {
             KeyEvent.KEYCODE_T -> go { if (writes) catching = true }
             KeyEvent.KEYCODE_H -> mark("==")
+            KeyEvent.KEYCODE_L -> if (l == null || l.row.kind == "code") false else go { p.paint(l, true, PageState.lastInk) }
             KeyEvent.KEYCODE_S -> mark("~~")
             KeyEvent.KEYCODE_Z -> if (p != null && p.writable) { p.undo(true); true } else false
             KeyEvent.KEYCODE_TAB -> go { slideTab(-1) }

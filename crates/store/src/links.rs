@@ -459,7 +459,12 @@ fn snippet_around(plain: &[char], pos: usize) -> String {
         }
     }
     let mut s = s.trim_end().to_string();
-    for m in ["**", "~~", "`", "<u>", "</u>"] {
+    if s.contains("={") {
+        for name in folio_core::Ink::ALL.map(folio_core::Ink::id) {
+            s = s.replace(&format!("~={{{name}}}"), "").replace(&format!("=={{{name}}}"), "");
+        }
+    }
+    for m in ["**", "~~", "=~", "==", "`", "<u>", "</u>"] {
         if s.contains(m) {
             s = s.replace(m, "");
         }

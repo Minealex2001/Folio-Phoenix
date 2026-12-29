@@ -207,6 +207,7 @@ impl Copy {
                 }
                 let mut marks = Marks { bold: on("bold"), italic: on("italic"), strike: on("strikethrough"), code: on("code"), ..Marks::default() };
                 marks.highlight = a["color"].as_str().and_then(|c| c.strip_suffix("_background")).map(Highlight::from_name);
+                marks.ink = a["color"].as_str().and_then(folio_core::Ink::from_name);
                 let href = t["href"].as_str().filter(|h| !h.is_empty());
                 marks.underline = on("underline") && href.is_none();
                 let page = t["mention"].get(t["mention"]["type"].as_str().unwrap_or("")).and_then(|m| m["id"].as_str()).filter(|_| t["mention"]["type"] != "user");

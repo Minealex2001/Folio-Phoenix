@@ -130,6 +130,7 @@ fn a_word_document() {
         r#"<w:p><w:hyperlink r:id="web"><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>web</w:t></w:r></w:hyperlink><w:hyperlink r:id="bad"><w:r><w:t xml:space="preserve"> mal</w:t></w:r></w:hyperlink></w:p>"#.into(),
         r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>HYPERLINK "https://b.es"</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>campo</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve"> fin</w:t></w:r></w:p>"#.into(),
         r#"<w:p><w:ins><w:r><w:t>nuevo</w:t></w:r></w:ins><w:del><w:r><w:delText>viejo</w:delText></w:r></w:del></w:p>"#.into(),
+        r#"<w:p><w:r><w:rPr><w:color w:val="C00000"/></w:rPr><w:t>rojo</w:t></w:r><w:r><w:rPr><w:color w:val="auto"/></w:rPr><w:t xml:space="preserve"> no </w:t></w:r><w:r><w:rPr><w:color w:val="1F1F1F"/></w:rPr><w:t xml:space="preserve">ni este </w:t></w:r><w:r><w:rPr><w:color w:val="0070C0"/><w:highlight w:val="red"/></w:rPr><w:t>azul</w:t></w:r><w:hyperlink r:id="web"><w:r><w:rPr><w:color w:val="0563C1"/></w:rPr><w:t>web</w:t></w:r></w:hyperlink></w:p>"#.into(),
         p("Lista", "a"),
         p("Lista2", "aa"),
         r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>b</w:t></w:r></w:p>"#.into(),
@@ -145,7 +146,7 @@ fn a_word_document() {
         g.short("El título"),
         [
             "h1: Uno", "h3: Cinco", "paragraph: Es **negrita** no =={green}verde==\n2*3 H₂[1]", "paragraph: [web](https://a.es/?a=1&b=2) mal", "paragraph: [campo](https://b.es) fin",
-            "paragraph: nuevo", "bullet: a", ">bullet: aa", ">numbered: b", "paragraph: sin", "todo-: falta", "todo+: hecho", "todo+: casilla", "quote: cita", "code: if a {\n\tb", "divider: ", "paragraph: [1] Al [pie](https://pie.es)",
+            "paragraph: nuevo", "paragraph: ~={red}rojo=~ no ni este =={red}~={blue}azul=~==[web](https://a.es/?a=1&b=2)", "bullet: a", ">bullet: aa", ">numbered: b", "paragraph: sin", "todo-: falta", "todo+: hecho", "todo+: casilla", "quote: cita", "code: if a {\n\tb", "divider: ", "paragraph: [1] Al [pie](https://pie.es)",
             "toggle: Comentarios (1)", ">paragraph: **Ana** · 2026-01-02\n¿Seguro?"
         ],
         "{}", g.told()

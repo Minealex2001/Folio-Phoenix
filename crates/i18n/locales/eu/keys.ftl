@@ -19,6 +19,7 @@ keys-new-page = Orri berria
 keys-task = Kaptura azkarra
 keys-quill = Quill
 keys-highlight = Nabarmendu
+keys-ink = Letraren kolorea
 keys-bold = Lodia
 keys-italic = Etzana
 keys-code = Kodea

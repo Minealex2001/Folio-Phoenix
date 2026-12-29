@@ -59,7 +59,9 @@ pub struct Pal {
     pub strong: Hsla,
     pub border_subtle: Hsla,
     /// Behind highlighted text, per colour.
-    pub marks: [Hsla; 5],
+    pub marks: [Hsla; 9],
+    /// Letters in a colour.
+    pub inks: [Hsla; 9],
 }
 
 impl Pal {
@@ -88,6 +90,7 @@ impl Pal {
             strong: t.text_strong,
             border_subtle: t.border_subtle,
             marks: t.highlighters,
+            inks: t.inks,
         }
     }
 }
@@ -659,7 +662,7 @@ fn md_runs(src: &str, code: bool, base: &gpui::Font, color: Hsla, struck: bool, 
             f.family = pal.mono.clone();
         }
         let link = sp.link.is_some();
-        let c = if link { pal.accent } else { color };
+        let c = sp.marks.ink.map_or(if link { pal.accent } else { color }, |i| crate::theme::ink(&pal.inks, i));
         let underline = (link || sp.marks.underline).then(|| gpui::UnderlineStyle { thickness: px(1.), color: Some(alpha(c, 0.45)), wavy: false });
         let st = if sp.marks.strike { Some(gpui::StrikethroughStyle { thickness: px(1.), color: Some(c) }) } else { strike };
         let bg = if sp.marks.code { Some(alpha(pal.text, 0.08)) } else { sp.marks.highlight.map(|h| crate::theme::mark(&pal.marks, h)) };

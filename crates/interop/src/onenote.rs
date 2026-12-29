@@ -459,10 +459,11 @@ impl Writer<'_> {
                     let marks = Marks { bold: style.bold(), italic: style.italic(), underline: style.underline() && link.is_none(), strike: style.strikethrough(), highlight: style.highlight().map(|c| match c {
                             onenote_parser::property::common::ColorRef::Manual { r, g, b } => folio_core::Highlight::nearest(r, g, b),
                             onenote_parser::property::common::ColorRef::Auto => folio_core::Highlight::Yellow,
+                        }), ink: style.font_color().filter(|_| link.is_none()).and_then(|c| match c {
+                            // (a grey is what OneNote gives its own small texts)
+                            onenote_parser::property::common::ColorRef::Manual { r, g, b } if r.max(g).max(b) - r.min(g).min(b) >= 48 => folio_core::Ink::nearest(r, g, b),
+                            _ => None,
                         }), ..Marks::default() };
-                    if style.font_color().is_some() {
-                        self.notes.add(&tr!("store-import-note-onenote-colors"), Some(title));
-                    }
                     match out.last_mut() {
                         Some(last) if last.marks == marks && last.link == link => last.text.push_str(&text),
                         _ => out.push(Span { text, marks, link }),

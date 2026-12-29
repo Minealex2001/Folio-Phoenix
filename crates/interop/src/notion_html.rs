@@ -5,7 +5,7 @@
 //!
 //! What is still written in the file but not in the page (the styles, the text for debugging of a database) is left.
 
-use folio_core::{Highlight, Marks, Span};
+use folio_core::{Highlight, Ink, Marks, Span};
 use folio_i18n::tr;
 use htmd::node::{Node, NodeType};
 use serde_json::{Map, Value, json};
@@ -238,8 +238,6 @@ pub(crate) fn appearance(color: &str, extra: &mut Map<String, Value>) {
     };
     let role = match name {
         "default" | "" => return,
-        "pink" => Some("tertiary"),
-        "brown" => Some("warning"),
         n => canon(n),
     };
     let a = if bg { Appearance::default().with_bg(role) } else { Appearance::default().with_text(role) };
@@ -528,8 +526,8 @@ impl Body {
                 let color = n.attr("data-notion-highlight").map(|c| c.to_string()).or_else(|| n.attr("class").and_then(|c| c.split_whitespace().find_map(|x| x.strip_prefix("highlight-").map(str::to_string))));
                 match color.as_deref() {
                     Some(b) if b.ends_with("_background") => c.marks.highlight = Some(Highlight::from_name(b.trim_end_matches("_background"))),
-                    Some(k) if k != "default" => self.notes.add(&tr!("store-import-note-notion-colors"), Some(&self.title)),
-                    _ => {}
+                    Some(k) => c.marks.ink = Ink::from_name(k).or(c.marks.ink),
+                    None => {}
                 }
                 self.kids(n, &c);
             }

@@ -1,7 +1,7 @@
 //! `spans_to_inline` is the inverse of `parse_inline`: the store keeps block text as CRDT text plus
 //! marks and writes it back with it, so the round trip must be exact.
 
-use folio_core::{Highlight, Marks, Span, merge_spans, parse_inline, spans_to_inline};
+use folio_core::{Highlight, Ink, Marks, Span, merge_spans, parse_inline, spans_to_inline};
 use proptest::prelude::*;
 
 /// Formatting on whitespace has no reliable Markdown spelling: a highlighted space alone
@@ -28,19 +28,20 @@ fn without_blank_marks(spans: &[Span]) -> Vec<Span> {
 fn text_strategy() -> impl Strategy<Value = String> {
     // Letters, spaces and every character the inline grammar gives a meaning to.
     let pieces = prop::sample::select(vec![
-        "a", "b", "c", " ", "*", "**", "_", "`", "~~", "==", "=={green}", "[", "]", "(", ")", "](", "<u>", "</u>", "\\", "\\(",
+        "a", "b", "c", " ", "*", "**", "_", "`", "~~", "==", "=={green}", "~={red}", "~={blue}", "=~", "[", "]", "(", ")", "](", "<u>", "</u>", "\\", "\\(",
         "\\)", "x^2", "folio://open/p1", "https://e.com/a_b", "\n", "é", "{", "}", "!",
     ]);
     prop::collection::vec(pieces, 0..24).prop_map(|v| v.concat())
 }
 
 fn marks_strategy() -> impl Strategy<Value = Marks> {
-    (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>(), prop::option::of(0usize..5)).prop_map(|(bold, italic, strike, underline, hl)| Marks {
+    (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>(), prop::option::of(0..Highlight::ALL.len()), prop::option::of(0..Ink::ALL.len())).prop_map(|(bold, italic, strike, underline, hl, ink)| Marks {
         bold,
         italic,
         strike,
         underline,
         highlight: hl.map(|i| Highlight::ALL[i]),
+        ink: ink.map(|i| Ink::ALL[i]),
         code: false,
         math: false,
     })

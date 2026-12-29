@@ -45,8 +45,8 @@ configurable, «+» que se abre en Tarea y Página, paleta al tirar hacia abajo 
 Una tarea con hora (o con «Recordarme») avisa a su hora con la app cerrada, y al tocar el aviso se abre su página. Lo que aún no tiene
 pantalla se enseña con su nombre y no se puede cambiar.
 
-**Sin hacer:** iOS entero. Lo que falta no se enseña. Los cinco colores del menú de un bloque son
-los del resaltado. Color, fondo y tamaño del bloque: «Apariencia», en el menú del bloque.
+**Sin hacer:** iOS entero. Lo que falta no se enseña. Los nueve colores del menú de un bloque son
+los del resaltado; los de lo seleccionado (letra y resaltado), en la barra del editor, en «Color de letra». Color, fondo y tamaño del bloque: «Apariencia», en el menú del bloque.
 
 ## Inicio
 

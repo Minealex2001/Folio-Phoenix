@@ -47,6 +47,7 @@ fn plain(md: &str) -> String {
     let mut lists: Lists = Vec::new();
     let mut links: Vec<(String, usize)> = Vec::new();
     let mut html = false;
+    let md = &crate::inline::without_inks(md);
     for e in Parser::new_ext(md, opts) {
         match e {
             Event::Start(Tag::HtmlBlock) => html = true,

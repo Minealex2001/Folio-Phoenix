@@ -1034,7 +1034,7 @@ No cuenta en los totales de arriba.
 | Importar OneNote | Hecho | Desde sus archivos, sin internet |
 | Importar Word, Google Keep y Trello | Hecho | Keep y Trello, sin una exportación real; `docs/PLAN_IMPORTAR.md` |
 | Lienzo con tarjetas de página, de enlace y de archivo, y grupos | Hecho | |
-| Resaltado de texto en cinco colores | Hecho | |
+| Color de letra y resaltado de texto en nueve colores | Hecho | Los de Notion; sin probar a mano |
 | Enlaces a un bloque | Hecho | |
 | Secciones por libreta | Hecho | Como los teamspaces de Notion |
 | Ajustes por libreta | Hecho | |

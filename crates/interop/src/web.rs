@@ -436,7 +436,7 @@ mod tests {
         meeting.extra.insert("meetingNoteTitle".into(), "Reunión".into());
         meeting.extra.insert("meetingNoteSummary".into(), serde_json::json!({ "narrative": "Se decidió." }));
         meeting.extra.insert("url".into(), "attachments/audio.wav".into());
-        let mut deep = b("bullet", "con ==marca== y `code`");
+        let mut deep = b("bullet", "con ==marca== y `code` =={purple}~={red}rojo=~==");
         deep.depth = 2;
         let mut chart = folio_core::database::Database::with_chart();
         let (tag, amount) = (chart.properties[1].id.clone(), chart.properties[2].id.clone());
@@ -462,7 +462,7 @@ mod tests {
         assert_eq!((r.manifest.pages.len(), r.manifest.pages[1].parent, r.manifest.author.as_deref()), (2, Some(0), Some("Ana")));
         assert_eq!(r.manifest.pages[0].toc[0].text, "Plan & más");
         let h = shown(&r, 0);
-        for there in ["P:Día 1", "no a Secreta", "F:image/png", "F:image/svg+xml", "hl-yellow", "class=\"li d2\"", "Se decidió.", "class=\"chart drawn\"", "Ocio &amp; más · 12 · 100", "https://e.org/?a=1&amp;b=2", "mal"] {
+        for there in ["P:Día 1", "no a Secreta", "F:image/png", "F:image/svg+xml", "hl-yellow", "<mark class=\"hl-purple\"><span class=\"ink-red\">rojo</span></mark>", "class=\"li d2\"", "Se decidió.", "class=\"chart drawn\"", "Ocio &amp; más · 12 · 100", "https://e.org/?a=1&amp;b=2", "mal"] {
             assert!(h.contains(there), "{there}: {h}");
         }
         let whole = serde_json::to_string(&r.manifest).unwrap() + &r.files.iter().filter_map(|d| if let Data::Bytes(b) = d { Some(String::from_utf8_lossy(b).into_owned()) } else { None }).collect::<String>();

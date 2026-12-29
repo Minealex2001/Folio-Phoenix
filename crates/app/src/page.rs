@@ -155,6 +155,7 @@ pub enum Format {
     Code,
     /// `==text==` and its colours; `None` is the button (the last colour, or off).
     Highlight(Option<crate::markup::HighlightOp>),
+    Ink(crate::markup::InkOp),
     Link,
     /// Inline formula `\( … \)`.
     Math,
@@ -865,6 +866,7 @@ impl PageView {
             Format::Italic => e.toggle("*", window, cx),
             Format::Code => e.toggle("`", window, cx),
             Format::Highlight(op) => e.highlight(op.unwrap_or(crate::markup::HighlightOp::Toggle(crate::editor::last_highlight())), window, cx),
+            Format::Ink(op) => e.ink(op, window, cx),
             Format::Link => e.insert_link(window, cx),
             Format::Math => e.toggle_math(window, cx),
         });

@@ -268,7 +268,7 @@ internal fun tintOf(role: String): Color? = when (role) {
     "error" -> colors.danger
     "success" -> colors.accent
     "warning" -> colors.warning
-    else -> null
+    else -> inkOf(role, colors)
 }
 
 /** And that of what is behind them. */
@@ -276,7 +276,7 @@ internal fun tintOf(role: String): Color? = when (role) {
 internal fun groundOf(role: String): Color? = when (role) {
     "surface", "subtle" -> colors.surface
     "primary" -> colors.accentSoft
-    else -> tintOf(role)?.copy(alpha = .16f)
+    else -> markerOf(role, colors)?.copy(alpha = .5f) ?: tintOf(role)?.copy(alpha = .16f)
 }
 
 @Composable
@@ -434,7 +434,35 @@ internal fun open(phone: Phone, link: String) {
     }
 }
 
-val MARKER = mapOf("yellow" to Color(0xFFE8C84A), "green" to Color(0xFF7DBE6E), "blue" to Color(0xFF6FA8DC), "pink" to Color(0xFFE08BB0), "orange" to Color(0xFFE5A05C))
+/** The colours of letters and those of the highlighter, those of `crates/ui/src/tokens.rs`: over light and over dark. */
+private val INKS = linkedMapOf(
+    "gray" to (Color(0xFF66645F) to Color(0xFFA8A9A0)),
+    "brown" to (Color(0xFF87573F) to Color(0xFFCFA48C)),
+    "orange" to (Color(0xFFA04D08) to Color(0xFFE8A068)),
+    "yellow" to (Color(0xFF7F5C0A) to Color(0xFFDCBB62)),
+    "green" to (Color(0xFF356F4A) to Color(0xFF8CC496)),
+    "blue" to (Color(0xFF256893) to Color(0xFF88B9E6)),
+    "purple" to (Color(0xFF7C4F9D) to Color(0xFFC0A2EA)),
+    "pink" to (Color(0xFFA83A74) to Color(0xFFE895C1)),
+    "red" to (Color(0xFFB63430) to Color(0xFFF09088)),
+)
+private val MARKERS = linkedMapOf(
+    "yellow" to (Color(0xFFFBE98A) to Color(0xFF5C4E12)),
+    "green" to (Color(0xFFC8EDB4) to Color(0xFF2E4B29)),
+    "pink" to (Color(0xFFF8C8E2) to Color(0xFF582A47)),
+    "blue" to (Color(0xFFC6DAFA) to Color(0xFF24405F)),
+    "orange" to (Color(0xFFFBCFA0) to Color(0xFF5E3719)),
+    "gray" to (Color(0xFFDEDCD5) to Color(0xFF3D3E39)),
+    "brown" to (Color(0xFFE8D3C4) to Color(0xFF4A372B)),
+    "purple" to (Color(0xFFDFD0F5) to Color(0xFF412F5C)),
+    "red" to (Color(0xFFFAC5BF) to Color(0xFF5F2A28)),
+)
+val INK_IDS = INKS.keys.toList()
+val MARKER_IDS = MARKERS.keys.toList()
+private fun Map<String, Pair<Color, Color>>.over(id: String, c: Colors) = this[id]?.let { if (c.content.red < .5f) it.second else it.first }
+
+fun inkOf(id: String, c: Colors): Color? = INKS.over(id, c)
+fun markerOf(id: String, c: Colors): Color? = MARKERS.over(id, c)
 
 /** Folio's inline Markdown, as it looks. */
 @Composable
@@ -449,8 +477,8 @@ fun rich(text: String, onLink: ((String) -> Unit)? = null): AnnotatedString {
                     fontWeight = if (p.bold) FontWeight.Bold else null,
                     fontStyle = if (p.italic) FontStyle.Italic else null,
                     fontFamily = if (p.code) mono else null,
-                    background = if (p.code) c.chip else p.highlight?.let { (MARKER[it] ?: Color(0xFFE8C84A)).copy(alpha = .32f) } ?: Color.Unspecified,
-                    color = if (p.link != null) c.accent else Color.Unspecified,
+                    background = if (p.code) c.chip else p.highlight?.let { markerOf(it, c) ?: markerOf("yellow", c) } ?: Color.Unspecified,
+                    color = p.ink?.let { inkOf(it, c) } ?: if (p.link != null) c.accent else Color.Unspecified,
                     textDecoration = if (lines.isEmpty()) null else TextDecoration.combine(lines),
                 )
                 if (p.math) { withStyle(SpanStyle(fontFamily = mono)) { appendInlineContent("math:${p.text}", p.text) }; continue }

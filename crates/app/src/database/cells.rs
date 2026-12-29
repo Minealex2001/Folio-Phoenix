@@ -80,7 +80,7 @@ pub fn cell_view(t: &Tokens, db: &Database, row: &Row, p: &Property, ctx: Ctx, w
         PropType::Text | PropType::AiGenerated => {
             // Links (web addresses, page mentions) read as links; Ctrl+click opens them.
             let spans = folio_core::parse_inline(&value::display(&v));
-            if !spans.iter().any(|s| s.link.is_some()) {
+            if !spans.iter().any(|s| s.link.is_some() || s.marks.ink.is_some() || s.marks.highlight.is_some()) {
                 return text(spans.into_iter().map(|s| s.text).collect());
             }
             rich(t, spans, t.text, wrap).into_any_element()
@@ -135,6 +135,12 @@ fn rich(t: &Tokens, spans: Vec<folio_core::Span>, color: gpui::Hsla, wrap: bool)
         }
         if sp.marks.strike {
             h.strikethrough = Some(gpui::StrikethroughStyle { thickness: px(1.), color: None });
+        }
+        if let Some(i) = sp.marks.ink {
+            h.color = Some(crate::theme::ink(&t.inks, i));
+        }
+        if let Some(i) = sp.marks.highlight {
+            h.background_color = Some(crate::theme::mark(&t.highlighters, i));
         }
         if h != Default::default() && at < plain.len() {
             hl.push((at..plain.len(), h));

@@ -1,7 +1,7 @@
 //! Folio's Markdown-inline subset parser. Never panics; unbalanced markers
 //! stay literal.
 
-use crate::{Highlight, Marks, Span};
+use crate::{Highlight, Ink, Marks, Span};
 
 const MAX_DEPTH: usize = 32;
 
@@ -81,7 +81,7 @@ pub(crate) fn find_math_close(chars: &[char], i: usize, end: usize) -> Option<us
 }
 
 /// If `i` starts an inline formula, an escape or a code span, the index just past it.
-fn skip_special(chars: &[char], i: usize, end: usize) -> Option<usize> {
+pub(crate) fn skip_special(chars: &[char], i: usize, end: usize) -> Option<usize> {
     match chars[i] {
         '\\' if find_math_close(chars, i, end).is_some() => find_math_close(chars, i, end),
         '\\' if i + 1 < end && is_punct(chars[i + 1]) => Some(i + 2),
@@ -156,10 +156,61 @@ pub fn highlight_open(chars: &[char], i: usize, end: usize) -> Option<(usize, cr
     (inner < end && !chars[inner].is_whitespace()).then_some((inner, colour))
 }
 
-fn find_pair_close(chars: &[char], from: usize, end: usize, c: char) -> Option<usize> {
+/// For `~=` at `i`: where the coloured text starts (after `~={name}`) and its colour, if the name is
+/// one of the nine and what follows is not a space.
+pub fn ink_open(chars: &[char], i: usize, end: usize) -> Option<(usize, Ink)> {
+    if i + 3 >= end || chars[i] != '~' || chars[i + 1] != '=' || chars[i + 2] != '{' {
+        return None;
+    }
+    let name: String = chars[i + 3..end].iter().take_while(|c| c.is_ascii_lowercase()).take(16).collect();
+    let inner = i + 4 + name.len();
+    let ink = Ink::ALL.into_iter().find(|x| x.id() == name)?;
+    (inner < end && chars[inner - 1] == '}' && !chars[inner].is_whitespace()).then_some((inner, ink))
+}
+
+/// Where the `=~` that closes a colour opened just before `from` begins. A colour holds no other, so
+/// the search ends at the next `~={name}`. In a run of an even number of `=` before the `~`
+/// (`==a==~~b~~`) those are the end of a highlight, unless nothing better comes (`~={red}a==~`).
+pub fn find_ink_close(chars: &[char], from: usize, end: usize) -> Option<usize> {
     let mut j = from;
+    let mut maybe = None;
     while j < end {
         if let Some(next) = skip_special(chars, j, end) {
+            j = next;
+            continue;
+        }
+        if chars[j] == '=' {
+            let n = run_len(chars, j, end, '=');
+            let at = j + n - 1;
+            if at + 1 < end && chars[at + 1] == '~' && at > from && !chars[at - 1].is_whitespace() {
+                if n % 2 == 1 {
+                    return Some(at);
+                }
+                maybe = maybe.or(Some(at));
+            }
+            j += n;
+            continue;
+        }
+        if ink_open(chars, j, end).is_some() {
+            break;
+        }
+        j += 1;
+    }
+    maybe
+}
+
+/// If `i` starts a whole coloured text `~={name}…=~`, the index just past it.
+pub fn skip_ink(chars: &[char], i: usize, end: usize) -> Option<usize> {
+    let (inner, _) = ink_open(chars, i, end)?;
+    Some(find_ink_close(chars, inner, end)? + 2)
+}
+
+/// Where the pair `cc` closes. A coloured text is skipped whole: its `=~` next to a `~~` or a `==`
+/// is not that pair.
+pub(crate) fn find_pair_close(chars: &[char], from: usize, end: usize, c: char) -> Option<usize> {
+    let mut j = from;
+    while j < end {
+        if let Some(next) = skip_special(chars, j, end).or_else(|| skip_ink(chars, j, end)) {
             j = next;
             continue;
         }
@@ -187,7 +238,7 @@ fn find_u_close(chars: &[char], from: usize, end: usize) -> Option<usize> {
 }
 
 /// For `[` at `i`: (label_end, url_text_start, url_text_end, after).
-fn find_link(chars: &[char], i: usize, end: usize) -> Option<(usize, usize, usize, usize)> {
+pub(crate) fn find_link(chars: &[char], i: usize, end: usize) -> Option<(usize, usize, usize, usize)> {
     let mut depth = 0usize;
     let mut j = i + 1;
     let mut close = None;
@@ -366,6 +417,19 @@ fn parse_range(
                     let mut m = marks;
                     m.strike = true;
                     parse_range(chars, i + 2, cs, m, link.clone(), out, depth + 1);
+                    i = cs + 2;
+                } else {
+                    lit.push('~');
+                    i += 1;
+                }
+            }
+            '~' if ink_open(chars, i, end).is_some() => {
+                let close = ink_open(chars, i, end).and_then(|(inner, ink)| Some((inner, ink, find_ink_close(chars, inner, end)?)));
+                if let Some((inner, ink, cs)) = close {
+                    flush!();
+                    let mut m = marks;
+                    m.ink = Some(ink);
+                    parse_range(chars, inner, cs, m, link.clone(), out, depth + 1);
                     i = cs + 2;
                 } else {
                     lit.push('~');
@@ -598,7 +662,7 @@ fn choose(spans: &[Span]) -> (Vec<Span>, Spelling) {
         &|m: &mut Marks| if m.bold || m.strike { m.italic = false },
         // All italic.
         &|m: &mut Marks| m.italic = false,
-        // All emphasis (bold, italic, strike); highlight, underline, code, maths and links stay.
+        // All emphasis (bold, italic, strike); highlight, colour, underline, code, maths and links stay.
         &|m: &mut Marks| { m.italic = false; m.bold = false; m.strike = false },
     ];
     for f in steps {
@@ -613,7 +677,7 @@ fn choose(spans: &[Span]) -> (Vec<Span>, Spelling) {
 }
 
 fn common(a: &Marks, b: &Marks) -> Marks {
-    Marks { bold: a.bold && b.bold, italic: a.italic && b.italic, strike: a.strike && b.strike, underline: a.underline && b.underline, highlight: if a.highlight == b.highlight { a.highlight } else { None }, code: false, math: false }
+    Marks { bold: a.bold && b.bold, italic: a.italic && b.italic, strike: a.strike && b.strike, underline: a.underline && b.underline, highlight: if a.highlight == b.highlight { a.highlight } else { None }, ink: if a.ink == b.ink { a.ink } else { None }, code: false, math: false }
 }
 
 fn shift_spaces(spans: &[Span]) -> Vec<Span> {
@@ -669,6 +733,7 @@ enum M {
     Italic,
     Strike,
     Mark(Highlight),
+    Letters(Ink),
     Under,
 }
 
@@ -678,12 +743,13 @@ fn has(m: &Marks, k: M) -> bool {
         M::Italic => m.italic,
         M::Strike => m.strike,
         M::Mark(h) => m.highlight == Some(h),
+        M::Letters(i) => m.ink == Some(i),
         M::Under => m.underline,
     }
 }
 
 fn marks_of(m: &Marks) -> impl Iterator<Item = M> + '_ {
-    [Some(M::Bold), Some(M::Italic), Some(M::Strike), m.highlight.map(M::Mark), Some(M::Under)].into_iter().flatten().filter(|k| has(m, *k))
+    [Some(M::Bold), Some(M::Italic), Some(M::Strike), m.highlight.map(M::Mark), m.ink.map(M::Letters), Some(M::Under)].into_iter().flatten().filter(|k| has(m, *k))
 }
 
 /// `md`: for a Markdown file (see [`to_markdown`]).
@@ -697,6 +763,7 @@ fn open(k: M, md: bool, delim: char) -> String {
             format!("<mark style=\"background: #{r:02X}{g:02X}{b:02X}A6;\">")
         }
         M::Mark(h) => h.opener(),
+        M::Letters(i) => i.opener(),
         M::Under => "<u>".into(),
     }
 }
@@ -706,6 +773,7 @@ fn close(k: M, md: bool, delim: char) -> String {
         M::Under => "</u>".into(),
         M::Mark(h) if md && h != Highlight::Yellow => "</mark>".into(),
         M::Mark(_) => "==".into(),
+        M::Letters(_) => "=~".into(),
         other => open(other, md, delim),
     }
 }
@@ -878,6 +946,53 @@ mod tests {
     }
 
     #[test]
+    fn letter_colours() {
+        use crate::Highlight as H;
+        let runs = |t: &str| parse(t).into_iter().map(|s| (s.text, s.marks.ink)).collect::<Vec<_>>();
+        for i in Ink::ALL {
+            let t = format!("a {}x **y**=~ b", i.opener());
+            let s = parse(&t);
+            assert_eq!(s.iter().filter(|s| s.marks.ink == Some(i)).map(|s| s.text.as_str()).collect::<String>(), "x y", "{t}");
+            assert_eq!(spans_to_inline(&s), t);
+            let (r, g, b) = i.rgb();
+            assert_eq!((Ink::nearest(r, g, b), Ink::from_name(i.id())), (Some(i), Some(i)), "{t}");
+        }
+        // No name, another name, a space inside, no end: text.
+        for t in ["~=a=~", "~={violeta}a=~", "~={red} a=~", "~={red}a =~", "~={red}a", "~={red}=~", "a ~= b =~"] {
+            assert_eq!(runs(t), [(t.to_string(), None)]);
+            assert_eq!(spans_to_inline(&parse(t)), t);
+        }
+        // Text that looks like a colour is written escaped and reads back as text.
+        let lit = [Span { text: "~={red}a=~".into(), marks: Marks::default(), link: None }];
+        assert_eq!(parse(&spans_to_inline(&lit)), lit);
+        // Next to and inside the marks that share its characters.
+        let red = Some(Ink::Red);
+        for (t, strike, hl) in [
+            ("~={red}~~a~~=~", true, None),
+            ("~~~={red}a=~~~", true, None),
+            ("~={red}==a===~", false, Some(H::Yellow)),
+            ("==~={red}a=~==", false, Some(H::Yellow)),
+            ("=={green}~={red}~~a~~=~==", true, Some(H::Green)),
+        ] {
+            let s = parse(t);
+            assert_eq!(s, [Span { text: "a".into(), marks: Marks { ink: red, strike, highlight: hl, ..Default::default() }, link: None }], "{t}");
+            assert_eq!(parse(&spans_to_inline(&s)), s, "{t}");
+        }
+        assert_eq!(runs("~={red}a=~~={blue}b=~~~c~~"), [("a".into(), red), ("b".into(), Some(Ink::Blue)), ("c".into(), None)]);
+        assert_eq!(runs("~={red}==a==~~b~~=~"), [("a".into(), red), ("b".into(), red)]);
+        assert_eq!(runs("~={red}a==~"), [("a=".into(), red)]);
+        assert_eq!(runs("~={red}`=~`=~")[0], ("=~".into(), red));
+        // Colours of other applications: black, white and near black are no colour.
+        assert_eq!(Ink::from_css("#000000"), None);
+        assert_eq!(Ink::from_css("#1F1F1F"), None);
+        assert_eq!(Ink::from_css("#FFFFFF"), None);
+        assert_eq!(Ink::from_css("#808080"), Some(Ink::Gray));
+        for (c, i) in [("#FF0000", Ink::Red), ("#0070C0", Ink::Blue), ("#00B050", Ink::Green), ("#7030A0", Ink::Purple), ("#ED7D31", Ink::Orange), ("#FFC000", Ink::Yellow)] {
+            assert_eq!(Ink::from_css(c), Some(i), "{c}");
+        }
+    }
+
+    #[test]
     fn highlight_pairs() {
         let s = parse("a ==hola **x**== b");
         let hl: String = s.iter().filter(|s| s.marks.highlight.is_some()).map(|s| s.text.as_str()).collect();
@@ -897,12 +1012,17 @@ mod tests {
         use crate::Highlight as H;
         assert_eq!(H::from_css("#FFF3A3A6"), Some(H::Yellow));
         assert_eq!(H::from_css("#BBFABBA6;"), Some(H::Green));
-        assert_eq!(H::from_css("#FF5582"), Some(H::Pink));
+        assert_eq!(H::from_css("#FF5582"), Some(H::Red));
         assert_eq!(H::from_css("#ABF7F7A6"), Some(H::Blue));
         assert_eq!(H::from_css("rgba(255, 184, 108, 0.6)"), Some(H::Orange));
-        assert_eq!(H::from_css("#CACFD9"), Some(H::Yellow));
+        assert_eq!(H::from_css("#CACFD9"), Some(H::Gray));
         assert_eq!(H::from_css("#006400"), Some(H::Green));
+        assert_eq!(H::from_css("#8B4513"), Some(H::Brown));
         assert_eq!(H::from_css("nope"), None);
+        for h in H::ALL {
+            let (r, g, b) = h.rgb();
+            assert_eq!((H::nearest(r, g, b), H::from_name(h.id())), (h, h));
+        }
         // Comparisons and unbalanced pairs stay literal.
         for t in ["a == b", "x ==y", "== y==", "a ==b ==", "`==c==`"] {
             assert!(parse(t).iter().all(|s| s.marks.highlight.is_none()), "{t}");

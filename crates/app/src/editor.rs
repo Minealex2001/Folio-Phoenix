@@ -66,6 +66,7 @@ actions!(
         ToggleCode,
         ToggleStrike,
         ToggleHighlight,
+        ToggleInk,
         Copy,
         Cut,
         Paste,
@@ -86,6 +87,19 @@ pub fn last_highlight() -> folio_core::Highlight {
 fn set_last_highlight(h: folio_core::Highlight) {
     let i = folio_core::Highlight::ALL.iter().position(|x| *x == h).unwrap_or(0);
     LAST_HIGHLIGHT.store(i as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The colour the shortcut of the letters uses: the last one picked (red at first).
+static LAST_INK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(8);
+
+pub fn last_ink() -> folio_core::Ink {
+    let i = LAST_INK.load(std::sync::atomic::Ordering::Relaxed) as usize;
+    folio_core::Ink::ALL.get(i).copied().unwrap_or(folio_core::Ink::Red)
+}
+
+fn set_last_ink(i: folio_core::Ink) {
+    let at = folio_core::Ink::ALL.iter().position(|x| *x == i).unwrap_or(0);
+    LAST_INK.store(at as u8, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn bind_keys(cx: &mut App) {
@@ -1223,6 +1237,10 @@ impl TextEditor {
         self.highlight(markup::HighlightOp::Toggle(last_highlight()), window, cx);
     }
 
+    fn toggle_ink(&mut self, _: &ToggleInk, window: &mut Window, cx: &mut Context<Self>) {
+        self.ink(markup::InkOp::Toggle(last_ink()), window, cx);
+    }
+
     /// Highlight, recolour or un-highlight the selection (the «Resaltar» button, its colours and the
     /// shortcut). A colour used becomes the button's colour.
     pub fn highlight(&mut self, op: markup::HighlightOp, window: &mut Window, cx: &mut Context<Self>) {
@@ -1236,8 +1254,28 @@ impl TextEditor {
         if let markup::HighlightOp::Set(h) | markup::HighlightOp::Toggle(h) = op {
             set_last_highlight(h);
         }
+        let done = folio_core::paint(&self.content, self.selected_range.clone(), op);
+        self.painted(done, window, cx);
+    }
+
+    /// The same for the colour of the letters.
+    pub fn ink(&mut self, op: markup::InkOp, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
+        if self.code.is_some() {
+            return;
+        }
+        if let markup::InkOp::Set(i) | markup::InkOp::Toggle(i) = op {
+            set_last_ink(i);
+        }
+        let done = folio_core::paint(&self.content, self.selected_range.clone(), op);
+        self.painted(done, window, cx);
+    }
+
+    fn painted(&mut self, (new_text, sel): (String, Range<usize>), window: &mut Window, cx: &mut Context<Self>) {
         let before = self.selected_range.clone();
-        let (new_text, sel) = markup::highlight(&self.content, before.clone(), op);
         if new_text == self.content {
             return;
         }
@@ -1250,7 +1288,12 @@ impl TextEditor {
 
     /// The colour of the highlight the selection is in.
     pub fn highlight_here(&self) -> Option<folio_core::Highlight> {
-        markup::highlight_at(&self.content, self.selected_range.clone())
+        folio_core::paint_at(&self.content, self.selected_range.clone())
+    }
+
+    /// The colour of the letters the selection is in.
+    pub fn ink_here(&self) -> Option<folio_core::Ink> {
+        folio_core::paint_at(&self.content, self.selected_range.clone())
     }
 
     fn duplicate_block(&mut self, _: &DuplicateBlock, _: &mut Window, cx: &mut Context<Self>) {
@@ -1693,6 +1736,7 @@ impl Render for TextEditor {
             .on_action(cx.listener(Self::toggle_code))
             .on_action(cx.listener(Self::toggle_strike))
             .on_action(cx.listener(Self::toggle_highlight))
+            .on_action(cx.listener(Self::toggle_ink))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
@@ -1767,7 +1811,9 @@ struct RunStyle {
     link: Hsla,
     code_bg: Hsla,
     /// Highlight colours, in `Highlight::ALL` order.
-    marks: [Hsla; 5],
+    marks: [Hsla; 9],
+    /// Letter colours, in `Ink::ALL` order.
+    inks: [Hsla; 9],
     /// The wavy line under a formula that does not draw.
     error: Hsla,
     mono: SharedString,
@@ -1785,6 +1831,7 @@ impl RunStyle {
             link: theme.link,
             code_bg: theme.inline_code_bg,
             marks: theme.marks,
+            inks: theme.inks,
             error: theme.error,
             mono: theme.mono.clone(),
             tok_colors: [
@@ -1844,6 +1891,9 @@ impl RunStyle {
                         color: Some(self.link),
                         wavy: false,
                     });
+                }
+                if let Some(i) = m.ink.filter(|_| !seg.chip) {
+                    color = crate::theme::ink(&self.inks, i);
                 }
                 if m.underline {
                     underline = Some(UnderlineStyle {
@@ -2355,7 +2405,8 @@ mod tests {
             marker: gpui::white(),
             link: gpui::red(),
             code_bg: gpui::blue(),
-            marks: [gpui::yellow(); 5],
+            marks: [gpui::yellow(); 9],
+            inks: [gpui::green(); 9],
             error: gpui::red(),
             mono: "Mono".into(),
             tok_colors: [gpui::red(); 7],

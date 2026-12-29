@@ -13,6 +13,7 @@ pub mod canvas;
 pub mod emoji;
 pub mod extensions;
 mod inline;
+mod paint;
 pub mod meeting;
 mod queue;
 pub mod heard;
@@ -22,7 +23,8 @@ pub mod webdav;
 mod vault;
 mod write;
 
-pub use inline::highlight_open;
+pub use inline::{find_ink_close, highlight_open, ink_open, skip_ink};
+pub use paint::{Paint, PaintOp, paint, paint_at, paint_whole};
 pub use queue::{SaveError, SaveQueue, SaveQueueOptions};
 pub use write::{
     ReadOnlyVault, TreeRepairReport, blocks_to_jsonl, page_meta_to_canonical_json,
@@ -117,6 +119,8 @@ pub struct Marks {
     pub underline: bool,
     /// Highlighted, in one of the highlighter colours (see [`Highlight`]).
     pub highlight: Option<Highlight>,
+    /// The colour of the letters (see [`Ink`]).
+    pub ink: Option<Ink>,
     /// Inline maths `\( … \)`: the span's text is the whole source, delimiters included (never
     /// merged with a neighbour, so each formula is one span).
     pub math: bool,
@@ -134,10 +138,25 @@ pub enum Highlight {
     Pink,
     Blue,
     Orange,
+    Gray,
+    Brown,
+    Purple,
+    Red,
 }
 
 impl Highlight {
-    pub const ALL: [Highlight; 5] = [Highlight::Yellow, Highlight::Green, Highlight::Pink, Highlight::Blue, Highlight::Orange];
+    /// The first five are the ones of always; the rest complete Notion's palette.
+    pub const ALL: [Highlight; 9] = [
+        Highlight::Yellow,
+        Highlight::Green,
+        Highlight::Pink,
+        Highlight::Blue,
+        Highlight::Orange,
+        Highlight::Gray,
+        Highlight::Brown,
+        Highlight::Purple,
+        Highlight::Red,
+    ];
 
     /// The name written in `=={name}`.
     pub fn id(self) -> &'static str {
@@ -147,6 +166,10 @@ impl Highlight {
             Highlight::Pink => "pink",
             Highlight::Blue => "blue",
             Highlight::Orange => "orange",
+            Highlight::Gray => "gray",
+            Highlight::Brown => "brown",
+            Highlight::Purple => "purple",
+            Highlight::Red => "red",
         }
     }
 
@@ -155,15 +178,20 @@ impl Highlight {
     pub fn from_name(name: &str) -> Highlight {
         match name.trim().to_ascii_lowercase().as_str() {
             "green" | "teal" | "lime" => Highlight::Green,
-            "pink" | "red" | "purple" | "magenta" => Highlight::Pink,
+            "pink" | "magenta" => Highlight::Pink,
             "blue" | "cyan" => Highlight::Blue,
-            "orange" | "brown" => Highlight::Orange,
+            "orange" => Highlight::Orange,
+            "gray" | "grey" => Highlight::Gray,
+            "brown" => Highlight::Brown,
+            "purple" | "violet" | "lavender" => Highlight::Purple,
+            "red" => Highlight::Red,
             _ => Highlight::Yellow,
         }
     }
 
     /// The colour written in exports: the default palette of Obsidian's Highlightr plugin (its
-    /// `settingsData.ts`), which writes `<mark style="background: #RRGGBBA6;">`.
+    /// `settingsData.ts`), which writes `<mark style="background: #RRGGBBA6;">`. It has no brown: that
+    /// one is Folio's.
     pub fn rgb(self) -> (u8, u8, u8) {
         match self {
             Highlight::Yellow => (0xFF, 0xF3, 0xA3),
@@ -171,44 +199,32 @@ impl Highlight {
             Highlight::Pink => (0xFF, 0xB8, 0xEB),
             Highlight::Blue => (0xAD, 0xCC, 0xFF),
             Highlight::Orange => (0xFF, 0xB8, 0x6C),
+            Highlight::Gray => (0xCA, 0xCF, 0xD9),
+            Highlight::Brown => (0xD8, 0xB8, 0x9A),
+            Highlight::Purple => (0xD2, 0xB3, 0xFF),
+            Highlight::Red => (0xFF, 0x55, 0x82),
         }
     }
 
-    /// The closest of the five to an RGB colour, by hue (so a dark green is still green); greys are yellow.
+    /// The closest one to an RGB colour, by hue (so a dark green is still green); greys are gray and
+    /// a dull or dark orange, brown.
     pub fn nearest(r: u8, g: u8, b: u8) -> Highlight {
-        fn hue(r: u8, g: u8, b: u8) -> Option<f32> {
-            let (r, g, b) = (r as f32 / 255., g as f32 / 255., b as f32 / 255.);
-            let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
-            let d = mx - mn;
-            if d < 0.08 {
-                return None;
-            }
-            let h = if mx == r { ((g - b) / d).rem_euclid(6.) } else if mx == g { (b - r) / d + 2. } else { (r - g) / d + 4. };
-            Some(h * 60.)
+        let Some((h, dull)) = hue(r, g, b) else { return Highlight::Gray };
+        if dull && (12. ..50.).contains(&h) {
+            return Highlight::Brown;
         }
-        let Some(h) = hue(r, g, b) else { return Highlight::Yellow };
         let dist = |x: Highlight| {
             let (r, g, b) = x.rgb();
-            let d = (h - hue(r, g, b).unwrap_or(0.)).abs();
+            let d = (h - hue(r, g, b).map_or(0., |(h, _)| h)).abs();
             d.min(360. - d)
         };
-        Highlight::ALL.into_iter().min_by(|x, y| dist(*x).total_cmp(&dist(*y))).unwrap_or_default()
+        let known = Highlight::ALL.into_iter().filter(|x| !matches!(x, Highlight::Gray | Highlight::Brown));
+        known.min_by(|x, y| dist(*x).total_cmp(&dist(*y))).unwrap_or_default()
     }
 
-    /// `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(…)` / `rgba(…)`: the nearest of the five, if it reads.
+    /// `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(…)` / `rgba(…)`: the nearest one, if it reads.
     pub fn from_css(css: &str) -> Option<Highlight> {
-        let c = css.trim().trim_end_matches(';').trim();
-        if let Some(hex) = c.strip_prefix('#') {
-            let v: Vec<u8> = match hex.len() {
-                3 | 4 => hex.chars().take(3).map(|ch| ch.to_digit(16).map(|d| (d * 17) as u8)).collect::<Option<_>>()?,
-                6 | 8 => (0..3).map(|i| hex.get(i * 2..i * 2 + 2).and_then(|x| u8::from_str_radix(x, 16).ok())).collect::<Option<_>>()?,
-                _ => return None,
-            };
-            return Some(Highlight::nearest(v[0], v[1], v[2]));
-        }
-        let inner = c.strip_prefix("rgba(").or_else(|| c.strip_prefix("rgb("))?.strip_suffix(')')?;
-        let v: Vec<u8> = inner.split(',').take(3).map(|n| n.trim().parse::<f32>().ok().map(|f| f.clamp(0., 255.) as u8)).collect::<Option<_>>()?;
-        (v.len() == 3).then(|| Highlight::nearest(v[0], v[1], v[2]))
+        css_rgb(css).map(|(r, g, b)| Highlight::nearest(r, g, b))
     }
 
     /// The opening marker in block text: `==` or `=={name}`.
@@ -218,6 +234,125 @@ impl Highlight {
             other => format!("=={{{}}}", other.id()),
         }
     }
+}
+
+/// Colour of the letters: Notion's nine. Stored in block text as `~={red}text=~` (the syntax of
+/// Obsidian's «Fast Text Color» plugin); the name is mandatory and one of the nine, anything else
+/// stays text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Ink {
+    Gray,
+    Brown,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+    Pink,
+    Red,
+}
+
+impl Ink {
+    pub const ALL: [Ink; 9] = [Ink::Gray, Ink::Brown, Ink::Orange, Ink::Yellow, Ink::Green, Ink::Blue, Ink::Purple, Ink::Pink, Ink::Red];
+
+    /// The name written in `~={name}`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Ink::Gray => "gray",
+            Ink::Brown => "brown",
+            Ink::Orange => "orange",
+            Ink::Yellow => "yellow",
+            Ink::Green => "green",
+            Ink::Blue => "blue",
+            Ink::Purple => "purple",
+            Ink::Pink => "pink",
+            Ink::Red => "red",
+        }
+    }
+
+    /// By name: exactly the nine (and `grey`). Notion's `default`, black or anything else is no ink.
+    pub fn from_name(name: &str) -> Option<Ink> {
+        let n = name.trim().to_ascii_lowercase();
+        if n == "grey" {
+            return Some(Ink::Gray);
+        }
+        Ink::ALL.into_iter().find(|i| i.id() == n)
+    }
+
+    /// The colour on a white page (exports, the light theme): Notion's, darkened until it reads
+    /// with a contrast of 4.5:1, also on a block with a background.
+    pub fn rgb(self) -> (u8, u8, u8) {
+        match self {
+            Ink::Gray => (0x66, 0x64, 0x5F),
+            Ink::Brown => (0x87, 0x57, 0x3F),
+            Ink::Orange => (0xA0, 0x4D, 0x08),
+            Ink::Yellow => (0x7F, 0x5C, 0x0A),
+            Ink::Green => (0x35, 0x6F, 0x4A),
+            Ink::Blue => (0x25, 0x68, 0x93),
+            Ink::Purple => (0x7C, 0x4F, 0x9D),
+            Ink::Pink => (0xA8, 0x3A, 0x74),
+            Ink::Red => (0xB6, 0x34, 0x30),
+        }
+    }
+
+    /// The closest one to the colour of a text of another application, by hue; `None` for black,
+    /// white and greys that are only an almost black text.
+    pub fn nearest(r: u8, g: u8, b: u8) -> Option<Ink> {
+        let Some((h, dull)) = hue(r, g, b) else {
+            return (0x50..=0xC8).contains(&r).then_some(Ink::Gray);
+        };
+        if r.max(g).max(b) < 0x38 {
+            return None;
+        }
+        Some(match h {
+            h if !(12. ..345.).contains(&h) => Ink::Red,
+            h if h < 40. && dull => Ink::Brown,
+            h if h < 40. => Ink::Orange,
+            h if h < 70. => Ink::Yellow,
+            h if h < 175. => Ink::Green,
+            h if h < 255. => Ink::Blue,
+            h if h < 295. => Ink::Purple,
+            _ => Ink::Pink,
+        })
+    }
+
+    /// `#RRGGBB`, `rgb(…)`…: the nearest one, if it reads and is a colour.
+    pub fn from_css(css: &str) -> Option<Ink> {
+        css_rgb(css).and_then(|(r, g, b)| Ink::nearest(r, g, b))
+    }
+
+    /// The opening marker in block text, `~={name}`. The closing one is always `=~`.
+    pub fn opener(self) -> String {
+        format!("~={{{}}}", self.id())
+    }
+}
+
+/// Hue in degrees and whether the colour is dull (pale brown) or dark; `None` for a grey.
+fn hue(r: u8, g: u8, b: u8) -> Option<(f32, bool)> {
+    let (r, g, b) = (r as f32 / 255., g as f32 / 255., b as f32 / 255.);
+    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+    let d = mx - mn;
+    if d < 0.08 {
+        return None;
+    }
+    let h = if mx == r { ((g - b) / d).rem_euclid(6.) } else if mx == g { (b - r) / d + 2. } else { (r - g) / d + 4. };
+    Some((h * 60., mx < 0.9 && (d / mx < 0.6 || mx < 0.6)))
+}
+
+/// `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(…)` / `rgba(…)`.
+fn css_rgb(css: &str) -> Option<(u8, u8, u8)> {
+    let c = css.trim().trim_end_matches(';').trim();
+    if let Some(hex) = c.strip_prefix('#') {
+        let v: Vec<u8> = match hex.len() {
+            3 | 4 => hex.chars().take(3).map(|ch| ch.to_digit(16).map(|d| (d * 17) as u8)).collect::<Option<_>>()?,
+            6 | 8 => (0..3).map(|i| hex.get(i * 2..i * 2 + 2).and_then(|x| u8::from_str_radix(x, 16).ok())).collect::<Option<_>>()?,
+            _ => return None,
+        };
+        return Some((v[0], v[1], v[2]));
+    }
+    let inner = c.strip_prefix("rgba(").or_else(|| c.strip_prefix("rgb("))?.strip_suffix(')')?;
+    let v: Vec<u8> = inner.split(',').take(3).map(|n| n.trim().parse::<f32>().ok().map(|f| f.clamp(0., 255.) as u8)).collect::<Option<_>>()?;
+    (v.len() == 3).then(|| (v[0], v[1], v[2]))
 }
 
 /// A run of plain text with uniform formatting.
@@ -268,7 +403,7 @@ impl Vault {
 
 /// Parse Folio's Markdown-inline subset into formatted runs:
 /// `**bold**`, `*italic*` / `_italic_`, `` `code` ``, `~~strike~~`,
-/// `<u>underline</u>`, `==highlight==` / `=={green}highlight==`, `[label](url)`. Unbalanced markers stay literal.
+/// `<u>underline</u>`, `==highlight==` / `=={green}highlight==`, `~={red}coloured letters=~`, `[label](url)`. Unbalanced markers stay literal.
 pub fn parse_inline(text: &str) -> Vec<Span> {
     inline::parse(text)
 }
