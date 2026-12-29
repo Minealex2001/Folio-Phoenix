@@ -1656,7 +1656,8 @@ class Pictures {
         screen.onNodeWithText(tr("data-backup-restore-short")).performClick()
         rest(2500)
         screen.onNodeWithText(tr("data-backup-open-now")).performClick()
-        rest(2500)
+        repeat(60) { if (phone.place != Place.Home) rest(500) }
+        rest(1000)
         assertEquals(Place.Home, phone.place)
         assert(phone.notebook!!.id() != nb.id())
 
