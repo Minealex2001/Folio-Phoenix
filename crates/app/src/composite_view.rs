@@ -1811,6 +1811,6 @@ mod tests {
     fn pasted_blocks_fit_a_column() {
         let b = |k: &str| Block { id: "x".into(), kind: k.into(), text: "t".into(), depth: 2, checked: None, extra: Default::default() };
         let got = column_paste(&[b("paragraph"), b("toggle"), b("image"), b("kanban")]);
-        assert_eq!(got.iter().map(|b| (b.kind.as_str(), b.depth)).collect::<Vec<_>>(), [("paragraph", 0), ("paragraph", 0)]);
+        assert_eq!(got.iter().map(|b| (b.kind.as_str(), b.depth)).collect::<Vec<_>>(), [("paragraph", 0), ("paragraph", 0), ("image", 0)]);
     }
 }

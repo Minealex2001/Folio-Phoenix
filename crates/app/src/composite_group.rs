@@ -133,7 +133,16 @@ mod tests {
         assert_eq!(c.columns.iter().map(|c| c.blocks.len()).collect::<Vec<_>>(), [2, 2, 1]);
         assert_eq!(c.columns[2].blocks[0].text, "");
         assert!(group_plan(&sel[..2], 3, &mut ids()).is_none(), "fewer blocks than columns");
-        assert!(group_plan(&[b("paragraph", "x"), b("image", "y")], 2, &mut ids()).is_none(), "a picture does not go in a column");
+        assert!(group_plan(&[b("paragraph", "x"), b("database", "y")], 2, &mut ids()).is_none(), "a table does not go in a column");
+    }
+
+    #[test]
+    fn a_picture_goes_into_a_column_and_back_whole() {
+        let mut pic = b("image", "pie");
+        pic.extra.insert("url".into(), "attachments/a.png".into());
+        let c = group_plan(&[b("paragraph", "x"), pic.clone()], 2, &mut ids()).unwrap();
+        let back = ungroup_blocks(&c.encode()).unwrap();
+        assert_eq!((back[1].kind.as_str(), back[1].text.as_str(), &back[1].extra["url"]), ("image", "pie", &pic.extra["url"]));
     }
 
     #[test]
