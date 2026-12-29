@@ -1255,6 +1255,7 @@ impl QuillHub {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .gap(t.space_1_5)
                                     .child(Button::new(SharedString::from(format!("{prefix}-warn-ok")), tr!("quillui-memory-warn-send", provider = p.label())).sm().primary().on_click(cx.listener(move |this, _, _, cx| this.memory_switch(kind, true, true, cx))))
                                     .child(Button::new(SharedString::from(format!("{prefix}-warn-no")), folio_i18n::tr_static!("common-cancel")).sm().ghost().on_click(cx.listener(|this, _, _, cx| {

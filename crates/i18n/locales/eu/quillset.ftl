@@ -753,6 +753,7 @@ quillset-meet-summary-done = Quillek bileraren laburpena idatzi du.
 quillset-meet-questions-off = Bilera bati buruzko galderak itzalita daude Ezarpenak › Quill atalean.
 # La memoria con un modelo de la nube.
 quillset-tasks-memory-sent = Koaderno honetan aldatzen dena bere kabuz bidaltzen da hona: { $name }.
+quillset-memset-not-allowed = Ez du ikasten: iturri batek ere ez du hona bidaltzeko baimenik: { $name }.
 quillset-memset-learning-cloud = Quillek { $name } erabiliz ikasten du: piztutako iturrietan aldatzen dena bidaltzen dio.
 quillset-consent-title-learn = Ikasi aurretik: { $name }
 quillset-consent-l1-title = { $what } ({ $nb })

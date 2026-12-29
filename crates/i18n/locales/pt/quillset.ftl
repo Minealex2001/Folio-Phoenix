@@ -753,6 +753,7 @@ quillset-meet-summary-done = O Quill escreveu o resumo da reunião.
 quillset-meet-questions-off = As perguntas sobre uma reunião estão desativadas em Configurações › Quill.
 # La memoria con un modelo de la nube.
 quillset-tasks-memory-sent = O que muda neste caderno é enviado sozinho para { $name }.
+quillset-memset-not-allowed = Não aprende: nenhuma fonte tem permissão para ser enviada para { $name }.
 quillset-memset-learning-cloud = Quill aprende com { $name }: envia o que muda nas fontes ligadas.
 quillset-consent-title-learn = Antes de aprender com { $name }
 quillset-consent-l1-title = { $what } de { $nb }

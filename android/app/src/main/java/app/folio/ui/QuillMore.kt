@@ -275,7 +275,7 @@ fun MemoryScreen(phone: Phone) {
                 }
                 w.trouble?.let { Text(trOf("quillui-memory-learn-trouble", "error" to it), Modifier.padding(6.dp, 8.dp, 6.dp, 0.dp), colors.warning, style = MaterialTheme.typography.bodySmall) }
                 val by = w.by
-                Text(if (by == null) tr("mobile-quill-learns-none") else trOf("mobile-quill-learns-here", "name" to by.name), Modifier.padding(6.dp, 8.dp, 6.dp, 0.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+                Text(if (by == null) tr("mobile-quill-learns-none") else if (!w.chats && !w.pages && !w.meetings) trOf("quillset-memset-not-allowed", "name" to by.name) else trOf("mobile-quill-learns-here", "name" to by.name), Modifier.padding(6.dp, 8.dp, 6.dp, 0.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
                 TextBtn(tr("quillset-tasks-section"), Modifier.padding(bottom = 40.dp)) { phone.go(Place.QuillTasks) }
             }
         }
