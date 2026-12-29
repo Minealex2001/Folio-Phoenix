@@ -23,8 +23,9 @@ macro_rules! names {
     };
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PropType {
+    #[default]
     Text,
     Number,
     Select,
@@ -474,6 +475,8 @@ pub struct View {
     pub panel: Vec<super::panel::Tile>,
     /// What it asks, if it is a form (new: `form`).
     pub form: super::form::Form,
+    /// The places a map shows (new: `mapPropertyId`).
+    pub map_by: Option<String>,
     pub filter: Option<Group>,
     pub visible: Vec<String>,
     pub sorts: Vec<SortSpec>,
@@ -511,6 +514,7 @@ impl View {
             chart: Default::default(),
             panel: Vec::new(),
             form: Default::default(),
+            map_by: None,
             filter: None,
             visible: Vec::new(),
             sorts: Vec::new(),
@@ -742,6 +746,7 @@ const VIEW_KEYS: &[&str] = &[
     "chart",
     "tiles",
     "form",
+    "mapPropertyId",
     "filter",
     "filters",
     "visiblePropertyIds",
@@ -807,6 +812,7 @@ impl View {
             chart: m.get("chart").and_then(Value::as_object).map(super::chart::Chart::from_json).unwrap_or_default(),
             panel: super::panel::Tile::all_from(m.get("tiles")),
             form: super::form::Form::from_json(m.get("form")),
+            map_by: s_opt(m, "mapPropertyId"),
             filter,
             visible: strings(m, "visiblePropertyIds"),
             sorts: m.get("sorts").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_object).map(SortSpec::from_json).collect()).unwrap_or_default(),
@@ -839,6 +845,7 @@ impl View {
         if self.timeline_zoom != Zoom::Week {
             m.insert("timelineZoom".into(), self.timeline_zoom.stored().into());
         }
+        opt(&mut m, "mapPropertyId", &self.map_by);
         opt(&mut m, "rowsBy", &self.rows_by);
         if self.rows_step != super::chart::Step::Month {
             m.insert("rowsStep".into(), self.rows_step.stored().into());

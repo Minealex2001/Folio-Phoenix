@@ -3,7 +3,7 @@
 
 use folio_i18n::tr;
 use folio_core::database::value::{DateTime, months_long};
-use folio_core::database::{row_day, view_rows};
+use folio_core::database::{row_days, view_rows};
 use folio_ui::{Icon, IconName, Tokens, mix};
 use gpui::{AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, ParentElement, SharedString, Styled, canvas, div, prelude::*, px};
 use serde_json::Value;
@@ -56,8 +56,9 @@ impl DatabaseView {
         let mut by_day: std::collections::HashMap<i64, Vec<usize>> = Default::default();
         let mut undated = 0;
         for &ri in &rows {
-            match row_day(db, &db.rows[ri], &prop.id, self.ctx) {
-                Some(d) => by_day.entry(d).or_default().push(ri),
+            match row_days(db, &db.rows[ri], &prop.id, self.ctx) {
+                // (each of its days that is seen)
+                Some((a, b)) => (a.max(start)..=b.min(start + weeks * 7 - 1)).for_each(|d| by_day.entry(d).or_default().push(ri)),
                 None => undated += 1,
             }
         }
@@ -183,7 +184,7 @@ impl DatabaseView {
         let dragging = self.drag.as_ref().is_some_and(|d| d.row == row.id);
         let color = ui::tint(t, ri);
         div()
-            .id(SharedString::from(format!("db-ev-{}", row.id)))
+            .id(SharedString::from(format!("db-ev-{}-{day}", row.id)))
             .flex_none()
             .h(px(20.))
             .px(t.space_1_5)

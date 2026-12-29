@@ -47,6 +47,9 @@ pub fn parse_human_date(s: &str) -> Option<String> {
     if s.is_empty() {
         return None;
     }
+    if let Some(w) = super::value::When::parse(s).filter(|w| w.end.is_some()) {
+        return Some(w.iso());
+    }
     if let Some(d) = parse_date(s) {
         return Some(if d.ms_of_day() == 0 && s.len() <= 10 { d.iso_date() } else { d.iso()[..16].to_string() });
     }

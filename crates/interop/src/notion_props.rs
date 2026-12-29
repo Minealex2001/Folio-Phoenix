@@ -41,11 +41,11 @@ const PEOPLE: &[&str] = &[
 /// Names of Notion's status column (its default name in English and Spanish).
 const STATUS: &[&str] = &["status", "estado"];
 
-fn is_people(name: &str) -> bool {
+pub(crate) fn is_people(name: &str) -> bool {
     PEOPLE.contains(&name.trim().to_lowercase().as_str())
 }
 
-fn is_status(name: &str) -> bool {
+pub(crate) fn is_status(name: &str) -> bool {
     STATUS.contains(&name.trim().to_lowercase().as_str())
 }
 
@@ -154,7 +154,7 @@ fn date_of(s: &str, dmy: bool) -> Option<(String, bool, bool)> {
     let range = s.contains('→');
     let iso = folio_core::database::parse_human_date(s).or_else(|| slash_date(s, dmy))?;
     let start = s.split('→').next().unwrap_or("").trim();
-    let timed = iso.len() > 10 || (slash_date(s, dmy).is_some() && start.split_whitespace().count() > 1);
+    let timed = iso.contains('T') || (slash_date(s, dmy).is_some() && start.split_whitespace().count() > 1);
     Some((iso[..10].to_string(), timed, range))
 }
 

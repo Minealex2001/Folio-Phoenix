@@ -22,6 +22,7 @@ use crate::synced::SYNC_GROUP;
 pub const ROW_OF: &str = "rowOf";
 /// In the person's settings of the notebook: the names they have in its databases.
 pub const ME: &str = "people.me";
+const NOTEBOOK: &str = "settings.notebook";
 /// How far a formula can go from one database to the next.
 const STEPS: usize = 4;
 
@@ -171,6 +172,23 @@ impl Store {
         Ok(Some(db))
     }
 
+    /// This name, in the databases of the notebook, is the person's own.
+    pub fn add_me(&mut self, name: &str) -> Result<()> {
+        let mut names = me(&self.conn)?;
+        if names.iter().any(|n| n == name) {
+            return Ok(());
+        }
+        names.insert(0, name.to_string());
+        let mut v = self.kv_get(NOTEBOOK)?.and_then(|v| serde_json::from_slice::<Value>(&v).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        v[ME] = json!(names);
+        self.kv_set(NOTEBOOK, v.to_string().as_bytes())
+    }
+
+    /// The names the person has in the databases of the notebook.
+    pub fn me(&self) -> Result<Vec<String>> {
+        me(&self.conn)
+    }
+
     /// Every database of the notebook, once each, by name.
     pub fn databases(&self) -> Result<Vec<DatabaseRef>> {
         let mut st = self.conn.prepare_cached(
@@ -205,6 +223,18 @@ impl Store {
         self.update_block_fields(page, block, &BlockPatch { extra: Some(extra), ..Default::default() })?;
         self.synced.insert(page.to_string());
         Ok(group)
+    }
+
+    /// Make the other side of the relation `prop` of the database `own` with `key`: a column there, called `name`, that says
+    /// the same. Its id, for the relation to say it too. `from`: the database `own`, as it is now.
+    pub fn reflect(&mut self, key: &str, own: &str, from: &Database, prop: &str, name: &str, now_ms: i64, who: Option<&str>) -> Result<String> {
+        let mut id = String::new();
+        self.change_database(key, now_ms, who, |db| {
+            id = db.reflect(from, own, prop, name);
+            true
+        })?;
+        anyhow::ensure!(!id.is_empty(), "the database is gone");
+        Ok(id)
     }
 
     /// The row a page is of.

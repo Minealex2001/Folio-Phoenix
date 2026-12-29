@@ -2,7 +2,7 @@
 
 use folio_core::Block;
 use folio_core::database::chart::{self, Chart, Figures, Ink, Paint, Scene, Shape, Side};
-use folio_core::database::{Ctx, Database, ViewType, place_in, view_rows};
+use folio_core::database::{Ctx, ViewType, view_rows};
 
 /// A chart to put in a page: in CSS pixels, with what it says for who does not see it.
 pub struct Drawn {
@@ -14,7 +14,7 @@ pub struct Drawn {
 
 /// Whether the view shown is a chart with something to draw: with nothing, what is written is its rows.
 pub fn is_chart(b: &Block) -> bool {
-    b.text.contains("\"chart\"") && drawn(b, 680.).is_some()
+    (b.text.contains("\"chart\"") || b.text.contains("\"map\"")) && drawn(b, 680.).is_some()
 }
 
 /// `None`: it is not a database, or it does not show a chart (or it has nothing to draw).
@@ -22,8 +22,11 @@ pub fn drawn(b: &Block, width: f32) -> Option<Drawn> {
     if b.kind != "database" {
         return None;
     }
-    let db = Database::parse_in(&b.text, place_in(&b.extra))?;
+    let db = crate::table::read(b)?;
     let v = db.active_view();
+    if v.ty == ViewType::Map {
+        return crate::map::drawn(&db, width);
+    }
     if v.ty != ViewType::Chart {
         return None;
     }
@@ -42,7 +45,7 @@ fn alt(f: &Figures, c: &Chart) -> String {
     format!("{}: {}{}{}", f.says, f.say(f.total), if each.is_empty() { "" } else { ". " }, each.join("; "))
 }
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
@@ -114,6 +117,7 @@ pub fn png(d: &Drawn, scale: f32) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use folio_core::database::Database;
 
     #[test]
     fn a_chart_is_drawn_and_says_what_it_shows() {

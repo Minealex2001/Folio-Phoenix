@@ -46,6 +46,10 @@ pub fn prop_icon(ty: PropType) -> IconName {
         PropType::Rollup => IconName::Layers,
         PropType::Formula => IconName::Code,
         PropType::AiGenerated => IconName::Sparkles,
+        PropType::Person | PropType::CreatedBy | PropType::EditedBy => IconName::User,
+        PropType::Place => IconName::MapPin,
+        PropType::CreatedTime | PropType::EditedTime => IconName::Clock,
+        PropType::Id => IconName::Hash,
     }
 }
 
@@ -59,7 +63,14 @@ pub fn view_icon(ty: ViewType) -> IconName {
         ViewType::Timeline => IconName::Clock,
         ViewType::Chart => IconName::ChartPie,
         ViewType::Panel => IconName::LayoutDashboard,
+        ViewType::Form => IconName::ListChecks,
+        ViewType::Map => IconName::MapPin,
     }
+}
+
+/// Someone, in small.
+pub fn face(t: &Tokens, name: &str) -> AnyElement {
+    folio_ui::prelude::Avatar::new(name.to_string()).size(folio_ui::prelude::ControlSize::Sm).diameter(t.icon_md + px(3.)).into_any_element()
 }
 
 /// One of a few choices side by side.

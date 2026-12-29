@@ -3,12 +3,11 @@
 //! files). Text typed in a popover is kept when it closes.
 
 use folio_i18n::tr;
-use folio_core::database::{Condition, Database, FilterOp, Group, Logic, PropType, rollup_ops, SortSpec, ViewType, Zoom, formula, value};
+use folio_core::database::{Condition, Database, FilterOp, Group, Logic, PropType, SortSpec, ViewType, Zoom, filter, formula, value};
 use folio_ui::{Icon, IconName, Tokens, mix};
 use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, SharedString, Styled, Window, div, point, prelude::*, px};
 use serde_json::Value;
 
-use super::cells;
 use super::ui;
 use super::view::{DatabaseView, Pop, Sub};
 use crate::field::FieldEvent;
@@ -56,7 +55,7 @@ impl DatabaseView {
             .into_any_element()
     }
 
-    fn icon_btn(&self, t: &Tokens, id: String, icon: IconName, act: Act, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn icon_btn(&self, t: &Tokens, id: String, icon: IconName, act: Act, cx: &Context<Self>) -> AnyElement {
         folio_ui::tap(SharedString::from(id))
             .flex_none()
             .size(t.control_sm)
@@ -75,7 +74,7 @@ impl DatabaseView {
             .into_any_element()
     }
 
-    fn note(&self, t: &Tokens, text: &str) -> AnyElement {
+    pub(super) fn note(&self, t: &Tokens, text: &str) -> AnyElement {
         div().px(t.space_2).py(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(text.to_string())).into_any_element()
     }
 
@@ -94,6 +93,9 @@ impl DatabaseView {
             Pop::Property(p) => {
                 if let Some(p) = db.property(p) {
                     self.field("prop-name", &p.name, &tr!("editor-db-ui-name"), true, window, cx);
+                    if p.ty == PropType::Id {
+                        self.field("prop-unit", p.unit.as_deref().unwrap_or(""), "TAREA", false, window, cx);
+                    }
                     if p.ty == PropType::Number {
                         self.field("prop-unit", p.unit.as_deref().unwrap_or(""), &tr!("editor-db-ui-unit-hint"), false, window, cx);
                     }
@@ -114,6 +116,10 @@ impl DatabaseView {
                             }
                             self.field("opt-new", "", &tr!("editor-db-ui-new-option-and-enter"), true, window, cx);
                         }
+                        PropType::Relation | PropType::Rollup => {
+                            self.failed = None;
+                            self.list_databases(cx);
+                        }
                         _ => {}
                     }
                 }
@@ -123,6 +129,7 @@ impl DatabaseView {
             }
             Pop::Date { row, prop } => {
                 let cur = db.row(row).and_then(|r| r.values.get(prop)).map(value::display).unwrap_or_default();
+                self.pick_end = false;
                 let day = value::parse_date(&cur).map(|d| d.day()).unwrap_or_else(|| crate::clock::Clock::now().today());
                 let (y, m, _) = value::civil_from_days(day);
                 self.pick_month = (y, m);
@@ -130,6 +137,10 @@ impl DatabaseView {
             }
             Pop::Relation { .. } => {
                 self.field("rel-search", "", &tr!("editor-db-ui-search-rows"), true, window, cx);
+            }
+            Pop::Person { .. } => {
+                self.failed = None;
+                self.field("person-search", "", &tr!("editor-db-ui-search-or-add-someone"), true, window, cx);
             }
             Pop::Files { .. } => {
                 self.field("file-new", "", &tr!("editor-db-ui-path-or-link-and-enter"), true, window, cx);
@@ -187,6 +198,13 @@ impl DatabaseView {
                     });
                 }
                 self.commit_option_names(&id, cx);
+            }
+            Pop::Date { row, prop } => {
+                for key in ["time-from", "time-to"] {
+                    if let Some(text) = self.field_text(key, cx) {
+                        self.time_typed(row, prop, key, &text, cx);
+                    }
+                }
             }
             _ => {}
         }
@@ -278,30 +296,36 @@ impl DatabaseView {
             }
             "date-text" if submit => {
                 if let Pop::Date { row, prop } = &pop {
-                    let t = text.trim();
-                    let today = crate::clock::Clock::now().today();
-                    let iso = if t.is_empty() {
-                        Some(String::new())
-                    } else if value::parse_date(t).is_some() {
-                        Some(t.to_string())
-                    } else {
-                        crate::dateparse::parse(t, today, &[]).due_day.map(|d| value::DateTime::from_day(d).iso_date())
-                    };
-                    match iso {
-                        Some(iso) => {
-                            let (row, prop) = (row.clone(), prop.clone());
-                            self.set_cell(&row, &prop, Value::String(iso), cx);
-                            self.close_pop(cx);
-                            window.focus(&self.focus, cx);
-                        }
-                        None => {
-                            if let Some((f, _)) = self.fields.get("date-text") {
-                                f.update(cx, |f, cx| f.fail(cx));
-                            }
-                        }
+                    self.date_typed(row, prop, text, window, cx);
+                }
+            }
+            "time-from" | "time-to" if submit => {
+                if let Pop::Date { row, prop } = &pop {
+                    if self.time_typed(row, prop, key, text, cx) {
+                        self.close_pop(cx);
+                        window.focus(&self.focus, cx);
+                    } else if let Some((f, _)) = self.fields.get(key) {
+                        f.update(cx, |f, cx| f.fail(cx));
                     }
                 }
             }
+            "person-search" if submit => {
+                if let Pop::Person { row, prop } = &pop {
+                    self.person_typed(row, prop, text, cx);
+                }
+            }
+            "place-text" if submit => {
+                if let Pop::Place { row, prop } = &pop {
+                    self.place_typed(row, prop, text, window, cx);
+                }
+            }
+            "rel-search" if submit => {
+                // The one that is left, or a new one.
+                if let Pop::Relation { row, prop } = &pop {
+                    self.linked_typed(row, prop, text, cx);
+                }
+            }
+            "person-search" | "place-text" => cx.notify(),
             "rel-search" => cx.notify(),
             "file-new" if submit => {
                 if let Pop::Files { row, prop } = &pop {
@@ -415,6 +439,9 @@ impl DatabaseView {
             Pop::Select { row, prop } => (px(260.), self.pop_select(t, row, prop, window, cx)),
             Pop::Date { row, prop } => (px(268.), self.pop_date(t, row, prop, window, cx)),
             Pop::Relation { row, prop } => (px(280.), self.pop_relation(t, row, prop, window, cx)),
+            Pop::Person { row, prop } => (px(260.), self.pop_person(t, row, prop, window, cx)),
+            Pop::Place { row, prop } => (px(280.), self.pop_place(t, row, prop, window, cx)),
+            Pop::FormAdd => (px(240.), self.pop_form_add(t, cx)),
             Pop::Files { row, prop } => (px(300.), self.pop_files(t, row, prop, window, cx)),
             Pop::Chart(what) => (px(260.), self.pop_chart(t, *what, cx)),
             Pop::ChartRows(name, rows) => (px(300.), self.pop_chart_rows(t, name, rows, cx)),
@@ -446,7 +473,7 @@ impl DatabaseView {
         out
     }
 
-    fn open_sub(&mut self, sub: Sub, at: Point<Pixels>, cx: &mut Context<Self>) {
+    pub(super) fn open_sub(&mut self, sub: Sub, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.sub = Some((sub, at));
         cx.notify();
     }
@@ -533,7 +560,12 @@ impl DatabaseView {
             ViewType::Calendar => {
                 rows.push(ui::sep(t));
                 rows.push(ui::label(t, &tr!("editor-db-ui-calendar-date")));
-                rows.extend(self.prop_choices(t, "cal", |ty| matches!(ty, PropType::Date | PropType::Formula), view.calendar_date.as_deref(), None, |v, p| v.calendar_date = p, cx));
+                rows.extend(self.prop_choices(t, "cal", |ty| ty.is_date() || ty.is_computed(), view.calendar_date.as_deref(), None, |v, p| v.calendar_date = p, cx));
+            }
+            ViewType::Map => {
+                rows.push(ui::sep(t));
+                rows.push(ui::label(t, &tr!("editor-db-ui-map-place")));
+                rows.extend(self.prop_choices(t, "map", |ty| matches!(ty, PropType::Place | PropType::Rollup | PropType::Formula), view.map_by.as_deref(), None, |v, p| v.map_by = p, cx));
             }
             ViewType::Gallery => {
                 rows.push(ui::sep(t));
@@ -556,9 +588,9 @@ impl DatabaseView {
                     }), cx));
                 }
                 rows.push(ui::label(t, &tr!("editor-db-ui-start")));
-                rows.extend(self.prop_choices(t, "ts", |ty| matches!(ty, PropType::Date | PropType::Formula), view.timeline_start.as_deref(), None, |v, p| v.timeline_start = p, cx));
+                rows.extend(self.prop_choices(t, "ts", |ty| ty.is_date() || ty.is_computed(), view.timeline_start.as_deref(), None, |v, p| v.timeline_start = p, cx));
                 rows.push(ui::label(t, &tr!("editor-db-ui-end")));
-                rows.extend(self.prop_choices(t, "te", |ty| matches!(ty, PropType::Date | PropType::Formula), view.timeline_end.as_deref(), Some(&tr!("editor-db-ui-no-end-date-one-day")), |v, p| v.timeline_end = p, cx));
+                rows.extend(self.prop_choices(t, "te", |ty| ty.is_date() || ty.is_computed(), view.timeline_end.as_deref(), Some(&tr!("editor-db-ui-no-end-date-one-day")), |v, p| v.timeline_end = p, cx));
                 rows.push(ui::label(t, &tr!("editor-db-ui-group-by")));
                 rows.extend(self.prop_choices(t, "tg", |ty| matches!(ty, PropType::Select | PropType::Checkbox | PropType::Text), view.timeline_group_by.as_deref(), Some(&tr!("editor-db-ui-no-grouping")), |v, p| v.timeline_group_by = p, cx));
             }
@@ -589,10 +621,10 @@ impl DatabaseView {
             let by = view.rows_by.as_deref().and_then(|p| self.prop(p)).map_or_else(|| tr!("editor-db-ui-no-grouping"), |p| p.name);
             rows.push(self.item(t, "db-vgroup".into(), Some(IconName::Layers), &format!("{}: {by}", tr!("editor-db-ui-group-by")), false, false, goes(Pop::Group), cx));
         }
-        if !matches!(view.ty, ViewType::Calendar | ViewType::Timeline | ViewType::Chart | ViewType::Panel) {
+        if !matches!(view.ty, ViewType::Calendar | ViewType::Timeline | ViewType::Chart | ViewType::Panel | ViewType::Form | ViewType::Map) {
             rows.push(self.item(t, "db-vwrap".into(), Some(IconName::Type), &tr!("editor-db-ui-wrap"), view.wrap, false, Box::new(|this, _, _, cx| this.set_view(cx, |v| v.wrap = !v.wrap)), cx));
         }
-        if !matches!(view.ty, ViewType::Chart | ViewType::Panel) {
+        if !matches!(view.ty, ViewType::Chart | ViewType::Panel | ViewType::Form | ViewType::Map) {
             rows.push(self.item(t, "db-vprops".into(), Some(IconName::Eye), &tr!("editor-db-ui-properties"), false, false, goes(Pop::Visible), cx));
         }
         if !inside {
@@ -644,6 +676,10 @@ impl DatabaseView {
             let unit = self.field("prop-unit", p.unit.as_deref().unwrap_or(""), &tr!("editor-db-ui-unit-hint"), false, window, cx);
             rows.push(div().flex().items_center().gap(t.space_2).pl(t.space_2).pr(t.space_1).py(t.space_0_5).text_size(t.text_sm).child(div().flex_1().text_color(t.text).child(tr!("editor-db-ui-unit"))).child(div().w(t.space_8 * 3.).child(unit)).into_any_element());
         }
+        if p.ty == PropType::Id {
+            let before = self.field("prop-unit", p.unit.as_deref().unwrap_or(""), "TAREA", false, window, cx);
+            rows.push(div().flex().items_center().gap(t.space_2).pl(t.space_2).pr(t.space_1).py(t.space_0_5).text_size(t.text_sm).child(div().flex_1().text_color(t.text).child(tr!("editor-db-ui-id-before"))).child(div().w(t.space_8 * 3.).child(before)).into_any_element());
+        }
         if matches!(p.ty, PropType::Select | PropType::MultiSelect | PropType::Formula | PropType::Rollup | PropType::Relation | PropType::AiGenerated) {
             let id = p.id.clone();
             let label = match p.ty {
@@ -685,7 +721,7 @@ impl DatabaseView {
             let id = id.clone();
             this.change(cx, |db| {
                 let vid = db.active_view().id.clone();
-                db.filter_mut(&vid).unwrap().conditions.push(Condition::new(&id, FilterOp::first_of(ty), None));
+                db.filter_mut(&vid).unwrap().conditions.push(condition(&id, ty));
                 true
             });
             this.open_pop(Pop::Filter, ev.position, window, cx);
@@ -742,7 +778,7 @@ impl DatabaseView {
                     true
                 });
                 // Selections, formulas and rollups need their settings next.
-                if matches!(ty, PropType::Select | PropType::MultiSelect | PropType::Formula | PropType::Rollup) && !new.is_empty() {
+                if matches!(ty, PropType::Select | PropType::MultiSelect | PropType::Formula | PropType::Rollup | PropType::Relation) && !new.is_empty() {
                     this.open_pop(Pop::PropConfig(new), ev.position, window, cx);
                 } else {
                     window.focus(&this.focus, cx);
@@ -826,54 +862,10 @@ impl DatabaseView {
                     wrap = wrap.child(self.append_chip(t, format!("db-ff-{name}"), &formula::usage_text(usage), format!("{call}("), cx));
                 }
                 rows.push(wrap.into_any_element());
-                rows.push(self.note(t, &tr!("editor-db-ui-no-operators-add-with-add-a-b-compar")));
+                rows.push(self.note(t, &tr!("editor-db-ui-formula-operators")));
             }
-            PropType::Rollup => {
-                let db = self.db();
-                rows.push(ui::label(t, &tr!("editor-db-ui-relation")));
-                let rels: Vec<_> = db.properties.iter().filter(|q| q.ty == PropType::Relation).cloned().collect();
-                if rels.is_empty() {
-                    rows.push(self.note(t, &tr!("editor-db-ui-add-a-relation-property-first")));
-                }
-                for q in rels {
-                    let (id, qid) = (p.id.clone(), q.id.clone());
-                    rows.push(self.item(t, format!("db-rr-{}", q.id), Some(IconName::ArrowUpRight), &q.name, p.rollup_relation.as_deref() == Some(q.id.as_str()), false, Box::new(move |this, _, _, cx| {
-                        let (id, qid) = (id.clone(), qid.clone());
-                        this.change(cx, |db| {
-                            db.property_mut(&id).unwrap().rollup_relation = Some(qid);
-                            true
-                        });
-                    }), cx));
-                }
-                rows.push(ui::label(t, &tr!("editor-db-ui-property-to-summarize")));
-                for q in db.properties.iter().filter(|q| q.ty != PropType::Rollup) {
-                    let (id, qid) = (p.id.clone(), q.id.clone());
-                    rows.push(self.item(t, format!("db-rt-{}", q.id), Some(ui::prop_icon(q.ty)), &q.name, p.rollup_target.as_deref() == Some(q.id.as_str()), false, Box::new(move |this, _, _, cx| {
-                        let (id, qid) = (id.clone(), qid.clone());
-                        this.change(cx, |db| {
-                            db.property_mut(&id).unwrap().rollup_target = Some(qid);
-                            true
-                        });
-                    }), cx));
-                }
-                rows.push(ui::label(t, &tr!("editor-db-ui-calculation")));
-                for (op, label) in rollup_ops() {
-                    let id = p.id.clone();
-                    let cur = p.rollup_op.as_deref().unwrap_or("count") == op;
-                    rows.push(self.item(t, format!("db-ro-{op}"), None, label, cur, false, Box::new(move |this, _, _, cx| {
-                        let id = id.clone();
-                        this.change(cx, |db| {
-                            db.property_mut(&id).unwrap().rollup_op = Some(op.to_string());
-                            true
-                        });
-                    }), cx));
-                }
-            }
-            PropType::Relation => {
-                rows.push(ui::label(t, &tr!("editor-db-ui-relates-to")));
-                rows.push(ui::row(t, Some(IconName::Table), &tr!("editor-db-ui-this-database"), true, false).into_any_element());
-                rows.push(self.note(t, &tr!("editor-db-ui-each-cell-links-to-other-rows-of-thi")));
-            }
+            PropType::Rollup => rows.extend(self.rollup_config(t, &p, cx)),
+            PropType::Relation => rows.extend(self.relation_config(t, &p, cx)),
             PropType::AiGenerated => {
                 rows.push(self.note(t, &tr!("editor-db-ui-its-shown-and-edited-as-text-generat")));
                 if let Some(prompt) = p.ai_prompt.as_deref().filter(|s| !s.is_empty()) {
@@ -912,7 +904,9 @@ impl DatabaseView {
                     let ins = insert.clone();
                     f.update(cx, |f, cx| {
                         let cur = f.value().to_string();
-                        let sep = if cur.is_empty() || cur.ends_with('(') || cur.ends_with(' ') { "" } else { ", " };
+                        // (after something, inside of a call, it is one more of what it takes; outside, what goes between is written)
+                        let inside = cur.matches('(').count() > cur.matches(')').count();
+                        let sep = if cur.is_empty() || cur.ends_with(['(', ' ', '.', '+', '-', '*', '/', '!']) { "" } else if inside { ", " } else { " " };
                         f.set_value(&format!("{cur}{sep}{ins}"), cx);
                         f.focus(window, cx);
                     });
@@ -993,32 +987,54 @@ impl DatabaseView {
             line = line.child(self.pill(t, format!("db-fo-{path:?}-{i}"), c.op.label(), Box::new(move |this, ev, _, cx| this.open_sub(Sub::FilterOp(pb.clone(), i), ev.position, cx)), cx));
             if c.op.takes_value() {
                 let ty = p.map(|p| p.ty).unwrap_or(PropType::Text);
-                match ty {
-                    PropType::Select | PropType::MultiSelect => {
-                        let shown = c.value.as_ref().map(value::display).filter(|s| !s.is_empty()).unwrap_or_else(|| tr!("editor-db-ui-choose").into());
-                        let pc = path.clone();
-                        line = line.child(self.pill(t, format!("db-fv-{path:?}-{i}"), &shown, Box::new(move |this, ev, _, cx| this.open_sub(Sub::FilterValue(pc.clone(), i), ev.position, cx)), cx));
-                    }
-                    PropType::Checkbox => {
-                        let on = c.value.as_ref().map(|v| value::sanitize(p.unwrap(), Some(v)) == Value::Bool(true)).unwrap_or(false);
-                        let pc = path.clone();
-                        line = line.child(self.pill(t, format!("db-fv-{path:?}-{i}"), &if on { tr!("editor-db-ui-checked") } else { tr!("editor-db-ui-unchecked") }, Box::new(move |this, _, _, cx| {
-                            let pc = pc.clone();
-                            this.change(cx, |db| {
-                                let vid = db.active_view().id.clone();
-                                let Some(c) = db.filter_mut(&vid).and_then(|g| g.at_mut(&pc)).and_then(|g| g.conditions.get_mut(i)) else { return false };
-                                c.value = Some(Value::Bool(!on));
-                                true
-                            });
-                        }), cx));
-                    }
-                    _ => {
-                        let key = format!("fv-{}-{i}", path.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("."));
-                        let init = c.value.as_ref().map(value::display).unwrap_or_default();
-                        let hint = if ty == PropType::Date { tr!("editor-db-ui-yyyy-mm-dd") } else { tr!("editor-db-ui-value") };
-                        let f = self.field(&key, &init, &hint, false, window, cx);
-                        line = line.child(div().flex_1().min_w(px(120.)).text_size(t.text_xs).child(f));
-                    }
+                let listed = p.and_then(|p| self.filter_values(p, c));
+                let now = c.value.as_ref().map(value::display).unwrap_or_default();
+                // A date of its own is written; one that moves with the day, chosen.
+                let written = listed.is_none() || ty.is_date() && c.op != FilterOp::Within && filter::moment_label(&now).is_none();
+                if let (Some(p), true) = (p, listed.is_some()) {
+                    let shown = if written { tr!("editor-db-ui-exact-date") } else { filter::value_label(&db, p, c) };
+                    let shown = if shown.is_empty() { tr!("editor-db-ui-choose") } else { shown };
+                    let pc = path.clone();
+                    line = line.child(self.pill(t, format!("db-fv-{path:?}-{i}"), &shown, Box::new(move |this, ev, _, cx| this.open_sub(Sub::FilterValue(pc.clone(), i), ev.position, cx)), cx));
+                }
+                if ty == PropType::Checkbox {
+                    let on = c.value.as_ref().map(|v| value::sanitize(p.unwrap(), Some(v)) == Value::Bool(true)).unwrap_or(false);
+                    let pc = path.clone();
+                    line = line.child(self.pill(t, format!("db-fv-{path:?}-{i}"), &if on { tr!("editor-db-ui-checked") } else { tr!("editor-db-ui-unchecked") }, Box::new(move |this, _, _, cx| {
+                        let pc = pc.clone();
+                        this.change(cx, |db| {
+                            let vid = db.active_view().id.clone();
+                            let Some(c) = db.filter_mut(&vid).and_then(|g| g.at_mut(&pc)).and_then(|g| g.conditions.get_mut(i)) else { return false };
+                            c.value = Some(Value::Bool(!on));
+                            true
+                        });
+                    }), cx));
+                } else if written {
+                    let key = format!("fv-{}-{i}", path.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("."));
+                    let hint = if ty.is_date() { tr!("editor-db-ui-yyyy-mm-dd") } else { tr!("editor-db-ui-value") };
+                    let f = self.field(&key, &now, &hint, false, window, cx);
+                    line = line.child(div().flex_1().min_w(px(110.)).text_size(t.text_xs).child(f));
+                } else {
+                    line = line.child(div().flex_1());
+                }
+                // What a rollup has is several: whether one of them, all or none.
+                if p.is_some_and(|p| p.ty == PropType::Rollup && matches!(p.rollup_op.as_deref(), Some("show_original" | "show_unique"))) {
+                    let each = c.extra.get(filter::EACH).and_then(|e| e.as_str()).unwrap_or("any").to_string();
+                    let (says, next) = match each.as_str() {
+                        "every" => (tr!("editor-db-ui-each-every"), "none"),
+                        "none" => (tr!("editor-db-ui-each-none"), "any"),
+                        _ => (tr!("editor-db-ui-each-any"), "every"),
+                    };
+                    let pc = path.clone();
+                    line = line.child(self.pill(t, format!("db-fe-{path:?}-{i}"), &says, Box::new(move |this, _, _, cx| {
+                        let pc = pc.clone();
+                        this.change(cx, |db| {
+                            let vid = db.active_view().id.clone();
+                            let Some(c) = db.filter_mut(&vid).and_then(|g| g.at_mut(&pc)).and_then(|g| g.conditions.get_mut(i)) else { return false };
+                            c.extra.insert(filter::EACH.into(), next.into());
+                            true
+                        });
+                    }), cx));
                 }
             } else {
                 line = line.child(div().flex_1());
@@ -1056,7 +1072,7 @@ impl DatabaseView {
                 let vid = db.active_view().id.clone();
                 let first = db.properties[0].clone();
                 let Some(g) = db.filter_mut(&vid).and_then(|g| g.at_mut(&pa)) else { return false };
-                g.conditions.push(Condition::new(&first.id, FilterOp::first_of(first.ty), None));
+                g.conditions.push(condition(&first.id, first.ty));
                 true
             });
         })));
@@ -1071,7 +1087,7 @@ impl DatabaseView {
                     let first = db.properties[0].clone();
                     let Some(g) = db.filter_mut(&vid).and_then(|g| g.at_mut(&pa)) else { return false };
                     let mut sub = Group::new(if g.logical == Logic::And { Logic::Or } else { Logic::And });
-                    sub.conditions.push(Condition::new(&first.id, FilterOp::first_of(first.ty), None));
+                    sub.conditions.push(condition(&first.id, first.ty));
                     g.groups.push(sub);
                     true
                 });
@@ -1257,153 +1273,6 @@ impl DatabaseView {
         rows
     }
 
-    fn pop_date(&mut self, t: &Tokens, row: &str, prop: &str, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let f = self.field("date-text", "", &tr!("editor-db-ui-date-hint"), true, window, cx);
-        let cur = self.db().row(row).and_then(|r| r.values.get(prop)).map(value::display).and_then(|s| value::parse_date(&s)).map(|d| d.day());
-        let today = crate::clock::Clock::now().today();
-        let (y, m) = self.pick_month;
-        let mut rows = vec![div().p(t.space_1).text_size(t.text_sm).child(f).into_any_element()];
-        // Month header.
-        let nav = |this: &mut DatabaseView, d: i32| {
-            let (y, m) = this.pick_month;
-            let (ny, nm) = crate::clock::step_month(y as i32, m, d);
-            this.pick_month = (ny as i64, nm);
-        };
-        rows.push(
-            div()
-                .flex()
-                .items_center()
-                .px(t.space_1)
-                .py(t.space_1)
-                .child(self.icon_btn(t, "db-dp-prev".into(), IconName::ChevronLeft, Box::new(move |this, _, _, cx| {
-                    nav(this, -1);
-                    cx.notify();
-                }), cx))
-                .child(div().flex_1().flex().justify_center().text_size(t.text_sm).text_color(t.text_strong).child(SharedString::from(format!("{} {y}", value::months_long()[(m - 1) as usize]))))
-                .child(self.icon_btn(t, "db-dp-next".into(), IconName::ChevronRight, Box::new(move |this, _, _, cx| {
-                    nav(this, 1);
-                    cx.notify();
-                }), cx))
-                .into_any_element(),
-        );
-        let mut grid = div().flex().flex_col().px(t.space_1).gap(px(2.));
-        let mut head = div().flex();
-        for d in (1..=7).map(|i| folio_i18n::tr(&format!("common-weekday-letter-{i}"))) {
-            head = head.child(div().flex_1().flex().justify_center().text_size(t.text_2xs).text_color(t.text_faint).child(d));
-        }
-        grid = grid.child(head);
-        let (start, weeks) = crate::cal_model::month_grid(y, m, 0);
-        for w in 0..weeks {
-            let mut line = div().flex().gap(px(2.));
-            for d in 0..7 {
-                let day = start + w * 7 + d;
-                let (_, dm, dd) = value::civil_from_days(day);
-                let on = cur == Some(day);
-                let is_today = day == today;
-                let (r, pr) = (row.to_string(), prop.to_string());
-                line = line.child(
-                    div()
-                        .id(SharedString::from(format!("db-dp-{day}")))
-                        .flex_1()
-                        .h(px(28.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(t.radius_sm)
-                        .text_size(t.text_xs)
-                        .text_color(if on { t.on_accent } else if dm != m { t.text_faint } else { t.text })
-                        .when(on, |e| e.bg(t.accent))
-                        .when(is_today && !on, |e| e.border_1().border_color(t.accent_border))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(t.surface_raised_hover))
-                        .child(SharedString::from(dd.to_string()))
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.set_cell(&r, &pr, Value::String(value::DateTime::from_day(day).iso_date()), cx);
-                            this.close_pop(cx);
-                            window.focus(&this.focus, cx);
-                        })),
-                );
-            }
-            grid = grid.child(line);
-        }
-        rows.push(grid.into_any_element());
-        rows.push(ui::sep(t));
-        let (r, pr) = (row.to_string(), prop.to_string());
-        rows.push(self.item(t, "db-dp-today".into(), Some(IconName::Calendar), &tr!("editor-db-ui-today"), false, false, Box::new(move |this, _, window, cx| {
-            this.set_cell(&r, &pr, Value::String(value::DateTime::from_day(today).iso_date()), cx);
-            this.close_pop(cx);
-            window.focus(&this.focus, cx);
-        }), cx));
-        if cur.is_some() {
-            let (r, pr) = (row.to_string(), prop.to_string());
-            rows.push(self.item(t, "db-dp-clear".into(), Some(IconName::X), &tr!("editor-db-ui-clear-date"), false, false, Box::new(move |this, _, window, cx| {
-                this.set_cell(&r, &pr, Value::String(String::new()), cx);
-                this.close_pop(cx);
-                window.focus(&this.focus, cx);
-            }), cx));
-        }
-        rows
-    }
-
-    fn pop_relation(&mut self, t: &Tokens, row: &str, prop: &str, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(p) = self.prop(prop) else { return Vec::new() };
-        let f = self.field("rel-search", "", &tr!("editor-db-ui-search-rows"), true, window, cx);
-        let q = self.field_text("rel-search", cx).unwrap_or_default().to_lowercase();
-        let db = self.db();
-        let cur = value::list_of(&value::sanitize(&p, db.row(row).and_then(|r| r.values.get(prop))));
-        let mut rows = vec![div().p(t.space_1).text_size(t.text_sm).child(f).into_any_element(), ui::label(t, &tr!("editor-db-ui-linked-rows", name = p.name.as_str()))];
-        let mut n = 0;
-        for r in db.rows.iter().filter(|r| r.id != row) {
-            let title = db.row_title(r);
-            let shown = if title.is_empty() { tr!("editor-db-ui-untitled") } else { title };
-            if !q.is_empty() && !shown.to_lowercase().contains(&q) {
-                continue;
-            }
-            n += 1;
-            if n > 200 {
-                break;
-            }
-            let on = cur.contains(&r.id);
-            let (host, pr, target) = (row.to_string(), prop.to_string(), r.id.clone());
-            rows.push(
-                div()
-                    .id(SharedString::from(format!("db-rel-{}", r.id)))
-                    .flex_none()
-                    .h(t.tree_row)
-                    .px(t.space_2)
-                    .flex()
-                    .items_center()
-                    .gap(t.space_2)
-                    .rounded(t.radius_sm)
-                    .text_size(t.text_sm)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t.surface_raised_hover))
-                    .child(cells::check(t, on))
-                    .child(div().flex_1().truncate().child(SharedString::from(shown)))
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        let (host, pr, target) = (host.clone(), pr.clone(), target.clone());
-                        this.change(cx, |db| {
-                            let Some(p) = db.property(&pr) else { return false };
-                            let mut list = value::list_of(&value::sanitize(p, db.row(&host).and_then(|r| r.values.get(&pr))));
-                            if list.contains(&target) {
-                                list.retain(|x| *x != target);
-                            } else {
-                                list.push(target.clone());
-                            }
-                            db.set_value(&host, &pr, Value::from(list))
-                        });
-                    }))
-                    .into_any_element(),
-            );
-        }
-        if n == 0 {
-            rows.push(self.note(t, &tr!("editor-db-ui-there-are-no-other-rows-to-link")));
-        }
-        rows
-    }
-
     fn pop_files(&mut self, t: &Tokens, row: &str, prop: &str, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(p) = self.prop(prop) else { return Vec::new() };
         let f = self.field("file-new", "", &tr!("editor-db-ui-path-or-link-and-enter"), true, window, cx);
@@ -1482,7 +1351,8 @@ impl DatabaseView {
                         this.change(cx, |db| {
                             let vid = db.active_view().id.clone();
                             let Some(c) = db.filter_mut(&vid).and_then(|g| g.at_mut(&path)).and_then(|g| g.conditions.get_mut(i)) else { return false };
-                            *c = Condition::new(&pid, FilterOp::first_of(ty), None);
+                            *c = Condition::new(&pid, FilterOp::Equals, None);
+                            c.set_op(FilterOp::first_of(ty));
                             true
                         });
                     }), cx));
@@ -1511,10 +1381,11 @@ impl DatabaseView {
                 let c = self.active().filter.as_ref().and_then(|g| g.at(path)).and_then(|g| g.conditions.get(*i)).cloned();
                 let Some(c) = c else { return rows };
                 let Some(p) = db.property(&c.property_id) else { return rows };
-                let multi = c.op == FilterOp::InList;
+                let multi = matches!(c.op, FilterOp::InList | FilterOp::NotInList);
+                let coloured = matches!(p.ty, PropType::Select | PropType::MultiSelect);
                 let cur = c.value.as_ref().map(value::list_of).unwrap_or_default();
                 rows.push(ui::label(t, &if multi { tr!("editor-db-ui-values-multiple") } else { tr!("editor-db-ui-value") }));
-                for (k, o) in p.options.iter().enumerate() {
+                for (k, (o, says)) in self.filter_values(p, &c).unwrap_or_default().iter().enumerate() {
                     let on = cur.contains(o);
                     let (path, i, o2) = (path.clone(), *i, o.clone());
                     rows.push(
@@ -1529,11 +1400,12 @@ impl DatabaseView {
                             .rounded(t.radius_sm)
                             .cursor_pointer()
                             .hover(|s| s.bg(t.surface_raised_hover))
-                            .child(ui::chip(t, o, ui::tint(t, k + 1)))
+                            .map(|d| if coloured { d.child(ui::chip(t, o, ui::tint(t, k + 1))) } else { d.child(div().min_w_0().truncate().text_size(t.text_sm).text_color(t.text).child(SharedString::from(says.clone()))) })
                             .child(div().flex_1())
                             .children(on.then(|| Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
+                                this.fields.retain(|k, _| !k.starts_with("fv-"));
                                 if !multi {
                                     this.sub = None;
                                 }
@@ -1580,6 +1452,7 @@ impl DatabaseView {
                     }), cx));
                 }
             }
+            Sub::Target(_) | Sub::RollupTarget(_) | Sub::RollupOp(_) => rows.extend(self.setup_sub(t, sub, cx)),
             Sub::PropType(pid) => {
                 rows.push(ui::label(t, &tr!("editor-db-ui-property-type")));
                 let cur = db.property(pid).map(|p| p.ty);
@@ -1589,7 +1462,7 @@ impl DatabaseView {
                         this.sub = None;
                         let pid2 = pid.clone();
                         let changed = this.change(cx, |db| db.set_type(&pid2, ty));
-                        if changed && matches!(ty, PropType::Select | PropType::MultiSelect | PropType::Formula | PropType::Rollup) {
+                        if changed && matches!(ty, PropType::Select | PropType::MultiSelect | PropType::Formula | PropType::Rollup | PropType::Relation) {
                             this.open_pop(Pop::PropConfig(pid.clone()), ev.position, window, cx);
                         }
                     }), cx));
@@ -1598,6 +1471,13 @@ impl DatabaseView {
         }
         rows
     }
+}
+
+/// A filter just added.
+fn condition(prop: &str, ty: PropType) -> Condition {
+    let mut c = Condition::new(prop, FilterOp::Equals, None);
+    c.set_op(FilterOp::first_of(ty));
+    c
 }
 
 fn parse_fv(k: &str) -> (Vec<usize>, usize) {

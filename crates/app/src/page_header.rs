@@ -119,6 +119,9 @@ pub(crate) struct HeaderUi {
     pub width_task: Option<gpui::Task<()>>,
     /// Width of the page list, measured before the list lays out (rows cannot ask the list itself).
     pub list_w: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The row of a database this page is, and one just read, waiting for a frame.
+    pub row: Option<crate::database::around::RowHead>,
+    pub row_next: Option<Option<folio_store::related::RowOf>>,
     /// The page is locked (`locked`): read-only for everything (see `Doc::locked`). Known once the meta is read.
     pub locked: bool,
     /// The notebook is read-only for this person: every page is, and there is nothing to unlock.
@@ -166,6 +169,8 @@ impl HeaderUi {
             lock: Presence::new(false),
             published: None,
             notice_at: None,
+            row: None,
+            row_next: None,
         }
     }
 }
@@ -344,6 +349,8 @@ impl PageView {
         self.hdr.meta = HeaderMeta::default();
         self.hdr.loaded = false;
         self.hdr.last_edit = None;
+        self.hdr.row = None;
+        self.hdr.row_next = None;
         self.hdr.desc_draft = None;
         self.hdr.target = HeaderText::Title;
         self.hdr.hover = false;
@@ -364,7 +371,11 @@ impl PageView {
         };
         let rx = w.run_job("page-meta", {
             let page = page.clone();
-            move |s| Ok((s.page_meta(&page)?, s.page_last_edit_ms(&page)?))
+            move |s| {
+                let meta = s.page_meta(&page)?;
+                let row = meta.as_ref().and_then(|m| s.row_of(&m.extra).ok().flatten());
+                Ok((meta, s.page_last_edit_ms(&page)?, row))
+            }
         });
         self.hdr.load_task = Some(cx.spawn(async move |this, cx| {
             let r = cx
@@ -377,7 +388,8 @@ impl PageView {
                     return;
                 }
                 match r {
-                    Ok(Ok((Some(meta), last))) => {
+                    Ok(Ok((Some(meta), last, row))) => {
+                        p.hdr.row_next = Some(row);
                         p.hdr.meta = HeaderMeta::from_extra(&meta.extra);
                         p.hdr.last_edit = last;
                         // the page's own state at once (no fold / expand animation on opening)
@@ -396,7 +408,7 @@ impl PageView {
                             .map(SharedString::from);
                         p.header_changed(cx);
                     }
-                    Ok(Ok((None, _))) => {}
+                    Ok(Ok((None, ..))) => {}
                     Ok(Err(e)) => crate::trace!("page meta: {e}"),
                     Err(_) => crate::trace!("page meta: timed out"),
                 }
@@ -437,6 +449,9 @@ impl PageView {
                 h += sec + gap;
             }
         }
+        if let Some(r) = &self.hdr.row {
+            h += 26. + 28. * r.lines as f32 + 9. + gap;
+        }
         h
     }
 
@@ -445,6 +460,9 @@ impl PageView {
     /// Called at every render of the page (cheap): a description left by another path is committed,
     /// and a pending «Cambiar icono» from the tree opens once the page is shown.
     pub(crate) fn header_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = self.hdr.row_next.take() {
+            self.set_row_head(row, window, cx);
+        }
         if self.hdr.desc_draft.is_some()
             && !(self.editing_title && self.hdr.target == HeaderText::Description)
         {
@@ -1050,6 +1068,7 @@ impl PageView {
             .child(self.render_actions(weak, &tk))
             .child(title_box)
             .children(self.render_description(desc_editing, weak, &tk))
+            .children(self.render_row_head(weak, &tk))
             .children(self.render_props_section(weak, &tk))
             .into_any_element()
     }

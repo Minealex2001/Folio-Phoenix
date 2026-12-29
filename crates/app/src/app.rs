@@ -705,6 +705,8 @@ impl FolioApp {
         if st != self.save_state {
             if st == SaveState::Saved {
                 self.screens_dirty(cx);
+                let who = self.cloud.read(cx).called();
+                crate::database::around::saved(who, cx);
                 self.links.update(cx, |l, _| l.mark_dirty());
                 self.publish_changed();
             }

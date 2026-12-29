@@ -51,6 +51,7 @@ impl PageView {
                 writer: self.writer.clone(),
                 page_id: self.page_id.clone(),
                 block_id: self.doc.blocks[ix].id.clone(),
+                group: self.doc.blocks[ix].extra.get(folio_store::SYNC_GROUP).and_then(|g| g.as_str()).map(str::to_string),
                 cache_dir: self.ext.cache_dir.clone(),
                 remote_auto: self.ext.remote_auto,
             };
@@ -65,6 +66,7 @@ impl PageView {
                         let mut v = DatabaseView::new(&text, place, window, cx);
                         v.set_host(host, cx);
                         v.set_title(&title, cx);
+                        v.follow_store(cx);
                         v
                     });
                     let sub = cx.subscribe_in(&e, window, move |this, _, ev: &DbEvent, window, cx| this.on_db_event(uid, ev, window, cx));
@@ -113,6 +115,14 @@ impl PageView {
                 self.ext.db.dirty = true;
                 self.rows_dirty = true;
                 self.content_changed(cx);
+            }
+            DbEvent::Name(group) => {
+                let Some(ix) = self.doc.index_of(uid).filter(|_| !self.hdr.locked) else { return };
+                let now = self.now_ms();
+                if self.doc.set_extra(ix, folio_store::SYNC_GROUP, Some(group.clone().into()), now) {
+                    self.ext.db.dirty = true;
+                    self.content_changed(cx);
+                }
             }
             DbEvent::Fullscreen(on) => self.set_db_fullscreen(uid, *on, window, cx),
             DbEvent::Options(on) => {

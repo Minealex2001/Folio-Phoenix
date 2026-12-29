@@ -468,6 +468,12 @@ fn meta_of(s: &Store, title: &str) -> folio_core::PageMeta {
 /// The page's properties as (name, type, value, options).
 fn props_of(s: &Store, title: &str) -> Vec<(String, String, Value, Value)> {
     let m = meta_of(s, title);
+    // The page of a row shows the row itself.
+    if let Some(of) = s.row_of(&m.extra).unwrap() {
+        assert!(!m.extra.contains_key("properties"));
+        let row = of.db.row(&of.row).unwrap();
+        return of.db.properties[1..].iter().map(|p| (p.name.clone(), p.ty.stored().to_string(), row.values[&p.id].clone(), if p.options.is_empty() { Value::Null } else { json!(p.options) })).collect();
+    }
     m.extra
         .get("properties")
         .and_then(Value::as_array)
@@ -525,52 +531,36 @@ Standardize typography,Ryo,\"September 18, 2024 9:00 AM\",No,,,Done,Branding,\n"
     assert!(r.notion && r.databases == 1);
     let p = props_of(&s, "Audit button colors");
     let names: Vec<&str> = p.iter().map(|x| x.0.as_str()).collect();
-    // The page's order, not the CSV's.
-    assert_eq!(names, ["Assign", "Status", "Tags", "Date Created", "Due", "Due (fin)", "Project", "Done", "Estimate"], "{p:#?}");
-    let ty = |n: &str| p.iter().find(|x| x.0 == n).unwrap().1.clone();
-    let val = |n: &str| p.iter().find(|x| x.0 == n).unwrap().2.clone();
-    assert_eq!(ty("Assign"), "text"); // a person
-    assert_eq!(val("Assign"), json!("Ivan Zhao"));
-    assert_eq!(ty("Status"), "status");
-    assert_eq!(val("Status"), json!("Next Up"));
-    assert_eq!(p[1].3, json!(["Next Up", "Done"]));
-    assert_eq!(ty("Tags"), "multi_select");
-    assert_eq!(val("Tags"), json!(["Improvement", "Marketing"]));
-    assert_eq!(p[2].3, json!(["Improvement", "Marketing", "Branding"]));
-    assert_eq!(ty("Date Created"), "date");
-    assert_eq!(val("Date Created"), day_ms(2024, 9, 17));
-    assert_eq!(ty("Due"), "date");
-    assert_eq!(val("Due"), day_ms(2024, 5, 10));
-    assert_eq!(val("Due (fin)"), day_ms(2024, 5, 26)); // the end of a range, on its own
-    assert_eq!(ty("Project"), "text"); // a relation: the title, without the link
-    assert_eq!(val("Project"), json!("Website"));
-    assert_eq!(ty("Done"), "checkbox");
-    assert_eq!(val("Done"), json!(false));
-    assert_eq!(ty("Estimate"), "number");
-    assert_eq!(val("Estimate"), json!(3));
+    assert_eq!(names, ["Assign", "Date Created", "Done", "Due", "Project", "Status", "Tags", "Estimate"], "{p:#?}");
+    let of = |n: &str| p.iter().find(|x| x.0 == n).unwrap().clone();
+    let is = |n: &str, ty: &str, v: Value| {
+        let x = of(n);
+        assert_eq!((x.1.as_str(), &x.2), (ty, &v), "{n}");
+    };
+    is("Assign", "person", json!(["Ivan Zhao"]));
+    is("Date Created", "date", json!("2024-09-17T13:52"));
+    is("Done", "checkbox", json!(false));
+    is("Due", "date", json!("2024-05-10/2024-05-26"));
+    // (the row it points at did not come: its title)
+    is("Project", "text", json!("Website"));
+    is("Status", "select", json!("Next Up"));
+    is("Tags", "multiSelect", json!(["Improvement", "Marketing"]));
+    is("Estimate", "number", json!(3));
+    assert_eq!(of("Status").3, json!(["Next Up", "Done"]));
+    assert_eq!(of("Tags").3, json!(["Improvement", "Marketing", "Branding"]));
     // The property lines are gone from the body; the rest stays.
     let body = texts(&s, "Audit button colors");
     assert!(body.iter().all(|b| !b.1.contains("Assign") && !b.1.contains("Next Up")), "{body:#?}");
     assert_eq!(body[0], ("h1".into(), "Description".into()));
     assert!(body.iter().any(|b| b.1.contains("Some buttons use: the wrong blue.")));
-    // Every row has every column, with the same ids and options.
     let p2 = props_of(&s, "Export logos");
-    assert_eq!(p2.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), names);
-    assert_eq!(p2[0].2, json!("penny 🐧, Christina Lin"));
-    assert_eq!(p2[1].3, p[1].3);
-    assert_eq!(p2[6].2, Value::Null); // no project
-    assert_eq!(p2[7].2, json!(true));
-    assert_eq!(p2[8].2, json!(0.5));
-    let ids = |t: &str| meta_of(&s, t).extra["properties"].as_array().unwrap().iter().map(|p| p["id"].clone()).collect::<Vec<_>>();
-    assert_eq!(ids("Audit button colors"), ids("Export logos"));
-    let p3 = props_of(&s, "Standardize typography");
-    assert_eq!(p3.len(), names.len());
-    assert_eq!(p3[1].2, json!("Done"));
+    assert_eq!((p2[0].2.clone(), p2[2].2.clone(), p2[7].2.clone()), (json!(["penny 🐧", "Christina Lin"]), json!(true), json!(0.5)));
+    assert_eq!(props_of(&s, "Standardize typography")[5].2, json!("Done"));
     assert_eq!(texts(&s, "Standardize typography"), [("paragraph".to_string(), "Notes: keep this paragraph.".to_string())]);
-    // What could not be kept as Notion has it is in the report.
+    // Nothing of that was left behind.
     let notes = r.approximations.lines().join("\n");
     for what in ["Relaciones", "Personas", "inicio", "hora"] {
-        assert!(notes.contains(what), "{what}: {notes}");
+        assert!(!notes.contains(what), "{what}: {notes}");
     }
     // The database block is still there, unchanged.
     let dbmeta = meta_of(&s, "Tasks");
@@ -607,31 +597,22 @@ Pintar,En curso,,casa,No,,,Luis\n";
     assert_eq!(
         got,
         [
-            ("Estado", "status"),
+            ("Estado", "select"),
             ("Fecha", "date"),
-            ("Fecha (fin)", "date"),
-            ("Etiquetas", "multi_select"),
+            ("Etiquetas", "multiSelect"),
             ("Hecho", "checkbox"),
             ("Entrega", "date"),
             ("Enlace", "url"),
-            ("Responsable", "text"),
+            ("Responsable", "person"),
         ],
         "{p:#?}"
     );
-    assert_eq!(p[0].2, json!("Hecho"));
-    assert_eq!(p[0].3, json!(["Hecho", "Pendiente", "En curso"]));
-    assert_eq!(p[1].2, day_ms(2024, 3, 12));
-    assert_eq!(p[3].2, json!(["casa", "compra"]));
-    assert_eq!(p[3].3, json!(["casa", "compra"]));
-    assert_eq!(p[4].2, json!(true));
-    assert_eq!(p[5].2, day_ms(2024, 3, 25));
-    assert_eq!(p[6].2, json!("https://ejemplo.es/pan"));
+    let of = |p: &[(String, String, Value, Value)]| p.iter().map(|x| x.2.clone()).collect::<Vec<_>>();
+    assert_eq!(of(&p), [json!("Hecho"), json!("2024-03-12"), json!(["casa", "compra"]), json!(true), json!("2024-03-25"), json!("https://ejemplo.es/pan"), json!(["Ana"])]);
+    assert_eq!((&p[0].3, &p[2].3), (&json!(["Hecho", "Pendiente", "En curso"]), &json!(["casa", "compra"])));
     assert_eq!(texts(&s, "Comprar pan"), [("paragraph".to_string(), "Integral: si hay.".to_string())]);
-    let p2 = props_of(&s, "Llamar a Luis");
-    assert_eq!(p2[1].2, day_ms(2024, 4, 1));
-    assert_eq!(p2[4].2, json!(false));
-    assert_eq!(p2[5].2, day_ms(2024, 4, 2)); // day/month: the column has a day > 12
-    assert_eq!(p2[6].2, Value::Null);
+    // (day/month: the column has a day over 12)
+    assert_eq!(of(&props_of(&s, "Llamar a Luis"))[1..5], [json!("2024-04-01/2024-04-03"), json!(["compra"]), json!(false), json!("2024-04-02")]);
 }
 
 #[test]
@@ -912,9 +893,9 @@ fn notion_keeps_files_relations_equal_titles_order_and_toggles() {
     let db = folio_core::database::Database::parse(&block.text).unwrap();
     use folio_core::database::PropType as T;
     let cols: Vec<(&str, T)> = db.properties.iter().map(|p| (p.name.as_str(), p.ty)).collect();
-    assert_eq!(cols, [("Name", T::Text), ("Cost ($)", T::Number), ("Client", T::Text), ("Attached", T::Files)]);
+    assert_eq!(cols, [("Name", T::Text), ("Cost", T::Number), ("Client", T::Text), ("Attached", T::Files)]);
     let cell = |r: usize, c: usize| db.rows[r].values[&db.properties[c].id].clone();
-    assert_eq!(cell(0, 1), json!(1200.5));
+    assert_eq!((cell(0, 1), db.properties[1].unit.as_deref()), (json!(1200.5), Some("$")));
     assert_eq!(cell(0, 2), json!(format!("[Alfa]({alfa})")));
     assert_eq!(cell(1, 2), json!(format!("[Alfa]({alfa}), Gone")));
     let file = cell(0, 3)[0].as_str().unwrap().to_string();
@@ -1524,19 +1505,19 @@ fn notion_html_export() {
     assert_eq!(meta_of(&s, "Pan").emoji.as_deref(), Some("🎯"));
     let p = props_of(&s, "Pan");
     let of = |n: &str| p.iter().find(|x| x.0 == n).map(|x| (x.1.as_str(), x.2.clone())).unwrap();
-    assert_eq!(of("Fase"), ("status", json!("Hecha")));
+    assert_eq!(of("Fase"), ("select", json!("Hecha")));
     assert_eq!(of("Tamaño"), ("select", json!("Pan-1")));
-    assert_eq!(of("Temas"), ("multi_select", json!(["casa", "obra"])));
+    assert_eq!(of("Temas"), ("multiSelect", json!(["casa", "obra"])));
     assert_eq!(of("Teléfono"), ("text", json!("0123")));
-    assert_eq!(of("Quién"), ("text", json!("Ana Pérez")));
+    assert_eq!(of("Quién"), ("person", json!(["Ana Pérez"])));
     assert_eq!(of("Listo"), ("checkbox", json!(true)));
-    assert_eq!(of("Fecha"), ("date", day_ms(2026, 5, 10)));
-    assert_eq!(of("Va con"), ("text", json!("Hija")));
+    assert_eq!(of("Fecha"), ("date", json!("2026-05-10/2026-05-26")));
+    assert!(of("Va con").1.as_str().unwrap().starts_with("[Hija](folio://open/"));
     let db = snap[2].1.iter().find(|b| b.0 == "database").unwrap();
     let db = folio_core::database::Database::parse(&db.1).unwrap();
     let ty = |n: &str| db.properties.iter().find(|p| p.name == n).map(|p| (p.ty, p.options.len())).unwrap();
     use folio_core::database::PropType::*;
-    assert_eq!([ty("Fase"), ty("Tamaño"), ty("Temas"), ty("Teléfono"), ty("Quién"), ty("Listo"), ty("Fecha")], [(Select, 2), (Select, 2), (MultiSelect, 2), (Text, 0), (Text, 0), (Checkbox, 0), (Date, 0)]);
+    assert_eq!([ty("Fase"), ty("Tamaño"), ty("Temas"), ty("Teléfono"), ty("Quién"), ty("Listo"), ty("Fecha")], [(Select, 2), (Select, 2), (MultiSelect, 2), (Text, 0), (Person, 0), (Checkbox, 0), (Date, 0)]);
 }
 
 #[test]

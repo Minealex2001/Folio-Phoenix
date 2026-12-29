@@ -261,3 +261,25 @@ impl Database {
         f.conditions.iter().filter_map(of).collect()
     }
 }
+
+/// What a condition can compare with, to choose from: what is kept and what is read. `None`: it is written.
+pub fn choices(db: &Database, p: &Property, c: &Condition) -> Option<Vec<(String, String)>> {
+    use folio_i18n::tr;
+    let pair = |s: &str| (s.to_string(), s.to_string());
+    if c.op == FilterOp::Within {
+        return Some(STRETCHES.iter().map(|s| (s.to_string(), stretch_label(s).to_string())).collect());
+    }
+    match p.ty {
+        PropType::Select | PropType::MultiSelect => Some(p.options.iter().map(|o| pair(o)).collect()),
+        ty if ty.is_date() => {
+            let exact = std::iter::once((String::new(), tr!("editor-db-ui-exact-date")));
+            Some(exact.chain(MOMENTS.iter().map(|m| (m.to_string(), moment_label(m).unwrap_or("").to_string()))).collect())
+        }
+        ty if ty.is_people() => Some(std::iter::once((ME.to_string(), tr!("editor-db-me"))).chain(db.people().iter().map(|n| pair(n))).collect()),
+        PropType::Relation => {
+            let of = db.related(p)?;
+            Some(of.rows.iter().map(|r| of.linked_row(r)).take(300).map(|l| (l.id, if l.title.is_empty() { tr!("editor-db-ui-untitled") } else { l.title })).collect())
+        }
+        _ => None,
+    }
+}

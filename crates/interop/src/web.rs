@@ -126,6 +126,7 @@ pub fn subpages(store: &Store, page: &str) -> Result<usize> {
 
 /// Read the page for the web.
 pub fn prepare(store: &Store, ask: &Asked) -> Result<Ready> {
+    crate::table::forget();
     let scope = if ask.subpages { ExportScope::PageTree(ask.page.into()) } else { ExportScope::Page(ask.page.into()) };
     let picked: Vec<_> = collect(store, &scope)?.into_iter().map(|(e, _)| e.meta).collect();
     let mut files = Files { pages: picked.iter().enumerate().map(|(i, m)| (m.id.clone(), i as u32)).collect(), ..Default::default() };

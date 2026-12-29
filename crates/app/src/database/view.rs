@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use folio_core::database::{Ctx, Database, PropType, Property, View, ViewType};
+use folio_core::database::{Around, Ctx, Database, PropType, Property, View, ViewType};
 use folio_ui::{Icon, IconName, Tokens, tokens};
 use gpui::{
     AnimationExt, AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton, ParentElement, Pixels,
@@ -38,6 +38,8 @@ pub enum DbEvent {
     Title(String),
     /// A link to a page in a cell (`folio://open/<id>`) was opened.
     OpenPage { page_id: String, block: Option<String>, new_tab: bool },
+    /// What the others call it from now on.
+    Name(String),
 }
 
 /// An open popover.
@@ -54,6 +56,8 @@ pub enum Pop {
     Total(String),
     Property(String),
     AddProperty,
+    /// What a form does not ask yet.
+    FormAdd,
     PropConfig(String),
     Filter,
     Sort,
@@ -62,6 +66,8 @@ pub enum Pop {
     Select { row: String, prop: String },
     Date { row: String, prop: String },
     Relation { row: String, prop: String },
+    Person { row: String, prop: String },
+    Place { row: String, prop: String },
     Files { row: String, prop: String },
     /// An option of the chart, and the rows behind one of its slices.
     Chart(folio_core::database::chart::What),
@@ -76,6 +82,11 @@ pub enum Sub {
     FilterValue(Vec<usize>, usize),
     SortProp(usize),
     PropType(String),
+    /// Which database a relation points at.
+    Target(String),
+    /// What a rollup looks at there, and what it works out.
+    RollupTarget(String),
+    RollupOp(String),
 }
 
 pub struct CellEdit {
@@ -190,6 +201,20 @@ pub struct DatabaseView {
     tabs_scroll: ScrollHandle,
     tab_to_show: std::cell::Cell<bool>,
     pub(super) chart: super::chart::ChartUi,
+    /// The databases its relations reach, and the names of the reader.
+    pub(super) around: Around,
+    pub(super) around_task: Option<gpui::Task<()>>,
+    pub(super) saved_sub: Option<Subscription>,
+    /// The databases of the notebook, for a relation to choose one.
+    pub(super) others: Vec<folio_store::related::DatabaseRef>,
+    /// The last thing the store could not do, said in the open popover.
+    pub(super) failed: Option<String>,
+    /// It shows this row only (the header of its page).
+    pub(super) only: Option<String>,
+    /// The date chooser: the next day pressed is the end.
+    pub(super) pick_end: bool,
+    pub(super) form: super::form::FormUi,
+    pub(super) map: super::map::MapUi,
     /// It is one of the views of a panel, and shows that one only.
     pub(super) within: Option<super::panel::Within>,
     /// The views of the panel shown.
@@ -272,6 +297,15 @@ impl DatabaseView {
             tabs_scroll: ScrollHandle::new(),
             tab_to_show: std::cell::Cell::new(true),
             chart: Default::default(),
+            around: Around::default(),
+            around_task: None,
+            saved_sub: None,
+            others: Vec::new(),
+            failed: None,
+            only: None,
+            pick_end: false,
+            form: Default::default(),
+            map: Default::default(),
             within: None,
             tiles: Default::default(),
             chart_top: Default::default(),
@@ -319,6 +353,24 @@ impl DatabaseView {
         if let (Some(db), Some(w)) = (self.db.as_mut(), &self.within) {
             db.active_view_id = Some(w.view.clone());
         }
+        if let Some(db) = self.db.as_mut() {
+            db.around = self.around.clone();
+        }
+    }
+
+    /// It is the header of the page of this row.
+    pub(super) fn show_only(&mut self, row: &str) {
+        self.only = Some(row.to_string());
+    }
+
+    pub(super) fn only(&self) -> Option<&str> {
+        self.only.as_deref()
+    }
+
+    /// Back to what is stored.
+    pub(super) fn restore(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.load(text);
+        cx.notify();
     }
 
     pub fn set_title(&mut self, title: &str, cx: &mut Context<Self>) {
@@ -355,7 +407,7 @@ impl DatabaseView {
         let stale = match self.pop.as_ref().map(|p| &p.0) {
             Some(Pop::Property(p) | Pop::PropConfig(p)) => !has_prop(p),
             Some(Pop::Row(r)) => !has_row(r),
-            Some(Pop::Select { row, prop } | Pop::Date { row, prop } | Pop::Relation { row, prop } | Pop::Files { row, prop }) => !has_row(row) || !has_prop(prop),
+            Some(Pop::Select { row, prop } | Pop::Date { row, prop } | Pop::Relation { row, prop } | Pop::Person { row, prop } | Pop::Place { row, prop } | Pop::Files { row, prop }) => !has_row(row) || !has_prop(prop),
             _ => false,
         };
         if drop_edit {
@@ -407,11 +459,14 @@ impl DatabaseView {
 
     /// Apply `f` to the data; when it changed something, the page writes it (one undo step).
     pub(super) fn change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Database) -> bool) -> bool {
+        let who = self.who(cx);
         let Some(db) = self.db.as_mut() else { return false };
         let before = db.active_view().id.clone();
+        let was = db.clone();
         if !f(db) {
             return false;
         }
+        db.stamp(&was, now_ctx().now_ms, who.as_deref());
         let left = self.chart.open && (db.active_view().id != before || db.active_view().ty != ViewType::Chart);
         if left {
             self.chart.open = false;
@@ -551,7 +606,7 @@ impl DatabaseView {
         self.selected = Some((row.to_string(), prop.to_string()));
         let (row, prop) = (row.to_string(), prop.to_string());
         match p.ty {
-            PropType::Formula | PropType::Rollup => {}
+            ty if ty.is_fixed() => {}
             PropType::Checkbox => {
                 let on = self.db().row(&row).map(|r| folio_core::database::value::sanitize(&p, r.values.get(&prop)) == Value::Bool(true)).unwrap_or(false);
                 self.set_cell(&row, &prop, Value::Bool(!on), cx);
@@ -560,6 +615,8 @@ impl DatabaseView {
             PropType::Date => self.open_pop(Pop::Date { row, prop }, at, window, cx),
             PropType::Relation => self.open_pop(Pop::Relation { row, prop }, at, window, cx),
             PropType::Files => self.open_pop(Pop::Files { row, prop }, at, window, cx),
+            PropType::Person => self.open_pop(Pop::Person { row, prop }, at, window, cx),
+            PropType::Place => self.open_pop(Pop::Place { row, prop }, at, window, cx),
             _ => self.start_text_edit(&row, &prop, window, cx),
         }
         cx.notify();
@@ -703,7 +760,7 @@ impl DatabaseView {
             }
             "backspace" | "delete" if !self.locked() => {
                 let ty = self.db.as_ref().and_then(|d| d.property(&prop)).map(|p| p.ty);
-                if let Some(ty) = ty.filter(|t| !t.is_computed()) {
+                if let Some(ty) = ty.filter(|t| !t.is_fixed()) {
                     let v = if ty.is_list() { Value::Array(Vec::new()) } else if ty == PropType::Checkbox { Value::Bool(false) } else { Value::String(String::new()) };
                     self.set_cell(&row, &prop, v, cx);
                 }
@@ -843,7 +900,7 @@ impl DatabaseView {
         let full = self.full;
         let (label, icon) = if full { (tr!("editor-db-ui-back-to-the-page"), IconName::ArrowLeft) } else { (tr!("editor-db-ui-full-screen"), IconName::Maximize2) };
         tools = tools.child(dim(false, self.header_tool(t, "db-full", icon, label, None).on_click(cx.listener(move |_, _, _, cx| cx.emit(DbEvent::Fullscreen(!full))))));
-        if !locked && view.ty != ViewType::Chart {
+        if !locked && !matches!(view.ty, ViewType::Chart | ViewType::Form) {
             tools = tools.child(dim(
                 full,
                 self.header_tool(t, "db-new-row", IconName::Plus, tr!("editor-db-ui-new-row"), None).when(full, |d| d.bg(t.accent_faint)).on_click(cx.listener(|this, _, window, cx| {
@@ -868,7 +925,7 @@ impl DatabaseView {
 
     /// Values a new row gets in the shown view (what its filter asks for, when simple).
     pub(super) fn defaults_for_view(&self) -> Vec<(String, Value)> {
-        self.db.as_ref().map(|d| d.active_view().defaults()).unwrap_or_default()
+        self.db.as_ref().map(|d| d.defaults(d.active_view())).unwrap_or_default()
     }
 
     /// After &tr!("editor-db-ui-new"): the table edits the title; other views open the row.
@@ -945,6 +1002,8 @@ impl DatabaseView {
             ViewType::Timeline => self.render_timeline(t, cx),
             ViewType::Chart => self.render_chart(t, window, cx),
             ViewType::Panel => self.render_panel(t, window, cx),
+            ViewType::Form => self.render_form(t, window, cx),
+            ViewType::Map => self.render_map(t, window, cx),
         };
         // Changing the view: the new one fades and slides in.
         let id = folio_ui::motion::replay_id("db-view-in", self.view_epoch);
@@ -958,7 +1017,7 @@ impl DatabaseView {
 
     /// In the page, as tall as what it shows.
     pub(super) fn flows(&self) -> bool {
-        !self.full && !matches!(self.active().ty, ViewType::Calendar | ViewType::Timeline)
+        !self.full && !matches!(self.active().ty, ViewType::Calendar | ViewType::Timeline | ViewType::Map)
     }
 
     /// A property by id (cloned, for closures).
@@ -1009,6 +1068,13 @@ impl Render for DatabaseView {
         if self.db.is_none() {
             return root.h(px(super::BLOCK_H)).my(px(4.)).child(self.render_unreadable(&t, cx));
         }
+        if let Some(row) = self.only.clone() {
+            if self.db().row(&row).is_none() {
+                return root;
+            }
+            let cells = self.render_row(&t, &row, window, cx);
+            return root.child(cells).children(self.render_pop(&t, window, cx));
+        }
         root = if self.full { root.size_full().px(t.space_6).pt(t.space_4).pb(t.space_3) } else if self.flows() { root.when(self.within.is_none(), |d| d.my(px(4.))) } else { root.h(px(super::BLOCK_H)).my(px(4.)) };
         // The sheet of a row needs its room, however few rows there are.
         let sheet = self.sheet.is_some() && self.sheet_presence.is_open();
@@ -1021,7 +1087,7 @@ impl Render for DatabaseView {
             .children(self.within.is_none().then(|| self.render_header(&t, window, cx)))
             .child({
                 let (wide, weak) = (self.wide.clone(), cx.entity().downgrade());
-                let boxed = matches!(self.active().ty, ViewType::Calendar | ViewType::Timeline);
+                let boxed = matches!(self.active().ty, ViewType::Calendar | ViewType::Timeline | ViewType::Map);
                 div()
                     .relative()
                     .when(!self.flows(), |d| d.flex_1().min_h_0())

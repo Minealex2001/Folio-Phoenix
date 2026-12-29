@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use web_time::Duration;
 
-use folio_core::database::{PropType, Property, Row, value};
+use folio_core::database::{Database, PropType, Property, Row, value};
 use gpui::{AppContext, Context};
 use serde_json::Value;
 
@@ -26,6 +26,8 @@ pub struct DbHost {
     pub page_id: Option<String>,
     /// Id of the block (attachment references are recorded against it).
     pub block_id: String,
+    /// What its database is called by the others (`folio_store::SYNC_GROUP`).
+    pub group: Option<String>,
     pub cache_dir: Option<PathBuf>,
     /// "Cargar imágenes remotas" in Ajustes.
     pub remote_auto: bool,
@@ -79,13 +81,28 @@ pub fn cell_link(p: &Property, raw: &Value) -> Option<String> {
     }
 }
 
+/// Where a cell leads: its link, the page of the first row it points at, a place on a map, the address of someone.
+pub fn link_of(db: &Database, row: &folio_core::database::Row, p: &Property) -> Option<String> {
+    let raw = row.values.get(&p.id);
+    match p.ty {
+        PropType::Relation => db.linked(row, p).into_iter().find_map(|l| l.page).map(|id| format!("folio://open/{id}")),
+        PropType::Place => folio_core::database::geo::Place::parse(&value::display(raw?)).map(|p| p.url()),
+        PropType::Person => value::list_of(raw?).iter().find_map(|n| db.email_of(n)).map(|e| format!("mailto:{e}")),
+        _ => cell_link(p, raw?),
+    }
+}
+
 impl DatabaseView {
     pub fn set_host(&mut self, host: DbHost, cx: &mut Context<Self>) {
         if self.host.remote_auto != host.remote_auto {
             self.media.images.retain(|_, s| !matches!(s, ImgState::RemoteOff));
             cx.notify();
         }
+        let new = self.host.block_id != host.block_id || self.host.group != host.group || self.host.writer.is_some() != host.writer.is_some();
         self.host = host;
+        if new && self.only().is_none() {
+            self.look_around(cx);
+        }
         // The attachments of the cells belong to this block (a pasted or duplicated database
         // too), so the notebook's clean-up never takes them away. Recording is idempotent.
         let key = (self.host.page_id.clone(), self.host.block_id.clone());
@@ -312,8 +329,7 @@ impl DatabaseView {
     pub(super) fn open_link(&mut self, row: &str, prop: &str, new_tab: bool, cx: &mut Context<Self>) -> bool {
         let Some(db) = &self.db else { return false };
         let (Some(r), Some(p)) = (db.row(row), db.property(prop)) else { return false };
-        let raw = r.values.get(prop).cloned().unwrap_or(Value::Null);
-        let Some(link) = cell_link(p, &raw) else { return false };
+        let Some(link) = link_of(db, r, p) else { return false };
         self.open_address(&link, new_tab, cx);
         true
     }

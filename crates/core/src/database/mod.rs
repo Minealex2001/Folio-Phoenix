@@ -11,6 +11,7 @@ pub mod form;
 pub mod formula;
 pub mod geo;
 pub mod layout;
+pub mod map;
 
 /// What a block says of itself: the name its database has where it is shown.
 pub const TITLE: &str = "title";

@@ -482,6 +482,7 @@ fn composite_pdf(w: &mut Writer, b: &Block, links: &mut PageLinks, x0: f32) {
 
 /// Draw a list of blocks (a page body, a column) `indent` points right of the margin.
 fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f32) {
+    crate::table::meet(links.store, blocks);
     let body = style(Face::Sans, BODY, INK);
     let lh = BODY * 1.55;
     let mut counters: Vec<u32> = Vec::new();

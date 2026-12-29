@@ -8,16 +8,20 @@
 //!   `timeline.rs`: the views. `sheet.rs`: the row panel. `menus.rs`: every popover.
 //! - `host.rs`: the page side (one component per block, writes, full screen).
 
+pub(crate) mod around;
 mod board;
 mod calendar;
 mod cards;
 mod cells;
 pub(crate) mod chart;
+mod form;
 mod groups;
 pub mod host;
+mod map;
 pub(crate) mod media;
 mod menus;
 mod panel;
+mod pick;
 mod sheet;
 mod table;
 mod timeline;
@@ -55,7 +59,8 @@ fn tall(db: &Database, view: &folio_core::database::View, first: usize) -> f32 {
         ViewType::Table | ViewType::List => 140. + rows * table::ROW_H,
         ViewType::Gallery => 60. + (rows / 4.).ceil().max(1.) * (view.card().picture() + 90.),
         ViewType::Board => 380.,
-        ViewType::Calendar | ViewType::Timeline => BLOCK_H,
+        ViewType::Calendar | ViewType::Timeline | ViewType::Map => BLOCK_H,
+        ViewType::Form => 160. + db.questions(view).len() as f32 * 76.,
     }
 }
 

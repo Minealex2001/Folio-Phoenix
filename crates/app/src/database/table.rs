@@ -201,7 +201,7 @@ impl DatabaseView {
             let is_sel = self.selected.as_ref().is_some_and(|(r, q)| *r == row.id && *q == p.id);
             let editing = self.edit.as_ref().filter(|e| e.row == row.id && e.prop == p.id && !self.sheet_has(&row.id)).map(|e| e.editor.clone());
             let (cr, cp) = (rid.clone(), p.id.clone());
-            let computed = p.ty.is_computed();
+            let computed = p.ty.is_fixed();
             let mut cell = div()
                 .id(SharedString::from(format!("db-c-{key}-{}-{}", row.id, p.id)))
                 .relative()
@@ -230,7 +230,7 @@ impl DatabaseView {
                     this.selected = Some((cr.clone(), cp.clone()));
                     cx.notify();
                 }));
-            let has_link = editing.is_none() && row.values.get(&p.id).and_then(|v| super::media::cell_link(p, v)).is_some();
+            let has_link = editing.is_none() && super::media::link_of(db, row, p).is_some();
             cell = match editing {
                 Some(ed) => cell.bg(t.surface_raised).child(div().w_full().child(ed)),
                 None => cell.child(div().w_full().min_w_0().child(cells::cell_view(t, db, row, p, self.ctx, wrap, true))),

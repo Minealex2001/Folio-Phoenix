@@ -237,6 +237,7 @@ fn composite_html(b: &Block, links: &mut PageLinks) -> String {
 
 /// The HTML of a list of blocks (a page body, a column).
 pub(crate) fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
+    crate::table::meet(links.store, blocks);
     let mut body = String::new();
     let mut counters: Vec<u32> = Vec::new();
     // A database is its name and its tables; a chart or a gallery, its name and what is drawn of it.

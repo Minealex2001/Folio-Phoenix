@@ -150,6 +150,7 @@ impl Database {
             clear(&mut v.timeline_end);
             clear(&mut v.timeline_group_by);
             clear(&mut v.rows_by);
+            clear(&mut v.map_by);
             v.totals.retain(|(p, _)| p != id);
             clear(&mut v.chart.x);
             clear(&mut v.chart.y);
@@ -246,6 +247,51 @@ impl Database {
             p.rollup_target = first.clone();
         }
         true
+    }
+
+    /// The other side of the relation `prop` of `from`, that points here: a relation from here to there, that says the
+    /// same. `from_key`: what `from` is called; `name`: that of the new column. Its id.
+    pub fn reflect(&mut self, from: &Database, from_key: &str, prop: &str, name: &str) -> String {
+        let id = self.add_property(name, PropType::Relation);
+        for r in &from.rows {
+            for other in r.values.get(prop).map(list_of).unwrap_or_default() {
+                self.link(&other, &id, &r.id, true);
+            }
+        }
+        if let Some(p) = self.property_mut(&id) {
+            (p.relation_target, p.back_relation) = (Some(from_key.to_string()), Some(prop.to_string()));
+        }
+        id
+    }
+
+    /// The same in a relation of this database with itself. Whether it did something.
+    pub fn reflect_here(&mut self, prop: &str, name: &str) -> bool {
+        if self.property(prop).is_none_or(|p| p.ty != PropType::Relation || p.back_relation.is_some()) {
+            return false;
+        }
+        let me = self.clone();
+        let id = self.reflect(&me, super::LOCAL, prop, name);
+        if let Some(p) = self.property_mut(prop) {
+            p.back_relation = Some(id);
+        }
+        true
+    }
+
+    /// Take what `now` says of one row, and the options its columns have of more. For who changes it from its page.
+    pub fn adopt_row(&mut self, now: &Database, row: &str) -> bool {
+        let Some(said) = now.row(row) else { return false };
+        let mut did = false;
+        for p in &now.properties {
+            for o in &p.options {
+                did |= self.property(&p.id).is_some_and(|q| !q.options.contains(o)) && self.add_option(&p.id, o);
+            }
+            if let Some(v) = said.values.get(&p.id).filter(|_| self.property(&p.id).is_some_and(|q| q.ty == p.ty))
+                && self.row(row).is_some_and(|r| r.values.get(&p.id) != Some(v))
+            {
+                did |= self.set_value(row, &p.id, v.clone());
+            }
+        }
+        did
     }
 
     /// Give their number to the rows that have none.
@@ -392,6 +438,7 @@ impl Database {
             // A new gallery shows the pictures of the first files property, when there is one.
             ViewType::Gallery if v.gallery_image.is_none() => v.gallery_image = first(PropType::Files),
             ViewType::Chart => v.chart.fill(self),
+            ViewType::Map if v.map_by.as_deref().and_then(|g| self.property(g)).is_none() => v.map_by = first(PropType::Place),
             ViewType::Timeline => {
                 if v.timeline_start.as_deref().and_then(|g| self.property(g)).is_none() {
                     v.timeline_start = dates.first().cloned();

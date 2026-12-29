@@ -741,6 +741,11 @@ impl Cloud {
         }
     }
 
+    /// What its owner is called.
+    pub fn called(&self) -> Option<String> {
+        self.info.as_ref().and_then(|i| i.name.clone()).or_else(|| self.email().map(|e| share::person(&e)))
+    }
+
     /// The account moved to another address from this computer.
     pub(super) fn address_changed(&mut self, email: String, cx: &mut Context<Self>) {
         if let Some(i) = &mut self.info {

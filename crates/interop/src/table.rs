@@ -88,11 +88,42 @@ fn split_row(line: &str) -> Vec<String> {
     cells.into_iter().map(|c| c.trim().to_string()).collect()
 }
 
+thread_local! {
+    /// What is around the databases being written, by their block ([`meet`]).
+    static AROUND: std::cell::RefCell<std::collections::HashMap<String, folio_core::database::Around>> = Default::default();
+}
+
+/// Read what the databases among `blocks` say of others: their relations, and what is worked out through them.
+pub(crate) fn meet(store: &folio_store::Store, blocks: &[folio_core::Block]) {
+    for b in blocks.iter().filter(|b| b.kind == "database" && !b.id.is_empty()) {
+        match store.database(b) {
+            Ok(Some(db)) => drop(AROUND.with_borrow_mut(|a| a.insert(b.id.clone(), db.around))),
+            Ok(None) => {}
+            Err(e) => folio_log::warn("export: what is around a database could not be read", &[("error", folio_log::err(&e))]),
+        }
+    }
+}
+
+/// Another notebook, or the same one later: nothing of before holds.
+pub(crate) fn forget() {
+    AROUND.with_borrow_mut(|a| a.clear());
+}
+
+/// The database of a block, with what [`meet`] found around it.
+pub(crate) fn read(b: &folio_core::Block) -> Option<folio_core::database::Database> {
+    let mut db = folio_core::database::Database::parse_in(&b.text, folio_core::database::place_in(&b.extra))?;
+    let id = b.extra.get(crate::panel::OF).and_then(Value::as_str).unwrap_or(&b.id);
+    if let Some(a) = AROUND.with_borrow(|a| a.get(id).cloned()) {
+        db.around = a;
+    }
+    Some(db)
+}
+
 /// A `database` block as rows of text: the header and the rows of its active view, sorted as
 /// the view sorts them (its filter is not applied: an export keeps every row). `None` when the
 /// block cannot be read.
 pub fn database_rows(b: &folio_core::Block) -> Option<Vec<Vec<String>>> {
-    let db = folio_core::database::Database::parse_in(&b.text, folio_core::database::place_in(&b.extra))?;
+    let db = read(b)?;
     let now_ms = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     let (head, rows) = folio_core::database::export_table(&db, folio_core::database::Ctx { now_ms, offset_ms: 0 });
     // Web addresses and e-mails stay links in the exported table.
@@ -117,11 +148,11 @@ fn link_cell(ty: Option<folio_core::database::PropType>, cell: String) -> String
 /// the group's name over it. What the view works out of a column goes in a last row. `None` for any other block. A chart
 /// (`with_rows` off) gives only its name: it is drawn apart.
 pub fn database_as_blocks(b: &folio_core::Block, with_rows: bool) -> Option<Vec<folio_core::Block>> {
-    use folio_core::database::{Database, layout, place_in, view_rows};
+    use folio_core::database::{ViewType, layout, view_rows};
     if b.kind != "database" {
         return None;
     }
-    let db = Database::parse_in(&b.text, place_in(&b.extra))?;
+    let db = read(b)?;
     let of = |kind: &str, text: String| folio_core::Block { id: String::new(), kind: kind.into(), text, depth: b.depth, checked: None, extra: Default::default() };
     let mut out = Vec::new();
     if let Some(t) = title(b) {
@@ -132,6 +163,15 @@ pub fn database_as_blocks(b: &folio_core::Block, with_rows: bool) -> Option<Vec<
     }
     let ctx = now();
     let mut view = db.active_view().clone();
+    // A form is what it asks, not what has been answered.
+    if view.ty == ViewType::Form {
+        let form = &view.form;
+        let title = if form.title.is_empty() { &view.name } else { &form.title };
+        out.push(of("paragraph", bold(title)));
+        out.extend((!form.intro.is_empty()).then(|| of("paragraph", plain(&form.intro))));
+        out.extend(db.questions(&view).into_iter().map(|q| of("bullet", plain(&format!("{}{}", q.ask, if q.must { " *" } else { "" })))));
+        return Some(out);
+    }
     // (an export keeps every row)
     if crate::panel::share(b).is_none() {
         view.filter = None;
@@ -168,6 +208,10 @@ pub fn database_as_blocks(b: &folio_core::Block, with_rows: bool) -> Option<Vec<
 /// The name a database has in its page.
 pub fn title(b: &folio_core::Block) -> Option<&str> {
     b.extra.get(folio_core::database::TITLE).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty())
+}
+
+fn plain(s: &str) -> String {
+    crate::inline::to_folio(&[folio_core::Span { text: s.to_string(), marks: Default::default(), link: None }])
 }
 
 fn bold(s: &str) -> String {

@@ -1,7 +1,7 @@
 //! The gallery of a database as HTML: its cards, in their groups, with their pictures.
 
 use folio_core::Block;
-use folio_core::database::{Database, ViewType, cell_text, layout, place_in, view_rows};
+use folio_core::database::{ViewType, cell_text, layout, view_rows};
 
 use crate::export::PageLinks;
 use crate::html::{esc, picture_tag};
@@ -11,7 +11,7 @@ pub(crate) fn html(b: &Block, links: &mut PageLinks) -> Option<String> {
     if b.kind != "database" || !b.text.contains("\"gallery\"") {
         return None;
     }
-    let db = Database::parse_in(&b.text, place_in(&b.extra))?;
+    let db = crate::table::read(b)?;
     let mut view = db.active_view().clone();
     if view.ty != ViewType::Gallery {
         return None;

@@ -2,7 +2,7 @@
 //! (text in place, the same choosers as the table for the rest).
 
 use folio_i18n::tr;
-use folio_core::database::PropType;
+use folio_core::database::{PropType, Property};
 use folio_ui::motion::{Edge, present};
 use folio_ui::{Icon, IconName, Tokens};
 use gpui::{AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, ParentElement, SharedString, Styled, Window, div, prelude::*, px};
@@ -19,59 +19,22 @@ impl DatabaseView {
         self.sheet.as_deref() == Some(row) && self.sheet_presence.is_open()
     }
 
-    pub(super) fn render_sheet(&mut self, t: &Tokens, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let rid = self.sheet.clone()?;
-        let db = self.db.as_ref()?;
-        let row = db.row(&rid)?;
-        let locked = db.active_view().locked;
-        let title_prop = db.title_property().clone();
-        let title = db.row_title(row);
-        let mut body = div().id("db-sheet-body").flex_1().min_h_0().flex().flex_col().gap(t.space_0_5).overflow_y_scroll().px(t.space_3).pb(t.space_3);
-        for p in &db.properties {
-            let editing = self.edit.as_ref().filter(|e| e.row == rid && e.prop == p.id).map(|e| e.editor.clone());
-            let (r, pid) = (rid.clone(), p.id.clone());
-            let computed = p.ty.is_computed();
-            let value: AnyElement = match editing {
-                Some(ed) => div().w_full().min_h(px(28.)).px(t.space_1_5).py(t.space_1).rounded(t.radius_sm).border_1().border_color(t.accent_border).bg(t.surface_raised).text_size(t.text_sm).child(ed).into_any_element(),
-                None => {
-                    let empty = folio_core::database::resolve(db, row, p, self.ctx).map(|v| folio_core::database::value::is_empty_value(&v)).unwrap_or(false);
-                    div()
-                        .id(SharedString::from(format!("db-sv-{}", p.id)))
-                        .w_full()
-                        .min_h(px(28.))
-                        .px(t.space_1_5)
-                        .flex()
-                        .items_center()
-                        .rounded(t.radius_sm)
-                        .text_size(t.text_sm)
-                        .when(!locked && !computed, |d| d.cursor_pointer().hover(|s| s.bg(t.surface_hover)))
-                        .child(if empty && p.ty != PropType::Checkbox {
-                            div().text_color(t.text_faint).child(if computed { "—".to_string() } else { tr!("editor-db-ui-emptyx") }).into_any_element()
-                        } else {
-                            cells::cell_view(t, db, row, p, self.ctx, true, false)
-                        })
-                        .when(!locked && !computed, |d| {
-                            d.on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                                cx.stop_propagation();
-                                if (ev.modifiers.control || ev.modifiers.platform) && this.open_link(&r, &pid, true, cx) {
-                                    return;
-                                }
-                                this.commit_edit(cx);
-                                this.start_edit(&r, &pid, ev.position, window, cx);
-                            }))
-                        })
-                        .into_any_element()
-                }
-            };
-            let link = row.values.get(&p.id).and_then(|v| super::media::cell_link(p, v)).filter(|_| editing_none(&self.edit, &rid, &p.id));
+    /// The cells of a row, one under the other, with their names. `skip`: one that is not shown.
+    pub(super) fn row_lines(&self, t: &Tokens, rid: &str, skip: Option<&str>, cx: &Context<Self>) -> Vec<AnyElement> {
+        let db = self.db();
+        let Some(row) = db.row(rid) else { return Vec::new() };
+        let mut out = Vec::new();
+        for p in db.properties.iter().filter(|p| Some(p.id.as_str()) != skip) {
+            let value = self.cell_box(t, &rid, p, cx);
+            let link = super::media::link_of(db, row, p).filter(|_| editing_none(&self.edit, rid, &p.id));
             let opener = link.map(|_| {
-                let (lr, lp) = (rid.clone(), p.id.clone());
+                let (lr, lp) = (rid.to_string(), p.id.clone());
                 div().flex_none().h(px(28.)).flex().items_center().child(cells::open_button(t, SharedString::from(format!("db-so-{}", p.id)), &tr!("editor-db-ui-open")).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.open_link(&lr, &lp, false, cx);
                 })))
             });
-            body = body.child(
+            out.push(
                 div()
                     .flex()
                     .items_start()
@@ -90,9 +53,64 @@ impl DatabaseView {
                             .child(div().truncate().child(SharedString::from(p.name.clone()))),
                     )
                     .child(div().flex_1().min_w_0().child(value))
-                    .children(opener),
+                    .children(opener)
+                    .into_any_element(),
             );
         }
+        out
+    }
+
+    /// A cell on its own, to be read and changed.
+    pub(super) fn cell_box(&self, t: &Tokens, rid: &str, p: &Property, cx: &Context<Self>) -> AnyElement {
+        let db = self.db();
+        let Some(row) = db.row(rid) else { return div().into_any_element() };
+        let (rid, locked) = (rid.to_string(), db.active_view().locked);
+        let editing = self.edit.as_ref().filter(|e| e.row == rid && e.prop == p.id).map(|e| e.editor.clone());
+        let (r, pid) = (rid.clone(), p.id.clone());
+        let computed = p.ty.is_fixed();
+        match editing {
+            Some(ed) => div().w_full().min_h(px(28.)).px(t.space_1_5).py(t.space_1).rounded(t.radius_sm).border_1().border_color(t.accent_border).bg(t.surface_raised).text_size(t.text_sm).child(ed).into_any_element(),
+            None => {
+                let empty = folio_core::database::resolve(db, row, p, self.ctx).map(|v| folio_core::database::value::is_empty_value(&v)).unwrap_or(false);
+                div()
+                    .id(SharedString::from(format!("db-sv-{}", p.id)))
+                    .w_full()
+                    .min_h(px(28.))
+                    .px(t.space_1_5)
+                    .flex()
+                    .items_center()
+                    .rounded(t.radius_sm)
+                    .text_size(t.text_sm)
+                    .when(!locked && !computed, |d| d.cursor_pointer().hover(|s| s.bg(t.surface_hover)))
+                    .child(if empty && p.ty != PropType::Checkbox {
+                        div().text_color(t.text_faint).child(if computed { "—".to_string() } else { tr!("editor-db-ui-emptyx") }).into_any_element()
+                    } else {
+                        cells::cell_view(t, db, row, p, self.ctx, true, false)
+                    })
+                    .when(!locked && !computed, |d| {
+                        d.on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            if (ev.modifiers.control || ev.modifiers.platform) && this.open_link(&r, &pid, true, cx) {
+                                return;
+                            }
+                            this.commit_edit(cx);
+                            this.start_edit(&r, &pid, ev.position, window, cx);
+                        }))
+                    })
+                    .into_any_element()
+            }
+        }
+    }
+
+    pub(super) fn render_sheet(&mut self, t: &Tokens, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let rid = self.sheet.clone()?;
+        let db = self.db.as_ref()?;
+        let row = db.row(&rid)?;
+        let locked = db.active_view().locked;
+        let title_prop = db.title_property().clone();
+        let title = db.row_title(row);
+        let mut body = div().id("db-sheet-body").flex_1().min_h_0().flex().flex_col().gap(t.space_0_5).overflow_y_scroll().px(t.space_3).pb(t.space_3);
+        body = body.children(self.row_lines(t, &rid, None, cx));
         let (dup, del) = (rid.clone(), rid.clone());
         let page = db.row_page(row);
         let head = div()
