@@ -143,8 +143,9 @@ impl ImpexView {
         } else if old {
             ("old".into(), tile(icon(IconName::History)).into_any_element())
         } else if self.phase == Phase::Choose && matches!(self.job, Job::ImportNew { .. }) {
-            // All of them, one over another.
-            let all = Source::APPS.into_iter().enumerate().map(|(i, s)| tile(logo(s)).when(i > 0, |d| d.ml(px(-8.))));
+            // One over another: all of them, or those that fit on a phone.
+            let fit = if t.phone.is_some() { 5 } else { Source::APPS.len() };
+            let all = Source::APPS.into_iter().take(fit).enumerate().map(|(i, s)| tile(logo(s)).when(i > 0, |d| d.ml(px(-8.))));
             ("all".into(), div().flex().children(all).into_any_element())
         } else if self.source == Source::Files {
             ("files".into(), tile(icon(IconName::FileText)).into_any_element())
