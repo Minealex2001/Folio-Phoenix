@@ -3,8 +3,8 @@
 //!
 //! It is read once, in an order that can be cut anywhere: each page and each database is a file written when all of
 //! it (its files too) is there, and going on again starts from the beginning and passes over those. The addresses of
-//! files last an hour, so they are fetched as soon as they are read. The permission goes to the API alone, never to
-//! where the files are.
+//! files last an hour: they are fetched after what they are in is read and, if they are too old by then (the rows of a
+//! big table), asked for again. The permission goes to the API alone, never to where the files are.
 //!
 //! Blocking: on a background thread. The log gets counts and status codes, never a title, an address or the token.
 
@@ -16,13 +16,16 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use folio_interop::notion_api::{BOOK, FILES, file_key, plain_id, title_of};
-use folio_interop::notion_text::{id_of, mentions};
+use folio_interop::notion_text::{id_of, kept as notions, mentions, name_in, svg_png};
 use serde_json::{Map, Value, json};
 use web_time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 use crate::Error;
 use crate::http::Http;
+
+#[path = "notion_blocks.rs"]
+mod blocks;
 
 pub const API: &str = "https://api.notion.com";
 /// The version of the API this was written for.
@@ -157,26 +160,13 @@ fn dashed(id: &str) -> String {
     format!("{}-{}-{}-{}-{}", &id[..8], &id[8..12], &id[12..16], &id[16..20], &id[20..])
 }
 
-/// A file kept by Notion: it is fetched. Others stay as links.
-fn notions(url: &str) -> bool {
-    let Ok(u) = url::Url::parse(url) else { return false };
-    let host = u.host_str().unwrap_or("").to_ascii_lowercase();
-    u.scheme().starts_with("http")
-        && (u.query_pairs().any(|(k, _)| k == "X-Amz-Signature") || host.ends_with(".notion-static.com") || host == "file.notion.so" || host.ends_with(".notionusercontent.com"))
-}
-
 /// A picture somewhere else on the web: it is brought too, before its address goes stale.
 fn elsewhere(url: &str) -> bool {
     let Ok(u) = url::Url::parse(url) else { return false };
     let Some(url::Host::Domain(host)) = u.host() else { return false };
     let host = host.to_ascii_lowercase();
     let own = cfg!(test) || !(host == "localhost" || !host.contains('.') || [".local", ".internal", ".lan", ".home.arpa", ".localhost"].iter().any(|e| host.ends_with(e)));
-    (u.scheme() == "https" || cfg!(test)) && own && !notions(url)
-}
-
-/// What a file is known by: outside Notion, its whole address.
-fn key_of(url: &str) -> &str {
-    if notions(url) { file_key(url) } else { url }
+    u.scheme().starts_with("http") && own && !notions(url)
 }
 
 /// The addresses in an answer that are files of Notion, with their name when it says it.
@@ -184,7 +174,7 @@ fn files_in(v: &Value, out: &mut Vec<(String, Option<String>)>) {
     match v {
         Value::Object(o) => {
             if let Some(u) = o.get("file").and_then(|f| f.get("url")).and_then(Value::as_str)
-                && notions(u)
+                && u.starts_with("http")
             {
                 out.push((u.to_string(), o.get("name").and_then(Value::as_str).filter(|n| !n.starts_with("http")).map(str::to_string)));
             }
@@ -228,7 +218,7 @@ fn load(path: &Path) -> Option<Value> {
 impl Notion {
     pub fn new(base: &str, token: &str) -> Self {
         let bearer = Zeroizing::new(format!("Bearer {}", token.trim()));
-        let agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_connect(Some(Duration::from_secs(20))).timeout_recv_response(Some(Duration::from_secs(60))).max_redirects(4).user_agent("Folio").build();
+        let agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_connect(Some(Duration::from_secs(20))).timeout_recv_response(Some(Duration::from_secs(60))).max_redirects(10).user_agent("Folio").build();
         Self { api: Http::new("notion", base.trim_end_matches('/'), vec![("Authorization", bearer), ("Notion-Version", Zeroizing::new(VERSION.into()))]), files: agent.into() }
     }
 
@@ -424,11 +414,19 @@ struct Copy<'a> {
     log: fs::File,
     numbers: usize,
     people: HashMap<String, String>,
+    /// People by id: `{"name", "email"}`.
+    met: Map<String, Value>,
+    /// People to be written down.
+    news: bool,
+    /// Pictures of elsewhere that stay as an address.
+    away: HashSet<String>,
     /// Whether it may ask for these at all.
     comments: bool,
     users: bool,
-    /// Data sources by id: their database, if it can be read.
-    homes: HashMap<String, Option<String>>,
+    /// The properties of the data sources that came.
+    schemas: HashMap<String, Value>,
+    /// Other data sources: their database and their properties, if they can be read.
+    others: HashMap<String, Option<(String, Value)>>,
     queue: VecDeque<(String, bool)>,
     queued: HashSet<String>,
     closed: Vec<String>,
@@ -454,8 +452,9 @@ pub fn copy(notion: &Notion, dir: &Path, run: &Run) -> Got<()> {
     let mut log = fs::OpenOptions::new().create(true).append(true).open(&list).map_err(disk)?;
     log.write_all(b"\n").map_err(disk)?;
     let people = load(&dir.join("people.json")).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    let met = load(&dir.join("users.json")).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     run.see(|s| *s = Seen { files: files.len(), ..Seen::default() });
-    let mut c = Copy { notion, run, dir: dir.to_path_buf(), files, log, numbers, people, comments: true, users: true, homes: HashMap::new(), queue: VecDeque::new(), queued: HashSet::new(), closed: Vec::new() };
+    let mut c = Copy { notion, run, dir: dir.to_path_buf(), files, log, numbers, people, met, news: false, away: HashSet::new(), comments: true, users: true, schemas: HashMap::new(), others: HashMap::new(), queue: VecDeque::new(), queued: HashSet::new(), closed: Vec::new() };
     for (id, db) in &choice.top {
         c.push(id.clone(), *db);
     }
@@ -465,6 +464,16 @@ pub fn copy(notion: &Notion, dir: &Path, run: &Run) -> Got<()> {
         &[("whole", r.is_ok().into()), ("pages", run.seen().pages.into()), ("databases", run.seen().databases.into()), ("files", c.files.len().into()), ("closed", c.closed.len().into()), ("ms", folio_log::since(started))],
     );
     r
+}
+
+/// Where the address of a file was read: asked again, it gives a new one.
+enum From {
+    /// A page as an object: its properties, its icon and its cover.
+    Page(String),
+    /// What a page says.
+    Text(String),
+    Comments(String),
+    Database(String),
 }
 
 impl Copy<'_> {
@@ -495,7 +504,9 @@ impl Copy<'_> {
             self.drain(started)?;
         }
         let map = |m: &HashMap<String, String>| Value::Object(m.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<Map<_, _>>());
-        save(&self.dir.join("people.json"), &map(&self.people))?;
+        self.me()?;
+        self.relations()?;
+        self.keep_people()?;
         save(&self.dir.join("files.json"), &map(&self.files))?;
         let top: Vec<&String> = choice.top.iter().map(|t| &t.0).collect();
         save(&self.dir.join("space.json"), &json!({"name": choice.space, "top": top, "closed": self.closed}))
@@ -517,6 +528,8 @@ impl Copy<'_> {
             match got {
                 Some(v) => {
                     if fresh {
+                        // (before it: what is there is not asked again)
+                        self.keep_people()?;
                         save(&path, &v)?;
                     }
                     self.inside(&v, database);
@@ -547,6 +560,11 @@ impl Copy<'_> {
     /// What a page or a database holds, to be read too.
     fn inside(&mut self, v: &Value, database: bool) {
         if database {
+            for s in v["sources"].as_array().into_iter().flatten().map(|s| &s["source"]) {
+                if let Some(id) = hex(&s["id"]) {
+                    self.schemas.insert(id, s["properties"].clone());
+                }
+            }
             for r in v["sources"].as_array().into_iter().flatten().flat_map(|s| s["rows"].as_array().into_iter().flatten()) {
                 if let Some(id) = hex(&r["id"]) {
                     self.push(id, false);
@@ -574,17 +592,28 @@ impl Copy<'_> {
         let Some(page) = self.may(self.notion.get(self.run, &path, &[]))? else { return Ok(None) };
         let title = title_of(&page);
         self.run.see(|s| s.title = title);
-        self.fetch_all(looks(&page))?;
+        self.fetch_all(looks(&page), &From::Page(id.into()))?;
         self.cover(&page)?;
-        let markdown = self.markdown(&path)?.unwrap_or_default();
+        self.people_of(&page)?;
+        let markdown = self.text(id)?;
         let m = mentions(&markdown);
-        self.fetch_all(m.files.into_iter().filter(|u| notions(u)).map(|u| (u, None)).collect())?;
+        self.fetch_all(m.files.into_iter().filter(|u| notions(u)).map(|u| (u, None)).collect(), &From::Text(id.into()))?;
         for u in m.pictures.iter().filter(|u| elsewhere(u)) {
             self.picture(u)?;
         }
         for p in m.people.iter().filter_map(|u| id_of(u)) {
             self.person(&p)?;
         }
+        let comments = json!(self.said(id)?);
+        let mut files = Vec::new();
+        files_in(&comments, &mut files);
+        self.fetch_all(files, &From::Comments(id.into()))?;
+        self.people_of(&comments)?;
+        Ok(Some(json!({"page": page, "markdown": markdown, "comments": comments})))
+    }
+
+    /// The comments of a page.
+    fn said(&mut self, id: &str) -> Got<Vec<Value>> {
         let mut comments = Vec::new();
         if self.comments {
             let id = dashed(id);
@@ -598,17 +627,13 @@ impl Copy<'_> {
                 self.comments = false;
             }
         }
-        let mut files = Vec::new();
-        files_in(&json!(comments), &mut files);
-        self.fetch_all(files)?;
-        for c in &comments {
-            if c["display_name"]["resolved_name"].is_null()
-                && let Some(who) = hex(&c["created_by"]["id"])
-            {
-                self.person(&who)?;
-            }
-        }
-        Ok(Some(json!({"page": page, "markdown": markdown, "comments": comments})))
+        Ok(comments)
+    }
+
+    /// What a page says, with what its Markdown leaves out.
+    fn text(&mut self, id: &str) -> Got<String> {
+        let text = self.markdown(&format!("/v1/pages/{}", dashed(id)))?.unwrap_or_default();
+        self.resolved(id, text)
     }
 
     fn may<T>(&self, r: Got<T>) -> Got<Option<T>> {
@@ -646,10 +671,60 @@ impl Copy<'_> {
         }
         let got = self.notion.get(self.run, &format!("/v1/users/{}", dashed(id)), &[]);
         let key = matches!(got, Err(Stop::Said(Error::Key)));
-        let name = self.may(got)?.and_then(|u| u["name"].as_str().map(str::to_string));
+        let u = self.may(got)?;
         self.users &= !key;
-        self.people.insert(id.to_string(), name.unwrap_or_default());
+        match u {
+            Some(u) => self.meet(id, &u),
+            None => {
+                self.people.insert(id.to_string(), String::new());
+            }
+        }
+        self.news = true;
         Ok(())
+    }
+
+    /// Someone as Notion says them.
+    fn meet(&mut self, id: &str, u: &Value) {
+        let name = u["name"].as_str().unwrap_or("");
+        self.people.insert(id.to_string(), name.to_string());
+        self.met.insert(id.to_string(), json!({"name": name, "email": u["person"]["email"]}));
+        self.news = true;
+    }
+
+    /// Everyone in an answer.
+    fn people_of(&mut self, v: &Value) -> Got<()> {
+        let mut found = Vec::new();
+        users_in(v, &mut found);
+        for u in found {
+            let Some(id) = hex(&u["id"]) else { continue };
+            if self.met.contains_key(&id) {
+                continue;
+            }
+            if u["name"].is_string() { self.meet(&id, u) } else { self.person(&id)? }
+        }
+        Ok(())
+    }
+
+    fn keep_people(&mut self) -> Got<()> {
+        if self.news || !self.dir.join("users.json").exists() {
+            save(&self.dir.join("people.json"), &json!(self.people))?;
+            save(&self.dir.join("users.json"), &Value::Object(self.met.clone()))?;
+            self.news = false;
+        }
+        Ok(())
+    }
+
+    /// Whose the permission is.
+    /// <https://developers.notion.com/reference/get-self>
+    fn me(&mut self) -> Got<()> {
+        let Some(v) = self.may(self.notion.get(self.run, "/v1/users/me", &[]))? else { return Ok(()) };
+        let u = if v["bot"]["owner"]["user"].is_object() { &v["bot"]["owner"]["user"] } else { &v };
+        // (a permission of the workspace is of nobody)
+        let Some(id) = hex(&u["id"]).filter(|_| !u["bot"].is_object() && u["type"] != "bot") else { return Ok(()) };
+        self.people_of(&json!([{"object": "user", "id": u["id"], "name": u["name"], "person": u["person"]}]))?;
+        let known = self.met.get(&id).cloned().unwrap_or_default();
+        let or = |v: &Value, k: &str| if v.is_string() { v.clone() } else { known[k].clone() };
+        save(&self.dir.join("me.json"), &json!({"id": id, "name": or(&u["name"], "name"), "email": or(&u["person"]["email"], "email")}))
     }
 
     // -------------------------------------------------------------- a database
@@ -658,8 +733,9 @@ impl Copy<'_> {
         let Some(db) = self.may(self.notion.get(self.run, &format!("/v1/databases/{}", dashed(id)), &[]))? else { return Ok(None) };
         let title = title_of(&db);
         self.run.see(|s| s.title = title);
-        self.fetch_all(looks(&db))?;
+        self.fetch_all(looks(&db), &From::Database(id.into()))?;
         self.cover(&db)?;
+        self.people_of(&db)?;
         let mut sources = Vec::new();
         for ds in db["data_sources"].as_array().into_iter().flatten().filter_map(|s| hex(&s["id"])) {
             let path = format!("/v1/data_sources/{}", dashed(&ds));
@@ -698,15 +774,55 @@ impl Copy<'_> {
         Ok((!of.is_empty()).then(|| json!({"database": db, "sources": [], "views": views, "of": of})))
     }
 
-    /// The database a data source is in.
-    fn home(&mut self, ds: &str) -> Got<Option<String>> {
-        if let Some(h) = self.homes.get(ds) {
+    /// A data source of somewhere else: the database it is in and its properties.
+    fn other(&mut self, ds: &str) -> Got<Option<(String, Value)>> {
+        if let Some(h) = self.others.get(ds) {
             return Ok(h.clone());
         }
         let got = self.may(self.notion.get(self.run, &format!("/v1/data_sources/{}", dashed(ds)), &[]))?;
-        let home = got.and_then(|s| hex(&s["parent"]["database_id"]));
-        self.homes.insert(ds.to_string(), home.clone());
-        Ok(home)
+        let other = got.and_then(|s| Some((hex(&s["parent"]["database_id"])?, s["properties"].clone())));
+        self.others.insert(ds.to_string(), other.clone());
+        Ok(other)
+    }
+
+    fn home(&mut self, ds: &str) -> Got<Option<String>> {
+        Ok(self.other(ds)?.map(|o| o.0))
+    }
+
+    /// The data sources that a relation or a rollup of what came reaches, and are not here.
+    fn relations(&mut self) -> Got<()> {
+        // By data source, the properties to look at; `None`: all.
+        let mut left: Vec<(String, Option<String>)> = self.schemas.keys().map(|k| (k.clone(), None)).collect();
+        left.sort();
+        let mut seen: HashSet<(String, Option<String>)> = HashSet::new();
+        let mut out = Map::new();
+        while let Some((ds, only)) = left.pop() {
+            if !seen.insert((ds.clone(), only.clone())) {
+                continue;
+            }
+            if self.run.stopped() {
+                return Err(Stop::Asked);
+            }
+            let props = match self.schemas.get(&ds) {
+                Some(p) => p.clone(),
+                None => {
+                    let Some((home, props)) = self.other(&ds)? else { continue };
+                    out.insert(ds, json!(home));
+                    props
+                }
+            };
+            let to = |p: &Value| hex(&p["relation"]["data_source_id"]);
+            for (name, p) in props.as_object().into_iter().flatten() {
+                if only.as_ref().is_some_and(|o| o != name) {
+                    continue;
+                }
+                // (`Some("")`: only that it is there)
+                left.extend(to(p).map(|d| (d, Some(String::new()))));
+                let by = p["rollup"]["relation_property_name"].as_str().and_then(|n| to(&props[n]));
+                left.extend(by.map(|d| (d, Some(p["rollup"]["rollup_property_name"].as_str().unwrap_or("").to_string()))));
+            }
+        }
+        save(&self.dir.join("relations.json"), &Value::Object(out))
     }
 
     /// Every row of a data source. After ten thousand, Notion wants them asked for by when they were made.
@@ -765,44 +881,75 @@ impl Copy<'_> {
         let mut files = Vec::new();
         files_in(&row["properties"], &mut files);
         files.extend(looks(row));
-        self.fetch_all(files)?;
-        let mut people = Vec::new();
+        self.fetch_all(files, &From::Page(id.into()))?;
         let mut more = Vec::new();
         for (name, p) in row["properties"].as_object().into_iter().flatten() {
             let ty = p["type"].as_str().unwrap_or("");
-            if matches!(ty, "people" | "created_by" | "last_edited_by") {
-                let one = p[ty].as_array().cloned().unwrap_or_else(|| vec![p[ty].clone()]);
-                people.extend(one.iter().filter(|u| u["name"].as_str().is_none()).filter_map(|u| hex(&u["id"])));
-            }
-            if ty == "relation" && p["has_more"] == true {
-                more.push((name.clone(), p["id"].as_str().unwrap_or("").to_string()));
+            // (of people it does not say that there are more)
+            if ty == "relation" && p["has_more"] == true || ty == "people" && p[ty].as_array().is_some_and(|a| a.len() >= 25) {
+                more.push((name.clone(), ty.to_string(), p["id"].as_str().unwrap_or("").to_string()));
             }
         }
-        for p in people {
-            self.person(&p)?;
-        }
-        for (name, prop) in more {
+        for (name, ty, prop) in more {
             let mut all = Vec::new();
             let got = self.notion.whole(self.run, "GET", &format!("/v1/pages/{}/properties/{prop}", dashed(id)), &[], None, |v| {
-                all.extend(v.into_iter().map(|x| x["relation"].clone()).filter(Value::is_object));
+                all.extend(v.into_iter().map(|x| x[ty.as_str()].clone()).filter(Value::is_object));
                 Ok(())
             });
             if self.may(got)?.is_some() {
-                row["properties"][name.as_str()]["relation"] = Value::Array(all);
+                row["properties"][name.as_str()][ty.as_str()] = Value::Array(all);
+            }
+        }
+        self.people_of(row)
+    }
+
+    // -------------------------------------------------------------- files
+
+    /// Files of Notion. One it refuses is asked for with a new address, that comes `from` where the other did.
+    fn fetch_all(&mut self, files: Vec<(String, Option<String>)>, from: &From) -> Got<()> {
+        let mut fresh: Option<(Instant, HashMap<String, String>)> = None;
+        for (mut url, name) in files {
+            let key = file_key(&url).to_string();
+            if self.files.contains_key(&key) {
+                continue;
+            }
+            if let Some(u) = fresh.as_ref().and_then(|f| f.1.get(&key)) {
+                url = u.clone();
+            }
+            for _ in 0..3 {
+                if self.fetch(&url, &key, name.clone())? {
+                    break;
+                }
+                if fresh.as_ref().is_none_or(|f| f.0.elapsed() > Duration::from_secs(30 * 60)) {
+                    fresh = Some((Instant::now(), self.again(from)?));
+                }
+                match fresh.as_ref().and_then(|f| f.1.get(&key)).filter(|u| **u != url) {
+                    Some(u) => url = u.clone(),
+                    None => {
+                        folio_log::warn("notion: a file could not be had", &[]);
+                        break;
+                    }
+                }
             }
         }
         Ok(())
     }
 
-    // -------------------------------------------------------------- files
-
-    fn fetch_all(&mut self, files: Vec<(String, Option<String>)>) -> Got<()> {
-        for (url, name) in files {
-            if !self.files.contains_key(key_of(&url)) {
-                self.fetch(&url, name)?;
+    /// The addresses of the files of something, as they are now, by their key.
+    fn again(&mut self, from: &From) -> Got<HashMap<String, String>> {
+        let mut out = Vec::new();
+        match from {
+            From::Page(id) | From::Database(id) => {
+                let what = if matches!(from, From::Page(_)) { "pages" } else { "databases" };
+                if let Some(v) = self.may(self.notion.get(self.run, &format!("/v1/{what}/{}", dashed(id)), &[]))? {
+                    files_in(&v, &mut out);
+                    out.extend(looks(&v));
+                }
             }
+            From::Text(id) => out.extend(mentions(&self.text(id)?).files.into_iter().map(|u| (u, None))),
+            From::Comments(id) => files_in(&json!(self.said(id)?), &mut out),
         }
-        Ok(())
+        Ok(out.into_iter().map(|(u, _)| (file_key(&u).to_string(), u)).collect())
     }
 
     /// A cover from somewhere else.
@@ -813,51 +960,83 @@ impl Copy<'_> {
         }
     }
 
-    /// A picture of another place: asked for once, and if it is not there any more its page will say so.
+    /// A picture of another place. If it is not there any more its page will say so; if it is and cannot be brought
+    /// (a place that lets nobody in now, a kind Folio does not show) it stays as an address.
     fn picture(&mut self, url: &str) -> Got<()> {
         const MOST: u64 = 50 << 20;
-        if self.files.contains_key(url) {
+        if self.files.contains_key(url) || self.away.contains(url) {
             return Ok(());
         }
         self.numbers += 1;
         let here = self.dir.join(BOOK).join(FILES).join(self.numbers.to_string());
-        let mut got = self.download(url, &here.join("picture"), Some(MOST))?;
-        if matches!(got, Down::Broken | Down::Offline) {
-            self.run.wait(2.)?;
-            got = self.download(url, &here.join("picture"), Some(MOST))?;
+        let path = here.join("picture");
+        // Many places do not answer a program they do not know. (Tests have no https.)
+        let mut ways = vec![(url.to_string(), false), (url.to_string(), true)];
+        if let Some(rest) = url.strip_prefix("http://").filter(|_| !cfg!(test)) {
+            ways.insert(0, (format!("https://{rest}"), false));
+            ways.remove(1);
         }
-        let rel = match got {
-            Down::Here => {
-                let head = fs::read(here.join("picture")).map_err(disk)?;
-                match picture_ext(&head) {
-                    Some(ext) => {
-                        let from_url = folio_interop::names::decode_percent(file_key(url).rsplit('/').next().unwrap_or(""));
-                        let stem = from_url.rsplit_once('.').map_or(from_url.as_str(), |s| s.0);
-                        let short: String = stem.chars().take(60).collect();
-                        let name = folio_interop::names::link_safe_name(&format!("{}.{ext}", if short.trim().is_empty() { "image" } else { short.trim() }));
-                        fs::rename(here.join("picture"), here.join(&name)).map_err(disk)?;
-                        self.run.see(|s| s.files += 1);
-                        format!("{FILES}/{}/{name}", self.numbers)
+        let mut found = None;
+        let mut gone = false;
+        for (n, (u, browser)) in ways.iter().enumerate() {
+            let got = self.download(u, &path, Some((MOST, *browser)))?;
+            gone = false;
+            match got {
+                Down::Here => {
+                    let b = fs::read(&path).map_err(disk)?;
+                    if let Some(ext) = picture_ext(&b) {
+                        found = Some(ext);
+                    } else if is_svg(&b) {
+                        if let Some(png) = svg_png(&b) {
+                            fs::write(&path, png).map_err(disk)?;
+                            found = Some("png");
+                        }
+                        break;
+                    } else {
+                        // (a page that says that there is no picture)
+                        gone = is_html(&b);
                     }
-                    None => {
-                        fs::remove_dir_all(&here).map_err(disk)?;
-                        String::new()
+                    if found.is_some() || !gone {
+                        break;
                     }
                 }
+                Down::Refused(s) => gone = matches!(s, 404 | 410),
+                // With the network down it waits here.
+                Down::Offline if n == 0 => {
+                    let r = self.notion.get(self.run, "/v1/users/me", &[]);
+                    self.may(r)?;
+                }
+                Down::Broken if n == 0 => self.run.wait(2.)?,
+                Down::Broken | Down::Offline => {}
             }
-            Down::Gone => String::new(),
-            // (it may be back: it stays as an address)
-            Down::Broken | Down::Offline => return Ok(()),
+        }
+        let rel = match found {
+            Some(ext) => {
+                let from_url = name_in(url);
+                let stem = from_url.rsplit_once('.').map_or(from_url.as_str(), |s| s.0);
+                let short: String = stem.chars().take(60).collect();
+                let name = folio_interop::names::link_safe_name(&format!("{}.{ext}", if short.trim().is_empty() { "image" } else { short.trim() }));
+                fs::rename(&path, here.join(&name)).map_err(disk)?;
+                self.run.see(|s| s.files += 1);
+                format!("{FILES}/{}/{name}", self.numbers)
+            }
+            None => {
+                let _ = fs::remove_dir_all(&here);
+                if !gone {
+                    self.away.insert(url.to_string());
+                    return Ok(());
+                }
+                String::new()
+            }
         };
         self.log.write_all(format!("{}\n", json!([url, rel])).as_bytes()).map_err(disk)?;
         self.files.insert(url.to_string(), rel);
         Ok(())
     }
 
-    fn fetch(&mut self, url: &str, name: Option<String>) -> Got<()> {
-        let key = file_key(url).to_string();
-        let from_url = || folio_interop::names::decode_percent(key.rsplit('/').next().unwrap_or(""));
-        let name = folio_interop::names::link_safe_name(&name.unwrap_or_else(from_url));
+    /// A file of Notion: whether it came.
+    fn fetch(&mut self, url: &str, key: &str, name: Option<String>) -> Got<bool> {
+        let name = folio_interop::names::link_safe_name(&name.unwrap_or_else(|| name_in(url)));
         self.numbers += 1;
         let rel = format!("{FILES}/{}/{name}", self.numbers);
         let path = self.dir.join(BOOK).join(&rel);
@@ -869,19 +1048,18 @@ impl Copy<'_> {
             }
             match self.download(url, &path, None)? {
                 Down::Here => break,
-                // Its page will say that it did not come.
-                Down::Gone => return Ok(()),
+                Down::Refused(_) => return Ok(false),
                 Down::Broken if broken < 4 => {
                     broken += 1;
                     self.run.wait(f64::from(1 << broken))?;
                 }
-                Down::Broken => return Ok(()),
+                Down::Broken => return Ok(false),
                 Down::Offline if out < 60 => {
                     self.run.see(|s| s.offline = true);
                     out += 1;
                     self.run.wait(f64::from(out.min(12)) * 5.)?;
                 }
-                Down::Offline => return Ok(()),
+                Down::Offline => return Ok(false),
             }
         }
         self.run.see(|s| {
@@ -889,18 +1067,33 @@ impl Copy<'_> {
             s.files += 1;
         });
         self.log.write_all(format!("{}\n", json!([key, rel])).as_bytes()).map_err(disk)?;
-        self.files.insert(key, rel);
-        Ok(())
+        self.files.insert(key.to_string(), rel);
+        Ok(true)
     }
 
-    /// `most`: bytes, for what is not of Notion.
-    fn download(&self, url: &str, path: &Path, most: Option<u64>) -> Got<Down> {
-        let Ok(mut r) = self.notion.files.get(url).call() else { return Ok(Down::Offline) };
+    /// `other`: for what is not of Notion, its bytes at most and whether to ask as any browser would (the same for
+    /// everyone: nothing in it is of who asks).
+    fn download(&self, url: &str, path: &Path, other: Option<(u64, bool)>) -> Got<Down> {
+        // (with what it may have in a name encoded)
+        let url = url::Url::parse(url).map(String::from).unwrap_or_else(|_| url.to_string());
+        let mut ask = self.notion.files.get(&url);
+        if let Some((_, browser)) = other {
+            ask = ask.header("Accept", "image/png,image/jpeg,image/webp,image/gif,image/svg+xml;q=0.9,image/*;q=0.8,*/*;q=0.5");
+            if browser {
+                ask = ask.header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0").header("Accept-Language", "en");
+            }
+        }
+        let mut r = match ask.call() {
+            Ok(r) => r,
+            // (no wait makes these good)
+            Err(ureq::Error::BadUri(_) | ureq::Error::Http(_) | ureq::Error::TooManyRedirects | ureq::Error::RedirectFailed) => return Ok(Down::Refused(0)),
+            Err(_) => return Ok(Down::Offline),
+        };
         match r.status().as_u16() {
             200..=299 => {}
             s => {
-                folio_log::warn("notion: a file was refused", &[("status", s.into())]);
-                return Ok(if s >= 500 || s == 429 { Down::Broken } else { Down::Gone });
+                folio_log::warn("notion: a file was refused", &[("status", s.into()), ("elsewhere", other.is_some().into())]);
+                return Ok(if s >= 500 || s == 429 || s == 408 { Down::Broken } else { Down::Refused(s) });
             }
         }
         if let Some(d) = path.parent() {
@@ -908,7 +1101,7 @@ impl Copy<'_> {
         }
         let part = path.with_extension("part");
         let mut to = fs::File::create(&part).map_err(disk)?;
-        let mut from = r.body_mut().with_config().limit(most.unwrap_or(4 << 30)).reader();
+        let mut from = r.body_mut().with_config().limit(other.map_or(4 << 30, |o| o.0)).reader();
         let mut buf = vec![0; 1 << 16];
         loop {
             if self.run.stopped() {
@@ -926,6 +1119,42 @@ impl Copy<'_> {
     }
 }
 
+/// Everyone in an answer: who made it, who is in a property, who is mentioned.
+fn users_in<'v>(v: &'v Value, out: &mut Vec<&'v Value>) {
+    match v {
+        Value::Object(o) => {
+            if o.get("object").is_some_and(|k| k == "user") {
+                return out.push(v);
+            }
+            for (k, x) in o {
+                match (k.as_str(), x) {
+                    ("created_by" | "last_edited_by" | "user", Value::Object(u)) if u.contains_key("id") && !u.contains_key("type") => out.push(x),
+                    ("people", Value::Array(a)) => out.extend(a),
+                    _ => users_in(x, out),
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| users_in(x, out)),
+        _ => {}
+    }
+}
+
+/// The first letters of a file, if it is one of letters.
+fn letters(b: &[u8]) -> String {
+    let b = b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(b);
+    String::from_utf8_lossy(&b[..b.len().min(4096)]).trim_start().to_ascii_lowercase()
+}
+
+fn is_html(b: &[u8]) -> bool {
+    let s = letters(b);
+    ["<!doctype html", "<html", "<head", "<body", "<script", "<meta"].iter().any(|t| s.starts_with(t)) || s.starts_with("<!--") && s.contains("<html")
+}
+
+fn is_svg(b: &[u8]) -> bool {
+    let s = letters(b);
+    s.starts_with('<') && s.contains("<svg") && !is_html(b)
+}
+
 /// What kind of picture these bytes are, of those Folio shows.
 fn picture_ext(b: &[u8]) -> Option<&'static str> {
     Some(match b {
@@ -940,7 +1169,9 @@ fn picture_ext(b: &[u8]) -> Option<&'static str> {
 
 enum Down {
     Here,
-    Gone,
+    /// Not there, or not for us: the status.
+    Refused(u16),
+    /// It may be good a little later.
     Broken,
     Offline,
 }

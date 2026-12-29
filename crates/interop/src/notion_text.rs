@@ -21,6 +21,47 @@ pub(crate) trait World {
     fn file(&self, url: &str) -> Option<String>;
     /// The blocks of a database shown inside the page; `None`: only a link to it.
     fn database(&mut self, id: &str) -> Option<Blocks>;
+    /// The address of this page in Notion.
+    fn address(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Whether an address is of a file Notion keeps: signed, good for an hour.
+pub fn kept(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")) else { return false };
+    let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let host = host.rsplit('@').next().unwrap_or("").split(':').next().unwrap_or("").to_ascii_lowercase();
+    let query = path.split_once('?').map_or("", |q| q.1);
+    let signed = query.split(['&', '#']).any(|q| q.starts_with("X-Amz-Signature="));
+    let theirs = |h: &str| host == h || host.ends_with(&format!(".{h}"));
+    signed
+        || ["notion-static.com", "notionusercontent.com"].iter().any(|h| theirs(h))
+        || ["file.notion.so", "file.notion.com"].contains(&host.as_str())
+        // (an old one, by its bucket; or signed by the page itself)
+        || host.ends_with(".amazonaws.com") && path.contains(".notion-static.com/")
+        || ["notion.so", "notion.com"].iter().any(|h| theirs(h)) && path.starts_with("/signed/")
+}
+
+/// The name a file has in its address, or in what Notion says instead of one (`attachment:<id>:<name>`).
+pub fn name_in(source: &str) -> String {
+    match source.split_once("://") {
+        Some((s, rest)) if s.starts_with("http") => {
+            let path = rest.split(['?', '#']).next().unwrap_or("");
+            path.split_once('/').map(|(_, p)| crate::names::decode_percent(p.rsplit('/').next().unwrap_or(""))).unwrap_or_default()
+        }
+        Some(_) => String::new(),
+        None => match source.splitn(3, ':').collect::<Vec<_>>()[..] {
+            ["attachment", _, name] => crate::names::decode_percent(name),
+            _ => String::new(),
+        },
+    }
+}
+
+/// An SVG of the web as a PNG: Folio's pages show no SVG. What it links to is not read.
+pub fn svg_png(svg: &[u8]) -> Option<Vec<u8>> {
+    let svg = std::str::from_utf8(svg).ok().filter(|s| s.len() <= 8 << 20)?.trim_start_matches('\u{feff}').to_string();
+    folio_formula::rasterize(&folio_formula::Rendered { svg, width: 0., height: 0., baseline: None }, 2.).ok()?.to_png()
 }
 
 /// A page, as blocks.
@@ -206,6 +247,9 @@ pub struct Mentions {
     pub pictures: Vec<String>,
     /// Blocks that did not come, by their address, with the whole tag.
     pub unknown: Vec<(String, String)>,
+    /// What says less than the block has (those of `unknown`, blocks made to measure, files without an address,
+    /// synced blocks that came empty), with its text: Notion may say more if asked in another way.
+    pub short: Vec<(Tag, String)>,
     pub people: Vec<String>,
     /// Whether something in it is being discussed.
     pub talked: bool,
@@ -225,7 +269,14 @@ pub fn mentions(md: &str) -> Mentions {
                 m.inside.extend(id_of(&url));
                 m.databases.push((url, t.attr("data-source-url").map(str::to_string)))
             }
-            "unknown" => m.unknown.push((url, md[i..t.end].to_string())),
+            "unknown" => {
+                m.unknown.push((url, md[i..t.end].to_string()));
+                m.short.push((t.clone(), md[i..t.end].to_string()));
+            }
+            "custom-block" => m.short.push((t.clone(), md[i..t.end].to_string())),
+            "synced-block" | "synced-block-reference" if t.alone || md[t.end..].trim_start().starts_with("</synced-block") => m.short.push((t.clone(), md[i..t.end].to_string())),
+            "image" | "file" | "video" | "audio" | "pdf" if !t.attr("source").is_some_and(|s| s.starts_with("http")) => m.short.push((t.clone(), md[i..t.end].to_string())),
+            "mail" => m.files.extend(t.attr("attachments").into_iter().flat_map(|a| a.split(',')).map(|u| u.trim().to_string()).filter(|u| u.starts_with("http"))),
             "mention" if url.starts_with("user://") => m.people.push(url),
             _ => {}
         }
@@ -236,17 +287,25 @@ pub fn mentions(md: &str) -> Mentions {
         m.talked |= t.attr("discussion-urls").is_some();
         Some(t.end)
     });
-    let mut rest = md;
-    while let Some(i) = rest.find("](http") {
-        let url = &rest[i + 2..];
-        let end = url.find([')', ' ', '\n']).unwrap_or(url.len());
-        let line = rest[..i].rfind('\n').map_or(0, |p| p + 1);
-        if rest[line..i].contains("![") {
-            let url = unescape(&url[..end]);
-            m.pictures.push(url.clone());
-            m.files.push(url);
+    let b = md.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            // (what is shown as code is not a picture)
+            b'`' => i = code_end(md, i).unwrap_or(b.len()),
+            b'!' if b.get(i + 1) == Some(&b'[') => match image_at(md, i) {
+                Some((_, url, end)) => {
+                    if url.starts_with("http") {
+                        m.pictures.push(url.clone());
+                        m.files.push(url);
+                    }
+                    i = end;
+                }
+                None => i += 2,
+            },
+            _ => i += 1,
         }
-        rest = &url[end..];
     }
     m
 }
@@ -347,12 +406,72 @@ fn under_header(l: &str) -> bool {
     t.contains('-') && t.contains('|') && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
 }
 
+/// `![caption](address)` at `i`, in one line: the caption, the address and where it ends. An address may have `(…)` in it:
+/// Notion does not encode those of a file's name.
+fn image_at(s: &str, i: usize) -> Option<(&str, String, usize)> {
+    let line = i + s[i..].find('\n').unwrap_or(s.len() - i);
+    let b = &s.as_bytes()[..line];
+    let from = i + 2;
+    let (mut k, mut deep) = (from, 0);
+    loop {
+        match b.get(k)? {
+            b'\\' => k += 1,
+            b'[' => deep += 1,
+            b']' if deep == 0 => break,
+            b']' => deep -= 1,
+            _ => {}
+        }
+        k += 1;
+    }
+    let caption = &s[from..k];
+    if b.get(k + 1) != Some(&b'(') {
+        return None;
+    }
+    let mut k = k + 2;
+    let mut url = Vec::new();
+    if b.get(k) == Some(&b'<') {
+        let end = k + s[k..line].find('>')?;
+        url.extend_from_slice(&b[k + 1..end]);
+        k = end + 1;
+    } else {
+        let mut deep = 0;
+        loop {
+            match b.get(k)? {
+                b'\\' if b.get(k + 1).is_some_and(u8::is_ascii_punctuation) => {
+                    k += 1;
+                    url.push(b[k]);
+                    k += 1;
+                    continue;
+                }
+                b'(' => deep += 1,
+                b')' if deep == 0 => break,
+                b')' => deep -= 1,
+                c if c.is_ascii_whitespace() => break,
+                _ => {}
+            }
+            url.push(b[k]);
+            k += 1;
+        }
+    }
+    // (a title)
+    let end = if b.get(k) == Some(&b')') { k + 1 } else { k + s[k..line].find(')')? + 1 };
+    Some((caption, unescape(&String::from_utf8(url).ok()?), end))
+}
+
 /// `![caption](address)` alone in a line.
 fn picture(l: &str) -> Option<(&str, String)> {
-    let r = l.trim().strip_prefix("![")?.strip_suffix(')')?;
+    let t = l.trim();
+    let r = t.strip_prefix("![")?;
+    if let Some((caption, url, end)) = image_at(t, 0)
+        && end == t.len()
+    {
+        return Some((caption, url));
+    }
+    // (a caption or an address with something left open)
+    let r = r.strip_suffix(')')?;
     let i = r.rfind("](")?;
     let url = r[i + 2..].trim();
-    (!url.contains(char::is_whitespace)).then(|| (&r[..i], unescape(url)))
+    (!url.contains(char::is_whitespace) && !r[..i].contains("](")).then(|| (&r[..i], unescape(url)))
 }
 
 impl Reader<'_> {
@@ -436,7 +555,7 @@ impl Reader<'_> {
             }
             if let Some((caption, url)) = picture(t) {
                 let caption = self.line(caption);
-                self.file("image", &url, &caption, depth, out);
+                self.file("image", &url, &caption, None, depth, out);
                 at = next(at);
                 continue;
             }
@@ -580,17 +699,48 @@ impl Reader<'_> {
         out
     }
 
-    fn file(&mut self, kind: &str, url: &str, caption: &str, depth: u32, out: &mut Blocks) {
-        match self.world.file(url) {
-            Some(path) => media(if kind == "pdf" { "file" } else { kind }, &path, caption, depth, out),
-            None if kind == "image" && url.starts_with("http") => media("image", url, caption, depth, out),
-            None if url.starts_with("http") => web(url, caption, depth, out),
-            None => {
-                self.notes.add(&tr!("store-import-note-notion-no-file"), Some(if caption.is_empty() { self.page } else { caption }));
-                if !caption.is_empty() {
-                    out.push("paragraph", caption, depth, None, Map::new());
-                }
-            }
+    /// `at`: the page of its own that a file may have.
+    fn file(&mut self, kind: &str, url: &str, caption: &str, at: Option<&str>, depth: u32, out: &mut Blocks) {
+        if let Some(path) = self.world.file(url) {
+            let kind = match kind {
+                "pdf" => "file",
+                // (a file, or a page of HTML, shown inside)
+                "embed" | "bookmark" => crate::mdin::media_kind(&path),
+                k => k,
+            };
+            return media(kind, &path, caption, depth, out);
+        }
+        if url.starts_with("http") && !kept(url) {
+            return if kind == "image" { media("image", url, caption, depth, out) } else { web(url, caption, depth, out) };
+        }
+        // It did not come: its name, that opens where it is.
+        let own = crate::inline::plain(caption);
+        let name = Some(own).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| name_in(url));
+        self.notes.add(&tr!("store-import-note-notion-no-file"), Some(if name.is_empty() { self.page } else { &name }));
+        let link = at.map(str::to_string).or_else(|| self.world.address());
+        if name.is_empty() && link.is_none() {
+            return;
+        }
+        let text = if name.is_empty() { format!("({kind})") } else { name };
+        out.push("paragraph", &crate::inline::to_folio(&[Span { text, marks: Marks::default(), link }]), depth, None, Map::new());
+    }
+
+    /// A block Notion does not give: what it is, and a link to it.
+    fn unread(&mut self, kind: &str, url: Option<&str>, title: &str, depth: u32, out: &mut Blocks) {
+        let name = match kind {
+            "button" => tr!("store-import-notion-button"),
+            "form" => tr!("store-import-notion-form"),
+            "custom_block" | "custom_page" => tr!("store-import-notion-custom"),
+            k => k.replace(['_', '-'], " "),
+        };
+        let of = if name.is_empty() { self.page.to_string() } else { format!("{name} · {}", self.page) };
+        self.notes.add(&tr!("store-import-note-notion-unknown"), Some(&of));
+        let link = url.filter(|u| u.starts_with("https://")).map(str::to_string).or_else(|| self.world.address());
+        let title = if title.is_empty() { name } else { title.to_string() };
+        match link {
+            Some(u) if kind != "button" => web(&u, &title, depth, out),
+            link if !title.is_empty() => out.push("paragraph", &crate::inline::to_folio(&[Span { text: title, marks: Marks::default(), link }]), depth, None, Map::new()),
+            _ => {}
         }
     }
 
@@ -669,6 +819,9 @@ impl Reader<'_> {
                 }
                 out.push("callout", text.trim(), depth, None, extra);
                 self.blocks(inner, depth + 1, out);
+                for u in t.attr("attachments").into_iter().flat_map(|a| a.split(',')).map(str::trim).filter(|u| !u.is_empty()) {
+                    self.file("file", u, "", None, depth + 1, out);
+                }
             }
             "meeting-notes" => {
                 let (text, rest) = Self::parts(inner);
@@ -688,18 +841,18 @@ impl Reader<'_> {
             "table-of-contents" => out.push("toc", "", depth, None, Map::new()),
             "image" | "file" | "video" | "audio" | "pdf" => {
                 let caption = self.line(inner.trim());
-                self.file(&t.name, t.attr("source").unwrap_or(""), &caption, depth, out);
+                self.file(&t.name, t.attr("source").unwrap_or(""), &caption, t.attr("url").filter(|u| u.starts_with("https://")), depth, out);
             }
             "bookmark" | "embed" => {
                 let caption = self.line(inner.trim());
                 let url = t.attr("source").or(t.attr("url")).unwrap_or("");
-                self.file(&t.name, url, &caption, depth, out);
+                self.file(&t.name, url, &caption, None, depth, out);
             }
             "external_object_instance" => {
                 let name = self.line(inner.trim());
                 match t.attr("url").or(t.attr("source")) {
                     Some(u) => web(u, &name, depth, out),
-                    None => out.push("paragraph", &name, depth, None, Map::new()),
+                    None => self.unread(t.attr("integration").unwrap_or(""), None, &crate::inline::plain(&name), depth, out),
                 }
             }
             "page" | "folder" => self.link(t.attr("url").unwrap_or(""), inner, depth, out),
@@ -722,15 +875,27 @@ impl Reader<'_> {
             }
             "synced-block" | "synced-block-reference" => {
                 if blank(inner) {
-                    self.notes.add(&tr!("store-import-note-notion-unknown"), Some(self.page));
+                    self.unread("synced_block", t.attr("url"), "", depth, out);
                 }
                 self.blocks(inner, depth, out);
             }
-            "unknown" | "custom-block" => {
-                self.notes.add(&tr!("store-import-note-notion-unknown"), Some(self.page));
-                if let Some(u) = t.attr("url").filter(|u| u.starts_with("https://")) {
-                    web(u, "", depth, out);
-                }
+            "custom-block" => self.unread("custom_block", t.attr("url"), t.attr("title").unwrap_or(""), depth, out),
+            "unknown" => self.unread(t.attr("alt").unwrap_or(""), t.attr("url"), "", depth, out),
+            // (written by `folio_connect::notion`: a button that adds what it holds)
+            "template-button" => {
+                let (text, rest) = Self::parts(inner);
+                let label = crate::inline::plain(&self.line(&text));
+                let mut own = Blocks::default();
+                self.blocks(rest, 0, &mut own);
+                let blocks = own.0.into_iter().filter_map(|mut b| {
+                    if let Some(serde_json::Value::Object(e)) = b.remove("extra") {
+                        b.extend(e);
+                    }
+                    b.insert("id".into(), json!(crate::composite::new_inner_id("tpl")));
+                    serde_json::from_value(serde_json::Value::Object(b)).ok()
+                });
+                let made = crate::composite::Template { label, blocks: blocks.collect(), extra: Map::new() };
+                out.push(crate::composite::TEMPLATE, &made.encode(), depth, None, Map::new());
             }
             "table" => {
                 let rows: Vec<Vec<String>> = Self::within(inner, "tr")
@@ -834,7 +999,7 @@ impl Reader<'_> {
                         }
                         MdTag::Image { dest_url, .. } => {
                             picture += 1;
-                            links.push(Some(dest_url.to_string()));
+                            links.push(Some(self.world.file(&dest_url).unwrap_or_else(|| dest_url.to_string())));
                             continue;
                         }
                         _ => continue,
@@ -1073,6 +1238,28 @@ mod tests {
         assert_eq!((m.pages.len(), m.databases.len(), m.people.len(), m.talked), (2, 1, 1, true));
         assert_eq!(m.files, ["https://s3.aws/b?X-Amz-Signature=1&c=3", "https://a.es/", "https://youtu.be/x", "https://s3.aws/a.png?X-Amz-Signature=1&b=2"]);
         assert_eq!(m.unknown.len(), 1);
+    }
+
+    #[test]
+    fn what_notion_keeps_for_itself_is_said() {
+        // An address has the brackets of the name of its file, and what is code is not a picture.
+        let m = mentions("![a [b]](https://s3.aws/x/foto%20(1).png?X-Amz-Signature=1&amp;b=2)\n\n`![c](https://a.es/c.png)` ![d](https://a.es/d\\).png \"t\")\n\n```\n![e](https://a.es/e.png)\n```");
+        assert_eq!(m.pictures, ["https://s3.aws/x/foto%20(1).png?X-Amz-Signature=1&b=2", "https://a.es/d).png"]);
+        is("![a](https://s3.aws/x/foto%20(1).png?X-Amz-Signature=1)", &[("image", "a", 0)]);
+        // A page of HTML shown inside is a file.
+        assert_eq!(got("<embed source=\"https://s3.aws/x.html?X-Amz-Signature=1\"></embed>")[0].0, "image", "(the test keeps a picture)");
+        let t = read(&format!("<unknown url=\"https://www.notion.so/x#{P}\" alt=\"button\" />\n\n<unknown url=\"https://www.notion.so/x#{P}\" alt=\"google_maps\" />\n\n<custom-block url=\"https://www.notion.so/x#{P}\" title=\"Reloj\" />\n\n<external_object_instance integration=\"figma\">Boceto</external_object_instance>\n\n<file source=\"attachment:1:a%20b.pdf\" url=\"https://www.notion.so/{P}\"></file>\n\n<video source=\"\">Un vídeo</video>\n\n<synced-block-reference url=\"https://www.notion.so/x#{D}\"></synced-block-reference>"), "Casa", &mut Here::default());
+        let b: Vec<(&str, &str)> = t.blocks.0.iter().map(|b| (b["type"].as_str().unwrap(), b["text"].as_str().unwrap())).collect();
+        let button = format!("[Botón de Notion](https://www.notion.so/x#{P})");
+        let file = format!("[a b.pdf](https://www.notion.so/{P})");
+        assert_eq!(b, [("paragraph", button.as_str()), ("bookmark", "google maps"), ("bookmark", "Reloj"), ("paragraph", "Boceto"), ("paragraph", file.as_str()), ("paragraph", "Un vídeo"), ("bookmark", "synced block")]);
+        assert_eq!(t.notes.0[0].2, ["Botón de Notion · Casa", "google maps · Casa", "Bloque a medida de Notion · Casa", "figma · Casa", "synced block · Casa"]);
+        assert_eq!(t.notes.0[1].2, ["a b.pdf", "Un vídeo"]);
+        assert!(svg_png(b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>").unwrap().starts_with(b"\x89PNG"));
+        assert!(svg_png(b"<svg").is_none());
+        // A file that is no longer to be had is not a dead address.
+        let t = read("<pdf source=\"https://file.notion.so/f/un%20libro.pdf?x=1\"></pdf>", "Casa", &mut Here::default());
+        assert_eq!((t.blocks.0[0]["type"].as_str(), t.blocks.0[0]["text"].as_str()), (Some("paragraph"), Some("un libro.pdf")));
     }
 
     #[test]

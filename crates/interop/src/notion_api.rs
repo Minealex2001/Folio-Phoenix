@@ -6,7 +6,9 @@
 //! - `pages/<id>.json`: `{"page", "markdown", "comments"}`, of every page, also the rows of a database.
 //! - `db/<id>.json`: `{"database", "sources": [{"source", "rows": [page]}], "views"}`.
 //!   One without sources is linked: other views of a database that is elsewhere, the one its views say.
-//! - `people.json`: names by id. `files.json`: files by address (those of Notion, without its query) as `files/<n>/<name>`,
+//! - `people.json`: names by id. `users.json`: `{"name", "email"}` by id. `me.json`: whose the permission is, with its `id`.
+//! - `relations.json`: the data sources that a relation or a rollup reaches and were not brought, with their database.
+//! - `files.json`: files by address (those of Notion, without its query) as `files/<n>/<name>`,
 //!   or empty if it is not there any more.
 //! - `book/`: what is written here (short names: a path of Windows has little room), with the `files/` in it.
 
@@ -220,6 +222,10 @@ impl World for Here<'_> {
 
     fn file(&self, url: &str) -> Option<String> {
         self.copy.path(url, &self.up)
+    }
+
+    fn address(&self) -> Option<String> {
+        Some(format!("https://www.notion.so/{}", self.page))
     }
 
     fn database(&mut self, id: &str) -> Option<Blocks> {
@@ -539,7 +545,7 @@ impl Copy {
                 }
                 "files" => {
                     col.ty = PropType::Files;
-                    for v in &vals {
+                    for (r, v) in rows.iter().zip(&vals) {
                         let items: Vec<(String, String)> = v["files"]
                             .as_array()
                             .into_iter()
@@ -552,7 +558,7 @@ impl Copy {
                                     None if f["type"] == "external" => url.to_string(),
                                     None => {
                                         self.notes.add(&tr!("store-import-note-notion-no-file"), Some(&name));
-                                        name.clone()
+                                        crate::cell_files::attachment_entry(&name, &format!("https://www.notion.so/{}", plain_id(r["id"].as_str().unwrap_or(""))))
                                     }
                                 };
                                 (name, entry)
