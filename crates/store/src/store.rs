@@ -950,6 +950,7 @@ impl Store {
         self.require(Action::Edit)?;
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let was: Option<String> = tx.prepare_cached("SELECT title FROM pages WHERE id = ?1")?.query_row([page_id], |r| r.get(0)).optional()?;
         let n = tx
             .prepare_cached("UPDATE pages SET title = ?1 WHERE id = ?2")?
             .execute(params![title, page_id])?;
@@ -957,7 +958,9 @@ impl Store {
             return Ok(false);
         }
         log_op(&tx, &actor, Some(page_id), None, "page.rename", Some(&serde_json::json!({ "title": title }).to_string()))?;
+        let pages = crate::related::name_row(&tx, &actor, page_id, was.as_deref().unwrap_or(""), title)?;
         crate::crdt::commit(tx, &mut self.crdt)?;
+        self.synced.extend(pages);
         Ok(true)
     }
 

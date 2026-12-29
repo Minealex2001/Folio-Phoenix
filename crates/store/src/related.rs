@@ -115,9 +115,9 @@ fn me(conn: &Connection) -> Result<Vec<String>> {
     Ok(names.iter().filter_map(Value::as_str).map(str::to_string).collect())
 }
 
-/// The text of a database with relations that have another side: what they said before a change.
+/// The text of a database with relations that have another side, or with rows that are pages: what they said before a change.
 pub(crate) fn before(tx: &Connection, seq: i64) -> Result<Option<String>> {
-    Ok(tx.prepare_cached("SELECT text FROM blocks WHERE seq = ?1 AND kind = 'database' AND instr(text, '\"backRelationPropertyId\"') > 0")?.query_row([seq], |r| r.get(0)).optional()?)
+    Ok(tx.prepare_cached("SELECT text FROM blocks WHERE seq = ?1 AND kind = 'database' AND (instr(text, '\"backRelationPropertyId\"') > 0 OR instr(text, 'folio://open/') > 0)")?.query_row([seq], |r| r.get(0)).optional()?)
 }
 
 /// Write in the other databases what changed in the relations of this one. The pages changed.
@@ -127,12 +127,12 @@ pub(crate) fn mirror(tx: &Connection, actor: &OpActor, seq: i64, before: &str) -
         return Ok(Vec::new());
     }
     let (Some(old), Some(new)) = (Database::parse(before), Database::parse(&now)) else { return Ok(Vec::new()) };
+    let mut pages: BTreeSet<String> = name_pages(tx, actor, &old, &new)?.into_iter().collect();
     let mut by: BTreeMap<String, Vec<Echo>> = BTreeMap::new();
     for e in new.echoes(&old) {
         by.entry(e.target.clone()).or_default().push(e);
     }
     let mine = crate::synced::group_of(tx, seq)?;
-    let mut pages = BTreeSet::new();
     for (key, echoes) in by {
         let Some((to, page, id, text, _)) = find(tx, &key)? else { continue };
         if to == seq || mine.is_some() && crate::synced::group_of(tx, to)? == mine {
@@ -156,7 +156,61 @@ pub(crate) fn mirror(tx: &Connection, actor: &OpActor, seq: i64, before: &str) -
     Ok(pages.into_iter().collect())
 }
 
+/// The page of a row is called as the row, for as long as it was before. Those renamed.
+fn name_pages(tx: &Connection, actor: &OpActor, old: &Database, new: &Database) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for r in &new.rows {
+        let (Some(was), Some(page)) = (old.row(&r.id), new.row_page(r)) else { continue };
+        let (before, title) = (old.row_title(was), new.row_title(r));
+        if before == title || old.row_page(was).as_ref() != Some(&page) {
+            continue;
+        }
+        let own: Option<String> = tx.prepare_cached("SELECT title FROM pages WHERE id = ?1 AND json_extract(extra, '$.rowOf.row') = ?2")?.query_row(params![page, r.id], |r| r.get(0)).optional()?;
+        if own.is_none_or(|t| database::clean_label(&t) != before) {
+            continue;
+        }
+        tx.prepare_cached("UPDATE pages SET title = ?1 WHERE id = ?2")?.execute(params![title, page])?;
+        log_op(tx, actor, Some(&page), None, "page.rename", Some(&json!({ "title": title }).to_string()))?;
+        out.push(page);
+    }
+    Ok(out)
+}
+
+/// A page has a new title: that of its row, which is called the same.
+pub(crate) fn name_row(tx: &Connection, actor: &OpActor, page: &str, was: &str, title: &str) -> Result<Vec<String>> {
+    let of: Option<(Option<String>, Option<String>)> =
+        tx.prepare_cached("SELECT json_extract(extra, '$.rowOf.db'), json_extract(extra, '$.rowOf.row') FROM pages WHERE id = ?1")?.query_row([page], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let Some((Some(key), Some(row))) = of else { return Ok(Vec::new()) };
+    let Some((seq, at, id, text, _)) = find(tx, &key)? else { return Ok(Vec::new()) };
+    let Some(mut db) = Database::parse(&text) else { return Ok(Vec::new()) };
+    let same = db.row(&row).is_some_and(|r| db.row_page(r).as_deref() == Some(page) && db.row_title(r) == database::clean_label(was));
+    if !same || !db.name_row(&row, title, None) {
+        return Ok(Vec::new());
+    }
+    let mut pages = crate::store::update_text(tx, actor, seq, &at, &id, &db.encode())?;
+    pages.push(at);
+    Ok(pages)
+}
+
 impl Store {
+    /// The page of a row, which is made (inside `page`, the one with the database) if it has none. Its title leads there.
+    pub fn open_row(&mut self, page: &str, block: &str, row: &str, now_ms: i64) -> Result<String> {
+        self.require(crate::roles::Action::Edit)?;
+        let Some((_, _, _, text, _)) = find(&self.conn, block)? else { anyhow::bail!("the database is gone") };
+        let db = Database::parse(&text).ok_or_else(|| anyhow::anyhow!("the database cannot be read"))?;
+        let r = db.row(row).ok_or_else(|| anyhow::anyhow!("the row is gone"))?;
+        if let Some(p) = db.row_page(r) {
+            return Ok(p);
+        }
+        let title = db.row_title(r);
+        let key = self.name_database(page, block)?;
+        let new = self.create_page(Some(page), &title)?.id;
+        self.set_page_field(&new, ROW_OF, Some(row_of(&key, row)))?;
+        let who = self.me()?.into_iter().next();
+        self.change_database(&key, now_ms, who.as_deref(), |db| db.name_row(row, &title, Some(&new)))?;
+        Ok(new)
+    }
+
     /// What is around the database of a block (`before`: what was around it the last time).
     pub fn around(&self, block: &str, group: Option<&str>, db: &Database, before: &Around) -> Result<Around> {
         around(&self.conn, block, group, db, before)
@@ -344,5 +398,31 @@ mod tests {
         assert_eq!((r.page, r.row.as_str(), r.name.as_str()), (a, "r1", "A"));
         assert!(s.row_of(json!({ ROW_OF: row_of(&key, "gone") }).as_object().unwrap()).unwrap().is_none());
         assert!(s.row_of(&Default::default()).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_row_is_opened_as_a_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::create(dir.path().join("n"), crate::StoreOptions::default()).unwrap();
+        let a = s.create_page(None, "A").unwrap().id;
+        s.insert_block_between(&a, None, None, &block("ba", None, &table("up", LOCAL, "up", &[("r1", &[]), ("r2", &["r1"])]))).unwrap();
+        let p = s.open_row(&a, "ba", "r1", 1000).unwrap();
+        assert_eq!(s.open_row(&a, "ba", "r1", 2000).unwrap(), p);
+        let meta = s.page_meta(&p).unwrap().unwrap();
+        assert_eq!((meta.title.as_str(), meta.parent_id.as_deref()), ("r1", Some(a.as_str())));
+        let of = s.row_of(&meta.extra).unwrap().unwrap();
+        assert_eq!((of.row.as_str(), of.db.row_page(&of.db.rows[0]).as_deref()), ("r1", Some(p.as_str())));
+        // They are called the same, whoever says it.
+        let read = |s: &Store| s.load_blocks(&a).unwrap().into_iter().find(|b| b.kind == "database").and_then(|b| s.database(&b).unwrap()).unwrap();
+        assert!(s.rename_page(&p, "Uno [1]").unwrap());
+        let mut db = read(&s);
+        assert_eq!((db.row_title(&db.rows[0]).as_str(), db.row_page(&db.rows[0]).as_deref()), ("Uno  1", Some(p.as_str())));
+        db.name_row("r1", "Otro", None);
+        s.update_block_text(&a, "ba", &db.encode()).unwrap();
+        assert_eq!(s.page_title(&p).unwrap().as_deref(), Some("Otro"));
+        // A page with a name of its own keeps it.
+        s.set_page_field(&p, ROW_OF, None).unwrap();
+        s.rename_page(&p, "Suyo").unwrap();
+        assert_eq!(read(&s).row_title(&read(&s).rows[0]), "Otro");
     }
 }

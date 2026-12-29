@@ -220,7 +220,7 @@ fun DataScreen(phone: Phone, at: Place.Data) {
         if (writable && d?.kind != "dashboard" && d?.kind != "form") Btn(tr("mobile-data-new"), Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp), "plus") { making = null to "" }
     }
     if (d == null) return
-    d.rows.firstOrNull { it.id == row }?.let { r -> RowSheet(phone, at, d, r, writable, { row = null }, { read++; done++; phone.look() }, ::act) }
+    d.rows.firstOrNull { it.id == row }?.let { r -> RowSheet(phone, at, d, r, writable, { row = null }, { read++; done++; phone.look() }, act = ::act) }
     touched?.let { hit ->
         Sheet({ touched = null }) {
             SheetTitle(hit.name.ifBlank { tr("mobile-untitled") }, hit.says)
@@ -459,6 +459,7 @@ internal fun RowSheet(phone: Phone, at: Place.Data, d: Data, r: DataRow, writabl
         else r.page?.let { id -> Btn(tr("mobile-meet-page"), Modifier.fillMaxWidth().padding(top = 18.dp), "file-text", false) { onClose(); phone.go(Place.Page(id)) } }
         if (writable && from == null) {
             Box(Modifier.height(12.dp))
+            if (r.page == null) Item(tr("editor-db-ui-open-page"), onClick = { phone.call(f = { phone.notebook?.dataPage(at.page, at.block, r.id) }, then = { id -> onClose(); if (id != null) phone.go(Place.Page(id)) }) }, lead = { Glyph("file-text", null, Modifier.padding(end = 12.dp), 18.dp, colors.second) })
             val i = d.rows.indexOfFirst { it.id == r.id }
             // Where the rows are in the order they were left.
             if (d.sorts.isEmpty()) {
@@ -498,7 +499,7 @@ internal fun One(phone: Phone, at: Place.Data, d: Data, r: DataRow, p: DataProp,
         "date" -> WhenCell(r, p, c, act)
         "person" -> PersonCell(phone, at.page, d, r, p, c, act)
         "place" -> PlaceCell(phone, r, p, c, act)
-        "relation" -> RelationCell(phone, at, d, r, p, c, act)
+        "relation" -> RelationCell(phone, at, d, r, p, c, act = act)
         else -> {
             // Written a moment later, and at once when the sheet goes.
             var text by remember(r.id, p.id) { mutableStateOf(c.raw) }

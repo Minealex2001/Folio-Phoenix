@@ -226,6 +226,11 @@ impl Notebook {
         })
     }
 
+    /// The page of a row, made if it has none.
+    pub fn data_page(&self, page: String, block: String, row: String) -> Result<String> {
+        self.change(&page, None, |s| s.open_row(&page, &block, &row, ctx().now_ms))
+    }
+
     /// A row more in the database a relation points at, linked to `row`.
     pub fn data_related_new(&self, page: String, block: String, prop: String, row: String, title: String) -> Result<()> {
         self.change(&page, None, |s| {

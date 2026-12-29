@@ -3,7 +3,7 @@
 
 use folio_core::database::geo::Place;
 use folio_core::database::value::{self, DAY_MS, DateTime, When};
-use folio_core::database::{Condition, FilterOp, LOCAL, ME, PropType, Property, filter, rollup_fits, rollup_ops};
+use folio_core::database::{Condition, LOCAL, PropType, Property, filter, rollup_fits, rollup_ops};
 use folio_i18n::tr;
 use folio_ui::{Icon, IconName, Tokens};
 use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, ParentElement, SharedString, Styled, Window, div, prelude::*, px};
@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::cells;
 use super::ui;
-use super::view::{DatabaseView, Pop, Sub};
+use super::view::{DatabaseView, Sub};
 
 /// Rows listed at once: the rest, by searching.
 const MOST: usize = 200;

@@ -276,7 +276,7 @@ internal fun FormOf(phone: Phone, at: Place.Data, d: Data, form: DataForm, writa
     var sent by rememberSaveable(d.view) { mutableStateOf(false) }
     val said = remember(d.view) { mutableStateMapOf<String, DataAnswer>() }
     var missing by remember(d.view) { mutableStateOf(emptyList<String>()) }
-    val nothing = DataRow("", "", null, null, null, emptyList(), null, null)
+    val nothing = DataRow("", "", null, emptyList(), null, null, null, null)
     fun send() = phone.call(f = { phone.notebook!!.dataAnswer(at.page, at.block, d.view, said.values.toList()) }, then = { m -> missing = m; if (m.isEmpty()) { said.clear(); sent = true; onSent() } })
     fun put(prop: String, f: (DataAnswer) -> DataAnswer) { said[prop] = f(said[prop] ?: DataAnswer(prop, "", emptyList(), false)); missing = missing - prop }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 4.dp, 16.dp, 110.dp)) {

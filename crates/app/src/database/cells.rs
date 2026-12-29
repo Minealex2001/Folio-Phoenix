@@ -10,9 +10,6 @@ use serde_json::Value;
 
 use super::ui;
 
-/// Text of a file entry: its last path segment.
-pub use folio_interop::cell_files::name_of as file_name;
-
 /// Chips for the values of a list cell (selection, files, relation).
 fn chips(t: &Tokens, items: Vec<(String, gpui::Hsla)>, wrap: bool) -> AnyElement {
     let mut d = div().flex().items_center().gap(t.space_1).min_w_0().overflow_hidden();

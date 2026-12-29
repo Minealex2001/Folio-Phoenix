@@ -1187,6 +1187,10 @@ impl DatabaseView {
         let mut rows = Vec::new();
         let r = rid.to_string();
         rows.push(self.item(t, "db-r-open".into(), Some(IconName::PanelRight), &tr!("editor-db-ui-open"), false, false, Box::new(move |this, _, _, cx| this.open_sheet(&r, cx)), cx));
+        if !self.locked() || self.db().row(rid).is_some_and(|r| self.db().row_page(r).is_some()) {
+            let r = rid.to_string();
+            rows.push(self.item(t, "db-r-page".into(), Some(IconName::FileText), &tr!("editor-db-ui-open-page"), false, false, Box::new(move |this, _, _, cx| this.open_page(&r, cx)), cx));
+        }
         if !self.locked() {
             let r = rid.to_string();
             rows.push(self.item(t, "db-r-below".into(), Some(IconName::Plus), &tr!("editor-db-ui-insert-below"), false, false, Box::new(move |this, _, _, cx| {

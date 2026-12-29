@@ -939,12 +939,18 @@ pub struct Menu {
     entries: Vec<MenuEntry>,
     width: Option<Pixels>,
     animate: Option<ElementId>,
+    within: bool,
 }
 
 impl Menu {
+    /// One that is the end of a popover, which already has the frame.
+    pub fn within(mut self) -> Self {
+        self.within = true;
+        self
+    }
     /// An empty menu.
     pub fn new() -> Self {
-        Self { entries: Vec::new(), width: None, animate: None }
+        Self { entries: Vec::new(), width: None, animate: None, within: false }
     }
     /// Append an item, [`MenuSeparator`] or [`MenuLabel`].
     pub fn entry(mut self, entry: impl Into<MenuEntry>) -> Self {
@@ -1082,7 +1088,7 @@ impl RenderOnce for Menu {
                 stagger(div().flex_none().child(row), key(&format!("in-{ix}")), &t, ix.min(STAGGERED_ROWS), t.motion_fast / 8, t.motion_base).into_any_element()
             });
         }
-        let menu = raised(&t)
+        let menu = if self.within { div() } else { raised(&t) }
             .relative()
             .w(self.width.unwrap_or(t.menu_width))
             .p(t.space_1)

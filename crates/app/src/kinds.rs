@@ -844,7 +844,7 @@ impl PageView {
             .child(div().px(tk.space_2).child(bgs))
             .child(folio_ui::primitives::SectionLabel::new(tr!("editor-blocks-size")))
             .child(div().px(tk.space_2).child(sizes))
-            .child(Menu::new().width(nine_wide(&tk) - tk.space_4).entry(MenuSeparator).entry(reset));
+            .child(Menu::new().within().width(nine_wide(&tk) - tk.space_4).entry(MenuSeparator).entry(reset));
         let weak = cx.entity().downgrade();
         let dismiss = move |_: &mut Window, cx: &mut App| {
             weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
@@ -916,7 +916,7 @@ impl PageView {
             .child(div().px(tk.space_2).child(letters))
             .child(folio_ui::primitives::SectionLabel::new(tr!("editor-blocks-highlight")))
             .child(div().px(tk.space_2).child(row))
-            .child(Menu::new().width(nine_wide(&tk) - tk.space_4).entry(MenuSeparator).entry(plain).entry(remove));
+            .child(Menu::new().within().width(nine_wide(&tk) - tk.space_4).entry(MenuSeparator).entry(plain).entry(remove));
         let weak = cx.entity().downgrade();
         let dismiss = move |_: &mut Window, cx: &mut App| {
             weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();

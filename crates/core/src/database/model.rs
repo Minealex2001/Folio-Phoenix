@@ -903,6 +903,11 @@ impl Default for Database {
     }
 }
 
+/// A title as it is written in a link.
+pub fn clean_label(title: &str) -> String {
+    title.replace(['[', ']', '\n'], " ").trim().to_string()
+}
+
 impl Database {
     /// A new database: Nombre, Estado (Pendiente / En curso / Hecho) and Fecha, and the views
     /// Tabla, Lista, Tablero and Calendario (the old app's `FolioDatabaseData.empty`).
@@ -1100,6 +1105,20 @@ impl Database {
         let p = self.title_property();
         let raw = super::value::display(&super::value::sanitize(p, row.values.get(&p.id)));
         crate::parse_inline(&raw).into_iter().find_map(|s| s.link.as_deref().and_then(page_of_uri))
+    }
+
+    /// Call a row `title`. The page its title leads to stays, or becomes `page`.
+    pub fn name_row(&mut self, id: &str, title: &str, page: Option<&str>) -> bool {
+        let Some(row) = self.row(id) else { return false };
+        let page = page.map(str::to_string).or_else(|| self.row_page(row));
+        let prop = self.title_property().id.clone();
+        let label = clean_label(title);
+        let text = match page {
+            Some(p) if !label.is_empty() => format!("[{label}](folio://open/{p})"),
+            Some(p) => format!("folio://open/{p}"),
+            None => label,
+        };
+        self.set_value(id, &prop, Value::String(text))
     }
 
     /// Every cell's text, for search and copying as text (`plainTextFromJson`).

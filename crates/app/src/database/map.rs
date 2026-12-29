@@ -10,7 +10,7 @@ use folio_core::database::view_rows;
 use folio_i18n::tr;
 use folio_ui::{Icon, IconName, Tokens, mix};
 use gpui::{
-    AnyElement, Bounds, Context, DispatchPhase, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Path, PathBuilder, Pixels, Point, ScrollWheelEvent, SharedString, Styled, Window, canvas, div,
+    AnyElement, Bounds, Context, DispatchPhase, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Path, PathBuilder, Pixels, Point, ScrollEvent, SharedString, Styled, Window, canvas, div,
     point, prelude::*, px,
 };
 use web_time::{Duration, Instant};
@@ -147,7 +147,7 @@ impl DatabaseView {
                 }
                 (window.insert_hitbox(b, HitboxBehavior::Normal), me)
             },
-            move |b, (hitbox, me), window, cx| {
+            move |b, (hitbox, me), window, _| {
                 let mut kept = drawn.borrow_mut();
                 if kept.as_ref().is_none_or(|k| k.0 != cam || k.1 != b) {
                     let (mut fills, mut lines) = (Vec::new(), Vec::new());
@@ -184,7 +184,7 @@ impl DatabaseView {
                     }
                 });
                 let (m, hb) = (me.clone(), hitbox.clone());
-                window.on_mouse_event(move |ev: &ScrollWheelEvent, phase, window, cx| {
+                window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
                     // (in a page the wheel is the page's)
                     if phase == DispatchPhase::Bubble && (full || ev.modifiers.control || ev.modifiers.platform) && hb.is_hovered(window) {
                         near(&m, f64::from(f32::from(ev.delta.pixel_delta(px(20.)).y)) / 160., ev.position, cx);

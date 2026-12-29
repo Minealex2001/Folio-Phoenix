@@ -92,6 +92,22 @@ impl DatabaseView {
         }
     }
 
+    /// The page of a row, made if it has none.
+    pub(super) fn open_page(&mut self, row: &str, cx: &mut Context<Self>) {
+        self.close_pop(cx);
+        self.commit_edit(cx);
+        let go = |v: &mut Self, page: String, cx: &mut Context<Self>| v.open_address(&format!("folio://open/{page}"), false, cx);
+        if let Some(p) = self.db.as_ref().and_then(|d| d.row_page(d.row(row)?)) {
+            return go(self, p, cx);
+        }
+        if self.locked() {
+            return;
+        }
+        let Some(page) = self.host.page_id.clone() else { return };
+        let (block, row, now) = (self.host.block_id.clone(), row.to_string(), self.ctx.now_ms);
+        self.in_store("database: page of a row", cx, move |s| s.open_row(&page, &block, &row, now), go);
+    }
+
     /// The databases of the notebook, for a relation to choose one.
     pub(super) fn list_databases(&mut self, cx: &mut Context<Self>) {
         let Some(w) = self.host.writer.clone() else { return };

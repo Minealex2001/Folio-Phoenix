@@ -112,7 +112,7 @@ impl DatabaseView {
         let mut body = div().id("db-sheet-body").flex_1().min_h_0().flex().flex_col().gap(t.space_0_5).overflow_y_scroll().px(t.space_3).pb(t.space_3);
         body = body.children(self.row_lines(t, &rid, None, cx));
         let (dup, del) = (rid.clone(), rid.clone());
-        let page = db.row_page(row);
+        let page = db.row_page(row).is_some();
         let head = div()
             .flex_none()
             .flex()
@@ -120,10 +120,10 @@ impl DatabaseView {
             .gap(t.space_1)
             .p(t.space_3)
             .child(div().flex_1().min_w_0().truncate().text_size(t.text_lg).font_weight(FontWeight::SEMIBOLD).text_color(if title.is_empty() { t.text_faint } else { t.text_strong }).child(SharedString::from(if title.is_empty() { folio_i18n::tr!("editor-db-no-prop", name = title_prop.name.to_lowercase()) } else { title })))
-            .when_some(page, |d, page| {
+            .when(page || !locked, |d| {
+                let rid = rid.clone();
                 d.child(ui::tool(t, "db-sheet-page", IconName::FileText, Some(tr!("editor-db-ui-open-page").into()), false).on_click(cx.listener(move |this, _, _, cx| {
-                    this.commit_edit(cx);
-                    this.open_address(&format!("folio://open/{page}"), false, cx);
+                    this.open_page(&rid, cx);
                 })))
             })
             .when(!locked, |d| {
