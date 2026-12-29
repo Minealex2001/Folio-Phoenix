@@ -3615,7 +3615,7 @@ class Pictures {
             val row = data("tasks").rows.last().id
             act("tasks", DataAct.Many(row, client, listOf(at[i % 2].id)))
             act("tasks", DataAct.Many(row, prop("tasks", "Quién"), listOf(who)))
-            act("tasks", DataAct.Text(row, prop("tasks", "Sitio"), dataPlaces(city).last().id))
+            act("tasks", DataAct.Text(row, prop("tasks", "Sitio"), dataPlaces(city)[1].id))
             act("tasks", DataAct.Text(row, prop("tasks", "Cuándo"), dataWhenRaw(DataWhen("2027-03-0${i + 1}", "09:30", "2027-03-0${i + 3}", "14:00"))))
             act("tasks", DataAct.Text(row, prop("tasks", "Horas"), "${i + 2}"))
         }
@@ -3634,14 +3634,14 @@ class Pictures {
         rest(3000)
         snap("related-row")
         screen.onNodeWithText("Panadería Sol").assertExists()
+        act("tasks", DataAct.AddView("form"))
         act("tasks", DataAct.AddView("map"))
         screen.runOnUiThread { phone.go(Place.Data(page, "tasks", true)) }
         rest(3000)
         snap("related-map")
         assertEquals(3, data("tasks").pins.size)
-        act("tasks", DataAct.AddView("form"))
-        screen.runOnUiThread { phone.goBack(); phone.go(Place.Data(page, "tasks", true)) }
-        rest(3000)
+        screen.onNodeWithText(data("tasks").views.first { it.kind == "form" }.name).performScrollTo().performClick()
+        rest(2000)
         snap("related-form")
         screen.onNodeWithText(tr("editor-db-ui-form-edit")).performScrollTo().performClick()
         rest(1500)
