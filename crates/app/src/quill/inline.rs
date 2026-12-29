@@ -108,7 +108,7 @@ pub async fn run(db: PathBuf, setup: ProviderSetup, engine: EngineHandle, req: R
     if let Some(p) = free.filter(|p| needs_notebook(p)) {
         send(Msg::Step(tr!("quillui-inline-step-notebook")));
         let cache = Mutex::new(folio_quill::retrieve::VectorCache::default());
-        match backend::retrieve(&db, None, &cache, &p, None, &[], &setup, &cancel) {
+        match backend::retrieve(&db, None, &[], &cache, &p, None, &[], &setup, &cancel) {
             Ok(found) => {
                 let open = req.page.as_ref().map(|o| o.page_id.clone());
                 sources = found.into_iter().filter(|s| s.page_id.is_none() || s.page_id != open).take(4).collect();

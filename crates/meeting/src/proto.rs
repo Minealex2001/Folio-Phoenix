@@ -31,7 +31,9 @@ use serde_json::Value;
 /// `wake` with a `log` line and nothing else.
 /// 11: after `heard` the microphone stays open a moment, and what was said since the phrase waits in memory for a `start` with
 /// `after_wake`, which begins with it; `waking` says the kind of its problem. The app does not listen with an older worker.
-pub const PROTOCOL: u32 = 11;
+/// 12: `voice` and `learn` in `wake`, and its `lesson` and `learnt`: it answers only to one voice. The app does not listen with an
+/// older worker, which would answer to anybody.
+pub const PROTOCOL: u32 = 12;
 
 /// Key of `meta` (in `start`, or sent later with `meta`) with how many people should be heard on the
 /// system track: the calendar event's attendees minus the owner, who is on the microphone. A soft hint
@@ -219,6 +221,13 @@ pub struct WakeArgs {
     pub models: PathBuf,
     #[serde(default)]
     pub sensitivity: crate::wake::Sensitivity,
+    /// Answer only to this one ([`crate::wake::voice_model`] has to be in `models`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<crate::wake::Voice>,
+    /// Do not wait for it but learn who says it: `lesson` about ten times a second, and `learnt` at the end, when the microphone is
+    /// closed. It is stopped as the other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub learn: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -362,6 +371,10 @@ pub enum Event {
     },
     /// «Oye Quill» has been said. The microphone waits for a `start` with `after_wake`.
     Heard,
+    /// How the learning of a voice goes.
+    Lesson(crate::wake::LessonAt),
+    /// The voice, once: nobody but the app has it, and it is not kept here.
+    Learnt { voice: crate::wake::Voice },
 }
 
 impl Event {
@@ -418,12 +431,19 @@ mod tests {
 
     #[test]
     fn wake_round_trips() {
-        let c = Command::Wake { listen: Some(WakeArgs { source: Source::Devices { mic: Some(String::new()), system: None }, models: "m".into(), sensitivity: crate::wake::Sensitivity::High }) };
+        let c = Command::Wake { listen: Some(WakeArgs { source: Source::Devices { mic: Some(String::new()), system: None }, models: "m".into(), sensitivity: crate::wake::Sensitivity::High, voice: None, learn: false }) };
         let s = serde_json::to_string(&c).unwrap();
         assert!(s.contains(r#""cmd":"wake""#) && s.contains(r#""sensitivity":"high""#), "{s}");
         assert_eq!(serde_json::from_str::<Command>(&s).unwrap(), c);
         assert_eq!(serde_json::from_str::<Command>(r#"{"cmd":"wake","listen":null}"#).unwrap(), Command::Wake { listen: None });
         assert_eq!(Event::Heard.to_line(), r#"{"ev":"heard"}"#);
+        assert!(!s.contains("voice") && !s.contains("learn"), "{s}");
+        let voice = crate::wake::Voice::from_bytes(&[1, 1, 2, 0, 127, 0]).unwrap();
+        let e = Event::Learnt { voice: voice.clone() };
+        assert_eq!(serde_json::from_str::<Event>(&e.to_line()).unwrap(), e);
+        assert!(!format!("{:?}", Command::Wake { listen: Some(WakeArgs { source: Source::Devices { mic: None, system: None }, models: "m".into(), sensitivity: Default::default(), voice: Some(voice), learn: true }) }).contains("1.0"));
+        let e = Event::Lesson(crate::wake::LessonAt { heard: 2, of: 5, level: 0.5, again: Some(crate::wake::Again::Quiet) });
+        assert_eq!(e.to_line(), r#"{"ev":"lesson","heard":2,"of":5,"level":0.5,"again":"quiet"}"#);
     }
 
     #[test]

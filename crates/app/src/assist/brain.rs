@@ -92,7 +92,8 @@ pub enum Hand {
     File(PathBuf),
     /// The folder of a file.
     Folder(PathBuf),
-    Page(String),
+    /// `notebook`: when it is not the open one.
+    Page { id: String, notebook: Option<String> },
     Folio,
     /// Who answers is chosen in Folio.
     Choose,
@@ -128,6 +129,8 @@ pub enum Act {
     Change,
     /// The answer that is seen, made a page or a task.
     Keep { task: bool },
+    /// The notebooks that did not let their words go to who answers do now, and it is asked again.
+    AllowFar,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -626,10 +629,13 @@ impl Brain {
 
     // -- programs, pages and files
 
-    pub fn opened(&mut self, name: &str, program: Option<Program>, page: Option<(String, String)>) {
+    pub fn opened(&mut self, name: &str, program: Option<Program>, page: Option<super::work::Paged>) {
         match (program, page) {
             (Some(p), _) => self.part(Done::new(IconName::ExternalLink, p.name.clone(), Prop::Window), Hand::Program(p)),
-            (_, Some((id, title))) => self.part(Done::new(IconName::FileText, title, Prop::Book), Hand::Page(id)),
+            (_, Some(p)) => {
+                let done = Done::new(IconName::FileText, p.title, Prop::Book);
+                self.part(if p.far.is_some() { done.sub(p.book) } else { done }, Hand::Page { id: p.id, notebook: p.far })
+            }
             _ => {
                 let ways = vec![Way { icon: IconName::Globe, title: tr!("assist-pc-search-web"), sub: None, act: Act::Out(Hand::Web(name.to_string())) }];
                 self.shown(Seen::Failed { why: tr!("assist-pc-not-found", name = name), ways, deed: None });

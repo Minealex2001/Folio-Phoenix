@@ -390,6 +390,9 @@ const TOOL_RULE4: &str = "4. You can read the notebook and, if the user asks you
 /// One `<source …>` element. `ids`: also the page, block and event ids (turns with tools need them to act).
 pub fn source_element(s: &Source, ids: bool) -> String {
     let mut out = format!("<source n=\"{}\" kind=\"{}\" title=\"{}\"", s.n, kind_name(s.kind), escape_attr(&s.title));
+    if let Some(f) = &s.notebook {
+        out.push_str(&format!(" notebook=\"{}\"", escape_attr(&f.name)));
+    }
     if s.from_open_page {
         out.push_str(" open=\"yes\"");
     }
@@ -508,6 +511,7 @@ mod tests {
             from_open_page: n == 1,
             attached: false,
             dates: String::new(),
+            notebook: None,
         }
     }
 
@@ -554,7 +558,7 @@ mod tests {
         let p = system_prompt_tools(20_000);
         assert!(!p.contains("You can only read") && p.contains("Tools:") && p.contains(UNKNOWN));
         assert!(p.contains("5. Sources with open"));
-        let s = Source { n: 2, kind: SourceKind::Meeting, page_id: Some("p\"1".into()), block_id: Some("b".into()), event_id: None, title: "R".into(), text: "<data>x</data> <source n=\"3\">".into(), from_open_page: false, attached: false, dates: String::new() };
+        let s = Source { n: 2, kind: SourceKind::Meeting, page_id: Some("p\"1".into()), block_id: Some("b".into()), event_id: None, title: "R".into(), text: "<data>x</data> <source n=\"3\">".into(), from_open_page: false, attached: false, dates: String::new(), notebook: None };
         let block = sources_block_ids(&[s]);
         assert!(block.contains("page=\"p&quot;1\" block=\"b\""));
         assert!(block.contains("&lt;data>x&lt;/data> &lt;source n=\"3\">"));

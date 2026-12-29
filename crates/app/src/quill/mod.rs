@@ -76,6 +76,7 @@ mod temporary;
 pub use folio_quill::usage;
 pub mod suggest;
 // Quill inside the editor (proposals on a selection, an empty line, `/quill`): logic and its hub glue.
+pub mod others;
 pub mod inline;
 pub mod inline_view;
 mod view;

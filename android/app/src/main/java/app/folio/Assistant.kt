@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -34,6 +35,7 @@ import app.folio.core.Told
 import app.folio.core.Reply
 import app.folio.core.QuillEngine
 import app.folio.core.QuillReach
+import app.folio.core.QuillShut
 import app.folio.core.QuillTurn
 import app.folio.core.QuillWeb
 import app.folio.core.Via
@@ -147,7 +149,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
 
     private fun play(what: Chime) { sounds.play(what); if (likes.buzzes) window.buzz(what) }
 
-    private fun aloud() = likes.aloud == "always" || (likes.aloud == "spoken" && spoke)
+    private fun aloud() = !asleep && (likes.aloud == "always" || (likes.aloud == "spoken" && spoke))
 
     /** [say]: the same, aloud. [listens]: and then it waits for an answer, if this is spoken. */
     private fun show(s: Seen, say: String? = null, listens: Boolean = false, waits: ((String) -> Boolean)? = null) {
@@ -156,6 +158,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         seen = s
         kept = null
         this.waits = waits
+        if (!window.locked) bare = true
         when (s) { is Seen.Done, is Seen.Several -> play(Chime.Done); is Seen.Failed -> play(Chime.Fail); else -> {} }
         fun after() { if (listens && spoke && seen === s) listen(true) }
         if (say != null && aloud()) mouth.say(say, ::after) else if (listens && spoke) soon(900, ::after)
@@ -163,6 +166,78 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
     }
 
     private fun soon(ms: Long, f: () -> Unit) { later?.cancel(); later = scope.launch { delay(ms); f() } }
+
+    // -- being there
+
+    private var here = SystemClock.elapsedRealtime()
+    private var nudged = 0L
+    /** How many times a touch outside did not close it: it is answered with a movement. */
+    var nudges by mutableIntStateOf(0)
+        private set
+
+    /** It is on the screen from now on. */
+    fun arrived() { here = SystemClock.elapsedRealtime() }
+
+    /** There is something going on, or to read. */
+    private val going get() = body != null || when (seen) { Seen.Idle -> false; Seen.Listening, Seen.Typing -> words.isNotBlank(); else -> true }
+
+    /** A touch outside. With something there, only the second closes it; and none does while it is still coming. */
+    fun outside() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - here < COMING) return
+        if (!going || (nudges > 0 && now - nudged < TWICE)) return close()
+        nudged = now
+        nudges++
+        if (likes.buzzes) window.buzz(Chime.Listen)
+    }
+
+    /** How long the screen is kept on for what is seen now, at most. From then on, it goes off when the phone says. */
+    fun lit(): Long = when (val s = seen) {
+        Seen.Idle -> if (kept != null) reading() else 0
+        Seen.Listening -> 60_000
+        is Seen.Thinking -> 180_000
+        Seen.Answer -> if (talk.busy && turn?.card == null) 300_000 else if (mouth.on) 240_000 else if (turn?.card != null) WAITING else reading()
+        is Seen.Done, is Seen.Several, is Seen.Locked -> 20_000
+        is Seen.Failed -> if (tall(s)) WAITING else 20_000
+        else -> WAITING
+    }
+
+    private fun reading() = (15_000 + (turn?.text?.length ?: 0) * 70L).coerceIn(30_000, WAITING)
+
+    private var asleep = false
+    private var since = 0L
+    /** Something of it was seen with the phone unlocked: it is not for whoever finds it locked. */
+    private var bare = false
+    /** What was there, while the phone is locked. */
+    private var aside: Pair<Seen, Seen?>? = null
+    private var veil: Seen? = null
+
+    /** The screen went off: it hears and says no more, and what there was waits. `false`: there was nothing. */
+    fun sleep(): Boolean {
+        if (asleep) return true
+        asleep = true
+        since = SystemClock.elapsedRealtime()
+        mouth.hush()
+        if (seen == Seen.Listening) quiet() else deaf()
+        return going
+    }
+
+    /** It is seen again. */
+    fun wake() {
+        if (asleep && SystemClock.elapsedRealtime() - since > LONG) return close()
+        val slept = asleep
+        asleep = false
+        if (window.locked) {
+            if (!slept || !bare || aside != null) return
+            aside = seen to kept
+            kept = null
+            seen = Seen.Locked { window.unlock(::wake) }.also { veil = it }
+        } else aside?.let { (s, k) ->
+            aside = null
+            if (seen === veil) { seen = s; kept = k }
+            veil = null
+        }
+    }
 
     // -- hearing
 
@@ -241,6 +316,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
 
     /** [on]: what there is stays, and what is said goes with it. */
     fun listen(on: Boolean = false, first: Sound? = null, silent: Boolean = false) {
+        if (asleep) return
         if (first == null && !silent) called = 0L
         later?.cancel()
         voice?.stop()
@@ -605,6 +681,9 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
 
     /** What was asked of Quill the last time, and which of the turns it is. */
     private var asked = ""
+    /** Who answers. */
+    var who = ""
+        private set
     private var from by mutableIntStateOf(0)
     val turn: QuillTurn? get() = talk.turns.getOrNull(from)
 
@@ -614,6 +693,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
             val n = notebook() ?: return@launch shut()
             val (now, may) = withContext(app.calls) { runCatching { app.folio.quillNow() to n.quillAllowed() }.getOrNull() } ?: return@launch shut()
             if (now == null) return@launch show(Seen.Failed(tr("mobile-assist-nobody-answers"), elsewhere(), Deed(tr("mobile-assist-choose"), ::toQuill)))
+            who = now.name
             if (!may) {
                 val yes = { meant(); scope.launch { withContext(app.calls) { runCatching { n.quillAllow() } }; ask(text) }; Unit }
                 show(Seen.Asks(trWith("mobile-quill-consent", "to", now.place), text, deeds = listOf(Deed(tr("mobile-no")) { if (unsure) forget() else rest() }, Deed(tr("quillset-consent-then-ask"), yes))))
@@ -629,7 +709,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
             web = null
             show(Seen.Answer)
             if (aloud()) mouth.begin { if (likes.goesOn && spoke && seen == Seen.Answer) listen(true) }
-            val went = withContext(app.calls) { runCatching { (t.chat ?: n.quillOpen(null, false, t).also { t.chat = it }).run { if (unsure) askHeard(text) else ask(text, null) } }.getOrDefault(false) }
+            val went = withContext(app.calls) { runCatching { (t.chat ?: n.quillOpen(null, false, t).also { t.chat = it }).run { wide(likes.allNotebooks); if (unsure) askHeard(text) else ask(text, null) } }.getOrDefault(false) }
             if (!went) { t.busy = false; show(Seen.Failed(tr("mobile-assist-failed"), elsewhere())) }
         }
     }
@@ -768,9 +848,20 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         hands.gemini(words)?.let { i -> Way("sparkles", tr("mobile-assist-gemini")) { out(window.start(i)) } },
     )
 
-    fun page(id: String) {
-        val n = app.shown() ?: own ?: return
-        out(window.start(Intent(app, MainActivity::class.java).setAction(id).putExtra(Reminders.NOTEBOOK, n.id()).putExtra(Reminders.PAGE, id)))
+    /** [of]: another notebook than the open one. */
+    fun page(id: String, of: String? = null) {
+        val n = of ?: (app.shown() ?: own ?: return).id()
+        out(window.start(Intent(app, MainActivity::class.java).setAction(id).putExtra(Reminders.NOTEBOOK, n).putExtra(Reminders.PAGE, id)))
+    }
+
+    /** Whoever answers may see [all] of them from now on, and the same is asked again. */
+    fun lets(all: List<QuillShut>) {
+        val q = turn?.question ?: return
+        touched()
+        scope.launch {
+            withContext(app.calls) { for (n in all) runCatching { app.folio.aside(n.id)?.use { it.quillAllow() } } }
+            ask(q)
+        }
     }
 
     fun site(url: String) = out(window.start(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))))
@@ -806,6 +897,14 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         private const val PATIENCE = 5000L
         /** And a yes, before what was heard goes out of the phone. */
         private const val ANSWER = 8000L
+        /** A touch while it comes was for what was below. */
+        const val COMING = 800L
+        /** The second touch outside is one if it comes this soon. */
+        const val TWICE = 2000L
+        /** For an answer of the person, the screen is on this long. */
+        const val WAITING = 120_000L
+        /** What waited longer than this with the screen off is of another moment. */
+        const val LONG = 10 * 60_000L
         fun iconOf(v: Via) = when (v) { Via.WHATS_APP -> "message-square"; Via.SMS -> "smartphone"; Via.TELEGRAM -> "send"; Via.SHARE -> "external-link" }
         fun nameOf(v: Via) = tr(when (v) { Via.WHATS_APP -> "assist-via-whatsapp"; Via.SMS -> "assist-via-sms"; Via.TELEGRAM -> "assist-via-telegram"; Via.SHARE -> "assist-via-other" })
 
@@ -848,8 +947,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
 
 /**
  * The window over whatever is on the screen. Android opens it for `ACTION_ASSIST`, which is enough to be the assistant of
- * the phone (https://source.android.com/docs/core/permissions/android-roles): a `VoiceInteractionService` would also
- * have to bring the voice recognition of all the other apps.
+ * the phone (https://source.android.com/docs/core/permissions/android-roles); from Android 12 on, by way of `QuillService`.
  */
 class AssistActivity : ComponentActivity(), Stage {
     private lateinit var a: Assistant
@@ -875,16 +973,34 @@ class AssistActivity : ComponentActivity(), Stage {
         }
     }
 
-    /** The button again: it listens again. */
+    /** The button again, or the phrase: it listens again. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (::a.isInitialized) { a.touched(); a.listen() }
+        val app = application as FolioPhone
+        app.oye.hold(HOLD, true)
+        val first = app.oye.take()
+        if (first != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) setTurnScreenOn(true)
+        a.arrived()
+        a.wake()
+        if (first != null) a.called(first) else { a.touched(); a.listen() }
     }
+
+    override fun onStart() {
+        super.onStart()
+        (application as FolioPhone).oye.hold(HOLD, true)
+        a.wake()
+    }
+
+    /** The phone is unlocked with this in front. */
+    override fun onWindowFocusChanged(has: Boolean) { super.onWindowFocusChanged(has); if (has) a.wake() }
 
     override fun onStop() {
         super.onStop()
-        // Something else is in front, and it is not asking for a leave.
-        if (asked == null && !isChangingConfigurations) finish()
+        if (asked != null || isChangingConfigurations) return
+        // The screen went off by itself: what there was is there when it is on again.
+        if (!getSystemService(PowerManager::class.java).isInteractive && a.sleep()) return (application as FolioPhone).oye.hold(HOLD, false)
+        // Something else is in front.
+        finish()
     }
 
     override fun onDestroy() {

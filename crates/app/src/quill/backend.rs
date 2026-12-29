@@ -336,6 +336,7 @@ pub async fn test_provider(setup: &ProviderSetup, engine: &EngineHandle, step: &
 pub fn retrieve(
     db: &Path,
     embedder: Option<&dyn Embedder>,
+    others: &[folio_quill::wide::Other],
     cache: &Mutex<VectorCache>,
     question: &str,
     open: Option<&OpenPage>,
@@ -361,7 +362,7 @@ pub fn retrieve(
     })?;
     let opts = folio_quill::retrieve::RetrieveOptions::for_context(context_tokens(setup));
     let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-    folio_quill::retrieve::retrieve_pages(&store, qv.as_ref(), Some(&mut cache), question, open, attached, &opts, cancel).map_err(|e| match e.downcast::<LlmError>() {
+    folio_quill::wide::retrieve(&store, others, qv.as_ref(), Some(&mut cache), question, open, attached, &opts, cancel).map_err(|e| match e.downcast::<LlmError>() {
         Ok(l) => l,
         Err(e) => {
             crate::diag::warn("quill: source retrieval failed", &[("error", crate::diag::err(&e))]);
@@ -408,6 +409,8 @@ pub struct HostSetup {
     pub plan: super::plan_view::PlanTurn,
     /// Steps of the plan it carries out.
     pub plan_steps: usize,
+    /// The other notebooks are asked too (`others.rs`), with these permissions.
+    pub wide: Option<super::prefs::QuillPrefs>,
 }
 
 /// No tools here: GitHub Copilot with tools reaches Quill's through the bridge, not through `answer`'s loop.
@@ -592,6 +595,7 @@ pub async fn answer(
     profile: Vec<folio_quill::memory::ProfileFact>,
     own: String,
     plan: super::plan_view::PlanTurn,
+    notebooks: String,
     context_tokens: usize,
     summary: Option<String>,
     tools: bool,
@@ -611,7 +615,7 @@ pub async fn answer(
         images,
         profile,
         own,
-        mode: if plan.proposes() { folio_quill::plan::propose_rule() } else { "" },
+        mode: if plan.proposes() { folio_quill::plan::propose_rule().to_string() } else { String::new() } + &notebooks,
         summary,
         context_tokens: Some(context_tokens as u32),
         agent_tools,
@@ -790,6 +794,7 @@ impl StoredTurn {
             drawn: self.drawn,
             plan: Default::default(),
             slot: Default::default(),
+            shut: Vec::new(),
         }
     }
 }
@@ -1314,7 +1319,7 @@ mod tests {
     use folio_quill::SourceKind;
 
     fn src(n: u32, text: &str) -> Source {
-        Source { n, kind: SourceKind::Page, page_id: Some("p".into()), block_id: Some(format!("b{n}")), event_id: None, title: "Lanzamiento".into(), text: text.into(), from_open_page: false, attached: false, dates: String::new() }
+        Source { n, kind: SourceKind::Page, page_id: Some("p".into()), block_id: Some(format!("b{n}")), event_id: None, title: "Lanzamiento".into(), text: text.into(), from_open_page: false, attached: false, dates: String::new(), notebook: None }
     }
 
     /// The fake provider is a debug-only test hook: a release build builds none, whatever is set.

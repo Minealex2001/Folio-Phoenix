@@ -292,7 +292,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `QuillHub::apart`). Quill cabe siempre en `rig::BOX`. Pruebas con `FOLIO_ASSIST_FAKE`, `_HEAR`, `_CLEAR`, `_LOCKED` y `FOLIO_WAKE_WAV`. Windows y macOS, solo compila.
   Lo que se hace con el equipo (programas, volumen, archivos, energía, voz), en `crates/hands` (`folio-hands`). **Por dónde se escribe a cada persona se pregunta una vez** y se cambia en la
   memoria de Quill; nada se envía ni se apaga sin un «sí». **«Oye Quill»** (`crates/meeting/src/wake.rs`; en el ordenador, `assist/ear.rs` y
-  protocolo 11: recompilar con `./x.ps1 worker`): un ajuste normal, apagado de serie (dueño, 2026-12-28). El sonido nunca sale de la memoria ni va al registro.
+  protocolo 12: recompilar con `./x.ps1 worker`): un ajuste normal, apagado de serie (dueño, 2026-12-28), con su propio micrófono y «Solo mi voz» (2026-12-29: comodidad, nunca seguridad; la huella, solo en el llavero de cada equipo). El sonido nunca sale de la memoria ni va al registro.
+  En Android 12+ escucha `QuillService.kt` (`VoiceInteractionService`: sin aviso permanente; en 10 y 11, con él); al actualizar desde una versión anterior hay que reiniciar el teléfono una vez.
+  Con algo a la vista, pinchar fuera no lo cierra y en Android hacen falta dos toques seguidos (dueño, 2026-12-29: «es muy sensible»).
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de
   invitación que abren la app (`passkey.rs`, `Passkeys.kt`): solo cuando el servidor conoce la firma de Folio (`crates/cloud-server/android-cert.txt`, con su
   huella desde el 2026-12-27; pasos en `docs/FOLIO_MOVIL.md`). Sin probar en un teléfono.
@@ -374,8 +376,8 @@ Decidido por el dueño (2026-12-10):
   grabación (`meeting/src/far.rs`, `flac.rs`). En Folio (maqueta aprobada `crates/ui/mockup/quill-voz/`): `quill/src/{hearing,pictures}.rs`, `quill/draw.rs`, `page_draw.rs`;
   en Android, `meeting.rs` y `quill/pictures.rs`. Texto, voz e imagen piden permiso por separado (`cloud::What`). Protocolo del worker 9: recompilar con `./x.ps1 worker`.
 - Memoria automática (hechos de chats, notas y reuniones), visible y editable, con un interruptor por
-  fuente y chat temporal. Memoria e índice viven dentro de cada libreta, cifrados con ella; Quill no cruza
-  datos entre libretas. Aprender con un modelo local está activado por defecto si el PC puede.
+  fuente y chat temporal. Memoria e índice viven dentro de cada libreta, cifrados con ella; el chat de Folio no cruza
+  datos entre libretas. El asistente sí, a elegir (dueño, 2026-12-29; de serie, todas): `folio_quill::wide`, nunca una con contraseña. Aprender con un modelo local está activado por defecto si el PC puede.
 - Puede actuar sobre la libreta y la app. Antes de cualquier cambio pregunta con tres opciones: «Permitir
   siempre», «Permitir una vez», «Nunca». «Siempre» y «Nunca» valen por tipo de acción y se cambian en
   Ajustes. Los borrados permanentes preguntan siempre. Leer no pregunta. Nunca cambia ajustes de seguridad

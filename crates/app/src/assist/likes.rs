@@ -19,6 +19,17 @@ pub enum Aloud {
     Never,
 }
 
+/// To whom «Oye Quill» answers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Whose {
+    /// To anybody: the person has not said yet.
+    #[default]
+    Unasked,
+    Any,
+    /// To the voice it learnt (`ear::voice`).
+    Mine,
+}
+
 /// A timer or an alarm that has not sounded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bell {
@@ -33,6 +44,9 @@ pub struct Likes {
     pub on: bool,
     /// «Oye Quill».
     pub oye: bool,
+    pub whose: Whose,
+    /// The microphone it hears with, by its name; empty: the system's. Not that of Reuniones.
+    pub mic: String,
     /// Under the menu bar, at the right; if not, at the bottom.
     pub top: bool,
     pub aloud: Aloud,
@@ -41,6 +55,8 @@ pub struct Likes {
     pub goes_on: bool,
     pub sounds: bool,
     pub by_saying: bool,
+    /// All the notebooks are asked, or only the open one.
+    pub all: bool,
     /// Its shortcut was offered once.
     pub offered: bool,
     pub here: BTreeMap<String, By>,
@@ -52,6 +68,8 @@ impl Default for Likes {
         Self {
             on: true,
             oye: false,
+            whose: Whose::default(),
+            mic: String::new(),
             top: cfg!(target_os = "macos"),
             aloud: Aloud::default(),
             voice: None,
@@ -59,6 +77,7 @@ impl Default for Likes {
             goes_on: true,
             sounds: true,
             by_saying: true,
+            all: true,
             offered: false,
             here: BTreeMap::new(),
             bells: Vec::new(),
@@ -71,6 +90,8 @@ impl Likes {
         json!({
             "on": self.on,
             "oye": self.oye,
+            "whose": match self.whose { Whose::Unasked => None, Whose::Any => Some("any"), Whose::Mine => Some("mine") },
+            "mic": self.mic,
             "top": self.top,
             "aloud": match self.aloud { Aloud::Spoken => "spoken", Aloud::Always => "always", Aloud::Never => "never" },
             "voice": self.voice,
@@ -78,6 +99,7 @@ impl Likes {
             "goesOn": self.goes_on,
             "sounds": self.sounds,
             "bySaying": self.by_saying,
+            "allNotebooks": self.all,
             "offered": self.offered,
             "writeBy": self.here.iter().map(|(k, b)| (k.clone(), Value::from(b.id()))).collect::<serde_json::Map<_, _>>(),
             "bells": self.bells.iter().map(|b| json!({ "id": b.id, "at": b.at, "alarm": b.alarm })).collect::<Vec<_>>(),
@@ -90,6 +112,12 @@ impl Likes {
         Self {
             on: on("on", d.on),
             oye: on("oye", d.oye),
+            whose: match v["whose"].as_str() {
+                Some("any") => Whose::Any,
+                Some("mine") => Whose::Mine,
+                _ => Whose::Unasked,
+            },
+            mic: v["mic"].as_str().unwrap_or_default().to_string(),
             top: on("top", d.top),
             aloud: match v["aloud"].as_str() {
                 Some("always") => Aloud::Always,
@@ -105,6 +133,7 @@ impl Likes {
             goes_on: on("goesOn", d.goes_on),
             sounds: on("sounds", d.sounds),
             by_saying: on("bySaying", d.by_saying),
+            all: on("allNotebooks", d.all),
             offered: on("offered", d.offered),
             here: v["writeBy"].as_object().into_iter().flatten().filter_map(|(k, b)| Some((k.clone(), By::from_id(b.as_str()?)?))).collect(),
             bells: v["bells"].as_array().into_iter().flatten().filter_map(|b| Some(Bell { id: b["id"].as_u64()?, at: b["at"].as_i64()?, alarm: b["alarm"].as_bool()? })).collect(),
@@ -161,10 +190,13 @@ mod tests {
     fn it_comes_back_as_it_was() {
         let l = Likes {
             oye: true,
+            whose: Whose::Mine,
+            mic: "Yeti".into(),
             aloud: Aloud::Always,
             voice: Some("v".into()),
             speed: Speed::Fast,
             by_saying: false,
+            all: false,
             offered: true,
             here: [("ana".to_string(), By::Mail)].into(),
             bells: vec![Bell { id: 3, at: 1_700_000_000_000, alarm: true }],
@@ -172,6 +204,8 @@ mod tests {
         };
         assert_eq!(Likes::from_json(&l.to_json()), l);
         assert_eq!(Likes::from_json(&json!({ "aloud": 3, "bells": [1], "writeBy": { "a": "sms" } })), Likes::default());
+        // a file of before
+        assert_eq!(Likes::from_json(&json!({ "oye": true })), Likes { oye: true, ..Default::default() });
         assert!(!Likes::default().oye, "nobody is listened to without having asked for it");
     }
 }

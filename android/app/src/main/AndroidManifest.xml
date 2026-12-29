@@ -107,7 +107,7 @@
                     android:scheme="folio" />
             </intent-filter>
         </activity>
-        <!-- The assistant of the phone. Android opens it for the button; its window is over whatever there is. -->
+        <!-- The assistant of the phone. Android opens it for the button (QuillService, from Android 12 on); its window is over whatever there is. -->
         <activity
             android:name=".AssistActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
@@ -234,6 +234,28 @@
             android:name=".OyeService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+        <!-- The assistant of the phone, from Android 12 on: Android keeps it up, and with it «Oye Quill» hears without a notice. -->
+        <service
+            android:name=".QuillService"
+            android:enabled="@bool/keeps_assistant"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/assistant" />
+        </service>
+        <service
+            android:name=".QuillSessions"
+            android:enabled="@bool/keeps_assistant"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service
+            android:name=".NoRecogniser"
+            android:enabled="@bool/keeps_assistant"
+            android:exported="false" />
         <receiver android:name=".Tick" android:exported="false" />
         <receiver android:name=".Wake" android:exported="false">
             <intent-filter>

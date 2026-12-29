@@ -148,6 +148,8 @@ pub struct UiTurn {
     pub plan: super::plan_view::PlanTurn,
     /// Where the turn is kept in the notebook once its question is stored (`backend::begin_turn`).
     pub slot: super::backend::TurnSlot,
+    /// The notebooks that could not be asked (`others.rs`). Not kept.
+    pub shut: Vec<(folio_quill::wide::Far, folio_quill::wide::Why)>,
 }
 
 
@@ -261,6 +263,7 @@ pub struct IndexView {
 /// Messages of a running question.
 enum AskMsg {
     Step(String),
+    Shut(Vec<(folio_quill::wide::Far, folio_quill::wide::Why)>),
     Sent(Sent),
     Token(String),
     Done(folio_quill::Answer),
@@ -903,6 +906,7 @@ impl QuillHub {
             drawn: Vec::new(),
             plan,
             slot: Default::default(),
+            shut: Vec::new(),
         });
         // the open page first among the question's pages
         if let Some(p) = page {
@@ -1126,6 +1130,7 @@ impl QuillHub {
             taint: self.chat.taint(),
             plan,
             plan_steps: carried.as_ref().map_or(0, Vec::len),
+            wide: (self.in_apart && crate::assist::all_notebooks(cx)).then(|| self.prefs.clone()),
         };
         let (region, via) = endpoint_of(setup.kind, &setup.base_url);
         let kind = if setup.kind == ProviderKind::Fake { backend::fake_as().unwrap_or(ProviderKind::Fake) } else { setup.kind };
@@ -1244,6 +1249,10 @@ impl QuillHub {
                 if !matches!(t.state, TurnState::Streaming) {
                     t.state = TurnState::Working(s);
                 }
+                false
+            }
+            AskMsg::Shut(l) => {
+                t.shut = l;
                 false
             }
             AskMsg::Sent(s) => {
@@ -1786,6 +1795,9 @@ impl QuillHub {
         } else if let Some(id) = s.memory_id() {
             // memory: a cited memory opens Quill › Memoria on it
             self.open_memory(Some(id), cx);
+        } else if let Some(n) = s.notebook.as_ref().filter(|n| self.nb.as_ref().is_none_or(|nb| nb.id != n.id)) {
+            // (an event has no address: its notebook)
+            crate::deep_link::go(s.page_id.as_deref().unwrap_or_default(), Some(n.id.clone()), s.block_id.clone());
         } else if let Some(ev) = &s.event_id {
             cx.emit(QuillEvent::OpenEvent { event_id: ev.clone() });
         } else if let Some(p) = &s.page_id {
@@ -2164,7 +2176,12 @@ async fn ask_thread(
     send(AskMsg::Step(tr!("quillset-service-searching")));
     let embedder = if embed { engine.embedder() } else { None };
     let t_retrieve = web_time::Instant::now();
-    let mut sources = match backend::retrieve(&db, embedder.as_deref(), &vcache, &question, open.as_ref(), &attached, &setup, &cancel) {
+    let others = host.wide.as_ref().map(|p| super::others::open(&db, p, setup.kind, &cancel)).unwrap_or_default();
+    let notebooks = folio_quill::wide::rule(&others.open.iter().map(|o| &o.far).collect::<Vec<_>>(), &others.shut);
+    if !others.shut.is_empty() {
+        send(AskMsg::Shut(others.shut.clone()));
+    }
+    let mut sources = match backend::retrieve(&db, embedder.as_deref(), &others.open, &vcache, &question, open.as_ref(), &attached, &setup, &cancel) {
         Ok(s) => s,
         Err(e) => return fail("retrieve", e),
     };
@@ -2191,7 +2208,7 @@ async fn ask_thread(
     let kind = provider.kind();
     let mut need = super::context::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &history, true);
     let own = folio_quill::budget::tokens(&folio_quill::prompt::own_block(&host.own));
-    need.fixed += own;
+    need.fixed += own + folio_quill::budget::tokens(&notebooks);
     let tools = host.tools && super::context::tools_fit(&need);
     if !host.tools && host.plan.carries() {
         return fail("plan", LlmError::new(ErrorKind::ToolsUnsupported, tr!("quillui-chat-plan-tools-off")));
@@ -2322,6 +2339,7 @@ async fn ask_thread(
         web,
         web_how,
         plan,
+        others: others.open,
     };
     let ev_tx = htx;
     let mut on_event = |ev: folio_quill::agent::AgentEvent| {
@@ -2347,7 +2365,7 @@ async fn ask_thread(
             Some(h) => h,
             None => &mut no_tools,
         };
-        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, host_own, plan, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host_city, taint, host, &cancel, &mut on_token, &mut on_event).await
+        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, host_own, plan, notebooks, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host_city, taint, host, &cancel, &mut on_token, &mut on_event).await
     };
     // the grounded searches' pages are always listed with the answer (Google's terms), and its suggestions shown
     let native_name = local.as_ref().map_or(native_name, |h| h.web.native.clone());

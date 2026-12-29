@@ -61,7 +61,16 @@ impl Harness {
                 })
             })),
             // the "phrase" is anything loud
-            wake: Some(std::sync::Arc::new(|_, _| Ok(Box::new(|x: &[i16]| x.iter().any(|s| s.unsigned_abs() > 5_000).then_some(8_000_usize)) as crate::worker::Ear))),
+            wake: Some(std::sync::Arc::new(|_: &crate::proto::WakeArgs| Ok(Box::new(|x: &[i16]| x.iter().any(|s| s.unsigned_abs() > 5_000).then_some(8_000_usize)) as crate::worker::Ear))),
+            // a "voice" is something loud three times
+            teach: Some(std::sync::Arc::new(|_: &Path| {
+                let (mut n, mut loud) = (0, false);
+                Ok(Box::new(move |x: &[i16]| {
+                    let was = std::mem::replace(&mut loud, x.iter().any(|s| s.unsigned_abs() > 5_000));
+                    n += u32::from(loud && !was);
+                    (crate::wake::LessonAt { heard: n, of: 3, level: 0.0, again: None }, (n == 3).then(|| crate::wake::Voice::from_bytes(&[1, 1, 1, 0, 127]).unwrap()))
+                }) as crate::worker::Teacher)
+            })),
         };
         let thread = std::thread::spawn(move || serve(BufReader::new(r), emit, backend));
         Self { tx: Some(w), rx, seen: Vec::new(), thread: Some(thread) }
@@ -162,7 +171,7 @@ fn the_wake_phrase_waits_a_moment_for_somebody_and_closes_the_microphone() {
     let a = file(d.path(), "a.wav", 5_000, &[(1_000, 500)]);
     let quiet = file(d.path(), "q.wav", 20_000, &[]);
     let before = std::fs::read_dir(d.path()).unwrap().count();
-    let wake = |mic: &Path| Command::Wake { listen: Some(WakeArgs { source: Source::Files { mic: Some(mic.into()), system: None, speed: 2.0 }, models: d.path().into(), sensitivity: Default::default() }) };
+    let wake = |mic: &Path| Command::Wake { listen: Some(WakeArgs { source: Source::Files { mic: Some(mic.into()), system: None, speed: 2.0 }, models: d.path().into(), sensitivity: Default::default(), voice: None, learn: false }) };
     let mut h = Harness::new();
     h.send(&wake(&a));
     h.until(5, |e| matches!(e, Event::Waking { mic: Some(_), .. }));
@@ -181,6 +190,24 @@ fn the_wake_phrase_waits_a_moment_for_somebody_and_closes_the_microphone() {
 }
 
 #[test]
+fn a_voice_is_learnt_and_the_microphone_is_closed() {
+    use crate::proto::WakeArgs;
+    let d = tempfile::tempdir().unwrap();
+    let mut h = Harness::new();
+    let learn = |mic: &Path| Command::Wake { listen: Some(WakeArgs { source: Source::Files { mic: Some(mic.into()), system: None, speed: 2.0 }, models: d.path().into(), sensitivity: Default::default(), voice: None, learn: true }) };
+    h.send(&learn(&file(d.path(), "three.wav", 6_000, &[(1_000, 500), (2_500, 500), (4_000, 500)])));
+    h.until(9, |e| matches!(e, Event::Learnt { .. }));
+    h.until(5, |e| matches!(e, Event::Waking { mic: None, error: None, .. }));
+    assert!(h.seen.iter().any(|e| matches!(e, Event::Lesson(a) if a.heard == 2)));
+    assert!(!h.seen.iter().any(|e| matches!(e, Event::Heard)));
+    // the sound ends before: nothing is learnt
+    h.send(&learn(&file(d.path(), "one.wav", 2_000, &[(1_000, 500)])));
+    h.until(9, |e| matches!(e, Event::Waking { mic: None, error: None, .. }));
+    assert_eq!(h.seen.iter().filter(|e| matches!(e, Event::Learnt { .. })).count(), 1);
+    h.close();
+}
+
+#[test]
 fn what_is_said_right_after_the_phrase_begins_the_dictation_and_nothing_is_written() {
     use crate::proto::WakeArgs;
     let d = tempfile::tempdir().unwrap();
@@ -189,7 +216,7 @@ fn what_is_said_right_after_the_phrase_begins_the_dictation_and_nothing_is_writt
     let a = file(d.path(), "a.wav", 20_000, &[(6_000, 400), (6_600, 1_500)]);
     let before = std::fs::read_dir(d.path()).unwrap().count();
     let mut h = Harness::new();
-    h.send(&Command::Wake { listen: Some(WakeArgs { source: Source::Files { mic: Some(a.clone()), system: None, speed: 4.0 }, models: d.path().into(), sensitivity: Default::default() }) });
+    h.send(&Command::Wake { listen: Some(WakeArgs { source: Source::Files { mic: Some(a.clone()), system: None, speed: 4.0 }, models: d.path().into(), sensitivity: Default::default(), voice: None, learn: false }) });
     h.until(5, |e| matches!(e, Event::Heard));
     // whoever listens takes its time
     std::thread::sleep(Duration::from_millis(700));

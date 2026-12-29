@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
@@ -38,8 +39,15 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelProvider
+import app.folio.core.LessonAt
+import app.folio.core.OyeVoice
+import app.folio.core.QuillShut
+import app.folio.core.ShutWhy
+import app.folio.ui.Lesson
+import app.folio.ui.Sheet
 import app.folio.core.CalHealth
 import app.folio.core.CanvasAct
 import app.folio.core.Clash
@@ -2264,6 +2272,324 @@ class Pictures {
         assertTrue("it goes away with something else in front", w.get().isFinishing)
         screen.runOnUiThread { w.destroy() }
         until("it lets go") { !app.helping }
+    }
+
+    /** The window with something in it: touches outside, pulls, how long the screen is kept on, and what happens when it goes off. */
+    @Test
+    fun assistant_stays() {
+        val app = screen.activity.application as FolioPhone
+        app.likes.ownMic(false)
+        app.likes.aloud("never")
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it); app.folio.quillUse("fake", null, "fake", null); it.quillAllow() } } }
+        screen.runOnUiThread { phone.opened(nb) }
+        rest(1500)
+        org.robolectric.shadows.ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val power = org.robolectric.Shadows.shadowOf(app.getSystemService(android.os.PowerManager::class.java))
+        val lock = org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.KeyguardManager::class.java))
+        lateinit var a: Assistant
+        lateinit var view: android.view.View
+        val life = Life()
+        var closed = 0
+        val stage = object : Stage {
+            override val locked get() = false
+            override fun start(i: android.content.Intent) = true
+            override fun need(permission: String, then: (Boolean) -> Unit) = then(true)
+            override fun unlock(then: () -> Unit) = then()
+            override fun close() { closed++ }
+        }
+        fun pass(ms: Long) { screen.runOnUiThread { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(ms)) }; rest(200) }
+        /** Also the clock of what is drawn. */
+        fun both(ms: Long) { screen.mainClock.advanceTimeBy(ms); pass(ms) }
+        fun until(what: String, f: () -> Boolean) { repeat(80) { if (f()) return; pass(200) }; throw AssertionError("$what: ${a.seen}") }
+        fun window() {
+            screen.runOnUiThread {
+                a = Assistant(app, kotlinx.coroutines.MainScope(), stage)
+                screen.activity.setContent { FolioTheme(phone.likes) { androidx.compose.runtime.key(a) { view = androidx.compose.ui.platform.LocalView.current; AssistantWindow(a, life) } } }
+            }
+            rest()
+        }
+        fun outside() { screen.onRoot().performTouchInput { down(androidx.compose.ui.geometry.Offset(width / 2f, height * .2f)); up() }; rest(100) }
+        fun pull(dp: Float) { screen.onRoot().performTouchInput { swipe(androidx.compose.ui.geometry.Offset(width / 2f, height - 45.dp.toPx()), androidx.compose.ui.geometry.Offset(width / 2f, height - 45.dp.toPx() + dp.dp.toPx()), 400) }; rest(300) }
+
+        // Just opened, a touch was for what was there before; then, with nothing asked, one is enough.
+        window()
+        outside()
+        assertEquals(0, closed)
+        pass(1000)
+        assertFalse("with nothing there, the phone decides", view.keepScreenOn)
+        outside()
+        assertEquals(1, closed)
+
+        // An answer: the first touch moves it, and the second, if it is soon, closes it.
+        screen.runOnUiThread { a.hear("¿Dónde van las tomateras?") }
+        until("it answers") { a.turn?.text?.isNotEmpty() == true && !a.talk.busy }
+        outside()
+        assertEquals("not with the first", 1, closed)
+        assertEquals(1, a.nudges)
+        pass(2500)
+        outside()
+        assertEquals("nor with another much later", 1, closed)
+        assertTrue("it is kept on to be read", view.keepScreenOn)
+        outside()
+        assertEquals("the second in a row", 2, closed)
+        live(life, Mode.Rest)
+        snap("assist-stays-answer")
+        both(130_000)
+        assertFalse("not for ever", view.keepScreenOn)
+        // The one that is always there.
+        screen.onNodeWithContentDescription(tr("mobile-close")).performClick()
+        rest()
+        assertEquals(3, closed)
+        // A small move is not a goodbye.
+        pull(70f)
+        assertEquals(3, closed)
+        screen.runOnUiThread { a.rest() }
+        pass(500)
+        pull(50f)
+        assertEquals(3, closed)
+        pull(150f)
+        assertEquals("a long one is", 4, closed)
+        closed = 3
+        window()
+        pass(1000)
+        screen.runOnUiThread { a.listen() }
+        rest()
+        assertTrue("while it listens", view.keepScreenOn)
+        live(life, Mode.Listen)
+        snap("assist-stays-hear")
+        screen.runOnUiThread { a.part("Qué tengo") }
+        outside()
+        assertEquals("something is being said", 3, closed)
+        assertEquals(1, a.nudges)
+        // With no movement, it is said by its state alone.
+        android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        window()
+        pass(1000)
+        screen.runOnUiThread { a.hear("Pon un temporizador de cinco minutos") }
+        until("done") { a.seen is Seen.Done }
+        rest()
+        assertTrue(view.keepScreenOn)
+        outside()
+        assertEquals(3, closed)
+        snap("assist-stays-done")
+        both(21_000)
+        assertFalse(view.keepScreenOn)
+        android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        screen.runOnUiThread { a.end() }
+
+        // The window itself, and the screen goes off by itself.
+        lateinit var w: org.robolectric.android.controller.ActivityController<AssistActivity>
+        fun of() = AssistActivity::class.java.getDeclaredField("a").apply { isAccessible = true }.get(w.get()) as Assistant
+        fun open() {
+            screen.runOnUiThread { w = org.robolectric.Robolectric.buildActivity(AssistActivity::class.java).setup() }
+            a = of()
+            until("it listens") { a.seen == Seen.Listening }
+            screen.runOnUiThread { a.hear("¿Dónde van las tomateras?") }
+            until("it answers") { a.turn?.text?.isNotEmpty() == true && !a.talk.busy }
+        }
+        fun off() { power.turnScreenOn(false); screen.runOnUiThread { w.pause().stop() } }
+        fun on() { power.turnScreenOn(true); screen.runOnUiThread { w.restart().start().resume() }; rest(200) }
+        open()
+        off()
+        assertFalse("it waits", w.get().isFinishing)
+        assertFalse("and «Oye Quill» has the microphone", app.oye.held)
+        on()
+        assertEquals("it is there", Seen.Answer, a.seen)
+        assertTrue(app.oye.held)
+        screen.runOnUiThread { a.listen(true) }
+        rest(200)
+        off()
+        assertTrue("it hears no more", a.seen == Seen.Idle && a.body == Seen.Answer)
+        // And on again, locked: nothing of the notes, until it is not.
+        lock.setIsDeviceLocked(true)
+        on()
+        assertTrue("${a.seen}", a.seen is Seen.Locked && a.body == null)
+        lock.setIsDeviceLocked(false)
+        screen.runOnUiThread { w.get().onWindowFocusChanged(true) }
+        assertEquals("unlocked, it is there", Seen.Answer, a.body)
+        // Another day.
+        off()
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMinutes(11))
+        on()
+        assertTrue("it was of another moment", w.get().isFinishing)
+        screen.runOnUiThread { w.pause().stop().destroy() }
+        open()
+        screen.runOnUiThread { w.pause().stop() }
+        assertTrue("another app in front closes it", w.get().isFinishing)
+        screen.runOnUiThread { w.destroy() }
+        until("it lets go") { !app.helping }
+        // With nothing asked there is nothing to wait for.
+        screen.runOnUiThread { w = org.robolectric.Robolectric.buildActivity(AssistActivity::class.java).setup() }
+        a = of()
+        until("it listens") { a.seen == Seen.Listening }
+        off()
+        assertTrue(w.get().isFinishing)
+        screen.runOnUiThread { w.destroy() }
+        power.turnScreenOn(true)
+        app.likes.aloud("spoken")
+    }
+
+    /** «Solo mi voz»: it learns it, and it can be skipped, learnt again and forgotten. */
+    @Test
+    fun assistant_voice() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        app.oye.reads = { WakeModel(true, 30_000_000uL, 30_000_000uL, true, false, null) }
+        var learnt = false
+        app.oye.readsVoice = { OyeVoice(learnt, true, 4_000_000uL) }
+        val roles = org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.role.RoleManager::class.java))
+        roles.addAvailableRole(android.app.role.RoleManager.ROLE_ASSISTANT)
+        roles.addHeldRole(android.app.role.RoleManager.ROLE_ASSISTANT)
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        // Android keeps Folio up: it needs neither a service in front nor its notice.
+        assertFalse(app.oye.up)
+        assertTrue("chosen before it could: once the phone starts again", app.oye.late)
+        android.provider.Settings.Secure.putString(app.contentResolver, "voice_interaction_service", "app.folio.nightly/app.folio.QuillService".replace("app.folio.nightly", app.packageName))
+        assertTrue(app.oye.up)
+        assertFalse(app.oye.late)
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false)
+        val services = org.robolectric.Shadows.shadowOf(app)
+        while (services.nextStartedService != null) Unit
+        app.likes.oye(true)
+        fun look() { screen.runOnUiThread { screen.activity.setContent { androidx.compose.runtime.key(Any()) { FolioTheme(phone.likes) { AssistantSettings(phone) } } } }; rest(1200) }
+        look()
+        assertEquals("nor to open over others", null, app.oye.lacks())
+        assertEquals("no service", null, services.nextStartedService)
+        assertTrue(screen.onAllNodesWithText(tr("assist-oye-notice")).fetchSemanticsNodes().isEmpty())
+        snap("assist-voice-any")
+        app.oye.remind()
+        rest()
+        assertEquals("nothing to touch", null, org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java)).getNotification(OyeService.ID))
+        screen.onNodeWithText(tr("assist-books-last")).performClick()
+        rest()
+        assertFalse(app.likes.allNotebooks)
+        screen.onNodeWithText(tr("assist-books-all")).performClick()
+
+        /** Said when it is told. */
+        class Mic : Sound {
+            @Volatile var say = false
+            @Volatile var ended = false
+            override fun read(b: ByteArray): Int { Thread.sleep(5); b.fill(if (say) 1 else 0); say = false; return b.size }
+            override fun end() { ended = true }
+        }
+        var mic = Mic()
+        app.oye.mic = { mic }
+        var n = 0
+        var why: String? = null
+        var keeps = true
+        val l = Learning(app) { Pair({ b: ByteArray -> if (b[0] == 1.toByte() && why == null) n++; LessonAt(n.toUInt(), 3u, .6f, why.also { why = null }) }, { check(keeps); learnt = true }) }
+        var shut = 0
+        val rig = Rig()
+        fun lively() = screen.runOnUiThread { repeat(90) { rig.step(1 / 60f, .5f) } }
+        val sheet = @androidx.compose.runtime.Composable { Sheet({ shut++ }) { Lesson(app, l, rig) { shut++ } } }
+        fun until(what: String, f: () -> Boolean) { repeat(80) { if (f()) return; rest(100) }; throw AssertionError(what) }
+        for (t in listOf("dark", "light")) {
+            app.likes.theme(t)
+            n = 0
+            learnt = false
+            mic = Mic()
+            screen.runOnUiThread { screen.activity.setContent { androidx.compose.runtime.key(t) { FolioTheme(phone.likes) { AssistantSettings(phone); sheet() } } } }
+            until("nobody else has the microphone") { app.oye.held }
+            until("it listens") { l.of == 3 }
+            mic.say = true
+            until("one") { l.heard == 1 }
+            why = tr("assist-mine-louder")
+            until("it says why another does not count") { l.again != null }
+            screen.onNodeWithText(tr("assist-mine-louder")).assertExists()
+            lively()
+            snap("assist-voice-learn-$t")
+            mic.say = true
+            until("two") { l.heard == 2 }
+            assertEquals("what was said of the one before goes", null, l.again)
+            mic.say = true
+            until("three") { l.done }
+            until("it lets go") { mic.ended && !app.oye.held }
+            rest(300)
+            lively()
+            snap("assist-voice-done-$t")
+        }
+        screen.onNodeWithText(tr("mobile-done")).performClick()
+        rest()
+        assertEquals(1, shut)
+        app.likes.theme("dark")
+        look()
+        screen.onNodeWithText(tr("assist-mine-again")).assertExists()
+        snap("assist-voice-mine")
+        learnt = false
+        screen.onNodeWithText(tr("assist-mine-forget")).performClick()
+        until("forgotten") { app.oye.voice?.learnt == false }
+        // Heard, and not kept.
+        keeps = false
+        n = 2
+        mic = Mic().apply { say = true }
+        screen.runOnUiThread { screen.activity.setContent { FolioTheme(phone.likes) { sheet() } } }
+        until("it is not kept") { l.failed && l.unkept }
+        screen.onNodeWithText(tr("assist-mine-not-kept")).assertExists()
+        // Without a microphone it says so.
+        app.oye.mic = { null }
+        org.robolectric.Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.RECORD_AUDIO)
+        screen.runOnUiThread { l.start() }
+        until("it says it") { l.failed && !l.unkept && !app.oye.held }
+        app.likes.oye(false)
+    }
+
+    /** All the notebooks: whose is what it found, and which ones it did not look at. */
+    @Test
+    fun assistant_books() {
+        val app = screen.activity.application as FolioPhone
+        app.likes.ownMic(false)
+        app.likes.aloud("never")
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val (nb, far) = runBlocking { withContext(app.calls) {
+            val far = app.folio.createNotebook("Instituto").also { fill(it); it.quillAllow() }.id()
+            app.folio.createNotebook("Casa").also { app.folio.quillUse("fake", null, "fake", null); it.quillAllow() } to far
+        } }
+        screen.runOnUiThread { phone.opened(nb) }
+        rest(1500)
+        val started = ArrayList<android.content.Intent>()
+        val stage = object : Stage {
+            override val locked = false
+            override fun start(i: android.content.Intent) = started.add(i)
+            override fun need(permission: String, then: (Boolean) -> Unit) = then(true)
+            override fun unlock(then: () -> Unit) = then()
+            override fun close() {}
+        }
+        lateinit var a: Assistant
+        val life = Life()
+        screen.runOnUiThread { a = Assistant(app, kotlinx.coroutines.MainScope(), stage); screen.activity.setContent { FolioTheme(phone.likes) { AssistantWindow(a, life) } } }
+        fun pass(ms: Long) { screen.runOnUiThread { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(ms)) }; rest(200) }
+        fun until(what: String, f: () -> Boolean) { repeat(80) { if (f()) return; pass(200) }; throw AssertionError("$what: ${a.seen} ${a.turn}") }
+        screen.runOnUiThread { a.hear("¿Dónde van las tomateras?") }
+        until("it answers from the other") { !a.talk.busy && a.turn?.cites?.any { it.notebook?.id == far } == true }
+        live(life, Mode.Rest)
+        snap("assist-books")
+        screen.onAllNodesWithText("Instituto").onFirst().performClick()
+        rest()
+        assertEquals("that notebook is the one that opens", far, started.single().getStringExtra(Reminders.NOTEBOOK))
+        // Some that it could not look at.
+        fun shut(name: String, why: ShutWhy) = QuillShut(far, name, why)
+        val t = a.turn!!.copy(shut = listOf(shut("Diario", ShutWhy.PASSWORD), shut("Trabajo", ShutWhy.PROVIDER), shut("Vieja", ShutWhy.FAILED)))
+        screen.runOnUiThread { a.talk.turns[a.talk.turns.lastIndex] = t }
+        rest()
+        live(life, Mode.Rest)
+        snap("assist-books-shut")
+        val before = a.talk.turns.size
+        screen.onNodeWithText(tr("assist-allow")).performScrollTo().performClick()
+        until("the same is asked again") { a.talk.turns.size == before + 1 && !a.talk.busy }
+        assertEquals(t.question, a.turn?.question)
+        // Only the open one.
+        app.likes.allNotebooks(false)
+        screen.runOnUiThread { a.hear("¿Y dónde van las tomateras?") }
+        until("it answers") { a.talk.turns.size == before + 2 && !a.talk.busy }
+        assertTrue(a.turn!!.cites.none { it.notebook != null })
+        app.likes.allNotebooks(true)
+        app.likes.aloud("spoken")
+        screen.runOnUiThread { a.end() }
     }
 
     /** What is heard after «Oye Quill»: nothing goes to a cloud without a yes. */

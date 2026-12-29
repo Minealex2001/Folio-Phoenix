@@ -23,6 +23,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
@@ -61,6 +62,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -96,14 +98,17 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -131,6 +136,7 @@ import app.folio.Seen
 import app.folio.Way
 import app.folio.core.City
 import app.folio.core.QuillWeb
+import app.folio.core.ShutWhy
 import app.folio.core.Via
 import app.folio.core.tr
 import app.folio.core.weatherCities
@@ -149,6 +155,8 @@ import kotlin.math.sin
 private val Out = CubicBezierEasing(.16f, 1f, .3f, 1f)
 private val Spring = CubicBezierEasing(.3f, 1.35f, .45f, 1f)
 private val BAR = 66.dp
+/** How far down it has to be pulled to go, in dp. */
+private const val DOWN = 84f
 /** What the bar and its body leave at each side. */
 private val EDGE = 10.dp
 
@@ -260,7 +268,20 @@ private fun Modifier.enter(turn: Int = 0) = composed {
     graphicsLayer { alpha = a.value; translationY = (1 - a.value) * 10.dp.toPx() }
 }
 
-/** At the bottom, over whatever there was. Outside of it, it closes. */
+/** The screen stays on while there is something going on or to read, and never for ever. */
+@Composable
+private fun Stays(a: Assistant) {
+    val v = LocalView.current
+    val long = a.lit()
+    LaunchedEffect(a.seen, a.kept, a.words, a.turn?.text?.length, a.nudges, a.mouth.on, long) {
+        v.keepScreenOn = long > 0
+        delay(long)
+        v.keepScreenOn = false
+    }
+    DisposableEffect(v) { onDispose { v.keepScreenOn = false } }
+}
+
+/** At the bottom, over whatever there was. A touch outside closes it, or tells it to if there is something there (`Assistant.outside`). */
 @Composable
 fun AssistantWindow(a: Assistant, life: Life = remember { Life() }) {
     val still = still()
@@ -273,6 +294,14 @@ fun AssistantWindow(a: Assistant, life: Life = remember { Life() }) {
     val now by rememberUpdatedState(mode)
     Lives(life, still, a) { now }
     Gestures(a, rig, still)
+    Stays(a)
+    LaunchedEffect(a) { a.arrived() }
+    val nudge = remember { Animatable(0f) }
+    LaunchedEffect(a.nudges) {
+        if (a.nudges == 0 || still) return@LaunchedEffect
+        rig.poke()
+        for (to in listOf(1f, -.7f, .4f, 0f)) nudge.animateTo(to, tween(75))
+    }
     val there = remember { Animatable(if (still) 1f else 0f) }
     LaunchedEffect(Unit) { there.animateTo(1f, tween(500, easing = Spring)) }
     val lit by animateFloatAsState(if (there.targetValue > 0f || there.value > 0f) 1f else 0f, if (still) snap() else tween(350), label = "lit")
@@ -280,7 +309,8 @@ fun AssistantWindow(a: Assistant, life: Life = remember { Life() }) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth
         val high = maxHeight
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = lit }.background(dark).clickable(remember { MutableInteractionSource() }, null, onClickLabel = tr("mobile-close"), onClick = a::close))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = lit }.background(dark)
+            .pointerInput(a) { detectTapGestures { a.outside() } }.semantics { onClick(tr("mobile-close")) { a.close(); true } })
         val insets = WindowInsets.ime.union(WindowInsets.navigationBars)
         val below = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
         // On a wide screen, the light is as wide as what it is under, and ends softly.
@@ -298,10 +328,11 @@ fun AssistantWindow(a: Assistant, life: Life = remember { Life() }) {
         Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(insets).padding(start = EDGE, end = EDGE, bottom = EDGE).widthIn(max = 560.dp).fillMaxWidth().graphicsLayer {
             alpha = (there.value * 2.5f).coerceIn(0f, 1f)
             translationY = (1 - there.value) * 130.dp.toPx() + pull.value
+            translationX = nudge.value * 9.dp.toPx()
         }) {
             Pill(a, life, hues, mode, room, still, { there.value }) { d, over ->
                 if (!over) scope.launch { pull.snapTo((pull.value + d).coerceAtLeast(-8 * k)) }
-                else if (pull.value > 60 * k) a.close() else scope.launch { pull.animateTo(0f, tween(300, easing = Out)) }
+                else if (pull.value > DOWN * k) a.close() else scope.launch { pull.animateTo(0f, tween(300, easing = Out)) }
             }
             Face(a, rig, hues, still)
         }
@@ -381,7 +412,8 @@ private fun Pill(a: Assistant, life: Life, hues: Hues, mode: Mode, room: Dp, sti
         held = false
         if (!card) return pull(0f, true)
         val by = high.value - from
-        if (by > 40) full = true else if (by < -60) { if (full) full = false else a.close() }
+        // Closing what is being read takes more than a move of the hand.
+        if (by > 40) full = true else if (full) { if (by < -60) full = false } else if (by < -maxOf(DOWN, from * .35f)) a.close()
     }
     val corner by animateDpAsState(if (card) 30.dp else 33.dp, label = "corner")
     val ring by animateFloatAsState(if (mode == Mode.Rest) 0f else 1f, if (still) snap() else tween(500), label = "ring")
@@ -412,7 +444,7 @@ private fun Pill(a: Assistant, life: Life, hues: Hues, mode: Mode, room: Dp, sti
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (body != null) Box(Modifier.nestedScroll(nested)) {
-                    Column(Modifier.fillMaxWidth().verticalScroll(scroll, full).onSizeChanged { content = it.height }.padding(start = 20.dp, end = 20.dp, top = 22.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+                    Column(Modifier.fillMaxWidth().verticalScroll(scroll, full).onSizeChanged { content = it.height }.padding(start = 20.dp, end = 20.dp, top = 30.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
                         key(body, if (body == Seen.Answer) a.turn?.question else null) { Body(a, body, full) }
                     }
                     LaunchedEffect(body) { scroll.scrollTo(0) }
@@ -420,6 +452,7 @@ private fun Pill(a: Assistant, life: Life, hues: Hues, mode: Mode, room: Dp, sti
                     Box(Modifier.fillMaxWidth().height(22.dp).background(Brush.verticalGradient(.7f to surface, 1f to surface.copy(alpha = 0f))).clickable(remember { MutableInteractionSource() }, null, onClickLabel = tr(if (full) "assist-smaller" else "assist-larger"), role = Role.Button) { full = !full }, Alignment.Center) {
                         Box(Modifier.size(34.dp, 4.dp).clip(CircleShape).background(colors.lineStrong))
                     }
+                    Shut(a, Modifier.align(Alignment.TopEnd))
                 }
             }
             Bar(a, life.rig)
@@ -440,23 +473,25 @@ private fun Bar(a: Assistant, rig: Rig) {
             Seen.Idle -> { Hint(tr("assist-ask-else"), a::type0); Mic(a) }
             Seen.Listening -> { Heard(a); Keys(a); Send(a, rig) }
             Seen.Typing -> Write(a)
-            is Seen.Towns -> { Line(a.words, tr("assist-write-city"), Modifier.weight(1f), {}) { a.words = it }; Shut(a) }
-            is Seen.Thinking -> { Two(a.words, s.step ?: tr("mobile-assist-moment")); Shut(a) }
+            is Seen.Towns -> { Line(a.words, tr("assist-write-city"), Modifier.weight(1f), {}) { a.words = it } }
+            is Seen.Thinking -> { Two(a.words, s.step ?: tr("mobile-assist-moment")) }
             Seen.Answer -> when {
                 a.mouth.on && a.tall(s) && a.turn?.card == null -> { Hint(tr("assist-tap-hush"), a::hush); Big("volume-x", tr("assist-hush"), onClick = a::hush) }
-                !a.tall(s) -> { Two(a.words, a.turn?.working ?: tr("mobile-assist-moment")); Shut(a) }
-                a.talk.busy && a.turn?.card == null -> { Hint(a.turn?.working ?: tr("mobile-assist-moment")); Shut(a) }
+                !a.tall(s) -> { Two(a.words, a.turn?.working ?: tr("mobile-assist-moment")) }
+                a.talk.busy && a.turn?.card == null -> { Hint(a.turn?.working ?: tr("mobile-assist-moment")) }
                 a.turn?.card != null -> { Hint(tr(if (a.turn?.card?.forever == true) "assist-by-button" else "assist-say-or-tap")); Mic(a, true) }
                 else -> { Hint(tr("assist-ask-else"), a::type0); Mic(a) }
             }
             is Seen.Done -> { Two(s.title, s.sub); s.undo?.let { Small(it.name) { a.undo(s) } } ?: Mic(a, quiet = true) }
             is Seen.Several -> { Hint(tr("assist-ask-else"), a::type0); Mic(a) }
             is Seen.Sure -> { Two(s.who, s.kind); Small(tr("mobile-no"), onClick = a::rest); Small(tr("mobile-assist-call"), true, s.yes) }
-            is Seen.Asks -> { Hint(s.hint ?: tr("mobile-quill")); if (s.mic) Mic(a, true) else Shut(a) }
-            is Seen.Draft -> { val say = a.app.likes.bySaying; Hint(tr(if (!say) "assist-press" else if (s.again) "assist-yes-or-no" else if (s.it.via == Via.SMS) "assist-send-ask" else "assist-open-ask")); if (say) Mic(a, true) else Shut(a) }
+            is Seen.Asks -> { Hint(s.hint ?: tr("mobile-quill")); if (s.mic) Mic(a, true) }
+            is Seen.Draft -> { val say = a.app.likes.bySaying; Hint(tr(if (!say) "assist-press" else if (s.again) "assist-yes-or-no" else if (s.it.via == Via.SMS) "assist-send-ask" else "assist-open-ask")); if (say) Mic(a, true) }
             is Seen.Locked -> { Two(tr("assist-unlock-to-see")); Big("fingerprint", tr("mobile-assist-unlock"), onClick = s.open) }
             is Seen.Failed -> { Two(s.why, lines = 2); Mic(a, quiet = true) }
         }
+        // Always one: with something to read, it is over it.
+        if (a.body == null) Shut(a)
     }
 }
 
@@ -470,7 +505,7 @@ private fun Mic(a: Assistant, goesOn: Boolean = false, quiet: Boolean = false) =
 private fun Keys(a: Assistant) = IconBtn("keyboard", tr("mobile-assist-write")) { a.type0() }
 
 @Composable
-private fun Shut(a: Assistant) = IconBtn("x", tr("mobile-close"), onClick = a::close)
+private fun Shut(a: Assistant, modifier: Modifier = Modifier) = IconBtn("x", tr("mobile-close"), modifier, onClick = a::close)
 
 /** Round and of the accent. */
 @Composable
@@ -635,9 +670,12 @@ private fun ColumnScope.Towns(a: Assistant, text: String, pick: (City) -> Unit) 
 
 /** A chip under an answer. */
 @Composable
-private fun Src(icon: String, text: String, onClick: () -> Unit) = Row(Modifier.heightIn(min = 40.dp).clip(CircleShape).background(colors.chip).clickable(role = Role.Button, onClick = onClick).padding(start = 11.dp, end = 13.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+private fun Src(icon: String, text: String, of: String? = null, onClick: () -> Unit) = Row(Modifier.heightIn(min = 40.dp).clip(CircleShape).background(colors.chip).clickable(role = Role.Button, onClick = onClick).padding(start = 11.dp, end = 13.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
     Glyph(icon, null, size = 16.dp, tint = colors.accent)
-    Text(text, Modifier.widthIn(max = 220.dp), colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp))
+    Column(Modifier.widthIn(max = 220.dp).padding(vertical = if (of != null) 5.dp else 0.dp)) {
+        Text(text, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp))
+        of?.let { Text(it, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall) }
+    }
 }
 
 private val BIG = Regex("""^#{1,3}\s+(.{1,22})$""")
@@ -647,7 +685,7 @@ private fun ColumnScope.Answered(a: Assistant, full: Boolean) {
     val t = a.turn ?: return
     val over = t.working == null && !a.talk.busy
     val speaks = a.mouth.on
-    val link = { l: String -> val c = t.cites.firstOrNull { "cite:${it.n}" == l }; if (c != null) c.page?.let(a::page) ?: c.url?.let(a::site) else l.removePrefix("folio://open/").takeIf { it != l }?.let { a.page(it.substringBefore('#')) } ?: a.site(l); Unit }
+    val link = { l: String -> val c = t.cites.firstOrNull { "cite:${it.n}" == l }; if (c != null) c.page?.let { a.page(it, c.notebook?.id) } ?: c.url?.let(a::site) else l.removePrefix("folio://open/").takeIf { it != l }?.let { a.page(it.substringBefore('#')) } ?: a.site(l); Unit }
     You(t.question)
     for (s in t.steps) s.verdict?.let { Text(it, Modifier.padding(bottom = 4.dp), colors.faint, style = MaterialTheme.typography.bodySmall) }
     val known = remember(t.cites) { t.cites.map { it.n.toString() }.toSet() }
@@ -665,10 +703,23 @@ private fun ColumnScope.Answered(a: Assistant, full: Boolean) {
     if (!over) return
     val seen = t.cites.distinctBy { it.page ?: it.url }
     Row(Modifier.enter(3).padding(top = 14.dp).bleed(20.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(7.dp)) {
-        for (c in seen.take(5)) c.page?.let { p -> Src("file-text", c.title) { a.page(p) } } ?: c.url?.let { u -> Src("globe", c.title.ifEmpty { u }) { a.site(u) } }
+        for (c in seen.take(5)) c.page?.let { p -> Src("file-text", c.title, c.notebook?.name) { a.page(p, c.notebook?.id) } } ?: c.url?.let { u -> Src("globe", c.title.ifEmpty { u }) { a.site(u) } }
         // It is not in the notes: where it may be.
-        if (seen.isEmpty() && t.changes.isEmpty()) for (w in remember(t.question) { a.elsewhere() }) Src(w.icon, w.title, w.act)
-        if (a.talk.chat != null) Src("message-square", tr("mobile-assist-in-folio"), a::inFolio)
+        if (seen.isEmpty() && t.changes.isEmpty()) for (w in remember(t.question) { a.elsewhere() }) Src(w.icon, w.title, onClick = w.act)
+        if (a.talk.chat != null) Src("message-square", tr("mobile-assist-in-folio"), onClick = a::inFolio)
+    }
+    // The notebooks it could not look at, by why.
+    for ((why, all) in t.shut.groupBy { it.why }) {
+        val names = all.joinToString(", ") { "«${it.name}»" }
+        Row(Modifier.enter(4).padding(top = 10.dp).fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            Glyph(if (why == ShutWhy.PASSWORD) "lock" else "book-open", null, size = 14.dp, tint = colors.faint)
+            Text(when (why) {
+                ShutWhy.PASSWORD -> trOf("assist-pc-shut-password", "names" to names)
+                ShutWhy.PROVIDER -> trOf("assist-pc-shut-provider", "names" to names, "who" to a.who)
+                ShutWhy.FAILED -> trOf("assist-pc-shut-failed", "names" to names)
+            }, Modifier.weight(1f), colors.faint, style = MaterialTheme.typography.bodySmall)
+            if (why == ShutWhy.PROVIDER) TextBtn(tr("assist-allow")) { a.lets(all) }
+        }
     }
     t.went?.let { Where(if (t.left) "cloud" else "smartphone", it) }
 }
@@ -742,6 +793,8 @@ fun AssistantSettings(phone: Phone) {
     LaunchedEffect(looked, phone.synced.now) { phone.call(f = { quillWeb() }, then = { web = it }) }
     Screen(tr("mobile-assist"), phone::goBack) {
         OyeCard(app, looked)
+        Spacer(Modifier.size(14.dp))
+        Card { Choice(tr("assist-books"), listOf(tr("assist-books-last"), tr("assist-books-all")), if (likes.allNotebooks) 1 else 0) { likes.allNotebooks(it == 1) } }
         Heading(tr("assist-set-voice"))
         Card {
             val alouds = listOf("spoken", "always", "never")

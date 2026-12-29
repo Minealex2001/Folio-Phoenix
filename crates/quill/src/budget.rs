@@ -487,7 +487,7 @@ mod tests {
 
     #[test]
     fn titles_replace_markers_for_the_summary() {
-        let src = |n: u32, t: &str| Citation { n, source: Source { n, kind: SourceKind::Page, page_id: None, block_id: None, event_id: None, title: t.into(), text: String::new(), from_open_page: false, attached: false, dates: String::new() } };
+        let src = |n: u32, t: &str| Citation { n, source: Source { n, kind: SourceKind::Page, page_id: None, block_id: None, event_id: None, title: t.into(), text: String::new(), from_open_page: false, attached: false, dates: String::new(), notebook: None } };
         let c = vec![src(1, "Plan de lanzamiento"), src(2, "Finanzas")];
         assert_eq!(answer_with_titles("Sale el 3 [1]. Falta dinero [1, 2]. Ver [x] y [9].", &c), "Sale el 3 (source: \"Plan de lanzamiento\"). Falta dinero (source: \"Plan de lanzamiento\", \"Finanzas\"). Ver [x] y.");
     }

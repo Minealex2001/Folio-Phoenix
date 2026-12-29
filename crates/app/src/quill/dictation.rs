@@ -3,7 +3,7 @@
 //! itself, and nothing of the audio is kept: the session lives in the system's temporary folder
 //! (`WorkerEngine::dictation_dir`) and is deleted as soon as the text is in.
 //!
-//! The microphone is the one chosen in Ajustes › Reuniones, and so are the model (any transcription model
+//! The microphone is the one chosen in Ajustes › Reuniones (the assistant's has its own, `assist::settings::mic`), and so are the model (any transcription model
 //! already on this computer will do) and the language. While a meeting records, dictation is off (one
 //! microphone, one engine at a time). Debug builds can dictate a file instead (`FOLIO_DICTATION_WAV`, a
 //! 16-bit WAV): tests never open the microphone.
@@ -209,6 +209,10 @@ impl QuillHub {
         let after = woken.is_some();
         if let Some(l) = woken {
             engine = engine.after(l);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.dictation.aside {
+            choice.mic = crate::assist::settings::mic(cx);
         }
         choice.speakers = false;
         engine.set_choice(choice);

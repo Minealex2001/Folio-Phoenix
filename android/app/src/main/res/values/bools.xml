@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Whether this Android keeps up the assistant of the phone without taking the voice recognition of the other apps (QuillService.kt). -->
+    <bool name="keeps_assistant">false</bool>
+</resources>

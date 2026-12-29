@@ -145,12 +145,31 @@ pub fn undo(nb: &NbCtx, change: i64, look: AppearanceChange) -> Option<(Option<S
     rx.recv_timeout(LONG).ok()?.ok()?
 }
 
-/// Pages with these words in their title, the shortest first: (id, title).
-pub fn pages(nb: &NbCtx, said: &str, most: usize) -> Vec<(String, String)> {
-    let Ok(s) = crate::opener::open_reader(&nb.db) else { return Vec::new() };
-    let mut all = titled(&s, said);
-    all.truncate(most);
-    all
+/// A page found by its title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paged {
+    pub id: String,
+    pub title: String,
+    /// The name of its notebook, and its id when it is not the open one.
+    pub book: String,
+    pub far: Option<String>,
+}
+
+/// Pages with these words in their title: those of the open notebook first, and the shortest of each. `all`: also those of the
+/// notebooks without a password.
+pub fn pages(nb: &NbCtx, all: bool, said: &str, most: usize) -> Vec<Paged> {
+    let of = |db: &std::path::Path, book: &str, far: Option<&str>| {
+        let Ok(s) = crate::opener::open_reader(db) else { return Vec::new() };
+        titled(&s, said).into_iter().map(|(id, title)| Paged { id, title, book: book.into(), far: far.map(Into::into) }).collect()
+    };
+    let mut out = of(&nb.db, &nb.name, None);
+    if all {
+        for n in crate::quill::others::others(&nb.db).into_iter().filter(|n| !crate::keys::is_encrypted(&n.db)) {
+            out.extend(of(&n.db, &n.name, Some(&n.id)));
+        }
+    }
+    out.truncate(most);
+    out
 }
 
 fn titled(s: &Store, said: &str) -> Vec<(String, String)> {

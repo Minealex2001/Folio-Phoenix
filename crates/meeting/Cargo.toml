@@ -83,6 +83,10 @@ name = "wake"
 required-features = ["diar-spike"]
 
 [[example]]
+name = "voice"
+required-features = ["diar-spike"]
+
+[[example]]
 name = "diarbench"
 required-features = ["diar-spike"]
 

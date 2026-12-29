@@ -13,6 +13,7 @@ use folio_music::system::Order as Tune;
 use folio_quill::Citation;
 use folio_quill::orders::{MediaKey, Order, Reply, reply};
 use folio_quill::tools::{Action, Decision, Rule};
+use folio_quill::wide::Why;
 use folio_web::engines::BrowserEngine;
 use folio_ui::{Tap, Tokens, tap};
 use folio_ui::mascot::rig::{self, Hues, Pose, Prop, Rig};
@@ -49,6 +50,8 @@ const CARD: f32 = 430.;
 const BAR: f32 = 63.;
 const RING: f32 = 1.5;
 /// How long it waits to be told that something heard was said to him, and how often it looks (ms).
+/// With nothing on it and the keyboard in another window, in ms.
+const ALONE: u64 = 8_000;
 const UNANSWERED: u64 = 8000;
 const STEP: u64 = 250;
 /// Where his box begins (`rig::BOX`), and the words: 10 px after the farthest that anything of his goes.
@@ -117,6 +120,8 @@ pub struct Pill {
     looking: Option<Arc<AtomicBool>>,
     missing: bool,
     seen_active: bool,
+    /// Another window has the keyboard: it goes if it has nothing on it.
+    alone: Option<Task<()>>,
     /// Opened by «Oye Quill», with nothing asked yet.
     woken: bool,
     /// Opened by «Oye Quill», and nobody has said yet that it was meant: before a question leaves the computer it asks.
@@ -152,14 +157,15 @@ impl Pill {
         }
         subs.push(cx.observe_window_activation(window, |this, window, cx| {
             let on = window.is_window_active();
-            // (macOS asks for the microphone in a window of its own)
-            let asking = cfg!(target_os = "macos") && this.brain.seen == Seen::Listening;
             // (X11 tells it too when a shortcut of the desktop is pressed: the keyboard is still here)
             let here = this.grip.as_ref().is_some_and(Grip::has_it);
-            if this.seen_active && !on && !asking && !here {
-                this.close(cx);
+            if on {
+                this.alone = None;
+            } else if this.seen_active && !here {
+                this.left_alone(cx);
             }
             this.seen_active |= on;
+            cx.notify();
         }));
         let grip = Grip::take(crate::shell::hwnd_of(window));
         Self {
@@ -204,6 +210,7 @@ impl Pill {
             looking: None,
             missing: false,
             seen_active: false,
+            alone: None,
             woken: false,
             doubt: false,
             unanswered: None,
@@ -235,6 +242,26 @@ impl Pill {
             g.give_back();
         }
         cx.notify();
+    }
+
+    /// Nothing is going on, and there is nothing to read or to answer.
+    fn idle(&self, cx: &App) -> bool {
+        let short = matches!(self.brain.seen, Seen::Idle | Seen::Done(_) | Seen::Failed { .. }) && !self.brain.seen.tall();
+        short && self.brain.kept.is_none() && self.input.read(cx).value().is_empty() && !self.occupied(cx) && !self.hub.as_ref().is_some_and(|h| h.read(cx).dictation.aside && h.read(cx).dictation.active())
+    }
+
+    /// A press on another window does not close it (dueño, 2026-12-29: «es muy sensible»): with something on it, it stays until it is
+    /// closed; with nothing, it goes after a while.
+    fn left_alone(&mut self, cx: &mut Context<Self>) {
+        self.alone = Some(cx.spawn(async move |this, cx| {
+            let mut ms = 0;
+            while ms < ALONE {
+                cx.background_executor().timer(Duration::from_millis(STEP)).await;
+                let Ok(idle) = this.update(cx, |this, cx| this.idle(cx)) else { return };
+                ms = if idle { ms + STEP } else { 0 };
+            }
+            this.update(cx, |this, cx| this.close(cx)).ok();
+        }));
     }
 
     pub fn is_going(&self) -> bool {
@@ -461,14 +488,14 @@ impl Pill {
             Do::Next(ms) => self.after_ms(ms, window, cx, |this, _, _| this.brain.next()),
             Do::Quick(all) => self.quick(all, window, cx),
             Do::Open(name) => {
-                let (h, nb) = (self.hands.clone(), self.notebook(cx));
+                let (h, nb, wide) = (self.hands.clone(), self.notebook(cx), super::all_notebooks(cx));
                 self.work(
                     window,
                     cx,
                     move || {
                         let all = super::programs(&h);
                         let program = folio_hands::best(&all, &name).cloned();
-                        let page = if program.is_none() { nb.and_then(|nb| work::pages(&nb, &name, 1).pop()) } else { None };
+                        let page = if program.is_none() { nb.and_then(|nb| work::pages(&nb, wide, &name, 1).pop()) } else { None };
                         (name, program, page)
                     },
                     |this, (name, program, page), _, _| this.brain.opened(&name, program, page),
@@ -510,14 +537,14 @@ impl Pill {
                 let Some(nb) = self.notebook(cx) else { return self.brain.shut() };
                 let stop = Arc::new(AtomicBool::new(false));
                 self.looking = Some(stop.clone());
-                let h = self.hands.clone();
+                let (h, wide) = (self.hands.clone(), super::all_notebooks(cx));
                 self.work(
                     window,
                     cx,
                     move || {
-                        let mut rows: Vec<Way> = work::pages(&nb, &what, 4)
+                        let mut rows: Vec<Way> = work::pages(&nb, wide, &what, 4)
                             .into_iter()
-                            .map(|(id, title)| Way { icon: IconName::FileText, title, sub: Some(format!("Folio · «{}»", nb.name)), act: Act::Out(Hand::Page(id)) })
+                            .map(|p| Way { icon: IconName::FileText, title: p.title, sub: Some(format!("Folio · «{}»", p.book)), act: Act::Out(Hand::Page { id: p.id, notebook: p.far }) })
                             .collect();
                         rows.extend(h.files(&what, &stop).into_iter().take(4).map(|p| Way {
                             icon: IconName::File,
@@ -670,6 +697,14 @@ impl Pill {
                 let item = if task { Done::new(IconName::CircleCheck, title.clone(), Prop::Check) } else { Done::new(IconName::FileText, tr!("assist-pc-kept"), Prop::Book).sub(title.clone()) };
                 self.work(window, cx, move || work::write(&nb, work::keep(&nb, task, title.trim(), &text, page, look)?, "once"), move |this, w, _, cx| this.wrote(w, item, cx));
             }
+            Act::AllowFar => {
+                let (Some(nb), Some(t)) = (self.notebook(cx), self.turn_of(cx).cloned()) else { return };
+                let Some(prefs) = self.hub.as_ref().map(|h| h.read(cx).prefs.clone()) else { return };
+                let Some(kind) = crate::quill::learn::task_kind(&prefs, crate::quill::prefs::Task::Chat) else { return };
+                let ids: Vec<String> = t.shut.iter().filter(|(_, w)| *w == Why::Provider).map(|(f, _)| f.id.clone()).collect();
+                self.brain.seen = Seen::Thinking;
+                self.work(window, cx, move || crate::quill::others::allow(&nb.db, &ids, &prefs, kind), move |this, _, _, cx| this.ask(t.question, this.copied.is_some(), cx));
+            }
             _ => {}
         }
     }
@@ -701,7 +736,11 @@ impl Pill {
             Hand::File(p) => self.hands.show(p, false, cx),
             Hand::Folder(p) => self.hands.show(p, true, cx),
             Hand::Copy(t) => self.hands.copy(t, cx),
-            Hand::Page(id) => {
+            Hand::Page { id, notebook: Some(n) } => {
+                crate::deep_link::go(&id, Some(n), None);
+                cx.defer(crate::shell::show_main);
+            }
+            Hand::Page { id, .. } => {
                 let main = self.main;
                 cx.defer(move |cx| {
                     crate::shell::show_main(cx);
@@ -973,7 +1012,7 @@ fn what(h: &Hand) -> &'static str {
         Hand::Web(_) => "search",
         Hand::File(_) => "file",
         Hand::Folder(_) => "folder",
-        Hand::Page(_) => "page",
+        Hand::Page { .. } => "page",
         Hand::Folio | Hand::Choose | Hand::Permissions | Hand::Talk => "folio",
         Hand::Copy(_) => "clipboard",
         Hand::Power(_) => "power",

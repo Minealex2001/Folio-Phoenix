@@ -12,6 +12,7 @@ use crate::session::{self, Config, Ctl, Emit, Split};
 use crate::source::{AudioSource, FileSource};
 use crate::speakers::DiarLoader;
 use crate::transcribe::Loader;
+use crate::wake::{LessonAt, Voice};
 
 /// What the binary provides.
 pub struct Backend {
@@ -24,13 +25,18 @@ pub struct Backend {
     pub loader: Box<dyn Fn(PathBuf, bool) -> Loader + Send + Sync>,
     /// A loader for the speaker models (`None`: this worker cannot separate speakers).
     pub diarizer: Option<Box<dyn Fn(SpeakerModels) -> DiarLoader + Send + Sync>>,
-    /// An ear for the wake phrase: the models folder, the sensitivity (`None`: this worker cannot).
+    /// An ear for the wake phrase (`None`: this worker cannot).
     pub wake: Option<WakeLoader>,
+    /// The same, to learn a voice: what it is given is the models folder.
+    pub teach: Option<TeachLoader>,
 }
 
 /// Given the microphone at 16 kHz, piece by piece: when it has just been said, how long ago (samples) it was ending.
 pub type Ear = Box<dyn FnMut(&[i16]) -> Option<usize>>;
-pub type WakeLoader = Arc<dyn Fn(&std::path::Path, crate::wake::Sensitivity) -> Result<Ear, String> + Send + Sync>;
+pub type WakeLoader = Arc<dyn Fn(&WakeArgs) -> Result<Ear, String> + Send + Sync>;
+/// How it goes, and the voice once it is learnt.
+pub type Teacher = Box<dyn FnMut(&[i16]) -> (LessonAt, Option<Voice>)>;
+pub type TeachLoader = Arc<dyn Fn(&std::path::Path) -> Result<Teacher, String> + Send + Sync>;
 
 /// An event writer shared by the command loop and the session thread.
 pub fn emitter(out: Box<dyn Write + Send>) -> Emit {
@@ -140,7 +146,51 @@ impl AudioSource for Said {
     }
 }
 
+fn only_mic(s: Source) -> Source {
+    match s {
+        Source::Devices { mic, .. } => Source::Devices { mic: Some(mic.unwrap_or_default()), system: None },
+        f => f,
+    }
+}
+
 impl Listening {
+    /// Learns a voice instead: nothing waits when it ends.
+    fn learn(a: WakeArgs, load: Option<TeachLoader>, emit: Emit) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let st = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("folio-learn".into())
+            .spawn(move || {
+                let run = || {
+                    let mut teacher = load.ok_or_else(|| "this worker has no wake phrase".to_string()).and_then(|l| l(&a.models)).map_err(|e| (ProblemKind::ModelLoad, e))?;
+                    let mut src = open_source(&only_mic(a.source))?;
+                    emit(Event::Waking { mic: src.names().0, error: None, kind: None });
+                    while !st.load(Ordering::SeqCst) {
+                        std::thread::sleep(web_time::Duration::from_millis(100));
+                        let mut p = src.pull();
+                        if let Some(e) = p.problems.drain(..).find(|(k, _)| *k != ProblemKind::Recovered) {
+                            return Err(e);
+                        }
+                        let (at, voice) = teacher(&p.mic.iter().map(|s| crate::dsp::to_i16(*s)).collect::<Vec<_>>());
+                        emit(Event::Lesson(at));
+                        if let Some(voice) = voice {
+                            emit(Event::Learnt { voice });
+                            break;
+                        }
+                        if p.ended {
+                            break;
+                        }
+                    }
+                    Ok(())
+                };
+                let (kind, error) = run().err().unzip();
+                emit(Event::Waking { mic: None, error, kind });
+                None
+            })
+            .expect("spawn learn");
+        Self { stop, thread: Some(thread) }
+    }
+
     fn start(a: WakeArgs, load: Option<WakeLoader>, emit: Emit) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let st = stop.clone();
@@ -148,13 +198,9 @@ impl Listening {
             .name("folio-wake".into())
             .spawn(move || {
                 // the model first: the microphone is not open for nothing
-                let ear = load.ok_or_else(|| "this worker has no wake phrase".to_string()).and_then(|l| l(&a.models, a.sensitivity)).map_err(|e| (ProblemKind::ModelLoad, e));
+                let ear = load.ok_or_else(|| "this worker has no wake phrase".to_string()).and_then(|l| l(&a)).map_err(|e| (ProblemKind::ModelLoad, e));
                 let r = ear.and_then(|mut ear| {
-                    let only_mic = match a.source {
-                        Source::Devices { mic, .. } => Source::Devices { mic: Some(mic.unwrap_or_default()), system: None },
-                        f => f,
-                    };
-                    let mut src = open_source(&only_mic)?;
+                    let mut src = open_source(&only_mic(a.source))?;
                     emit(Event::Waking { mic: src.names().0, error: None, kind: None });
                     let mut last: Vec<f32> = Vec::new();
                     let mut heard: Option<web_time::Instant> = None;
@@ -340,7 +386,7 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
             Command::Wake { listen } => {
                 run.wake = None;
                 if let Some(a) = listen {
-                    run.wake = Some(Listening::start(a, backend.wake.clone(), emit.clone()));
+                    run.wake = Some(if a.learn { Listening::learn(a, backend.teach.clone(), emit.clone()) } else { Listening::start(a, backend.wake.clone(), emit.clone()) });
                 }
             }
             Command::Shutdown => break,
