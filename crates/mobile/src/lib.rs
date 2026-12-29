@@ -103,7 +103,7 @@ pub use about::{Borrowed, Fall, Falls, borrowed, borrowed_text, fell};
 pub use voices::{EarVoices, MeetingVoice, SavedVoice, VoiceLook, VoicesBack};
 pub use meeting::{AudioLook, EarModel, Ears, Lost, MeetCloud, MeetingAction, MeetingAudio, MeetingItem, MeetingLook, MeetingMark, MeetingPoint, MeetingSeen, RecordLook, RecordNow, Recording, Summing, Turn};
 pub use notebook::Notebook;
-pub use quill::{AppDoor, QuillApp, QuillAppAs, QuillAppSign, QuillPasted, QuillTool, QuillConn, QuillLevel, QuillLevels, QuillOption, QuillTask, QuillUsage, TaskPick, thousands, QuillWriter, WriterInk, WriterLook, WriterState, WriterWhat, writer_languages, DrawLook, quill_flow_filled, MemoryGroup, PlanLook, QuillEngine, QuillFact, QuillFlow, QuillHint, QuillLearns, QuillMemoryKind, QuillMemoryLook, QuillPage, QuillPlan, QuillWeb, Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillFar, QuillShut, ShutWhy, QuillDraw, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillPainter, QuillProvider, QuillReach, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook, city_near};
+pub use quill::{AppDoor, QuillApp, QuillAppAs, QuillAppSign, QuillPasted, QuillTool, QuillConn, QuillLevel, QuillLevels, QuillOption, QuillTask, QuillUsage, TaskPick, thousands, QuillWriter, WriterInk, WriterLook, WriterState, WriterWhat, writer_languages, DrawLook, quill_flow_filled, MemoryGroup, PlanLook, QuillEngine, QuillFact, QuillFlow, QuillHint, QuillLearns, quill_learnt_from, QuillMemoryKind, QuillMemoryLook, QuillPage, QuillPlan, QuillWeb, Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillFar, QuillShut, ShutWhy, QuillDraw, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillPainter, QuillProvider, QuillReach, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook, city_near};
 pub use kanban::{Kanban, KanbanAct, KanbanCard, KanbanClash, KanbanExt, KanbanLane, TaskAct, TaskMore, TaskStep};
 pub use data::{Data, DataAct, DataCell, DataChoice, DataFile, DataGroup, DataLook, DataPart, DataProp, DataPull, DataRow, DataSort, DataTest, DataTests, DataView, data_functions, data_kinds, data_looks, data_ops, data_sums};
 pub use rich::{Drawing, FileLook, Grid, GridAct, Inks, draw_source};
@@ -657,11 +657,14 @@ impl Inner {
                 let Some(me) = me.upgrade() else { return };
                 let open = || lock(&me.open).as_ref().and_then(|n| n.cloud());
                 match ev {
-                    Ok(SyncEvent::Applied { notebook, pages, tree, talk, accounts_gone, .. }) if open() == Some(notebook) => {
+                    Ok(SyncEvent::Applied { notebook, pages, tree, talk, chats, accounts_gone, .. }) if open() == Some(notebook) => {
                         if !accounts_gone.is_empty()
                             && let Some(n) = lock(&me.open).clone()
                         {
                             accounts::forget(&n, accounts_gone.into_iter().map(|(id, _)| id));
+                        }
+                        if let Some(n) = lock(&me.open).clone() {
+                            n.learn_elsewhere(pages.iter().chain(&chats).cloned());
                         }
                         me.listener.changed(pages.into_iter().collect(), tree);
                         if talk {
@@ -831,6 +834,7 @@ impl Inner {
     fn close(&self) {
         let Some(n) = lock(&self.open).take() else { return };
         self.nobody_here();
+        n.learn_over();
         n.last_versions();
         let signed = lock(&self.signed).as_ref().map(|s| (s.account.clone(), s.engine.clone()));
         if let Some((a, e)) = signed {

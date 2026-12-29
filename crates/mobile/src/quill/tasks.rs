@@ -7,11 +7,11 @@ use folio_quill::usage::{self, provider_short};
 use super::*;
 
 /// What the phone does with a model (the rest is done on a computer, and what is chosen for it is kept).
-const HERE: [Task; 4] = [Task::Chat, Task::Editor, Task::MeetingSummary, Task::MeetingQuestions];
+const HERE: [Task; 5] = [Task::Chat, Task::Editor, Task::MeetingSummary, Task::MeetingQuestions, Task::Memory];
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum TaskPick {
-    /// What the chat uses.
+    /// What the chat uses. Memory, which never follows it: nothing on this phone.
     Same,
     /// It does nothing.
     Off,
@@ -35,6 +35,8 @@ pub struct QuillOption {
     pub model: String,
     pub name: String,
     pub place: String,
+    /// In the phone: it only answers, and does not learn.
+    pub local: bool,
 }
 
 /// What one provider has been asked, counted on this phone.
@@ -80,6 +82,11 @@ fn target(p: &Prefs, v: &Value) -> Option<(ProviderKind, String)> {
 impl Prefs {
     /// What is chosen, seen from one of the things Quill does.
     pub(super) fn of(mut self, t: Task) -> Self {
+        // It works by itself: only with what was chosen for it, and that is out of the phone.
+        if t.chosen_apart() && !self.tasks.get(t.id()).and_then(|v| target(&self, v)).is_some_and(|(k, _)| k != ProviderKind::Nano) {
+            (self.provider, self.off) = (None, true);
+            return self;
+        }
         match self.tasks.get(t.id()).cloned() {
             Some(v) if v == "off" && t != Task::Chat => (self.provider, self.off) = (None, true),
             Some(v) if t != Task::Chat => {
@@ -119,6 +126,15 @@ impl Folio {
         now_of(&Prefs::read(&self.0).of(self::task(&task)))
     }
 
+    /// What would answer with this model of [`Folio::quill_options`].
+    pub fn quill_now_with(&self, provider: String, model: String) -> Option<QuillNow> {
+        let mut p = Prefs::read(&self.0);
+        let kind = p.pick(&provider)?;
+        p.provider = Some(kind);
+        p.set_model(kind, model);
+        now_of(&p)
+    }
+
     pub fn quill_tasks(&self) -> Vec<QuillTask> {
         let p = Prefs::read(&self.0);
         HERE.into_iter()
@@ -140,7 +156,7 @@ impl Folio {
         let me = &self.0;
         let p = Prefs::read(me);
         let mut out = Vec::new();
-        let mut add = |id: &str, k: ProviderKind, model: String, place: String| out.push(QuillOption { provider: id.into(), name: named(k, &model), model, place });
+        let mut add = |id: &str, k: ProviderKind, model: String, place: String| out.push(QuillOption { provider: id.into(), name: named(k, &model), model, place, local: !k.is_cloud() });
         if let Some(i) = cloud::now() {
             for m in cloud::choices(&i, !p.cloud_far) {
                 add(ProviderKind::Cloud.id(), ProviderKind::Cloud, m.id.clone(), cloud::model_about(m).into());
@@ -173,6 +189,10 @@ impl Folio {
     pub fn set_quill_task(&self, task: String, pick: TaskPick) -> Result<()> {
         let Some(t) = Task::from_id(&task).filter(|t| *t != Task::Chat) else { return Ok(()) };
         keep(&self.0, |p| {
+            if t.chosen_apart() && pick == TaskPick::Same {
+                p.tasks.remove(t.id());
+                return;
+            }
             let v = match &pick {
                 TaskPick::Same => json!("same"),
                 TaskPick::Off => json!("off"),

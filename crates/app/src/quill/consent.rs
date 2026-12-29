@@ -11,20 +11,6 @@ use gpui::{AnyElement, Context, FontWeight, Window, div, px, relative};
 
 use super::service::{AfterConsent, QuillHub};
 
-/// «Tus chats, tus notas y tus reuniones».
-pub(crate) fn learnt_from(kinds: &[MemorySourceKind]) -> String {
-    let has = |k| kinds.contains(&k);
-    match (has(MemorySourceKind::Chat), has(MemorySourceKind::Page), has(MemorySourceKind::Meeting)) {
-        (true, true, true) => tr!("quillset-learn-of-all"),
-        (true, true, false) => tr!("quillset-learn-of-chats-notes"),
-        (true, false, true) => tr!("quillset-learn-of-chats-meetings"),
-        (false, true, true) => tr!("quillset-learn-of-notes-meetings"),
-        (false, true, false) => tr!("quillset-learn-of-notes"),
-        (false, false, true) => tr!("quillset-learn-of-meetings"),
-        _ => tr!("quillset-learn-of-chats"),
-    }
-}
-
 impl QuillHub {
     pub(crate) fn render_overlays(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if let Some(el) = self.render_setup(cx) {
@@ -96,7 +82,7 @@ impl QuillHub {
             .child(item(IconName::FileText, tr!("quillset-consent-m1-title"), tr!("quillset-consent-m1-detail")))
             .child(item(IconName::Pin, tr!("quillset-consent-m2-title"), tr!("quillset-consent-m2-detail")));
         let learn = match &ask.then {
-            AfterConsent::Learn { kinds, .. } => Some(learnt_from(kinds)),
+            AfterConsent::Learn { kinds, .. } => Some(folio_quill::learning::learnt_from(kinds)),
             _ => None,
         };
         let import = matches!(ask.then, AfterConsent::Import);

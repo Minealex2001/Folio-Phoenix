@@ -18,6 +18,7 @@ pub mod ext_mcp;
 pub mod external;
 pub mod index;
 pub mod meeting_ai;
+pub mod learning;
 pub mod levels;
 pub mod memory;
 pub mod permits;

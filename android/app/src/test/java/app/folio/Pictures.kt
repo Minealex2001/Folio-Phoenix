@@ -1215,6 +1215,49 @@ class Pictures {
         }
     }
 
+    /** The memory with a model that is not in the phone: nothing is sent until the person says yes, for this notebook. */
+    @Test
+    fun quillLearns() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it); app.folio.quillUse("mistral", null, "mistral-small-latest", java.util.UUID.randomUUID().toString()) } } }
+        fun learns() = runBlocking { withContext(app.calls) { nb.quillLearns() } }
+        for (t in listOf("dark", "light")) {
+            theme = "$t-"
+            screen.runOnUiThread { phone.likes.theme(t); phone.opened(nb); phone.go(Place.QuillMemory) }
+            rest(1500)
+            screen.onNodeWithText(tr("mobile-quill-learns-none"), substring = true).assertExists()
+            snap("learn-none")
+            screen.onNodeWithText(tr("quillset-tasks-section")).performClick()
+            rest(1200)
+            screen.onNodeWithText(tr("quillset-task-memory")).performClick()
+            rest(1200)
+            snap("learn-pick")
+            screen.onAllNodesWithText("mistral-small-latest", substring = true).onLast().performClick()
+            rest(1500)
+            assertTrue("not chosen until it is said yes", learns().by == null)
+            snap("learn-sends")
+            screen.onNodeWithText(tr("quillset-consent-then-learn")).performClick()
+            rest(1500)
+            learns().let { assertTrue("$it", it.by?.provider == "mistral" && it.chats && it.pages && it.meetings) }
+            screen.runOnUiThread { phone.goBack() }
+            rest(1500)
+            screen.onNodeWithText(tr("quillui-memory-f-page")).performClick()
+            rest(900)
+            assertTrue("switching off asks nothing", learns().let { it.chats && !it.pages })
+            snap("learn-on")
+            screen.onNodeWithText(tr("quillui-memory-f-page")).performClick()
+            rest(1200)
+            assertFalse("switching on asks again", learns().pages)
+            snap("learn-again")
+            screen.onNodeWithText(tr("quillset-consent-then-learn")).performClick()
+            rest(1200)
+            assertTrue(learns().pages)
+            runBlocking { withContext(app.calls) { nb.setQuillLearns(false, false, false); app.folio.setQuillTask("memory", TaskPick.Same); nb.setQuillLearns(true, true, true) } }
+        }
+    }
+
     /** Quill, with the provider of the tests: a question, a change it asks for, its settings. */
     /** Sharing, as if there were an account: what the server says is put by hand. */
     @Test

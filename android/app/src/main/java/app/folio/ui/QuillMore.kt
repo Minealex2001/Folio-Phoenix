@@ -52,6 +52,9 @@ import app.folio.core.QuillEngine
 import app.folio.core.QuillFact
 import app.folio.core.QuillFlow
 import app.folio.core.QuillLearns
+import app.folio.core.QuillNow
+import app.folio.core.quillLearntFrom
+import app.folio.MEMORY
 import app.folio.core.QuillMemoryLook
 import app.folio.core.QuillReach
 import app.folio.core.Via
@@ -196,15 +199,28 @@ fun MemoryScreen(phone: Phone) {
     var adding by remember { mutableStateOf(false) }
     var gone by remember { mutableStateOf<Long?>(null) }
     var turn by remember { mutableIntStateOf(0) }
-    LaunchedEffect(ask, kind, turn, phone.quill.talk.busy) { phone.call(f = { n.quillMemory(ask, kind) }, then = { look = it; if (kind != null && it.kinds.none { k -> k.id == kind }) kind = null }) }
-    LaunchedEffect(Unit) { phone.call(f = { n.quillLearns() }, then = { learns = it }) }
+    LaunchedEffect(ask, kind, turn, phone.quill.talk.busy, phone.quill.learnt) { phone.call(f = { n.quillMemory(ask, kind) }, then = { look = it; if (kind != null && it.kinds.none { k -> k.id == kind }) kind = null }) }
+    LaunchedEffect(phone.synced.now, phone.quill.learnt) { phone.call(f = { n.quillLearns() }, then = { learns = it }) }
+    /** Switched on, and not said yes to yet. */
+    var sends by remember { mutableStateOf<QuillLearns?>(null) }
     fun act(f: () -> Unit) = phone.call(f = { f() }, then = { turn++ })
     // How each one is written to: it was asked once, and here it is changed.
     var people by remember { mutableStateOf<List<QuillReach>>(emptyList()) }
     var reach by remember { mutableStateOf<QuillReach?>(null) }
     LaunchedEffect(phone.synced.now) { phone.call(f = { quillReach() }, then = { people = it }) }
     fun reached(f: app.folio.core.Folio.() -> Unit) { reach = null; phone.call(f = { f(); quillReach() }, then = { people = it }) }
-    fun learn(l: QuillLearns) { learns = l; phone.call(f = { n.setQuillLearns(l) }) }
+    fun learn(l: QuillLearns, sure: Boolean = false) {
+        val was = learns ?: return
+        val more = (l.chats && !was.chats) || (l.pages && !was.pages) || (l.meetings && !was.meetings)
+        if (more && !sure && l.by?.local == false) { sends = l; return }
+        sends = null
+        learns = l.copy(trouble = null)
+        phone.call(f = { n.setQuillLearns(l.chats, l.pages, l.meetings) })
+    }
+    sends?.let { l ->
+        val was = learns
+        l.by?.let { by -> LearnSheet(by, l.chats && was?.chats != true, l.pages && was?.pages != true, l.meetings && was?.meetings != true, { sends = null }) { learn(l, true) } }
+    }
     Screen(tr("quillui-memory-title"), phone::goBack, scroll = false) {
         LazyColumn(Modifier.fillMaxSize()) {
             val l = look
@@ -257,7 +273,10 @@ fun MemoryScreen(phone: Phone) {
                     Divide(14.dp)
                     Switch(tr("quillui-memory-f-meeting"), null, w.meetings) { learn(w.copy(meetings = it)) }
                 }
-                Text(tr("mobile-quill-learns"), Modifier.padding(6.dp, 8.dp, 6.dp, 40.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+                w.trouble?.let { Text(trOf("quillui-memory-learn-trouble", "error" to it), Modifier.padding(6.dp, 8.dp, 6.dp, 0.dp), colors.warning, style = MaterialTheme.typography.bodySmall) }
+                val by = w.by
+                Text(if (by == null) tr("mobile-quill-learns-none") else trOf("mobile-quill-learns-here", "name" to by.name), Modifier.padding(6.dp, 8.dp, 6.dp, 0.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+                TextBtn(tr("quillset-tasks-section"), Modifier.padding(bottom = 40.dp)) { phone.go(Place.QuillTasks) }
             }
         }
     }
@@ -352,6 +371,19 @@ private fun EngineRow(e: QuillEngine, on: Boolean, onPick: () -> Unit) = Box(Mod
     Item(e.name, e.about.ifEmpty { null }, if (e.usable) onPick else null) { if (on) Glyph("check", null, size = 18.dp, tint = colors.accent) }
 }
 
+/** What Quill would send by itself, and to whom, before it learns with [by]. */
+@Composable
+private fun LearnSheet(by: QuillNow, chats: Boolean, pages: Boolean, meetings: Boolean, onClose: () -> Unit, onYes: () -> Unit) = Sheet(onClose) {
+    Text(trOf("quillset-consent-title-learn", "name" to by.name), color = colors.strong, style = MaterialTheme.typography.titleLarge)
+    Text(trOf("quillset-cloud-sent-learn", "what" to quillLearntFrom(chats, pages, meetings)), Modifier.padding(top = 6.dp), colors.second, style = MaterialTheme.typography.bodyMedium)
+    if (by.who.isNotEmpty()) Text(tr("quillset-cloud-one-of"), Modifier.padding(top = 10.dp), colors.second, style = MaterialTheme.typography.bodyMedium)
+    for (w in by.who) Column(Modifier.padding(vertical = 4.dp)) {
+        Text(w.name, color = colors.strong, style = MaterialTheme.typography.labelLarge)
+        Text(w.about, color = colors.muted, style = MaterialTheme.typography.bodySmall)
+    }
+    Btn(tr("quillset-consent-then-learn"), Modifier.padding(top = 16.dp).fillMaxWidth(), onClick = onYes)
+}
+
 // -- what each thing uses
 
 @Composable
@@ -360,7 +392,20 @@ fun QuillTasksScreen(phone: Phone) {
     var options by remember { mutableStateOf<List<QuillOption>>(emptyList()) }
     var picking by remember { mutableStateOf<QuillTask?>(null) }
     LaunchedEffect(phone.synced.now, phone.quill.now) { phone.call(f = { quillTasks() to quillOptions() }, then = { list = it.first; options = it.second }) }
-    fun put(t: QuillTask, p: TaskPick) {
+    /** What would learn in this notebook, before it is chosen. */
+    var learner by remember { mutableStateOf<Pair<TaskPick, QuillNow>?>(null) }
+    var wants by remember { mutableStateOf(Triple(true, true, true)) }
+    fun put(t: QuillTask, p: TaskPick, sure: Boolean = false) {
+        val n = phone.notebook
+        if (t.id == MEMORY && p is TaskPick.Use && n != null && !sure) {
+            picking = null
+            phone.call(f = { Triple(quillNowWith(p.provider, p.model), n.quillLearnWants(), n.quillLearnsWith(p.provider)) }, then = { (by, w, may) ->
+                wants = Triple(w[0], w[1], w[2])
+                // (already said, or with everything off nothing is sent: switching one on asks)
+                if (by == null || by.local || may || w.none { it }) put(t, p, true) else learner = p to by
+            })
+            return
+        }
         picking = null
         phone.call(f = { setQuillTask(t.id, p); quillTasks() }, then = { list = it; phone.quill.look() })
     }
@@ -368,10 +413,18 @@ fun QuillTasksScreen(phone: Phone) {
         Card {
             list.filter { it.id != CHAT }.forEachIndexed { i, t ->
                 if (i > 0) Divide(14.dp)
-                Item(t.name, if (t.pick is TaskPick.Off) tr("quillset-tasks-dont-use") else if (t.pick is TaskPick.Same) tr("quillset-tasks-same-as-chat") else t.now, { picking = t }) { Glyph("chevron-down", null, size = 16.dp, tint = colors.faint) }
+                Item(t.name, if (t.pick is TaskPick.Off) off(t) else if (t.pick is TaskPick.Same) tr(if (t.id == MEMORY) "mobile-quill-learns-not-here" else "quillset-tasks-same-as-chat") else t.now, { picking = t }) { Glyph("chevron-down", null, size = 16.dp, tint = colors.faint) }
             }
         }
         Text(tr("quillset-tasks-section-desc"), Modifier.padding(6.dp, 8.dp, 6.dp, 30.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+    }
+    learner?.let { (p, by) ->
+        LearnSheet(by, wants.first, wants.second, wants.third, { learner = null }) {
+            learner = null
+            val n = phone.notebook ?: return@LearnSheet
+            list.firstOrNull { it.id == MEMORY }?.let { put(it, p, true) }
+            phone.call(f = { n.setQuillLearns(wants.first, wants.second, wants.third) })
+        }
     }
     picking?.let { t ->
         Sheet({ picking = null }) {
@@ -379,13 +432,16 @@ fun QuillTasksScreen(phone: Phone) {
             Text(t.about, Modifier.padding(top = 2.dp, bottom = 6.dp), colors.muted, style = MaterialTheme.typography.labelMedium)
             val check = @Composable { on: Boolean -> if (on) Glyph("check", tr("mobile-quill-in-use"), size = 18.dp, tint = colors.accent) }
             LazyColumn(Modifier.heightIn(max = 520.dp)) {
-                item { Item(tr("quillset-tasks-same-as-chat"), list.firstOrNull { it.id == CHAT }?.now, { put(t, TaskPick.Same) }) { check(t.pick is TaskPick.Same) } }
-                items(options, { it.provider + "/" + it.model }) { o -> Item(o.name, o.place.ifEmpty { null }, { put(t, TaskPick.Use(o.provider, o.model)) }) { check((t.pick as? TaskPick.Use)?.let { it.provider == o.provider && it.model == o.model } == true) } }
-                item { Item(tr("quillset-tasks-dont-use"), null, { put(t, TaskPick.Off) }) { check(t.pick is TaskPick.Off) } }
+                item { if (t.id == MEMORY) Item(tr("mobile-quill-learns-not-here"), null, { put(t, TaskPick.Same) }) { check(t.pick is TaskPick.Same) } else Item(tr("quillset-tasks-same-as-chat"), list.firstOrNull { it.id == CHAT }?.now, { put(t, TaskPick.Same) }) { check(t.pick is TaskPick.Same) } }
+                items(options.filter { t.id != MEMORY || !it.local }, { it.provider + "/" + it.model }) { o -> Item(o.name, o.place.ifEmpty { null }, { put(t, TaskPick.Use(o.provider, o.model)) }) { check((t.pick as? TaskPick.Use)?.let { it.provider == o.provider && it.model == o.model } == true) } }
+                item { Item(off(t), null, { put(t, TaskPick.Off) }) { check(t.pick is TaskPick.Off) } }
             }
         }
     }
 }
+
+@Composable
+private fun off(t: QuillTask) = tr(if (t.id == MEMORY) "quillset-tasks-dont-learn" else "quillset-tasks-dont-use")
 
 // -- what has been spent
 

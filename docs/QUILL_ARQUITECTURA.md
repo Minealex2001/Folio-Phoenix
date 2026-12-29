@@ -298,7 +298,10 @@ los permisos guardados (`Action::id`) no cambian. Lo que ve el usuario (tarjetas
     como mucho se aprenden 60 fuentes al día (`CLOUD_PER_DAY`: importar una libreta no puede vaciar una cuenta) y, si
     falla (sin saldo, sin red, clave mala), lo dice en Memoria y espera media hora (`CLOUD_HOLD`). El gasto se cuenta en
     Ajustes › Quill › Consumo, como todo.
-  - En el navegador y en el móvil no se aprende todavía: lo hace el ordenador.
+  - En el navegador y en Android se aprende igual (dueño, 2026-12-29), solo con la nube o la clave del usuario: allí no hay
+    modelo propio que pueda (Gemini Nano solo contesta). Lo que decide cuándo y de qué es común
+    (`folio_quill::learning`); en el móvil, `crates/mobile/src/quill/learn.rs`: una vista cada minuto con la app a la
+    vista y otra en `Meanwhile.kt`, que espera media hora más porque no sabe qué cambió en otro equipo.
   - Cada recuerdo guarda quién lo extrajo.
 - **Cuando el equipo está ocupado** (dueño, 2026-12-20: con una libreta recién importada, aprender dejaba la GPU al máximo
   y no se podía jugar sin matar Folio): `crates/app/src/pc_load.rs` (+ `pc_load/{windows,macos,linux,none}.rs`) mira cada

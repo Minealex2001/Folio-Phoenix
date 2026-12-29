@@ -28,8 +28,8 @@ Sin los secretos no se sube nada; la página queda como artefacto de la ejecuci�
 ## Qué tiene la web y qué no (dueño, 2026-12-23)
 
 - **Quill, con la clave del usuario**: Mistral, OpenAI, Claude, Gemini, Meta y DeepSeek, directamente desde el navegador (los seis lo
-  permiten). La clave se queda en el almacén de ese navegador. Sin modelos locales, MCP, Copilot, índice por significado, aprender ni
-  precios estimados: los proveedores no dejan que un navegador lea sus páginas de precios.
+  permiten). La clave se queda en el almacén de ese navegador. Sin modelos locales, MCP, Copilot, índice por significado ni
+  precios estimados (la memoria sí aprende, con la nube o la clave): los proveedores no dejan que un navegador lea sus páginas de precios.
 - **Solo en el escritorio**, con un diálogo que lleva a la página de descargas (`desktop_only.rs`): grabar reuniones y conectar calendarios.
   Los calendarios conectados en el escritorio sí se ven, en solo lectura y con lo que leyó la última vez.
 - **Passkeys** con el diálogo del navegador, si la página es del dominio del servidor (`folio_sync::passkey::usable`).

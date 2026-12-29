@@ -93,6 +93,7 @@ quillui-memory-card-learns = Aprende com
 quillui-memory-card-learns-desc = Desligue uma fonte e Quill deixa de aprender com ela. O que já sabe permanece até você apagar.
 quillui-memory-learns-off = Quill está desligado ou sem modelo: não aprende nada até você configurá-lo.
 quillui-memory-learns-no-model = Não aprende: falta um modelo. Pode ser deste computador ou da nuvem.
+quillui-memory-learns-needs-far = Aprende com um modelo da nuvem ou com a sua chave.
 quillui-memory-learn-with = Aprender com { $name }
 quillui-memory-learn-trouble = Não consegue aprender agora: { $error } Vai tentar de novo mais tarde.
 quillui-memory-card-import = Importar de outra IA

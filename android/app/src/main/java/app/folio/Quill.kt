@@ -3,6 +3,7 @@ package app.folio
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,6 +28,8 @@ import app.folio.core.WriterWhat
 import app.folio.core.tr
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -53,6 +56,7 @@ const val CHAT = "chat"
 const val EDITOR = "editor"
 const val SUMMARY = "meetingSummary"
 const val QUESTIONS = "meetingQuestions"
+const val MEMORY = "memory"
 
 /** Quill inside a page: what is asked of some blocks, and what it proposes. */
 class Pen(val page: PageState, val blocks: List<String>, val from: Int, val to: Int, val blank: Boolean, val whole: Boolean) : WriterInk {
@@ -123,8 +127,29 @@ class QuillState(private val phone: Phone, private val app: FolioPhone, private 
 
     val page get() = phone.page?.takeIf { withPage }
 
+    /** Goes up when it learnt something by itself. */
+    var learnt by mutableIntStateOf(0)
+        private set
+    private var learning: Job? = null
+
+    /** While the app is seen: what is ready is learnt, if a model was chosen for it. [Meanwhile] goes on when it is not. */
+    fun learnOn() {
+        learning?.cancel()
+        learning = scope.launch {
+            while (true) {
+                delay(60_000)
+                val n = phone.notebook ?: continue
+                if (phone.meets.going != null) continue
+                if (withContext(Dispatchers.IO) { runCatching { n.quillLearn(false) }.getOrDefault(0u) } > 0u) learnt++
+            }
+        }
+    }
+
+    fun learnOff() { learning?.cancel(); learning = null }
+
     /** Another notebook has other conversations. */
     fun leave() {
+        learnOff()
         talk.chat?.stop()
         talk = Talk(false)
         waiting = null

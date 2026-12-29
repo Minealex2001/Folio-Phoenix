@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use anyhow::anyhow;
-use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, Embedder, ErrorKind, LlmError, Message};
+use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, Embedder, ErrorKind, LlmError, Message, now};
 use folio_store::{MEMORY_SRC_CHAT, MEMORY_SRC_MANUAL, MEMORY_SRC_MEETING, MEMORY_SRC_PAGE, QuillMemory, QuillNewMemory, Store};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -493,6 +493,18 @@ pub fn extract_tagged(
     existing_similar: &[Memory],
     cancel: &CancelToken,
 ) -> Result<Vec<(MemoryOp, Tag)>, LlmError> {
+    now(extract_tagged_later(provider, source_text, source_kind, dates, existing_similar, cancel))
+}
+
+/// [`extract_tagged`], waiting for the model where nothing may stop the thread.
+pub async fn extract_tagged_later(
+    provider: &dyn ChatProvider,
+    source_text: &str,
+    source_kind: MemorySourceKind,
+    dates: &str,
+    existing_similar: &[Memory],
+    cancel: &CancelToken,
+) -> Result<Vec<(MemoryOp, Tag)>, LlmError> {
     let req = ChatRequest { messages: extraction_messages_dated(source_text, source_kind, dates, existing_similar), max_tokens: 1024, temperature: 0.1, ..Default::default() };
     let t = web_time::Instant::now();
     let mut raw = String::new();
@@ -500,11 +512,11 @@ pub fn extract_tagged(
         "quill: memory: asking the model for memories",
         &[("source", source_kind.id().into()), ("provider", provider.kind().id().into()), ("model", folio_log::text(provider.model())), ("chunk_chars", source_text.chars().count().into()), ("memories_shown", existing_similar.len().into())],
     );
-    provider.chat(&req, cancel, &mut |e| {
+    provider.chat_later(&req, cancel, &mut |e| {
         if let ChatEvent::Token(t) = e {
             raw.push_str(&t);
         }
-    })?;
+    }).await?;
     if cancel.is_cancelled() {
         return Err(LlmError::cancelled());
     }
@@ -863,6 +875,17 @@ pub fn learn<A: StoreAccess + ?Sized>(
     source: &LearnSource,
     cancel: &CancelToken,
 ) -> Result<LearnReport, LlmError> {
+    now(learn_later(access, provider, embedder, source, cancel))
+}
+
+/// [`learn`], waiting for the model where nothing may stop the thread.
+pub async fn learn_later<A: StoreAccess + ?Sized>(
+    access: &A,
+    provider: &dyn ChatProvider,
+    embedder: Option<&dyn Embedder>,
+    source: &LearnSource,
+    cancel: &CancelToken,
+) -> Result<LearnReport, LlmError> {
     let mut rep = LearnReport::default();
     let t_learn = web_time::Instant::now();
     let hash = source_hash(&source.text);
@@ -909,7 +932,7 @@ pub fn learn<A: StoreAccess + ?Sized>(
             access.with_store(Box::new(move |s| search(s, qv.as_ref(), &p, SIMILAR_SHOWN))).map_err(store_err)?
         };
         asked += 1;
-        let ops = match extract_tagged(provider, &piece, source.kind, &dates, &similar, cancel) {
+        let ops = match extract_tagged_later(provider, &piece, source.kind, &dates, &similar, cancel).await {
             Ok(o) => o,
             Err(e) => {
                 folio_log::debug("quill: memory: request for a chunk failed", &[("source", source.kind.id().into()), ("id", folio_log::text(&source.id)), ("chunk", asked.into()), ("kind", folio_log::text(format!("{:?}", e.kind)))]);
@@ -1043,7 +1066,7 @@ pub fn unclassified(store: &Store) -> anyhow::Result<Vec<Memory>> {
 }
 
 /// Ask the model for the class and topic of `memories`.
-pub fn classify(provider: &dyn ChatProvider, memories: &[Memory], cancel: &CancelToken) -> Result<Vec<(i64, Tag)>, LlmError> {
+pub async fn classify_later(provider: &dyn ChatProvider, memories: &[Memory], cancel: &CancelToken) -> Result<Vec<(i64, Tag)>, LlmError> {
     if memories.is_empty() {
         return Ok(Vec::new());
     }
@@ -1054,11 +1077,11 @@ pub fn classify(provider: &dyn ChatProvider, memories: &[Memory], cancel: &Cance
     user.push_str("</memories>");
     let req = ChatRequest { messages: vec![Message::system(classify_system()), Message::user(user)], max_tokens: 1024, temperature: 0.0, ..Default::default() };
     let mut raw = String::new();
-    provider.chat(&req, cancel, &mut |e| {
+    provider.chat_later(&req, cancel, &mut |e| {
         if let ChatEvent::Token(t) = e {
             raw.push_str(&t);
         }
-    })?;
+    }).await?;
     if cancel.is_cancelled() {
         return Err(LlmError::cancelled());
     }
@@ -1084,11 +1107,16 @@ pub fn parse_classes(raw: &str, asked: &[Memory]) -> Vec<(i64, Tag)> {
 /// the model skipped get `episodio`/`dato` by [`class_of`]'s guess, so the batch never comes back. Returns how
 /// many were classified.
 pub fn classify_pending<A: StoreAccess + ?Sized>(access: &A, provider: &dyn ChatProvider, cancel: &CancelToken) -> Result<usize, LlmError> {
+    now(classify_pending_later(access, provider, cancel))
+}
+
+/// [`classify_pending`], waiting for the model where nothing may stop the thread.
+pub async fn classify_pending_later<A: StoreAccess + ?Sized>(access: &A, provider: &dyn ChatProvider, cancel: &CancelToken) -> Result<usize, LlmError> {
     let batch = access.with_store(Box::new(|s: &mut Store| unclassified(s))).map_err(store_err)?;
     if batch.is_empty() {
         return Ok(0);
     }
-    let tags = classify(provider, &batch, cancel)?;
+    let tags = classify_later(provider, &batch, cancel).await?;
     let n = batch.len();
     access
         .with_store(Box::new(move |s| {

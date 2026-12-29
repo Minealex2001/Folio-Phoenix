@@ -1279,7 +1279,7 @@ impl QuillHub {
             // The chat's model in the cloud, one click away (it asks first).
             let chat = self.prefs.active.clone().filter(|_| super::learn::effective_kind(&self.prefs).is_some_and(|k| !is_local(k)));
             let name = super::learn::effective_kind(&self.prefs).map(|k| k.label()).unwrap_or_default();
-            let el = div().flex().flex_col().gap(t.space_2).child(text(tr!("quillui-memory-learns-no-model"))).child(
+            let el = div().flex().flex_col().gap(t.space_2).child(text(if cfg!(target_arch = "wasm32") { tr!("quillui-memory-learns-needs-far") } else { tr!("quillui-memory-learns-no-model") })).child(
                 div()
                     .flex()
                     .flex_wrap()
@@ -1289,10 +1289,10 @@ impl QuillHub {
                             this.choose_task(super::prefs::Task::Memory, super::prefs::TaskChoice::Use(a.clone()), cx)
                         }))
                     }))
-                    .child(Button::new(SharedString::from(format!("{prefix}-learn-local")), folio_i18n::tr_static!("quillset-tasks-add-local")).sm().ghost().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| {
+                    .children(cfg!(not(target_arch = "wasm32")).then(|| Button::new(SharedString::from(format!("{prefix}-learn-local")), folio_i18n::tr_static!("quillset-tasks-add-local")).sm().ghost().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| {
                         this.mem_options(false, cx);
                         this.open_add_connection(cx)
-                    }))),
+                    })))),
             );
             return Some(fade_in(el, SharedString::from(format!("{prefix}-learn-none")), t).into_any_element());
         }

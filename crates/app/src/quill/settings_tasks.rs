@@ -65,7 +65,7 @@ impl QuillHub {
         let p = self.prefs.clone();
         let engine = engine_models();
         let mut group = SettingsGroup::new();
-        for task in Task::ALL.into_iter().filter(|t| *t != Task::Memory || cfg!(not(target_arch = "wasm32"))) {
+        for task in Task::ALL.into_iter() {
             let mut row = SettingsRow::new(task.label()).description(task.description()).control(self.task_trigger(task, &p, &engine, t, cx));
             if let Some(below) = self.task_below(task, &p, &engine, t, cx) {
                 row = row.below(below);
@@ -152,9 +152,10 @@ impl QuillHub {
             let far = target.as_ref().map(|(c, _)| effective_kind_of(c)).filter(|k| !super::learn::is_local(*k));
             let mut col = div().flex().flex_col().gap(t.space_1_5).child(match far {
                 Some(k) => div().flex().items_center().gap(t.space_1).child(Icon::new(IconName::Cloud).size(t.icon_xs).color(t.warning)).child(small(tr!("quillset-tasks-memory-sent", name = k.label()))),
+                None if cfg!(target_arch = "wasm32") => small(tr!("quillui-memory-learns-needs-far")),
                 None => small(tr!("quillset-tasks-memory-local")),
             });
-            if far.is_none() && p.local_models(engine).is_empty() {
+            if far.is_none() && cfg!(not(target_arch = "wasm32")) && p.local_models(engine).is_empty() {
                 col = col.child(
                     div()
                         .flex()

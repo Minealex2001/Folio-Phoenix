@@ -93,6 +93,7 @@ quillui-memory-card-learns = Aprèn de
 quillui-memory-card-learns-desc = Apaga una font i Quill deixa d'aprendre'n. El que ja sap es queda fins que ho esborris.
 quillui-memory-learns-off = Quill està apagat o sense model: no aprèn res fins que el configuris.
 quillui-memory-learns-no-model = No aprèn: falta un model. Pot ser d'aquest equip o del núvol.
+quillui-memory-learns-needs-far = Aprèn amb un model del núvol o amb la teva clau.
 quillui-memory-learn-with = Aprèn amb { $name }
 quillui-memory-learn-trouble = Ara no pot aprendre: { $error } Ho tornarà a provar més tard.
 quillui-memory-card-import = Importa d'una altra IA

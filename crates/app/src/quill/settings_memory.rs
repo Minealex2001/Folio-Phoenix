@@ -67,10 +67,8 @@ impl QuillHub {
                             ),
                     ),
             )
-            // it does not learn in the browser
-            .children(
-                cfg!(not(target_arch = "wasm32"))
-                    .then(|| SettingsGroup::new().row(SettingsRow::new(tr!("quillset-memset-learn-from")).badge(crate::notebook_prefs::chip()).description(desc).below(div().pt(t.space_1).flex().flex_col().gap(t.space_2).child(switches).children(help)))),
+            .child(
+                SettingsGroup::new().row(SettingsRow::new(tr!("quillset-memset-learn-from")).badge(crate::notebook_prefs::chip()).description(desc).below(div().pt(t.space_1).flex().flex_col().gap(t.space_2).child(switches).children(help))),
             )
             .into_any_element()
     }

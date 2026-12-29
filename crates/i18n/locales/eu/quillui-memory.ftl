@@ -93,6 +93,7 @@ quillui-memory-card-learns = Nondik ikasten du
 quillui-memory-card-learns-desc = Itzali iturri bat eta Quillek ez du gehiago bertatik ikasiko. Dakiena geratu egiten da zuk ezabatu arte.
 quillui-memory-learns-off = Quill itzalita dago edo eredurik gabe: ez du ezer ikasiko konfiguratu arte.
 quillui-memory-learns-no-model = Ez du ikasten: eredu bat behar du, ordenagailu honetakoa edo hodeikoa.
+quillui-memory-learns-needs-far = Hodeiko eredu batekin edo zure gakoarekin ikasten du.
 quillui-memory-learn-with = Ikasi honekin: { $name }
 quillui-memory-learn-trouble = Orain ezin du ikasi: { $error } Geroago saiatuko da berriro.
 quillui-memory-card-import = Inportatu beste AA batetik

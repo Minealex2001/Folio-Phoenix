@@ -2,14 +2,15 @@
 //! provider of the user's key or with Gemini Nano, the model some phones keep ([`Nano`]). A chat is stored as the
 //! desktop's `quill/backend.rs` does, so it is the same one on both.
 //!
-//! What it finds, it finds by words: the phone makes no vectors. Nothing here learns by itself; it uses what the
-//! computer learnt, and saves what the user tells it to.
+//! What it finds, it finds by words: the phone makes no vectors. It learns by itself only with a model
+//! chosen for it in the cloud (`learn.rs`).
 
 mod apps;
 mod chat;
 mod conns;
 mod nano;
 mod flows;
+mod learn;
 mod memory;
 mod pictures;
 mod reach;
@@ -42,7 +43,9 @@ pub use conns::{QuillConn, QuillLevel, QuillLevels};
 pub use chat::{PlanLook, QuillHint, QuillPage, QuillPlan, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillFar, QuillShut, ShutWhy, QuillEars, QuillLine, QuillMark, QuillStep, QuillTrouble, QuillTurn, StepLook};
 pub use pictures::{DrawLook, QuillDraw, QuillPainter};
 pub use flows::{QuillFlow, quill_flow_filled};
-pub use memory::{MemoryGroup, QuillFact, QuillLearns, QuillMemoryKind, QuillMemoryLook};
+pub use learn::{QuillLearns, quill_learnt_from};
+pub(crate) use learn::Learning;
+pub use memory::{MemoryGroup, QuillFact, QuillMemoryKind, QuillMemoryLook};
 pub use reach::{QuillReach, city_near};
 pub use web::{QuillEngine, QuillWeb};
 pub use writer::{QuillWriter, WriterInk, WriterLook, WriterState, WriterWhat, writer_languages};

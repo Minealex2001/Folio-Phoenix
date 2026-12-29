@@ -260,7 +260,7 @@ impl QuillHub {
             AfterConsent::Picture(_) => tr!("quillset-cloud-sent-picture-page"),
             AfterConsent::Summarize { .. } | AfterConsent::LiveHelp => tr!("quillset-cloud-sent-meeting"),
             AfterConsent::Import => tr!("quillset-cloud-sent-import"),
-            AfterConsent::Learn { ref kinds, .. } => tr!("quillset-cloud-sent-learn", what = super::consent::learnt_from(kinds).as_str()),
+            AfterConsent::Learn { ref kinds, .. } => tr!("quillset-cloud-sent-learn", what = folio_quill::learning::learnt_from(kinds).as_str()),
             _ => tr!("quillset-cloud-sent"),
         };
         let mut who = div().flex().flex_col().rounded(t.radius_md).bg(t.surface_sunken).border_1().border_color(t.border_subtle);
