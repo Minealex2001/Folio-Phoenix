@@ -531,6 +531,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         leftAt = SystemClock.elapsedRealtime()
         linked.rest()
         desk.rest()
+        quill.learnOff()
         music.rest()
         val n = notebook ?: return
         // The setting may have come from another device.
@@ -735,6 +736,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
             readDiary()
             linked.follow()
             desk.follow()
+            quill.learnOn()
         }
     }
 
@@ -833,6 +835,7 @@ class Phone(app: Application) : AndroidViewModel(app) {
         readDiary()
         linked.follow()
         desk.follow()
+        quill.learnOn()
         linked.look()
     }
 

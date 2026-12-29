@@ -1,18 +1,15 @@
-//! What Quill knows of the person in a notebook: the desktop's memory screen. The phone does not learn by itself (the
-//! memory is only for models of one's own computer): what is chosen here, the computer does.
+//! What Quill knows of the person in a notebook: the desktop's memory screen. When it learns: `learn.rs`.
 
 use std::collections::HashMap;
 
 use folio_i18n::tr;
 use folio_store::{MEMORY_SRC_CHAT, MEMORY_SRC_IMPORT, MEMORY_SRC_MANUAL, MEMORY_SRC_MEETING, MEMORY_SRC_PAGE, QuillMemory, QuillMemoryFilter, QuillNewMemory};
-use serde_json::{Map, Value, json};
 
 use super::chat::now_ms;
-use crate::more::{prefs, set_prefs};
 use crate::{Notebook, Result};
 
 /// In the notebook's settings (the desktop's `MemoryPrefs`).
-const FIELD: &str = "memory";
+pub(super) const FIELD: &str = "memory";
 const RECENT_MS: i64 = 7 * 86_400_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -55,14 +52,6 @@ pub struct QuillMemoryLook {
     pub total: u32,
 }
 
-/// What it learns from, in this notebook.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct QuillLearns {
-    pub chats: bool,
-    pub pages: bool,
-    pub meetings: bool,
-}
-
 fn origin(m: &QuillMemory) -> String {
     let label = m.source_label.trim();
     match m.source_kind.as_str() {
@@ -74,11 +63,6 @@ fn origin(m: &QuillMemory) -> String {
         MEMORY_SRC_IMPORT => tr!("quillui-memory-o-import"),
         _ => tr!("quillui-memory-o-manual"),
     }
-}
-
-fn learns(p: &Map<String, Value>) -> QuillLearns {
-    let on = |k: &str| p.get(FIELD).and_then(|m| m.get(k)).and_then(Value::as_bool).unwrap_or(true);
-    QuillLearns { chats: on("chats"), pages: on("pages"), meetings: on("meetings") }
 }
 
 #[uniffi::export]
@@ -164,20 +148,5 @@ impl Notebook {
     /// `back`: bring back one just deleted.
     pub fn quill_memory_delete(&self, id: i64, back: bool) -> Result<()> {
         self.write(|s| if back { s.quill_memory_undelete(id) } else { s.quill_memory_delete(id) }.map(|_| ()))
-    }
-
-    pub fn quill_learns(&self) -> Result<QuillLearns> {
-        self.read(|s| Ok(learns(&prefs(s)?)))
-    }
-
-    pub fn set_quill_learns(&self, to: QuillLearns) -> Result<()> {
-        self.write(|s| {
-            let mut p = prefs(s)?;
-            let m = p.entry(FIELD).or_insert_with(|| json!({}));
-            for (k, v) in [("chats", to.chats), ("pages", to.pages), ("meetings", to.meetings)] {
-                m[k] = json!(v);
-            }
-            set_prefs(s, &p)
-        })
     }
 }

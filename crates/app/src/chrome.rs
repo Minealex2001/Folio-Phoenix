@@ -862,7 +862,7 @@ impl FolioApp {
             return None;
         }
         let open = cx.listener(|this, _, _, cx| this.quill.hub.update(cx, |h, cx| h.open_memory(None, cx)));
-        let (item, key) = if hub.learner.pc_busy.is_some() {
+        let (item, key) = if hub.learn_paused() {
             (StatusItem::new(folio_i18n::tr_static!("shell-chrome-quill-paused")).icon(IconName::Pause), "quill-status-paused")
         } else if hub.learner.busy {
             (StatusItem::new(folio_i18n::tr_static!("shell-chrome-quill-learning")).icon(IconName::Sparkles), "quill-status-learning")

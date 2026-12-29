@@ -290,8 +290,18 @@ los permisos guardados (`Action::id`) no cambian. Lo que ve el usuario (tarjetas
 - El chat temporal ni aprende ni usa memoria.
 - **Quién aprende**:
   - Con el motor local u Ollama o LM Studio en este equipo, aprender está activado por defecto si el equipo puede.
-  - Con un proveedor en la nube, aprender de notas y reuniones está apagado hasta que el usuario lo encienda, con un aviso de que ese texto sale del equipo.
-  - Aprender de chats usa el mismo proveedor que ya vio el chat.
+  - Con un modelo en la nube (dueño, 2026-12-29: «hay PCs que no pueden, que la memoria pueda funcionar también en la
+    nube»), solo si el usuario lo elige para «Memoria» y lo permite en esa libreta, por fuente y por proveedor
+    (`cloudChats`, `cloudPages`, `cloudMeetings`), además del permiso general del proveedor. Que el chat esté en la nube
+    no basta. Permitidos los chats, aprende de todos, los contestara quien los contestara.
+  - Con la nube no se espera a que el equipo esté libre (no lo carga), una nota se aprende tras media hora sin tocarla,
+    como mucho se aprenden 60 fuentes al día (`CLOUD_PER_DAY`: importar una libreta no puede vaciar una cuenta) y, si
+    falla (sin saldo, sin red, clave mala), lo dice en Memoria y espera media hora (`CLOUD_HOLD`). El gasto se cuenta en
+    Ajustes › Quill › Consumo, como todo.
+  - En el navegador y en Android se aprende igual (dueño, 2026-12-29), solo con la nube o la clave del usuario: allí no hay
+    modelo propio que pueda (Gemini Nano solo contesta). Lo que decide cuándo y de qué es común
+    (`folio_quill::learning`); en el móvil, `crates/mobile/src/quill/learn.rs`: una vista cada minuto con la app a la
+    vista y otra en `Meanwhile.kt`, que espera media hora más porque no sabe qué cambió en otro equipo.
   - Cada recuerdo guarda quién lo extrajo.
 - **Cuando el equipo está ocupado** (dueño, 2026-12-20: con una libreta recién importada, aprender dejaba la GPU al máximo
   y no se podía jugar sin matar Folio): `crates/app/src/pc_load.rs` (+ `pc_load/{windows,macos,linux,none}.rs`) mira cada
@@ -646,7 +656,8 @@ la reunión, ni nada». Ahora:
 ## Modelo por función (2026-12-15)
 
 El dueño: «no me apetece que en reuniones se envíe todo automáticamente a GitHub Copilot… que en cada uno puedas
-elegir un modelo si quieres y si no, un botón de aplicar todo a todos… Memoria solo local».
+elegir un modelo si quieres y si no, un botón de aplicar todo a todos… Memoria solo local». La memoria admite
+también la nube desde el 2026-12-29 (dueño), preguntando antes.
 
 - Ajustes › Quill › Modelo y proveedor › **Qué usa cada cosa** (`quill/settings_tasks.rs`): una fila por función
   (`prefs::Task`): Chat, Dentro de las páginas, Resumen de reuniones, Nombres de hablantes, Preguntas sobre una
@@ -656,7 +667,8 @@ elegir un modelo si quieres y si no, un botón de aplicar todo a todos… Memori
 - Datos: `QuillPrefs::tasks` (`quill.json`, clave `tasks`; lo que falta es el valor por defecto). Por defecto todo
   sigue al chat salvo la memoria: el del chat si es local, si no el primer modelo local, si no no aprende.
   `task_target` resuelve; una elección cuya conexión se borró o cuyo modelo ya no se ofrece vuelve a «Igual que el
-  chat» (la memoria, a no aprender). La memoria nunca usa un modelo de la nube, aunque lo diga el fichero.
+  chat» (la memoria, a no aprender). La memoria nunca sigue al chat a la nube: hay que elegirle el modelo
+  (`Task::chosen_apart`), y sin permiso en la libreta no envía nada aunque lo diga el fichero.
 - Cada trabajo pide `ProviderSetup::for_task`: preguntas del chat (`Chat`, o `MeetingQuestions` si la pregunta es
   de la pantalla de una reunión o la conversación ya preguntaba por esa reunión y sigue siendo su contexto),
   compactar (la función de la conversación), editor (`Editor`; apagado, el editor no muestra nada de Quill),

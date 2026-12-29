@@ -5,6 +5,7 @@ use folio_ui::overlays::Dialog;
 use folio_ui::prelude::*;
 use folio_i18n::tr;
 use folio_llm::ProviderKind;
+use folio_quill::memory::MemorySourceKind;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div, px, relative};
 
@@ -41,7 +42,7 @@ impl QuillHub {
         // Where it will really go: the address the set-up flow is testing, or the saved one.
         let url = match ask.then {
             AfterConsent::Test => self.setup_target().map(|s| s.base_url).unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
-            AfterConsent::Ask(..) | AfterConsent::Apart(_) | AfterConsent::Inline | AfterConsent::LiveHelp | AfterConsent::Summarize { .. } | AfterConsent::Recording(_) | AfterConsent::Picture(_) => ask.url.clone().unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
+            AfterConsent::Ask(..) | AfterConsent::Apart(_) | AfterConsent::Learn { .. } | AfterConsent::Import | AfterConsent::Inline | AfterConsent::LiveHelp | AfterConsent::Summarize { .. } | AfterConsent::Recording(_) | AfterConsent::Picture(_) => ask.url.clone().unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
         };
         let host = super::prefs::host_of(&url);
         let (region, via) = super::service::endpoint_of(ask.kind, &url);
@@ -80,6 +81,28 @@ impl QuillHub {
             .border_color(t.border_subtle)
             .child(item(IconName::FileText, tr!("quillset-consent-m1-title"), tr!("quillset-consent-m1-detail")))
             .child(item(IconName::Pin, tr!("quillset-consent-m2-title"), tr!("quillset-consent-m2-detail")));
+        let learn = match &ask.then {
+            AfterConsent::Learn { kinds, .. } => Some(folio_quill::learning::learnt_from(kinds)),
+            _ => None,
+        };
+        let import = matches!(ask.then, AfterConsent::Import);
+        let sent_learn = (import || learn.is_some()).then(|| {
+            let read = match &learn {
+                Some(what) => item(IconName::FileText, tr!("quillset-consent-l1-title", what = what.as_str(), nb = nb.as_str()), tr!("quillset-consent-l1-detail")),
+                None => item(IconName::FileText, tr!("quillset-consent-i1-title"), tr!("quillset-consent-i1-detail")),
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(t.space_2_5)
+                .p(t.space_3)
+                .rounded(t.radius_md)
+                .bg(t.surface_sunken)
+                .border_1()
+                .border_color(t.border_subtle)
+                .child(read)
+                .child(item(IconName::Brain, tr!("quillset-consent-l2-title"), tr!("quillset-consent-l2-detail")))
+        });
         let sent = div()
             .flex()
             .flex_col()
@@ -102,10 +125,12 @@ impl QuillHub {
             .line_height(relative(t.line_normal))
             .text_color(t.text_muted)
             .child(div().pt(px(2.)).child(Icon::new(IconName::ShieldCheck).size(t.icon_sm).color(t.text_faint)))
-            .child(div().flex_1().min_w_0().child(tr!("quillset-consent-never")));
+            .child(div().flex_1().min_w_0().child(if import || learn.is_some() { tr!("quillset-consent-l-never") } else { tr!("quillset-consent-never") }));
         let then = match ask.then {
             AfterConsent::Ask(..) | AfterConsent::Apart(_) | AfterConsent::LiveHelp => tr!("quillset-consent-then-ask"),
             AfterConsent::Test => tr!("quillset-consent-then-test"),
+            AfterConsent::Learn { .. } => tr!("quillset-consent-then-learn"),
+            AfterConsent::Import => tr!("quillset-consent-then-import"),
             AfterConsent::Inline | AfterConsent::Picture(super::draw::DrawThen::Page) => tr!("quillset-consent-then-inline"),
             AfterConsent::Picture(_) => tr!("quillset-consent-then-ask"),
             AfterConsent::Summarize { names: true, .. } => tr!("quillset-consent-then-names"),
@@ -119,7 +144,7 @@ impl QuillHub {
             (false, true) => name.to_string(),
             (false, false) => format!("{name} ({host})"),
         };
-        let d = Dialog::new(if meeting { tr!("quillset-consent-title-meeting", name = name) } else { tr!("quillset-consent-title-ask", name = name) })
+        let d = Dialog::new(if import || learn.is_some() { tr!("quillset-consent-title-learn", name = name) } else if meeting { tr!("quillset-consent-title-meeting", name = name) } else { tr!("quillset-consent-title-ask", name = name) })
             .subtitle(format!(
                 "{}{}",
                 tr!(
@@ -127,6 +152,7 @@ impl QuillHub {
                     purpose = match ask.then {
                         AfterConsent::Summarize { names: true, .. } => tr!("quillset-consent-purpose-names"),
                         AfterConsent::Summarize { .. } => tr!("quillset-consent-purpose-summary"),
+                        AfterConsent::Learn { .. } | AfterConsent::Import => tr!("quillset-consent-purpose-learn"),
                         _ => tr!("quillset-consent-purpose-answer"),
                     },
                     to = to.as_str(),
@@ -140,9 +166,13 @@ impl QuillHub {
             .leaving(!self.consent_presence.is_open())
             .epoch(self.consent_presence.epoch())
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.consent_answer(false, cx)))
-            .child(if meeting { sent_meeting } else { sent })
+            .child(match sent_learn {
+                Some(l) => l,
+                None if meeting => sent_meeting,
+                None => sent,
+            })
             .child(never)
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-consent-once")))
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(if learn.is_some() { tr!("quillset-consent-l-once") } else { tr!("quillset-consent-once") }))
             .action(Button::new("quill-consent-no", tr!("common-cancel")).ghost().on_click(cx.listener(|this, _, _, cx| this.consent_answer(false, cx))))
             .action(Button::new("quill-consent-yes", then).primary().on_click(cx.listener(|this, _, _, cx| this.consent_answer(true, cx))));
         Some(d.into_any_element())

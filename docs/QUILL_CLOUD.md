@@ -26,7 +26,7 @@ Es el único sitio donde el texto de una libreta sale del cifrado de extremo a e
 - El servidor no guarda ni registra preguntas ni respuestas: solo cuándo, qué modelo, cuántos tokens y cuántas gotas. Al proveedor no le llega quién pregunta.
 - Con un túnel de Cloudflare, Cloudflare descifra lo que pasa. Por eso la pregunta y la respuesta van además selladas entre Folio y el servidor.
 - En un servidor propio, quien lo administra podría cambiar el programa y leerlas. No se promete lo contrario.
-- La memoria se sigue aprendiendo solo con modelos del equipo, y las reuniones solo van a la nube con el botón.
+- La memoria se aprende con modelos del equipo salvo que el usuario elija Quill Cloud para ella y lo permita en esa libreta (dueño, 2026-12-29). Las reuniones se resumen en la nube solo con el botón.
 - «No guarda nada» solo se enseña de un proveedor que haya confirmado la retención cero en esa cuenta. En Mistral se pide y puede negarla.
 
 ## Tinta

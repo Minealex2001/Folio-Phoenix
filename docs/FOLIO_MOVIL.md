@@ -115,7 +115,7 @@ cambie el formato en un sitio lo cambia en el otro**.
 - **Antes de enviar nada a la nube**, cada libreta lo permite una vez por proveedor (`settings.notebook`, viaja con la libreta).
 - **Varias conexiones** del mismo proveedor, el nivel de contexto de cada una (`folio_quill::levels`) y **herramientas de otras apps** por MCP
   (`folio_quill::ext_mcp`, `quill/{conns,apps}.rs`, `ui/QuillApps.kt`): solo servidores con dirección, cada uso con permiso y el secreto en el Keystore.
-- **No está:** Copilot, los programas MCP del ordenador y aprender recuerdos por su cuenta (usa los que ya hay y guarda los que se le piden).
+- **No está:** Copilot ni los programas MCP del ordenador. Aprende recuerdos por su cuenta solo con un modelo de la nube o con la clave del usuario (`quill/learn.rs`), elegido en «Qué usa cada cosa».
 - **Pruebas:** `cargo test -p folio-mobile --test quill` (sin red) y `Pictures.quill` (pantallas). Gemini Nano de verdad solo se puede probar en un
   teléfono que lo tenga: **sin probar**.
 

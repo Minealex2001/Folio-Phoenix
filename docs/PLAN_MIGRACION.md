@@ -1341,7 +1341,7 @@ Por orden de prioridad propuesta. Cada una empieza con su mockup.
 - Hecho: la reunión abierta es contexto de Quill; «Pregunta a Quill sobre esta reunión»; resumen, decisiones,
   acciones y nombres de hablantes escritos por Quill (automático solo con modelo local, a la nube solo con botón);
   «Al resumir» borra el audio de verdad. Detalle y pruebas en `docs/QUILL_ARQUITECTURA.md`.
-- Siguiente (dueño): modelo por función en Ajustes › Quill (memoria solo local). Propuesto y pendiente de su
+- Siguiente (dueño): modelo por función en Ajustes › Quill (memoria solo local; también en la nube desde el 2026-12-29, si se elige y se permite). Propuesto y pendiente de su
   decisión: mejorar la separación de hablantes (banco de pruebas con voces sintéticas, agrupar toda la reunión a la
   vez, regla de hablantes pequeños, pista de asistentes, «Unir con…») y que Quill use servidores MCP de fuera.
 

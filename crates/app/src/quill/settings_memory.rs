@@ -9,7 +9,7 @@ use gpui::{AnyElement, Context, Window, div};
 
 use folio_i18n::tr;
 
-use super::learn::memory_kind;
+use super::learn::{is_local, memory_kind};
 use super::service::QuillHub;
 
 impl QuillHub {
@@ -19,13 +19,11 @@ impl QuillHub {
         if self.nb.is_some() && !self.mem.loaded {
             self.memory_reload(cx);
         }
-        // Memory only learns with a model on this computer («Qué usa cada cosa», Ajustes › Quill › Modelo y proveedor)
-        let desc = if !self.prefs.configured() {
-            tr!("quillset-memset-off")
-        } else if memory_kind(&self.prefs).is_none() {
-            tr!("quillset-memset-no-model")
-        } else {
-            tr!("quillset-memset-learning")
+        let desc = match memory_kind(&self.prefs) {
+            _ if !self.prefs.configured() => tr!("quillset-memset-off"),
+            None => tr!("quillset-memset-no-model"),
+            Some(k) if is_local(k) => tr!("quillset-memset-learning"),
+            Some(k) => tr!("quillset-memset-learning-cloud", name = k.label()),
         };
         let total = self.mem.counts.total;
         let open_desc = if self.nb.is_none() {
@@ -36,6 +34,7 @@ impl QuillHub {
             tr!("quillset-memset-empty")
         } else { tr!("quillset-memset-count", count = total) };
         let switches = self.render_source_switches(&t, "quill-set-mem", cx);
+        let help = self.render_learn_help(&t, "quill-set-mem", cx);
         let closed = self.nb.is_none() || self.locked;
         div()
             .flex()
@@ -68,10 +67,8 @@ impl QuillHub {
                             ),
                     ),
             )
-            // it learns with a model of this computer: not in the browser
-            .children(
-                cfg!(not(target_arch = "wasm32"))
-                    .then(|| SettingsGroup::new().row(SettingsRow::new(tr!("quillset-memset-learn-from")).badge(crate::notebook_prefs::chip()).description(desc).below(div().pt(t.space_1).child(switches)))),
+            .child(
+                SettingsGroup::new().row(SettingsRow::new(tr!("quillset-memset-learn-from")).badge(crate::notebook_prefs::chip()).description(desc).below(div().pt(t.space_1).flex().flex_col().gap(t.space_2).child(switches).children(help))),
             )
             .into_any_element()
     }

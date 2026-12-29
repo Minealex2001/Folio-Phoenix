@@ -305,15 +305,15 @@ impl Onboarding {
             }))
             .into_any_element(),
         ];
-        // Only a model on this computer learns, whatever answers the questions.
+        // With a provider of outside nothing is learnt until it is chosen for it, in Ajustes.
         let local = match self.brain {
             Some(way) => matches!(way, Way::Engine | Way::Server | Way::Fake),
-            None => learn::memory_kind(&p).is_some(),
+            None => learn::memory_kind(&p).is_some_and(learn::is_local),
         };
         let tip = if local {
             parts::tip(t, IconName::Lock, folio_i18n::tr_static!("onb-mem-local"))
         } else {
-            parts::tip(t, IconName::Lock, folio_i18n::tr_static!("onb-mem-remote"))
+            parts::tip(t, IconName::Cloud, folio_i18n::tr_static!("onb-mem-remote"))
         };
         div()
             .flex()

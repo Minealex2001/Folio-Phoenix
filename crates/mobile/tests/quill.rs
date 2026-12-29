@@ -452,8 +452,10 @@ fn the_memory_is_seen_and_mended() {
     assert_eq!(p.nb.quill_memory(String::new(), None).unwrap().total, 1);
     p.nb.quill_memory_delete(vigo.id, true).unwrap();
     assert_eq!(p.nb.quill_memory(String::new(), None).unwrap().total, 2);
-    assert_eq!(p.nb.quill_learns().unwrap(), QuillLearns { chats: true, pages: true, meetings: true });
-    p.nb.set_quill_learns(QuillLearns { chats: true, pages: false, meetings: true }).unwrap();
+    // With nothing chosen for it here, what is seen is what the computers do.
+    let l = p.nb.quill_learns().unwrap();
+    assert!(l.chats && l.pages && l.meetings && l.by.is_none());
+    p.nb.set_quill_learns(true, false, true).unwrap();
     assert!(!p.nb.quill_learns().unwrap().pages);
 }
 
@@ -737,4 +739,52 @@ fn the_city_is_only_a_name_and_is_not_kept() {
     assert_eq!(near.name, "Valencia");
     assert!(city_near(0.0, -140.0).is_none(), "in the middle of the sea");
     assert!(!std::fs::read_to_string(p.dir.path().join("quill.json")).unwrap_or_default().contains("Valencia"));
+}
+
+#[test]
+fn it_learns_only_with_what_is_chosen_for_it() {
+    let p = phone();
+    let now = folio_quill::learning::Timing { chat_idle_ms: 0, page_idle_ms: 0, meeting_settle_ms: 0, ..folio_quill::learning::Timing::CLOUD };
+    p.page("Faro", "El proyecto Faro lo lleva Lucía desde el mes de marzo.");
+    p.model("fake-say:hola");
+    let known = || p.nb.quill_memory(String::new(), None).unwrap().facts;
+    assert!(p.nb.quill_learns().unwrap().by.is_none(), "it does not follow the chat");
+    assert_eq!((p.nb.learn_with(&now), known().len()), (0, 0));
+
+    let says = r#"fake-say:[{"op":"add","text":"Lucía lleva el proyecto Faro.","type":"fact","topic":"faro"}]"#;
+    let pick = TaskPick::Use { provider: "fake".into(), model: says.into() };
+    p.folio.set_quill_task("memory".into(), pick.clone()).unwrap();
+    assert_eq!(p.folio.quill_tasks().into_iter().find(|t| t.id == "memory").unwrap().pick, pick);
+    assert!(p.nb.quill_learns().unwrap().by.is_some());
+    p.nb.set_quill_learns(true, false, true).unwrap();
+    assert_eq!(p.nb.learn_with(&now), 0, "notes are off");
+    p.nb.set_quill_learns(true, true, true).unwrap();
+    assert_eq!(p.nb.quill_learn(false), 0, "it was written just now");
+    assert_eq!(p.nb.learn_with(&now), 1);
+    assert_eq!(known()[0].text, "Lucía lleva el proyecto Faro.");
+    assert_eq!(p.nb.learn_with(&now), 0, "the same is not sent twice");
+
+    // What fails says why and waits.
+    p.folio.set_quill_task("memory".into(), TaskPick::Use { provider: "fake".into(), model: "fake-error-auth".into() }).unwrap();
+    p.page("Reuniones", "Lucía prefiere las reuniones por la mañana.");
+    assert_eq!(p.nb.learn_with(&now), 0);
+    assert!(p.nb.quill_learns().unwrap().trouble.is_some());
+
+    p.folio.set_quill_task("memory".into(), TaskPick::Same).unwrap();
+    assert!(p.nb.quill_learns().unwrap().by.is_none());
+}
+
+/// A provider of the cloud learns only in the notebooks that said yes to it.
+#[test]
+fn each_notebook_says_what_it_learns_from() {
+    let p = phone();
+    let key = uniq();
+    p.folio.quill_use("mistral".into(), None, "small".into(), Some(key)).unwrap();
+    p.folio.set_quill_task("memory".into(), TaskPick::Use { provider: "mistral".into(), model: "small".into() }).unwrap();
+    let l = p.nb.quill_learns().unwrap();
+    assert!(!l.chats && !l.pages && !l.meetings && l.by.is_some_and(|b| b.provider == "mistral"));
+    p.nb.set_quill_learns(true, false, false).unwrap();
+    let l = p.nb.quill_learns().unwrap();
+    assert!(l.chats && !l.pages && !l.meetings);
+    assert!(p.nb.quill_allowed_for("memory".into()).unwrap());
 }

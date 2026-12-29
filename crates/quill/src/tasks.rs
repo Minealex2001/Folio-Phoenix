@@ -51,8 +51,10 @@ impl Task {
         }
     }
 
-    /// Only models that run on this computer.
-    pub fn local_only(self) -> bool {
+    /// It works on its own, without being asked: it never leaves this computer by following the chat's model. A cloud
+    /// model has to be chosen for it (owner, 2026-12-29: «hay PCs que no pueden, que la memoria pueda funcionar
+    /// también en la nube»).
+    pub fn chosen_apart(self) -> bool {
         self == Task::Memory
     }
 

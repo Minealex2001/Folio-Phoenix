@@ -369,6 +369,11 @@ impl Store {
             .optional()?)
     }
 
+    /// How many sources were learnt since `ms`, on any of the user's devices.
+    pub fn quill_learnt_since(&self, ms: i64) -> Result<usize> {
+        Ok(self.conn.query_row("SELECT count(*) FROM quill_learnt WHERE learnt_at >= ?1", params![ms], |r| r.get::<_, i64>(0))? as usize)
+    }
+
     pub fn quill_learnt_set(&mut self, source_kind: &str, source_id: &str, hash: &str) -> Result<()> {
         self.require(Action::QuillData)?;
         self.conn.execute(
@@ -651,6 +656,7 @@ mod tests {
         s.quill_learnt_set("page", "p1", "h1").unwrap();
         s.quill_learnt_set("page", "p1", "h2").unwrap();
         assert_eq!(s.quill_learnt_get("page", "p1").unwrap().as_deref(), Some("h2"));
+        assert_eq!((s.quill_learnt_since(0).unwrap(), s.quill_learnt_since(i64::MAX).unwrap()), (1, 0));
         assert!(s.quill_learnt_forget("page", "p1").unwrap());
 
         let c = QuillNewChange {

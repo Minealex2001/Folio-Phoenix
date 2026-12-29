@@ -57,6 +57,13 @@ class Meanwhile(context: Context, params: WorkerParameters) : CoroutineWorker(co
                 else -> if (i > 20) break
             }
         }
+        // Quill learns, if a model was chosen for it: what other devices learnt is here by now. It goes up before it shuts.
+        val learnt = if (app.taken || isStopped) 0u else withContext(Dispatchers.IO) { runCatching { notebook.quillLearn(true) }.getOrDefault(0u) }
+        if (learnt > 0u) for (i in 0 until 40) {
+            if (app.taken || isStopped) break
+            delay(500)
+            if (i > 2 && app.folio.state().look == SyncLook.DONE) break
+        }
         withContext(app.calls) {
             if (!app.taken) {
                 runCatching {

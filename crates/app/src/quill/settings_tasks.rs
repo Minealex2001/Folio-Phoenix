@@ -1,8 +1,9 @@
 //! «Qué usa cada cosa» (Ajustes › Quill › Modelo y proveedor; owner, 2026-12-15: «reuniones usa la IA en local, el
 //! chat usa bring your own key… incluso más desgranado: resumen, nombres, preguntas, que en cada uno puedas elegir un
-//! modelo si quieres y si no, un botón de aplicar todo a todos… Memoria solo local»). One row per [`Task`] with a
+//! modelo si quieres y si no, un botón de aplicar todo a todos»). One row per [`Task`] with a
 //! picker of the same look as the chat's model chip (`connections.rs`): «Igual que el chat», every connection with its
-//! models and where each one sends, and «No usar». Memory lists only models of this computer. The data is
+//! models and where each one sends, and «No usar». Memory never follows the chat to the cloud: choosing a model there
+//! asks first, because from then on it sends on its own. The data is
 //! `prefs.rs` (`QuillPrefs::tasks`, `task_target`); every job asks `ProviderSetup::for_task`.
 
 use folio_i18n::tr;
@@ -29,8 +30,7 @@ fn target_label(c: &Connection, model: &str) -> String {
     format!("{m} · {name}")
 }
 
-/// The choice as it really applies (a removed connection, a model no longer offered or a cloud model for Memory
-/// show as what they fall back to).
+/// The choice as it really applies (a removed connection or a model no longer offered show as what they fall back to).
 pub fn shown_choice(p: &QuillPrefs, t: Task, engine: &[String]) -> TaskChoice {
     if t == Task::Chat {
         return p.active.clone().map(TaskChoice::Use).unwrap_or(TaskChoice::Off);
@@ -39,13 +39,13 @@ pub fn shown_choice(p: &QuillPrefs, t: Task, engine: &[String]) -> TaskChoice {
     match p.task_choice_with(t, engine) {
         TaskChoice::Off => TaskChoice::Off,
         _ if target.is_none() => {
-            if t.local_only() || !p.configured() {
+            if t.chosen_apart() || !p.configured() {
                 TaskChoice::Off
             } else {
                 TaskChoice::SameAsChat
             }
         }
-        TaskChoice::SameAsChat if t.local_only() => target.map(|(c, m)| TaskChoice::Use(Active { connection: c.id, model: m })).unwrap_or(TaskChoice::Off),
+        TaskChoice::SameAsChat if t.chosen_apart() => target.map(|(c, m)| TaskChoice::Use(Active { connection: c.id, model: m })).unwrap_or(TaskChoice::Off),
         TaskChoice::SameAsChat => TaskChoice::SameAsChat,
         TaskChoice::Use(a) => match target {
             Some((c, m)) if c.id == a.connection && m == a.model => TaskChoice::Use(a),
@@ -65,7 +65,7 @@ impl QuillHub {
         let p = self.prefs.clone();
         let engine = engine_models();
         let mut group = SettingsGroup::new();
-        for task in Task::ALL.into_iter().filter(|t| *t != Task::Memory || cfg!(not(target_arch = "wasm32"))) {
+        for task in Task::ALL.into_iter() {
             let mut row = SettingsRow::new(task.label()).description(task.description()).control(self.task_trigger(task, &p, &engine, t, cx));
             if let Some(below) = self.task_below(task, &p, &engine, t, cx) {
                 row = row.below(below);
@@ -149,9 +149,13 @@ impl QuillHub {
         let target = p.task_target_with(task, engine);
         let choice = shown_choice(p, task, engine);
         let el: AnyElement = if task == Task::Memory {
-            let none = p.local_models(engine).is_empty();
-            let mut col = div().flex().flex_col().gap(t.space_1_5).child(small(tr!("quillset-tasks-memory-local-only")));
-            if none {
+            let far = target.as_ref().map(|(c, _)| effective_kind_of(c)).filter(|k| !super::learn::is_local(*k));
+            let mut col = div().flex().flex_col().gap(t.space_1_5).child(match far {
+                Some(k) => div().flex().items_center().gap(t.space_1).child(Icon::new(IconName::Cloud).size(t.icon_xs).color(t.warning)).child(small(tr!("quillset-tasks-memory-sent", name = k.label()))),
+                None if cfg!(target_arch = "wasm32") => small(tr!("quillui-memory-learns-needs-far")),
+                None => small(tr!("quillset-tasks-memory-local")),
+            });
+            if far.is_none() && cfg!(not(target_arch = "wasm32")) && p.local_models(engine).is_empty() {
                 col = col.child(
                     div()
                         .flex()
@@ -213,11 +217,36 @@ impl QuillHub {
             cx.notify();
             return;
         }
+        if task.chosen_apart()
+            && let TaskChoice::Use(a) = &choice
+            && let Some(c) = self.prefs.connection(&a.connection).filter(|c| !is_local_connection(c))
+        {
+            let kind = effective_kind_of(&c);
+            let m = &self.prefs.memory;
+            let kinds: Vec<_> = super::learn::SOURCES.into_iter().filter(|k| m.wanted(*k)).collect();
+            // (with every source off nothing is sent: turning one on asks)
+            if !kinds.is_empty() && (!self.prefs.has_consent(kind) || kinds.iter().any(|k| m.needs_warning(*k, Some(kind)))) {
+                self.ask_consent_to(kind, Some(c.base_url()), super::service::AfterConsent::Learn { model: Some(a.clone()), kinds }, cx);
+                return;
+            }
+        }
+        self.put_task(task, choice, cx);
+    }
+
+    /// The user let `kind` learn from `kinds` in this notebook, with `model` if they were choosing it.
+    pub(crate) fn learn_agreed(&mut self, kind: ProviderKind, model: Option<Active>, kinds: Vec<folio_quill::memory::MemorySourceKind>, cx: &mut Context<Self>) {
+        self.change_prefs(|p| kinds.into_iter().for_each(|k| p.memory.set(k, true, Some(kind))), cx);
+        if let Some(a) = model {
+            self.put_task(Task::Memory, TaskChoice::Use(a), cx);
+        }
+    }
+
+    fn put_task(&mut self, task: Task, choice: TaskChoice, cx: &mut Context<Self>) {
         let mut ok = false;
         let c2 = choice.clone();
         self.change_prefs(|p| ok = p.set_task(task, c2), cx);
         if !ok {
-            cx.emit(QuillEvent::Toast { message: tr!("quillset-tasks-memory-local-error"), error: true });
+            cx.emit(QuillEvent::Toast { message: tr!("quillset-tasks-gone"), error: true });
             return;
         }
         self.conns.task_epoch += 1;
@@ -266,10 +295,7 @@ impl QuillHub {
         let engine = engine_models();
         let chosen = shown_choice(&p, task, &engine);
         let epoch = self.conns.task_epoch;
-        let mut groups = chip_groups(&p, &engine, &self.conns.servers);
-        if task.local_only() {
-            groups.retain(|g| p.connection(&g.connection).is_some_and(|c| is_local_connection(&c)));
-        }
+        let groups = chip_groups(&p, &engine, &self.conns.servers);
         let row = |id: String, on: bool| {
             folio_ui::tap(SharedString::from(id))
                 .flex()
@@ -286,7 +312,7 @@ impl QuillHub {
         };
         let check = |on: bool, id: String| on.then(|| fade_in(div().flex_none().child(Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)), replay_id(id, epoch), t));
         let mut list = div().id("quill-task-list").flex().flex_col().max_h(px(360.)).overflow_y_scroll();
-        if task != Task::Chat && !task.local_only() {
+        if task != Task::Chat && !task.chosen_apart() {
             let on = chosen == TaskChoice::SameAsChat;
             let now = p.task_target_with(Task::Chat, &engine).map(|(c, m)| target_label(&c, &m)).unwrap_or_else(|| tr!("quillset-tasks-no-model-lower"));
             list = list.child(
@@ -299,11 +325,7 @@ impl QuillHub {
             );
         }
         if groups.is_empty() {
-            list = list.child(div().px(t.space_2).py(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child(if task.local_only() {
-                tr!("quillset-tasks-needs-local-none")
-            } else {
-                tr!("quillset-conn-none")
-            }));
+            list = list.child(div().px(t.space_2).py(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child(tr!("quillset-conn-none")));
         }
         for (gi, g) in groups.into_iter().enumerate() {
             let local = p.connection(&g.connection).is_some_and(|c| is_local_connection(&c));
@@ -346,10 +368,10 @@ impl QuillHub {
             );
         }
         let mut card = Popover::new().width(px(340.)).padding(t.space_1).child(list);
-        if task.local_only() {
-            card = card.child(div().px(t.space_2).pt(t.space_1).pb(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-tasks-local-only")));
+        if task.chosen_apart() {
+            card = card.child(div().px(t.space_2).pt(t.space_1).pb(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child(tr!("quillset-tasks-memory-menu")));
         }
-        if p.local_models(&engine).is_empty() && task.local_only() {
+        if p.local_models(&engine).is_empty() && task.chosen_apart() {
             card = card.child(
                 folio_ui::tap("quill-task-menu-add")
                     .flex()

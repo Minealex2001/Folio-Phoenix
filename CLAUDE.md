@@ -423,7 +423,8 @@ Decidido por el dueño (2026-12-10):
   `quill/prices.rs`). Consumo por conexión en Ajustes › Quill › Consumo (`usage.rs`, `settings_usage.rs`): sin consumo
   por mensaje y sin «Poner a cero». Copilot, con `/context` y `/usage` (sin probar con el CLI real).
 - Modelo por función (2026-12-15, `quill/settings_tasks.rs`, `prefs::Task`, `ProviderSetup::for_task`): chat, editor,
-  resumen, nombres y preguntas de reunión eligen modelo; la memoria solo admite modelos de este equipo.
+  resumen, nombres y preguntas de reunión eligen modelo. **La memoria también puede ir a la nube** (dueño, 2026-12-29: «hay
+  PCs que no pueden»): nunca siguiendo al chat, solo si se elige para ella y se permite en cada libreta, por fuente; con tope diario y espera tras un fallo (`quill/learn.rs`). También en el móvil y la web (dueño, 2026-12-29), donde solo se puede así; lo común, en `folio_quill::learning`.
 - **Quill y la web** (2026-12-16, detalle en el plan, «Quill y la web… Hecho»): crate `crates/web` (`folio-web`: descarga
   sin direcciones locales, artículo a Markdown, búsqueda, catálogos de buscadores). Solo buscadores con API oficial y la
   clave del usuario; nunca leer páginas de resultados de Google, Bing… «Buscar en …» abre el navegador con el buscador

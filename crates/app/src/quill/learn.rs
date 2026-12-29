@@ -4,9 +4,8 @@
 //! `folio_quill::memory::learn` (the store is touched only in short jobs through the notebook's writer, never
 //! while the model runs):
 //! - **chats**: a stored conversation idle for 5 minutes, or the one the user just left (another conversation,
-//!   a new one, closing the notebook). Temporary chats are never stored, so never learnt. A chat answered by a
-//!   cloud provider is learnt only by that same provider (or by a model on this computer).
-//! - **notes**: a page not edited for 10 minutes. `quill_learnt` keeps the hash of what was learnt, so an
+//!   a new one, closing the notebook). Temporary chats are never stored, so never learnt.
+//! - **notes**: a page not edited for 10 minutes (half an hour with a cloud model). `quill_learnt` keeps the hash of what was learnt, so an
 //!   unchanged page is not sent again. Meeting blocks are left out of a page (they are learnt as meetings).
 //! - **meetings**: a `meeting_note` block whose transcript is finished (`meetingNoteDurationMs` set, text
 //!   present) and whose page has been quiet for 2 minutes (the speakers may still be relabelled after stopping).
@@ -15,11 +14,16 @@
 //! not send years of notes to a model at once. Nothing runs while a meeting records, with Quill off, without
 //! a model, or while the computer is busy with something else (`crate::pc_load`: a game, a render, a program at full
 //! screen…): then the pass in progress is cancelled (it is repeated later), Folio's engine lets go of the graphics
-//! card, and learning goes on once the computer has been calm for a while. Per-source switches live in Quill's preferences ([`MemoryPrefs`]); with a cloud provider, notes and
-//! meetings stay off until the user accepts that their text goes to that provider (accepted per provider).
+//! card, and learning goes on once the computer has been calm for a while. Per-source switches live in Quill's preferences ([`MemoryPrefs`]); the user accepts,
+//! per notebook, source and provider, before anything is sent to a cloud one.
+//!
+//! **With a cloud model** (owner, 2026-12-29: «hay PCs que no pueden, que la memoria pueda funcionar también en la
+//! nube»; chosen for Memory in «Qué usa cada cosa», never by following the chat) every request costs money and none
+//! of them loads the computer. So it does not wait for a busy computer, learns at most [`CLOUD_PER_DAY`] sources a
+//! day, and after a failure (no credit, no network, a bad key…) it says why and waits [`CLOUD_HOLD`].
 //!
 //! Nothing with notebook text is logged: only counts, sizes, ids and source kinds. The log says why a look learnt
-//! nothing (switch off, no local model, nothing due) at `debug`, and why a pass failed (with the provider's detail).
+//! nothing (switch off, no model, nothing due) at `debug`, and why a pass failed (with the provider's detail).
 //!
 //! Debug-only test hook: `FOLIO_QUILL_LEARN_FAST=1` shortens the waits to seconds (chat 5 s, note 10 s,
 //! meeting 2 s, a look every 2 s). With `FOLIO_QUILL_FAKE` the model is a deterministic stand-in
@@ -27,7 +31,7 @@
 //! each of its answers takes (300 ms by default; cancelling cuts it short).
 
 use folio_i18n::tr;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -35,7 +39,9 @@ use web_time::Duration;
 
 use anyhow::anyhow;
 use folio_llm::{CancelToken, ChatDone, ChatEvent, ChatProvider, ChatRequest, Egress, ErrorKind, LlmError, ProviderKind, Role};
-use folio_quill::memory::{self, LearnReport, LearnSource, MemorySourceKind, StoreAccess};
+use folio_quill::learning::{CLOUD_HOLD, MAX_PER_LOOK, Sched, Timing, left_today, scan, source_for, stops_all};
+pub use folio_quill::learning::{MemoryPrefs, SOURCES, is_local, meeting_finished};
+use folio_quill::memory::{self, LearnReport, MemorySourceKind, StoreAccess};
 use folio_store::Store;
 use folio_ui::motion::{replay_id, slide_in, Edge};
 use folio_ui::prelude::*;
@@ -53,104 +59,17 @@ use crate::opener::open_reader;
 use crate::writer::WriterHandle;
 
 const WAIT: Duration = Duration::from_secs(30);
-/// Sources learnt at most in one look (the rest wait for the next one).
-const MAX_PER_LOOK: usize = 4;
-/// A page shorter than this has nothing to learn.
-const MIN_PAGE_CHARS: usize = 40;
+const IN_PAGE: bool = cfg!(target_arch = "wasm32");
 
-// ------------------------------------------------------------------ preferences
-
-/// The memory switches of Ajustes › Quill and Quill › Memoria (kept in `quill.json`, key `memory`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct MemoryPrefs {
-    /// Learn from chats (with the provider that already saw each chat).
-    pub chats: bool,
-    /// Learn from notes. With a cloud provider it also needs that provider in `cloud_pages`.
-    pub pages: bool,
-    /// Learn from meetings. With a cloud provider it also needs that provider in `cloud_meetings`.
-    pub meetings: bool,
-    /// Cloud providers (ids) the user accepted to send notes to, after the warning.
-    pub cloud_pages: Vec<String>,
-    /// The same for meeting transcripts.
-    pub cloud_meetings: Vec<String>,
-}
-
-impl Default for MemoryPrefs {
-    fn default() -> Self {
-        Self { chats: true, pages: true, meetings: true, cloud_pages: Vec::new(), cloud_meetings: Vec::new() }
+/// The waits for the model in use: with a cloud one ([`Timing::CLOUD`]), or on this computer.
+fn timing_of(cloud: bool) -> Timing {
+    if super::service::debug_env("FOLIO_QUILL_LEARN_FAST").is_some_and(|v| v.trim() != "0") {
+        Timing::FAST
+    } else if cloud {
+        Timing::CLOUD
+    } else {
+        Timing::NORMAL
     }
-}
-
-impl MemoryPrefs {
-    pub fn from_json(v: Option<&Value>) -> Self {
-        let d = Self::default();
-        let Some(v) = v else { return d };
-        let b = |k: &str, def: bool| v.get(k).and_then(Value::as_bool).unwrap_or(def);
-        let list = |k: &str| v.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-        Self { chats: b("chats", d.chats), pages: b("pages", d.pages), meetings: b("meetings", d.meetings), cloud_pages: list("cloudPages"), cloud_meetings: list("cloudMeetings") }
-    }
-
-    pub fn to_json(&self) -> Value {
-        json!({"chats": self.chats, "pages": self.pages, "meetings": self.meetings, "cloudPages": self.cloud_pages, "cloudMeetings": self.cloud_meetings})
-    }
-
-    fn cloud_list(&self, kind: MemorySourceKind) -> Option<&Vec<String>> {
-        match kind {
-            MemorySourceKind::Chat => None,
-            MemorySourceKind::Page => Some(&self.cloud_pages),
-            MemorySourceKind::Meeting => Some(&self.cloud_meetings),
-        }
-    }
-
-    /// The switch as the user left it (whatever the provider).
-    pub fn wanted(&self, kind: MemorySourceKind) -> bool {
-        match kind {
-            MemorySourceKind::Chat => self.chats,
-            MemorySourceKind::Page => self.pages,
-            MemorySourceKind::Meeting => self.meetings,
-        }
-    }
-
-    /// Whether Quill learns from `kind` with `provider` (the effective one; `None`: no model, never).
-    pub fn source_on(&self, kind: MemorySourceKind, provider: Option<ProviderKind>) -> bool {
-        let Some(p) = provider else { return false };
-        self.wanted(kind) && !self.needs_warning(kind, Some(p))
-    }
-
-    /// Turning `kind` on with `provider` first needs the «sale del equipo» warning.
-    pub fn needs_warning(&self, kind: MemorySourceKind, provider: Option<ProviderKind>) -> bool {
-        match (self.cloud_list(kind), provider) {
-            (Some(list), Some(p)) => !is_local(p) && !list.iter().any(|x| x == p.id()),
-            _ => false,
-        }
-    }
-
-    /// Switch `kind` on or off with `provider`. On with a cloud provider records that it was accepted (call it
-    /// after the warning); off forgets that acceptance.
-    pub fn set(&mut self, kind: MemorySourceKind, on: bool, provider: Option<ProviderKind>) {
-        match kind {
-            MemorySourceKind::Chat => self.chats = on,
-            MemorySourceKind::Page => self.pages = on,
-            MemorySourceKind::Meeting => self.meetings = on,
-        }
-        let cloud = provider.filter(|p| !is_local(*p));
-        let list = match kind {
-            MemorySourceKind::Chat => return,
-            MemorySourceKind::Page => &mut self.cloud_pages,
-            MemorySourceKind::Meeting => &mut self.cloud_meetings,
-        };
-        if let Some(p) = cloud {
-            list.retain(|x| x != p.id());
-            if on {
-                list.push(p.id().to_string());
-            }
-        }
-    }
-}
-
-/// A provider that runs on this computer (Folio's engine, Ollama, LM Studio, the test stand-in).
-pub fn is_local(kind: ProviderKind) -> bool {
-    !super::service::needs_consent(kind)
 }
 
 /// The provider really in use (the debug stand-in may be playing a cloud one).
@@ -169,170 +88,9 @@ pub fn task_kind(p: &QuillPrefs, task: super::prefs::Task) -> Option<ProviderKin
     p.task_target(task).map(|(c, _)| super::prefs::effective_kind_of(&c))
 }
 
-/// The provider memory learns with: always one on this computer (`None`: «No aprender» or none there).
+/// The provider memory learns with (`None`: «No aprender», or no model on this computer and none chosen in the cloud).
 pub fn memory_kind(p: &QuillPrefs) -> Option<ProviderKind> {
     task_kind(p, super::prefs::Task::Memory)
-}
-
-// ------------------------------------------------------------------ timing (pure, tested)
-
-/// The waits of the scheduler.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Timing {
-    pub chat_idle_ms: i64,
-    pub page_idle_ms: i64,
-    pub meeting_settle_ms: i64,
-    /// A source changed on another device waits this long here.
-    pub elsewhere_ms: i64,
-    /// Sources last edited before `now - lookback_ms` are not looked at.
-    pub lookback_ms: i64,
-    pub tick: Duration,
-}
-
-impl Timing {
-    pub const NORMAL: Timing = Timing { chat_idle_ms: 5 * 60_000, page_idle_ms: 10 * 60_000, meeting_settle_ms: 2 * 60_000, elsewhere_ms: 30 * 60_000, lookback_ms: 3 * 86_400_000, tick: Duration::from_secs(30) };
-    pub const FAST: Timing = Timing { chat_idle_ms: 5_000, page_idle_ms: 10_000, meeting_settle_ms: 2_000, elsewhere_ms: 30_000, lookback_ms: 3 * 86_400_000, tick: Duration::from_secs(2) };
-
-    pub fn current() -> Timing {
-        if super::service::debug_env("FOLIO_QUILL_LEARN_FAST").is_some_and(|v| v.trim() != "0") { Self::FAST } else { Self::NORMAL }
-    }
-}
-
-/// A source that may be learnt: its kind, id, title and the time of its last change.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Candidate {
-    pub kind: MemorySourceKind,
-    pub id: String,
-    pub label: String,
-    pub stamp: i64,
-    /// The page a meeting is in.
-    pub page: Option<String>,
-}
-
-/// Whether a source changed at `stamp` is ready at `now`. `left`: the user left that conversation.
-pub fn is_due(kind: MemorySourceKind, stamp: i64, now: i64, left: bool, t: &Timing) -> bool {
-    if now - stamp > t.lookback_ms {
-        return false;
-    }
-    let quiet = now - stamp;
-    match kind {
-        MemorySourceKind::Chat => left || quiet >= t.chat_idle_ms,
-        MemorySourceKind::Page => quiet >= t.page_idle_ms,
-        MemorySourceKind::Meeting => quiet >= t.meeting_settle_ms,
-    }
-}
-
-/// What the scheduler remembers between looks (in memory only: `quill_learnt` is the lasting record).
-#[derive(Default, Debug)]
-pub struct Sched {
-    /// The stamp each source had when it was last tried.
-    attempted: HashMap<(MemorySourceKind, String), i64>,
-    /// Conversations the user left since the last look.
-    left: HashSet<String>,
-    /// Sources another device changed, and until when they wait: that device learns them first, and what it learnt
-    /// comes too.
-    elsewhere: HashMap<String, i64>,
-}
-
-impl Sched {
-    /// Changed on another device (page or conversation ids), seen now.
-    pub fn changed_elsewhere(&mut self, ids: impl IntoIterator<Item = String>, now: i64, t: &Timing) {
-        self.elsewhere.retain(|_, until| *until > now);
-        self.elsewhere.extend(ids.into_iter().map(|id| (id, now + t.elsewhere_ms)));
-    }
-
-    pub fn leave(&mut self, conv: String) {
-        self.left.insert(conv);
-    }
-
-    /// The candidates to learn now, oldest change first: due, switched on, and not tried at this stamp.
-    pub fn pick(&self, cands: Vec<Candidate>, now: i64, t: &Timing, on: impl Fn(MemorySourceKind) -> bool) -> Vec<Candidate> {
-        let mut v: Vec<Candidate> = cands
-            .into_iter()
-            .filter(|c| on(c.kind))
-            .filter(|c| self.attempted.get(&(c.kind, c.id.clone())) != Some(&c.stamp))
-            .filter(|c| ![Some(&c.id), c.page.as_ref()].into_iter().flatten().any(|id| self.elsewhere.get(id).is_some_and(|until| *until > now)))
-            .filter(|c| is_due(c.kind, c.stamp, now, c.kind == MemorySourceKind::Chat && self.left.contains(&c.id), t))
-            .collect();
-        v.sort_by_key(|c| c.stamp);
-        v
-    }
-
-    pub fn tried(&mut self, c: &Candidate) {
-        self.attempted.insert((c.kind, c.id.clone()), c.stamp);
-        if c.kind == MemorySourceKind::Chat {
-            self.left.remove(&c.id);
-        }
-    }
-
-    /// Try it again next time (the attempt was cancelled).
-    pub fn untry(&mut self, c: &Candidate) {
-        self.attempted.remove(&(c.kind, c.id.clone()));
-    }
-}
-
-// ------------------------------------------------------------------ sources (blocking, on the learner's thread)
-
-/// A finished meeting: transcript written and its length known.
-pub fn meeting_finished(b: &folio_core::Block) -> bool {
-    b.extra.get("meetingNoteDurationMs").is_some_and(|v| !v.is_null()) && !b.text.trim().is_empty()
-}
-
-fn scan(store: &Store, now: i64, t: &Timing) -> anyhow::Result<Vec<Candidate>> {
-    let mut out = Vec::new();
-    let since = now - t.lookback_ms;
-    for c in store.quill_list_conversations(Some("chat"), 200)? {
-        if c.updated_at >= since {
-            out.push(Candidate { kind: MemorySourceKind::Chat, id: c.id, label: c.title, stamp: c.updated_at, page: None });
-        }
-    }
-    for p in store.recent_pages(300)? {
-        if p.last_edit_ms < since {
-            break;
-        }
-        out.push(Candidate { kind: MemorySourceKind::Page, id: p.page_id, label: p.title, stamp: p.last_edit_ms, page: None });
-    }
-    for m in store.meeting_blocks()? {
-        let stamp = m.page_edited_ms.unwrap_or(0);
-        if stamp >= since && meeting_finished(&m.block) {
-            let title = m.block.extra.get("meetingNoteTitle").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string).unwrap_or(m.page_title);
-            out.push(Candidate { kind: MemorySourceKind::Meeting, id: m.block.id, label: title, stamp, page: Some(m.page_id) });
-        }
-    }
-    Ok(out)
-}
-
-/// The conversation as `User: …` / `Quill: …` lines. `None` when it is empty or when a cloud provider other
-/// than `current` answered part of it (only the provider that already saw a chat learns from it).
-pub fn chat_text(msgs: &[folio_store::QuillMessage], current: ProviderKind) -> Option<String> {
-    if !is_local(current) && msgs.iter().filter(|m| m.role == "assistant").any(|m| m.provider.as_deref() != Some(current.id())) {
-        return None;
-    }
-    // Answers grounded with Google Search may only stay in the user's chat history (Gemini API terms): neither
-    // they nor their question are learnt.
-    let grounded = |m: &folio_store::QuillMessage| m.extra.get("acts").and_then(|a| a.get("web")).and_then(|w| w.get("grounded")).and_then(serde_json::Value::as_bool).unwrap_or(false);
-    let skip: Vec<bool> = (0..msgs.len()).map(|i| grounded(&msgs[i]) || (msgs[i].role == "user" && msgs.get(i + 1).is_some_and(grounded))).collect();
-    let mut out = String::new();
-    for m in msgs.iter().enumerate().filter(|(i, m)| m.status == folio_store::QUILL_MSG_DONE && !skip[*i]).map(|(_, m)| m) {
-        // labels for the model (English, like the prompt); the messages keep their own language
-        let who = if m.role == "user" { "User" } else { "Quill" };
-        out.push_str(&format!("{who}: {}\n", m.text.trim()));
-    }
-    (!out.trim().is_empty()).then_some(out)
-}
-
-fn source_for(store: &Store, c: &Candidate, current: ProviderKind) -> anyhow::Result<Option<LearnSource>> {
-    let text = match c.kind {
-        MemorySourceKind::Chat => chat_text(&store.quill_messages(&c.id)?, current),
-        MemorySourceKind::Page => store.quill_page_source(&c.id)?.filter(|p| !p.trashed).and_then(|p| {
-            let body: Vec<String> =
-                p.blocks.iter().filter(|b| b.kind != "meeting_note").map(folio_quill::read_tools::block_readable).filter(|s| !s.trim().is_empty()).collect();
-            let text = format!("{}\n{}", p.title.trim(), body.join("\n"));
-            (text.trim().chars().count() >= MIN_PAGE_CHARS).then_some(text)
-        }),
-        MemorySourceKind::Meeting => store.meeting_blocks()?.into_iter().find(|m| m.block.id == c.id).map(|m| m.block.text),
-    };
-    Ok(text.map(|text| LearnSource { kind: c.kind, id: c.id.clone(), label: c.label.clone(), text }))
 }
 
 /// `StoreAccess` through the notebook's writer: each step is one short job (the editor's saves go between).
@@ -389,18 +147,23 @@ impl ChatProvider for FakeExtractor {
         "fake"
     }
     fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
-        // `FOLIO_QUILL_FAKE_LEARN_MS` (debug): a slower pass, to see «aprendiendo» and cancel one halfway.
-        let ms = super::service::debug_env("FOLIO_QUILL_FAKE_LEARN_MS").and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(300);
-        let t0 = std::time::Instant::now();
-        while t0.elapsed() < Duration::from_millis(ms) && !cancel.is_cancelled() {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        if cancel.is_cancelled() {
-            return Err(LlmError::cancelled());
-        }
-        let user = req.messages.iter().rev().find(|m| m.role == Role::User).map(|m| m.content.as_str()).unwrap_or("");
-        on_event(ChatEvent::Token(Self::answer_for(user)));
-        Ok(ChatDone::default())
+        folio_llm::now(self.chat_later(req, cancel, on_event))
+    }
+    fn chat_later<'a>(&'a self, req: &'a ChatRequest, cancel: &'a CancelToken, on_event: &'a mut dyn FnMut(ChatEvent)) -> folio_llm::Later<'a, ChatDone> {
+        Box::pin(async move {
+            // `FOLIO_QUILL_FAKE_LEARN_MS` (debug): a slower pass, to see «aprendiendo» and cancel one halfway.
+            let ms = super::service::debug_env("FOLIO_QUILL_FAKE_LEARN_MS").and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(300);
+            let t0 = web_time::Instant::now();
+            while t0.elapsed() < Duration::from_millis(ms) && !cancel.is_cancelled() {
+                crate::threads::pause(Duration::from_millis(50)).await;
+            }
+            if cancel.is_cancelled() {
+                return Err(LlmError::cancelled());
+            }
+            let user = req.messages.iter().rev().find(|m| m.role == Role::User).map(|m| m.content.as_str()).unwrap_or("");
+            on_event(ChatEvent::Token(Self::answer_for(user)));
+            Ok(ChatDone::default())
+        })
     }
     fn list_models(&self) -> Result<Vec<String>, LlmError> {
         Ok(vec!["fake".into()])
@@ -430,10 +193,16 @@ pub struct LearnConfig {
     pub embed: bool,
 }
 
-/// The config for these preferences (`None`: Quill off or without a model: nothing is learnt).
+/// In this notebook the user let `kind` have what Quill learns from (a model on this computer needs no permission).
+fn accepted(p: &QuillPrefs, kind: ProviderKind) -> bool {
+    is_local(kind) || (p.has_consent(kind) && p.memory.sources(kind).next().is_some())
+}
+
+/// The config for these preferences (`None`: Quill off, without a model, or with one in the cloud the user has not
+/// accepted in this notebook: nothing is learnt).
 pub fn learn_config(p: &QuillPrefs) -> Option<LearnConfig> {
     let task = super::prefs::Task::Memory;
-    let kind = task_kind(p, task).filter(|k| is_local(*k))?;
+    let kind = task_kind(p, task).filter(|k| accepted(p, *k))?;
     Some(LearnConfig { setup: ProviderSetup::for_task(p, task)?, kind, mem: p.memory.clone(), embed: p.local_embeddings })
 }
 
@@ -442,7 +211,7 @@ pub fn why_not_learning(p: &QuillPrefs) -> &'static str {
     let task = super::prefs::Task::Memory;
     match task_kind(p, task) {
         None => "the Memory task has no model (Don't learn, or no provider)",
-        Some(k) if !is_local(k) => "the memory model is not on this computer (memory only learns with local models)",
+        Some(k) if !accepted(p, k) => "the memory model is in the cloud and is not accepted in this notebook",
         Some(_) if ProviderSetup::for_task(p, task).is_none() => "could not resolve the memory model connection",
         Some(_) => "none",
     }
@@ -462,6 +231,8 @@ pub struct Learnt {
 enum LearnMsg {
     Busy(bool),
     Learnt(Learnt),
+    /// The cloud model could not be asked (why, for the user), or it answers again.
+    Trouble(Option<String>),
     /// The computer became busy with something else, or calm again (`crate::pc_load`).
     Pc(Option<crate::pc_load::Busy>),
 }
@@ -476,6 +247,8 @@ struct SharedState {
     elsewhere: Vec<String>,
     cancel: Option<CancelToken>,
     wake: bool,
+    /// The model or its permission changed: a wait after a failure is over.
+    fresh: bool,
 }
 
 struct Shared {
@@ -525,6 +298,8 @@ pub struct Learner {
     pub pc_known: bool,
     /// Learning right now (Ajustes and the memory screen say so).
     pub busy: bool,
+    /// Why the cloud model could not be asked the last time.
+    pub trouble: Option<String>,
     /// Per conversation, what was learnt from it in this session.
     pub notices: HashMap<String, LearnNotice>,
     /// Learnt from somewhere else (another chat, a note, a meeting) since the user last saw it: shown under the
@@ -544,6 +319,7 @@ impl Learner {
         self.pc_known = false;
         self.db = None;
         self.busy = false;
+        self.trouble = None;
     }
 
     /// Heavy background work (the index's vectors) waits: the computer is busy, or its first reading is still to
@@ -568,7 +344,7 @@ impl QuillHub {
     /// Hook (service.rs: after the notebook, the preferences or the recording state changed): start, update or
     /// stop the learner to match.
     pub(crate) fn learn_sync(&mut self, cx: &mut Context<Self>) {
-        let want = self.nb.clone().filter(|_| self.prefs.enabled && !self.locked && cfg!(not(target_arch = "wasm32"))); // only models of this computer learn
+        let want = self.nb.clone().filter(|_| self.prefs.enabled && !self.locked);
         let Some(nb) = want else {
             self.learner.stop();
             self.learner.notices.clear();
@@ -580,15 +356,17 @@ impl QuillHub {
             self.learner.stop();
             self.learner.notices.clear();
             self.learner.elsewhere = None;
-            let shared = Arc::new(Shared { stop: AtomicBool::new(false), recording: AtomicBool::new(self.recording), pc_busy: AtomicBool::new(false), pc_known: AtomicBool::new(false), state: Mutex::new(SharedState::default()) });
+            let shared = Arc::new(Shared { stop: AtomicBool::new(false), recording: AtomicBool::new(self.recording), pc_busy: AtomicBool::new(false), pc_known: AtomicBool::new(IN_PAGE), state: Mutex::new(SharedState::default()) });
             let (tx, mut rx) = unbounded::<LearnMsg>();
             let engine = self.engine.handle();
             let (eng_w, tx_w) = (engine.clone(), tx.clone());
-            self.learner.pc_watch = Some(crate::pc_load::Watcher::start(Arc::new(move || eng_w.working()), move |b| {
+            // (a page cannot know how busy the computer is, nor makes vectors)
+            self.learner.pc_known = IN_PAGE;
+            self.learner.pc_watch = (!IN_PAGE).then(|| crate::pc_load::Watcher::start(Arc::new(move || eng_w.working()), move |b| {
                 let _ = tx_w.unbounded_send(LearnMsg::Pc(b));
             }));
             let (s2, db, writer) = (shared.clone(), nb.db.clone(), nb.writer.clone());
-            crate::threads::Builder::new().name("folio-quill-learn".into()).spawn(move || learn_loop(db, writer, engine, s2, tx)).ok();
+            crate::threads::job("folio-quill-learn", move || learn_loop(db, writer, engine, s2, tx));
             let task = cx.spawn(async move |this, cx| {
                 while let Some(msg) = rx.next().await {
                     if this.update(cx, |this, cx| this.on_learn_msg(msg, cx)).is_err() {
@@ -600,7 +378,7 @@ impl QuillHub {
             self.learner.shared = Some(shared);
             self.learner.task = Some(task);
             // The index's vectors wait for the first reading too.
-            self.pc_pause_index(true);
+            self.pc_pause_index(!IN_PAGE);
         }
         if let Some(s) = &self.learner.shared {
             let was = s.recording.swap(self.recording, Ordering::SeqCst);
@@ -624,8 +402,25 @@ impl QuillHub {
             {
                 c.cancel();
             }
+            // Another model, or another permission: what failed before says nothing of it.
+            let same = |a: &LearnConfig, b: &LearnConfig| a.setup.key.id == b.setup.key.id && a.setup.model == b.setup.model && a.setup.cloud == b.setup.cloud;
+            if !matches!((&st.config, &cfg), (Some(a), Some(b)) if same(a, b)) {
+                self.learner.trouble = None;
+                st.fresh = true;
+            }
+            // A source switched off: what was being read stops being sent (the rest is looked at again).
+            if st.config.as_ref().zip(cfg.as_ref()).is_some_and(|(a, b)| a.mem != b.mem)
+                && let Some(c) = st.cancel.take()
+            {
+                c.cancel();
+            }
             st.config = cfg;
         }
+    }
+
+    /// Learning waits because the computer is busy (a cloud model does not).
+    pub(crate) fn learn_paused(&self) -> bool {
+        self.learner.pc_busy.is_some() && memory_kind(&self.prefs).is_none_or(is_local)
     }
 
     /// Hook (service.rs `new_chat` / `open_conv`): the user leaves the conversation on screen; it is learnt at
@@ -655,6 +450,12 @@ impl QuillHub {
                     cx.emit(super::service::QuillEvent::LearnStatus);
                 }
             }
+            LearnMsg::Trouble(why) => {
+                if self.learner.trouble != why {
+                    self.learner.trouble = why;
+                    cx.emit(super::service::QuillEvent::LearnStatus);
+                }
+            }
             LearnMsg::Pc(b) => {
                 self.learner.pc_busy = b;
                 self.learner.pc_known = true;
@@ -662,7 +463,7 @@ impl QuillHub {
                 if let Some(s) = &self.learner.shared {
                     s.pc_busy.store(b.is_some(), Ordering::SeqCst);
                     s.pc_known.store(true, Ordering::SeqCst);
-                    if b.is_some() {
+                    if b.is_some() && memory_kind(&self.prefs).is_none_or(is_local) {
                         s.cancel_running();
                     }
                 }
@@ -780,9 +581,11 @@ fn now_ms() -> i64 {
     web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: Arc<Shared>, tx: UnboundedSender<LearnMsg>) {
-    let timing = Timing::current();
+async fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: Arc<Shared>, tx: UnboundedSender<LearnMsg>) {
+    let mut timing = timing_of(false);
     let mut sched = Sched::default();
+    // A cloud model failed: nothing is asked of it until then.
+    let mut hold: Option<web_time::Instant> = None;
     let send = |m: LearnMsg| {
         let _ = tx.unbounded_send(m);
     };
@@ -796,7 +599,7 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
             if std::mem::take(&mut shared.lock().wake) {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(200));
+            crate::threads::pause(Duration::from_millis(200)).await;
             waited += Duration::from_millis(200);
         }
         if shared.stop.load(Ordering::SeqCst) {
@@ -808,8 +611,13 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
             if !elsewhere.is_empty() {
                 sched.changed_elsewhere(elsewhere, crate::diag::now_ms(), &timing);
             }
+            if std::mem::take(&mut st.fresh) {
+                hold = None;
+            }
             (st.config.clone(), std::mem::take(&mut st.left))
         };
+        let cloud = cfg.as_ref().is_some_and(|c| !is_local(c.kind));
+        timing = timing_of(cloud);
         for c in left {
             sched.leave(c);
         }
@@ -817,17 +625,28 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
             crate::diag::debug("quill: memory: not learning now, a meeting is recording", &[]);
             continue;
         }
-        if !shared.pc_known.load(Ordering::SeqCst) {
+        if !cloud && !shared.pc_known.load(Ordering::SeqCst) {
             crate::diag::debug("quill: memory: waiting for the first reading of how busy the computer is", &[]);
             continue;
         }
-        if shared.pc_busy.load(Ordering::SeqCst) {
+        if !cloud && shared.pc_busy.load(Ordering::SeqCst) {
             crate::diag::debug("quill: memory: not learning now, the computer is busy with something else", &[]);
             continue;
         }
         let Some(cfg) = cfg else {
             crate::diag::debug("quill: memory: not learning, no configuration", &[("reason", crate::diag::text(shared.lock().why_off))]);
             continue;
+        };
+        if hold.is_some_and(|until| web_time::Instant::now() < until) {
+            crate::diag::debug("quill: memory: waiting after a failure of the cloud model", &[]);
+            continue;
+        }
+        // What a cloud model failed with stops everything for a while: the next source would fail too, and may cost.
+        let failed = |e: &LlmError| {
+            cloud.then(|| {
+                send(LearnMsg::Trouble(Some(e.message.clone())));
+                web_time::Instant::now() + CLOUD_HOLD
+            })
         };
         // Memories from before classes existed (or added by hand): give them a class and a topic, a batch per look,
         // so the profile is right (memory::profile).
@@ -837,22 +656,31 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
             let t_class = web_time::Instant::now();
             match make_provider(&cfg.setup, &engine, &cancel) {
                 Ok(p) => {
-                    match memory::classify_pending(&WriterAccess(writer.clone()), p.as_ref(), &cancel) {
+                    match memory::classify_pending_later(&WriterAccess(writer.clone()), p.as_ref(), &cancel).await {
                         Ok(n) => crate::diag::info("quill: memories classified", &[("n", (n as u64).into()), ("model", crate::diag::text(&cfg.setup.model)), ("ms", crate::diag::since(t_class))]),
                         Err(e) if e.kind == ErrorKind::Cancelled => crate::diag::debug("quill: classifying memories cancelled", &[]),
-                        Err(e) => crate::diag::warn(
-                            "quill: classifying memories failed",
-                            &[("kind", super::service::error_word(e.kind).into()), ("provider", cfg.kind.id().into()), ("model", crate::diag::text(&cfg.setup.model)), ("message", crate::diag::text(&e.message)), ("detail", e.detail.as_deref().map(crate::diag::text).into()), ("ms", crate::diag::since(t_class))],
-                        ),
+                        Err(e) => {
+                            hold = failed(&e);
+                            crate::diag::warn(
+                                "quill: classifying memories failed",
+                                &[("kind", super::service::error_word(e.kind).into()), ("provider", cfg.kind.id().into()), ("model", crate::diag::text(&cfg.setup.model)), ("message", crate::diag::text(&e.message)), ("detail", e.detail.as_deref().map(crate::diag::text).into()), ("ms", crate::diag::since(t_class))],
+                            );
+                        }
                     }
                     engine.touch();
                 }
-                Err(e) => crate::diag::warn(
-                    "quill: classifying memories: could not prepare the model",
-                    &[("kind", super::service::error_word(e.kind).into()), ("model", crate::diag::text(&cfg.setup.model)), ("message", crate::diag::text(&e.message)), ("detail", e.detail.as_deref().map(crate::diag::text).into())],
-                ),
+                Err(e) => {
+                    hold = failed(&e);
+                    crate::diag::warn(
+                        "quill: classifying memories: could not prepare the model",
+                        &[("kind", super::service::error_word(e.kind).into()), ("model", crate::diag::text(&cfg.setup.model)), ("message", crate::diag::text(&e.message)), ("detail", e.detail.as_deref().map(crate::diag::text).into())],
+                    );
+                }
             }
             shared.lock().cancel = None;
+            if hold.is_some_and(|until| web_time::Instant::now() < until) {
+                continue;
+            }
         }
         let now = now_ms();
         let cands = match open_reader(&db).and_then(|s| scan(&s, now, &timing)) {
@@ -881,9 +709,14 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
         if due.is_empty() {
             continue;
         }
+        let mut left = if cloud { open_reader(&db).map_or(0, |s| left_today(&s, now)) } else { usize::MAX };
         let mut provider: Option<Box<dyn ChatProvider>> = None;
         for c in due.into_iter().take(MAX_PER_LOOK) {
-            if shared.stop.load(Ordering::SeqCst) || shared.recording.load(Ordering::SeqCst) || shared.pc_busy.load(Ordering::SeqCst) {
+            if left == 0 {
+                crate::diag::debug("quill: memory: enough for today with a cloud model", &[]);
+                break;
+            }
+            if shared.stop.load(Ordering::SeqCst) || shared.recording.load(Ordering::SeqCst) || (!cloud && shared.pc_busy.load(Ordering::SeqCst)) {
                 break;
             }
             // The switches may have changed while the previous source was learnt.
@@ -895,10 +728,10 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
                 }
             }
             sched.tried(&c);
-            let src = match open_reader(&db).and_then(|s| source_for(&s, &c, cfg.kind)) {
+            let src = match open_reader(&db).and_then(|s| source_for(&s, &c)) {
                 Ok(Some(s)) => s,
                 Ok(None) => {
-                    crate::diag::debug("quill: memory: source has nothing to learn (empty, short, or seen by another cloud)", &[("source", c.kind.id().into()), ("id", crate::diag::text(&c.id))]);
+                    crate::diag::debug("quill: memory: source has nothing to learn (empty or short)", &[("source", c.kind.id().into()), ("id", crate::diag::text(&c.id))]);
                     continue;
                 }
                 Err(e) => {
@@ -923,6 +756,7 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
                             "quill: memory without a model",
                             &[("kind", super::service::error_word(e.kind).into()), ("provider", cfg.kind.id().into()), ("model", crate::diag::text(&cfg.setup.model)), ("message", crate::diag::text(&e.message)), ("detail", e.detail.as_deref().map(crate::diag::text).into())],
                         );
+                        hold = failed(&e);
                         sched.untry(&c);
                         send(LearnMsg::Busy(false));
                         break;
@@ -930,14 +764,17 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
                 }
             }
             let Some(p) = provider.as_deref() else { break };
-            let embedder = if cfg.embed { engine.embedder() } else { None };
+            // (vectors are made on this computer: not while it is busy, words are enough)
+            let embedder = if cfg.embed && !shared.pc_busy.load(Ordering::SeqCst) { engine.embedder() } else { None };
             let t_pass = web_time::Instant::now();
-            let res = memory::learn(&WriterAccess(writer.clone()), p, embedder.as_deref(), &src, &cancel);
+            let res = memory::learn_later(&WriterAccess(writer.clone()), p, embedder.as_deref(), &src, &cancel).await;
             shared.lock().cancel = None;
             send(LearnMsg::Busy(false));
             engine.touch();
             match res {
                 Ok(report) => {
+                    left = left.saturating_sub(1);
+                    send(LearnMsg::Trouble(None));
                     if report.learnt() > 0 {
                         let first = report.added.first().or(report.updated.first()).copied();
                         let first = first.and_then(|id| open_reader(&db).ok()?.quill_memory(id).ok().flatten()).map(|m| m.text);
@@ -949,20 +786,28 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
                     sched.untry(&c);
                     break;
                 }
-                Err(e) => crate::diag::warn(
-                    "quill: memory failed",
-                    &[
-                        ("source", c.kind.id().into()),
-                        ("id", crate::diag::text(&c.id)),
-                        ("kind", super::service::error_word(e.kind).into()),
-                        ("provider", cfg.kind.id().into()),
-                        ("model", crate::diag::text(&cfg.setup.model)),
-                        ("text_chars", src.text.chars().count().into()),
-                        ("message", crate::diag::text(&e.message)),
-                        ("detail", e.detail.as_deref().map(crate::diag::text).into()),
-                        ("ms", crate::diag::since(t_pass)),
-                    ],
-                ),
+                Err(e) => {
+                    crate::diag::warn(
+                        "quill: memory failed",
+                        &[
+                            ("source", c.kind.id().into()),
+                            ("id", crate::diag::text(&c.id)),
+                            ("kind", super::service::error_word(e.kind).into()),
+                            ("provider", cfg.kind.id().into()),
+                            ("model", crate::diag::text(&cfg.setup.model)),
+                            ("text_chars", src.text.chars().count().into()),
+                            ("message", crate::diag::text(&e.message)),
+                            ("detail", e.detail.as_deref().map(crate::diag::text).into()),
+                            ("ms", crate::diag::since(t_pass)),
+                        ],
+                    );
+                    // What this very text caused (too long, refused) says nothing of the next one; the rest does.
+                    if cloud && stops_all(&e) {
+                        hold = failed(&e);
+                        sched.untry(&c);
+                        break;
+                    }
+                }
             }
         }
     }
@@ -972,102 +817,22 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
 mod tests {
     use super::*;
 
-    fn cand(kind: MemorySourceKind, id: &str, stamp: i64) -> Candidate {
-        Candidate { kind, id: id.into(), label: String::new(), stamp, page: None }
-    }
-
     #[test]
-    fn waits_per_source() {
-        let t = Timing::NORMAL;
-        let now = 1_000_000_000_000;
-        let min = 60_000;
-        assert!(!is_due(MemorySourceKind::Chat, now - 4 * min, now, false, &t));
-        assert!(is_due(MemorySourceKind::Chat, now - 5 * min, now, false, &t));
-        assert!(is_due(MemorySourceKind::Chat, now - 10_000, now, true, &t), "a chat the user left is learnt at once");
-        assert!(!is_due(MemorySourceKind::Page, now - 9 * min, now, false, &t));
-        assert!(is_due(MemorySourceKind::Page, now - 10 * min, now, false, &t));
-        assert!(!is_due(MemorySourceKind::Page, now - 10_000, now, true, &t), "leaving only concerns chats");
-        assert!(!is_due(MemorySourceKind::Meeting, now - min, now, false, &t));
-        assert!(is_due(MemorySourceKind::Meeting, now - 2 * min, now, false, &t));
-        assert!(!is_due(MemorySourceKind::Page, now - 4 * 86_400_000, now, false, &t), "older than the look-back");
-    }
-
-    #[test]
-    fn each_change_is_tried_once() {
-        let t = Timing::NORMAL;
-        let now = 1_000_000_000_000;
-        let mut s = Sched::default();
-        let old = now - 20 * 60_000;
-        let cands = vec![cand(MemorySourceKind::Page, "b", old + 1), cand(MemorySourceKind::Page, "a", old), cand(MemorySourceKind::Chat, "c", now - 1000)];
-        let p = s.pick(cands.clone(), now, &t, |_| true);
-        assert_eq!(p.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["a", "b"], "oldest first; the fresh chat waits");
-        s.tried(&p[0]);
-        assert_eq!(s.pick(cands.clone(), now, &t, |_| true).len(), 1);
-        // a new edit of «a» makes it due again (once quiet)
-        let edited = vec![cand(MemorySourceKind::Page, "a", old + 5)];
-        assert_eq!(s.pick(edited, now, &t, |_| true).len(), 1);
-        // leaving the chat
-        s.leave("c".into());
-        assert_eq!(s.pick(cands.clone(), now, &t, |_| true).iter().filter(|c| c.id == "c").count(), 1);
-        let c = cands[2].clone();
-        s.tried(&c);
-        assert!(s.pick(vec![c.clone()], now, &t, |_| true).is_empty());
-        s.untry(&c);
-        // switched off
-        assert!(s.pick(cands, now, &t, |k| k != MemorySourceKind::Page).iter().all(|c| c.kind != MemorySourceKind::Page));
-    }
-
-    #[test]
-    fn switches_and_cloud_providers() {
-        let mut m = MemoryPrefs::default();
-        let local = Some(ProviderKind::Ollama);
-        let cloud = Some(ProviderKind::OpenAi);
-        // on this computer: everything on by default
-        for k in [MemorySourceKind::Chat, MemorySourceKind::Page, MemorySourceKind::Meeting] {
-            assert!(m.source_on(k, local));
-        }
-        // a cloud provider: chats yes, notes and meetings only after the warning
-        assert!(m.source_on(MemorySourceKind::Chat, cloud));
-        assert!(!m.source_on(MemorySourceKind::Page, cloud) && m.needs_warning(MemorySourceKind::Page, cloud));
-        assert!(!m.source_on(MemorySourceKind::Meeting, cloud));
-        m.set(MemorySourceKind::Page, true, cloud);
-        assert!(m.source_on(MemorySourceKind::Page, cloud));
-        assert!(!m.source_on(MemorySourceKind::Page, Some(ProviderKind::Anthropic)), "accepted per provider");
-        assert!(!m.source_on(MemorySourceKind::Meeting, cloud));
-        m.set(MemorySourceKind::Page, false, cloud);
-        assert!(!m.source_on(MemorySourceKind::Page, cloud) && !m.source_on(MemorySourceKind::Page, local));
-        assert!(m.cloud_pages.is_empty());
-        assert!(!m.source_on(MemorySourceKind::Chat, None), "no model, nothing learnt");
-        let back = MemoryPrefs::from_json(Some(&m.to_json()));
-        assert_eq!(back, m);
-        assert_eq!(MemoryPrefs::from_json(None), MemoryPrefs::default());
-    }
-
-    #[test]
-    fn chats_stay_with_their_provider() {
-        let msg = |role: &str, text: &str, provider: Option<&str>| folio_store::QuillMessage {
-            id: 0,
-            conversation_id: "c".into(),
-            seq: 0,
-            role: role.into(),
-            text: text.into(),
-            citations: Value::Null,
-            egress: None,
-            provider: provider.map(str::to_string),
-            model: None,
-            status: folio_store::QUILL_MSG_DONE.into(),
-            created_at: 0,
-            extra: Default::default(),
-        };
-        let msgs = vec![msg("user", "¿Quién lleva Faro?", None), msg("assistant", "Lucía.", Some("ollama"))];
-        assert_eq!(chat_text(&msgs, ProviderKind::Embedded).as_deref(), Some("User: ¿Quién lleva Faro?\nQuill: Lucía.\n"));
-        assert!(chat_text(&msgs, ProviderKind::OpenAi).is_none(), "a cloud provider never gets a chat another one answered");
-        let mut g = msgs.clone();
-        g[1].extra.insert("acts".into(), serde_json::json!({"web": {"grounded": true}}));
-        let text = chat_text(&g, ProviderKind::Ollama).unwrap_or_default();
-        assert!(!text.contains(g[1].text.trim()) && !text.contains(g[0].text.trim()), "a grounded answer and its question are not learnt");
-        let msgs = vec![msg("user", "Hola", None), msg("assistant", "Hola.", Some("openai"))];
-        assert!(chat_text(&msgs, ProviderKind::OpenAi).is_some());
+    fn a_cloud_model_learns_only_when_accepted_here() {
+        let mut p = QuillPrefs { enabled: true, ..Default::default() };
+        p.connections.push(super::super::prefs::Connection { id: "m".into(), kind: ProviderKind::Mistral, name: String::new(), region: None, url: String::new(), models: vec!["small".into()], legacy_key: false });
+        assert!(p.set_active("m", "small"));
+        p.tasks.insert(super::super::prefs::Task::Memory, super::super::prefs::TaskChoice::Off);
+        assert!(learn_config(&p).is_none(), "the chat being in the cloud is not enough");
+        assert!(p.set_task(super::super::prefs::Task::Memory, super::super::prefs::TaskChoice::Use(super::super::prefs::Active { connection: "m".into(), model: "small".into() })));
+        assert_eq!(memory_kind(&p), Some(ProviderKind::Mistral));
+        assert!(learn_config(&p).is_none() && why_not_learning(&p).contains("not accepted"));
+        p.consent.push(ProviderKind::Mistral.id().into());
+        assert!(learn_config(&p).is_none(), "asking it questions is not letting it learn");
+        p.memory.set(MemorySourceKind::Chat, true, Some(ProviderKind::Mistral));
+        assert_eq!(learn_config(&p).map(|c| c.kind), Some(ProviderKind::Mistral));
+        p.memory.withdraw(ProviderKind::Mistral);
+        assert!(learn_config(&p).is_none(), "the permission was withdrawn");
     }
 
     #[test]
