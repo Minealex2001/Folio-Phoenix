@@ -17,6 +17,8 @@ pub struct Home {
     pub cookie: Option<String>,
     /// What Docker would keep as its log.
     pub said: Arc<Mutex<Vec<String>>>,
+    /// The times [`Home::back`] has seen it start again.
+    pub again: usize,
 }
 
 impl Drop for Home {
@@ -69,7 +71,7 @@ impl Home {
         let said = Arc::new(Mutex::new(Vec::new()));
         let to = said.clone();
         std::thread::spawn(move || lines.map_while(Result::ok).for_each(|l| to.lock().unwrap().push(l)));
-        Home { child, folio, panel, cookie: None, said }
+        Home { child, folio, panel, cookie: None, said, again: 0 }
     }
 
     pub fn raw(&mut self, method: &str, path: &str, body: Value, headers: &[(&str, &str)]) -> (u16, Vec<u8>) {
@@ -115,10 +117,19 @@ impl Home {
         assert!(s >= 400 && v["code"] == code, "{method} {path}: {s} {v}, not {code}");
     }
 
-    /// After something that starts it again.
+    /// After something that starts it again. It says so when it has: until then, who answers is the one that is leaving.
+    #[track_caller]
     pub fn back(&mut self) -> Value {
-        std::thread::sleep(Duration::from_millis(400));
         let until = Instant::now() + Duration::from_secs(20);
+        let starts = loop {
+            let n = self.said.lock().unwrap().iter().filter(|l| l.starts_with("listening on ")).count();
+            if n > self.again {
+                break n;
+            }
+            assert!(Instant::now() < until, "it does not start again");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        self.again = starts;
         loop {
             let (s, v) = self.call("GET", "/api/state", Value::Null);
             if s == 200 {

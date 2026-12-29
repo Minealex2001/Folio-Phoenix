@@ -23,6 +23,7 @@ impl QuillHub {
             _ if !self.prefs.configured() => tr!("quillset-memset-off"),
             None => tr!("quillset-memset-no-model"),
             Some(k) if is_local(k) => tr!("quillset-memset-learning"),
+            Some(k) if self.prefs.memory.sources(k).next().is_none() => tr!("quillset-memset-not-allowed", name = k.label()),
             Some(k) => tr!("quillset-memset-learning-cloud", name = k.label()),
         };
         let total = self.mem.counts.total;

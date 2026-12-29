@@ -275,7 +275,7 @@ fun MemoryScreen(phone: Phone) {
                 }
                 w.trouble?.let { Text(trOf("quillui-memory-learn-trouble", "error" to it), Modifier.padding(6.dp, 8.dp, 6.dp, 0.dp), colors.warning, style = MaterialTheme.typography.bodySmall) }
                 val by = w.by
-                Text(if (by == null) tr("mobile-quill-learns-none") else trOf("mobile-quill-learns-here", "name" to by.name), Modifier.padding(6.dp, 8.dp, 6.dp, 0.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+                Text(if (by == null) tr("mobile-quill-learns-none") else if (!w.chats && !w.pages && !w.meetings) trOf("quillset-memset-not-allowed", "name" to by.name) else trOf("mobile-quill-learns-here", "name" to by.name), Modifier.padding(6.dp, 8.dp, 6.dp, 0.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
                 TextBtn(tr("quillset-tasks-section"), Modifier.padding(bottom = 40.dp)) { phone.go(Place.QuillTasks) }
             }
         }
@@ -413,7 +413,7 @@ fun QuillTasksScreen(phone: Phone) {
         Card {
             list.filter { it.id != CHAT }.forEachIndexed { i, t ->
                 if (i > 0) Divide(14.dp)
-                Item(t.name, if (t.pick is TaskPick.Off) off(t) else if (t.pick is TaskPick.Same) tr(if (t.id == MEMORY) "mobile-quill-learns-not-here" else "quillset-tasks-same-as-chat") else t.now, { picking = t }) { Glyph("chevron-down", null, size = 16.dp, tint = colors.faint) }
+                Item(t.name, if (t.pick is TaskPick.Use) t.now else if (t.id == MEMORY) tr("mobile-quill-learns-not-here") else if (t.pick is TaskPick.Off) tr("quillset-tasks-dont-use") else tr("quillset-tasks-same-as-chat"), { picking = t }) { Glyph("chevron-down", null, size = 16.dp, tint = colors.faint) }
             }
         }
         Text(tr("quillset-tasks-section-desc"), Modifier.padding(6.dp, 8.dp, 6.dp, 30.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
@@ -431,17 +431,19 @@ fun QuillTasksScreen(phone: Phone) {
             Text(t.name, color = colors.strong, style = MaterialTheme.typography.titleMedium)
             Text(t.about, Modifier.padding(top = 2.dp, bottom = 6.dp), colors.muted, style = MaterialTheme.typography.labelMedium)
             val check = @Composable { on: Boolean -> if (on) Glyph("check", tr("mobile-quill-in-use"), size = 18.dp, tint = colors.accent) }
+            val may = options.filter { t.id != MEMORY || !it.local }
             LazyColumn(Modifier.heightIn(max = 520.dp)) {
-                item { if (t.id == MEMORY) Item(tr("mobile-quill-learns-not-here"), null, { put(t, TaskPick.Same) }) { check(t.pick is TaskPick.Same) } else Item(tr("quillset-tasks-same-as-chat"), list.firstOrNull { it.id == CHAT }?.now, { put(t, TaskPick.Same) }) { check(t.pick is TaskPick.Same) } }
-                items(options.filter { t.id != MEMORY || !it.local }, { it.provider + "/" + it.model }) { o -> Item(o.name, o.place.ifEmpty { null }, { put(t, TaskPick.Use(o.provider, o.model)) }) { check((t.pick as? TaskPick.Use)?.let { it.provider == o.provider && it.model == o.model } == true) } }
-                item { Item(off(t), null, { put(t, TaskPick.Off) }) { check(t.pick is TaskPick.Off) } }
+                item { if (t.id == MEMORY) Item(tr("mobile-quill-learns-not-here"), null, { put(t, TaskPick.Same) }) { check(t.pick !is TaskPick.Use) } else Item(tr("quillset-tasks-same-as-chat"), list.firstOrNull { it.id == CHAT }?.now, { put(t, TaskPick.Same) }) { check(t.pick is TaskPick.Same) } }
+                items(may, { it.provider + "/" + it.model }) { o -> Item(o.name, o.place.ifEmpty { null }, { put(t, TaskPick.Use(o.provider, o.model)) }) { check((t.pick as? TaskPick.Use)?.let { it.provider == o.provider && it.model == o.model } == true) } }
+                if (t.id != MEMORY) item { Item(tr("quillset-tasks-dont-use"), null, { put(t, TaskPick.Off) }) { check(t.pick is TaskPick.Off) } }
+                else if (may.isEmpty()) item {
+                    Text(tr("quillui-memory-learns-needs-far"), Modifier.padding(6.dp, 10.dp, 6.dp, 0.dp), colors.muted, style = MaterialTheme.typography.bodySmall)
+                    TextBtn(tr("quillset-set-add-conn")) { picking = null; phone.go(Place.Quill) }
+                }
             }
         }
     }
 }
-
-@Composable
-private fun off(t: QuillTask) = tr(if (t.id == MEMORY) "quillset-tasks-dont-learn" else "quillset-tasks-dont-use")
 
 // -- what has been spent
 

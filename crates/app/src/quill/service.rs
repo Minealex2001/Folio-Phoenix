@@ -1886,6 +1886,7 @@ impl QuillHub {
             },
             cx,
         );
+        self.mem.warn = None;
         crate::diag::info("quill: consent withdrawn", &[("provider", kind.id().into())]);
     }
 

@@ -151,7 +151,7 @@ impl QuillHub {
         let el: AnyElement = if task == Task::Memory {
             let far = target.as_ref().map(|(c, _)| effective_kind_of(c)).filter(|k| !super::learn::is_local(*k));
             let mut col = div().flex().flex_col().gap(t.space_1_5).child(match far {
-                Some(k) => div().flex().items_center().gap(t.space_1).child(Icon::new(IconName::Cloud).size(t.icon_xs).color(t.warning)).child(small(tr!("quillset-tasks-memory-sent", name = k.label()))),
+                Some(k) => div().flex().items_center().gap(t.space_1).child(Icon::new(IconName::Cloud).size(t.icon_xs).color(t.warning)).child(small(if p.memory.sources(k).next().is_some() { tr!("quillset-tasks-memory-sent", name = k.label()) } else { tr!("quillset-memset-not-allowed", name = k.label()) })),
                 None if cfg!(target_arch = "wasm32") => small(tr!("quillui-memory-learns-needs-far")),
                 None => small(tr!("quillset-tasks-memory-local")),
             });
