@@ -12,6 +12,11 @@ pub struct Drawn {
     pub alt: String,
 }
 
+/// Whether the view shown is a chart with something to draw: with nothing, what is written is its rows.
+pub fn is_chart(b: &Block) -> bool {
+    b.text.contains("\"chart\"") && drawn(b, 680.).is_some()
+}
+
 /// `None`: it is not a database, or it does not show a chart (or it has nothing to draw).
 pub fn drawn(b: &Block, width: f32) -> Option<Drawn> {
     if b.kind != "database" {

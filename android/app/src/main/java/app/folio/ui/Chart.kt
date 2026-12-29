@@ -59,7 +59,7 @@ import app.folio.core.ChartMark
 import app.folio.core.ChartSetup
 import app.folio.core.ChartShape
 import app.folio.core.DataAct
-import app.folio.core.Drawing
+import app.folio.core.ChartDrawing
 import app.folio.core.ChartSpot
 import app.folio.core.tr
 import kotlinx.coroutines.withContext
@@ -69,7 +69,7 @@ import kotlinx.coroutines.withContext
 fun ChartOf(phone: Phone, page: String, block: String, view: String, find: String, edits: Any?, modifier: Modifier = Modifier, onTouch: ((ChartHit) -> Unit)? = null) = BoxWithConstraints(modifier.fillMaxWidth()) {
     val (accent, dark) = colors.accent.toArgb().toUInt() to (colors.content.luminance() < .5f)
     val wide = maxWidth.value
-    val now by produceState<Drawing?>(null, page, block, view, find, edits, wide, accent, dark) {
+    val now by produceState<ChartDrawing?>(null, page, block, view, find, edits, wide, accent, dark) {
         value = withContext(phone.calls) { runCatching { phone.notebook?.dataChart(page, block, view, find, wide, accent, dark) }.getOrNull() } ?: value
     }
     val d = now ?: return@BoxWithConstraints Box(Modifier.height(240.dp))

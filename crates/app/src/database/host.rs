@@ -46,6 +46,7 @@ impl PageView {
             let Some(ix) = self.doc.index_of(uid) else { continue };
             let text = self.doc.blocks[ix].source.clone();
             let place = folio_core::database::place_in(&self.doc.blocks[ix].extra).map(str::to_string);
+            let title = self.doc.blocks[ix].extra.get(folio_core::database::TITLE).and_then(|t| t.as_str()).unwrap_or_default().to_string();
             let host = super::DbHost {
                 writer: self.writer.clone(),
                 page_id: self.page_id.clone(),
@@ -57,11 +58,13 @@ impl PageView {
                 Some(e) => e.update(cx, |v, cx| {
                     v.set_host(host, cx);
                     v.set_source(&text, place, cx);
+                    v.set_title(&title, cx);
                 }),
                 None => {
                     let e = cx.new(|cx| {
                         let mut v = DatabaseView::new(&text, place, window, cx);
                         v.set_host(host, cx);
+                        v.set_title(&title, cx);
                         v
                     });
                     let sub = cx.subscribe_in(&e, window, move |this, _, ev: &DbEvent, window, cx| this.on_db_event(uid, ev, window, cx));
@@ -95,6 +98,22 @@ impl PageView {
                 self.rows_dirty = true;
                 self.content_changed(cx);
             }
+            DbEvent::Title(title) => {
+                if self.hdr.locked {
+                    self.locked_notice(cx);
+                    return;
+                }
+                let Some(ix) = self.doc.index_of(uid) else { return };
+                let now = self.now_ms();
+                self.doc.history.seal();
+                if !self.doc.set_extra(ix, folio_core::database::TITLE, Some(title.trim()).filter(|t| !t.is_empty()).map(|t| t.into()), now) {
+                    return;
+                }
+                self.doc.history.seal();
+                self.ext.db.dirty = true;
+                self.rows_dirty = true;
+                self.content_changed(cx);
+            }
             DbEvent::Fullscreen(on) => self.set_db_fullscreen(uid, *on, window, cx),
             DbEvent::Options(on) => {
                 // (only one at a time)
@@ -110,6 +129,8 @@ impl PageView {
                 }
                 cx.notify();
             }
+            // (only the views inside of a panel say it, to their panel)
+            DbEvent::Row(_) => {}
             DbEvent::OpenPage { page_id, block, new_tab } => self.open_link_target(page_id.clone(), block.clone(), *new_tab, cx),
         }
     }

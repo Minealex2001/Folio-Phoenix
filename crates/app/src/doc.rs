@@ -196,6 +196,13 @@ impl Doc {
         }
         let uid = b.uid;
         let before = Caret { uid, sel: sel.clone() };
+        // Enter in an empty line at the end of a callout goes out of it.
+        if matches!(b.kind, Kind::Paragraph) && crate::text::is_blank(&b.source) && self.ends_callout(ix) {
+            let mut nb = b.clone();
+            nb.depth -= 1;
+            self.splice(ix, 1, vec![nb], before.clone(), before.clone(), Class::Discrete, now_ms);
+            return Some(Edited { caret: before });
+        }
         match ops::enter_plan(&b.kind, &b.source, sel) {
             EnterPlan::ToParagraph => {
                 let mut nb = b.clone();
@@ -213,7 +220,8 @@ impl Doc {
             } => {
                 let mut l = b.clone();
                 l.source = left;
-                let depth = b.depth;
+                // What is written after a callout's own words is inside of it.
+                let depth = b.depth + u32::from(matches!(b.kind, Kind::Callout { .. }) && b.depth < ops::MAX_DEPTH);
                 let mut r = self.new_block(new_kind, depth, right);
                 r.checked = false;
                 let after = Caret { uid: r.uid, sel: 0..0 };
@@ -221,6 +229,13 @@ impl Doc {
                 Some(Edited { caret: after })
             }
         }
+    }
+
+    /// Whether the block at `ix` is right under a callout, and the last of it.
+    fn ends_callout(&self, ix: usize) -> bool {
+        let depth = self.blocks[ix].depth;
+        let up = self.blocks[..ix].iter().rposition(|b| b.depth < depth);
+        up.is_some_and(|p| matches!(self.blocks[p].kind, Kind::Callout { .. }) && self.blocks[p].depth + 1 == depth && self.subtree_end(p) == ix + 1)
     }
 
     /// Backspace at offset 0 of block `ix`. `prev` is the previous *visible*
@@ -1081,6 +1096,21 @@ mod tests {
         assert_eq!(texts(&d), ["ab", "cd"]);
         d.undo().unwrap();
         assert_eq!(kinds(&d), ["paragraph", "bullet"]);
+    }
+
+    #[test]
+    fn a_callout_takes_what_is_written_after_it() {
+        let mut d = doc(&[("callout", "ojo"), ("paragraph", "fuera")]);
+        d.enter(0, 3..3, 0).unwrap();
+        assert_eq!((texts(&d), d.blocks[1].depth), (vec!["ojo".to_string(), String::new(), "fuera".into()], 1));
+        // One empty line is the way out; one that is not empty is one more.
+        d.edit_text(1, "dentro", 0..0, 6..6, false, 1);
+        d.enter(1, 6..6, 2).unwrap();
+        assert_eq!((d.blocks[2].depth, d.blocks.len()), (1, 4));
+        d.enter(2, 0..0, 3).unwrap();
+        assert_eq!((d.blocks[2].depth, d.blocks.len()), (0, 4));
+        d.undo().unwrap();
+        assert_eq!(d.blocks[2].depth, 1);
     }
 
     #[test]

@@ -75,7 +75,7 @@ pub struct ChartHit {
 
 /// A chart, laid out for a width.
 #[derive(uniffi::Object)]
-pub struct Drawing {
+pub struct ChartDrawing {
     scene: Scene,
     figures: Figures,
     chart: Chart,
@@ -101,7 +101,7 @@ fn paint(accent: u32, dark: bool) -> Paint {
 }
 
 #[uniffi::export]
-impl Drawing {
+impl ChartDrawing {
     pub fn height(&self) -> f32 {
         self.scene.height
     }
@@ -161,14 +161,14 @@ impl Drawing {
 #[uniffi::export]
 impl Notebook {
     /// The chart of a view, `width` dp wide. `accent`: the colour of the app (ARGB).
-    pub fn data_chart(&self, page: String, block: String, view: Option<String>, find: String, width: f32, accent: u32, dark: bool) -> Result<Arc<Drawing>> {
+    pub fn data_chart(&self, page: String, block: String, view: Option<String>, find: String, width: f32, accent: u32, dark: bool) -> Result<Arc<ChartDrawing>> {
         self.read(|s| {
             let db = read(&block_of(s, &page, &block)?)?;
             let v = view.as_deref().and_then(|v| db.view(v)).unwrap_or_else(|| db.active_view());
             anyhow::ensure!(v.ty == ViewType::Chart, "not a chart");
             let figures = chart::read(&db, v, &query::view_rows(&db, v, ctx(), &find), ctx());
             let scene = chart::scene(&figures, &v.chart, width, paint(accent, dark));
-            Ok(Arc::new(Drawing { scene, figures, chart: v.chart.clone(), ids: db.rows.iter().map(|r| r.id.clone()).collect() }))
+            Ok(Arc::new(ChartDrawing { scene, figures, chart: v.chart.clone(), ids: db.rows.iter().map(|r| r.id.clone()).collect() }))
         })
     }
 
@@ -225,7 +225,7 @@ mod tests {
         }
         let v = db.active_view();
         let figures = chart::read(&db, v, &query::view_rows(&db, v, ctx(), ""), ctx());
-        let d = Drawing { scene: chart::scene(&figures, &v.chart, 360., paint(0xff5e7a2e, false)), figures, chart: v.chart.clone(), ids: db.rows.iter().map(|r| r.id.clone()).collect() };
+        let d = ChartDrawing { scene: chart::scene(&figures, &v.chart, 360., paint(0xff5e7a2e, false)), figures, chart: v.chart.clone(), ids: db.rows.iter().map(|r| r.id.clone()).collect() };
         assert!(d.some() && d.height() > 100.);
         let shapes = d.shapes(1.);
         let slices: Vec<&Vec<ChartSpot>> = shapes.iter().filter_map(|s| if let ChartShape::Slice { outline, .. } = s { Some(outline) } else { None }).collect();

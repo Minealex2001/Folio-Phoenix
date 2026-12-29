@@ -401,7 +401,8 @@ fn after(kind: &str) -> &str {
 pub fn split(s: &mut Store, page: &str, block: &str, base: &str, before: &str, rest: &str, id: &str) -> Result<()> {
     let b = find(s, page, block)?;
     write(s, page, block, base, before)?;
-    let n = new_block(id, after(&b.kind), rest, b.depth);
+    // What is written after a callout's own words is inside of it.
+    let n = new_block(id, after(&b.kind), rest, b.depth + u32::from(b.kind == "callout"));
     s.insert_block_between(page, Some(block), None, &n)?;
     Ok(())
 }

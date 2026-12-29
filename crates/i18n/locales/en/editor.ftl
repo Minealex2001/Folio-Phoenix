@@ -9,6 +9,7 @@ editor-synced-copy = Copy synced block
 editor-synced-make = Sync block
 
 editor-db-view-chart = Chart
+editor-db-view-panel = Dashboard
 editor-db-chart-column = Columns
 editor-db-chart-bar = Bars
 editor-db-chart-line = Line

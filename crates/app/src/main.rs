@@ -96,6 +96,7 @@ mod model_import;
 mod model_source;
 mod model_source_ui;
 mod meetings_glue;
+mod callout;
 mod capture;
 mod capture_into;
 mod acct_secrets;

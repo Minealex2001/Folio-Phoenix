@@ -113,16 +113,70 @@ fn link_cell(ty: Option<folio_core::database::PropType>, cell: String) -> String
     crate::inline::to_folio(&[folio_core::Span { text: s.to_string(), marks: folio_core::Marks::default(), link: Some(link) }])
 }
 
-/// A `database` block drawn as a table block (HTML and PDF), or `None` for any other block.
-pub fn database_as_table(b: &folio_core::Block) -> Option<folio_core::Block> {
+/// A `database` block as the blocks of text that say the same: its name, and a table, or one for each of its groups with
+/// the group's name over it. What the view works out of a column goes in a last row. `None` for any other block. A chart
+/// (`with_rows` off) gives only its name: it is drawn apart.
+pub fn database_as_blocks(b: &folio_core::Block, with_rows: bool) -> Option<Vec<folio_core::Block>> {
+    use folio_core::database::{Database, layout, place_in, view_rows};
     if b.kind != "database" {
         return None;
     }
-    let rows = database_rows(b)?;
-    let mut t = b.clone();
-    t.kind = "table".into();
-    t.text = encode(&rows);
-    Some(t)
+    let db = Database::parse_in(&b.text, place_in(&b.extra))?;
+    let of = |kind: &str, text: String| folio_core::Block { id: String::new(), kind: kind.into(), text, depth: b.depth, checked: None, extra: Default::default() };
+    let mut out = Vec::new();
+    if let Some(t) = title(b) {
+        out.push(of("h3", t.to_string()));
+    }
+    if !with_rows {
+        return Some(out);
+    }
+    let ctx = now();
+    let mut view = db.active_view().clone();
+    // (an export keeps every row)
+    if crate::panel::share(b).is_none() {
+        view.filter = None;
+    }
+    let rows = view_rows(&db, &view, ctx, "");
+    let props = db.visible_properties(&view);
+    let head: Vec<String> = props.iter().map(|p| p.name.clone()).collect();
+    let table = |out: &mut Vec<folio_core::Block>, rows: &[usize]| {
+        let mut all = vec![head.clone()];
+        all.extend(folio_core::database::export_rows(&db, rows, ctx).into_iter().map(|r| r.into_iter().zip(&props).map(|(c, p)| link_cell(Some(p.ty), c)).collect()));
+        let sums = layout::totals(&db, &view, rows, ctx);
+        if sums.iter().any(|s| props.iter().any(|p| p.id == s.prop)) {
+            all.push(props.iter().map(|p| sums.iter().find(|s| s.prop == p.id).map_or(String::new(), |s| format!("{}: {}", s.what, s.value))).collect());
+        }
+        out.push(of("table", encode(&all)));
+        out.len() - 1
+    };
+    match layout::sections(&db, &view, &rows, ctx) {
+        None => drop(table(&mut out, &rows)),
+        Some(all) => {
+            for s in all.iter().filter(|s| !s.rows.is_empty()) {
+                let at = table(&mut out, &s.rows);
+                out.insert(at, of("paragraph", bold(&s.name)));
+            }
+        }
+    }
+    // (what points at the block finds the first of them)
+    if let Some(first) = out.first_mut() {
+        first.id = b.id.clone();
+    }
+    Some(out)
+}
+
+/// The name a database has in its page.
+pub fn title(b: &folio_core::Block) -> Option<&str> {
+    b.extra.get(folio_core::database::TITLE).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty())
+}
+
+fn bold(s: &str) -> String {
+    crate::inline::to_folio(&[folio_core::Span { text: s.to_string(), marks: folio_core::Marks { bold: true, ..Default::default() }, link: None }])
+}
+
+pub(crate) fn now() -> folio_core::database::Ctx {
+    let now_ms = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    folio_core::database::Ctx { now_ms, offset_ms: 0 }
 }
 
 /// The JSON encoding new tables get in the app (`v`, `cols`, `cells`).

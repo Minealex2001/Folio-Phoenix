@@ -281,7 +281,7 @@ impl DatabaseView {
         }
         if figures.is_empty() && c.kind != ChartKind::Number {
             // (what there is to fill is in its table)
-            let table = self.db().views.iter().find(|v| v.ty == ViewType::Table).map(|v| v.id.clone());
+            let table = self.db().tabs().into_iter().filter(|_| self.within.is_none()).find(|v| v.ty == ViewType::Table).map(|v| v.id.clone());
             let to_table = table.map(|id| {
                 ui::tool(t, "db-chart-table", IconName::Table, Some(tr!("editor-db-ui-chart-to-table")), false).on_click(cx.listener(move |this, _, _, cx| this.set_active(&id, cx)))
             });
@@ -340,6 +340,11 @@ impl DatabaseView {
     }
 
     pub fn toggle_chart_panel(&mut self, on: bool, cx: &mut Context<Self>) {
+        if !on && !self.chart.open
+            && let Some(e) = self.tile_of_options()
+        {
+            return e.update(cx, |v, cx| v.toggle_chart_panel(false, cx));
+        }
         if self.chart.open == on {
             return;
         }
@@ -394,6 +399,9 @@ impl DatabaseView {
     /// The column with the options of the chart. The page places it.
     pub fn render_chart_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = &tokens(cx).clone();
+        if let Some(e) = self.tile_of_options().filter(|_| !self.chart.open) {
+            return e.update(cx, |v, cx| v.render_chart_panel(window, cx));
+        }
         let Some(db) = self.db.clone() else { return div().into_any_element() };
         let c = db.active_view().chart.clone();
         let row = |label: String, control: AnyElement| {

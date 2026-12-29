@@ -15,6 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use folio_core::database::panel::{GRID, Tile};
 use folio_core::database::value::{num_value, pretty_date};
 use folio_core::database::chart::{Agg, Chart, ChartKind, Mark, Order, Split, Step, Tall, Theme};
 use folio_core::database::{Condition, Database, FilterOp, Group, Logic, PropType, Property, Row, SortSpec, View, ViewType};
@@ -145,6 +146,18 @@ impl Copy {
         self.path(url, up).or_else(|| Some(url.to_string()).filter(|u| u.starts_with("https://") && c["type"] == "external" && !self.files.contains_key(u)))
     }
 
+    /// A dashboard is of no data source: here, of the one that most of what it shows is of.
+    fn panels(db: &mut Value) {
+        let Some(views) = db["views"].as_array().cloned() else { return };
+        for v in db["views"].as_array_mut().into_iter().flatten().filter(|v| v["type"] == "dashboard" && v["data_source_id"].is_null()) {
+            let shown: Vec<String> = v["configuration"]["rows"].as_array().into_iter().flatten().flat_map(|r| r["widgets"].as_array()).flatten().filter_map(|w| w["view_id"].as_str().map(plain_id)).collect();
+            let of: Vec<&Value> = views.iter().filter(|w| w["id"].as_str().is_some_and(|i| shown.contains(&plain_id(i)))).map(|w| &w["data_source_id"]).filter(|d| d.is_string()).collect();
+            if let Some(most) = of.iter().rev().max_by_key(|d| of.iter().filter(|o| o == d).count()) {
+                v["data_source_id"] = (*most).clone();
+            }
+        }
+    }
+
     /// Whether it only shows what is in another database.
     fn linked(&self, id: &str) -> bool {
         self.items.get(id).and_then(|i| i.db.as_ref()).is_some_and(|d| d["sources"].as_array().is_some_and(Vec::is_empty))
@@ -223,11 +236,6 @@ impl World for Here<'_> {
         if self.copy.linked(&id) {
             self.copy.tables(&id, &self.up, &mut b);
             return Some(b);
-        }
-        let item = &self.copy.items[&id];
-        let many = item.db.as_ref()?["sources"].as_array()?.len() > 1;
-        if !item.title.is_empty() && !many {
-            b.push("h3", &line(&item.title), 0, None, Map::new());
         }
         self.copy.tables(&id, &self.up, &mut b);
         Some(b)
@@ -354,7 +362,8 @@ impl Copy {
             v
         };
         for id in names("db") {
-            let Some(db) = json_of(&dir.join("db").join(format!("{id}.json"))) else { continue };
+            let Some(mut db) = json_of(&dir.join("db").join(format!("{id}.json"))) else { continue };
+            Copy::panels(&mut db);
             let mut title = title_of(&db["database"]);
             if title.is_empty() {
                 title = db["sources"][0]["source"].get("title").map(|t| words(t)).unwrap_or_default();
@@ -671,6 +680,7 @@ impl Copy {
         let of: Vec<String> = if linked { self.linked_to(id) } else { db["sources"].as_array().into_iter().flatten().filter_map(|s| s["source"]["id"].as_str().map(plain_id)).collect() };
         let title = Some(self.items[id].title.clone()).filter(|t| !t.is_empty() && t != "Untitled");
         for ds in &of {
+            let mut called = title.clone();
             let Some((home, source)) = self.source(ds) else { continue };
             let views: Vec<Value> = db["views"].as_array().into_iter().flatten().filter(|v| plain_id(v["data_source_id"].as_str().unwrap_or("")) == *ds || v["data_source_id"].is_null() && of.len() == 1).cloned().collect();
             if linked {
@@ -681,11 +691,9 @@ impl Copy {
                     out.push("paragraph", &link(&name, &to), 0, None, Map::new());
                     continue;
                 }
-                if !name.is_empty() {
-                    out.push("h3", &line(&name), 0, None, Map::new());
-                }
+                called = Some(name);
             } else if of.len() > 1 {
-                out.push("h3", &line(&title_of(&source["source"])), 0, None, Map::new());
+                called = Some(title_of(&source["source"]));
             }
             // (what is said of a table, once: by its own block)
             let kept = linked.then(|| std::mem::take(&mut self.notes));
@@ -694,6 +702,9 @@ impl Copy {
                 self.notes = k;
             }
             let mut extra = Map::new();
+            if let Some(name) = called.filter(|n| !n.trim().is_empty()) {
+                extra.insert(folio_core::database::TITLE.into(), json!(line(&name)));
+            }
             if let Some((group, _)) = self.shown.get(ds) {
                 extra.insert(folio_store::SYNC_GROUP.into(), json!(group));
                 if linked {
@@ -720,7 +731,14 @@ impl Copy {
         let alone = self.items[home].db.as_ref().and_then(|d| d["sources"].as_array()).is_some_and(|s| s.len() == 1);
         let own = views_of(self, home, alone);
         let rows = s["rows"].as_array().cloned().unwrap_or_default();
-        let cols = self.columns(&s["source"], &rows, &own.iter().collect::<Vec<_>>(), up);
+        let mut cols = self.columns(&s["source"], &rows, &own.iter().collect::<Vec<_>>(), up);
+        // The pictures of the cards that are not of a column: one of their own, in no view.
+        let all: Vec<Value> = own.iter().cloned().chain(self.shown.get(ds).map(|s| s.1.clone()).unwrap_or_default().iter().flat_map(|id| views_of(self, id, false))).collect();
+        for kind in ["page_cover", "page_content"] {
+            if all.iter().any(|v| v["configuration"]["cover"]["type"] == kind) {
+                cols.extend(self.pictures(kind, &rows, up, cols.len()));
+            }
+        }
         let mut t = Database::empty();
         t.properties = cols
             .iter()
@@ -741,20 +759,16 @@ impl Copy {
                 row
             })
             .collect();
-        t.views = own.iter().filter_map(|v| self.view(v, &cols)).collect();
+        t.views = self.views(&own, &cols, "v");
         if t.views.is_empty() {
-            t.views.push(View::new("v", ViewType::Table.label(), ViewType::Table));
+            t.views.push(View::new("v_1", ViewType::Table.label(), ViewType::Table));
         }
-        for (n, v) in t.views.iter_mut().enumerate() {
-            v.id = format!("v_{}", n + 1);
-        }
-        t.active_view_id = t.views.first().map(|v| v.id.clone());
+        t.active_view_id = t.tabs().first().map(|v| v.id.clone());
         for id in self.shown.get(ds).map(|s| s.1.clone()).unwrap_or_default() {
             let about = self.about(&id, &s["source"], &cols);
-            for (n, v) in views_of(self, &id, false).iter().enumerate() {
-                let Some(mut v) = self.view(v, &cols) else { continue };
-                v.id = format!("v_{id}_{}", n + 1);
-                if v.filter.is_none() && let Some(c) = &about {
+            let theirs = views_of(self, &id, false);
+            for mut v in self.views(&theirs, &cols, &format!("v_{id}")) {
+                if v.filter.is_none() && v.ty != ViewType::Panel && let Some(c) = &about {
                     let mut g = Group::new(Logic::And);
                     g.conditions.push(c.clone());
                     self.notes.add(&tr!("store-import-note-notion-of-row"), Some(&v.name));
@@ -765,6 +779,31 @@ impl Copy {
             }
         }
         t
+    }
+
+    /// The cover of each row, or the first picture in its page.
+    fn pictures(&self, kind: &str, rows: &[Value], up: &str, n: usize) -> Option<Col> {
+        let of = |r: &Value| -> Option<String> {
+            if kind == "page_cover" {
+                return self.cover(r, up);
+            }
+            let page = self.page(&plain_id(r["id"].as_str()?))?;
+            let first = mentions(page["markdown"].as_str()?).pictures.into_iter().next()?;
+            self.path(&first, up).or_else(|| Some(first).filter(|u| u.starts_with("https://") && !self.files.contains_key(u)))
+        };
+        let cells: Vec<(Value, Value)> = rows
+            .iter()
+            .map(|r| match of(r) {
+                Some(p) if p.starts_with("https://") => (json!([p]), Value::Null),
+                Some(p) => (json!([crate::cell_files::attachment_entry(p.rsplit('/').next().unwrap_or(&p), &p)]), Value::Null),
+                None => (json!([]), Value::Null),
+            })
+            .collect();
+        if cells.iter().all(|c| c.0 == json!([])) {
+            return None;
+        }
+        let name = if kind == "page_cover" { tr!("store-import-notion-cover") } else { tr!("store-import-notion-picture") };
+        Some(Col { id: format!("p_c{n}p"), theirs: (kind.into(), String::new()), name, ty: PropType::Files, page: "text", options: Vec::new(), cells, end: false, was: kind.into(), groups: Vec::new(), unit: None })
     }
 
     /// In the page of a row, a linked database shows what is of that row (the tasks of a project), and Notion does not say
@@ -785,6 +824,35 @@ impl Copy {
         // (the link itself: the title is also in that of others, as «Obra» in «Obra 2»)
         let what = if col.ty == PropType::Relation { title.clone() } else { link(title, &page) };
         (!title.is_empty()).then(|| Condition::new(&col.id, FilterOp::Contains, Some(json!(what))))
+    }
+
+    /// The views `all`, each dashboard with those it shows.
+    fn views(&mut self, all: &[Value], cols: &[Col], id: &str) -> Vec<View> {
+        let mut out: Vec<(String, View)> = Vec::new();
+        for (n, v) in all.iter().enumerate() {
+            let Some(mut made) = self.view(v, cols) else { continue };
+            made.id = format!("{id}_{}", n + 1);
+            out.push((plain_id(v["id"].as_str().unwrap_or("")), made));
+        }
+        for v in all.iter().filter(|v| v["type"] == "dashboard") {
+            let mut tiles = Vec::new();
+            for row in v["configuration"]["rows"].as_array().into_iter().flatten() {
+                let of = |w: &Value| out.iter().find(|o| !o.0.is_empty() && Some(&o.0) == w["view_id"].as_str().map(plain_id).as_ref() && o.1.ty != ViewType::Panel).map(|o| o.1.id.clone());
+                let mut line: Vec<Tile> = row["widgets"].as_array().into_iter().flatten().filter_map(|w| Some(Tile::new(&of(w)?, w["width"].as_u64().unwrap_or(GRID as u64).min(GRID as u64) as u8))).collect();
+                // Each row ends where theirs does: the last one takes what is left.
+                let taken: u32 = line.iter().map(|t| t.wide as u32).sum();
+                if let Some(t) = line.last_mut().filter(|_| taken < GRID as u32) {
+                    t.wide += GRID - taken as u8;
+                }
+                tiles.extend(line);
+            }
+            let own = plain_id(v["id"].as_str().unwrap_or(""));
+            if let Some(o) = out.iter_mut().find(|o| o.0 == own && o.1.ty == ViewType::Panel) {
+                o.1.panel = tiles;
+            }
+        }
+        // (one with nothing that can be shown says nothing)
+        out.into_iter().map(|o| o.1).filter(|v| v.ty != ViewType::Panel || !v.panel.is_empty()).collect()
     }
 
     fn view(&mut self, v: &Value, cols: &[Col]) -> Option<View> {
@@ -817,13 +885,32 @@ impl Copy {
                 out.timeline_end = of(&conf["end_date_property_id"]).filter(|c| c.ty == PropType::Date).map(|c| c.id.clone()).or_else(|| end_of(day?));
             }
             ViewType::Chart => out.chart = chart_of(conf, &of, cols.iter().find(|c| c.was == "title").map_or("", |c| c.id.as_str())),
-            ViewType::Gallery => out.gallery_image = of(&conf["cover"]["property_id"]).map(|c| c.id.clone()),
             _ => {}
         }
+        if matches!(ty, ViewType::Gallery | ViewType::Board) {
+            let c = &conf["cover"];
+            out.gallery_image = match c["type"].as_str() {
+                Some(own @ ("page_cover" | "page_content")) => cols.iter().find(|c| c.was == own),
+                _ => of(&c["property_id"]),
+            }
+            .map(|c| c.id.clone());
+            out.card_size = conf["cover_size"].as_str().and_then(folio_core::database::Card::from_stored);
+            out.whole_picture = conf["cover_aspect"] == "contain";
+        }
+        if folio_core::database::layout::groups(ty) {
+            let g = &conf["group_by"];
+            out.rows_by = of(&g["property_id"]).filter(|c| folio_core::database::layout::groups_by(c.ty)).map(|c| c.id.clone());
+            // (of a formula, as its result)
+            let step = g["group_by"].as_str().or_else(|| g["group_by"]["group_by"].as_str());
+            out.rows_step = step.and_then(Step::from_stored).unwrap_or(out.rows_step);
+            out.hide_empty = g["hide_empty_groups"] == true;
+        }
+        out.wrap = conf["wrap_cells"] == true;
         let shown = conf["properties"].as_array().cloned().unwrap_or_default();
         let hidden: Vec<&Col> = shown.iter().filter(|p| p["visible"] == false).filter_map(|p| of(&p["property_id"])).collect();
-        if !hidden.is_empty() {
-            out.visible = cols.iter().filter(|c| c.was == "title" || !hidden.iter().any(|h| h.theirs == c.theirs)).map(|c| c.id.clone()).collect();
+        let drawn = |c: &Col| matches!(c.was.as_str(), "page_cover" | "page_content");
+        if !hidden.is_empty() || cols.iter().any(drawn) {
+            out.visible = cols.iter().filter(|c| !drawn(c)).filter(|c| c.was == "title" || !hidden.iter().any(|h| h.theirs == c.theirs)).map(|c| c.id.clone()).collect();
         }
         for p in &shown {
             if let (Some(c), Some(w)) = (of(&p["property_id"]), p["width"].as_f64()) {
@@ -992,6 +1079,7 @@ fn view_type(name: &str) -> Option<ViewType> {
         "gallery" => ViewType::Gallery,
         "timeline" => ViewType::Timeline,
         "chart" => ViewType::Chart,
+        "dashboard" => ViewType::Panel,
         _ => return None,
     })
 }
@@ -1306,13 +1394,13 @@ mod tests {
         assert_eq!(casa.extra["cover"]["value"], "https://x.es/a.jpg");
         let blocks = store.load_blocks(&casa.id).unwrap();
         let kinds: Vec<&str> = blocks.iter().map(|b| b.kind.as_str()).collect();
-        assert_eq!(kinds, ["paragraph", "image", "paragraph", "h3", "database", "paragraph", "toggle", "paragraph"]);
+        assert_eq!(kinds, ["paragraph", "image", "paragraph", "database", "paragraph", "toggle", "paragraph"]);
         assert!(blocks[1].extra["url"].as_str().or(Some(&blocks[1].text)).is_some());
         assert_eq!(blocks[2].text, format!("[Hija](folio://open/{})", of("Hija").id));
-        assert_eq!(blocks[7].text, "**Ana** · 3 feb 2026, 10:00\n*«esto»*\nBien");
+        assert_eq!(blocks[6].text, "**Ana** · 3 feb 2026, 10:00\n*«esto»*\nBien");
         // A link to a table goes to the page that shows it.
         assert_eq!(store.load_blocks(&of("Hija").id).unwrap()[0].text, format!("Ver [Tareas](folio://open/{}) y [Pintar](folio://open/{})", casa.id, of("Pintar").id));
-        let db = Database::parse(&blocks[4].text).unwrap();
+        let db = Database::parse(&blocks[3].text).unwrap();
         let names: Vec<(&str, PropType)> = db.properties.iter().map(|p| (p.name.as_str(), p.ty)).collect();
         use PropType::*;
         assert_eq!(names[..2], [("Nombre", Text), ("Estado", Select)]);
@@ -1343,6 +1431,66 @@ mod tests {
         let notes: Vec<String> = report.approximations.lines();
         assert!(notes.iter().any(|n| n.contains("sin filtrar")) && notes.iter().any(|n| n.contains("formularios")), "{notes:?}");
         assert!(report.skipped.lines().is_empty(), "{:?}", report.skipped.lines());
+    }
+
+    #[test]
+    fn groups_cards_and_covers_come_with_their_view() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = Store::create(tmp.path().join("n.folio"), Default::default()).unwrap();
+        let copy = tmp.path().join("copy");
+        fs::create_dir_all(&copy).unwrap();
+        space(&copy);
+        let tasks = copy.join(format!("db/{DB}.json"));
+        let mut v = json_of(&tasks).unwrap();
+        v["sources"][0]["rows"][0]["cover"] = json!({"type": "external", "external": {"url": "https://x.es/a.jpg"}});
+        v["views"] = json!([
+            {"name": "Mes", "type": "table", "data_source_id": DS, "configuration": {"wrap_cells": true, "group_by": {"type": "date", "property_id": "cu", "group_by": "week", "hide_empty_groups": true}}},
+            {"name": "Fotos", "type": "gallery", "data_source_id": DS, "configuration": {"cover": {"type": "page_cover"}, "cover_size": "large", "cover_aspect": "contain"}},
+            {"name": "Tablero", "type": "board", "data_source_id": DS, "configuration": {"group_by": {"type": "status", "property_id": ":es"}, "cover": {"type": "property", "property_id": "ad"}, "cover_size": "small"}},
+        ]);
+        fs::write(&tasks, v.to_string()).unwrap();
+        import(&mut store, &copy, false, Some(tmp.path()), &Progress::default()).unwrap();
+        let casa = store.page_tree().unwrap().into_iter().find(|p| p.meta.title == "Casa").unwrap().meta.id;
+        let block = store.load_blocks(&casa).unwrap().into_iter().find(|b| b.kind == "database").unwrap();
+        assert_eq!(block.extra[folio_core::database::TITLE], "Tareas");
+        let db = Database::parse(&block.text).unwrap();
+        let id = |n: &str| db.properties.iter().find(|p| p.name == n).map(|p| p.id.clone());
+        let (a, b, c) = (&db.views[0], &db.views[1], &db.views[2]);
+        assert_eq!((a.rows_by.clone(), a.rows_step, a.hide_empty, a.wrap), (id("Cuándo"), Step::Week, true, true));
+        assert_eq!((b.gallery_image.clone(), b.card(), b.whole_picture), (id("Portada"), folio_core::database::Card::Large, true));
+        assert_eq!((c.gallery_image.clone(), c.card(), c.whole_picture), (id("Adjunto"), folio_core::database::Card::Small, false));
+        let cover = id("Portada").unwrap();
+        assert_eq!(db.rows[0].values[&cover], json!(["https://x.es/a.jpg"]));
+        assert!(db.views.iter().all(|v| !v.visible.is_empty() && !v.visible.contains(&cover)), "it is of the cards, not one more column");
+    }
+
+    #[test]
+    fn a_dashboard_comes_with_what_it_shows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = Store::create(tmp.path().join("n.folio"), Default::default()).unwrap();
+        let copy = tmp.path().join("copy");
+        fs::create_dir_all(&copy).unwrap();
+        space(&copy);
+        let tasks = copy.join(format!("db/{DB}.json"));
+        let mut v = json_of(&tasks).unwrap();
+        let view = |n: &str, ty: &str| json!({"id": n, "name": n, "type": ty, "data_source_id": DS, "dashboard_view_id": "panel"});
+        v["views"] = json!([
+            {"id": "panel", "name": "Resumen", "type": "dashboard", "data_source_id": null, "configuration": {"type": "dashboard", "rows": [
+                {"id": "r1", "widgets": [{"id": "w1", "view_id": "uno", "width": 4}, {"id": "w2", "view_id": "mapa", "width": 4}, {"id": "w3", "view_id": "dos", "width": 4}], "height": 300},
+                {"id": "r2", "widgets": [{"id": "w4", "view_id": "tres", "width": 12}]},
+            ]}},
+            {"id": "todo", "name": "Todo", "type": "table", "data_source_id": DS},
+            view("uno", "chart"), view("dos", "chart"), view("tres", "table"), view("mapa", "map"),
+        ]);
+        fs::write(&tasks, v.to_string()).unwrap();
+        import(&mut store, &copy, false, Some(tmp.path()), &Progress::default()).unwrap();
+        let casa = store.page_tree().unwrap().into_iter().find(|p| p.meta.title == "Casa").unwrap().meta.id;
+        let block = store.load_blocks(&casa).unwrap().into_iter().find(|b| b.kind == "database").unwrap();
+        let db = Database::parse(&block.text).unwrap();
+        assert_eq!(db.tabs().iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["Resumen", "Todo"]);
+        let rows = db.panel_rows(&db.active_view().id, false);
+        let rows: Vec<Vec<_>> = rows.iter().map(|r| r.iter().map(|(w, v)| (*w, v.name.as_str())).collect()).collect();
+        assert_eq!(rows, [vec![(4, "uno"), (8, "dos")], vec![(12, "tres")]]);
     }
 
     /// Two rows of a table of projects whose pages show the tasks of the other table.

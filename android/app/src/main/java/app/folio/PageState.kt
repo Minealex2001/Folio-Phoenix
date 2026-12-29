@@ -107,6 +107,30 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
     /** The lines in the column's place that points at [lead]. */
     fun inColumn(lead: String): List<Line> { val h = hidden(lines); return lines.filter { it.row.lead == lead && it.id !in h } }
 
+    /** A callout behind a block: it holds those under it, and its box is around them all. */
+    class Box(val depth: Int, val ground: String?, val first: Boolean, val last: Boolean)
+
+    /** The callouts behind each block that has any, the outer first; one with nothing under it paints its own. */
+    val boxes by derivedStateOf {
+        val h = hidden(lines)
+        val out = HashMap<String, MutableList<Box>>()
+        for (all in lines.filter { it.id !in h }.groupBy { it.row.lead }.values) all.forEachIndexed { i, c ->
+            if (c.row.kind != "callout") return@forEachIndexed
+            val inside = all.drop(i + 1).takeWhile { it.row.depth > c.row.depth }
+            if (inside.isEmpty()) return@forEachIndexed
+            val d = c.row.depth.toInt()
+            out.getOrPut(c.id) { mutableListOf() } += Box(d, c.row.ground, true, false)
+            inside.forEachIndexed { n, l -> out.getOrPut(l.id) { mutableListOf() } += Box(d, c.row.ground, false, n == inside.lastIndex) }
+        }
+        out
+    }
+
+    private fun endsCallout(l: Line): Boolean {
+        val i = lines.indexOf(l)
+        val up = lines.take(i).lastOrNull { it.row.depth < l.row.depth } ?: return false
+        return up.row.kind == "callout" && up.row.depth + 1u == l.row.depth && (lines.getOrNull(i + 1)?.row?.depth ?: 0u) < l.row.depth
+    }
+
     private fun hidden(all: List<Line>): Set<String> {
         if (folded.isEmpty()) return emptySet()
         val h = HashSet<String>()
@@ -324,11 +348,13 @@ class PageState(private val phone: Phone, private val nb: Notebook, val id: Stri
         val (was, base) = l.id to l.base
         // Enter in an empty item leaves the list.
         if (before.isEmpty() && rest.isEmpty() && l.row.kind != "paragraph" && l.row.task == null) return after { kind(l, "paragraph") }
+        // In an empty line at the end of a callout, it goes out of it.
+        if (before.isEmpty() && rest.isEmpty() && endsCallout(l)) return after { indent(l, -1) }
         val next = UUID.randomUUID().toString()
         val above = Line(l.row.copy(text = before))
         l.id = next
         l.base = rest
-        l.row = l.row.copy(id = next, text = rest, done = false, kind = if (l.row.kind in LISTS) l.row.kind else "paragraph", number = l.row.number + 1u, task = null, icon = null)
+        l.row = l.row.copy(id = next, text = rest, done = false, kind = if (l.row.kind in LISTS) l.row.kind else "paragraph", number = l.row.number + 1u, task = null, icon = null, ground = null, depth = l.row.depth + if (l.row.kind == "callout") 1u else 0u)
         lines.add(lines.indexOf(l), above)
         focus = next
         again = true

@@ -13,9 +13,11 @@ mod calendar;
 mod cards;
 mod cells;
 pub(crate) mod chart;
+mod groups;
 pub mod host;
 pub(crate) mod media;
 mod menus;
+mod panel;
 mod sheet;
 mod table;
 mod timeline;
@@ -31,15 +33,30 @@ use crate::model::{DocBlock, Kind};
 /// Height of the block inside the page (it scrolls inside).
 pub const BLOCK_H: f32 = 480.;
 
-/// About how tall it is before it is laid out (the list measures it then): a chart is as tall as what it shows.
+/// About how tall it is before it is laid out (the list measures it then): as tall as what it shows.
 pub fn height(b: &DocBlock) -> f32 {
+    use folio_core::database::{ViewType, layout::PAGE_ROWS};
     // (the text of a big table is not read just for this)
-    if b.source.len() < 200_000 && b.source.contains("\"chart\"") {
-        if Database::parse_in(&b.source, folio_core::database::place_in(&b.extra)).is_some_and(|d| d.active_view().ty == folio_core::database::ViewType::Chart) {
-            return 330.;
-        }
+    let Some(db) = (b.source.len() < 200_000).then(|| Database::parse_in(&b.source, folio_core::database::place_in(&b.extra))).flatten() else { return BLOCK_H };
+    let view = db.active_view();
+    if view.ty == ViewType::Panel {
+        let rows = db.panel_rows(&view.id, false);
+        return 100. + rows.iter().map(|r| r.iter().map(|(_, v)| 60. + tall(&db, v, panel::ROWS)).fold(0., f32::max)).sum::<f32>();
     }
-    BLOCK_H
+    tall(&db, view, PAGE_ROWS)
+}
+
+fn tall(db: &Database, view: &folio_core::database::View, first: usize) -> f32 {
+    use folio_core::database::ViewType;
+    let rows = db.rows.len().min(first) as f32;
+    match view.ty {
+        ViewType::Panel => 0.,
+        ViewType::Chart => 330.,
+        ViewType::Table | ViewType::List => 140. + rows * table::ROW_H,
+        ViewType::Gallery => 60. + (rows / 4.).ceil().max(1.) * (view.card().picture() + 90.),
+        ViewType::Board => 380.,
+        ViewType::Calendar | ViewType::Timeline => BLOCK_H,
+    }
 }
 
 pub fn is_database(b: &DocBlock) -> bool {

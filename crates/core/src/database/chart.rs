@@ -636,14 +636,21 @@ pub struct Figures {
 const MAX_SLICES: usize = 8;
 const MAX_GROUPS: usize = 60;
 
-struct Bin {
-    key: String,
-    name: String,
-    rows: Vec<usize>,
+pub(super) struct Bin {
+    pub key: String,
+    pub name: String,
+    pub rows: Vec<usize>,
     tone: usize,
 }
 
-fn bins(db: &Database, p: &Property, step: Step, all: bool, rows: &[usize], ctx: Ctx) -> Vec<Bin> {
+/// `agg` of the values of `p`, as it reads.
+pub(super) fn figure(agg: Agg, p: &Property, vals: &[Value]) -> String {
+    let unit = if agg.percent() { Some("%") } else { p.unit.as_deref().filter(|_| agg.in_unit()) };
+    let some = agg.in_unit() && vals.iter().any(|v| v.as_f64().is_some_and(|f| f.fract().abs() > 1e-9));
+    agg.of(vals).map(|v| value::pretty_with(v, unit, some)).unwrap_or_default()
+}
+
+pub(super) fn bins(db: &Database, p: &Property, step: Step, all: bool, rows: &[usize], ctx: Ctx) -> Vec<Bin> {
     if p.ty == PropType::Date {
         let mut days: Vec<(i64, Vec<usize>)> = Vec::new();
         let mut none = Vec::new();

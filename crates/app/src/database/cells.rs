@@ -27,6 +27,16 @@ pub fn option_color(t: &Tokens, p: &Property, v: &str) -> gpui::Hsla {
     }
 }
 
+/// A property in a card. What is only on or off says of what.
+pub fn card_line(t: &Tokens, db: &Database, row: &Row, p: &Property, ctx: Ctx, wrap: bool) -> AnyElement {
+    let cell = cell_view(t, db, row, p, ctx, wrap, false);
+    let line = div().text_size(t.text_xs).overflow_hidden();
+    if p.ty != PropType::Checkbox {
+        return line.child(cell).into_any_element();
+    }
+    line.flex().items_center().gap(t.space_1_5).child(cell).child(div().truncate().text_color(t.text_secondary).child(SharedString::from(p.name.clone()))).into_any_element()
+}
+
 /// The cell of `row` for `p`, as shown (one line unless `wrap`).
 /// `right`: numbers to the right (the table's columns).
 pub fn cell_view(t: &Tokens, db: &Database, row: &Row, p: &Property, ctx: Ctx, wrap: bool, right: bool) -> AnyElement {

@@ -9,6 +9,7 @@ editor-synced-copy = Copiar bloco sincronizado
 editor-synced-make = Sincronizar bloco
 
 editor-db-view-chart = Gráfico
+editor-db-view-panel = Painel
 editor-db-chart-column = Colunas
 editor-db-chart-bar = Barras
 editor-db-chart-line = Linha

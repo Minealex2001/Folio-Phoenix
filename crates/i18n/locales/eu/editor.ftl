@@ -9,6 +9,7 @@ editor-synced-copy = Bloke sinkronizatua kopiatu
 editor-synced-make = Blokea sinkronizatu
 
 editor-db-view-chart = Grafikoa
+editor-db-view-panel = Panela
 editor-db-chart-column = Zutabeak
 editor-db-chart-bar = Barrak
 editor-db-chart-line = Lerroa

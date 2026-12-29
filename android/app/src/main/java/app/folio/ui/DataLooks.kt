@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -148,26 +149,34 @@ private fun Square(d: LocalDate, on: Boolean, here: Boolean, n: Int, modifier: M
 
 // -- gallery
 
+/** The picture of a card, whole or filling its place. */
 @Composable
-internal fun Cards(phone: Phone, d: Data, onRow: (String) -> Unit) {
+internal fun Cover(phone: Phone, d: Data, r: DataRow) {
+    val seen = pictureOf(phone, r.picture, 700)
+    Box(Modifier.fillMaxWidth().height(when (d.look.card) { "small" -> 90.dp; "large" -> 200.dp; else -> 130.dp }).background(colors.sunken), Alignment.Center) {
+        if (seen != null) Image(seen, null, Modifier.fillMaxSize(), contentScale = if (d.look.whole) ContentScale.Fit else ContentScale.Crop)
+        else if (r.picture != null || r.pictureAt != null) Glyph("image", null, size = 24.dp, tint = colors.faint)
+    }
+}
+
+@Composable
+internal fun Cards(phone: Phone, d: Data, writable: Boolean, onRow: (String) -> Unit, onNew: (String) -> Unit, act: (DataAct) -> Unit) {
     val pictures = d.look.image != null
     LazyVerticalGrid(
-        if (d.look.columns == 1u) GridCells.Fixed(1) else GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
+        GridCells.Adaptive(when (d.look.card) { "small" -> 105.dp; "large" -> 280.dp; else -> 150.dp }), Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 110.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(d.rows, { it.id }) { r ->
-            val shape = RoundedCornerShape(14.dp)
-            Column(Modifier.animateItem().clip(shape).background(colors.surface).border(1.dp, colors.line, shape).clickable(role = Role.Button) { onRow(r.id) }) {
-                val seen = pictureOf(phone, r.picture, 700)
-                Box(Modifier.fillMaxWidth().height(if (!pictures) 54.dp else if (d.look.columns == 1u) 190.dp else 116.dp).background(colors.sunken), Alignment.Center) {
-                    if (seen != null) Image(seen, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    else if (r.picture != null || r.pictureAt != null) Glyph("image", null, size = 24.dp, tint = colors.faint)
-                    else Text(r.title.trim().take(1).uppercase(), color = colors.accentText, style = MaterialTheme.typography.titleLarge)
-                }
-                Column(Modifier.padding(12.dp, 9.dp)) {
-                    Text(r.title.ifBlank { tr("mobile-untitled") }, color = colors.strong, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-                    val rest = d.props.indices.drop(1).filter { d.props[it].id != d.look.image }.map { d.props[it] to r.cells[it] }.filter { (p, c) -> p.shown && (if (p.kind == "checkbox") c.on else c.text.isNotBlank()) }.take(4)
-                    for ((p, c) in rest) Text(if (p.kind == "checkbox") p.name else c.text, Modifier.padding(top = 3.dp), colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        for (part in d.parts()) {
+            part.group?.let { g -> item("g:${g.key}", { GridItemSpan(maxLineSpan) }) { GroupHead(d, g, writable, Modifier.animateItem(), onNew, act) } }
+            items(part.rows, { "${part.group?.key}/${it.id}" }) { r ->
+                val shape = RoundedCornerShape(14.dp)
+                Column(Modifier.animateItem().clip(shape).background(colors.surface).border(1.dp, colors.line, shape).clickable(role = Role.Button) { onRow(r.id) }) {
+                    if (pictures) Cover(phone, d, r)
+                    Column(Modifier.padding(12.dp, 9.dp)) {
+                        Text(r.title.ifBlank { tr("mobile-untitled") }, color = colors.strong, maxLines = if (d.look.wrap) 12 else 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                        val rest = d.props.indices.drop(1).filter { d.props[it].id != d.look.image }.map { d.props[it] to r.cells[it] }.filter { (p, c) -> p.shown && (if (p.kind == "checkbox") c.on else c.text.isNotBlank()) }.take(6)
+                        for ((p, c) in rest) Text(if (p.kind == "checkbox") p.name else c.text, Modifier.padding(top = 3.dp), colors.faint, maxLines = if (d.look.wrap) 12 else 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }

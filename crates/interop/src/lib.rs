@@ -15,6 +15,7 @@
 pub mod article;
 pub mod cal;
 pub mod code;
+mod cards;
 mod chart;
 pub mod composite;
 pub mod conflicts;
@@ -56,6 +57,7 @@ mod word;
 pub mod onenote;
 pub mod task_block;
 pub mod names;
+mod panel;
 mod pdf;
 mod table;
 mod txt;

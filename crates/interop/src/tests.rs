@@ -227,6 +227,40 @@ fn single_page_and_subtree_exports() {
 }
 
 #[test]
+fn a_database_is_exported_with_its_name_its_groups_and_its_cards() {
+    use folio_core::database::{Database, TITLE, ViewType, chart::Agg};
+    let mut db = Database::with_chart();
+    let (tag, amount) = (db.properties[1].id.clone(), db.properties[2].id.clone());
+    db.properties[1].options = vec!["Casa".into(), "Ocio".into()];
+    for (t, k, n) in [("Luz", "Casa", 40), ("Agua", "Casa", 20), ("Cine", "Ocio", 9)] {
+        db.add_row_with(&[("p_title", t.into()), (&tag, k.into()), (&amount, n.into())]);
+    }
+    let v = &mut db.views[0];
+    (v.ty, v.rows_by, v.totals) = (ViewType::Table, Some(tag), vec![(amount, Agg::Sum)]);
+    let block = |db: &Database| {
+        let mut b = folio_core::Block { id: "b".into(), kind: "database".into(), text: db.encode(), depth: 0, checked: None, extra: Default::default() };
+        b.extra.insert(TITLE.into(), "Gastos".into());
+        b
+    };
+    let parts = crate::table::database_as_blocks(&block(&db), true).unwrap();
+    assert_eq!(parts.iter().map(|b| b.kind.as_str()).collect::<Vec<_>>(), ["h3", "paragraph", "table", "paragraph", "table"]);
+    assert_eq!((parts[0].text.as_str(), parts[1].text.as_str(), parts[3].text.as_str()), ("Gastos", "**Casa**", "**Ocio**"));
+    let casa = crate::table::parse(&parts[2].text);
+    assert!(casa.len() == 4 && casa[3].iter().any(|c| c.starts_with("Suma: 60")), "{casa:?}");
+
+    db.views[0].ty = ViewType::Gallery;
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = folio_store::Store::create(dir.path().join("a.folio"), Default::default()).unwrap();
+    let page = uuid::Uuid::new_v4().to_string();
+    s.insert_pages(&[folio_store::NewPage { id: page.clone(), parent: None, title: "P".into(), emoji: None, extra: Default::default(), blocks: vec![block(&db)], attachment_refs: vec![] }], &|| false).unwrap();
+    let r = crate::web::prepare(&s, &crate::web::Asked { page: &page, subpages: false, copy: false, author: None }).unwrap();
+    let h = crate::web::shown(&r, 0);
+    for there in ["Gastos</h3>", "<strong>Ocio</strong>", "class=\"cards medium\"", "class=\"item\"", "<strong>Cine</strong>"] {
+        assert!(h.contains(there), "{there}: {h}");
+    }
+}
+
+#[test]
 fn html_and_pdf_exports() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = store(dir.path(), "a.folio");
@@ -1503,4 +1537,47 @@ fn notion_html_export() {
     let ty = |n: &str| db.properties.iter().find(|p| p.name == n).map(|p| (p.ty, p.options.len())).unwrap();
     use folio_core::database::PropType::*;
     assert_eq!([ty("Fase"), ty("Tamaño"), ty("Temas"), ty("Teléfono"), ty("Quién"), ty("Listo"), ty("Fecha")], [(Select, 2), (Select, 2), (MultiSelect, 2), (Text, 0), (Text, 0), (Checkbox, 0), (Date, 0)]);
+}
+
+#[test]
+fn a_panel_is_exported_view_by_view() {
+    use folio_core::database::{Database, TITLE, ViewType};
+    let mut db = Database::with_chart();
+    db.properties[1].options = vec!["Casa".into(), "Ocio".into()];
+    let (tag, title) = (db.properties[1].id.clone(), db.title_property().id.clone());
+    let amount = db.properties[2].id.clone();
+    for (n, o) in [("Pan", "Casa"), ("Cine", "Ocio")] {
+        db.add_row_with(&[(&title, n.into()), (&tag, o.into()), (&amount, 5.into())]);
+    }
+    let p = db.add_view(ViewType::Panel);
+    let mut block = folio_core::Block { id: "b1".into(), kind: "database".into(), text: db.encode(), depth: 0, checked: None, extra: Default::default() };
+    block.extra.insert(TITLE.into(), "Gastos".into());
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = folio_store::Store::create(dir.path().join("a.folio"), Default::default()).unwrap();
+    let page = uuid::Uuid::new_v4().to_string();
+    store.insert_pages(&[folio_store::NewPage { id: page.clone(), parent: None, title: "P".into(), emoji: None, extra: Default::default(), blocks: vec![block.clone()], attachment_refs: vec![] }], &|| false).unwrap();
+    let r = crate::web::prepare(&store, &crate::web::Asked { page: &page, subpages: false, copy: false, author: None }).unwrap();
+    let h = crate::web::shown(&r, 0);
+    let at = |t: &str| h.find(t).unwrap_or_else(|| panic!("{t}: {h}"));
+    assert!(at("Gastos") < at("col w4") && at("col w4") < at("col w8") && at("col w8") < at("col w12") && at("col w12") < at("Cine"), "{h}");
+    assert_eq!((h.matches("chart drawn").count(), h.matches("<table").count()), (2, 1));
+    // As text, its rows: once, all of them.
+    let rows = crate::table::database_rows(&block).unwrap();
+    assert_eq!(rows.iter().flatten().filter(|c| *c == "Cine").count(), 1);
+    assert_eq!(crate::panel::rows(&block).unwrap().concat().len(), db.view(&p).unwrap().panel.len());
+}
+
+#[test]
+fn a_chart_with_nothing_to_draw_is_exported_as_its_rows() {
+    let mut db = folio_core::database::Database::with_chart();
+    let title = db.title_property().id.clone();
+    db.add_row_with(&[(&title, "Pan".into())]);
+    let block = folio_core::Block { id: "b1".into(), kind: "database".into(), text: db.encode(), depth: 0, checked: None, extra: Default::default() };
+    assert!(crate::chart::drawn(&block, 680.).is_none());
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = folio_store::Store::create(dir.path().join("a.folio"), Default::default()).unwrap();
+    let page = uuid::Uuid::new_v4().to_string();
+    store.insert_pages(&[folio_store::NewPage { id: page.clone(), parent: None, title: "P".into(), emoji: None, extra: Default::default(), blocks: vec![block.clone()], attachment_refs: vec![] }], &|| false).unwrap();
+    let h = crate::web::shown(&crate::web::prepare(&store, &crate::web::Asked { page: &page, subpages: false, copy: false, author: None }).unwrap(), 0);
+    assert!(h.contains("<table") && h.contains("Pan") && !h.contains("schemaVersion"), "{h}");
 }

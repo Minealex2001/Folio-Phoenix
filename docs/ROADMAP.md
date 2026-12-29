@@ -293,7 +293,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 3 | `code` Código con resaltado | Hecho | 32 lenguajes | |
 | 3 | `file` Archivo adjunto | Hecho | | |
 | 3 | `table` Tabla editable | Hecho | | |
-| 3 | `database` Base de datos | Hecho | Seis vistas; relaciones solo dentro de la misma base | |
+| 3 | `database` Base de datos | Hecho | Ocho vistas, con gráficos y paneles; grupos y sumas; relaciones solo dentro de la misma base | |
 | 3 | `kanban` Tablero | Hecho | | |
 | 3 | `drive` Carpeta de archivos | Hecho | | |
 | 3 | `equation` Ecuación LaTeX | Hecho | | |

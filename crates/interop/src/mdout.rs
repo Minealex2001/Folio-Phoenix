@@ -272,7 +272,10 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
         }
         "task" => (task_md(b), Some(2)),
         "database" => match crate::table::database_rows(b) {
-            Some(rows) => (table_md(&rows, rw), None),
+            Some(rows) => {
+                let name = crate::table::title(b).map(|t| format!("**{}**\n\n", rw.md(t))).unwrap_or_default();
+                (format!("{name}{}", table_md(&rows, rw)), None)
+            }
             None => (format!("*{}*", tr!("store-export-database")), None),
         },
         "kanban" => (format!("*{}*", tr!("store-export-kanban-md")), None),

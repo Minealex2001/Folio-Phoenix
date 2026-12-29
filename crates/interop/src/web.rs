@@ -403,6 +403,17 @@ fn pages_first(pages: &[NewPage]) -> String {
     pages.first().map(|p| p.id.clone()).unwrap_or_default()
 }
 
+/// A page as the server gives it, for the tests.
+#[cfg(test)]
+pub(crate) fn shown(r: &Ready, page: usize) -> String {
+    let Data::Bytes(h) = &r.files[r.manifest.pages[page].file as usize - 1] else { panic!() };
+    folio_cloud_proto::page::render(std::str::from_utf8(h).unwrap(), &|t| match t {
+        folio_cloud_proto::page::To::Page(n, _) => r.manifest.pages.get(n as usize).map(|p| format!("P:{}", p.title)),
+        folio_cloud_proto::page::To::File(n) => r.manifest.file(n).map(|f| format!("F:{}", f.mime)),
+    })
+    .expect("Folio's own HTML is taken")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,15 +421,6 @@ mod tests {
 
     fn b(kind: &str, text: &str) -> Block {
         Block { id: String::new(), kind: kind.into(), text: text.into(), depth: 0, checked: None, extra: Map::new() }
-    }
-
-    fn shown(r: &Ready, page: usize) -> String {
-        let Data::Bytes(h) = &r.files[r.manifest.pages[page].file as usize - 1] else { panic!() };
-        render(std::str::from_utf8(h).unwrap(), &|t| match t {
-            To::Page(n, _) => r.manifest.pages.get(n as usize).map(|p| format!("P:{}", p.title)),
-            To::File(n) => r.manifest.file(n).map(|f| format!("F:{}", f.mime)),
-        })
-        .expect("Folio's own HTML is taken")
     }
 
     #[test]

@@ -137,6 +137,8 @@ impl Database {
             clear(&mut v.timeline_start);
             clear(&mut v.timeline_end);
             clear(&mut v.timeline_group_by);
+            clear(&mut v.rows_by);
+            v.totals.retain(|(p, _)| p != id);
             clear(&mut v.chart.x);
             clear(&mut v.chart.y);
             clear(&mut v.chart.by);
@@ -257,6 +259,9 @@ impl Database {
         }
         let Some(o) = p.options.iter_mut().find(|o| *o == old) else { return false };
         *o = new.to_string();
+        for v in self.views.iter_mut().filter(|v| v.rows_by.as_deref() == Some(prop)) {
+            v.folded.iter_mut().filter(|k| *k == old).for_each(|k| *k = new.to_string());
+        }
         for r in &mut self.rows {
             match r.values.get_mut(prop) {
                 Some(Value::String(s)) if s == old => *s = new.to_string(),
@@ -325,7 +330,9 @@ impl Database {
         let mut v = View::new(&new_id("v"), &self.unique_view_name(ty.label(), None), ty);
         self.configure_view(&mut v);
         let id = v.id.clone();
+        let inside = if ty == ViewType::Panel { self.fill_panel(&mut v) } else { Vec::new() };
         self.views.push(v);
+        self.views.extend(inside);
         self.active_view_id = Some(id.clone());
         id
     }
@@ -354,24 +361,42 @@ impl Database {
 
     pub fn duplicate_view(&mut self, id: &str) -> Option<String> {
         let i = self.views.iter().position(|v| v.id == id)?;
+        let within = self.panel_of(id).map(|p| p.id.clone());
         let mut v = self.views[i].clone();
         v.id = new_id("v");
         v.name = self.unique_view_name(&format!("{} (copia)", self.views[i].name), None);
+        self.copy_tiles(&mut v);
         let nid = v.id.clone();
         self.views.insert(i + 1, v);
-        self.active_view_id = Some(nid.clone());
+        // The copy of one in a panel goes after it, in the panel.
+        match within.and_then(|p| self.view_mut(&p)) {
+            Some(p) => {
+                let at = p.panel.iter().position(|t| t.view == id).unwrap_or(0);
+                let mut t = p.panel[at].clone();
+                t.view = nid.clone();
+                p.panel.insert(at + 1, t);
+            }
+            None => self.active_view_id = Some(nid.clone()),
+        }
         Some(nid)
     }
 
     /// Delete a view (never the last one); the active view moves to a neighbour.
     pub fn delete_view(&mut self, id: &str) -> bool {
-        if self.views.len() <= 1 {
+        let Some(i) = self.views.iter().position(|v| v.id == id) else { return false };
+        let inside = self.panel_of(id).is_some();
+        if !inside && self.tabs().len() <= 1 {
             return false;
         }
-        let Some(i) = self.views.iter().position(|v| v.id == id) else { return false };
-        self.views.remove(i);
+        let near: Vec<String> = self.tabs().iter().map(|v| v.id.clone()).collect();
+        let gone = self.views.remove(i);
+        self.views.retain(|v| !gone.panel.iter().any(|t| t.view == v.id));
+        for v in &mut self.views {
+            v.panel.retain(|t| t.view != id);
+        }
         if self.active_view_id.as_deref() == Some(id) || self.active_view_id.as_deref().and_then(|a| self.view(a)).is_none() {
-            self.active_view_id = Some(self.views[i.saturating_sub(1).min(self.views.len() - 1)].id.clone());
+            let at = near.iter().position(|v| v == id).unwrap_or(0);
+            self.active_view_id = near[..at].iter().rev().chain(&near[at..]).find(|v| self.view(v).is_some()).cloned();
         }
         true
     }
@@ -388,12 +413,16 @@ impl Database {
 
     pub fn move_view(&mut self, id: &str, delta: i32) -> bool {
         let Some(i) = self.views.iter().position(|v| v.id == id) else { return false };
-        let j = i as i64 + delta as i64;
-        if j < 0 || j >= self.views.len() as i64 {
-            return false;
+        // (in a panel: among those of the panel)
+        if let Some((p, at)) = self.panel_of(id).and_then(|p| Some((p.id.clone(), p.panel.iter().position(|t| t.view == id)?))) {
+            return usize::try_from(at as i64 + delta as i64).is_ok_and(|to| self.move_tile(&p, id, to));
         }
+        // Past the next one with a tab: those in a panel are not seen here.
+        let tabs: Vec<String> = self.tabs().iter().map(|v| v.id.clone()).collect();
+        let to = tabs.iter().position(|t| t == id).and_then(|n| usize::try_from(n as i64 + delta as i64).ok()).and_then(|n| tabs.get(n));
+        let Some(j) = to.and_then(|t| self.views.iter().position(|v| v.id == *t)) else { return false };
         let v = self.views.remove(i);
-        self.views.insert(j as usize, v);
+        self.views.insert(j, v);
         true
     }
 
@@ -407,7 +436,12 @@ impl Database {
         v.ty = ty;
         v.raw_type = None;
         self.configure_view(&mut v);
+        // What a panel had goes with it; what becomes one starts with something in it.
+        let gone: Vec<String> = std::mem::take(&mut v.panel).into_iter().map(|t| t.view).collect();
+        let inside = if ty == ViewType::Panel { self.fill_panel(&mut v) } else { Vec::new() };
         self.views[i] = v;
+        self.views.retain(|v| !gone.contains(&v.id));
+        self.views.extend(inside);
         true
     }
 

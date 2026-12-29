@@ -2,6 +2,8 @@ package app.folio.ui
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +12,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -75,10 +78,14 @@ import app.folio.core.ChartHit
 import app.folio.core.Data
 import app.folio.core.DataAct
 import app.folio.core.DataCell
+import app.folio.core.DataGroup
 import app.folio.core.DataProp
 import app.folio.core.DataRow
+import app.folio.core.DataTiles
+import app.folio.core.DataTotal
 import app.folio.core.Problem
 import app.folio.core.dataLooks
+import app.folio.core.dataTotals
 import app.folio.core.tr
 import app.folio.core.trOf
 import app.folio.said
@@ -87,7 +94,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-internal val LOOKS = mapOf("table" to "table", "list" to "list", "board" to "layout-grid", "calendar" to "calendar", "gallery" to "image", "timeline" to "activity", "chart" to "chart-pie")
+internal val LOOKS = mapOf("table" to "table", "list" to "list", "board" to "layout-grid", "calendar" to "calendar", "gallery" to "image", "timeline" to "activity", "chart" to "chart-pie", "dashboard" to "layout-dashboard")
 
 /** What a row says besides its title. */
 internal fun Data.about(r: DataRow) = props.indices.drop(1).filter { props[it].shown }.mapNotNull { i ->
@@ -106,11 +113,12 @@ fun DataCard(phone: Phone, page: PageState, l: Line) {
     val shape = RoundedCornerShape(14.dp)
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(shape).background(colors.surface).border(1.dp, colors.line, shape).clickable(role = Role.Button) { phone.go(Place.Data(page.id, l.id, page.writable)) }) {
         Row(Modifier.padding(14.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Glyph(LOOKS[d.views.firstOrNull { it.id == d.view }?.kind] ?: "table", null, size = 17.dp, tint = colors.accentText)
-            Text(d.views.firstOrNull { it.id == d.view }?.name ?: tr("mobile-kind-database"), Modifier.weight(1f).padding(start = 10.dp), colors.strong, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            Glyph(LOOKS[d.kind] ?: "table", null, size = 17.dp, tint = colors.accentText)
+            Text(d.title.ifBlank { d.name.ifBlank { tr("mobile-kind-database") } }, Modifier.weight(1f).padding(start = 10.dp), colors.strong, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             Text(trOf("mobile-data-count", "n" to d.rows.size), color = colors.faint, style = MaterialTheme.typography.bodySmall)
         }
-        if (d.views.firstOrNull { it.id == d.view }?.kind == "chart") ChartOf(phone, page.id, l.id, d.view, "", page.edited, Modifier.padding(14.dp, 0.dp, 14.dp, 14.dp))
+        if (d.kind == "chart") ChartOf(phone, page.id, l.id, d.view, "", page.edited, Modifier.padding(14.dp, 0.dp, 14.dp, 14.dp))
+        else if (d.kind == "dashboard") Box(Modifier.padding(14.dp, 0.dp, 14.dp, 14.dp)) { Tiles(phone, page.id, l.id, d, "", page.edited, d.tiles.take(1), d.narrow.take(2)) }
         else for (r in d.rows.take(4)) { Divide(14.dp); RowLine(d, r, null) }
     }
 }
@@ -129,6 +137,9 @@ fun DataScreen(phone: Phone, at: Place.Data) {
     var prop by rememberSaveable { mutableStateOf<String?>(null) }
     var touched by remember { mutableStateOf<ChartHit?>(null) }
     var done by remember { mutableIntStateOf(0) }
+    // A view of a panel was opened from it, and goes back to it.
+    val up = data?.panel?.takeIf { view != null }
+    androidx.activity.compose.BackHandler(up != null) { view = up }
     LaunchedEffect(at, view, find, read, phone.edits) {
         try {
             data = withContext(phone.calls) { nb.data(at.page, at.block, view, find) }
@@ -139,7 +150,7 @@ fun DataScreen(phone: Phone, at: Place.Data) {
     }
     fun act(what: DataAct) = phone.call(f = { nb.dataAct(at.page, at.block, what) }, then = {
         // A view that is new, or gone: the one Folio is left in.
-        if (what is DataAct.AddView || what is DataAct.CopyView || what is DataAct.DropView) view = null
+        if (what is DataAct.AddView || what is DataAct.CopyView || what is DataAct.DropView) view = data?.panel
         done++
         read++
         phone.look()
@@ -151,13 +162,14 @@ fun DataScreen(phone: Phone, at: Place.Data) {
             Row(Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn("chevron-left", tr("mobile-back")) { phone.goBack() }
                 val page = phone.tree.firstOrNull { it.id == at.page }
-                Text(page?.title?.ifBlank { null } ?: tr("mobile-kind-database"), Modifier.weight(1f).padding(start = 4.dp), colors.second, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                Text(d?.title?.ifBlank { null } ?: page?.title?.ifBlank { null } ?: tr("mobile-kind-database"), Modifier.weight(1f).padding(start = 4.dp), colors.second, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 IconBtn("search", tr("mobile-search"), on = finding) { finding = !finding; if (!finding) find = "" }
                 if (done > 0) IconBtn("undo-2", tr("mobile-undo")) { phone.call(f = { nb.undo(at.page) }, then = { done--; read++; phone.look() }) }
             }
             if (d == null) return@Column
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                for (v in d.views) Chip(v.name, LOOKS[v.kind], v.id == d.view) { view = v.id }
+                for (v in d.views) Chip(v.name, LOOKS[v.kind], v.id == d.view || v.id == d.panel) { view = v.id }
+                if (d.panel != null) Chip(d.name, LOOKS[d.kind], true) {}
                 if (d.locked && !at.writable) Chip(tr("mobile-data-locked"), "lock")
                 if (at.writable) IconBtn("plus", tr("editor-db-ui-new-view"), size = 34.dp) { sheet = "new" }
             }
@@ -165,15 +177,17 @@ fun DataScreen(phone: Phone, at: Place.Data) {
                 if (d.locked) Chip(tr("mobile-data-locked"), "lock", true) { act(DataAct.LockView(d.view, false)) }
                 else {
                     val (n, by, hidden) = Triple(d.filter.sumOf { it.tests.size }, d.sorts.size, d.props.count { !it.shown })
-                    Chip(if (n > 0) trOf("editor-db-ui-filter-n", "n" to n) else tr("editor-db-ui-filter"), "filter", n > 0) { sheet = "filter" }
+                    val whole = d.kind == "dashboard"
+                    if (whole) Chip(tr("editor-db-ui-panel-add"), "plus") { sheet = "tile" }
+                    else { Chip(if (n > 0) trOf("editor-db-ui-filter-n", "n" to n) else tr("editor-db-ui-filter"), "filter", n > 0) { sheet = "filter" }
                     Chip(if (by > 0) trOf("editor-db-ui-sort-n", "n" to by) else tr("editor-db-ui-sort"), "arrow-down", by > 0) { sheet = "sort" }
-                    Chip(if (hidden > 0) trOf("editor-db-ui-props-hidden", "n" to hidden) else tr("editor-db-ui-properties"), "list-checks", hidden > 0) { prop = null; sheet = "props" }
+                    Chip(if (hidden > 0) trOf("editor-db-ui-props-hidden", "n" to hidden) else tr("editor-db-ui-properties"), "list-checks", hidden > 0) { prop = null; sheet = "props" } }
                     Chip(tr("editor-db-ui-view"), "sliders-horizontal") { sheet = "view" }
-                    if (d.views.firstOrNull { it.id == d.view }?.kind == "chart") Chip(tr("editor-db-ui-chart-options"), "chart-pie") { sheet = "chart" }
+                    if (d.kind == "chart") Chip(tr("editor-db-ui-chart-options"), "chart-pie") { sheet = "chart" }
                 }
             }
             androidx.compose.animation.AnimatedVisibility(finding) { Box(Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp)) { Seek(find, tr("mobile-search"), focus = true) { find = it } } }
-            val kind = d.views.firstOrNull { it.id == d.view }?.kind
+            val kind = d.kind
             val asks = when { kind == "board" && d.look.group == null -> "editor-db-ui-the-board-groups-rows-by-a-select-pr"; kind == "calendar" && d.look.date == null -> "editor-db-ui-the-calendar-places-rows-by-a-date-p"; kind == "timeline" && d.look.start == null -> "editor-db-ui-the-timeline-needs-a-start-date-prop"; else -> null }
             androidx.compose.animation.AnimatedContent(d.view to kind, Modifier.weight(1f).padding(top = 12.dp), label = "view") { (_, kind) ->
                 Box(Modifier.fillMaxSize()) {
@@ -181,18 +195,27 @@ fun DataScreen(phone: Phone, at: Place.Data) {
                         Text(tr(asks), color = colors.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         if (writable) Btn(tr("editor-db-ui-view"), Modifier.padding(top = 16.dp), "sliders-horizontal", false) { sheet = "view" }
                     }
-                    else if (kind == "board") Groups(d, writable, { row = it }, { making = it }, ::act)
+                    else if (kind == "board") Groups(phone, d, writable, { row = it }, { making = it }, ::act)
                     else if (kind == "calendar") Days(d, writable, { row = it }) { making = d.look.date to it }
+                    else if (kind == "dashboard") Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 4.dp, 16.dp, 110.dp)) {
+                        if (d.tiles.isEmpty()) Text(tr("editor-db-ui-panel-empty"), Modifier.align(Alignment.CenterHorizontally).padding(36.dp), colors.faint)
+                        Tiles(phone, at.page, at.block, d, find, read to phone.edits, d.tiles, d.narrow) { view = it }
+                    }
                     else if (kind == "chart") Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 4.dp, 16.dp, 110.dp)) { ChartOf(phone, at.page, at.block, d.view, find, read to phone.edits) { touched = it } }
                     else if (d.rows.isEmpty()) Text(tr(if (d.total > 0u) "editor-db-ui-no-rows-match-the-filter-or-search" else "mobile-data-empty"), Modifier.align(Alignment.Center).padding(36.dp), colors.faint)
-                    else if (kind == "table") Rows(d) { row = it }
-                    else if (kind == "gallery") Cards(phone, d) { row = it }
+                    else if (kind == "table") Rows(d, writable, { row = it }, { making = d.look.rowsBy to it }, ::act)
+                    else if (kind == "gallery") Cards(phone, d, writable, { row = it }, { making = d.look.rowsBy to it }, ::act)
                     else if (kind == "timeline") Timeline(d, writable, { row = it }, ::act)
-                    else LazyColumn(contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 110.dp)) { items(d.rows, { it.id }) { r -> Column(Modifier.animateItem()) { RowLine(d, r) { row = r.id }; Divide(14.dp) } } }
+                    else LazyColumn(contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 110.dp)) {
+                        for (p in d.parts()) {
+                            p.group?.let { g -> item("g:${g.key}") { GroupHead(d, g, writable, Modifier.animateItem(), { making = d.look.rowsBy to it }, ::act) } }
+                            items(p.rows, { "${p.group?.key}/${it.id}" }) { r -> Column(Modifier.animateItem()) { RowLine(d, r) { row = r.id }; Divide(14.dp) } }
+                        }
+                    }
                 }
             }
         }
-        if (writable) Btn(tr("mobile-data-new"), Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp), "plus") { making = null to "" }
+        if (writable && d?.kind != "dashboard") Btn(tr("mobile-data-new"), Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp), "plus") { making = null to "" }
     }
     if (d == null) return
     d.rows.firstOrNull { it.id == row }?.let { r -> RowSheet(phone, at, d, r, writable, { row = null }, { read++; done++; phone.look() }, ::act) }
@@ -215,6 +238,10 @@ fun DataScreen(phone: Phone, at: Place.Data) {
             Text(tr("editor-db-ui-new-view"), Modifier.padding(bottom = 8.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
             for (k in dataLooks()) Item(k.name, onClick = { sheet = null; act(DataAct.AddView(k.id)) }, lead = { Lead(LOOKS[k.id] ?: "table") })
         }
+        "tile" -> Sheet({ sheet = null }) {
+            Text(tr("editor-db-ui-panel-add"), Modifier.padding(bottom = 8.dp), colors.strong, style = MaterialTheme.typography.titleLarge)
+            for (k in dataLooks()) if (k.id != "dashboard") Item(k.name, onClick = { sheet = null; act(DataAct.AddTile(d.view, k.id)) }, lead = { Lead(LOOKS[k.id] ?: "table") })
+        }
         "view" -> ViewSheet(d, { sheet = null }, ::act)
         "chart" -> ChartSheet(phone, at, d.view, read to phone.edits, { sheet = null }, ::act)
         "filter" -> FilterSheet(d, { sheet = null }, ::act)
@@ -223,30 +250,27 @@ fun DataScreen(phone: Phone, at: Place.Data) {
     }
 }
 
-/** The rows and columns of a table view, that slide to both sides. */
+/** The views of a panel, each in its card: a chart as it is; of the others, its first rows. Touched, all of it. */
 @Composable
-private fun Rows(d: Data, onRow: (String) -> Unit) {
-    val shown = d.props.indices.filter { it == 0 || d.props[it].shown }
-    fun wide(i: Int) = if (i == 0) 190.dp else 140.dp
-    Box(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-        Column(Modifier.width(shown.map(::wide).fold(0.dp) { a, b -> a + b })) {
-            Row { for (i in shown) Text(d.props[i].name, Modifier.width(wide(i)).padding(8.dp, 9.dp), colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) }
-            Divide(0.dp)
-            LazyColumn(Modifier.fillMaxHeight(), contentPadding = PaddingValues(bottom = 110.dp)) {
-                items(d.rows, { it.id }) { r ->
-                    Column(Modifier.animateItem().clickable(role = Role.Button) { onRow(r.id) }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            for (i in shown) Box(Modifier.width(wide(i)).heightIn(min = 46.dp).padding(horizontal = 8.dp, vertical = 9.dp), Alignment.CenterStart) {
-                                val c = r.cells[i]
-                                when {
-                                    i == 0 -> Text(r.title.ifBlank { tr("mobile-untitled") }, color = colors.strong, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
-                                    d.props[i].kind == "checkbox" -> if (c.on) Glyph("check", d.props[i].name, size = 17.dp, tint = colors.accent)
-                                    d.props[i].kind == "select" && c.text.isNotBlank() -> Chip(c.text)
-                                    else -> Text(c.text, color = colors.second, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                                }
-                            }
+private fun Tiles(phone: Phone, page: String, block: String, d: Data, find: String, edits: Any?, wide: List<DataTiles>, narrow: List<DataTiles>, onOpen: ((String) -> Unit)? = null) = BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val rows = if (maxWidth < 560.dp) narrow else wide
+    val shape = RoundedCornerShape(16.dp)
+    Column(Modifier.animateContentSize(), Arrangement.spacedBy(12.dp)) {
+        for (line in rows) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+            for (t in line.all) key(t.view.id) {
+                val v = t.view
+                Column(Modifier.weight(t.wide.toFloat()).clip(shape).background(colors.surface).border(1.dp, colors.line, shape).then(if (onOpen != null) Modifier.clickable(role = Role.Button) { onOpen(v.id) } else Modifier).padding(bottom = 10.dp)) {
+                    Row(Modifier.padding(14.dp, 11.dp, 14.dp, 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(v.name, Modifier.weight(1f), colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                        if (onOpen != null) Glyph("chevron-right", null, size = 14.dp, tint = colors.faint)
+                    }
+                    if (v.kind == "chart") ChartOf(phone, page, block, v.id, find, edits, Modifier.padding(horizontal = 14.dp))
+                    else {
+                        val of by produceState<Data?>(null, page, block, v.id, find, edits) { value = withContext(phone.calls) { runCatching { phone.notebook?.data(page, block, v.id, find) }.getOrNull() } ?: value }
+                        of?.let { o ->
+                            if (o.rows.isEmpty()) Text(tr("mobile-data-empty"), Modifier.padding(14.dp, 6.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
+                            for (r in o.rows.take(6)) { Divide(14.dp); RowLine(o, r, null) }
                         }
-                        Divide(0.dp)
                     }
                 }
             }
@@ -254,9 +278,90 @@ private fun Rows(d: Data, onRow: (String) -> Unit) {
     }
 }
 
+internal class Bunch(val group: DataGroup?, val rows: List<DataRow>)
+
+/** The rows in their groups, if the view has them; those of a folded one are left out. */
+internal fun Data.parts(): List<Bunch> {
+    if (look.rowsBy == null || groups.isEmpty()) return listOf(Bunch(null, rows))
+    val by = rows.associateBy { it.id }
+    return groups.map { g -> Bunch(g, if (g.folded) emptyList() else g.rows.mapNotNull(by::get)) }
+}
+
+/** The name of a group. Touched, it folds. */
+@Composable
+internal fun GroupHead(d: Data, g: DataGroup, writable: Boolean, modifier: Modifier, onNew: (String) -> Unit, act: (DataAct) -> Unit) {
+    val turn by animateFloatAsState(if (g.folded) 0f else 90f, label = "fold")
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable(enabled = writable, role = Role.Button) { act(DataAct.Fold(d.view, g.key)) }.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph("chevron-right", null, Modifier.graphicsLayer { rotationZ = turn }, 16.dp, colors.faint)
+        Text(g.name, Modifier.weight(1f, false).padding(horizontal = 8.dp), if (g.key.isBlank()) colors.faint else colors.strong, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+        Text("${g.rows.size}", color = colors.faint, style = MaterialTheme.typography.labelMedium)
+        Box(Modifier.weight(1f))
+        g.starts?.takeIf { writable }?.let { IconBtn("plus", tr("mobile-data-new"), size = 40.dp) { onNew(it) } }
+    }
+}
+
+/** The rows and columns of a table view, that slide to both sides. */
+@Composable
+private fun Rows(d: Data, writable: Boolean, onRow: (String) -> Unit, onNew: (String) -> Unit, act: (DataAct) -> Unit) {
+    var sum by remember { mutableStateOf<DataProp?>(null) }
+    val lines = if (d.look.wrap) 12 else 2
+    val shown = d.props.indices.filter { it == 0 || d.props[it].shown }
+    fun wide(i: Int) = if (i == 0) 190.dp else 140.dp
+    @Composable fun totals(all: List<DataTotal>, line: Boolean) = Row {
+        for (i in shown) {
+            val t = all.firstOrNull { it.prop == d.props[i].id }
+            Row(Modifier.width(wide(i)).heightIn(min = 40.dp).then(if (line && writable) Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = tr("editor-db-ui-calculate")) { sum = d.props[i] } else Modifier).padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                if (t != null) {
+                    Text(t.what, Modifier.weight(1f, false), colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                    Text(t.value, color = colors.text, maxLines = 1, style = MaterialTheme.typography.bodyMedium)
+                } else if (line && writable) Text(tr("editor-db-ui-calculate"), color = colors.faint, maxLines = 1, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+    sum?.let { p ->
+        Sheet({ sum = null }) {
+            SheetTitle(p.name, tr("editor-db-ui-calculate"))
+            val now = d.look.sums.firstOrNull { it.id == p.id }?.name
+            Flow {
+                Chip(tr("editor-db-ui-calculate-none"), on = now == null) { sum = null; act(DataAct.Total(d.view, p.id, null)) }
+                for (c in remember(p.kind) { dataTotals(p.kind) }) Chip(c.name, on = now == c.id) { sum = null; act(DataAct.Total(d.view, p.id, c.id)) }
+            }
+        }
+    }
+    Box(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        Column(Modifier.width(shown.map(::wide).fold(0.dp) { a, b -> a + b })) {
+            Row { for (i in shown) Text(d.props[i].name, Modifier.width(wide(i)).padding(8.dp, 9.dp), colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall) }
+            Divide(0.dp)
+            LazyColumn(Modifier.fillMaxHeight(), contentPadding = PaddingValues(bottom = 110.dp)) {
+                for (part in d.parts()) {
+                part.group?.let { g -> item("g:${g.key}") { GroupHead(d, g, writable, Modifier.animateItem(), onNew, act) } }
+                items(part.rows, { "${part.group?.key}/${it.id}" }) { r ->
+                    Column(Modifier.animateItem().clickable(role = Role.Button) { onRow(r.id) }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            for (i in shown) Box(Modifier.width(wide(i)).heightIn(min = 46.dp).padding(horizontal = 8.dp, vertical = 9.dp), Alignment.CenterStart) {
+                                val c = r.cells[i]
+                                when {
+                                    i == 0 -> Text(r.title.ifBlank { tr("mobile-untitled") }, color = colors.strong, maxLines = lines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
+                                    d.props[i].kind == "checkbox" -> if (c.on) Glyph("check", d.props[i].name, size = 17.dp, tint = colors.accent)
+                                    d.props[i].kind == "select" && c.text.isNotBlank() -> Chip(c.text)
+                                    else -> Text(c.text, color = colors.second, maxLines = lines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
+                        Divide(0.dp)
+                    }
+                }
+                if (part.group?.folded == false && part.group.totals.isNotEmpty()) item("t:${part.group.key}") { Box(Modifier.animateItem()) { totals(part.group.totals, false) } }
+                }
+                item("totals") { totals(d.totals, true) }
+            }
+        }
+    }
+}
+
 /** The columns of a board. A card held down goes to another. */
 @Composable
-private fun Groups(d: Data, writable: Boolean, onRow: (String) -> Unit, onNew: (Pair<String?, String>) -> Unit, act: (DataAct) -> Unit) {
+private fun Groups(phone: Phone, d: Data, writable: Boolean, onRow: (String) -> Unit, onNew: (Pair<String?, String>) -> Unit, act: (DataAct) -> Unit) {
     // Its cards say the column they are in already.
     val by = d.look.group
     val can = writable && d.props.any { it.id == by && !it.computed }
@@ -303,25 +408,28 @@ private fun Groups(d: Data, writable: Boolean, onRow: (String) -> Unit, onNew: (
                                     held = null
                                 }, { held = null }) { c, m -> c.consume(); finger += m }
                             }
-                            Box(Modifier.animateItem().onGloballyPositioned { here = it }.graphicsLayer { alpha = if (held?.first?.id == r.id) .25f else 1f }.then(drag)) { BoardFace(d, r, g.name) { onRow(r.id) } }
+                            Box(Modifier.animateItem().onGloballyPositioned { here = it }.graphicsLayer { alpha = if (held?.first?.id == r.id) .25f else 1f }.then(drag)) { BoardFace(phone, d, r, g.name) { onRow(r.id) } }
                         }
                     }
                 }
             }
         }
         held?.let { (r, size) ->
-            Box(Modifier.offset { IntOffset((finger.x - grip.x).roundToInt(), (finger.y - grip.y).roundToInt()) }.width(with(LocalDensity.current) { size.width.toDp() }).graphicsLayer { rotationZ = -2.5f; shadowElevation = 14.dp.toPx(); shape = RoundedCornerShape(12.dp); clip = true }.clearAndSetSemantics {}) { BoardFace(d, r, "", true) {} }
+            Box(Modifier.offset { IntOffset((finger.x - grip.x).roundToInt(), (finger.y - grip.y).roundToInt()) }.width(with(LocalDensity.current) { size.width.toDp() }).graphicsLayer { rotationZ = -2.5f; shadowElevation = 14.dp.toPx(); shape = RoundedCornerShape(12.dp); clip = true }.clearAndSetSemantics {}) { BoardFace(phone, d, r, "", true) {} }
         }
     }
 }
 
 @Composable
-private fun BoardFace(d: Data, r: DataRow, lane: String, up: Boolean = false, onClick: () -> Unit) {
+private fun BoardFace(phone: Phone, d: Data, r: DataRow, lane: String, up: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, if (up) colors.accent else colors.line, shape).clickable(role = Role.Button, onClick = onClick).padding(12.dp)) {
+    Column(Modifier.fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, if (up) colors.accent else colors.line, shape).clickable(role = Role.Button, onClick = onClick)) {
+        if (r.picture != null || r.pictureAt != null) Cover(phone, d, r)
+        Column(Modifier.padding(12.dp)) {
         Text(r.title.ifBlank { tr("mobile-untitled") }, color = colors.text, style = MaterialTheme.typography.bodyMedium)
         val rest = d.about(r).filter { it != lane }
         if (rest.isNotEmpty()) Text(rest.joinToString(" · "), Modifier.padding(top = 5.dp), colors.faint, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 

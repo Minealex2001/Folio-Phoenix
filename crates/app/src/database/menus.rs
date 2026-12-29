@@ -83,6 +83,10 @@ impl DatabaseView {
     pub(super) fn prepare_fields(&mut self, pop: &Pop, window: &mut Window, cx: &mut Context<Self>) {
         let Some(db) = self.db.clone() else { return };
         match pop {
+            Pop::Title => {
+                let title = self.title.clone();
+                self.field("title", &title, &tr!("editor-db-ui-block-title"), true, window, cx);
+            }
             Pop::ViewMenu => {
                 let name = db.active_view().name.clone();
                 self.field("view-name", &name, &tr!("editor-db-ui-view-name"), false, window, cx);
@@ -141,6 +145,12 @@ impl DatabaseView {
             return;
         };
         match &pop {
+            Pop::Title => {
+                if let Some(title) = self.field_text("title", cx).filter(|x| x.trim() != self.title) {
+                    self.title = title.trim().to_string();
+                    cx.emit(super::view::DbEvent::Title(title));
+                }
+            }
             Pop::ViewMenu => {
                 if let Some(name) = self.field_text("view-name", cx) {
                     self.change(cx, |db| {
@@ -224,7 +234,7 @@ impl DatabaseView {
         let submit = matches!(ev, FieldEvent::Submit);
         let Some((pop, _)) = self.pop.clone() else { return };
         match key {
-            "view-name" | "prop-name" | "prop-unit" | "formula" if submit => {
+            "title" | "view-name" | "prop-name" | "prop-unit" | "formula" if submit => {
                 self.close_pop(cx);
                 window.focus(&self.focus, cx);
             }
@@ -387,6 +397,13 @@ impl DatabaseView {
         }
         let (width, body) = match &pop {
             Pop::AddView => (px(220.), self.pop_add_view(t, cx)),
+            Pop::AddTile => (px(220.), self.pop_add_tile(t, cx)),
+            Pop::Title => (px(300.), {
+                let field = self.field("title", "", &tr!("editor-db-ui-block-title"), true, window, cx);
+                vec![div().p(t.space_1).text_size(t.text_sm).child(field).into_any_element()]
+            }),
+            Pop::Group => (px(240.), self.pop_group(t, cx)),
+            Pop::Total(p) => (px(200.), self.pop_total(t, p, cx)),
             Pop::ViewMenu => (px(280.), self.pop_view_menu(t, window, cx)),
             Pop::Property(p) => (px(260.), self.pop_property(t, p, window, cx)),
             Pop::AddProperty => (px(240.), self.pop_add_property(t, window, cx)),
@@ -458,7 +475,7 @@ impl DatabaseView {
         rows
     }
 
-    fn prop_choices(&self, t: &Tokens, key: &str, filter: impl Fn(PropType) -> bool, current: Option<&str>, none: Option<&str>, set: impl Fn(&mut folio_core::database::View, Option<String>) + Clone + 'static, cx: &Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn prop_choices(&self, t: &Tokens, key: &str, filter: impl Fn(PropType) -> bool, current: Option<&str>, none: Option<&str>, set: impl Fn(&mut folio_core::database::View, Option<String>) + Clone + 'static, cx: &Context<Self>) -> Vec<AnyElement> {
         let db = self.db();
         let mut rows = Vec::new();
         if let Some(n) = none {
@@ -494,9 +511,11 @@ impl DatabaseView {
     fn pop_view_menu(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let name_field = self.field("view-name", "", &tr!("editor-db-ui-view-name"), false, window, cx);
         let view = self.active().clone();
-        let n_views = self.db().views.len();
+        let inside = self.within.is_some();
+        let n_views = if inside { 2 } else { self.db().tabs().len() };
         let mut rows = vec![ui::label(t, &tr!("editor-db-ui-name")), div().px(t.space_1).pb(t.space_1).text_size(t.text_sm).child(name_field).into_any_element(), ui::label(t, &tr!("editor-db-ui-view-type"))];
-        for &ty in ViewType::ALL {
+        // (no panel inside of a panel)
+        for &ty in ViewType::ALL.iter().filter(|t| !inside || **t != ViewType::Panel) {
             let vid = view.id.clone();
             rows.push(self.item(t, format!("db-vt-{}", ty.stored()), Some(ui::view_icon(ty)), ty.label(), view.ty == ty, false, Box::new(move |this, _, _, cx| {
                 let vid = vid.clone();
@@ -508,6 +527,8 @@ impl DatabaseView {
                 rows.push(ui::sep(t));
                 rows.push(ui::label(t, &tr!("editor-db-ui-group-by")));
                 rows.extend(self.prop_choices(t, "group", |ty| ty == PropType::Select, view.group_by.as_deref(), None, |v, p| v.group_by = p, cx));
+                rows.push(ui::sep(t));
+                rows.extend(self.card_options(t, cx));
             }
             ViewType::Calendar => {
                 rows.push(ui::sep(t));
@@ -516,40 +537,7 @@ impl DatabaseView {
             }
             ViewType::Gallery => {
                 rows.push(ui::sep(t));
-                rows.push(ui::label(t, &tr!("editor-db-ui-columns")));
-                let mut seg = div().flex().gap(t.space_1).px(t.space_1).pb(t.space_1);
-                for n in 1..=6i64 {
-                    let on = view.gallery_columns.clamp(1, 6) == n;
-                    let vid = view.id.clone();
-                    seg = seg.child(
-                        div()
-                            .id(SharedString::from(format!("db-gc-{n}")))
-                            .flex_1()
-                            .h(t.control_sm)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(t.radius_sm)
-                            .border_1()
-                            .border_color(if on { t.accent_border } else { t.border })
-                            .bg(if on { t.accent_faint } else { t.surface })
-                            .text_size(t.text_xs)
-                            .text_color(if on { t.accent_text } else { t.text })
-                            .cursor_pointer()
-                            .child(SharedString::from(n.to_string()))
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                let vid = vid.clone();
-                                this.change(cx, |db| {
-                                    db.view_mut(&vid).unwrap().gallery_columns = n;
-                                    true
-                                });
-                            })),
-                    );
-                }
-                rows.push(seg.into_any_element());
-                rows.push(ui::label(t, &tr!("editor-db-ui-card-image")));
-                rows.extend(self.prop_choices(t, "gi", |ty| matches!(ty, PropType::Files | PropType::Url | PropType::Text), view.gallery_image.as_deref(), Some(&tr!("editor-db-ui-no-image")), |v, p| v.gallery_image = p, cx));
+                rows.extend(self.card_options(t, cx));
                 rows.push(ui::label(t, &tr!("editor-db-ui-card-title")));
                 let title = view.gallery_title.clone().unwrap_or_else(|| self.db().title_property().id.clone());
                 rows.extend(self.prop_choices(t, "gt", |_| true, Some(&title), None, |v, p| v.gallery_title = p, cx));
@@ -583,12 +571,44 @@ impl DatabaseView {
             }
             _ => {}
         }
+        if inside {
+            rows.push(ui::sep(t));
+            rows.extend(self.tile_width(t, cx));
+        }
+        rows.push(ui::sep(t));
+        let goes = |to: Pop| -> Act { Box::new(move |this, ev, window, cx| {
+            this.commit_fields(cx);
+            this.open_pop(to.clone(), ev.position, window, cx);
+        }) };
+        // (those with a tab have these two in sight)
+        if inside {
+            rows.push(self.item(t, "db-vfilter".into(), Some(IconName::Filter), &tr!("editor-db-ui-filter"), false, false, goes(Pop::Filter), cx));
+            rows.push(self.item(t, "db-vsort".into(), Some(IconName::ArrowDown), &tr!("editor-db-ui-sort"), false, false, goes(Pop::Sort), cx));
+        }
+        if folio_core::database::layout::groups(view.ty) {
+            let by = view.rows_by.as_deref().and_then(|p| self.prop(p)).map_or_else(|| tr!("editor-db-ui-no-grouping"), |p| p.name);
+            rows.push(self.item(t, "db-vgroup".into(), Some(IconName::Layers), &format!("{}: {by}", tr!("editor-db-ui-group-by")), false, false, goes(Pop::Group), cx));
+        }
+        if !matches!(view.ty, ViewType::Calendar | ViewType::Timeline | ViewType::Chart | ViewType::Panel) {
+            rows.push(self.item(t, "db-vwrap".into(), Some(IconName::Type), &tr!("editor-db-ui-wrap"), view.wrap, false, Box::new(|this, _, _, cx| this.set_view(cx, |v| v.wrap = !v.wrap)), cx));
+        }
+        if !matches!(view.ty, ViewType::Chart | ViewType::Panel) {
+            rows.push(self.item(t, "db-vprops".into(), Some(IconName::Eye), &tr!("editor-db-ui-properties"), false, false, goes(Pop::Visible), cx));
+        }
+        if !inside {
+        rows.push(self.item(t, "db-vtitle".into(), Some(IconName::Heading1), &tr!("editor-db-ui-block-title"), false, false, goes(Pop::Title), cx));
+        }
         rows.push(ui::sep(t));
         let vid = view.id.clone();
         rows.push(self.item(t, "db-vdup".into(), Some(IconName::Copy), &tr!("editor-db-ui-duplicate-view"), false, false, Box::new(move |this, _, _, cx| {
             this.close_pop(cx);
             let vid = vid.clone();
             this.change(cx, |db| db.duplicate_view(&vid).is_some());
+        }), cx));
+        let lock = if view.locked { tr!("editor-db-ui-unlock-view") } else { tr!("editor-db-ui-lock-view") };
+        rows.push(self.item(t, "db-vlock".into(), Some(IconName::Lock), &lock, false, false, Box::new(|this, _, _, cx| {
+            this.close_pop(cx);
+            this.set_view(cx, |v| v.locked = !v.locked);
         }), cx));
         if n_views > 1 {
             let vid = view.id.clone();
@@ -635,6 +655,14 @@ impl DatabaseView {
             rows.push(self.item(t, "db-pp-config".into(), Some(IconName::SlidersHorizontal), label, false, false, Box::new(move |this, ev, window, cx| {
                 this.commit_fields(cx);
                 this.open_pop(Pop::PropConfig(id.clone()), ev.position, window, cx);
+            }), cx));
+        }
+        if self.active().ty == ViewType::Table {
+            let id = p.id.clone();
+            let now = self.active().total_of(&p.id).map_or_else(|| tr!("editor-db-ui-calculate"), |a| format!("{}: {}", tr!("editor-db-ui-calculate"), a.label()));
+            rows.push(self.item(t, "db-pp-total".into(), Some(IconName::Sigma), &now, false, false, Box::new(move |this, ev, window, cx| {
+                this.commit_fields(cx);
+                this.open_pop(Pop::Total(id.clone()), ev.position, window, cx);
             }), cx));
         }
         rows.push(ui::sep(t));

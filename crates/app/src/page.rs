@@ -324,6 +324,8 @@ pub struct PageView {
     pub(crate) shown: Vec<usize>,
     /// Where each block is (`columns.rs`).
     pub(crate) slots: Vec<Option<folio_core::columns::Slot>>,
+    /// The callouts whose box goes behind each block.
+    pub(crate) shells: std::collections::HashMap<usize, Vec<crate::callout::Shell>>,
     pub list_state: ListState,
     pub timings: Option<Timings>,
     pub(crate) pending_first_frame: Option<Instant>,
@@ -528,6 +530,7 @@ impl PageView {
             visible: Vec::new(),
             shown: Vec::new(),
             slots: Vec::new(),
+            shells: Default::default(),
             list_state,
             timings: None,
             pending_first_frame: None,
@@ -673,6 +676,7 @@ impl PageView {
         self.visible.clear();
         self.shown.clear();
         self.slots.clear();
+        self.shells.clear();
         self.heights.borrow_mut().clear();
         self.rows_dirty = true;
         self.list_state.reset(0);
@@ -710,6 +714,7 @@ impl PageView {
         self.visible.clear();
         self.shown.clear();
         self.slots.clear();
+        self.shells.clear();
         self.heights.borrow_mut().clear();
         self.rows_dirty = true;
         self.editing = None;
@@ -973,6 +978,7 @@ impl PageView {
         self.visible.clear();
         self.shown.clear();
         self.slots = crate::columns::slots(&self.doc.blocks);
+        self.shells.clear();
         let mut hide_deeper_than: Option<u32> = None;
         // On a page with a board the tasks live inside it: they are its cards, edited there,
         // and are not drawn a second time as blocks. Without a board they show as blocks again.
@@ -995,6 +1001,7 @@ impl PageView {
                 hide_deeper_than = Some(b.depth);
             }
         }
+        self.shells = crate::callout::shells(&self.doc.blocks, &self.shown, &self.slots);
     }
 
     pub(crate) fn visible_uids(&self) -> Vec<u64> {
@@ -1112,6 +1119,16 @@ impl PageView {
                     }
                     crate::block_cards::shape(b, &m, gap2)
                 }
+            };
+            // What is in the box of a callout is narrower, and the last of it has the end of the box under it.
+            let shells = self.shells.get(&i).map(Vec::as_slice).unwrap_or_default();
+            let inside = shells.iter().filter(|s| !s.first).count() as f32;
+            let ends = shells.iter().filter(|s| s.last).count() as f32 * (crate::callout::PAD_Y + crate::callout::MARGIN + 1.);
+            let shape = match shape {
+                Shape::Text { lead, chrome, font, line } => Shape::Text { lead: lead + inside * (crate::callout::PAD_X * 2. + 14.), chrome: chrome + ends, font, line },
+                Shape::Code { chrome, line } => Shape::Code { chrome: chrome + ends, line },
+                Shape::Fixed(h) => Shape::Fixed(h + ends),
+                other => other,
             };
             // A block with an appearance: bigger text and a background take more room.
             let shape = crate::appearance::adjust_shape(shape, &crate::appearance::around(b));
@@ -2181,7 +2198,18 @@ impl PageView {
                 remarks,
                 factor: self.image_factor(block),
                 sized: self.image_sized(block),
-            base,
+                base,
+                shells: self
+                    .shells
+                    .get(&block_ix)
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| s.depth >= base)
+                    .map(|s| {
+                        let own = crate::appearance::of(&self.doc.blocks[s.of]).bg.as_deref().and_then(|r| crate::appearance::bg_colors(theme, r));
+                        (*s, own.unwrap_or((theme.callout_bg, theme.callout_border)))
+                    })
+                    .collect(),
             },
         );
         let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);

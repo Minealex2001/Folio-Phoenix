@@ -49,11 +49,14 @@ import app.folio.core.DataProp
 import app.folio.core.DataRow
 import app.folio.core.DataSort
 import app.folio.core.DataTest
+import app.folio.core.DataView
 import app.folio.core.Problem
 import app.folio.core.dataFunctions
 import app.folio.core.dataKinds
+import app.folio.core.dataCards
 import app.folio.core.dataLooks
 import app.folio.core.dataOps
+import app.folio.core.dataSteps
 import app.folio.core.dataSums
 import app.folio.core.tr
 import app.folio.core.trOf
@@ -102,20 +105,31 @@ private fun Which(name: String, d: Data, kinds: List<String>?, now: String?, non
 @Composable
 internal fun ViewSheet(d: Data, onClose: () -> Unit, act: (DataAct) -> Unit) = Tall(onClose, null) {
     val at = d.views.indexOfFirst { it.id == d.view }
-    val v = d.views.getOrNull(at) ?: return@Tall
+    val v = DataView(d.view, d.name, d.kind)
     val look = d.look
     fun set(part: DataPart, p: String?) = act(DataAct.Look(v.id, part, p))
     key(v.id) { Kept(v.name, { if (it.isNotBlank()) act(DataAct.RenameView(v.id, it.trim())) }) { text, done, change -> Field(text, tr("editor-db-ui-view-name"), onDone = done, onChange = change) } }
     Label(tr("editor-db-ui-view-type"))
-    Flow { for (k in dataLooks()) Chip(k.name, LOOKS[k.id], v.kind == k.id) { if (v.kind != k.id) act(DataAct.KindView(v.id, k.id)) } }
+    Flow { for (k in dataLooks()) if (d.panel == null || k.id != "dashboard") Chip(k.name, LOOKS[k.id], v.kind == k.id) { if (v.kind != k.id) act(DataAct.KindView(v.id, k.id)) } }
+    if (d.panel != null) {
+        Label(tr("editor-db-ui-panel-width"))
+        val wides = listOf(3, 4, 6, 8, 12)
+        Choose(listOf("¼", "⅓", "½", "⅔", "1"), wides.indexOf(d.wide.toInt())) { act(DataAct.Widen(v.id, wides[it].toUInt())) }
+    }
     val dates = listOf("date", "formula")
+    @Composable fun switch(name: String, on: Boolean, set: (Boolean) -> Unit) = Item(name, onClick = { set(!on) }) { Toggle(on, name, set) }
+    @Composable fun cards() {
+        Label(tr("editor-db-ui-card-size"))
+        val sizes = remember { dataCards() }
+        Choose(sizes.map { it.name }, sizes.indexOfFirst { it.id == look.card }) { act(DataAct.Card(v.id, sizes[it].id)) }
+        Which(tr("editor-db-ui-card-image"), d, listOf("files", "url", "text"), look.image, tr("editor-db-ui-no-image")) { set(DataPart.IMAGE, it) }
+        if (look.image != null) switch(tr("editor-db-ui-whole-picture"), look.whole) { act(DataAct.Whole(v.id, it)) }
+    }
     when (v.kind) {
-        "board" -> Which(tr("editor-db-ui-group-by"), d, listOf("select"), look.group) { set(DataPart.GROUP, it) }
+        "board" -> { Which(tr("editor-db-ui-group-by"), d, listOf("select"), look.group) { set(DataPart.GROUP, it) }; cards() }
         "calendar" -> Which(tr("editor-db-ui-calendar-date"), d, dates, look.date) { set(DataPart.DATE, it) }
         "gallery" -> {
-            Label(tr("editor-db-ui-columns"))
-            Choose((1..6).map { "$it" }, look.columns.toInt() - 1) { act(DataAct.Columns(v.id, (it + 1).toUInt())) }
-            Which(tr("editor-db-ui-card-image"), d, listOf("files", "url", "text"), look.image, tr("editor-db-ui-no-image")) { set(DataPart.IMAGE, it) }
+            cards()
             Which(tr("editor-db-ui-card-title"), d, null, look.title ?: d.props.first().id) { set(DataPart.TITLE, it) }
         }
         "timeline" -> {
@@ -127,12 +141,21 @@ internal fun ViewSheet(d: Data, onClose: () -> Unit, act: (DataAct) -> Unit) = T
             Which(tr("editor-db-ui-group-by"), d, listOf("select", "checkbox", "text"), look.lanes, tr("editor-db-ui-no-grouping")) { set(DataPart.LANES, it) }
         }
     }
+    if (v.kind == "table" || v.kind == "list" || v.kind == "gallery") {
+        Which(tr("editor-db-ui-group-by"), d, d.props.map { it.kind }.filter { it != "files" }, look.rowsBy, tr("editor-db-ui-no-grouping")) { set(DataPart.ROWS, it) }
+        val by = d.props.firstOrNull { it.id == look.rowsBy }?.kind
+        if (by == "date") Box(Modifier.padding(top = 10.dp)) { Flow { for (s in remember { dataSteps() }) Chip(s.name, on = look.step == s.id) { act(DataAct.Step(v.id, s.id)) } } }
+        if (by == "select" || by == "multiSelect") switch(tr("editor-db-ui-hide-empty"), look.hideEmpty) { act(DataAct.HideEmpty(v.id, it)) }
+    }
+    if (v.kind == "table" || v.kind == "gallery") switch(tr("editor-db-ui-wrap"), look.wrap) { act(DataAct.Wrap(v.id, it)) }
+    if (d.panel == null) Label(tr("editor-db-ui-block-title"))
+    if (d.panel == null) Kept(d.title, { act(DataAct.Name(it.trim())) }) { text, done, change -> Field(text, tr("editor-db-ui-block-title"), onDone = done, onChange = change) }
     Box(Modifier.height(14.dp))
-    if (at > 0) Item(tr("editor-db-ui-move-left"), onClick = { act(DataAct.MoveView(v.id, -1)) }, lead = { Lead("arrow-left") })
-    if (at < d.views.lastIndex) Item(tr("editor-db-ui-move-right"), onClick = { act(DataAct.MoveView(v.id, 1)) }, lead = { Lead("arrow-right") })
+    if (at > 0 || d.panel != null) Item(tr("editor-db-ui-move-left"), onClick = { act(DataAct.MoveView(v.id, -1)) }, lead = { Lead("arrow-left") })
+    if (at < d.views.lastIndex || d.panel != null) Item(tr("editor-db-ui-move-right"), onClick = { act(DataAct.MoveView(v.id, 1)) }, lead = { Lead("arrow-right") })
     Item(tr("editor-db-ui-duplicate-view"), onClick = { onClose(); act(DataAct.CopyView(v.id)) }, lead = { Lead("copy") })
     Item(tr("mobile-data-lock"), onClick = { onClose(); act(DataAct.LockView(v.id, true)) }, lead = { Lead("lock") })
-    if (d.views.size > 1) Item(tr("editor-db-ui-delete-view"), onClick = { onClose(); act(DataAct.DropView(v.id)) }, danger = true, lead = { Lead("trash-2") })
+    if (d.views.size > 1 || d.panel != null) Item(tr("editor-db-ui-delete-view"), onClick = { onClose(); act(DataAct.DropView(v.id)) }, danger = true, lead = { Lead("trash-2") })
 }
 
 // -- filter and order

@@ -122,6 +122,14 @@ fn files_tables_and_databases_are_written() {
     nb.data_act(page.clone(), "d".into(), DataAct::AddRow { title: "Regar".into(), prop: None, value: String::new(), view: None }).unwrap();
     let d = nb.data(page.clone(), "d".into(), None, String::new()).unwrap();
     assert_eq!((d.rows[0].title.as_str(), d.views.len()), ("Regar", 4));
+    // A panel: its views have no tab, and each is read as any other.
+    nb.data_act(page.clone(), "d".into(), DataAct::AddView { kind: "dashboard".into() }).unwrap();
+    let d = nb.data(page.clone(), "d".into(), None, String::new()).unwrap();
+    assert_eq!((d.kind.as_str(), d.views.len(), d.tiles.len(), d.narrow.len(), d.panel.clone()), ("dashboard", 5, 2, 3, None));
+    let one = d.tiles[0].all[1].view.clone();
+    nb.data_act(page.clone(), "d".into(), DataAct::Widen { view: one.id.clone(), wide: 6 }).unwrap();
+    let o = nb.data(page.clone(), "d".into(), Some(one.id), String::new()).unwrap();
+    assert_eq!((o.panel, o.wide, o.kind), (Some(d.view), 6, one.kind));
 
     nb.add(page.clone(), None, "equation".into(), String::new(), None, "e".into()).unwrap();
     nb.write_text(page.clone(), "e".into(), String::new(), "a^2".into()).unwrap();
