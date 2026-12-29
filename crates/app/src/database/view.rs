@@ -12,7 +12,7 @@ use std::rc::Rc;
 use folio_core::database::{Ctx, Database, PropType, Property, View, ViewType};
 use folio_ui::{Icon, IconName, Tokens, tokens};
 use gpui::{
-    AnimationExt, AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, ParentElement, Pixels,
+    AnimationExt, AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton, ParentElement, Pixels,
     Point, Render, ScrollHandle, SharedString, Styled, Subscription, Window, canvas, div, prelude::*, px,
 };
 use serde_json::Value;
@@ -30,6 +30,12 @@ pub enum DbEvent {
     Write(String),
     /// &tr!("editor-db-ui-full-screen") (`true`) or &tr!("editor-db-ui-back-to-the-page") (`false`).
     Fullscreen(bool),
+    /// The column with the options of the chart opens or closes.
+    Options(bool),
+    /// A row was opened in one of the views of a panel: the panel shows it.
+    Row(String),
+    /// Its new name in the page (one undo step).
+    Title(String),
     /// A link to a page in a cell (`folio://open/<id>`) was opened.
     OpenPage { page_id: String, block: Option<String>, new_tab: bool },
 }
@@ -38,7 +44,14 @@ pub enum DbEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pop {
     AddView,
+    /// A new view in the panel shown.
+    AddTile,
     ViewMenu,
+    /// Its name in the page.
+    Title,
+    /// What its rows are put together by, and what is worked out under a column.
+    Group,
+    Total(String),
     Property(String),
     AddProperty,
     PropConfig(String),
@@ -50,6 +63,9 @@ pub enum Pop {
     Date { row: String, prop: String },
     Relation { row: String, prop: String },
     Files { row: String, prop: String },
+    /// An option of the chart, and the rows behind one of its slices.
+    Chart(folio_core::database::chart::What),
+    ChartRows(String, Vec<String>),
 }
 
 /// A chooser opened from inside a popover (a property, an operator, a type…).
@@ -113,6 +129,18 @@ pub const DRAG_SLOP: f32 = 4.;
 
 pub struct DatabaseView {
     pub(super) db: Option<Database>,
+    /// Its name in the page (`folio_core::database::TITLE` in what the block says of itself).
+    pub(super) title: String,
+    /// The pointer is over it, or something of it is open: its tools are seen.
+    near: bool,
+    /// The search has its field out.
+    searching: bool,
+    /// Rows asked for in each group, when they are more than fit at first.
+    pub(super) more: HashMap<String, usize>,
+    /// The picture of each row, in a gallery or a board.
+    pub(super) covers: HashMap<usize, (String, crate::page_ext::ImgState)>,
+    /// How wide what the view shows is (the cards of a gallery).
+    pub(super) wide: Rc<std::cell::Cell<Pixels>>,
     /// The place it is shown in, if the same database is in others (`folio_core::database::PLACE`).
     place: Option<String>,
     source: String,
@@ -161,6 +189,13 @@ pub struct DatabaseView {
     /// The tab strip; it brings the shown view's tab into sight when the view changes.
     tabs_scroll: ScrollHandle,
     tab_to_show: std::cell::Cell<bool>,
+    pub(super) chart: super::chart::ChartUi,
+    /// It is one of the views of a panel, and shows that one only.
+    pub(super) within: Option<super::panel::Within>,
+    /// The views of the panel shown.
+    pub(super) tiles: super::panel::Tiles,
+    /// Where the chart starts, in the window.
+    pub(super) chart_top: Rc<std::cell::Cell<Pixels>>,
 }
 
 impl EventEmitter<DbEvent> for DatabaseView {}
@@ -185,11 +220,21 @@ impl DatabaseView {
                 this.search_text = f.read(cx).value().to_string();
                 cx.notify();
             }
-            FieldEvent::Escape => f.update(cx, |f, cx| f.clear(cx)),
+            FieldEvent::Escape => {
+                f.update(cx, |f, cx| f.clear(cx));
+                this.searching = false;
+                cx.notify();
+            }
             FieldEvent::Submit => {}
         });
         let mut me = Self {
             db: None,
+            title: String::new(),
+            near: false,
+            searching: false,
+            more: HashMap::new(),
+            covers: HashMap::new(),
+            wide: Default::default(),
             place,
             source: String::new(),
             ctx: now_ctx(),
@@ -226,14 +271,61 @@ impl DatabaseView {
             bar: None,
             tabs_scroll: ScrollHandle::new(),
             tab_to_show: std::cell::Cell::new(true),
+            chart: Default::default(),
+            within: None,
+            tiles: Default::default(),
+            chart_top: Default::default(),
         };
         me.load(text);
         me
     }
 
+    /// A view of a panel.
+    pub(super) fn within(text: &str, place: Option<String>, within: super::panel::Within, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut me = Self::new(text, place, window, cx);
+        me.set_within(within);
+        me
+    }
+
+    pub(super) fn set_within(&mut self, within: super::panel::Within) {
+        if let Some(db) = self.db.as_mut() {
+            db.active_view_id = Some(within.view.clone());
+        }
+        self.within = Some(within);
+    }
+
+    pub(super) fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub(super) fn place(&self) -> Option<&str> {
+        self.place.as_deref()
+    }
+
+    /// What a view of the panel changed: it is of the whole database, and the page writes it.
+    pub(super) fn adopt(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.source == text {
+            return;
+        }
+        self.load(text);
+        self.ctx = now_ctx();
+        cx.emit(DbEvent::Write(text.to_string()));
+        cx.notify();
+    }
+
     fn load(&mut self, text: &str) {
         self.source = text.to_string();
         self.db = if text.trim().is_empty() { Some(Database::empty()) } else { Database::parse_in(text, self.place.as_deref()) };
+        if let (Some(db), Some(w)) = (self.db.as_mut(), &self.within) {
+            db.active_view_id = Some(w.view.clone());
+        }
+    }
+
+    pub fn set_title(&mut self, title: &str, cx: &mut Context<Self>) {
+        if self.title != title {
+            self.title = title.to_string();
+            cx.notify();
+        }
     }
 
     /// The block's text, from the page. Nothing happens when it is what we already have.
@@ -305,7 +397,7 @@ impl DatabaseView {
     }
 
     pub(super) fn locked(&self) -> bool {
-        self.db.as_ref().is_some_and(|d| d.active_view().locked)
+        self.within.as_ref().is_some_and(|w| w.held) || self.db.as_ref().is_some_and(|d| d.active_view().locked)
     }
 
     pub(super) fn next_id(&mut self) -> usize {
@@ -320,11 +412,27 @@ impl DatabaseView {
         if !f(db) {
             return false;
         }
+        let left = self.chart.open && (db.active_view().id != before || db.active_view().ty != ViewType::Chart);
+        if left {
+            self.chart.open = false;
+            cx.emit(DbEvent::Options(false));
+        }
+        if (db.active_view().id != before || db.active_view().ty != ViewType::Panel)
+            && let Some(e) = self.tiles.take_options()
+        {
+            e.update(cx, |v, cx| v.toggle_chart_panel(false, cx));
+            cx.emit(DbEvent::Options(false));
+        }
         if db.active_view().id != before {
             self.view_epoch += 1;
             self.tab_to_show.set(true);
         }
+        // (a view of a panel is shown here only: the block goes on showing the panel)
+        let mine = self.within.as_ref().map(|w| std::mem::replace(&mut db.active_view_id, w.outer.clone()));
         let text = db.encode();
+        if let Some(mine) = mine {
+            db.active_view_id = mine;
+        }
         if text == self.source {
             return false;
         }
@@ -506,7 +614,7 @@ impl DatabaseView {
         let Some((row, prop)) = self.selected.clone() else { return };
         let Some(db) = &self.db else { return };
         let view = db.active_view();
-        let rows = folio_core::database::view_rows(db, view, self.ctx, &self.search_text);
+        let rows: Vec<usize> = self.laid().into_iter().filter(|(s, _)| s.as_ref().is_none_or(|s| !s.folded)).flat_map(|x| x.1).collect();
         let props: Vec<String> = db.visible_properties(view).iter().map(|p| p.id.clone()).collect();
         let (Some(ri), Some(pi)) = (rows.iter().position(|&i| db.rows[i].id == row), props.iter().position(|p| *p == prop)) else { return };
         let ni = (ri as i32 + dy).clamp(0, rows.len() as i32 - 1) as usize;
@@ -520,6 +628,11 @@ impl DatabaseView {
     pub(super) fn open_sheet(&mut self, row: &str, cx: &mut Context<Self>) {
         self.commit_edit(cx);
         self.close_pop(cx);
+        if self.within.is_some() {
+            // It has the room of the whole panel.
+            cx.emit(DbEvent::Row(row.to_string()));
+            return;
+        }
         let hold = tokens(cx).motion_base;
         self.sheet = Some(row.to_string());
         self.sheet_presence.set(true, hold, cx);
@@ -544,6 +657,8 @@ impl DatabaseView {
                 window.focus(&self.focus, cx);
             } else if self.drag.take().is_some() || self.bar.take().is_some() {
                 cx.notify();
+            } else if self.chart.open {
+                self.toggle_chart_panel(false, cx);
             } else if self.sheet.is_some() && self.sheet_presence.is_open() {
                 self.close_sheet(cx);
             } else if self.selected.take().is_some() {
@@ -600,17 +715,31 @@ impl DatabaseView {
 
     // ---------------------------------------------------------------------------- render
 
-    fn render_header(&self, t: &Tokens, cx: &Context<Self>) -> AnyElement {
+    /// One of the buttons at the right: an icon with its name over it, and what it has on (`2`).
+    fn header_tool(&self, t: &Tokens, id: &'static str, icon: IconName, name: String, on: Option<String>) -> folio_ui::Tap {
+        ui::tool(t, id, icon, on.clone(), on.is_some()).when(on.is_none(), |d| d.px(px(0.)).w(t.control_sm).justify_center()).tooltip(folio_ui::prelude::Tooltip::text(name))
+    }
+
+    /// Its name, its views and, when the pointer is near, what is done with it.
+    fn render_header(&self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let phone = t.phone.is_some();
+        let always = self.full || phone || folio_ui::touch::active();
+        let near = always || self.near || self.pop.is_some() || self.searching;
+        let seen = folio_ui::motion::glided_bool(SharedString::from(format!("db-near-{}", cx.entity_id())), t, near, t.motion_base, 0., window, cx).clamp(0., 1.);
+        let out = folio_ui::motion::glided_bool(SharedString::from(format!("db-search-{}", cx.entity_id())), t, self.searching, t.motion_base, 0., window, cx).clamp(0., 1.);
         let db = self.db();
-        let active = db.active_view().id.clone();
+        let view = db.active_view();
+        let active = view.id.clone();
         let locked = self.locked();
+        let views = db.tabs();
+        let alone = views.len() == 1 && !self.title.is_empty();
         let mut tabs = div().id("db-tabs").flex().items_center().gap(t.space_0_5).min_w_0().map(folio_ui::touch::sideways).track_scroll(&self.tabs_scroll);
         if self.tab_to_show.replace(false)
-            && let Some(ix) = db.views.iter().position(|v| v.id == active)
+            && let Some(ix) = views.iter().position(|v| v.id == active)
         {
             self.tabs_scroll.scroll_to_item(ix);
         }
-        for v in &db.views {
+        for v in &views {
             let on = v.id == active;
             let id = v.id.clone();
             let tab = folio_ui::tap(SharedString::from(format!("db-tab-{}", v.id)))
@@ -624,7 +753,7 @@ impl DatabaseView {
                 .text_size(t.text_meta)
                 .cursor_pointer()
                 .text_color(if on { t.text_strong } else { t.text_secondary })
-                .when(on, |d| d.bg(t.surface_raised).border_1().border_color(t.border_subtle))
+                .when(on && !alone, |d| d.bg(t.surface_hover))
                 .hover(|s| s.bg(t.surface_hover))
                 .child(Icon::new(ui::view_icon(v.ty)).size(t.icon_sm).color(if on { t.accent } else { t.text_faint }))
                 .child(SharedString::from(v.name.clone()))
@@ -633,9 +762,7 @@ impl DatabaseView {
                     cx.stop_propagation();
                     if this.db().active_view().id == id {
                         // A second click on the shown view opens its options.
-                        if !this.locked() {
-                            this.open_pop(Pop::ViewMenu, ev.position + gpui::point(px(0.), px(16.)), window, cx);
-                        }
+                        this.open_pop(Pop::ViewMenu, ev.position + gpui::point(px(0.), px(16.)), window, cx);
                     } else {
                         this.set_active(&id, cx);
                     }
@@ -644,97 +771,98 @@ impl DatabaseView {
         }
         // "+" stays in sight however many views there are (the tabs scroll, it does not).
         let add = (!locked).then(|| {
-            ui::tool(t, "db-add-view", IconName::Plus, None, false).flex_none().on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
+            div().flex_none().opacity(seen).child(ui::tool(t, "db-add-view", IconName::Plus, None, false).on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 this.open_pop(Pop::AddView, ev.position + gpui::point(px(0.), px(14.)), window, cx);
-            }))
+            })))
         });
-        let full = self.full;
-        let (label, icon) = if full { (tr!("editor-db-ui-back-to-the-page"), IconName::ArrowLeft) } else { (tr!("editor-db-ui-full-screen"), IconName::Maximize2) };
-        div()
-            .flex()
-            .items_center()
-            .gap(t.space_2)
-            .pb(t.space_2)
-            .child(
-                div().size(t.control_snug).flex_none().flex().items_center().justify_center().rounded(t.radius_sm).bg(t.accent_soft).child(Icon::new(IconName::Table).size(t.icon_md).color(t.accent)),
-            )
-            .child(div().flex_1().min_w_0().flex().items_center().gap(t.space_0_5).child(tabs.flex_initial()).children(add))
-            .child(ui::tool(t, "db-full", icon, t.phone.is_none().then(|| label.into()), false).on_click(cx.listener(move |_, _, _, cx| cx.emit(DbEvent::Fullscreen(!full)))))
-            .into_any_element()
-    }
+        let title = (!self.title.is_empty()).then(|| {
+            div()
+                .id("db-title")
+                .flex_none()
+                .max_w(gpui::relative(if phone || views.len() > 3 { 1. } else { 0.6 }))
+                .truncate()
+                .mr(t.space_2)
+                .font_family(t.title_family())
+                .text_size(t.text_h2 * 0.82)
+                .text_color(t.text_strong)
+                .when(!locked, |d| d.cursor_text())
+                .child(SharedString::from(folio_core::parse_inline(&self.title).into_iter().map(|s| s.text).collect::<String>()))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    if !this.locked() {
+                        this.open_pop(Pop::Title, gpui::point(ev.position.x, ev.position.y + px(16.)), window, cx);
+                    }
+                }))
+        });
 
-    fn render_toolbar(&self, t: &Tokens, cx: &Context<Self>) -> AnyElement {
-        let db = self.db();
-        let view = db.active_view();
-        let locked = view.locked;
+        // What is on is always in sight; the rest, when it is near.
+        let pop = |d: folio_ui::Tap, pop: Pop, cx: &mut Context<Self>| {
+            d.on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_pop(pop.clone(), ev.position + gpui::point(px(-8.), px(16.)), window, cx);
+            }))
+        };
+        let dim = |on: bool, d: folio_ui::Tap| div().flex_none().opacity(if on { 1. } else { seen }).child(d);
         let n_filter = view.filter.as_ref().map(|f| f.count()).unwrap_or(0);
         let n_sort = view.sorts.len();
-        let hidden = db.properties.len() - db.visible_properties(view).len();
-        // A phone has room for the icons only; the words stay where they say something (a filter that is on).
-        let phone = t.phone.is_some();
-        let pop_btn = |id: &'static str, icon: IconName, text: String, active: bool, pop: Pop| {
-            ui::tool(t, id, icon, (!phone).then_some(text), active).when(!locked, |d| {
-                d.on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.open_pop(pop.clone(), ev.position + gpui::point(px(-8.), px(16.)), window, cx);
-                }))
-            })
-            .when(locked, |d| d.opacity(0.5).cursor_default())
-        };
-        let rows = folio_core::database::view_rows(db, view, self.ctx, &self.search_text).len();
-        let count = if rows == db.rows.len() { tr!("editor-db-ui-rows-count", count = rows as i64) } else { tr!("editor-db-ui-rows-of", shown = rows as i64, total = db.rows.len() as i64) };
-        // A narrow page wraps the toolbar instead of cutting its last buttons.
+        let count = |n: usize| (n > 0).then(|| n.to_string());
+        let mut tools = div().flex_none().flex().items_center().gap(px(2.));
+        if self.full {
+            let rows = folio_core::database::view_rows(db, view, self.ctx, &self.search_text).len();
+            let says = if rows == db.rows.len() { tr!("editor-db-ui-rows-count", count = rows as i64) } else { tr!("editor-db-ui-rows-of", shown = rows as i64, total = db.rows.len() as i64) };
+            tools = tools.child(div().text_size(t.text_xs).text_color(t.text_faint).pr(t.space_1).child(SharedString::from(says)));
+        }
+        let field = || div().text_size(t.text_sm).overflow_hidden().child(self.search.clone());
+        if out > 0.01 && !phone {
+            tools = tools.child(field().w(px(180. * out)).opacity(out));
+        }
+        tools = tools.child(dim(
+            self.searching,
+            self.header_tool(t, "db-search-tool", if self.searching { IconName::X } else { IconName::Search }, tr!("editor-db-ui-search-in-view"), None).on_click(cx.listener(|this, _, window, cx| {
+                this.searching = !this.searching;
+                if this.searching {
+                    let focus = this.search.read(cx).focus_handle(cx);
+                    window.focus(&focus, cx);
+                } else {
+                    this.search.update(cx, |f, cx| f.clear(cx));
+                    window.focus(&this.focus, cx);
+                }
+                cx.notify();
+            })),
+        ));
+        // (each view of a panel has its own)
+        if !locked && view.ty != ViewType::Panel {
+            let f = self.header_tool(t, "db-filter", IconName::Filter, tr!("editor-db-ui-filter"), count(n_filter));
+            tools = tools.child(dim(n_filter > 0, pop(f, Pop::Filter, cx)));
+            let f = self.header_tool(t, "db-sort", IconName::ArrowDown, tr!("editor-db-ui-sort"), count(n_sort));
+            tools = tools.child(dim(n_sort > 0, pop(f, Pop::Sort, cx)));
+        }
+        let f = self.header_tool(t, "db-view-opts", IconName::SlidersHorizontal, tr!("editor-db-ui-view"), None);
+        tools = tools.child(dim(false, pop(f, Pop::ViewMenu, cx)));
+        let full = self.full;
+        let (label, icon) = if full { (tr!("editor-db-ui-back-to-the-page"), IconName::ArrowLeft) } else { (tr!("editor-db-ui-full-screen"), IconName::Maximize2) };
+        tools = tools.child(dim(false, self.header_tool(t, "db-full", icon, label, None).on_click(cx.listener(move |_, _, _, cx| cx.emit(DbEvent::Fullscreen(!full))))));
+        if !locked && view.ty != ViewType::Chart {
+            tools = tools.child(dim(
+                full,
+                self.header_tool(t, "db-new-row", IconName::Plus, tr!("editor-db-ui-new-row"), None).when(full, |d| d.bg(t.accent_faint)).on_click(cx.listener(|this, _, window, cx| {
+                    if let Some(id) = this.add_row(None, this.defaults_for_view(), cx) {
+                        this.after_add(&id, window, cx);
+                    }
+                })),
+            ));
+        }
+        let strip = div().flex_1().min_w_0().flex().items_center().gap(t.space_0_5).when(alone, |d| d.opacity(seen)).child(tabs.flex_initial()).children(add);
+        let row = div().flex().items_center().min_h(t.control_snug);
+        // On a phone, or over many views, the name has a line of its own; on a phone the search too.
+        let apart = phone || views.len() > 3;
         div()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(t.space_1)
-            .pb(t.space_2)
-            .child(div().map(|d| if phone { d.w_full().pb(t.space_1) } else { d.w(px(200.)).flex_none() }).text_size(t.text_sm).child(self.search.clone()))
-            .child(pop_btn("db-filter", IconName::Filter, if n_filter > 0 { tr!("editor-db-ui-filter-n", n = n_filter as i64) } else { tr!("editor-db-ui-filter").into() }, n_filter > 0, Pop::Filter))
-            .child(pop_btn("db-sort", IconName::ArrowDown, if n_sort > 0 { tr!("editor-db-ui-sort-n", n = n_sort as i64) } else { tr!("editor-db-ui-sort").into() }, n_sort > 0, Pop::Sort))
-            .child(pop_btn("db-visible", IconName::Eye, if hidden > 0 { tr!("editor-db-ui-props-hidden", n = hidden as i64) } else { tr!("editor-db-ui-properties").into() }, hidden > 0, Pop::Visible))
-            .child(pop_btn("db-view-opts", IconName::SlidersHorizontal, tr!("editor-db-ui-view").into(), false, Pop::ViewMenu))
-            .child(div().flex_1())
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).pr(t.space_1).child(SharedString::from(count)))
-            .child(
-                ui::tool(t, "db-lock", if locked { IconName::Lock } else { IconName::Pencil }, (!phone).then(|| if locked { tr!("editor-db-ui-locked") } else { tr!("editor-db-ui-editable") }.into()), locked).on_click(cx.listener(|this, _, _, cx| {
-                    this.commit_edit(cx);
-                    this.close_pop(cx);
-                    this.change(cx, |db| {
-                        let id = db.active_view().id.clone();
-                        let v = db.view_mut(&id).unwrap();
-                        v.locked = !v.locked;
-                        true
-                    });
-                })),
-            )
-            .when(!locked, |d| {
-                d.child(
-                    folio_ui::tap("db-new-row")
-                        .flex_none()
-                        .h(t.control_sm)
-                        .px(t.space_2_5)
-                        .flex()
-                        .items_center()
-                        .gap(t.space_1)
-                        .rounded(t.radius_sm)
-                        .bg(t.accent)
-                        .text_size(t.text_meta)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.on_accent)
-                        .cursor_pointer()
-                        .hover(|s| s.opacity(0.9))
-                        .child(Icon::new(IconName::Plus).size(t.icon_sm).color(t.on_accent))
-                        .child(tr!("editor-db-ui-new"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(id) = this.add_row(None, this.defaults_for_view(), cx) {
-                                this.after_add(&id, window, cx);
-                            }
-                        })),
-                )
-            })
+            .flex_col()
+            .pb(t.space_1)
+            .map(|d| if apart { d.children(title.map(|x| row.pb(t.space_1).child(x))).child(div().flex().items_center().child(strip).child(tools)) } else { d.child(row.children(title).child(strip).child(tools)) })
+            .when(phone && out > 0.01, |d| d.child(field().w_full().pt(t.space_1).opacity(out)))
             .into_any_element()
     }
 
@@ -749,7 +877,9 @@ impl DatabaseView {
         if ty == ViewType::Table {
             let title = self.db().title_property().id.clone();
             self.selected = Some((id.to_string(), title.clone()));
-            self.scroll_y.scroll_to_bottom();
+            if self.full {
+                self.scroll_y.scroll_to_bottom();
+            }
             self.start_text_edit(id, &title, window, cx);
         } else {
             self.open_sheet(id, cx);
@@ -805,22 +935,30 @@ impl DatabaseView {
 
     fn render_content(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let ty = self.active().ty;
+        self.covers = if matches!(ty, ViewType::Gallery | ViewType::Board) { self.pictures(cx) } else { HashMap::new() };
         let body = match ty {
             ViewType::Table => self.render_table(t, window, cx),
-            ViewType::List => self.render_list(t, cx),
+            ViewType::List => self.render_list(t, window, cx),
             ViewType::Board => self.render_board(t, cx),
             ViewType::Calendar => self.render_calendar(t, cx),
-            ViewType::Gallery => self.render_gallery(t, cx),
+            ViewType::Gallery => self.render_gallery(t, window, cx),
             ViewType::Timeline => self.render_timeline(t, cx),
+            ViewType::Chart => self.render_chart(t, window, cx),
+            ViewType::Panel => self.render_panel(t, window, cx),
         };
         // Changing the view: the new one fades and slides in.
         let id = folio_ui::motion::replay_id("db-view-in", self.view_epoch);
         let still = t.reduce_motion;
-        let el = div().relative().size_full().child(body);
+        let el = div().relative().map(|d| if self.flows() { d.w_full() } else { d.size_full() }).child(body);
         if self.view_epoch == 0 {
             return el.into_any_element();
         }
         el.with_animation(id, folio_ui::motion::anim(t, t.motion_base, t.ease_out), move |e, v| e.opacity(v).top(if still { px(0.) } else { px(6. * (1. - v)) })).into_any_element()
+    }
+
+    /// In the page, as tall as what it shows.
+    pub(super) fn flows(&self) -> bool {
+        !self.full && !matches!(self.active().ty, ViewType::Calendar | ViewType::Timeline)
     }
 
     /// A property by id (cloned, for closures).
@@ -842,6 +980,10 @@ impl Render for DatabaseView {
             .track_focus(&self.focus)
             .key_context("Database")
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.on_key(ev, window, cx)))
+            .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                this.near = *on;
+                cx.notify();
+            }))
             .relative()
             .flex()
             .flex_col()
@@ -867,12 +1009,38 @@ impl Render for DatabaseView {
         if self.db.is_none() {
             return root.h(px(super::BLOCK_H)).my(px(4.)).child(self.render_unreadable(&t, cx));
         }
-        root = if self.full { root.size_full().px(t.space_6).pt(t.space_4).pb(t.space_3) } else { root.h(px(super::BLOCK_H)).my(px(4.)) };
+        root = if self.full { root.size_full().px(t.space_6).pt(t.space_4).pb(t.space_3) } else if self.flows() { root.when(self.within.is_none(), |d| d.my(px(4.))) } else { root.h(px(super::BLOCK_H)).my(px(4.)) };
+        // The sheet of a row needs its room, however few rows there are.
+        let sheet = self.sheet.is_some() && self.sheet_presence.is_open();
+        let room = folio_ui::motion::glided_bool(SharedString::from(format!("db-room-{}", cx.entity_id())), &t, sheet, t.motion_base, 0., window, cx);
+        if self.flows() {
+            root = root.min_h(px(super::BLOCK_H * room));
+        }
         let content = self.render_content(&t, window, cx);
         root = root
-            .child(self.render_header(&t, cx))
-            .child(self.render_toolbar(&t, cx))
-            .child(div().relative().flex_1().min_h_0().rounded(t.radius_md).border_1().border_color(t.border_subtle).bg(t.surface_sunken).overflow_hidden().child(content))
+            .children(self.within.is_none().then(|| self.render_header(&t, window, cx)))
+            .child({
+                let (wide, weak) = (self.wide.clone(), cx.entity().downgrade());
+                let boxed = matches!(self.active().ty, ViewType::Calendar | ViewType::Timeline);
+                div()
+                    .relative()
+                    .when(!self.flows(), |d| d.flex_1().min_h_0())
+                    .when(boxed, |d| d.rounded(t.radius_md).border_1().border_color(t.border_subtle).overflow_hidden())
+                    .child(
+                        canvas(
+                            move |b, window, _| {
+                                if wide.replace(b.size.width) != b.size.width {
+                                    let weak = weak.clone();
+                                    window.on_next_frame(move |_, cx| drop(weak.update(cx, |_, cx| cx.notify())));
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .child(content)
+            })
             .children(self.render_drag_layer(&t, cx))
             .children(self.render_sheet(&t, window, cx))
             .children(self.render_pop(&t, window, cx));

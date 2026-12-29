@@ -89,6 +89,7 @@ impl Doc {
         }
         let at = at.min(self.blocks.len());
         let end = (at + remove).min(self.blocks.len());
+        let (at, end, new) = if class == Class::Discrete { crate::columns::keep_places(&self.blocks, at, end, new) } else { (at, end, new) };
         let inserted_len = new.len();
         let removed: Vec<DocBlock> = self.blocks.splice(at..end, new.iter().cloned()).collect();
         self.ops.extend(diff_splice(&self.blocks, at, &removed, inserted_len));
@@ -195,6 +196,13 @@ impl Doc {
         }
         let uid = b.uid;
         let before = Caret { uid, sel: sel.clone() };
+        // Enter in an empty line at the end of a callout goes out of it.
+        if matches!(b.kind, Kind::Paragraph) && crate::text::is_blank(&b.source) && self.ends_callout(ix) {
+            let mut nb = b.clone();
+            nb.depth -= 1;
+            self.splice(ix, 1, vec![nb], before.clone(), before.clone(), Class::Discrete, now_ms);
+            return Some(Edited { caret: before });
+        }
         match ops::enter_plan(&b.kind, &b.source, sel) {
             EnterPlan::ToParagraph => {
                 let mut nb = b.clone();
@@ -212,7 +220,8 @@ impl Doc {
             } => {
                 let mut l = b.clone();
                 l.source = left;
-                let depth = b.depth;
+                // What is written after a callout's own words is inside of it.
+                let depth = b.depth + u32::from(matches!(b.kind, Kind::Callout { .. }) && b.depth < ops::MAX_DEPTH);
                 let mut r = self.new_block(new_kind, depth, right);
                 r.checked = false;
                 let after = Caret { uid: r.uid, sel: 0..0 };
@@ -220,6 +229,13 @@ impl Doc {
                 Some(Edited { caret: after })
             }
         }
+    }
+
+    /// Whether the block at `ix` is right under a callout, and the last of it.
+    fn ends_callout(&self, ix: usize) -> bool {
+        let depth = self.blocks[ix].depth;
+        let up = self.blocks[..ix].iter().rposition(|b| b.depth < depth);
+        up.is_some_and(|p| matches!(self.blocks[p].kind, Kind::Callout { .. }) && self.blocks[p].depth + 1 == depth && self.subtree_end(p) == ix + 1)
     }
 
     /// Backspace at offset 0 of block `ix`. `prev` is the previous *visible*
@@ -469,6 +485,9 @@ impl Doc {
         if self.locked {
             return None;
         }
+        if crate::columns::holds(self.blocks.get(src)?) {
+            return self.duplicate_blocks(&[src], 0..0, now_ms).map(|r| r.0);
+        }
         let mut b = self.blocks.get(src)?.clone();
         let fresh = self.new_block(Kind::Paragraph, 0, String::new());
         b.uid = fresh.uid;
@@ -507,13 +526,15 @@ impl Doc {
         let at = ranges.last()?.end;
         let originals: Vec<DocBlock> = ranges.iter().flat_map(|r| self.blocks[r.clone()].iter().cloned()).collect();
         let mut copies = Vec::with_capacity(originals.len());
+        let mut names = std::collections::HashMap::new();
         for mut b in originals {
             let fresh = self.new_block(Kind::Paragraph, 0, String::new());
             b.uid = fresh.uid;
-            b.id = fresh.id;
+            names.insert(std::mem::replace(&mut b.id, fresh.id.clone()), fresh.id);
             b.extra.remove("syncGroupId");
             copies.push(b);
         }
+        crate::columns::rename(&mut copies, &names);
         let first_copy_uid = copies.first()?.uid;
         let len = self.blocks[first].source.len();
         let sel = crate::text::clamp_char(&self.blocks[first].source, sel.start.min(len))
@@ -559,7 +580,7 @@ impl Doc {
         if self.locked {
             return None;
         }
-        let at = ix.map_or(0, |i| i + 1).min(self.blocks.len());
+        let at = ix.map_or(0, |i| if crate::columns::holds(&self.blocks[i.min(self.blocks.len() - 1)]) { self.subtree_end(i) } else { i + 1 }).min(self.blocks.len());
         let caret = Caret { uid: block.uid, sel: 0..0 };
         let before = Caret { uid: self.blocks.get(at.saturating_sub(1)).map_or(block.uid, |b| b.uid), sel: 0..0 };
         self.splice(at, 0, vec![block], before, caret.clone(), Class::Discrete, now_ms);
@@ -581,6 +602,9 @@ impl Doc {
             if depth <= b.depth {
                 return None;
             }
+        }
+        if !crate::columns::stays(&self.blocks, ix, depth) {
+            return None;
         }
         let shift = depth as i64 - b.depth as i64;
         let end = self.subtree_end(ix);
@@ -676,6 +700,9 @@ impl Doc {
                 if depth <= b.depth {
                     continue;
                 }
+            }
+            if !crate::columns::stays(&self.blocks, r, depth) {
+                continue;
             }
             let old = b.depth;
             let shift = depth as i64 - old as i64;
@@ -786,6 +813,22 @@ impl Doc {
         let mut sorted: Vec<usize> = roots.to_vec();
         sorted.sort_unstable();
         let uid = self.blocks[run.start].uid;
+        // In a column, the place is where its entry is; what is written after it moves among its own.
+        let places = crate::columns::slots(&self.blocks);
+        if let Some(s) = places[run.start] {
+            if s.lead == run.start {
+                let mut nb = self.blocks[s.list].clone();
+                nb.source = folio_core::columns::shift(&nb.source, &self.blocks[s.lead].id, up)?;
+                nb.refresh();
+                let caret = Caret { uid, sel };
+                self.splice(s.list, 1, vec![nb], caret.clone(), caret.clone(), Class::Discrete, now_ms);
+                return Some(Edited { caret });
+            }
+            let peer = if up { crate::selection::previous_peer(&self.blocks[..], run.start)? } else { run.end };
+            if places.get(peer).copied().flatten() != Some(s) || peer == s.lead {
+                return None;
+            }
+        }
         let (at, new): (usize, Vec<DocBlock>) = if up {
             let ps = crate::selection::previous_peer(&self.blocks[..], run.start)?;
             if self.blocks[ps].depth != self.blocks[run.start].depth {
@@ -828,13 +871,15 @@ impl Doc {
         }
         let base = items.first()?.depth;
         let at = at.min(self.blocks.len());
-        let mut new = prepare_blocks(items.to_vec());
+        let mut new = prepare_blocks(folio_core::columns::scatter(items.to_vec()));
+        let mut names = std::collections::HashMap::new();
         for b in &mut new {
             let fresh = self.new_block(Kind::Paragraph, 0, String::new());
             b.uid = fresh.uid;
-            b.id = fresh.id;
+            names.insert(std::mem::replace(&mut b.id, fresh.id.clone()), fresh.id);
             b.depth = (b.depth as i64 + depth as i64 - base as i64).clamp(0, ops::MAX_DEPTH as i64) as u32;
         }
+        crate::columns::rename(&mut new, &names);
         let n = new.len();
         let caret = Caret { uid: new[0].uid, sel: 0..0 };
         let before = Caret { uid: self.blocks.get(at.saturating_sub(1)).map_or(caret.uid, |b| b.uid), sel: 0..0 };
@@ -1051,6 +1096,21 @@ mod tests {
         assert_eq!(texts(&d), ["ab", "cd"]);
         d.undo().unwrap();
         assert_eq!(kinds(&d), ["paragraph", "bullet"]);
+    }
+
+    #[test]
+    fn a_callout_takes_what_is_written_after_it() {
+        let mut d = doc(&[("callout", "ojo"), ("paragraph", "fuera")]);
+        d.enter(0, 3..3, 0).unwrap();
+        assert_eq!((texts(&d), d.blocks[1].depth), (vec!["ojo".to_string(), String::new(), "fuera".into()], 1));
+        // One empty line is the way out; one that is not empty is one more.
+        d.edit_text(1, "dentro", 0..0, 6..6, false, 1);
+        d.enter(1, 6..6, 2).unwrap();
+        assert_eq!((d.blocks[2].depth, d.blocks.len()), (1, 4));
+        d.enter(2, 0..0, 3).unwrap();
+        assert_eq!((d.blocks[2].depth, d.blocks.len()), (0, 4));
+        d.undo().unwrap();
+        assert_eq!(d.blocks[2].depth, 1);
     }
 
     #[test]

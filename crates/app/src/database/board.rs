@@ -16,6 +16,8 @@ use super::ui;
 use super::view::{DRAG_SLOP, DatabaseView, Drag, Press};
 
 const COL_W: f32 = 260.;
+/// In the page, a column taller than this scrolls.
+const LANE_H: f32 = 620.;
 
 impl DatabaseView {
     pub(super) fn begin_press(&mut self, row: &str, from: &str, ev: &MouseDownEvent, bounds: Option<Bounds<Pixels>>, cx: &mut Context<Self>) {
@@ -25,6 +27,14 @@ impl DatabaseView {
     }
 
     fn on_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.tiles.widen.is_some() {
+            if ev.pressed_button != Some(MouseButton::Left) {
+                self.widened(cx);
+            } else {
+                self.widen_to(ev.position.x.into(), cx);
+            }
+            return;
+        }
         if self.bar.is_some() {
             if ev.pressed_button != Some(MouseButton::Left) {
                 self.bar = None;
@@ -66,6 +76,10 @@ impl DatabaseView {
     }
 
     pub(super) fn on_up(&mut self, cx: &mut Context<Self>) {
+        if self.tiles.widen.is_some() {
+            self.widened(cx);
+            return;
+        }
         if self.bar.is_some() {
             self.bar_up(cx);
             return;
@@ -154,7 +168,7 @@ impl DatabaseView {
     /// Window-wide listeners while something is pressed, dragged or resized, and the ghost.
     pub(super) fn render_drag_layer(&self, t: &Tokens, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        if self.press.is_none() && self.drag.is_none() && self.resize.is_none() && self.bar.is_none() {
+        if self.press.is_none() && self.drag.is_none() && self.resize.is_none() && self.bar.is_none() && self.tiles.widen.is_none() {
             return out;
         }
         let weak = cx.entity().downgrade();
@@ -212,17 +226,16 @@ impl DatabaseView {
         let geo = self.geo.clone();
         let (gk, gr) = (col.to_string(), row.id.clone());
         let dragging = self.drag.as_ref().is_some_and(|d| d.row == row.id);
-        let props: Vec<_> = db.visible_properties(view).into_iter().filter(|p| p.id != db.title_property().id && Some(p.id.as_str()) != view.group_by.as_deref()).take(4).collect();
+        let props: Vec<_> = db.visible_properties(view).into_iter().filter(|p| p.id != db.title_property().id && Some(p.id.as_str()) != view.group_by.as_deref() && Some(p.id.as_str()) != view.gallery_image.as_deref()).take(6).collect();
         let mut card = div()
             .id(SharedString::from(format!("db-card-{}", row.id)))
             .relative()
             .flex_none()
             .w_full()
-            .p(t.space_2_5)
             .flex()
             .flex_col()
-            .gap(t.space_1_5)
             .rounded(t.radius_md)
+            .overflow_hidden()
             .bg(t.surface_raised)
             .border_1()
             .border_color(t.border_subtle)
@@ -230,15 +243,17 @@ impl DatabaseView {
             .hover(|s| s.border_color(t.border_strong))
             .when(dragging, |d| d.opacity(0.35))
             .child(canvas(move |b, _, _| geo.borrow_mut().cards.push((gk, gr, b)), |_, _, _, _| {}).absolute().size_full())
+            .children(self.cover(t, ri, "", cx));
+        let mut body = div().p(t.space_2_5).flex().flex_col().gap(t.space_1_5)
             .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(if title.is_empty() { t.text_faint } else { t.text_strong }).child(SharedString::from(if title.is_empty() { tr!("editor-db-ui-untitled") } else { title })));
         for p in props {
             let v = folio_core::database::resolve(db, row, p, self.ctx).unwrap_or(Value::Null);
             if value::is_empty_value(&v) || (p.ty == PropType::Checkbox && v != Value::Bool(true)) {
                 continue;
             }
-            card = card.child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).child(Icon::new(ui::prop_icon(p.ty)).size(t.icon_xs).color(t.text_faint)).child(div().min_w_0().flex_1().child(cells::cell_view(t, db, row, p, self.ctx, false, false))));
+            body = body.child(cells::card_line(t, db, row, p, self.ctx, view.wrap));
         }
-        card = card.on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+        card = card.child(body).on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
             cx.stop_propagation();
             let b = this.geo.borrow().cards.iter().find(|(c, r, _)| *c == colk && *r == rid).map(|x| x.2);
             this.begin_press(&rid, &colk, ev, b, cx);
@@ -267,13 +282,13 @@ impl DatabaseView {
         let locked = view.locked;
         let rows = view_rows(db, view, self.ctx, &self.search_text);
         let cols = board_columns(db, &gp, &rows);
-        let mut lanes = div().id("db-board").size_full().flex().items_start().gap(t.space_3).p(t.space_3).map(folio_ui::touch::sideways);
+        let mut lanes = div().id("db-board").w_full().when(self.full, |d| d.h_full()).flex().items_start().gap(t.space_3).pt(t.space_1).pb(t.space_2).map(folio_ui::touch::sideways).restrict_scroll_to_axis();
         for (ci, c) in cols.iter().enumerate() {
             let accepting = self.drag.as_ref().and_then(|d| d.target.as_ref()).is_some_and(|(k, _)| *k == c.key);
             let tint = if c.key.is_empty() { t.text_faint } else { cells::option_color(t, &gp, &c.key) };
             let geo = self.geo.clone();
             let key = c.key.clone();
-            let mut body = div().id(SharedString::from(format!("db-colb-{ci}"))).flex().flex_col().gap(t.space_2).min_h(px(40.)).overflow_y_scroll();
+            let mut body = div().id(SharedString::from(format!("db-colb-{ci}"))).flex().flex_col().gap(t.space_2).min_h(px(40.)).when(!self.full, |d| d.max_h(px(LANE_H))).overflow_y_scroll();
             let drag = self.drag.as_ref();
             let gap_at = drag.and_then(|d| d.target.as_ref()).filter(|(k, _)| *k == c.key).map(|(_, i)| *i);
             let others: Vec<usize> = c.rows.iter().copied().filter(|&i| drag.is_none_or(|d| db.rows[i].id != d.row)).collect();
@@ -325,8 +340,8 @@ impl DatabaseView {
                 .id(SharedString::from(format!("db-col-{ci}")))
                 .relative()
                 .flex_none()
-                .w(px(COL_W))
-                .max_h_full()
+                .w(px(view.card_size.map_or(COL_W, |c| c.width() + 50.)))
+                .when(self.full, |d| d.max_h_full())
                 .flex()
                 .flex_col()
                 .gap(t.space_2)

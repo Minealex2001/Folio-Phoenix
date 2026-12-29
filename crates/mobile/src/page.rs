@@ -1,7 +1,7 @@
 //! A page as the phone shows and edits it.
 
 use anyhow::{Context as _, Result, ensure};
-use folio_core::{Block, Highlight};
+use folio_core::{columns, Block, Highlight};
 use folio_quill::writer;
 use folio_store::attachments::attachment_hash_from_path;
 use folio_store::merge::{map_offset, merge_block_text, text_edits};
@@ -48,6 +48,9 @@ pub struct BlockRow {
     pub wide: f32,
     /// A film, a sound or a PDF: whether it is seen in the page. `None`: it cannot be.
     pub seen: Option<bool>,
+    /// It is seen in a column and not among the lines of the page: the block of the page that the column points at, which
+    /// is itself or the one it follows.
+    pub lead: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -169,10 +172,12 @@ pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
     // The number of the next numbered item at each depth.
     let mut next: Vec<u32> = Vec::new();
     let board = crate::kanban::has_board(blocks);
+    let slots = folio_core::columns::slots_of(blocks);
     blocks
         .iter()
-        .filter(|b| !(board && b.kind == "task"))
-        .map(|b| {
+        .enumerate()
+        .filter(|(_, b)| !(board && b.kind == "task"))
+        .map(|(i, b)| {
             next.truncate(b.depth as usize + 1);
             next.resize(b.depth as usize + 1, 0);
             let n = &mut next[b.depth as usize];
@@ -214,6 +219,7 @@ pub fn rows(blocks: &[Block], writes: bool) -> Vec<BlockRow> {
                 language: (b.kind == "code").then(|| folio_interop::code::effective_language(b.extra.get("codeLanguage").and_then(Value::as_str)).to_string()),
                 wide: b.extra.get("imageWidth").and_then(Value::as_f64).map_or(1., |w| w as f32).clamp(crate::put::NARROW, 1.),
                 seen: crate::pdf::seen(b),
+                lead: slots[i].map(|s| blocks[s.lead].id.clone()),
                 label: if known || b.kind == "divider" { String::new() } else { label(b) },
             }
         })
@@ -339,9 +345,25 @@ pub fn put(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &st
 
 pub fn put_with(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &str, id: &str, extra: Map<String, Value>) -> Result<()> {
     let b = Block { extra, ..new_block(id, kind, text, 0) };
-    let last = s.load_blocks(page)?.last().map(|b| b.id.clone());
-    s.insert_block_between(page, after.or(last.as_deref()), None, &b)?;
+    insert(s, page, after, b.clone())?;
     refer(s, page, &b)
+}
+
+/// `b` after `after`, or at the end. After columns, it goes after all they have; after something in a column, in it.
+pub fn insert(s: &mut Store, page: &str, after: Option<&str>, mut b: Block) -> Result<()> {
+    let all = s.load_blocks(page)?;
+    let at = after.and_then(|a| all.iter().position(|x| x.id == a));
+    let prev = match at {
+        Some(i) => {
+            if let Some(l) = columns::slots_of(&all)[i] {
+                b.depth = b.depth.max(all[l.list].depth + 1);
+            }
+            Some(all[columns::end(&all, i) - 1].id.clone())
+        }
+        None => after.map(str::to_string).or_else(|| all.last().map(|b| b.id.clone())),
+    };
+    s.insert_block_between(page, prev.as_deref(), None, &b)?;
+    Ok(())
 }
 
 /// The file a block shows is used by it.
@@ -379,7 +401,8 @@ fn after(kind: &str) -> &str {
 pub fn split(s: &mut Store, page: &str, block: &str, base: &str, before: &str, rest: &str, id: &str) -> Result<()> {
     let b = find(s, page, block)?;
     write(s, page, block, base, before)?;
-    let n = new_block(id, after(&b.kind), rest, b.depth);
+    // What is written after a callout's own words is inside of it.
+    let n = new_block(id, after(&b.kind), rest, b.depth + u32::from(b.kind == "callout"));
     s.insert_block_between(page, Some(block), None, &n)?;
     Ok(())
 }
@@ -401,11 +424,18 @@ pub fn back(s: &mut Store, page: &str, block: &str, text: &str) -> Result<Spot> 
         set_kind(s, page, block, "paragraph")?;
         return Ok(here);
     }
-    if b.depth > 0 {
+    // The block before it as it is read: what is in columns is not the one before what comes after them.
+    let slots = columns::slots_of(&blocks);
+    let prev = i.checked_sub(1).map(|p| if slots[i].is_none() { columns::host(&blocks, &slots, p).unwrap_or(p) } else { p });
+    let least = slots[i].map_or(0, |s| blocks[s.list].depth + 1);
+    if slots[i].is_some_and(|s| s.lead == i) {
+        return Ok(here);
+    }
+    if b.depth > least {
         s.update_block_fields(page, block, &BlockPatch { depth: Some(b.depth - 1), ..Default::default() })?;
         return Ok(here);
     }
-    let Some(p) = i.checked_sub(1).map(|i| &blocks[i]) else { return Ok(here) };
+    let Some(p) = prev.map(|i| &blocks[i]) else { return Ok(here) };
     if TEXTS.contains(&p.kind.as_str()) {
         let cursor = p.text.encode_utf16().count() as u32;
         s.edit_block_text(page, &p.id, &p.text, &format!("{}{text}", p.text))?;
@@ -424,12 +454,26 @@ pub fn back(s: &mut Store, page: &str, block: &str, text: &str) -> Result<Spot> 
 pub fn indent(s: &mut Store, page: &str, block: &str, by: i32) -> Result<()> {
     let blocks = s.load_blocks(page)?;
     let i = blocks.iter().position(|b| b.id == block).context("the block is gone")?;
-    let most = i.checked_sub(1).map_or(0, |i| blocks[i].depth + 1);
-    let depth = blocks[i].depth.saturating_add_signed(by).min(most);
+    let slots = columns::slots_of(&blocks);
+    if slots[i].is_some_and(|s| s.lead == i) {
+        return Ok(());
+    }
+    let least = slots[i].map_or(0, |s| blocks[s.list].depth + 1);
+    let depth = blocks[i].depth.saturating_add_signed(by).min(most(&blocks, &slots, i, i.checked_sub(1))).max(least);
     if depth != blocks[i].depth {
         s.update_block_fields(page, block, &BlockPatch { depth: Some(depth), ..Default::default() })?;
     }
     Ok(())
+}
+
+/// How far in `i` can be after `prev`: one more than it; after columns, no more than them, or it would go in them.
+pub fn most(blocks: &[Block], slots: &[Option<columns::Slot>], i: usize, prev: Option<usize>) -> u32 {
+    let Some(p) = prev else { return 0 };
+    match columns::host(blocks, slots, p) {
+        Some(l) if slots[i].is_none() => blocks[l].depth,
+        _ if blocks[p].kind == columns::LIST => blocks[p].depth,
+        _ => blocks[p].depth + 1,
+    }
 }
 
 /// One place up (`by` -1) or down (1).
@@ -437,6 +481,29 @@ pub fn shift(s: &mut Store, page: &str, block: &str, by: i32) -> Result<()> {
     let blocks = s.load_blocks(page)?;
     let i = blocks.iter().position(|b| b.id == block).context("the block is gone")?;
     let id = |i: Option<usize>| i.and_then(|i| blocks.get(i)).map(|b| b.id.as_str());
+    let slots = columns::slots_of(&blocks);
+    if let Some(sl) = slots[i].filter(|s| s.lead == i) {
+        // In its column.
+        if let Some(text) = columns::shift(&blocks[sl.list].text, block, by < 0) {
+            s.edit_block_text(page, &blocks[sl.list].id, &blocks[sl.list].text, &text)?;
+        }
+        return Ok(());
+    }
+    let end = columns::end(&blocks, i);
+    let near = if by < 0 { i.checked_sub(1) } else { Some(end).filter(|e| *e < blocks.len()) };
+    if slots[i].is_none() && near.is_some_and(|n| end > i + 1 || slots[n].is_some() || blocks[n].kind == columns::LIST) {
+        // Columns go with all they have, and what goes past them goes past all of it.
+        let near = near.unwrap_or(0);
+        let mut last = if by < 0 { columns::host(&blocks, &slots, near).unwrap_or(near).checked_sub(1) } else { Some(columns::end(&blocks, near) - 1) }.map(|p| blocks[p].id.clone());
+        for b in &blocks[i..end] {
+            let now = s.load_blocks(page)?;
+            let at = last.as_ref().and_then(|l| now.iter().position(|x| x.id == *l)).map_or(0, |p| p + 1);
+            let next = now[at..].iter().find(|x| x.id != b.id).map(|x| x.id.clone());
+            s.move_block(page, &b.id, last.as_deref(), next.as_deref())?;
+            last = Some(b.id.clone());
+        }
+        return Ok(());
+    }
     if by < 0 && i > 0 {
         s.move_block(page, block, id(i.checked_sub(2)), id(Some(i - 1)))?;
     } else if by > 0 && i + 1 < blocks.len() {
@@ -447,7 +514,8 @@ pub fn shift(s: &mut Store, page: &str, block: &str, by: i32) -> Result<()> {
 
 /// A block called `id` after `after` (`None`: at the end). `task`: a real task, with its title.
 pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &str, due: Option<&str>, id: &str) -> Result<()> {
-    let mut b = new_block(id, kind, text, 0);
+    // A chart is a database seen as one.
+    let mut b = new_block(id, if kind == "chart" { "database" } else { kind }, text, 0);
     match kind {
         "task" => {
             let mut m = Map::new();
@@ -465,14 +533,14 @@ pub fn add(s: &mut Store, page: &str, after: Option<&str>, kind: &str, text: &st
         // Its columns are the usual ones.
         "kanban" => {}
         "database" => b.text = folio_core::database::Database::empty().encode(),
+        "chart" => b.text = folio_core::database::Database::with_chart().encode(),
         "drive" => b.text = folio_interop::drive_data::DriveData::default().encode(),
         "equation" | "mermaid" => {}
         "column_list" => b.text = folio_interop::composite::Columns::empty(&mut || folio_interop::composite::new_inner_id("m")).encode(),
         "template_button" => b.text = folio_interop::composite::Template::default_new().encode(),
         k => ensure!(TEXTS.contains(&k), "not a kind of text"),
     }
-    let last = s.load_blocks(page)?.last().map(|b| b.id.clone());
-    s.insert_block_between(page, after.or(last.as_deref()), None, &b)?;
+    insert(s, page, after, b)?;
     if !TEXTS.contains(&kind) && kind != "task" {
         crate::put::drop_empty(s, page, after)?;
     }

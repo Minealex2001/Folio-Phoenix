@@ -57,7 +57,27 @@ pub fn view_icon(ty: ViewType) -> IconName {
         ViewType::Calendar => IconName::Calendar,
         ViewType::Gallery => IconName::Image,
         ViewType::Timeline => IconName::Clock,
+        ViewType::Chart => IconName::ChartPie,
+        ViewType::Panel => IconName::LayoutDashboard,
     }
+}
+
+/// One of a few choices side by side.
+pub fn segment(t: &Tokens, id: SharedString, says: &str, on: bool) -> folio_ui::Tap {
+    folio_ui::tap(id)
+        .flex_1()
+        .h(t.control_sm)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(t.radius_sm)
+        .border_1()
+        .border_color(if on { t.accent_border } else { t.border })
+        .bg(if on { t.accent_faint } else { t.surface })
+        .text_size(t.text_xs)
+        .text_color(if on { t.accent_text } else { t.text })
+        .cursor_pointer()
+        .child(SharedString::from(says.to_string()))
 }
 
 /// The frame of a menu or popover.

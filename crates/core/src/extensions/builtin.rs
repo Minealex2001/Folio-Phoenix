@@ -145,6 +145,7 @@ fn commands(lang: Lang) -> Vec<CommandDesc> {
         command(lang, "task", "task tarea fecha date priority prioridad estado due vence", Advanced, insert("task")),
         command(lang, "board", "kanban board tablero columnas tareas trello", Advanced, insert("kanban")),
         command(lang, "database", "database base de datos tabla notion propiedades", Advanced, insert("database")),
+        command(lang, "chart", "chart grafico pastel anillo tarta barras columnas linea donut pie graph estadistica", Advanced, insert("database")),
         command(lang, "canvas", "canvas lienzo pizarra whiteboard dibujo diagrama mapa", Advanced, insert("canvas")),
         command(lang, "equation", "equation ecuacion formula latex math matematicas tex katex", Advanced, insert("equation")),
         command(lang, "mermaid", "mermaid diagram diagrama flowchart flujo secuencia gantt grafico", Advanced, insert("mermaid")),

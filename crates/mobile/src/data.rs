@@ -1,13 +1,17 @@
 //! The databases of a page, as on the desktop: `folio_core::database` says what each view shows and does what is
-//! asked of it.
+//! asked of it. The chart views are in `chart.rs`.
 
 use anyhow::{Context as _, Result as Res, ensure};
+use folio_core::database::chart::{Agg, Mark, Step, What};
+use folio_core::database::{Card, TITLE, layout};
+use folio_store::BlockPatch;
 use folio_core::database::{BarDrag, Condition, Database, FilterOp, Group, Logic, PropType, Property, SortSpec, View, ViewType, Zoom, formula, query, value};
 use folio_interop::cell_files as files;
 use folio_store::attachments::attachment_hash_from_path;
 use serde_json::Value;
 
 use crate::Result;
+use crate::chart::ChartMark;
 use crate::notebook::Notebook;
 use crate::page;
 use crate::rich::block_of;
@@ -15,16 +19,30 @@ use crate::rich::block_of;
 /// A database as one of its views shows it.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Data {
+    /// Its name in the page.
+    pub title: String,
     pub views: Vec<DataView>,
     /// The one shown.
     pub view: String,
+    /// Its name and its kind: it may be of a panel, and have no tab.
+    pub name: String,
+    pub kind: String,
+    /// The panel it is in, and how much of its twelve columns it takes.
+    pub panel: Option<String>,
+    pub wide: u32,
+    /// What it shows, if it is a panel: row by row; and where there is no room for that.
+    pub tiles: Vec<DataTiles>,
+    pub narrow: Vec<DataTiles>,
     /// The view was locked by somebody: it is only read.
     pub locked: bool,
     pub props: Vec<DataProp>,
     pub rows: Vec<DataRow>,
-    /// In a board, its columns; in a timeline, what its rows are told apart by.
+    /// In a board, its columns; in a timeline, what its rows are told apart by; in a table, a list or a gallery, their
+    /// groups, if they are in some.
     pub groups: Vec<DataGroup>,
     pub look: DataLook,
+    /// What the view works out of all its rows.
+    pub totals: Vec<DataTotal>,
     /// The first is that of the view; the others are inside of it, in the order they are read.
     pub filter: Vec<DataTests>,
     pub sorts: Vec<DataSort>,
@@ -32,11 +50,23 @@ pub struct Data {
     pub total: u32,
 }
 
+/// A row of a panel.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct DataTiles {
+    pub all: Vec<DataTile>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct DataTile {
+    pub view: DataView,
+    pub wide: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct DataView {
     pub id: String,
     pub name: String,
-    /// `table`, `list`, `board`, `calendar`, `gallery` or `timeline`.
+    /// `table`, `list`, `board`, `calendar`, `gallery`, `timeline` or `chart`.
     pub kind: String,
 }
 
@@ -47,7 +77,17 @@ pub struct DataLook {
     pub date: Option<String>,
     pub image: Option<String>,
     pub title: Option<String>,
-    pub columns: u32,
+    /// What the rows are put together by, and, if they are dates, how far each group goes (`day`, `week`…).
+    pub rows_by: Option<String>,
+    pub step: String,
+    pub hide_empty: bool,
+    /// `small`, `medium` or `large`.
+    pub card: String,
+    /// The picture is seen whole.
+    pub whole: bool,
+    pub wrap: bool,
+    /// What is worked out of each property.
+    pub sums: Vec<DataChoice>,
     pub start: Option<String>,
     pub end: Option<String>,
     pub lanes: Option<String>,
@@ -68,6 +108,7 @@ pub enum DataPart {
     Start,
     End,
     Lanes,
+    Rows,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -79,6 +120,8 @@ pub struct DataProp {
     /// The name of its kind, for people.
     pub says: String,
     pub options: Vec<String>,
+    /// What its numbers are of («€»), if they are of something.
+    pub unit: Option<String>,
     /// It works itself out: nobody writes it.
     pub computed: bool,
     /// The view shows it.
@@ -132,6 +175,18 @@ pub struct DataGroup {
     pub key: String,
     pub name: String,
     pub rows: Vec<String>,
+    pub folded: bool,
+    /// What a row added to it starts with; `None`, none can be.
+    pub starts: Option<String>,
+    pub totals: Vec<DataTotal>,
+}
+
+/// «Suma», «1.204 €».
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct DataTotal {
+    pub prop: String,
+    pub what: String,
+    pub value: String,
 }
 
 /// What is asked together, of the rows that are shown.
@@ -206,11 +261,16 @@ pub enum DataAct {
     DropProp { prop: String },
     Formula { prop: String, text: String },
     Sums { prop: String, follows: Option<String>, takes: Option<String>, does: String },
+    /// `unit`: nothing to take it away.
+    Unit { prop: String, unit: String },
     AddOption { prop: String, name: String },
     RenameOption { prop: String, was: String, name: String },
     MoveOption { prop: String, name: String, by: i32 },
     DropOption { prop: String, name: String },
     AddView { kind: String },
+    /// One more view in a panel (`view`), and how much of it one of them takes.
+    AddTile { view: String, kind: String },
+    Widen { view: String, wide: u32 },
     RenameView { view: String, name: String },
     KindView { view: String, kind: String },
     CopyView { view: String },
@@ -219,8 +279,20 @@ pub enum DataAct {
     LockView { view: String, on: bool },
     Show { view: String, prop: String, on: bool },
     Look { view: String, part: DataPart, prop: Option<String> },
-    Columns { view: String, n: u32 },
+    /// Its name in the page.
+    Name { title: String },
+    Step { view: String, step: String },
+    HideEmpty { view: String, on: bool },
+    Fold { view: String, key: String },
+    /// `what`: nothing to take it away.
+    Total { view: String, prop: String, what: Option<String> },
+    Card { view: String, size: String },
+    Whole { view: String, on: bool },
+    Wrap { view: String, on: bool },
     Zoom { view: String, zoom: String },
+    /// One of [`crate::chart::ChartOption`].
+    Chart { view: String, what: String, to: String },
+    ChartWords { view: String, caption: String, marks: Vec<ChartMark> },
     Sort { view: String, by: Vec<DataSort> },
     /// `prop`: the first one, if `None`.
     AddTest { view: String, path: Vec<u32>, prop: Option<String> },
@@ -232,7 +304,7 @@ pub enum DataAct {
     DropTests { view: String, path: Vec<u32> },
 }
 
-fn ctx() -> value::Ctx {
+pub(crate) fn ctx() -> value::Ctx {
     let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     value::Ctx { now_ms, offset_ms: crate::calendar::offset_at(now_ms) }
 }
@@ -269,6 +341,10 @@ fn tests(db: &Database, g: &Group, path: Vec<u32>, out: &mut Vec<DataTests>) {
     }
 }
 
+fn totals(db: &Database, v: &View, rows: &[usize], ctx: value::Ctx) -> Vec<DataTotal> {
+    layout::totals(db, v, rows, ctx).into_iter().map(|t| DataTotal { prop: t.prop, what: t.what.into(), value: t.value }).collect()
+}
+
 fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
     let ctx = ctx();
     let v = view.and_then(|v| db.view(v)).unwrap_or_else(|| db.active_view());
@@ -279,18 +355,39 @@ fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
         ViewType::Timeline => v.timeline_group_by.as_deref(),
         _ => None,
     };
-    let groups = by.and_then(|g| db.property(g)).map(|p| query::board_columns(db, p, &rows)).unwrap_or_default();
+    let ids = |rows: &[usize]| rows.iter().map(|&i| db.rows[i].id.clone()).collect::<Vec<_>>();
+    let groups: Vec<DataGroup> = match layout::sections(db, v, &rows, ctx) {
+        Some(all) => {
+            let p = v.rows_by.as_deref().and_then(|p| db.property(p));
+            all.into_iter().map(|s| DataGroup { rows: ids(&s.rows), totals: totals(db, v, &s.rows, ctx), starts: p.and_then(|p| layout::value_for(p, &s.key)).map(|x| value::display(&x)), key: s.key, name: s.name, folded: s.folded }).collect()
+        }
+        None => {
+            let all = by.and_then(|g| db.property(g)).map(|p| query::board_columns(db, p, &rows)).unwrap_or_default();
+            all.into_iter().map(|c| DataGroup { rows: ids(&c.rows), folded: false, starts: Some(c.key.clone()), totals: Vec::new(), key: c.key, name: c.label }).collect()
+        }
+    };
     let bars = if v.ty == ViewType::Timeline { query::timeline_bars(db, v, &rows, ctx) } else { Vec::new() };
-    let image = v.gallery_image.as_deref().filter(|_| v.ty == ViewType::Gallery).and_then(|p| db.property(p));
+    let image = v.gallery_image.as_deref().filter(|_| matches!(v.ty, ViewType::Gallery | ViewType::Board)).and_then(|p| db.property(p));
     let named = v.gallery_title.as_deref().filter(|_| v.ty == ViewType::Gallery).and_then(|p| db.property(p)).filter(|p| p.id != db.title_property().id);
     let (start_moves, end_moves) = db.timeline_draggable(v);
     let mut filter = Vec::new();
     if let Some(g) = &v.filter {
         tests(db, g, Vec::new(), &mut filter);
     }
+    let panel = db.panel_of(&v.id);
+    let seen = |v: &View| DataView { id: v.id.clone(), name: v.name.clone(), kind: v.ty.stored().into() };
+    let tiles = |narrow| db.panel_rows(&v.id, narrow).into_iter().map(|r| DataTiles { all: r.into_iter().map(|(wide, v)| DataTile { view: seen(v), wide: wide.into() }).collect() }).collect();
     Data {
-        views: db.views.iter().map(|v| DataView { id: v.id.clone(), name: v.name.clone(), kind: v.ty.stored().into() }).collect(),
+        title: String::new(),
+        totals: totals(db, v, &rows, ctx),
+        views: db.tabs().into_iter().map(seen).collect(),
         view: v.id.clone(),
+        name: v.name.clone(),
+        kind: v.ty.stored().into(),
+        wide: panel.and_then(|p| p.panel.iter().find(|t| t.view == v.id)).map_or(0, |t| t.wide.into()),
+        panel: panel.map(|p| p.id.clone()),
+        tiles: tiles(false),
+        narrow: tiles(true),
         locked: v.locked,
         props: db
             .properties
@@ -301,6 +398,7 @@ fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
                 kind: p.ty.stored().into(),
                 says: p.ty.label().into(),
                 options: p.options.clone(),
+                unit: p.unit.clone(),
                 computed: p.ty.is_computed(),
                 shown: shown.contains(&p.id.as_str()),
                 formula: p.formula.clone(),
@@ -309,7 +407,7 @@ fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
                 does: p.rollup_op.clone(),
             })
             .collect(),
-        groups: groups.into_iter().map(|c| DataGroup { key: c.key, name: c.label, rows: c.rows.iter().map(|&i| db.rows[i].id.clone()).collect() }).collect(),
+        groups,
         rows: rows
             .iter()
             .map(|&i| {
@@ -338,7 +436,13 @@ fn data(db: &Database, view: Option<&str>, find: &str) -> Data {
             date: v.calendar_date.clone(),
             image: v.gallery_image.clone(),
             title: v.gallery_title.clone(),
-            columns: v.gallery_columns.clamp(1, 6) as u32,
+            rows_by: v.rows_by.clone(),
+            step: v.rows_step.stored().into(),
+            hide_empty: v.hide_empty,
+            card: v.card().stored().into(),
+            whole: v.whole_picture,
+            wrap: v.wrap,
+            sums: v.totals.iter().map(|(p, a)| DataChoice { id: p.clone(), name: a.stored().into() }).collect(),
             start: v.timeline_start.clone(),
             end: v.timeline_end.clone(),
             lanes: v.timeline_group_by.clone(),
@@ -447,6 +551,11 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
             (p.rollup_relation, p.rollup_target, p.rollup_op) = (follows, takes, Some(does));
             true
         }
+        DataAct::Unit { prop, unit } => {
+            let unit = Some(unit.trim().to_string()).filter(|u| !u.is_empty());
+            let p = db.property_mut(&prop).context("the property is gone")?;
+            std::mem::replace(&mut p.unit, unit.clone()) != unit
+        }
         DataAct::AddOption { prop, name } => db.add_option(&prop, &name),
         DataAct::RenameOption { prop, was, name } => db.rename_option(&prop, &was, &name),
         DataAct::MoveOption { prop, name, by } => db.move_option(&prop, &name, by),
@@ -454,6 +563,11 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
         DataAct::AddView { kind } => {
             db.add_view(look_of(&kind)?);
             true
+        }
+        DataAct::AddTile { view, kind } => db.add_tile(&view, look_of(&kind)?).is_some(),
+        DataAct::Widen { view, wide } => {
+            let panel = db.panel_of(&view).context("it is in no panel")?.id.clone();
+            db.widen_tile(&panel, &view, wide.min(12) as u8)
         }
         DataAct::RenameView { view, name } => db.rename_view(&view, &name),
         DataAct::KindView { view, kind } => db.set_view_type(&view, look_of(&kind)?),
@@ -472,15 +586,46 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
                 DataPart::Start => &mut v.timeline_start,
                 DataPart::End => &mut v.timeline_end,
                 DataPart::Lanes => &mut v.timeline_group_by,
+                DataPart::Rows => {
+                    v.folded.clear();
+                    &mut v.rows_by
+                }
             } = prop;
             true
         }
-        DataAct::Columns { view, n } => {
-            seen(db, &view)?.gallery_columns = n.clamp(1, 6).into();
+        // (it is of the block, not of what it holds: `data_act`)
+        DataAct::Name { .. } => false,
+        DataAct::Step { view, step } => {
+            let v = seen(db, &view)?;
+            v.folded.clear();
+            v.rows_step = Step::from_stored(&step).context("not a step")?;
             true
         }
+        DataAct::HideEmpty { view, on } => std::mem::replace(&mut seen(db, &view)?.hide_empty, on) != on,
+        DataAct::Fold { view, key } => {
+            seen(db, &view)?.fold(&key);
+            true
+        }
+        DataAct::Total { view, prop, what } => {
+            let what = what.map(|w| Agg::from_stored(&w).context("not a sum")).transpose()?;
+            seen(db, &view)?.set_total(&prop, what);
+            true
+        }
+        DataAct::Card { view, size } => {
+            seen(db, &view)?.card_size = Some(Card::from_stored(&size).context("not a size")?);
+            true
+        }
+        DataAct::Whole { view, on } => std::mem::replace(&mut seen(db, &view)?.whole_picture, on) != on,
+        DataAct::Wrap { view, on } => std::mem::replace(&mut seen(db, &view)?.wrap, on) != on,
         DataAct::Zoom { view, zoom } => {
             seen(db, &view)?.timeline_zoom = Zoom::from_stored(&zoom).context("not a scale")?;
+            true
+        }
+        DataAct::Chart { view, what, to } => db.set_chart_option(&view, What::from_stored(&what).context("not an option")?, &to),
+        DataAct::ChartWords { view, caption, marks } => {
+            let c = &mut seen(db, &view)?.chart;
+            c.caption = caption.trim().into();
+            c.marks = marks.into_iter().map(|m| Mark { value: m.value, label: m.label.trim().into() }).collect();
             true
         }
         DataAct::Sort { view, by } => {
@@ -555,7 +700,7 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
     })
 }
 
-fn read(b: &folio_core::Block) -> Res<Database> {
+pub(crate) fn read(b: &folio_core::Block) -> Res<Database> {
     if b.text.trim().is_empty() { Ok(Database::empty()) } else { Database::parse_in(&b.text, folio_core::database::place_in(&b.extra)).context(folio_i18n::tr!("editor-db-ui-couldnt-read-this-database")) }
 }
 
@@ -580,6 +725,24 @@ pub fn data_ops(kind: String) -> Vec<DataChoice> {
     choices(&FilterOp::ALL.iter().copied().filter(|o| o.fits(ty)).collect::<Vec<_>>(), FilterOp::stored, FilterOp::label)
 }
 
+/// What can be worked out of a column of this kind.
+#[uniffi::export]
+pub fn data_totals(kind: String) -> Vec<DataChoice> {
+    choices(&layout::totals_for(PropType::from_stored(&kind).unwrap_or(PropType::Text)).collect::<Vec<_>>(), Agg::stored, Agg::label)
+}
+
+/// How far a group of dates can go.
+#[uniffi::export]
+pub fn data_steps() -> Vec<DataChoice> {
+    choices(layout::steps(), Step::stored, Step::label)
+}
+
+/// The sizes of a card.
+#[uniffi::export]
+pub fn data_cards() -> Vec<DataChoice> {
+    choices(&Card::ALL, Card::stored, Card::label)
+}
+
 #[uniffi::export]
 pub fn data_sums() -> Vec<DataChoice> {
     query::rollup_ops().iter().map(|(id, name)| DataChoice { id: (*id).into(), name: (*name).into() }).collect()
@@ -595,7 +758,11 @@ pub fn data_functions() -> Vec<DataChoice> {
 impl Notebook {
     /// `view`: the one it was left in, if `None`.
     pub fn data(&self, page: String, block: String, view: Option<String>, find: String) -> Result<Data> {
-        self.read(|s| Ok(data(&read(&block_of(s, &page, &block)?)?, view.as_deref(), &find)))
+        self.read(|s| {
+            let b = block_of(s, &page, &block)?;
+            let title = b.extra.get(TITLE).and_then(Value::as_str).map(page::plain).unwrap_or_default();
+            Ok(Data { title, ..data(&read(&b)?, view.as_deref(), &find) })
+        })
     }
 
     /// All its rows, for a relation: the view may not show them.
@@ -608,7 +775,13 @@ impl Notebook {
 
     pub fn data_act(&self, page: String, block: String, what: DataAct) -> Result<()> {
         self.change(&page, None, |s| {
-            let b = block_of(s, &page, &block)?;
+            let mut b = block_of(s, &page, &block)?;
+            if let DataAct::Name { title } = &what {
+                let title = title.trim();
+                if title.is_empty() { b.extra.remove(TITLE) } else { b.extra.insert(TITLE.into(), title.into()) };
+                s.update_block_fields(&page, &block, &BlockPatch { extra: Some(b.extra), ..Default::default() })?;
+                return Ok(());
+            }
             let mut db = read(&b)?;
             if act(&mut db, what)? {
                 s.edit_block_text(&page, &block, &b.text, &db.encode())?;
@@ -679,6 +852,24 @@ mod tests {
         assert!(act(&mut db, DataAct::DropRow { row }).unwrap());
         assert!(data(&db, None, "").rows.is_empty());
         assert!(act(&mut db, DataAct::AddProp { name: "x".into(), kind: "nope".into() }).is_err());
+    }
+
+    #[test]
+    fn a_chart_is_set_up_and_its_unit_is_read() {
+        let mut db = Database::with_chart();
+        let (v, tag) = (db.active_view().id.clone(), db.properties[1].options[0].clone());
+        act(&mut db, DataAct::AddRow { title: "Luz".into(), prop: Some("p_tag".into()), value: tag, view: None }).unwrap();
+        let r = db.rows[0].id.clone();
+        act(&mut db, DataAct::Text { row: r, prop: "p_amount".into(), text: "1200,5".into() }).unwrap();
+        assert!(act(&mut db, DataAct::Unit { prop: "p_amount".into(), unit: " € ".into() }).unwrap());
+        assert!(act(&mut db, DataAct::Chart { view: v.clone(), what: "kind".into(), to: "bar".into() }).unwrap());
+        assert!(!act(&mut db, DataAct::Chart { view: v.clone(), what: "kind".into(), to: "bar".into() }).unwrap());
+        act(&mut db, DataAct::ChartWords { view: v.clone(), caption: " Casa ".into(), marks: vec![ChartMark { value: 900., label: "Tope".into() }] }).unwrap();
+        let c = &db.view(&v).unwrap().chart;
+        assert_eq!((c.kind.stored(), c.caption.as_str(), c.marks.len()), ("bar", "Casa", 1));
+        let d = data(&db, None, "");
+        assert_eq!((d.props[2].unit.as_deref(), d.rows[0].cells[2].text.as_str(), d.rows[0].cells[2].raw.as_str()), (Some("€"), "1.200,50\u{a0}€", "1200.5"));
+        assert!(act(&mut db, DataAct::Chart { view: v, what: "nope".into(), to: "bar".into() }).is_err());
     }
 
     #[test]

@@ -153,7 +153,9 @@ pub fn prepare(store: &Store, ask: &Asked) -> Result<Ready> {
     for (m, blocks) in picked.iter().zip(&all) {
         let mut shown = crate::obsidian::expand_embeds(store, blocks.clone(), &mut vec![m.id.clone()]);
         shown.retain(|b| !is_blank(b));
-        let toc = shown
+        let shown_flat = shown;
+        let shown = folio_core::columns::gather(shown_flat.clone());
+        let toc = shown_flat
             .iter()
             .filter_map(|b| Some(Heading { level: heading(b)?, text: line(&inline::plain(&b.text)), id: anchor(&b.id) }))
             .filter(|h| !h.text.is_empty())
@@ -297,6 +299,8 @@ fn each_text(b: &mut Block, f: &mut dyn FnMut(&str) -> Option<String>) {
 
 fn copy_page(m: &folio_core::PageMeta, blocks: Vec<Block>, files: &mut Files, assets: &Assets) -> CopyPage {
     let mut out = Vec::with_capacity(blocks.len());
+    // Only what the columns point at keeps its name.
+    let named: HashSet<String> = blocks.iter().filter(|b| b.kind == folio_core::columns::LIST).flat_map(|b| folio_core::columns::refs(&b.text)).collect();
     for mut b in blocks {
         if b.kind == "meeting_note" {
             // As the page shows it: its name and its summary.
@@ -312,7 +316,9 @@ fn copy_page(m: &folio_core::PageMeta, blocks: Vec<Block>, files: &mut Files, as
             let a = addresses(s, &mut |a| assets.info_of(a).and_then(|i| files.attachment(i)).map(|n| format!("{FILE}{n}")).unwrap_or_default());
             links(a.as_deref().unwrap_or(s), &|p| files.pages.contains_key(p)).or(a)
         });
-        b.id = String::new();
+        if !named.contains(&b.id) {
+            b.id = String::new();
+        }
         out.push(b);
     }
     let parent = m.parent_id.clone().filter(|p| files.pages.contains_key(p) && files.pages[&m.id] > 0);
@@ -397,6 +403,17 @@ fn pages_first(pages: &[NewPage]) -> String {
     pages.first().map(|p| p.id.clone()).unwrap_or_default()
 }
 
+/// A page as the server gives it, for the tests.
+#[cfg(test)]
+pub(crate) fn shown(r: &Ready, page: usize) -> String {
+    let Data::Bytes(h) = &r.files[r.manifest.pages[page].file as usize - 1] else { panic!() };
+    folio_cloud_proto::page::render(std::str::from_utf8(h).unwrap(), &|t| match t {
+        folio_cloud_proto::page::To::Page(n, _) => r.manifest.pages.get(n as usize).map(|p| format!("P:{}", p.title)),
+        folio_cloud_proto::page::To::File(n) => r.manifest.file(n).map(|f| format!("F:{}", f.mime)),
+    })
+    .expect("Folio's own HTML is taken")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -404,15 +421,6 @@ mod tests {
 
     fn b(kind: &str, text: &str) -> Block {
         Block { id: String::new(), kind: kind.into(), text: text.into(), depth: 0, checked: None, extra: Map::new() }
-    }
-
-    fn shown(r: &Ready, page: usize) -> String {
-        let Data::Bytes(h) = &r.files[r.manifest.pages[page].file as usize - 1] else { panic!() };
-        render(std::str::from_utf8(h).unwrap(), &|t| match t {
-            To::Page(n, _) => r.manifest.pages.get(n as usize).map(|p| format!("P:{}", p.title)),
-            To::File(n) => r.manifest.file(n).map(|f| format!("F:{}", f.mime)),
-        })
-        .expect("Folio's own HTML is taken")
     }
 
     #[test]
@@ -429,6 +437,10 @@ mod tests {
         meeting.extra.insert("url".into(), "attachments/audio.wav".into());
         let mut deep = b("bullet", "con ==marca== y `code`");
         deep.depth = 2;
+        let mut chart = folio_core::database::Database::with_chart();
+        let (tag, amount) = (chart.properties[1].id.clone(), chart.properties[2].id.clone());
+        chart.add_row_with(&[(&tag, "Ocio & más".into()), (&amount, 12.into())]);
+        let chart = chart.encode();
         let blocks = vec![
             b("h2", "Plan & más"),
             b("paragraph", &format!("Va a [Día 1](folio://open/{kid}) y no a [Secreta](folio://open/{other}), [web](https://e.org/?a=1&b=2) [mal](folio-cosa:1)")),
@@ -436,6 +448,7 @@ mod tests {
             b("equation", "a^2"),
             b("canvas", &folio_core::canvas::template(folio_core::canvas::Template::Swot).encode()),
             b("table", "a|b\n1|2"),
+            b("database", &chart),
             b("pageEmbed", &serde_json::json!({ "pageId": other }).to_string()),
             deep,
             meeting,
@@ -448,7 +461,7 @@ mod tests {
         assert_eq!((r.manifest.pages.len(), r.manifest.pages[1].parent, r.manifest.author.as_deref()), (2, Some(0), Some("Ana")));
         assert_eq!(r.manifest.pages[0].toc[0].text, "Plan & más");
         let h = shown(&r, 0);
-        for there in ["P:Día 1", "no a Secreta", "F:image/png", "F:image/svg+xml", "hl-yellow", "class=\"li d2\"", "Se decidió.", "https://e.org/?a=1&amp;b=2", "mal"] {
+        for there in ["P:Día 1", "no a Secreta", "F:image/png", "F:image/svg+xml", "hl-yellow", "class=\"li d2\"", "Se decidió.", "class=\"chart drawn\"", "Ocio &amp; más · 12 · 100", "https://e.org/?a=1&amp;b=2", "mal"] {
             assert!(h.contains(there), "{there}: {h}");
         }
         let whole = serde_json::to_string(&r.manifest).unwrap() + &r.files.iter().filter_map(|d| if let Data::Bytes(b) = d { Some(String::from_utf8_lossy(b).into_owned()) } else { None }).collect::<String>();

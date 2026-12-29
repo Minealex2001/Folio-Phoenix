@@ -98,9 +98,12 @@ pub enum ViewType {
     Calendar,
     Gallery,
     Timeline,
+    Chart,
+    /// Several views in one (new in this app; `panel.rs`).
+    Panel,
 }
 
-names!(ViewType { Table = "table", List = "list", Board = "board", Calendar = "calendar", Gallery = "gallery", Timeline = "timeline" });
+names!(ViewType { Table = "table", List = "list", Board = "board", Calendar = "calendar", Gallery = "gallery", Timeline = "timeline", Chart = "chart", Panel = "dashboard" });
 
 impl ViewType {
     pub fn label(self) -> &'static str {
@@ -111,6 +114,8 @@ impl ViewType {
             ViewType::Calendar => folio_i18n::tr_static!("editor-db-view-calendar"),
             ViewType::Gallery => folio_i18n::tr_static!("editor-db-view-gallery"),
             ViewType::Timeline => folio_i18n::tr_static!("editor-db-view-timeline"),
+            ViewType::Chart => folio_i18n::tr_static!("editor-db-view-chart"),
+            ViewType::Panel => folio_i18n::tr_static!("editor-db-view-panel"),
         }
     }
 }
@@ -304,6 +309,8 @@ pub struct Property {
     /// The stored type when it is not one we know (written back unchanged).
     pub raw_type: Option<String>,
     pub options: Vec<String>,
+    /// What its numbers are of: «€», «%» (new in this app: `unit`).
+    pub unit: Option<String>,
     pub formula: Option<String>,
     pub relation_target: Option<String>,
     pub back_relation: Option<String>,
@@ -323,6 +330,7 @@ impl Property {
             ty,
             raw_type: None,
             options: Vec::new(),
+            unit: None,
             formula: None,
             relation_target: None,
             back_relation: None,
@@ -369,6 +377,23 @@ pub struct View {
     pub timeline_end: Option<String>,
     pub timeline_group_by: Option<String>,
     pub timeline_zoom: Zoom,
+    /// Table, list and gallery: the property its rows are put together by, and the step of a date (new in this app:
+    /// `rowsBy`, `rowsStep`, `hideEmptyGroups`, `foldedGroups`; `layout.rs`).
+    pub rows_by: Option<String>,
+    pub rows_step: super::chart::Step,
+    pub hide_empty: bool,
+    pub folded: Vec<String>,
+    /// What is worked out under each column (new: `totals`).
+    pub totals: Vec<(String, super::chart::Agg)>,
+    /// Cells as tall as what they say (new: `wrapCells`).
+    pub wrap: bool,
+    /// Cards: their size and whether the picture is seen whole (new: `cardSize`, `imageFit`).
+    pub card_size: Option<super::layout::Card>,
+    pub whole_picture: bool,
+    /// How its chart is (new in this app: `chart`).
+    pub chart: super::chart::Chart,
+    /// The views it shows, if it is a panel (new: `tiles`).
+    pub panel: Vec<super::panel::Tile>,
     pub filter: Option<Group>,
     pub visible: Vec<String>,
     pub sorts: Vec<SortSpec>,
@@ -395,6 +420,16 @@ impl View {
             timeline_end: None,
             timeline_group_by: None,
             timeline_zoom: Zoom::Week,
+            rows_by: None,
+            rows_step: super::chart::Step::Month,
+            hide_empty: false,
+            folded: Vec::new(),
+            totals: Vec::new(),
+            wrap: false,
+            card_size: None,
+            whole_picture: false,
+            chart: Default::default(),
+            panel: Vec::new(),
             filter: None,
             visible: Vec::new(),
             sorts: Vec::new(),
@@ -534,6 +569,7 @@ const PROP_KEYS: &[&str] = &[
     "name",
     "type",
     "options",
+    "unit",
     "formulaExpression",
     "relationTargetDatabaseId",
     "rollupRelationPropertyId",
@@ -555,6 +591,7 @@ impl Property {
             ty: ty.unwrap_or(PropType::Text),
             raw_type: if ty.is_none() { Some(raw.to_string()) } else { None },
             options: strings(m, "options"),
+            unit: s_opt(m, "unit").filter(|u| !u.trim().is_empty()),
             formula: s_opt(m, "formulaExpression"),
             relation_target: s_opt(m, "relationTargetDatabaseId"),
             back_relation: s_opt(m, "backRelationPropertyId"),
@@ -581,6 +618,7 @@ impl Property {
                 m.insert(k.into(), v.clone().into());
             }
         };
+        opt("unit", &self.unit);
         opt("formulaExpression", &self.formula);
         opt("relationTargetDatabaseId", &self.relation_target);
         opt("rollupRelationPropertyId", &self.rollup_relation);
@@ -627,12 +665,22 @@ const VIEW_KEYS: &[&str] = &[
     "timelineEndDatePropertyId",
     "timelineGroupByPropertyId",
     "timelineZoom",
+    "chart",
+    "tiles",
     "filter",
     "filters",
     "visiblePropertyIds",
     "sorts",
     "columnWidths",
     "locked",
+    "rowsBy",
+    "rowsStep",
+    "hideEmptyGroups",
+    "foldedGroups",
+    "totals",
+    "wrapCells",
+    "cardSize",
+    "imageFit",
 ];
 
 impl View {
@@ -673,6 +721,16 @@ impl View {
             timeline_end: s_opt(m, "timelineEndDatePropertyId"),
             timeline_group_by: s_opt(m, "timelineGroupByPropertyId"),
             timeline_zoom: m.get("timelineZoom").and_then(Value::as_str).and_then(Zoom::from_stored).unwrap_or(Zoom::Week),
+            rows_by: s_opt(m, "rowsBy"),
+            rows_step: s_opt(m, "rowsStep").and_then(|s| super::chart::Step::from_stored(&s)).unwrap_or(super::chart::Step::Month),
+            hide_empty: m.get("hideEmptyGroups") == Some(&Value::Bool(true)),
+            folded: strings(m, "foldedGroups"),
+            totals: m.get("totals").and_then(Value::as_object).into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), super::chart::Agg::from_stored(v.as_str()?)?))).collect(),
+            wrap: m.get("wrapCells") == Some(&Value::Bool(true)),
+            card_size: s_opt(m, "cardSize").and_then(|s| super::layout::Card::from_stored(&s)),
+            whole_picture: m.get("imageFit").and_then(Value::as_str) == Some("contain"),
+            chart: m.get("chart").and_then(Value::as_object).map(super::chart::Chart::from_json).unwrap_or_default(),
+            panel: super::panel::Tile::all_from(m.get("tiles")),
             filter,
             visible: strings(m, "visiblePropertyIds"),
             sorts: m.get("sorts").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_object).map(SortSpec::from_json).collect()).unwrap_or_default(),
@@ -704,6 +762,33 @@ impl View {
         opt(&mut m, "timelineGroupByPropertyId", &self.timeline_group_by);
         if self.timeline_zoom != Zoom::Week {
             m.insert("timelineZoom".into(), self.timeline_zoom.stored().into());
+        }
+        opt(&mut m, "rowsBy", &self.rows_by);
+        if self.rows_step != super::chart::Step::Month {
+            m.insert("rowsStep".into(), self.rows_step.stored().into());
+        }
+        if !self.folded.is_empty() {
+            m.insert("foldedGroups".into(), self.folded.clone().into());
+        }
+        if !self.totals.is_empty() {
+            m.insert("totals".into(), Value::Object(self.totals.iter().map(|(p, a)| (p.clone(), a.stored().into())).collect()));
+        }
+        for (k, on) in [("hideEmptyGroups", self.hide_empty), ("wrapCells", self.wrap)] {
+            if on {
+                m.insert(k.into(), true.into());
+            }
+        }
+        if let Some(c) = self.card_size {
+            m.insert("cardSize".into(), c.stored().into());
+        }
+        if self.whole_picture {
+            m.insert("imageFit".into(), "contain".into());
+        }
+        if self.ty == ViewType::Chart || self.chart != Default::default() {
+            m.insert("chart".into(), self.chart.to_json());
+        }
+        if !self.panel.is_empty() {
+            m.insert("tiles".into(), Value::Array(self.panel.iter().map(super::panel::Tile::to_json).collect()));
         }
         if let Some(f) = &self.filter {
             m.insert("filter".into(), f.to_json());

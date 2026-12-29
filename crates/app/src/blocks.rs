@@ -193,6 +193,10 @@ pub struct RowCtx<'a> {
     pub factor: f32,
     /// It has a width of its own: chosen, or being dragged.
     pub sized: bool,
+    /// The depth of the blocks around it that are not under any other (inside a column).
+    pub base: u32,
+    /// The callouts whose box goes behind it, the outer first, with their ground and their line.
+    pub shells: Vec<(crate::callout::Shell, (gpui::Hsla, gpui::Hsla))>,
 }
 
 /// What an image block needs to draw itself.
@@ -325,13 +329,17 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
         Kind::Callout { icon } => div()
             .flex()
             .gap(px(12.))
-            .px(px(16.))
-            .py(px(12.))
-            .my(px(4.))
-            .rounded(theme.radius)
-            .bg(bg.map_or(theme.callout_bg, |c| c.0))
+            .px(px(crate::callout::PAD_X))
+            .py(px(crate::callout::PAD_Y))
+            .my(px(crate::callout::MARGIN))
             .border_1()
-            .border_color(bg.map_or(theme.callout_border, |c| c.1))
+            .map(|d| {
+                // (with blocks inside, its box goes behind them all)
+                if rc.shells.iter().any(|(s, _)| s.first) {
+                    return d.pb_0().mb_0().border_color(gpui::transparent_black());
+                }
+                d.rounded(theme.radius).bg(bg.map_or(theme.callout_bg, |c| c.0)).border_color(bg.map_or(theme.callout_border, |c| c.1))
+            })
             .child({
                 let (page, uid) = (rc.page.clone(), block.uid);
                 let hover = theme.divider;
@@ -421,11 +429,24 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
     } else {
         body
     };
+    let step = f32::from(theme.indent_per_depth);
+    let lead = crate::callout::lead(f32::from(theme.icon_size), step);
+    let inside = rc.shells.iter().filter(|(s, _)| !s.first).count() as f32;
+    let ends = rc.shells.iter().filter(|(s, _)| s.last).count() as f32;
+    let foot = f32::from(theme.block_gap) + crate::callout::MARGIN;
     div()
         .relative()
         .w_full()
         .py(theme.block_gap)
-        .pl(theme.indent_per_depth * block.depth as f32)
+        .when(ends > 0., |d| d.pb(px(ends * (crate::callout::PAD_Y + foot + 1.))))
+        .pl(px(step * block.depth.saturating_sub(rc.base) as f32 + lead * inside))
+        .pr(px((crate::callout::PAD_X + 1.) * inside))
+        .children(rc.shells.iter().enumerate().map(|(n, (s, colors))| {
+            // Those that end here, one under another: the inner first.
+            let under = rc.shells[..n].iter().filter(|(s, _)| s.last).count() as f32;
+            let bottom = if s.last { foot + under * (crate::callout::PAD_Y + foot + 1.) } else { 0. };
+            crate::callout::ground(s, px(step * s.depth.saturating_sub(rc.base) as f32 + lead * n as f32), px((crate::callout::PAD_X + 1.) * n as f32), px(bottom), *colors, theme)
+        }))
         .child(body)
         .into_any_element()
 }

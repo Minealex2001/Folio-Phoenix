@@ -485,12 +485,56 @@ fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f
     let body = style(Face::Sans, BODY, INK);
     let lh = BODY * 1.55;
     let mut counters: Vec<u32> = Vec::new();
+    // (a panel is one view under another)
+    let mut open: Vec<Block> = Vec::new();
     for b in blocks {
+        match crate::panel::rows(b) {
+            Some(rows) => {
+                open.extend(crate::table::database_as_blocks(b, false).unwrap_or_default());
+                open.extend(rows.into_iter().flatten().map(|(_, mut t)| {
+                    t.depth = b.depth;
+                    t
+                }));
+            }
+            None => open.push(b.clone()),
+        }
+    }
+    let shown: Vec<Block> = open.iter().flat_map(|b| {
+        let chart = crate::chart::is_chart(b);
+        let mut out = crate::table::database_as_blocks(b, !chart).unwrap_or_default();
+        if chart || out.is_empty() {
+            out.push(b.clone());
+        }
+        out
+    }).collect();
+    // The callouts what is being written is in (their depth, and where their box starts): a bar joins it all.
+    let mut held: Vec<u32> = Vec::new();
+    let mut from: Option<(usize, f32, Vec<u32>)> = None;
+    for b in shown.iter().map(Some).chain([None]) {
+        if let Some((page, y, held)) = from.take() {
+            let y = if w.pages.len() == page { y } else { TOP };
+            for d in &held {
+                w.vline(LEFT + indent + (*d as f32 * 18.0).min(180.0) + 1.5, y, w.y, SOFT, 3.0);
+            }
+        }
+        let Some(b) = b else { break };
+        held.retain(|d| *d < b.depth);
+        if !held.is_empty() {
+            from = Some((w.pages.len(), w.y, held.clone()));
+        }
+        if b.kind == "callout" {
+            held.push(b.depth);
+        }
         if !b.id.is_empty() {
             w.anchors.entry(b.id.clone()).or_insert((w.pages.len(), w.y));
         }
-        let as_table = crate::table::database_as_table(b);
-        let b = as_table.as_ref().unwrap_or(b);
+        if let Some(c) = crate::chart::drawn(b, ((RIGHT - LEFT - indent) / 0.75).max(200.0)) {
+            let x0 = LEFT + indent + (b.depth as f32 * 18.0).min(180.0);
+            if crate::chart::png(&c, 3.0).is_some_and(|png| w.picture(&png, c.width * 0.75, c.height * 0.75, x0)) {
+                counters.truncate(b.depth as usize);
+                continue;
+            }
+        }
         let d = b.depth as usize;
         counters.resize(counters.len().max(d + 1), 0);
         counters.truncate(d + 1);

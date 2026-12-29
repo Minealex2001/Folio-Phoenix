@@ -6,6 +6,7 @@ use folio_store::queries::{days_from_civil, iso_date};
 use folio_store::{BlockPatch, Store, dateparse};
 use serde_json::{Map, Value, json};
 use folio_cloud_proto::Uuid;
+use folio_core::Block;
 
 use crate::notebook::{Notebook, PageRow};
 use crate::page::{self, plain};
@@ -375,12 +376,13 @@ impl Notebook {
 
     pub fn duplicate(&self, page: String, blocks: Vec<String>) -> Result<()> {
         self.change(&page, None, |s| {
-            let all = s.load_blocks(&page)?;
-            for b in all.iter().filter(|b| blocks.contains(&b.id)) {
-                let mut n = b.clone();
-                n.id = Uuid::new_v4().to_string();
-                s.insert_block_between(&page, Some(&b.id), None, &n)?;
-                page::refer(s, &page, &n)?;
+            for b in whole(s, &page, &blocks)? {
+                let mut last = b.id.clone();
+                for n in copies_of(b) {
+                    page::insert(s, &page, Some(&last), n.clone())?;
+                    page::refer(s, &page, &n)?;
+                    last = n.id;
+                }
             }
             Ok(())
         })
@@ -388,10 +390,7 @@ impl Notebook {
 
     pub fn delete_blocks(&self, page: String, blocks: Vec<String>) -> Result<()> {
         self.change(&page, None, |s| {
-            for b in &blocks {
-                s.delete_block(&page, b)?;
-            }
-            Ok(())
+            remove(s, &page, &blocks)
         })
     }
 
@@ -399,17 +398,15 @@ impl Notebook {
     pub fn move_blocks(&self, page: String, blocks: Vec<String>, to: String) -> Result<()> {
         self.change(&page, None, |s| {
             ensure!(page != to, "it is there already");
-            let all = s.load_blocks(&page)?;
-            for b in all.iter().filter(|b| blocks.contains(&b.id)) {
-                let mut n = b.clone();
-                n.id = Uuid::new_v4().to_string();
-                n.depth = 0;
-                let last = s.load_blocks(&to)?.last().map(|b| b.id.clone());
-                s.insert_block_between(&to, last.as_deref(), None, &n)?;
-                page::refer(s, &to, &n)?;
-                s.delete_block(&page, &b.id)?;
+            for mut b in whole(s, &page, &blocks)? {
+                b.depth = 0;
+                for n in copies_of(b) {
+                    let last = s.load_blocks(&to)?.last().map(|b| b.id.clone());
+                    s.insert_block_between(&to, last.as_deref(), None, &n)?;
+                    page::refer(s, &to, &n)?;
+                }
             }
-            Ok(())
+            remove(s, &page, &blocks)
         })
     }
 
@@ -425,7 +422,9 @@ impl Notebook {
             };
             s.move_block(&page, &block, after.as_deref(), others.get(at).copied())?;
             // Never further in than one below the one before it.
-            let most = at.checked_sub(1).and_then(|i| all.iter().find(|b| b.id == others[i])).map_or(0, |b| b.depth + 1);
+            let slots = folio_core::columns::slots_of(&all);
+            let ix = |id: &str| all.iter().position(|b| b.id == id);
+            let most = ix(&block).map_or(0, |i| page::most(&all, &slots, i, at.checked_sub(1).and_then(|p| ix(others[p]))));
             if let Some(b) = all.iter().find(|b| b.id == block).filter(|b| b.depth > most) {
                 s.update_block_fields(&page, &b.id, &BlockPatch { depth: Some(most), ..Default::default() })?;
             }
@@ -482,11 +481,46 @@ impl Notebook {
             }
             let before = s.load_blocks(page)?;
             let r = f(s)?;
+            // The columns do not point at what went away or somewhere else.
+            for (i, text) in folio_core::columns::settled(&before, &s.load_blocks(page)?) {
+                let b = s.load_blocks(page)?.swap_remove(i);
+                s.edit_block_text(page, &b.id, &b.text, &text)?;
+            }
             lock(&self.keeper).tracker.note_edit(page, now);
             lock(&self.steps).note(page, before, s.load_blocks(page)?, typed);
             Ok(r)
         })
     }
+}
+
+/// The blocks of `page` called so, columns with all they have.
+pub(crate) fn whole(s: &Store, page: &str, blocks: &[String]) -> Res<Vec<Block>> {
+    let all = s.load_blocks(page)?;
+    let slots = folio_core::columns::slots_of(&all);
+    // One in a column is not whole inside anything: it is taken as it is.
+    let alone: Vec<Block> = all.iter().zip(&slots).filter(|(b, s)| s.is_some() && blocks.contains(&b.id)).map(|(b, _)| b.clone()).collect();
+    let mut out: Vec<Block> = folio_core::columns::gather(all).into_iter().filter(|b| blocks.contains(&b.id)).collect();
+    if out.is_empty() {
+        out = alone;
+    }
+    Ok(out)
+}
+
+/// A copy of a block [`whole`], with ids of their own.
+fn copies_of(mut b: Block) -> Vec<Block> {
+    b.id = Uuid::new_v4().to_string();
+    folio_core::columns::scatter(vec![b])
+}
+
+/// Takes `blocks` out of `page`, and what their columns had.
+pub(crate) fn remove(s: &mut Store, page: &str, blocks: &[String]) -> Res<()> {
+    let all = s.load_blocks(page)?;
+    for (i, _) in all.iter().enumerate().filter(|(_, b)| blocks.contains(&b.id)) {
+        for b in &all[i..folio_core::columns::end(&all, i)] {
+            s.delete_block(page, &b.id)?;
+        }
+    }
+    Ok(())
 }
 
 fn ensure_synced(n: &Notebook, page: &str, block: &str) -> Result<()> {

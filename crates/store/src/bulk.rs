@@ -122,10 +122,22 @@ impl Store {
                 ins_page.execute(params![p.id, p.parent, key, p.title, p.emoji, serde_json::to_string(&p.extra)?])?;
                 // A page always has at least one block (like `create_page`).
                 let empty = [Block { id: String::new(), kind: "paragraph".into(), text: String::new(), depth: 0, checked: None, extra: Map::new() }];
-                let blocks: &[Block] = if p.blocks.is_empty() { &empty } else { &p.blocks };
-                let mut ids = Vec::with_capacity(blocks.len());
-                for (b, k) in blocks.iter().zip(order::spread(blocks.len())) {
-                    let id = fresh_block_id(&p.id);
+                let given: &[Block] = if p.blocks.is_empty() { &empty } else { &p.blocks };
+                // What is written whole inside columns and is a block of the page, taken out (`folio_core::columns`).
+                // `at`: where each given block is now.
+                let (mut blocks, mut at) = (Vec::with_capacity(given.len()), Vec::with_capacity(given.len()));
+                for b in given {
+                    at.push(blocks.len());
+                    blocks.extend(folio_core::columns::scatter(vec![b.clone()]));
+                }
+                let ids: Vec<String> = blocks.iter().map(|_| fresh_block_id(&p.id)).collect();
+                let new: HashMap<String, String> = blocks.iter().map(|b| b.id.clone()).zip(ids.iter().cloned()).filter(|(old, _)| !old.is_empty()).collect();
+                for b in blocks.iter_mut().filter(|b| b.kind == folio_core::columns::LIST) {
+                    if let Some(t) = folio_core::columns::remap(&b.text, &new) {
+                        b.text = t;
+                    }
+                }
+                for ((b, k), id) in blocks.iter().zip(order::spread(blocks.len())).zip(&ids) {
                     ins_block.execute(params![
                         id,
                         p.id,
@@ -136,10 +148,9 @@ impl Store {
                         b.checked.map(i64::from),
                         extra_to_sql(&b.extra)
                     ])?;
-                    ids.push(id);
                 }
                 for (hash, ix) in &p.attachment_refs {
-                    if let Some(bid) = ids.get(*ix) {
+                    if let Some(bid) = at.get(*ix).and_then(|i| ids.get(*i)) {
                         ins_ref.execute(params![hash, p.id, bid, ts])?;
                     }
                 }

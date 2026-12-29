@@ -532,6 +532,7 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
             if opts.format != ExportFormat::Markdown && blocks.iter().any(|b| b.kind == "pageEmbed") {
                 blocks = crate::obsidian::expand_embeds(store, blocks, &mut vec![e.id.clone()]);
             }
+            let blocks = folio_core::columns::gather(blocks);
             let stem = (opts.format == ExportFormat::Markdown).then_some(e.stem.as_str());
             let mut links = PageLinks { dir: &e.dir, pages: &pages, assets: &mut assets, store, embedded: &embedded, headings: &headings, notes: &mut notes, stem, canvases: Vec::new(), here: Default::default(), web: None };
             let bytes: Vec<u8> = match opts.format {

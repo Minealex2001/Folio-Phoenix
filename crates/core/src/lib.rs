@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 pub mod calendar;
+pub mod columns;
 pub mod database;
 pub mod canvas;
 pub mod emoji;

@@ -1,5 +1,6 @@
 //! The `/` menu inside columns and template buttons: the page's menu (`slash.rs`), limited to the
-//! commands whose block type can live in columns (`BlockCaps::in_columns` in the registry). Typed
+//! commands that make a block. Those a column writes itself (`BlockCaps::in_columns` in the registry) convert the one
+//! being written; the others make a block of the page in that place (only in columns: see `crate::columns`). Typed
 //! at the start of an inner block or after a space it opens under the caret; arrows move, Enter or
 //! Tab converts, Esc closes, a click on an entry converts without taking the focus from the editor.
 
@@ -26,6 +27,8 @@ pub struct InnerItem {
     pub id: &'static str,
     /// Inner kind it converts to (a registered type that can live in columns).
     pub kind: &'static str,
+    /// The column writes it itself.
+    pub inside: bool,
     pub label: &'static str,
     pub icon: IconName,
 }
@@ -40,34 +43,29 @@ pub(super) struct InnerSlash {
     pub selected: usize,
 }
 
-/// The block type a command makes, when that type can live inside columns.
-fn column_type(reg: &'static Registry, cmd: &CommandDesc) -> Option<&'static str> {
+/// The block type a command makes, and whether a column writes it itself. `any`: also if it does not. (No columns
+/// inside columns from here: there is hardly room.)
+fn column_type(reg: &'static Registry, cmd: &CommandDesc, any: bool) -> Option<(&'static str, bool)> {
     let t = reg.block_type(cmd.block_type()?)?;
-    t.caps.in_columns.then_some(t.type_name.as_str())
-}
-
-fn entries(query: &str, recent: &HashMap<String, u32>) -> Vec<InnerItem> {
-    let reg = slash::registry();
-    slash::filter_where(reg, query, recent, |c| column_type(reg, c).is_some())
-        .into_iter()
-        .filter_map(|it| Some(InnerItem { id: it.id(), kind: column_type(reg, it.cmd)?, label: it.label(), icon: it.icon }))
-        .collect()
-}
-
-/// Every entry, in the page menu's order: its commands whose block type can live in columns.
-pub fn catalogue() -> Vec<InnerItem> {
-    entries("", &HashMap::new())
+    (t.caps.in_columns || any && t.type_name != folio_core::columns::LIST).then_some((t.type_name.as_str(), t.caps.in_columns))
 }
 
 /// Entries matching `query` (same rules as the page menu: label contains it or a keyword starts
 /// with it, accents ignored), most recently used first.
-pub fn filter(query: &str, recent: &HashMap<String, u32>) -> Vec<InnerItem> {
-    entries(query, recent)
+pub fn filter(query: &str, recent: &HashMap<String, u32>, any: bool) -> Vec<InnerItem> {
+    let reg = slash::registry();
+    slash::filter_where(reg, query, recent, |c| column_type(reg, c, any).is_some())
+        .into_iter()
+        .filter_map(|it| {
+            let (kind, inside) = column_type(reg, it.cmd, any)?;
+            Some(InnerItem { id: it.id(), kind, inside, label: it.label(), icon: it.icon })
+        })
+        .collect()
 }
 
 impl CompositeView {
     pub(super) fn slash_items(&self) -> Vec<InnerItem> {
-        self.slash.as_ref().map(|s| filter(&s.query, &self.slash_recent)).unwrap_or_default()
+        self.slash.as_ref().map(|s| filter(&s.query, &self.slash_recent, self.mode == super::Mode::Columns && self.host.is_some())).unwrap_or_default()
     }
 
     pub(super) fn close_slash(&mut self, cx: &mut Context<Self>) {
@@ -160,6 +158,22 @@ impl CompositeView {
         *self.slash_recent.entry(item.id.to_string()).or_insert(0) += 1;
         let now = self.now();
         cx.emit(super::CompositeEvent::Seal);
+        if !item.inside {
+            // An empty paragraph is what becomes the block; after some text, it goes below.
+            let blank = crate::text::is_blank(&rest);
+            let mut c = folio_interop::composite::Columns::load(&self.encode(), &mut String::new);
+            let list = &mut c.columns[l].blocks;
+            let at = if blank && list.len() > 1 {
+                list.remove(ix);
+                ix
+            } else {
+                list[ix].text = rest;
+                ix + usize::from(!blank)
+            };
+            self.editing = None;
+            cx.emit(super::CompositeEvent::Make { json: c.encode(), col: l, at, command: item.id });
+            return;
+        }
         let d = &mut self.lists[l];
         if d.edit_text(ix, &rest, sel.clone(), start..start, false, now) {
             d.blocks[ix].refresh();
@@ -262,8 +276,10 @@ mod tests {
 
     #[test]
     fn only_the_kinds_a_column_holds() {
-        let all = catalogue();
+        let all = filter("", &HashMap::new(), false);
         let kinds: Vec<&str> = all.iter().map(|i| i.kind).collect();
+        let any = filter("", &HashMap::new(), true);
+        assert!(any.iter().any(|i| i.kind == "database" && !i.inside) && any.iter().all(|i| i.kind != "column_list"));
         assert_eq!(kinds.len(), composite::COLUMN_KINDS.len());
         for k in composite::COLUMN_KINDS {
             assert!(kinds.contains(&k), "{k}");
@@ -274,14 +290,15 @@ mod tests {
     #[test]
     fn filters_like_the_page_menu() {
         let none = HashMap::new();
-        let labels = |q: &str| filter(q, &none).iter().map(|i| i.label).collect::<Vec<_>>();
+        let labels = |q: &str| filter(q, &none, false).iter().map(|i| i.label).collect::<Vec<_>>();
         assert!(labels("titulo").starts_with(&["Título 1", "Título 2", "Título 3"]));
         assert_eq!(labels("latex"), vec!["Ecuación"]);
         assert_eq!(labels("todo"), vec!["Casilla"]);
-        assert!(labels("tabla").is_empty(), "no tables in a column");
+        assert!(labels("tabla").is_empty(), "not written in a column");
+        assert!(!filter("tabla", &none, true).is_empty());
         assert!(labels("kanban").is_empty());
         let mut recent = HashMap::new();
         recent.insert("folio.command.quote".to_string(), 2);
-        assert_eq!(filter("", &recent)[0].kind, "quote");
+        assert_eq!(filter("", &recent, false)[0].kind, "quote");
     }
 }

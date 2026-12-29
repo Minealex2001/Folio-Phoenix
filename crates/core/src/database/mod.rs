@@ -3,16 +3,24 @@
 //! clock (the caller passes "now"), so all of it is tested here and shared by the app and the
 //! exporters.
 
+pub mod chart;
 mod edit;
 pub mod formula;
+pub mod layout;
+
+/// What a block says of itself: the name its database has where it is shown.
+pub const TITLE: &str = "title";
 mod model;
+pub mod panel;
 mod place;
 mod records;
 pub mod query;
 pub mod value;
 
 pub use edit::{BarDrag, rename_in_formula, shift_date};
+pub use layout::{Card, Section};
 pub use model::*;
+pub use panel::Tile;
 pub use place::{ACTIVE_IN, PLACE, place_in};
 pub use query::{BoardColumn, Bar, no_value, rollup_ops, board_columns, cell_text, resolve, row_day, timeline_bars, view_rows};
 pub use records::parse_human_date;
@@ -24,11 +32,16 @@ pub use value::Ctx;
 pub fn export_table(db: &Database, ctx: Ctx) -> (Vec<String>, Vec<Vec<String>>) {
     let mut view = db.active_view().clone();
     view.filter = None;
-    let props = db.visible_properties(&view);
-    let head = props.iter().map(|p| p.name.clone()).collect();
-    let rows = view_rows(db, &view, ctx, "")
-        .into_iter()
-        .map(|i| {
+    let rows = view_rows(db, &view, ctx, "");
+    let head = db.visible_properties(&view).iter().map(|p| p.name.clone()).collect();
+    (head, export_rows(db, &rows, ctx))
+}
+
+/// Some rows of the active view as text, with its columns.
+pub fn export_rows(db: &Database, rows: &[usize], ctx: Ctx) -> Vec<Vec<String>> {
+    let props = db.visible_properties(db.active_view());
+    rows.iter()
+        .map(|&i| {
             let r = &db.rows[i];
             props
                 .iter()
@@ -41,8 +54,7 @@ pub fn export_table(db: &Database, ctx: Ctx) -> (Vec<String>, Vec<Vec<String>>) 
                 })
                 .collect()
         })
-        .collect();
-    (head, rows)
+        .collect()
 }
 
 #[cfg(test)]

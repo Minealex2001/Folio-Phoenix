@@ -97,6 +97,7 @@ private val MORE = listOf(
     Triple("table", "table", "mobile-kind-table"),
     Triple("kanban", "square-kanban", "mobile-kind-kanban"),
     Triple("database", "layout-grid", "mobile-kind-database"),
+    Triple("chart", "chart-pie", "shell-ext-cmd-chart-label"),
     Triple("drive", "folder", "mobile-kind-drive"),
     Triple("column_list", "columns-2", "shell-ext-block-column-list-label"),
     Triple("template_button", "layers", "shell-ext-block-template-button-label"),
@@ -232,13 +233,14 @@ fun Tools(phone: Phone, page: PageState, l: Line, onInsert: () -> Unit, onKind: 
 private fun Between() = Box(Modifier.padding(horizontal = 4.dp).size(1.dp, 22.dp).background(colors.lineStrong))
 
 @Composable
-fun InsertSheet(phone: Phone, page: PageState, put: Putting, onClose: () -> Unit) {
+fun InsertSheet(phone: Phone, page: PageState, put: Putting, column: Pair<String, Int>? = null, onClose: () -> Unit) {
     var ask by remember { mutableStateOf("") }
-    val words = page.current?.let { it.row.writable && it.row.kind != "code" } == true
-    fun put(kind: String) { put.put(kind); onClose() }
+    val words = column == null && page.current?.let { it.row.writable && it.row.kind != "code" } == true
+    fun put(kind: String) { put.put(kind, column); onClose() }
     Sheet(onClose) {
         Field(ask, tr("mobile-insert"), hint = tr("mobile-insert-hint")) { ask = it }
-        val all = KINDS + MORE + if (words) WORDS else emptyList()
+        // (a meeting has more than one block, and columns inside columns do not fit)
+        val all = KINDS + MORE.filter { column == null || it.first != "record" && it.first != "column_list" } + if (words) WORDS else emptyList()
         val seen = all.filter { found(it, ask) }
         val last = phone.likes.kinds.mapNotNull { k -> all.firstOrNull { it.first == k } }
         if (ask.isBlank() && last.isNotEmpty()) {
@@ -269,10 +271,12 @@ class Putting(private val phone: Phone, private val page: PageState) {
     internal var take: () -> Unit = {}
     internal var file: () -> Unit = {}
 
-    fun put(kind: String) {
+    /** [column]: the columns and which of them it goes in. */
+    fun put(kind: String, column: Pair<String, Int>? = null) {
         phone.likes.used(kind)
-        val l = page.current
-        page.into = l?.id
+        val l = if (column == null) page.current else null
+        page.into = column?.first ?: l?.id
+        page.column = column
         when (kind) {
             "record" -> phone.newMeeting(page.id)
             "image" -> picture()
@@ -288,7 +292,7 @@ class Putting(private val phone: Phone, private val page: PageState) {
                 when (kind) {
                     "canvas" -> phone.go(Place.Canvas(page.id, it, true))
                     "kanban" -> phone.go(Place.Kanban(page.id, it, true))
-                    "database" -> phone.go(Place.Data(page.id, it, true))
+                    "database", "chart" -> phone.go(Place.Data(page.id, it, true))
                     "drive" -> phone.go(Place.Drive(page.id, it, true))
                     "equation", "mermaid" -> page.asked = it
                 }
@@ -396,6 +400,11 @@ fun BlockMenu(phone: Phone, page: PageState, l: Line, onClose: () -> Unit) {
                 for (w in listOf(.25f, .5f, .75f, 1f)) Chip("${(w * 100).toInt()} %", on = kotlin.math.abs(l.row.wide - w) < .01f) { onClose(); page.within { setPictureWidth(page.id, l.id, w) } }
             }
             l.row.seen?.let { on -> if (page.writable) Ask(tr(if (on) "media-as-file" else "media-in-page"), if (on) "file-text" else "eye") { onClose(); page.within { seeInPage(page.id, l.id, !on) } } }
+            // In a column it is not dragged.
+            if (l.row.lead == l.id && page.writable) {
+                Ask(tr("mobile-block-up"), "arrow-up") { onClose(); page.shift(l, -1) }
+                Ask(tr("mobile-block-down"), "arrow-down") { onClose(); page.shift(l, 1) }
+            }
             Ask(tr("mobile-move-to"), "move") { away = true }
             Ask(tr("mobile-duplicate"), "copy") { onClose(); page.duplicate(setOf(l.id)) }
             if (l.row.twins == 0u && page.writable && (words || l.row.kind in TWINS)) Ask(tr("editor-synced-make"), "refresh-cw") { twin = true }
@@ -408,7 +417,7 @@ fun BlockMenu(phone: Phone, page: PageState, l: Line, onClose: () -> Unit) {
                 c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Folio", phone.notebook?.outside(page.id, l.id)))
             }
             if (l.text.isNotBlank()) Ask(tr("mobile-quill-block"), "quill") { onClose(); if (page.writable) phone.quill.pen(page, listOf(l.id)) else phone.quill.show("«${l.text.trim()}»\n") }
-            Ask(tr("mobile-choose"), "square-check") { onClose(); page.choose(l.id) }
+            if (l.row.lead == null) Ask(tr("mobile-choose"), "square-check") { onClose(); page.choose(l.id) }
             if (words && l.row.kind != "code") Row(Modifier.padding(12.dp, 8.dp), Arrangement.spacedBy(6.dp)) {
                 for ((id, tint) in MARKER) {
                     val say = tr("mobile-highlight") + ": " + tr("mobile-marker-$id")

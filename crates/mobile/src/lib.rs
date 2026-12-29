@@ -12,6 +12,7 @@ mod pdf;
 mod about;
 mod cloud;
 mod calendar;
+mod chart;
 mod carry;
 mod clash;
 mod copies;
@@ -105,7 +106,7 @@ pub use meeting::{AudioLook, EarModel, Ears, Lost, MeetCloud, MeetingAction, Mee
 pub use notebook::Notebook;
 pub use quill::{AppDoor, QuillApp, QuillAppAs, QuillAppSign, QuillPasted, QuillTool, QuillConn, QuillLevel, QuillLevels, QuillOption, QuillTask, QuillUsage, TaskPick, thousands, QuillWriter, WriterInk, WriterLook, WriterState, WriterWhat, writer_languages, DrawLook, quill_flow_filled, MemoryGroup, PlanLook, QuillEngine, QuillFact, QuillFlow, QuillHint, QuillLearns, quill_learnt_from, QuillMemoryKind, QuillMemoryLook, QuillPage, QuillPlan, QuillWeb, Nano, NanoAsk, NanoEnd, NanoInk, NanoTurn, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillFar, QuillShut, ShutWhy, QuillDraw, QuillEars, QuillLine, QuillMark, QuillMay, QuillModel, QuillModels, QuillNow, QuillPainter, QuillProvider, QuillReach, QuillRegion, QuillRule, QuillStep, QuillTrouble, QuillTurn, StepLook, city_near};
 pub use kanban::{Kanban, KanbanAct, KanbanCard, KanbanClash, KanbanExt, KanbanLane, TaskAct, TaskMore, TaskStep};
-pub use data::{Data, DataAct, DataCell, DataChoice, DataFile, DataGroup, DataLook, DataPart, DataProp, DataPull, DataRow, DataSort, DataTest, DataTests, DataView, data_functions, data_kinds, data_looks, data_ops, data_sums};
+pub use data::{Data, DataAct, DataCell, DataChoice, DataFile, DataGroup, DataLook, DataPart, DataProp, DataPull, DataRow, DataSort, DataTest, DataTests, DataTotal, DataTile, DataTiles, DataView, data_cards, data_functions, data_kinds, data_looks, data_ops, data_steps, data_sums, data_totals};
 pub use rich::{Drawing, FileLook, Grid, GridAct, Inks, draw_source};
 pub use page::{BlockRow, Merged, Piece, Reminder, Spot, Task, TaskLook};
 

@@ -753,6 +753,10 @@ Sin verificar o verde:
   hace la libreta, `impex_ui/notion.rs`): el permiso, en el llavero solo mientras dura; se corta y sigue. Probado con el Notion del dueño (2026-12-29); pruebas con
   `FOLIO_TEST_NOTION=http://127.0.0.1:<puerto>` (debug). **Una tabla en varios sitios** (las vinculadas de Notion): bloques `database` con el mismo `syncGroupId` y, los vinculados, su `dbPlace`; léela siempre con `Database::parse_in(texto, place_in(&extra))`. Todos los pasos de importar y exportar comparten marco (dueño, 2026-12-28): `impex_ui/frame.rs`
   (paisaje con «de dónde ⋯ Folio», título grande) y `ended.rs` (el final: cifras, y plegado lo que cambió o se quedó fuera); un paso nuevo entra en `rank` y `before`. Word (`word.rs`, `omml.rs`), Google Keep (`keep.rs`) y Trello (`trello.rs`), hechos (2026-12-29); los reconoce `others.rs` por su contenido. Keep, Trello y Google Docs, sin una exportación real. Siguen: Logseq y Roam.
+- **El diseño de Notion en Folio** (dueño, 2026-12-29, maqueta aprobada `crates/ui/mockup/diseno/`; detalle en `docs/PLAN_IMPORTAR.md`): gráficos, columnas con
+  cualquier bloque, bases de datos sin marco con grupos y sumas, avisos con bloques dentro y paneles. Lo que decide va en `folio_core::database::{chart, layout,
+  panel}`. Las vistas que se enseñan como pestañas son `Database::tabs()`, nunca `views` (ahí están también las de los paneles). Un tipo de vista nuevo entra en
+  la app, en `ui/Data.kt`, en `interop` (`html.rs`, `pdf.rs`) y en `notion_api.rs`.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);

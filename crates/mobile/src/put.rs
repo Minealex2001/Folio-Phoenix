@@ -267,7 +267,7 @@ impl Notebook {
             for mut b in folio_interop::markdown_to_blocks(&text) {
                 b.id = folio_cloud_proto::Uuid::new_v4().to_string();
                 b.depth += under;
-                s.insert_block_between(&page, last.as_deref(), None, &b)?;
+                page::insert(s, &page, last.as_deref(), b.clone())?;
                 last = Some(b.id.clone());
                 put = Some(b.id);
             }
@@ -281,7 +281,7 @@ impl Notebook {
     /// These blocks, or the whole page, as Markdown for another app.
     pub fn as_markdown(&self, page: String, blocks: Vec<String>) -> Result<String> {
         self.read(|s| {
-            let mut all = s.load_blocks(&page)?;
+            let mut all = folio_core::columns::gather(s.load_blocks(&page)?);
             all.retain(|b| blocks.is_empty() || blocks.contains(&b.id));
             Ok(folio_interop::blocks_to_markdown(&all))
         })

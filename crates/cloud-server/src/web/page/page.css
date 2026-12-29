@@ -64,6 +64,12 @@ mark { padding: 0 .15em; border-radius: 3px; background: #fff3a3; color: var(--m
 .d1 { margin-left: 1.5em; } .d2 { margin-left: 3em; } .d3 { margin-left: 4.5em; } .d4 { margin-left: 6em; }
 .d5, .d6, .d7, .d8 { margin-left: 7.5em; }
 .cols { display: flex; gap: 28px; align-items: flex-start; } .col { flex: 1; min-width: 0; }
+.w1 { flex: 1; } .w2 { flex: 2; } .w3 { flex: 3; } .w4 { flex: 4; } .w5 { flex: 5; } .w6 { flex: 6; } .w7 { flex: 7; } .w8 { flex: 8; } .w9 { flex: 9; } .w10 { flex: 10; } .w11 { flex: 11; } .w12 { flex: 12; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin: 1em 0; }
+.cards.small { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } .cards.large { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.item { border: 1px solid var(--line); border-radius: 9px; overflow: hidden; font-size: 14.5px; } .item p { margin: .35em 12px; }
+.item img { display: block; width: 100%; height: 130px; margin: 0; border-radius: 0; object-fit: cover; }
+.small .item img { height: 90px; } .large .item img { height: 200px; } .whole .item img { object-fit: contain; }
 .template { margin: 1em 0; padding: 10px 16px; border: 1px dashed var(--line); border-radius: 9px; }
 .kids h2 { margin-top: 2.2em; }
 .kids a { display: flex; gap: 11px; padding: 10px 12px; border-top: 1px solid var(--line); color: var(--strong); text-decoration: none; transition: background .15s; }

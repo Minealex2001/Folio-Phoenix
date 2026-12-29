@@ -85,7 +85,7 @@ impl TemplateBody {
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let blocks: Vec<Block> = p.blocks.iter().map(|b| Block { id: String::new(), text: relink(&b.text), extra: strings(&b.extra, &relink), ..b.clone() }).collect();
+                let blocks: Vec<Block> = p.blocks.iter().map(|b| Block { text: relink(&b.text), extra: strings(&b.extra, &relink), ..b.clone() }).collect();
                 NewPage {
                     id: ids[p.id.as_str()].clone(),
                     parent: match &p.parent {
@@ -165,8 +165,12 @@ impl Store {
         for (i, e) in tree[at..=at + n].iter().enumerate() {
             let mut blocks = self.load_blocks(&e.meta.id)?;
             blocks.retain(|b| b.kind != "meeting_note");
+            // Only what the columns point at needs a name.
+            let named: std::collections::HashSet<String> = blocks.iter().filter(|b| b.kind == folio_core::columns::LIST).flat_map(|b| folio_core::columns::refs(&b.text)).collect();
             for b in &mut blocks {
-                b.id.clear();
+                if !named.contains(&b.id) {
+                    b.id.clear();
+                }
                 b.extra.remove("syncGroupId");
             }
             pages.push(TemplatePage {

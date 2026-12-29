@@ -80,7 +80,7 @@ Lo que se perdía en la prueba del dueño, y qué se hizo:
   proyecto»: si hay una sola relación con esa tabla y alguna fila la usa, se pone, y se dice. Una fila nueva
   hecha ahí nace con ese enlace (`View::defaults`).
 - **Imágenes en columnas**: se quedan en su columna. **De otras webs** (y portadas): se traen al copiar; de las que ya no están, se dice.
-- Lo que Notion no da y sigue sin venir: gráficos (queda un enlace a la tabla), Gist, Loom y objetos de otras aplicaciones, y los filtros que su API no cuenta.
+- Lo que Notion no da y sigue sin venir: Gist, Loom y objetos de otras aplicaciones, y los filtros que su API no cuenta.
 
 ## 5. Word, Google Keep y Trello (hecho, 2026-12-29)
 
@@ -109,3 +109,21 @@ los campos son los que lee el importador de Obsidian.
 - Lo archivado va a una columna oculta, «Archivadas». Una lista que se llama «Hecho», «En proceso»… en cualquiera de los seis idiomas usa la columna de Folio con ese sentido.
 - Una tarea de Folio tiene un solo responsable: los demás, en la descripción. Los archivos subidos a Trello quedan como enlaces: el JSON no los trae.
 - Trello solo exporta las últimas 1.000 acciones: en un tablero grande faltarán comentarios antiguos.
+
+## El diseño de Notion en Folio (2026-12-29)
+
+Pedido por el dueño: «traer ese diseño, estas vistas nuevas, a Folio». Maqueta aprobada: `crates/ui/mockup/diseno/`. No son cosas de la importación: se
+crean y se cambian en Folio igual, en el ordenador, en la web y en Android, y salen al exportar y al publicar. Lo que decide vive en
+`crates/core/src/database/`; cada sitio solo lo pinta.
+
+1. **Gráficos** (`chart.rs`): vista nueva de una base de datos, con columnas, barras, líneas, anillo y número. Sus opciones van en la columna derecha.
+2. **Columnas con cualquier bloque**: una base de datos, un tablero o un vídeo dentro de una columna son los mismos de la página.
+3. **Bases de datos más limpias** (`layout.rs`): sin marco, con su nombre (`TITLE` en `extra`), tan altas como lo que enseñan, y las herramientas al
+   acercarse. Tablas, listas y galerías agrupadas, con sumas por grupo; tarjetas en tres tamaños, con portada.
+4. **Avisos con bloques dentro**: lo que va debajo de un aviso con más sangría es suyo. Intro dentro de un aviso sigue dentro; en una línea vacía, sale.
+5. **Panel** (`panel.rs`, `"dashboard"`): varias vistas de la misma base de datos en una cuadrícula de doce columnas. Las de dentro son vistas normales sin
+   pestaña. Se llevan de sitio por su nombre y se ensanchan por el borde. En el teléfono, una debajo de otra; al tocarla se abre entera.
+
+De Notion se traen por la API (`GET /v1/views/{id}`, <https://developers.notion.com/reference/retrieve-a-view>) la configuración de cada vista y las filas de
+sus «dashboards». No vienen: mapas y formularios, y los paneles que mezclan tablas distintas (cada vista queda en su tabla). El alto fijo de una fila de
+Notion no se usa: cada vista mide lo que enseña.

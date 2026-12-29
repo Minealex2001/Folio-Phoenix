@@ -48,6 +48,18 @@ impl Steps {
         }
     }
 
+    /// The last two steps of `page` are one.
+    pub fn join(&mut self, page: &str) {
+        if let [.., a, b] = self.done.as_mut_slice()
+            && a.page == page
+            && b.page == page
+        {
+            a.after = std::mem::take(&mut b.after);
+            a.typed = None;
+            self.done.pop();
+        }
+    }
+
     pub fn can(&self, page: &str) -> (bool, bool) {
         (self.done.iter().any(|s| s.page == page), self.undone.iter().any(|s| s.page == page))
     }

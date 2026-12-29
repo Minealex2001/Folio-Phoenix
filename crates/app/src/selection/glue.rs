@@ -382,9 +382,14 @@ impl PageView {
         if self.sel.ranges.is_empty() || !in_ranges(&self.sel.ranges, block_ix) {
             return None;
         }
-        let pos = self.visible_pos(block_ix)?;
-        let prev = pos.checked_sub(1).is_some_and(|p| in_ranges(&self.sel.ranges, self.visible[p]));
-        let next = self.visible.get(pos + 1).is_some_and(|&n| in_ranges(&self.sel.ranges, n));
+        // (columns that are selected whole have one fill)
+        if self.slot(block_ix).is_some_and(|s| in_ranges(&self.sel.ranges, s.list)) {
+            return None;
+        }
+        let all = self.neighbours(block_ix);
+        let pos = all.binary_search(&block_ix).ok()?;
+        let prev = pos.checked_sub(1).is_some_and(|p| in_ranges(&self.sel.ranges, all[p]));
+        let next = all.get(pos + 1).is_some_and(|&n| in_ranges(&self.sel.ranges, n));
         Some((!prev, !next))
     }
 
@@ -805,7 +810,7 @@ impl PageView {
         if self.hdr.locked {
             return;
         }
-        if matches!(last.kind, Kind::Paragraph) && last.source.is_empty() {
+        if matches!(last.kind, Kind::Paragraph) && last.source.is_empty() && self.slot(self.doc.blocks.len() - 1).is_none() {
             let uid = last.uid;
             self.start_editing(uid, 0..0, false, true, window, cx);
             return;

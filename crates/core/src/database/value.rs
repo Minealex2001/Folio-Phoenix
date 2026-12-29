@@ -30,6 +30,51 @@ pub fn fmt_num(f: f64) -> String {
     if s == "-0" { "0".into() } else { s.to_string() }
 }
 
+/// A number to be read, not written: `1.204,50 €`, `1,204.5`. With a currency, its cents are two.
+pub fn pretty_num(f: f64, unit: Option<&str>) -> String {
+    pretty_with(f, unit, false)
+}
+
+/// The same; `cents`: also when it has none, next to others that do.
+pub(super) fn pretty_with(f: f64, unit: Option<&str>, cents: bool) -> String {
+    let all = cents;
+    let unit = unit.map(str::trim).filter(|u| !u.is_empty());
+    if !f.is_finite() {
+        return fmt_num(f);
+    }
+    let money = unit.is_some_and(|u| u != "%");
+    let digits = if !all && f.fract().abs() < 1e-9 { 0 } else { 2 };
+    let s = format!("{:.digits$}", f.abs());
+    let (whole, cents) = s.split_once('.').unwrap_or((&s, ""));
+    let cents = if money || unit.is_none() { cents } else { cents.trim_end_matches('0') };
+    let (dot, comma) = folio_i18n::pick((".", ","), (",", "."));
+    let mut out = String::new();
+    if f < 0. && s.chars().any(|c| c.is_ascii_digit() && c != '0') {
+        out.push('-');
+    }
+    let ahead = folio_i18n::pick(false, unit.is_some_and(|u| u.ends_with(['$', '£', '€', '¥', '₹', '₩'])));
+    if let Some(u) = unit.filter(|_| ahead) {
+        out.push_str(u);
+    }
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            out.push_str(dot);
+        }
+        out.push(c);
+    }
+    if !cents.is_empty() {
+        out.push_str(comma);
+        out.push_str(cents);
+    }
+    if let Some(u) = unit.filter(|_| !ahead) {
+        if folio_i18n::pick(true, u != "%") {
+            out.push('\u{a0}');
+        }
+        out.push_str(u);
+    }
+    out
+}
+
 pub fn num_value(f: f64) -> Value {
     if f.fract() == 0. && f.abs() < 9e15 {
         return Value::from(f as i64);

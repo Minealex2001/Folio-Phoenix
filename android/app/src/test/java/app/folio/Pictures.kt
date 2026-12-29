@@ -3555,6 +3555,53 @@ class Pictures {
         snap("things-source")
     }
 
+    /** A chart: in its page, whole, touched, and set up in other ways. */
+    @Test
+    fun chart() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        fun until(what: String, f: () -> Boolean) { repeat(100) { if (f()) return; rest(200) }; throw AssertionError(what) }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with { nb.createPage(null, "Cuentas de casa") }
+        with { nb.add(page, nb.page(page).rows.last().id, "chart", "", null, "data") }
+        fun act(a: DataAct) = with { nb.dataAct(page, "data", a) }
+        fun data() = with { nb.data(page, "data", null, "") }
+        val (_, tag, amount) = data().props.map { it.id }
+        act(DataAct.Unit(amount, "€"))
+        for ((t, k, n) in listOf(Triple("Alquiler", "Casa", "620"), Triple("Supermercado", "Comida", "214,5"), Triple("Luz y agua", "Casa", "96,2"), Triple("Cena", "Ocio", "48"), Triple("Abono de tren", "Transporte", "40"))) {
+            act(DataAct.AddRow(t, null, "", null))
+            val row = data().rows.last().id
+            act(DataAct.Text(row, tag, k))
+            act(DataAct.Text(row, amount, n))
+        }
+        screen.runOnUiThread { phone.opened(nb); phone.go(Place.Page(page)) }
+        rest(4000)
+        snap("chart-page")
+        val shown = androidx.compose.ui.test.hasContentDescription("Casa", substring = true)
+        screen.onNode(shown).performClick()
+        rest(2500)
+        snap("chart-whole")
+        // The biggest one is on the right of the top.
+        screen.onNode(shown).performTouchInput { click(androidx.compose.ui.geometry.Offset(centerX + 70.dp.toPx(), centerY)) }
+        rest(1500)
+        snap("chart-rows")
+        screen.onNodeWithText("Alquiler").assertExists()
+        screen.onNodeWithText("Alquiler").performClick()
+        rest(1500)
+        screen.onAllNodesWithText("620,00", substring = true).onFirst().assertExists()
+        screen.runOnUiThread { phone.goBack(); phone.go(Place.Data(page, "data", true)) }
+        rest(2000)
+        screen.onNodeWithText(tr("editor-db-ui-chart-options")).performClick()
+        rest(1500)
+        snap("chart-options")
+        screen.onNodeWithText(tr("editor-db-chart-column")).performClick()
+        until("it is of columns") { with { nb.dataChartOptions(page, "data", data().view, 0xFF5E7A2Eu, false) }.options.first { it.what == "kind" }.now == "column" }
+        rest(1500)
+        snap("chart-column")
+    }
+
     /** A database seen in every way, filtered, put in order, and with a file and a formula. */
     @Test
     fun database() {
@@ -3635,6 +3682,81 @@ class Pictures {
         screen.onNodeWithText("Tabla").performScrollTo().performClick()
         rest(1500)
         snap("data-table")
+        // By their state, one group folded, and how many there are.
+        val table = data().views.first { it.kind == "table" }.id
+        act(DataAct.Look(table, DataPart.ROWS, "p_status"))
+        act(DataAct.Total(table, data().props[0].id, "count"))
+        act(DataAct.Look(gallery, DataPart.ROWS, "p_status"))
+        act(DataAct.Card(gallery, "large"))
+        act(DataAct.Name("Riego de verano"))
+        val all = with { nb.data(page, "data", table, "") }
+        assertEquals(listOf("Riego de verano", all.rows.size.toString()), listOf(all.title, all.totals.single().value))
+        act(DataAct.Fold(table, all.groups.first { it.rows.isNotEmpty() }.key))
+        assertTrue(with { nb.data(page, "data", table, "") }.groups.any { it.folded })
+        screen.runOnUiThread { phone.back(); phone.go(Place.Data(page, "data", true)) }
+        rest(2000)
+        screen.onNodeWithText("Tabla").performScrollTo().performClick()
+        rest(1500)
+        snap("data-groups")
+        screen.onNodeWithText(tr("editor-db-ui-view")).performClick()
+        rest(1500)
+        snap("data-groups-view")
+        close()
+        rest(1000)
+        screen.onNodeWithText("Galería").performScrollTo().performClick()
+        rest(1500)
+        snap("data-gallery-groups")
+        screen.runOnUiThread { phone.back() }
+        rest(2000)
+        snap("data-in-page")
+        // A panel, with one more view, and one of them wider.
+        act(DataAct.AddView("dashboard"))
+        assertEquals("dashboard", data().kind)
+        act(DataAct.AddTile(data().view, "gallery"))
+        assertEquals(4, data().tiles.sumOf { it.all.size })
+        val ring = data().tiles[0].all[1].view.id
+        act(DataAct.Widen(ring, 6u))
+        assertEquals(6u, with { nb.data(page, "data", ring, "") }.wide)
+        rest(2000)
+        snap("data-panel-in-page")
+        screen.runOnUiThread { phone.go(Place.Data(page, "data", true)) }
+        rest(2500)
+        snap("data-panel")
+        screen.onAllNodesWithText(with { nb.data(page, "data", ring, "") }.name).onLast().performClick()
+        rest(2000)
+        snap("data-panel-one")
+        screen.onNodeWithText(tr("editor-db-ui-view")).performClick()
+        rest(1500)
+        snap("data-panel-one-view")
+    }
+
+    /** What is under a callout is in its box, and what is written after it too, until an empty line. */
+    @Test
+    fun callouts() {
+        val app = screen.activity.application as FolioPhone
+        val phone = ViewModelProvider(screen.activity)[Phone::class.java]
+        rest(2000)
+        fun <T> with(f: () -> T): T = runBlocking { withContext(app.calls) { f() } }
+        val nb = with { app.folio.createNotebook("Casa") }
+        val page = with { nb.createPage(null, "Avisos") }
+        with {
+            var last: String? = null
+            for ((i, b) in listOf(Triple("callout", "Antes de empezar", 0), Triple("paragraph", "Hay que cortar el agua.", 1), Triple("bullet", "La llave de paso", 1), Triple("bullet", "El programador", 1), Triple("callout", "Un aviso dentro", 1), Triple("paragraph", "Más adentro.", 2), Triple("paragraph", "Fuera otra vez.", 0), Triple("callout", "Uno solo", 0), Triple("paragraph", "El final.", 0)).withIndex()) {
+                nb.add(page, last, b.first, b.second, null, "k$i")
+                if (b.third > 0) nb.indent(page, "k$i", b.third)
+                last = "k$i"
+            }
+        }
+        screen.runOnUiThread { phone.opened(nb); phone.goTo(nb.id(), page) }
+        rest(2000)
+        for (t in listOf("light", "dark")) {
+            theme = "$t-"
+            screen.runOnUiThread { phone.likes.theme(t) }
+            rest(1000)
+            snap("callouts")
+        }
+        theme = ""
+        assertEquals(listOf(0, 1, 1, 1, 1, 2, 0), with { nb.page(page) }.rows.filter { it.id.startsWith("k") }.take(7).map { it.depth.toInt() })
     }
 
     /** How a page was: seen, compared, named and restored; and what joins it to the others. */
@@ -3722,6 +3844,15 @@ class Pictures {
         rest(2500)
         snap("inner-sheet")
         assertEquals(listOf("A favor", "Ahorra agua", "Y tiempo"), with { nb.inside(page, "cols") }.lists[0].map { it.text })
+        // Any block goes in a column, and it is asked for from its sheet.
+        screen.onNodeWithText(tr("mobile-insert")).performClick()
+        rest(1500)
+        screen.onAllNodesWithText(tr("shell-ext-cmd-chart-label")).onFirst().performClick()
+        repeat(60) { if (with { nb.inside(page, "cols") }.lists[0].last().kind == "database") return@repeat; rest(200) }
+        assertEquals("database", with { nb.inside(page, "cols") }.lists[0].last().kind)
+        screen.runOnUiThread { phone.goBack() }
+        rest(2500)
+        snap("inner-chart")
     }
 
     /** What joins the pages of a notebook. */
@@ -4369,6 +4500,22 @@ class Pictures {
         window(1280, 800)
         assertEquals(Shape.Side, phone.shape)
         snap("wide-home")
+        // The columns, side by side.
+        val aside = runBlocking { withContext(app.calls) {
+            nb.createPage(null, "Gastos del huerto").also { p ->
+                nb.add(p, null, "column_list", "", null, "cols")
+                val b = nb.inside(p, "cols").lists[0][0].id
+                nb.innerAct(p, "cols", InnerAct.Write(0u, b, "", "Lo que falta por comprar antes de la primavera"))
+                nb.innerAct(p, "cols", InnerAct.Widths(listOf(.35f, .65f)))
+                nb.add(p, "cols", "table", "", null, "grid"); nb.intoColumn(p, "cols", 1u, "grid")
+                nb.add(p, "cols", "paragraph", "Debajo de las columnas", null, "after")
+            }
+        } }
+        ui { phone.go(Place.Page(aside)) }
+        rest(3000)
+        snap("wide-columns")
+        ui { phone.goBack() }
+        rest(1500)
         ui { phone.section = 1 }
         snap("wide-tasks")
         ui { phone.section = 2 }

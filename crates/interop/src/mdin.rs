@@ -113,6 +113,8 @@ struct Builder<'r> {
     /// Block that later paragraphs of the same quote, callout or `<aside>` are added to.
     merge_into: Option<usize>,
     aside: bool,
+    /// The callout being read: what comes after its first words and is not one more line of them goes inside of it.
+    held: Option<usize>,
     marks: Marks,
     link: Vec<Option<String>>,
     image: Option<(Target, String)>,
@@ -255,6 +257,7 @@ pub fn parse(md: &str, r: &mut dyn Resolver) -> Parsed {
         quote_kind: None,
         merge_into: None,
         aside: false,
+        held: None,
         marks: Marks::default(),
         link: Vec::new(),
         image: None,
@@ -323,7 +326,7 @@ fn marker_json(html: &str, prefix: &str) -> Option<Value> {
 
 impl Builder<'_> {
     fn depth(&self) -> u32 {
-        self.items + self.folds.len() as u32
+        self.items + self.folds.len() as u32 + u32::from(self.held.is_some())
     }
 
     /// Markdown found inside an HTML block, as blocks here.
@@ -487,10 +490,18 @@ impl Builder<'_> {
             }
             return;
         }
+        // More words of a callout after a list or a picture of it.
+        if self.held.is_some() && (kind == "quote" || kind == "callout") {
+            kind = "paragraph".into();
+        }
         let merge = kind == "quote" || kind == "callout";
+        let holds = kind == "callout";
         self.push_block(Block { id: String::new(), kind, text: out_text, depth: c.depth, checked: c.checked, extra });
         if merge && (self.quote > 0 || self.aside) {
             self.merge_into = Some(self.out.len() - 1);
+            if holds {
+                self.held = self.merge_into;
+            }
         }
     }
 
@@ -531,13 +542,30 @@ impl Builder<'_> {
     }
 
     /// A block written whole by a `folio-block` marker.
-    fn block_from(&mut self, v: &Value) -> Option<Block> {
+    fn block_from(&mut self, v: &Value) -> Option<Vec<Block>> {
         let o = v.as_object()?;
+        // Columns with blocks of the page in them: those are taken out first, and each is read as what it is.
+        if o.get("type")? == folio_core::columns::LIST {
+            let depth = o.get("depth").and_then(Value::as_u64).map_or(self.depth(), |d| d.min(64) as u32);
+            let list = Block { id: String::new(), kind: folio_core::columns::LIST.into(), text: o.get("text").and_then(Value::as_str).unwrap_or_default().to_string(), depth, checked: None, extra: Map::new() };
+            let mut parts = folio_core::columns::scatter(vec![list]);
+            if parts.len() > 1 {
+                for (i, b) in parts.iter_mut().enumerate() {
+                    let mut own = Map::from_iter([("type".to_string(), Value::from(b.kind.clone())), ("text".into(), Value::from(b.text.clone())), ("extra".into(), Value::Object(b.extra.clone()))]);
+                    if i == 0 {
+                        own = Map::from_iter(o.iter().map(|(k, v)| (k.clone(), v.clone())));
+                        own.insert("text".into(), Value::from(b.text.clone()));
+                    }
+                    self.apply(b, &own);
+                }
+                return Some(parts);
+            }
+        }
         let kind = o.get("type")?.as_str()?.to_string();
         let mut b = Block { id: String::new(), kind, text: String::new(), depth: 0, checked: None, extra: Map::new() };
         b.depth = self.depth();
         self.apply(&mut b, o);
-        Some(b)
+        Some(vec![b])
     }
 
     fn apply(&mut self, b: &mut Block, o: &Map<String, Value>) {
@@ -596,7 +624,9 @@ impl Builder<'_> {
         if t.starts_with(MARK_BLOCK) {
             self.flush();
             if let Some(b) = marker_json(t, MARK_BLOCK).and_then(|v| self.block_from(&v)) {
-                self.push_block(b);
+                for b in b {
+                    self.push_block(b);
+                }
                 self.merge_into = None;
                 self.skip = !t.ends_with("/-->");
             }
@@ -635,17 +665,29 @@ impl Builder<'_> {
             }
             // Notion writes Markdown inside the tag (CommonMark would show it raw).
             let sub = parse(&text, &mut *self.r);
-            self.pending_refs.extend(sub.refs.into_iter().map(|(h, _)| h));
-            let text = sub.blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n");
-            self.push_block(Block { id: String::new(), kind: "callout".into(), text, depth: self.depth(), checked: None, extra });
+            // Its first lines are its words; the rest goes inside of it.
+            let lines = sub.blocks.iter().take_while(|b| b.kind == "paragraph" && b.depth == 0).count();
+            let text = sub.blocks[..lines].iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n");
+            let (depth, more) = (self.depth(), sub.blocks.len() > lines);
+            let (own, of_kids): (Vec<_>, Vec<_>) = sub.refs.into_iter().partition(|(_, ix)| *ix < lines);
+            self.pending_refs.extend(own.into_iter().map(|(h, _)| h));
+            self.push_block(Block { id: String::new(), kind: "callout".into(), text, depth, checked: None, extra });
+            let at = self.out.len() - 1;
+            self.refs.extend(of_kids.into_iter().map(|(h, ix)| (h, at + 1 + ix - lines)));
+            for mut b in sub.blocks.into_iter().skip(lines) {
+                b.depth += depth + 1;
+                self.push_block(b);
+            }
             self.aside = !closed;
-            self.merge_into = if closed { None } else { Some(self.out.len() - 1) };
+            self.held = (!closed).then_some(at);
+            self.merge_into = self.held.filter(|_| !more);
             return;
         }
         if lower.starts_with("</aside") {
             self.flush();
             self.aside = false;
             self.merge_into = None;
+            self.held = None;
             return;
         }
         if t.starts_with("<!--") && t.ends_with("-->") {
@@ -866,6 +908,7 @@ impl Builder<'_> {
                 if self.quote == 0 {
                     self.quote_kind = None;
                     self.merge_into = None;
+                    self.held = None;
                 }
             }
             TagEnd::List(_) => {
@@ -1103,6 +1146,15 @@ mod tests {
         assert_eq!(k[3].3, Some(true));
         assert_eq!(k[5].1, "q1\nq2");
         assert_eq!(k[1].1, "para **b**");
+    }
+
+    #[test]
+    fn a_callout_holds_what_is_not_its_words() {
+        let all = |md: &str| parse(md, &mut Keep).blocks.iter().map(|b| (b.kind.clone(), b.text.clone(), b.depth)).collect::<Vec<_>>();
+        let is = |md: &str, want: &[(&str, &str, u32)]| assert_eq!(all(md), want.iter().map(|(k, t, d)| (k.to_string(), t.to_string(), *d)).collect::<Vec<_>>(), "{md}");
+        is("> [!NOTE]\n> uno\n> dos\n>\n> - a\n>   - b\n>\n> tres\n\nfuera\n", &[("callout", "uno\ndos", 0), ("bullet", "a", 1), ("bullet", "b", 2), ("paragraph", "tres", 1), ("paragraph", "fuera", 0)]);
+        is("<aside>\n💡 ojo\n\n- a\n- b\n</aside>\n\nfuera\n", &[("callout", "ojo", 0), ("bullet", "a", 1), ("bullet", "b", 1), ("paragraph", "fuera", 0)]);
+        is("> cita\n>\n> - a\n", &[("quote", "cita", 0), ("bullet", "a", 0)]);
     }
 
     #[test]

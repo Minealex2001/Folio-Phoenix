@@ -148,6 +148,8 @@ pub struct DropTarget {
     pub y: f32,
     pub x: f32,
     pub width: f32,
+    /// Inside a column.
+    pub into: Option<crate::columns::Into>,
 }
 
 pub struct Resize {
@@ -868,7 +870,7 @@ impl PageView {
     /// Rows showing picture `key` need new heights.
     pub(crate) fn image_state_changed(&mut self, key: &str, cx: &mut Context<Self>) {
         self.rows_dirty = true;
-        for &i in &self.visible {
+        for &i in &self.shown {
             let b = &self.doc.blocks[i];
             if matches!(b.kind, Kind::Image) && image_key(&image::resolve(&b.source, &b.extra).source).as_deref() == Some(key) {
                 self.remeasure_block(i);
@@ -908,7 +910,7 @@ impl PageView {
             return;
         }
         self.ext.images.borrow_mut().insert(stored.hash.clone(), ImgState::Ready { image: loaded.image, size: loaded.size });
-        let at = self.editing_ix().or(self.doc.blocks.len().checked_sub(1));
+        let at = self.editing_ix().or_else(|| self.end_of_page());
         let mut new_id = String::new();
         let path = stored.path.clone();
         self.structural(window, cx, |doc, now| {
@@ -927,7 +929,7 @@ impl PageView {
                 }
             };
             new_id = doc.blocks[j].id.clone();
-            Some(trailing_paragraph(doc, j, now))
+            Some(crate::kinds::trailing_paragraph(doc, j, now))
         });
         attach::record_ref(writer, stored.hash, page, new_id);
     }
@@ -952,7 +954,7 @@ impl PageView {
         // The page can change while the files are read: remember the block above, not its number.
         let above = match at {
             Some(t) => t.to.checked_sub(1).and_then(|i| self.doc.blocks.get(i)).map(|b| b.uid),
-            None => self.editing_ix().or(self.doc.blocks.len().checked_sub(1)).map(|i| self.doc.blocks[i].uid),
+            None => self.editing_ix().or_else(|| self.end_of_page()).map(|i| self.doc.blocks[i].uid),
         };
         cx.spawn_in(window, async move |this, cx| {
             let w = writer.clone();
@@ -1030,6 +1032,19 @@ impl PageView {
         let mut refs = Vec::new();
         self.structural(window, cx, |doc, now| {
             let depth = at.map_or_else(|| above.and_then(|i| doc.blocks.get(i)).map_or(0, |b| b.depth), |t| t.depth);
+            if let Some(to) = at.and_then(|t| t.into) {
+                let mut new = Vec::new();
+                for (stored, kind, name) in blocks {
+                    let mut b = doc.new_block(kind, 0, name.clone().unwrap_or_else(|| stored.path.clone()));
+                    if name.is_some() {
+                        b.extra.insert("url".into(), Value::from(stored.path.clone()));
+                        b.refresh();
+                    }
+                    refs.push((stored.hash, b.id.clone()));
+                    new.push(b);
+                }
+                return doc.insert_into(to, new, None, now);
+            }
             let mut last = above;
             for (stored, kind, name) in blocks {
                 let blank_here = at.is_none() && refs.is_empty() && kind == Kind::Image && last.and_then(|i| doc.blocks.get(i)).is_some_and(|b| b.kind.is_text() && text::is_blank(&b.source));
@@ -1049,7 +1064,7 @@ impl PageView {
                 refs.push((stored.hash, doc.blocks[j].id.clone()));
                 last = Some(j);
             }
-            Some(trailing_paragraph(doc, last?, now))
+            Some(crate::kinds::trailing_paragraph(doc, last?, now))
         });
         self.ask_how_seen(cx, &refs.iter().map(|r| r.1.clone()).collect::<Vec<_>>());
         for (hash, id) in refs {
@@ -1078,7 +1093,11 @@ impl PageView {
         let m = self.page_metrics(cx);
         let vp = self.list_state.viewport_bounds();
         let (_, col_w) = column_geometry(&m, f32::from(vp.left()), f32::from(vp.size.width));
-        let col_w = (col_w - m.indent_per_depth * b.depth as f32).max(40.);
+        let col_w = match self.slot(ix).and_then(|s| self.ext.composites.get(&self.doc.blocks[s.list].uid).map(|c| (c, s))) {
+            Some(((v, _, _), s)) => v.read(cx).width_at(&self.doc.blocks[s.lead].id).unwrap_or(col_w),
+            None => col_w - m.indent_per_depth * b.depth as f32,
+        }
+        .max(40.);
         let free = is_embed(b) && !b.extra.contains_key("imageWidth");
         let start = if free { (crate::embed_preview::THUMB_W / col_w).min(1.) } else { image::width_factor(&b.extra) };
         self.ext.resize = Some(Resize {
@@ -1577,7 +1596,7 @@ impl PageView {
         self.close_slash(cx);
         self.structural(window, cx, move |doc, now| {
             doc.convert_to(ix, Kind::Image, url, now)?;
-            Some(trailing_paragraph(doc, ix, now))
+            Some(crate::kinds::trailing_paragraph(doc, ix, now))
         });
     }
 
@@ -1603,7 +1622,7 @@ impl PageView {
                         } else {
                             crate::kinds::insert_kind(doc, Some(ix), "child_page", id, &|_| {}, now)?
                         };
-                        Some(trailing_paragraph(doc, j, now))
+                        Some(crate::kinds::trailing_paragraph(doc, j, now))
                     });
                 }
                 cx.emit(PageEvent::ChildCreated { page_id: meta.id });
@@ -1647,6 +1666,13 @@ impl PageView {
             .ok();
         })
         .detach();
+    }
+
+    /// A command of the `/` menu for an empty block, as if it had been chosen there.
+    pub(crate) fn ask_slash(&mut self, uid: u64, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_editing(uid, 0..0, false, true, window, cx);
+        self.ext.slash = Some(SlashState { uid, start: 0, query: String::new(), selected: 0, mode: PopMode::Slash, hits: Vec::new(), blocks: None });
+        self.apply_slash(id, window, cx);
     }
 
     /// Carry out a chosen entry: the `/query` text is removed and the block converted or a block inserted.
@@ -1774,7 +1800,7 @@ impl PageView {
                     // Tables and code are typed into straight away.
                     Some(Edited { caret: Caret { uid: doc.blocks[j].uid, sel: 0..0 } })
                 } else {
-                    Some(trailing_paragraph(doc, j, now))
+                    Some(crate::kinds::trailing_paragraph(doc, j, now))
                 }
             }
             _ => None,
@@ -1875,6 +1901,9 @@ impl PageView {
         } else if y > bottom - 36. {
             self.list_state.scroll_by(px(((y - (bottom - 36.)).min(40.)) / 2.));
         }
+        if let Some(t) = self.drop_in_column(pos, cx) {
+            return Some(t);
+        }
         let first = self.list_state.logical_scroll_top().item_ix;
         let (col_left, col_w) = column_geometry(&m, f32::from(vp.left()), f32::from(vp.size.width));
         let n_rows = self.visible.len() + 2;
@@ -1900,10 +1929,12 @@ impl PageView {
         } else {
             self.visible.get(vpos).copied().unwrap_or(self.doc.blocks.len())
         };
-        let max_depth = to.checked_sub(1).and_then(|i| self.doc.blocks.get(i)).map_or(0, |b| b.depth + 1);
+        // (under columns that hold blocks, one level deeper is inside them)
+        let above = self.visible.partition_point(|&i| i < to).checked_sub(1).map(|p| &self.doc.blocks[self.visible[p]]);
+        let max_depth = above.map_or(0, |b| b.depth + u32::from(!crate::columns::holds(b)));
         let depth = drop_depth(f32::from(pos.x), col_left, m.indent_per_depth, max_depth);
         let x = col_left + depth as f32 * m.indent_per_depth;
-        Some(DropTarget { to, depth, y: line_y, x, width: (col_w - depth as f32 * m.indent_per_depth).max(40.) })
+        Some(DropTarget { to, depth, y: line_y, x, width: (col_w - depth as f32 * m.indent_per_depth).max(40.), into: None })
     }
 
     // -- a sidebar page dropped on the text ---------------------------------------------------------
@@ -1919,6 +1950,9 @@ impl PageView {
         // sidebar, so its x says nothing about depth).
         let ind = self.page_metrics(cx).indent_per_depth;
         let target = target.map(|mut t| {
+            if t.into.is_some() {
+                return t;
+            }
             let d = t.to.checked_sub(1).and_then(|i| self.doc.blocks.get(i)).map_or(0, |b| b.depth).min(t.depth);
             let shift = (t.depth - d) as f32 * ind;
             (t.depth, t.x, t.width) = (d, t.x - shift, t.width + shift);
@@ -1949,6 +1983,9 @@ impl PageView {
         };
         self.structural(window, cx, move |doc, now| {
             let b = doc.new_block(kind, t.depth, text);
+            if let Some(to) = t.into {
+                return doc.insert_into(to, vec![b], None, now);
+            }
             doc.insert_after(t.to.checked_sub(1), b, now)
         });
     }
@@ -1996,10 +2033,17 @@ impl PageView {
         let Some(from) = self.doc.index_of(d.uid) else { return };
         let moved = match d.target {
             None => false,
+            Some(DropTarget { into: Some(to), .. }) => {
+                let roots = if d.roots.is_empty() { vec![from] } else { d.roots.clone() };
+                let moved = self.structural_quiet(cx, |doc, now| doc.move_into(&roots, to, now)).is_some();
+                self.refresh_composites(window, cx);
+                self.sel_forget();
+                moved
+            }
             Some(t) if d.roots.is_empty() => self.structural(window, cx, |doc, now| doc.move_subtree(from, t.to, t.depth, now)),
             Some(t) => self.move_selection_to(&d.roots, t, window, cx),
         };
-        if !moved {
+        if !moved && d.target.is_none_or(|t| t.into.is_none()) {
             // A press and release on the grip: select the block.
             self.grip_click(d.uid, window, cx);
         }
@@ -2095,24 +2139,10 @@ impl PageView {
     }
 }
 
-/// After inserting a non-text block at `j`: put the caret in the block below (or a
-/// new empty paragraph when it is the last one).
-fn trailing_paragraph(doc: &mut Doc, j: usize, now: u64) -> Edited {
-    if let Some(next) = doc.blocks.get(j + 1)
-        && next.kind.is_text()
-    {
-        return Edited { caret: Caret { uid: next.uid, sel: 0..0 } };
-    }
-    let depth = doc.blocks[j].depth;
-    let p = doc.new_block(Kind::Paragraph, depth, String::new());
-    let uid = p.uid;
-    doc.insert_after(Some(j), p, now);
-    Edited { caret: Caret { uid, sel: 0..0 } }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kinds::trailing_paragraph;
 
     fn metrics() -> Metrics {
         Metrics {

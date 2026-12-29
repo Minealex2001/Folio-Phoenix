@@ -418,7 +418,7 @@ impl PageView {
                 let spec = move |extra: &mut Map<String, Value>| {
                     extra.insert("url".into(), Value::from(url.clone()));
                 };
-                let at = target.or(p.editing_ix()).or(p.doc.blocks.len().checked_sub(1));
+                let at = target.or(p.editing_ix()).or_else(|| p.end_of_page());
                 p.structural(window, cx, |doc, now| {
                     let j = match target {
                         Some(ix) => replace_with(doc, ix, name, label.clone(), &spec, now)?,
@@ -456,6 +456,7 @@ impl PageView {
     pub(crate) fn slash_kind_spec(action: SlashAction) -> Option<KindSpec> {
         Some(match action {
             SlashAction::Board => KindSpec { name: "kanban", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Chart => KindSpec { name: "database", text: folio_core::database::Database::with_chart().encode(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Database => KindSpec { name: "database", text: folio_core::database::Database::empty().encode(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Canvas => KindSpec { name: "canvas", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Task => KindSpec { name: "task", text: String::new(), extra: Vec::new(), pick: false, edit_title: true },
@@ -541,7 +542,7 @@ impl PageView {
         if self.hdr.locked {
             return;
         }
-        let at = self.editing_ix().or(self.doc.blocks.len().checked_sub(1));
+        let at = self.editing_ix().or_else(|| self.end_of_page());
         self.structural(window, cx, move |doc, now| {
             let spec = move |extra: &mut Map<String, Value>| {
                 if let Some(u) = &url {
@@ -1052,6 +1053,7 @@ pub fn insert_kind(doc: &mut Doc, at: Option<usize>, name: &str, text: String, s
 pub(crate) fn trailing_paragraph(doc: &mut Doc, j: usize, now: u64) -> Edited {
     if let Some(next) = doc.blocks.get(j + 1)
         && next.kind.is_text()
+        && doc.same_place(j, j + 1)
     {
         return Edited { caret: Caret { uid: next.uid, sel: 0..0 } };
     }

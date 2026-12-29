@@ -431,7 +431,7 @@ fn start(job: Job, notify: impl Fn(&mut App) + 'static, cx: &mut App) {
 impl PageView {
     /// New heights for the rows of equation and Mermaid blocks on screen (a drawing arrived).
     pub(crate) fn remeasure_formula_rows(&mut self) {
-        for i in self.visible.clone() {
+        for i in self.shown.clone() {
             if is_source_kind(&self.doc.blocks[i].kind) {
                 self.remeasure_block(i);
             }

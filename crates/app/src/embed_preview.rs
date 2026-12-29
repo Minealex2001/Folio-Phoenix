@@ -180,7 +180,7 @@ impl PageView {
     /// The cards of `url` changed height.
     fn embed_changed(&mut self, url: &str) {
         self.rows_dirty = true;
-        let ixs: Vec<usize> = self.visible.iter().copied().filter(|&i| is_embed(&self.doc.blocks[i]) && block_url(&self.doc.blocks[i]) == url).collect();
+        let ixs: Vec<usize> = self.shown.iter().copied().filter(|&i| is_embed(&self.doc.blocks[i]) && block_url(&self.doc.blocks[i]) == url).collect();
         for i in ixs {
             self.remeasure_block(i);
         }

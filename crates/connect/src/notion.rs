@@ -675,8 +675,17 @@ impl Copy<'_> {
         });
         self.may(got)?;
         let mut views = Vec::new();
-        for v in names {
-            views.extend(self.may(self.notion.get(self.run, &format!("/v1/views/{}", dashed(&v)), &[]))?);
+        let mut n = 0;
+        while let Some(v) = names.get(n).cloned() {
+            n += 1;
+            let Some(v) = self.may(self.notion.get(self.run, &format!("/v1/views/{}", dashed(&v)), &[]))? else { continue };
+            // (the list may not say those inside of a dashboard)
+            for w in v["configuration"]["rows"].as_array().into_iter().flatten().flat_map(|r| r["widgets"].as_array()).flatten().filter_map(|w| hex(&w["view_id"])) {
+                if !names.contains(&w) {
+                    names.push(w);
+                }
+            }
+            views.push(v);
         }
         if !sources.is_empty() {
             return Ok(Some(json!({"database": db, "sources": sources, "views": views})));

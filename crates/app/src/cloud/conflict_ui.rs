@@ -53,7 +53,7 @@ impl PageView {
     /// The header, with the cards about the page and about blocks without a row on screen.
     pub(crate) fn conflict_header(&self, el: AnyElement, tk: &Tokens, cx: &App) -> AnyElement {
         let page = self.page_id();
-        let rowless = |id: &str| !self.visible.iter().any(|&ix| self.doc.blocks[ix].id == id);
+        let rowless = |id: &str| !self.shown.iter().any(|&ix| self.doc.blocks[ix].id == id);
         let mut mine = of_page(cx, page).filter(|c| c.block_id.as_deref().is_none_or(rowless)).peekable();
         if mine.peek().is_none() {
             return el;

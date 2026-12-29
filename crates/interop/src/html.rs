@@ -2,6 +2,8 @@
 //! (serif titles, sans body), pictures inlined as `data:` URIs, other files linked in `adjuntos/`.
 //! Remote pictures are not fetched: they stay as links.
 
+use std::borrow::Cow;
+
 use folio_i18n::tr;
 use folio_core::{Block, parse_inline};
 use serde_json::Value;
@@ -40,7 +42,8 @@ a{color:var(--accent)}a.mention{text-decoration:none;border-bottom:1px solid var
 mark{color:inherit;border-radius:3px;padding:0 .1em}.hl-yellow{background:#fff3a3}.hl-green{background:#bbfabb}.hl-pink{background:#ffb8eb}.hl-blue{background:#adccff}.hl-orange{background:#ffb86c}
 figure{margin:0}figure.canvas{margin:.6em 0}figure.canvas svg{max-width:100%;height:auto;border:1px solid #e3e6e1;border-radius:8px}
 .drawn{margin:.8em 0;text-align:center}.drawn img{max-width:100%;height:auto;display:inline;margin:0}
-.cols{display:flex;gap:1.5em;align-items:flex-start}.col{flex:1;min-width:0}
+.cols{display:flex;gap:1.5em;align-items:flex-start}.col{flex:1;min-width:0}.w1{flex:1}.w2{flex:2}.w3{flex:3}.w4{flex:4}.w5{flex:5}.w6{flex:6}.w7{flex:7}.w8{flex:8}.w9{flex:9}.w10{flex:10}.w11{flex:11}.w12{flex:12}@media(max-width:600px){.cols{display:block}}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin:.8em 0}.cards.small{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}.cards.large{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}.item{border:1px solid var(--rule);border-radius:8px;overflow:hidden;font-size:.9em}.item p{margin:.35em .8em}.item img{width:100%;height:130px;object-fit:cover;margin:0;border-radius:0}.small .item img{height:90px}.large .item img{height:200px}.whole .item img{object-fit:contain}
 .template{border:1px dashed #b9b6a8;border-radius:8px;padding:.6em 1em;margin:.6em 0}
 @media print{body{background:#fff}main{padding:0}a{color:var(--ink)}}
 "#;
@@ -118,6 +121,16 @@ fn s<'a>(b: &'a Block, k: &str) -> &'a str {
     b.extra.get(k).and_then(Value::as_str).unwrap_or("").trim()
 }
 
+fn picture_src(addr: &str, links: &mut PageLinks) -> Option<String> {
+    let bytes = links.image_bytes(addr)?;
+    Some(links.picture(Some(addr), mime(&bytes)?, bytes))
+}
+
+/// A picture of the notebook on its own, if there is one there.
+pub(crate) fn picture_tag(addr: &str, links: &mut PageLinks) -> Option<String> {
+    picture_src(addr, links).map(|src| format!("<img alt=\"\" src=\"{src}\">"))
+}
+
 fn image(b: &Block, links: &mut PageLinks) -> String {
     let url = s(b, "url").to_string();
     let (addr, cap) = if !url.is_empty() && !(b.text.starts_with("http") || b.text.starts_with("attachments/")) { (url, b.text.clone()) } else { (b.text.trim().to_string(), String::new()) };
@@ -125,9 +138,8 @@ fn image(b: &Block, links: &mut PageLinks) -> String {
     if addr.starts_with("http://") || addr.starts_with("https://") {
         return format!("<p><a href=\"{}\">{}</a></p>{cap_html}", esc(&addr), esc(&tr!("store-export-image-link", address = addr.as_str())));
     }
-    match links.image_bytes(&addr).and_then(|bytes| mime(&bytes).map(|m| (m, bytes))) {
-        Some((m, bytes)) => {
-            let src = links.picture(Some(&addr), m, bytes);
+    match picture_src(&addr, links) {
+        Some(src) => {
             format!("<figure><img alt=\"{}\" src=\"{src}\">{cap_html}</figure>", esc(&cap))
         }
         None => format!("<p class=\"note\">{}</p>", esc(&tr!("store-export-image-missing", address = addr.as_str()))),
@@ -207,8 +219,9 @@ fn composite_html(b: &Block, links: &mut PageLinks) -> String {
     if b.kind == composite::COLUMNS {
         let c = Columns::load(&b.text, &mut String::new);
         let mut h = String::from("<div class=\"cols\">");
-        for col in &c.columns {
-            h.push_str(&format!("<div class=\"col\">\n{}</div>", blocks_html(&col.blocks, links)));
+        // In twelfths: a published page takes no styles of its own.
+        for (col, share) in c.columns.iter().zip(c.shares()) {
+            h.push_str(&format!("<div class=\"col w{}\">\n{}</div>", ((share * 12.).round() as u32).clamp(1, 12), blocks_html(&col.blocks, links)));
         }
         h.push_str("</div>");
         return h;
@@ -226,9 +239,51 @@ fn composite_html(b: &Block, links: &mut PageLinks) -> String {
 pub(crate) fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
     let mut body = String::new();
     let mut counters: Vec<u32> = Vec::new();
-    for b in blocks {
-        let as_table = crate::table::database_as_table(b);
-        let b = as_table.as_ref().unwrap_or(b);
+    // A database is its name and its tables; a chart or a gallery, its name and what is drawn of it.
+    // What is under a callout is written inside of it.
+    let mut held: Vec<(usize, String)> = Vec::new();
+    let mut skip = 0;
+    let mut top: Vec<(usize, &Block)> = Vec::new();
+    for (i, b) in blocks.iter().enumerate() {
+        if i < skip {
+            continue;
+        }
+        top.push((i, b));
+        let kids: Vec<Block> = if b.kind == "callout" { blocks[i + 1..].iter().take_while(|k| k.depth > b.depth).map(|k| Block { depth: k.depth - b.depth - 1, ..k.clone() }).collect() } else { Vec::new() };
+        if !kids.is_empty() {
+            skip = i + 1 + kids.len();
+            held.push((i, blocks_html(&kids, links)));
+        }
+    }
+    let shown = top.into_iter().flat_map(|(i, b)| -> Vec<(Cow<Block>, Option<String>)> {
+        if let Some((_, h)) = held.iter().find(|(at, _)| *at == i) {
+            return vec![(Cow::Borrowed(b), Some(h.clone()))];
+        }
+        if let Some(rows) = crate::panel::rows(b) {
+            let mut h = String::new();
+            for r in &rows {
+                h.push_str("<div class=\"cols\">");
+                for (wide, b) in r {
+                    h.push_str(&format!("<div class=\"col w{wide}\">\n{}</div>", blocks_html(std::slice::from_ref(b), links)));
+                }
+                h.push_str("</div>\n");
+            }
+            let mut out: Vec<(Cow<Block>, Option<String>)> = crate::table::database_as_blocks(b, false).unwrap_or_default().into_iter().map(|b| (Cow::Owned(b), None)).collect();
+            out.push((Cow::Borrowed(b), Some(h)));
+            return out;
+        }
+        let whole = b.kind != "database" || crate::chart::is_chart(b);
+        let cards = if whole { None } else { crate::cards::html(b, links) };
+        let drawn = whole || cards.is_some();
+        let mut out: Vec<(Cow<Block>, Option<String>)> = crate::table::database_as_blocks(b, !drawn).unwrap_or_default().into_iter().map(|b| (Cow::Owned(b), None)).collect();
+        if drawn || out.is_empty() {
+            out.push((Cow::Borrowed(b), cards));
+        }
+        out
+    });
+    for (b, cards) in shown.collect::<Vec<_>>() {
+        let b = &*b;
+        let as_chart = crate::chart::drawn(b, (680. * crate::panel::share(b).unwrap_or(1.)).max(200.));
         let d = b.depth as usize;
         counters.resize(counters.len().max(d + 1), 0);
         counters.truncate(d + 1);
@@ -253,9 +308,18 @@ pub(crate) fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
                 format!("<div class=\"{}\"><span class=\"m\">{}</span><span{}>{}</span></div>", and("li"), if done { "☑" } else { "☐" }, if done { " class=\"done\"" } else { "" }, t(links))
             }
             "quote" => format!("<blockquote{indent}>{}</blockquote>", t(links)),
-            "callout" => format!("<div class=\"{}\"><span>{}</span><div>{}</div></div>", and("callout"), esc(folio_core::icon::text(Some(s(b, "icon"))).unwrap_or("💡")), t(links)),
+            "callout" => format!("<div class=\"{}\"><span>{}</span><div>{}</div></div>", and("callout"), esc(folio_core::icon::text(Some(s(b, "icon"))).unwrap_or("💡")), match cards {
+                Some(inside) => format!("<p>{}</p>\n{inside}", t(links)),
+                None => t(links),
+            }),
             "divider" => "<hr>".into(),
             "code" => format!("<pre{indent}><code>{}</code></pre>", esc(&b.text)),
+            _ if cards.is_some() => cards.unwrap_or_default(),
+            _ if as_chart.is_some() => {
+                let Some(c) = as_chart else { continue };
+                let src = links.picture(None, "image/svg+xml", c.svg.into());
+                format!("<div class=\"{}\"><img width=\"{:.0}\" height=\"{:.0}\" alt=\"{}\" src=\"{src}\"></div>", and("chart drawn"), c.width, c.height, esc(&c.alt))
+            }
             // Drawn as SVG in an <img> (nothing in it can run); the source is the alternative text.
             k if drawn.is_some() => {
                 let (svg, w, h) = drawn.unwrap_or_default();

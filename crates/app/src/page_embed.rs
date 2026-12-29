@@ -554,7 +554,7 @@ impl PageEmbedView {
                 cx.emit(EmbedEvent::Done);
                 cx.notify();
             }
-            CompositeEvent::Seal | CompositeEvent::Insert(_) | CompositeEvent::Leave { .. } => {}
+            CompositeEvent::Seal | CompositeEvent::Insert(_) | CompositeEvent::Leave { .. } | CompositeEvent::Enter { .. } | CompositeEvent::Make { .. } | CompositeEvent::Scatter(_) => {}
         }
     }
 

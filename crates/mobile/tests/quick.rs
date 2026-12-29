@@ -122,6 +122,14 @@ fn files_tables_and_databases_are_written() {
     nb.data_act(page.clone(), "d".into(), DataAct::AddRow { title: "Regar".into(), prop: None, value: String::new(), view: None }).unwrap();
     let d = nb.data(page.clone(), "d".into(), None, String::new()).unwrap();
     assert_eq!((d.rows[0].title.as_str(), d.views.len()), ("Regar", 4));
+    // A panel: its views have no tab, and each is read as any other.
+    nb.data_act(page.clone(), "d".into(), DataAct::AddView { kind: "dashboard".into() }).unwrap();
+    let d = nb.data(page.clone(), "d".into(), None, String::new()).unwrap();
+    assert_eq!((d.kind.as_str(), d.views.len(), d.tiles.len(), d.narrow.len(), d.panel.clone()), ("dashboard", 5, 2, 3, None));
+    let one = d.tiles[0].all[1].view.clone();
+    nb.data_act(page.clone(), "d".into(), DataAct::Widen { view: one.id.clone(), wide: 6 }).unwrap();
+    let o = nb.data(page.clone(), "d".into(), Some(one.id), String::new()).unwrap();
+    assert_eq!((o.panel, o.wide, o.kind), (Some(d.view), 6, one.kind));
 
     nb.add(page.clone(), None, "equation".into(), String::new(), None, "e".into()).unwrap();
     nb.write_text(page.clone(), "e".into(), String::new(), "a^2".into()).unwrap();
@@ -400,6 +408,56 @@ fn the_graph() {
 }
 
 /// Columns and the button that puts what it has.
+/// A table, or anything, in a column is a block of the page, that goes with its columns.
+#[test]
+fn any_block_goes_in_a_column() {
+    use folio_mobile::InnerAct as Do;
+    let dir = tempfile::tempdir().unwrap();
+    let folio = Folio::new(dir.path().to_str().unwrap().into(), "es".into(), "Pixel".into(), Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet)).unwrap();
+    let nb = folio.create_notebook("Casa".into()).unwrap();
+    let page = nb.create_page(None, "Obra".into()).unwrap();
+    let id = || folio_cloud_proto::Uuid::new_v4().to_string();
+    let (c, d, e, z) = (id(), id(), id(), id());
+    nb.add(page.clone(), None, "column_list".into(), String::new(), None, c.clone()).unwrap();
+    nb.add(page.clone(), Some(c.clone()), "paragraph".into(), "después".into(), None, z.clone()).unwrap();
+    let rows = || nb.page(page.clone()).unwrap().rows;
+    let col = |i: usize| nb.inside(page.clone(), c.clone()).unwrap().lists[i].iter().map(|r| (r.kind.clone(), r.lead.is_some())).collect::<Vec<_>>();
+    for (b, kind) in [(&d, "database"), (&e, "equation")] {
+        nb.add(page.clone(), Some(c.clone()), kind.into(), String::new(), None, b.clone()).unwrap();
+        nb.into_column(page.clone(), c.clone(), 1, b.clone()).unwrap();
+    }
+    assert_eq!(col(1), [("database".to_string(), true), ("equation".into(), true)], "the empty line is not kept");
+    let seen = || rows().into_iter().filter(|r| r.lead.is_none()).map(|r| r.id).collect::<Vec<_>>();
+    let at = |b: &str| seen().iter().position(|x| x == b).unwrap();
+    assert_eq!(at(&z), at(&c) + 1);
+    // They move, are copied and go together.
+    nb.shift(page.clone(), z.clone(), -1).unwrap();
+    assert_eq!((at(&c), col(1).len()), (at(&z) + 1, 2));
+    nb.shift(page.clone(), c.clone(), -1).unwrap();
+    assert_eq!((at(&z), col(1).len()), (at(&c) + 1, 2));
+    nb.shift(page.clone(), e.clone(), -1).unwrap();
+    assert_eq!(col(1)[0].0, "equation");
+    nb.indent(page.clone(), z.clone(), 1).unwrap();
+    assert_eq!(col(1).len(), 2);
+    assert_eq!(rows().iter().find(|r| r.id == z).unwrap().depth, 0, "what is after the columns does not go in them");
+    nb.duplicate(page.clone(), vec![c.clone()]).unwrap();
+    assert_eq!(rows().iter().filter(|r| r.kind == "database").count(), 2);
+    assert_eq!(rows().iter().filter(|r| r.kind == "column_list").count(), 2);
+    nb.undo(page.clone()).unwrap();
+    nb.delete_block(page.clone(), d.clone()).unwrap();
+    assert_eq!(col(1), [("equation".to_string(), true)]);
+    nb.inner_act(page.clone(), c.clone(), Do::Widths { shares: vec![0.3, 0.7] }).unwrap();
+    assert!((nb.inside(page.clone(), c.clone()).unwrap().shares[0] - 0.3).abs() < 0.001);
+    let all = rows().len();
+    nb.ungroup(page.clone(), c.clone()).unwrap();
+    assert_eq!(rows().len(), all - 1);
+    assert!(rows().iter().all(|r| r.lead.is_none() && r.depth == 0) && rows().iter().any(|r| r.kind == "equation"));
+    nb.undo(page.clone()).unwrap();
+    assert_eq!(col(1), [("equation".to_string(), true)]);
+    nb.delete_block(page.clone(), c.clone()).unwrap();
+    assert!(rows().iter().all(|r| r.kind != "equation"), "what a column has goes with it");
+}
+
 #[test]
 fn blocks_that_hold_blocks() {
     use folio_mobile::InnerAct as Do;
@@ -425,7 +483,7 @@ fn blocks_that_hold_blocks() {
     assert_eq!(l[0].iter().map(|b| (b.kind.as_str(), b.text.as_str(), b.done)).collect::<Vec<_>>(), [("h2", "Pros", false), ("todo", "", true)]);
     assert!(act(&c, Do::Kind { list: 0, id: first.clone(), kind: "canvas".into() }).is_err());
     act(&c, Do::AddColumn).unwrap();
-    assert!(!look(&c).grows && look(&c).shrinks);
+    assert!(look(&c).grows && look(&c).shrinks);
     act(&c, Do::DropColumn { list: 2 }).unwrap();
     assert!(act(&c, Do::DropColumn { list: 0 }).is_err());
     act(&c, Do::Drop { list: 0, id: first }).unwrap();

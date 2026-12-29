@@ -30,6 +30,7 @@ pub fn cell_text(db: &Database, row: &Row, p: &Property, ctx: Ctx) -> String {
         Ok(Value::Array(a)) if p.ty == PropType::Relation => {
             a.iter().filter_map(|id| id.as_str()).map(|id| db.row(id).map(|r| db.row_title(r)).filter(|t| !t.is_empty()).unwrap_or_else(|| tr!("common-untitled"))).collect::<Vec<_>>().join(", ")
         }
+        Ok(Value::Number(n)) if p.unit.is_some() => value::pretty_num(n.as_f64().unwrap_or(0.), p.unit.as_deref()),
         Ok(v) => display(&v),
         Err(e) => format!("#Error: {e}"),
     }
@@ -178,7 +179,7 @@ pub fn view_rows(db: &Database, view: &View, ctx: Ctx, search: &str) -> Vec<usiz
             {
                 return false;
             }
-            needle.is_empty() || visible.iter().any(|p| cell_text(db, r, p, ctx).to_lowercase().contains(&needle))
+            needle.is_empty() || visible.iter().any(|p| cell_text(db, r, p, ctx).to_lowercase().contains(&needle) || p.unit.is_some() && resolve(db, r, p, ctx).is_ok_and(|v| display(&v).contains(&needle)))
         })
         .collect();
     let keys: Vec<(&Property, bool)> = view.sorts.iter().filter_map(|s| Some((db.property(&s.property_id)?, s.desc))).collect();

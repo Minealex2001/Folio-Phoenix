@@ -128,12 +128,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
-fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
+fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false, base: Int = 0) {
     val r = l.row
-    val left by animateDpAsState((r.depth.toInt().coerceAtMost(8) * 22).dp, label = "depth")
-    val ground = r.ground?.let { groundOf(it) }
+    val left by animateDpAsState(((r.depth.toInt() - base).coerceIn(0, 8) * 22).dp, label = "depth")
+    val boxes = if (still) emptyList() else page.boxes[l.id].orEmpty().filter { it.depth >= base }
+    val holds = boxes.any { it.first }
+    // (a callout has a ground of its own, that takes the colour)
+    val ground = r.ground?.takeIf { r.kind != "callout" }?.let { groundOf(it) }
     val behind by animateColorAsState(ground ?: Color.Transparent, label = "ground")
-    Row(Modifier.fillMaxWidth().padding(start = left).then(if (ground != null) Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp)).background(behind).padding(horizontal = 10.dp, vertical = 3.dp) else Modifier)) {
+    val within = boxes.count { !it.first }
+    val grounds = boxes.map { b -> b.ground?.let { groundOf(it) } ?: colors.accentSoft }
+    Row(Modifier.fillMaxWidth().then(if (boxes.isEmpty()) Modifier else Modifier.behind(boxes, grounds, base)).padding(start = left + BOX_IN * within, end = BOX_PAD * within, bottom = (BOX_PAD + BOX_GAP) * boxes.count { it.last }).then(if (ground != null) Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp)).background(behind).padding(horizontal = 10.dp, vertical = 3.dp) else Modifier)) {
         when (r.kind) {
             "divider" -> androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 14.dp), color = colors.lineStrong)
             "toc" -> if (still) Told(r) else Index(phone, page)
@@ -157,7 +162,7 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
                 }
             }
             "quote" -> { val c = colors.accent; Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).drawBehind { drawRoundRect(c, Offset.Zero, androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())) }.padding(start = 14.dp)) { Words(phone, page, l) } }
-            "callout" -> Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.accentSoft).padding(14.dp, 8.dp)) {
+            "callout" -> Row(Modifier.fillMaxWidth().padding(top = BOX_GAP, bottom = if (holds) 0.dp else BOX_GAP).then(if (holds) Modifier else Modifier.clip(RoundedCornerShape(12.dp)).background(r.ground?.let { groundOf(it) } ?: colors.accentSoft)).padding(start = BOX_PAD, top = 8.dp, end = BOX_PAD, bottom = if (holds) 0.dp else 8.dp)) {
                 Box(Modifier.width(28.dp).padding(top = 5.dp)) { if (!iconLook(r.icon, 20.dp) { Text(it) }) Glyph("info", null, size = 18.dp, tint = colors.accent) }
                 Words(phone, page, l)
             }
@@ -172,11 +177,29 @@ fun Block(phone: Phone, page: PageState, l: Line, still: Boolean = false) {
             "database" -> if (still) Told(r) else DataCard(phone, page, l)
             "drive" -> if (still) Told(r) else DriveCard(phone, page, l)
             "equation", "mermaid" -> Drawn(phone, page, l, still)
-            "column_list" -> if (still) Told(r) else Columns(phone, page, l)
+            "column_list" -> if (still) Told(r) else Columns(phone, page, l, base)
             "template_button" -> if (still) Told(r) else TemplateButton(phone, page, l)
             "file", "audio", "video" -> if (r.file == null && r.way != null) Way(phone, r) else if (r.seen == true && r.kind == "video") Film(phone, r) else if (r.seen == true && r.kind == "file") PdfInPage(phone, page, r) else FileCard(phone, r)
             else -> if (r.way != null) Way(phone, r) else if (r.writable || r.label.isEmpty()) Words(phone, page, l) else Told(r)
         }
+    }
+}
+
+private val BOX_PAD = 14.dp
+private val BOX_GAP = 6.dp
+/** With its depth, in line with the words of the callout. */
+private val BOX_IN = 20.dp
+
+/** The piece of each callout that goes behind a block of it. */
+private fun Modifier.behind(boxes: List<PageState.Box>, grounds: List<Color>, base: Int) = drawBehind {
+    val round = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx())
+    val none = androidx.compose.ui.geometry.CornerRadius.Zero
+    boxes.forEachIndexed { n, b ->
+        val under = boxes.take(n).count { it.last }
+        val (up, down) = (if (b.first) round else none) to (if (b.last) round else none)
+        val foot = if (b.last) (BOX_GAP + (BOX_PAD + BOX_GAP) * under).toPx() else 0f
+        val rect = androidx.compose.ui.geometry.RoundRect(((b.depth - base) * 22).dp.toPx() + BOX_IN.toPx() * n, if (b.first) BOX_GAP.toPx() else 0f, size.width - BOX_PAD.toPx() * n, size.height - foot, up, up, down, down)
+        drawPath(androidx.compose.ui.graphics.Path().apply { addRoundRect(rect) }, grounds[n])
     }
 }
 
