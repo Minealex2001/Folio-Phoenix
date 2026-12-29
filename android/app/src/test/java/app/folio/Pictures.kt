@@ -2682,7 +2682,8 @@ class Pictures {
             rest()
         }
         /** The phrase, and [said] after it. */
-        fun called(said: String) {
+        fun called(said: String, first: Boolean = true) {
+            if (first) app.likes.oyeSends(false)
             window()
             screen.runOnUiThread { a.called(quiet) }
             until("it listens") { a.seen == Seen.Listening }
@@ -2710,6 +2711,17 @@ class Pictures {
             until("the next one goes") { a.talk.turns.size == 2 && !a.talk.busy }
             assertEquals(0, closed)
             over()
+            // Nor the next time it is called.
+            assertTrue(app.likes.oyeSends)
+            called(q, false)
+            until("it goes by itself") { a.talk.turns.size == 1 && !a.talk.busy }
+            over()
+            started.clear()
+            called("Busca en internet el tiempo en Lugo", false)
+            pass(1000)
+            assertEquals("www.google.com", started.single().data?.host)
+            over()
+            closed = 0
         }
 
         // Said: yes, and no.
@@ -2724,6 +2736,7 @@ class Pictures {
         carded(q)
         screen.runOnUiThread { a.hear("No", true) }
         assertEquals(1, closed)
+        assertFalse("a no is not kept", app.likes.oyeSends)
         assertEquals("the words are nowhere", "" to null, a.words to a.talk.chat)
         over()
         called(q)
@@ -2808,6 +2821,12 @@ class Pictures {
         until("it asks again") { card()?.says == tr("quillcore-web-ask") }
         pass(9000)
         until("nobody answers") { closed == before + 1 }
+        over()
+        // Allowed, the internet is as in the settings.
+        app.likes.oyeSends(true)
+        called("¿A qué hora cierra la biblioteca?", false)
+        until("it looks for it") { a.seen == Seen.Answer && a.talk.turns.size == 1 && !a.talk.busy }
+        assertEquals(null, card())
         over()
         assertEquals("what was chosen stays", "basic" to true, runBlocking { withContext(app.calls) { app.folio.quillWeb().run { engine to on } } })
         app.likes.aloud("spoken")

@@ -355,6 +355,15 @@ impl Pill {
 
     // -- «Oye Quill», heard by mistake
 
+    /// A yes: it is kept, and not asked again. Whether there was a doubt.
+    fn sure(&mut self, cx: &mut Context<Self>) -> bool {
+        let was = std::mem::take(&mut self.doubt);
+        if was {
+            likes::change(cx, |l| l.oye_sends = true);
+        }
+        was
+    }
+
     /// It is asking whether it goes on, and it is not known whether anybody is there.
     fn asks_first(&self, cx: &App) -> bool {
         self.doubt && (self.brain.unsure() || self.consent || self.asks_web(cx).is_some())
@@ -587,7 +596,7 @@ impl Pill {
                 self.brain.typing();
             }
             Do::Card(yes) => self.answer_card(if yes { Decision::AllowOnce } else { Decision::No }, cx),
-            Do::Sure => self.doubt = false,
+            Do::Sure => drop(self.sure(cx)),
             Do::Close => self.not_for_me(cx),
         }
     }
@@ -788,7 +797,7 @@ impl Pill {
     /// «Oye Quill» has just been said to it. `opened` by that: with nothing asked, it closes.
     pub(super) fn woken(&mut self, l: Listener, opened: bool, cx: &mut Context<Self>) {
         self.woken = opened;
-        self.doubt |= opened;
+        self.doubt |= opened && !likes::get(cx).oye_sends;
         self.listen_to(Some(l), cx);
     }
 
@@ -884,7 +893,8 @@ impl Pill {
         if !yes && self.doubt {
             return self.not_for_me(cx);
         }
-        (self.consent, self.doubt) = (false, false);
+        self.sure(cx);
+        self.consent = false;
         h.update(cx, |h, cx| h.consent_answer(yes, cx));
         if yes {
             self.turn = h.read(cx).apart.as_ref().and_then(|c| c.turns.last()).map(|t| t.id);
@@ -901,7 +911,7 @@ impl Pill {
             return self.agree(d == Decision::AllowOnce, cx);
         }
         let Some((id, call)) = self.turn_of(cx).and_then(|t| Some((t.id, live(t)?.0.to_string()))) else { return };
-        if self.asks_web(cx).is_some() && d != Decision::No && std::mem::take(&mut self.doubt) {
+        if self.asks_web(cx).is_some() && d != Decision::No && self.sure(cx) {
             self.goes_on(cx);
         }
         self.with_hub(cx, |h, cx| h.answer_card(id, &call, d, cx));

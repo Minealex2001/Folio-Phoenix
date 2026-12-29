@@ -45,6 +45,8 @@ pub struct Likes {
     /// «Oye Quill».
     pub oye: bool,
     pub whose: Whose,
+    /// What is said after «Oye Quill» may go to who answers: it was said once.
+    pub oye_sends: bool,
     /// The microphone it hears with, by its name; empty: the system's. Not that of Reuniones.
     pub mic: String,
     /// Under the menu bar, at the right; if not, at the bottom.
@@ -69,6 +71,7 @@ impl Default for Likes {
             on: true,
             oye: false,
             whose: Whose::default(),
+            oye_sends: false,
             mic: String::new(),
             top: cfg!(target_os = "macos"),
             aloud: Aloud::default(),
@@ -91,6 +94,7 @@ impl Likes {
             "on": self.on,
             "oye": self.oye,
             "whose": match self.whose { Whose::Unasked => None, Whose::Any => Some("any"), Whose::Mine => Some("mine") },
+            "oyeSends": self.oye_sends,
             "mic": self.mic,
             "top": self.top,
             "aloud": match self.aloud { Aloud::Spoken => "spoken", Aloud::Always => "always", Aloud::Never => "never" },
@@ -117,6 +121,7 @@ impl Likes {
                 Some("mine") => Whose::Mine,
                 _ => Whose::Unasked,
             },
+            oye_sends: on("oyeSends", d.oye_sends),
             mic: v["mic"].as_str().unwrap_or_default().to_string(),
             top: on("top", d.top),
             aloud: match v["aloud"].as_str() {
@@ -191,6 +196,7 @@ mod tests {
         let l = Likes {
             oye: true,
             whose: Whose::Mine,
+            oye_sends: true,
             mic: "Yeti".into(),
             aloud: Aloud::Always,
             voice: Some("v".into()),

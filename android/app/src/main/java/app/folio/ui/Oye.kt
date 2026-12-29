@@ -103,6 +103,12 @@ fun OyeCard(app: FolioPhone, looked: Int) {
                     }
                 }
             }
+            AnimatedVisibility(on && lack == null) {
+                Column {
+                    Divide(14.dp)
+                    Said(tr("assist-oye-ask"), tr(if (app.likes.oyeSends) "assist-oye-ask-off" else "assist-oye-ask-on")) { Toggle(!app.likes.oyeSends, tr("assist-oye-ask")) { app.likes.oyeSends(!it) } }
+                }
+            }
             // Where Android does not keep Folio up, it asks for a notice while the microphone is used from behind.
             AnimatedVisibility(on && lack == null && !oye.up) {
                 Column {
