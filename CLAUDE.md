@@ -757,6 +757,10 @@ Sin verificar o verde:
   cualquier bloque, bases de datos sin marco con grupos y sumas, avisos con bloques dentro y paneles. Lo que decide va en `folio_core::database::{chart, layout,
   panel}`. Las vistas que se enseñan como pestañas son `Database::tabs()`, nunca `views` (ahí están también las de los paneles). Un tipo de vista nuevo entra en
   la app, en `ui/Data.kt`, en `interop` (`html.rs`, `pdf.rs`) y en `notion_api.rs`.
+- **Lo que Notion tenía y Folio no** (dueño, 2026-12-29: perder cosas al importar «es inadmisible»; detalle en `docs/PLAN_IMPORTAR.md`): relaciones entre tablas,
+  resúmenes y fórmulas con el idioma de Notion, fechas con hora y fin, personas, lugares, formularios, mapas y la fila dentro de su página (`rowOf`). Una base de datos
+  se lee siempre con `Store::database(&bloque)` (trae lo que tiene alrededor, `Database::around`), nunca con `parse` a secas: sin eso, sus relaciones no dicen nada. Lo
+  escrito en un lado de una relación lo lleva al otro el almacén. Una aplicación nueva que se importe no pierde nada que Folio pueda tener: primero se añade a Folio.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);

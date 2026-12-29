@@ -258,6 +258,7 @@ private fun Top(phone: Phone, page: PageState, title: String) {
             Head(page, title)
             val edited = page.edited?.let { trOf("mobile-edited", "when" to ago(it)) }
             if (page.description != null || page.describing) Described(page)
+            RowOf(phone, page.id, page.writable, page.edited)
             val shown = page.props.filter { it.shown }
             if (shown.isNotEmpty() || page.locked || edited != null) FlowRow(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                 if (page.locked) Chip(tr("mobile-page-locked"), "lock") { if (page.mayLock) page.set { lockPage(page.id, false) } }

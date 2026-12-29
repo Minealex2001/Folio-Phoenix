@@ -78,7 +78,6 @@ editor-db-ui-property-to-summarize = Laburtzen den propietatea
 editor-db-ui-calculation = Kalkulua
 editor-db-ui-relates-to = Honekin erlazionatzen da
 editor-db-ui-this-database = Datu-base hau
-editor-db-ui-each-cell-links-to-other-rows-of-thi = Gelaxka bakoitza datu-base honetako beste errenkada batzuekin lotzen da (aurreko Folion bezala).
 editor-db-ui-its-shown-and-edited-as-text-generat = Testu gisa erakusten eta editatzen da. Balioa AArekin sortzea Quillekin batera etorriko da.
 editor-db-ui-filters-in-this-view = Ikuspegi honetako iragazkiak
 editor-db-ui-remove-all-filters = Kendu iragazki guztiak

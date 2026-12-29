@@ -128,6 +128,17 @@ fn infer(values: &[&str]) -> PropType {
 }
 
 impl Database {
+    /// Its rows in words, one to a line, with what is worked out and the titles of what they are related to.
+    pub fn in_words(&self, ctx: super::value::Ctx) -> String {
+        let row = |r: &Row| {
+            let cells = self.properties.iter().filter_map(|p| Some((p, crate::parse_inline(&super::query::cell_text(self, r, p, ctx)).into_iter().map(|s| s.text).collect::<String>())).filter(|(_, t)| !t.trim().is_empty()));
+            cells.map(|(p, t)| if p.id == self.title_property().id { t } else { format!("{}: {t}", p.name) }).collect::<Vec<_>>().join(" · ")
+        };
+        self.rows.iter().map(row).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
+    }
+}
+
+impl Database {
     /// A database with `header` as property names and `rows` as rows (missing cells empty).
     /// The views are the usual ones (table, list, and a board / calendar when a selection or a
     /// date column exists).
@@ -201,6 +212,14 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_in_words() {
+        let mut db = Database::from_records(&s(&["Nombre", "Coste"]), &[s(&["Luz", "12"]), s(&["Agua", ""])]);
+        let n = db.properties[1].id.clone();
+        db.property_mut(&n).unwrap().unit = Some("€".into());
+        assert_eq!(db.in_words(Default::default()), "Luz · Coste: 12\u{a0}€\nAgua");
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

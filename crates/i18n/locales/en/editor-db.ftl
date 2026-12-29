@@ -78,7 +78,6 @@ editor-db-ui-property-to-summarize = Property to summarize
 editor-db-ui-calculation = Calculation
 editor-db-ui-relates-to = Relates to
 editor-db-ui-this-database = This database
-editor-db-ui-each-cell-links-to-other-rows-of-thi = Each cell links to other rows of this same database (as in the previous Folio).
 editor-db-ui-its-shown-and-edited-as-text-generat = It’s shown and edited as text. Generating the value with AI will come with Quill.
 editor-db-ui-filters-in-this-view = Filters in this view
 editor-db-ui-remove-all-filters = Remove all filters

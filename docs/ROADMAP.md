@@ -293,7 +293,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 3 | `code` Código con resaltado | Hecho | 32 lenguajes | |
 | 3 | `file` Archivo adjunto | Hecho | | |
 | 3 | `table` Tabla editable | Hecho | | |
-| 3 | `database` Base de datos | Hecho | Ocho vistas, con gráficos y paneles; grupos y sumas; relaciones solo dentro de la misma base | |
+| 3 | `database` Base de datos | Hecho | Diez vistas, con gráficos, paneles, formulario y mapa; grupos y sumas; relaciones entre tablas, fórmulas y resúmenes, personas, lugares, fechas con hora y fin | |
 | 3 | `kanban` Tablero | Hecho | | |
 | 3 | `drive` Carpeta de archivos | Hecho | | |
 | 3 | `equation` Ecuación LaTeX | Hecho | | |
@@ -703,7 +703,7 @@ Rehecho desde cero, con servidor propio (`crates/cloud-server`) y todo cifrado d
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 27 | Importar Notion (ZIP) | Hecho | Con teamspaces como secciones o libretas aparte, propiedades, archivos, relaciones como enlaces y fechas con fin. Comprobado con una exportación real; por ZIP (HTML o Markdown) o conectando con Notion, esto último sin probar con una cuenta real (`docs/PLAN_IMPORTAR.md`) | |
+| 27 | Importar Notion (ZIP) | Hecho | Con teamspaces como secciones o libretas aparte, propiedades, archivos, relaciones, personas, formularios y mapas de verdad. Comprobado con una exportación real y conectando con el Notion del dueño (`docs/PLAN_IMPORTAR.md`) | |
 | 27 | Importar Evernote (`.enex`) | Hecho | Etiquetas, tareas, archivos y enlaces entre notas; sin probar con una exportación real | |
 | 27 | Importar HTML | Hecho | Ficheros `.html` sueltos o una carpeta de páginas, con enlaces entre ellas e imágenes | |
 | 27 | Importar Markdown | Hecho | Ficheros, carpetas y Obsidian; también pegado | |

@@ -328,6 +328,7 @@ pub struct TextArea {
     placeholder: folio_i18n::Kept,
     max_chars: usize,
     max_lines: usize,
+    heading: bool,
     disabled: bool,
     selecting: bool,
     history: History,
@@ -376,6 +377,7 @@ impl TextArea {
             placeholder: folio_i18n::Kept::new(placeholder),
             max_chars: 4000,
             max_lines: 1000,
+            heading: false,
             disabled: false,
             selecting: false,
             history: History::default(),
@@ -443,6 +445,12 @@ impl TextArea {
 
     pub fn max_chars(mut self, n: usize) -> Self {
         self.max_chars = n;
+        self
+    }
+
+    /// Written as a heading.
+    pub fn heading(mut self) -> Self {
+        self.heading = true;
         self
     }
 
@@ -962,7 +970,8 @@ impl Render for TextArea {
         let (accent, selection_bg, text_color) = (t.accent, t.accent.opacity(0.3), t.text);
         let (hl_color, hl_bg) = (t.accent_text, t.accent_soft);
         let highlights: Vec<Range<usize>> = self.highlights.iter().map(|r| self.display_offset(r.start)..self.display_offset(r.end)).collect();
-        let lh = (t.text_md * 1.5).round();
+        let font = if self.heading { t.text_h2 } else { t.text_md };
+        let lh = (font * if self.heading { 1.3 } else { 1.5 }).round();
         let shown_lines = self.lines.clamp(1, self.max_lines);
         let target_h = f32::from(lh) * shown_lines as f32;
         let selecting = self.selecting;
@@ -1094,7 +1103,7 @@ impl Render for TextArea {
             .w_full()
             .h_full()
             .overflow_hidden()
-            .text_size(t.text_md)
+            .text_size(font)
             .line_height(lh)
             .when(empty, |d| d.child(div().absolute().top_0().left_0().w_full().text_color(t.text_faint).overflow_hidden().text_ellipsis().whitespace_nowrap().child(SharedString::from(self.placeholder.now().to_string()))))
             .child(div().absolute().top_0().left_0().size_full().child(surface));

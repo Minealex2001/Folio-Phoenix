@@ -89,12 +89,11 @@ import app.folio.core.dataTotals
 import app.folio.core.tr
 import app.folio.core.trOf
 import app.folio.said
-import java.time.LocalDate
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-internal val LOOKS = mapOf("table" to "table", "list" to "list", "board" to "layout-grid", "calendar" to "calendar", "gallery" to "image", "timeline" to "activity", "chart" to "chart-pie", "dashboard" to "layout-dashboard")
+internal val LOOKS = mapOf("table" to "table", "list" to "list", "board" to "layout-grid", "calendar" to "calendar", "gallery" to "image", "timeline" to "activity", "chart" to "chart-pie", "dashboard" to "layout-dashboard", "form" to "list-checks", "map" to "map-pin")
 
 /** What a row says besides its title. */
 internal fun Data.about(r: DataRow) = props.indices.drop(1).filter { props[it].shown }.mapNotNull { i ->
@@ -119,7 +118,8 @@ fun DataCard(phone: Phone, page: PageState, l: Line) {
         }
         if (d.kind == "chart") ChartOf(phone, page.id, l.id, d.view, "", page.edited, Modifier.padding(14.dp, 0.dp, 14.dp, 14.dp))
         else if (d.kind == "dashboard") Box(Modifier.padding(14.dp, 0.dp, 14.dp, 14.dp)) { Tiles(phone, page.id, l.id, d, "", page.edited, d.tiles.take(1), d.narrow.take(2)) }
-        else for (r in d.rows.take(4)) { Divide(14.dp); RowLine(d, r, null) }
+        else if (d.kind == "map") Box(Modifier.height(190.dp)) { MapOf(d) { phone.go(Place.Data(page.id, l.id, page.writable)) } }
+        else if (d.kind != "form") for (r in d.rows.take(4)) { Divide(14.dp); RowLine(d, r, null) }
     }
 }
 
@@ -188,7 +188,7 @@ fun DataScreen(phone: Phone, at: Place.Data) {
             }
             androidx.compose.animation.AnimatedVisibility(finding) { Box(Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp)) { Seek(find, tr("mobile-search"), focus = true) { find = it } } }
             val kind = d.kind
-            val asks = when { kind == "board" && d.look.group == null -> "editor-db-ui-the-board-groups-rows-by-a-select-pr"; kind == "calendar" && d.look.date == null -> "editor-db-ui-the-calendar-places-rows-by-a-date-p"; kind == "timeline" && d.look.start == null -> "editor-db-ui-the-timeline-needs-a-start-date-prop"; else -> null }
+            val asks = when { kind == "board" && d.look.group == null -> "editor-db-ui-the-board-groups-rows-by-a-select-pr"; kind == "calendar" && d.look.date == null -> "editor-db-ui-the-calendar-places-rows-by-a-date-p"; kind == "timeline" && d.look.start == null -> "editor-db-ui-the-timeline-needs-a-start-date-prop"; kind == "map" && d.look.map == null -> "editor-db-ui-map-needs-a-place"; else -> null }
             androidx.compose.animation.AnimatedContent(d.view to kind, Modifier.weight(1f).padding(top = 12.dp), label = "view") { (_, kind) ->
                 Box(Modifier.fillMaxSize()) {
                     if (asks != null) Column(Modifier.align(Alignment.Center).padding(36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -201,6 +201,8 @@ fun DataScreen(phone: Phone, at: Place.Data) {
                         if (d.tiles.isEmpty()) Text(tr("editor-db-ui-panel-empty"), Modifier.align(Alignment.CenterHorizontally).padding(36.dp), colors.faint)
                         Tiles(phone, at.page, at.block, d, find, read to phone.edits, d.tiles, d.narrow) { view = it }
                     }
+                    else if (kind == "form") d.form?.let { f -> FormOf(phone, at, d, f, writable, { read++; done++; phone.look() }, ::act) }
+                    else if (kind == "map") MapOf(d) { row = it }
                     else if (kind == "chart") Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 4.dp, 16.dp, 110.dp)) { ChartOf(phone, at.page, at.block, d.view, find, read to phone.edits) { touched = it } }
                     else if (d.rows.isEmpty()) Text(tr(if (d.total > 0u) "editor-db-ui-no-rows-match-the-filter-or-search" else "mobile-data-empty"), Modifier.align(Alignment.Center).padding(36.dp), colors.faint)
                     else if (kind == "table") Rows(d, writable, { row = it }, { making = d.look.rowsBy to it }, ::act)
@@ -215,7 +217,7 @@ fun DataScreen(phone: Phone, at: Place.Data) {
                 }
             }
         }
-        if (writable && d?.kind != "dashboard") Btn(tr("mobile-data-new"), Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp), "plus") { making = null to "" }
+        if (writable && d?.kind != "dashboard" && d?.kind != "form") Btn(tr("mobile-data-new"), Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp), "plus") { making = null to "" }
     }
     if (d == null) return
     d.rows.firstOrNull { it.id == row }?.let { r -> RowSheet(phone, at, d, r, writable, { row = null }, { read++; done++; phone.look() }, ::act) }
@@ -344,6 +346,8 @@ private fun Rows(d: Data, writable: Boolean, onRow: (String) -> Unit, onNew: (St
                                     i == 0 -> Text(r.title.ifBlank { tr("mobile-untitled") }, color = colors.strong, maxLines = lines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
                                     d.props[i].kind == "checkbox" -> if (c.on) Glyph("check", d.props[i].name, size = 17.dp, tint = colors.accent)
                                     d.props[i].kind == "select" && c.text.isNotBlank() -> Chip(c.text)
+                                    d.props[i].people && c.text.isNotBlank() -> Someone(c.text)
+                                    d.props[i].kind == "place" && c.text.isNotBlank() -> Row(verticalAlignment = Alignment.CenterVertically) { Glyph("map-pin", null, Modifier.padding(end = 5.dp), 14.dp, colors.accentText); Text(c.text, color = colors.second, maxLines = lines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) }
                                     else -> Text(c.text, color = colors.second, maxLines = lines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                                 }
                             }
@@ -435,21 +439,25 @@ private fun BoardFace(phone: Phone, d: Data, r: DataRow, lane: String, up: Boole
 
 /** A row with all it has, each thing written as what it is. */
 @Composable
-private fun RowSheet(phone: Phone, at: Place.Data, d: Data, r: DataRow, writable: Boolean, onClose: () -> Unit, onFile: () -> Unit, act: (DataAct) -> Unit) = Sheet(onClose) {
+internal fun RowSheet(phone: Phone, at: Place.Data, d: Data, r: DataRow, writable: Boolean, onClose: () -> Unit, onFile: () -> Unit, from: String? = null, act: (DataAct) -> Unit) = Sheet(onClose) {
     Column(Modifier.heightIn(max = 620.dp).verticalScroll(rememberScrollState())) {
         d.props.forEachIndexed { i, p ->
             val c = r.cells[i]
+            // From its page: that already says how it is called.
+            if (i == 0 && from != null) return@forEachIndexed
             if (i > 0) Box(Modifier.height(14.dp))
             if (p.kind == "files") FilesCell(phone, at, r, p, c, writable, onFile, act)
-            else if (writable && p.kind == "relation") RelationCell(phone, at, r, p, c, act)
             else if (!writable || p.computed) Column(Modifier.fillMaxWidth()) {
                 Text(p.name, Modifier.padding(start = 2.dp, bottom = 5.dp), colors.muted, style = MaterialTheme.typography.labelSmall)
-                Text(if (p.kind == "checkbox") tr(if (c.on) "mobile-yes" else "mobile-no") else c.text.ifBlank { "—" }, color = colors.text, style = MaterialTheme.typography.bodyLarge)
+                if (c.links.isNotEmpty()) Flow { for (l in c.links) Chip(l.name.ifBlank { tr("mobile-untitled") }, if (l.page != null || l.way != null) "arrow-up-right" else null, true, l.page?.let { x -> { onClose(); phone.go(Place.Page(x)) } } ?: l.way?.let { x -> { open(phone, x) } }) }
+                else if (p.people && c.text.isNotBlank()) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { for (n in c.list.ifEmpty { listOf(c.text) }) Someone(n) }
+                else Text(if (p.kind == "checkbox") tr(if (c.on) "mobile-yes" else "mobile-no") else c.text.ifBlank { "—" }, color = colors.text, style = MaterialTheme.typography.bodyLarge)
                 if (p.computed && writable) Text(tr("mobile-data-computed"), color = colors.faint, style = MaterialTheme.typography.bodySmall)
-            } else One(phone, r, p, c, act)
+            } else One(phone, at, d, r, p, c, act = act)
         }
-        r.page?.let { id -> Btn(tr("mobile-meet-page"), Modifier.fillMaxWidth().padding(top = 18.dp), "file-text", false) { onClose(); phone.go(Place.Page(id)) } }
-        if (writable) {
+        if (from != null) Btn(tr("mobile-kind-database"), Modifier.fillMaxWidth().padding(top = 18.dp), "table", false) { onClose(); phone.go(at) }
+        else r.page?.let { id -> Btn(tr("mobile-meet-page"), Modifier.fillMaxWidth().padding(top = 18.dp), "file-text", false) { onClose(); phone.go(Place.Page(id)) } }
+        if (writable && from == null) {
             Box(Modifier.height(12.dp))
             val i = d.rows.indexOfFirst { it.id == r.id }
             // Where the rows are in the order they were left.
@@ -459,15 +467,14 @@ private fun RowSheet(phone: Phone, at: Place.Data, d: Data, r: DataRow, writable
             }
             Item(tr("mobile-duplicate"), onClick = { onClose(); act(DataAct.CopyRow(r.id)) }, lead = { Glyph("copy", null, Modifier.padding(end = 12.dp), 18.dp, colors.second) })
         }
-        if (writable) Item(tr("mobile-data-delete"), onClick = { onClose(); act(DataAct.DropRow(r.id)) }, danger = true, lead = { Glyph("trash-2", null, Modifier.padding(end = 12.dp), 18.dp, colors.danger) })
+        if (writable && from == null) Item(tr("mobile-data-delete"), onClick = { onClose(); act(DataAct.DropRow(r.id)) }, danger = true, lead = { Glyph("trash-2", null, Modifier.padding(end = 12.dp), 18.dp, colors.danger) })
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun One(phone: Phone, r: DataRow, p: DataProp, c: DataCell, act: (DataAct) -> Unit) {
+internal fun One(phone: Phone, at: Place.Data, d: Data, r: DataRow, p: DataProp, c: DataCell, now: Boolean = false, act: (DataAct) -> Unit) {
     var more by remember { mutableStateOf(false) }
-    var day by remember { mutableStateOf(false) }
     @Composable fun name() = Text(p.name, Modifier.padding(start = 2.dp, bottom = 7.dp), colors.muted, style = MaterialTheme.typography.labelSmall)
     when (p.kind) {
         "checkbox" -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -488,15 +495,10 @@ private fun One(phone: Phone, r: DataRow, p: DataProp, c: DataCell, act: (DataAc
                 Box(Modifier.padding(top = 10.dp)) { Field(text, tr("mobile-data-option"), focus = true, onDone = { if (text.isNotBlank() && text.trim() !in on) set(text.trim()); more = false }) { text = it } }
             }
         }
-        "date" -> Column(Modifier.fillMaxWidth()) {
-            name()
-            val now = runCatching { LocalDate.parse(c.raw.take(10)) }.getOrNull()
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Chip(if (now != null) dayText("$now") else c.text.ifBlank { tr("mobile-pick-day") }, "calendar", now != null) { day = true }
-                if (c.raw.isNotBlank()) Chip(tr("mobile-remove-date"), "x") { act(DataAct.Text(r.id, p.id, "")) }
-            }
-            if (day) DayPicker(now ?: LocalDate.now(), { day = false }) { day = false; act(DataAct.Text(r.id, p.id, "$it")) }
-        }
+        "date" -> WhenCell(r, p, c, act)
+        "person" -> PersonCell(phone, at.page, d, r, p, c, act)
+        "place" -> PlaceCell(phone, r, p, c, act)
+        "relation" -> RelationCell(phone, at, d, r, p, c, act)
         else -> {
             // Written a moment later, and at once when the sheet goes.
             var text by remember(r.id, p.id) { mutableStateOf(c.raw) }
@@ -504,7 +506,7 @@ private fun One(phone: Phone, r: DataRow, p: DataProp, c: DataCell, act: (DataAc
             LaunchedEffect(c.raw) { if (text == base) { text = c.raw; base = c.raw } }
             val send by rememberUpdatedState(act)
             fun save() { if (text != base) { base = text; send(DataAct.Text(r.id, p.id, text)) } }
-            LaunchedEffect(text) { delay(600); save() }
+            LaunchedEffect(text) { if (!now) delay(600); save() }
             DisposableEffect(Unit) { onDispose { save() } }
             val way = when { c.raw.isBlank() -> null; p.kind == "email" -> "mailto:${c.raw.trim()}"; p.kind == "phone" -> "tel:" + c.raw.filter { it.isDigit() || it == '+' }; p.kind == "url" -> c.raw.trim().let { if ("://" in it || it.startsWith("mailto:")) it else "https://$it" }; else -> null }
             Row(verticalAlignment = Alignment.Bottom) {

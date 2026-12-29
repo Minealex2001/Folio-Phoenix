@@ -115,8 +115,6 @@ struct Copy {
     /// The columns whose result is brought, by data source: Folio cannot work it out.
     fixed: HashSet<(String, String)>,
     emails: HashMap<String, String>,
-    /// The name of whose permission it is.
-    me: Option<String>,
     notes: Tally,
 }
 
@@ -378,7 +376,7 @@ fn agrees(v: &FVal, said: &Value, times: f64) -> bool {
 impl Copy {
     fn read(dir: &Path) -> Result<Copy> {
         let map = |n: &str| -> HashMap<String, String> { json_of(&dir.join(n)).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default() };
-        let mut c = Copy { dir: dir.to_path_buf(), items: HashMap::new(), sources: HashMap::new(), people: map("people.json"), files: map("files.json"), placed: HashMap::new(), shown: HashMap::new(), first: Default::default(), fixed: HashSet::new(), emails: HashMap::new(), me: json_of(&dir.join("me.json")).and_then(|m| m["name"].as_str().map(str::to_string)).filter(|n| !n.is_empty()), notes: Tally::default() };
+        let mut c = Copy { dir: dir.to_path_buf(), items: HashMap::new(), sources: HashMap::new(), people: map("people.json"), files: map("files.json"), placed: HashMap::new(), shown: HashMap::new(), first: Default::default(), fixed: HashSet::new(), emails: HashMap::new(), notes: Tally::default() };
         for (id, u) in json_of(&dir.join("users.json")).as_ref().and_then(Value::as_object).into_iter().flatten() {
             if let Some(e) = u["email"].as_str() {
                 c.emails.insert(id.clone(), e.to_string());

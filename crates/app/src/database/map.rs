@@ -105,12 +105,14 @@ impl DatabaseView {
                 taken.push((x, y));
             }
             let (rid, ri) = (row.id.clone(), p.row);
+            // (its name does not run out of the map)
+            let back = x + NAME_W > w as f32 && x > NAME_W;
             let side = PIN + if over { 4. } else { 0. };
             layer = layer.child(
                 div()
                     .id(SharedString::from(format!("db-pin-{}", row.id)))
                     .absolute()
-                    .left(px(x - side / 2.))
+                    .map(|d| if back { d.right(px(w as f32 - x - side / 2.)).flex_row_reverse() } else { d.left(px(x - side / 2.)) })
                     .top(px(y - side / 2.))
                     .flex()
                     .items_center()

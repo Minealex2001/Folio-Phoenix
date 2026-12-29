@@ -187,7 +187,7 @@ impl DatabaseView {
             }
         }
         if let Some((f, _)) = self.fields.get("date-text") {
-            f.update(cx, |f, cx| f.set_value(&w.iso(), cx));
+            f.update(cx, |f, cx| f.set_value(&w.written(), cx));
         }
     }
 

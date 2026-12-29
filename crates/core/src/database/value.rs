@@ -453,6 +453,11 @@ impl When {
         }
     }
 
+    /// As it is shown where it is written: [`When::parse`] reads it back.
+    pub fn written(self) -> String {
+        self.iso().replace('T', " ").replace('/', " / ")
+    }
+
     /// The last day it takes.
     pub fn last_day(self) -> i64 {
         self.end.unwrap_or(self.at).day()

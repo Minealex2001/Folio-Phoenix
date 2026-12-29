@@ -1113,6 +1113,7 @@ impl Database {
                     Some(Value::Array(a)) => out.extend(a.iter().map(|x| elem_string(x).trim().to_string()).filter(|s| !s.is_empty())),
                     Some(v) => {
                         let s = elem_string(v).trim().to_string();
+                        let s = if p.ty == PropType::Place { super::geo::Place::parse(&s).map(|p| p.label()).unwrap_or(s) } else { s };
                         if !s.is_empty() {
                             out.push(s);
                         }

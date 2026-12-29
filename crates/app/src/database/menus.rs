@@ -133,6 +133,7 @@ impl DatabaseView {
                 let day = value::parse_date(&cur).map(|d| d.day()).unwrap_or_else(|| crate::clock::Clock::now().today());
                 let (y, m, _) = value::civil_from_days(day);
                 self.pick_month = (y, m);
+                let cur = value::When::parse(&cur).map(|w| w.written()).unwrap_or(cur);
                 self.field("date-text", &cur, &tr!("editor-db-ui-date-hint"), true, window, cx);
             }
             Pop::Relation { .. } => {

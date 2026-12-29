@@ -99,7 +99,14 @@ internal fun Days(d: Data, writable: Boolean, onRow: (String) -> Unit, onNew: (S
     val day = LocalDate.parse(text)
     val pager = rememberPagerState(MONTHS) { MONTHS * 2 }
     val first = remember { Locale.getDefault().let { if (it.country.isEmpty()) DayOfWeek.MONDAY else WeekFields.of(it).firstDayOfWeek } }
-    val by = remember(d) { d.rows.groupBy { it.day } }
+    // One that takes several days is in each of them.
+    val by = remember(d) {
+        d.rows.flatMap { r ->
+            val from = r.day?.let(LocalDate::parse) ?: return@flatMap listOf(null to r)
+            val to = r.until?.let(LocalDate::parse) ?: from
+            (0..ChronoUnit.DAYS.between(from, to).coerceIn(0, 366)).map { "${from.plusDays(it)}" to r }
+        }.groupBy({ it.first }, { it.second })
+    }
     val month = base.plusMonths((pager.currentPage - MONTHS).toLong())
     Column {
         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {

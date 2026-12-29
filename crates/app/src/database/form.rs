@@ -172,6 +172,9 @@ impl DatabaseView {
         let (id, view) = (format!("db-form-{}", self.next_id()), self.active().id.clone());
         let f = cx.new(|cx| {
             let mut f = TextArea::new(&id, hint, cx).multiline().bare().max_chars(2000).max_lines(12);
+            if key.ends_with("/title") {
+                f = f.heading();
+            }
             f.set_value(now, cx);
             f
         });

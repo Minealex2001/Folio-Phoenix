@@ -78,7 +78,6 @@ editor-db-ui-property-to-summarize = Propietat que es resumeix
 editor-db-ui-calculation = Càlcul
 editor-db-ui-relates-to = Relaciona amb
 editor-db-ui-this-database = Aquesta base de dades
-editor-db-ui-each-cell-links-to-other-rows-of-thi = Cada cel·la enllaça amb altres files d'aquesta mateixa base de dades (com al Folio anterior).
 editor-db-ui-its-shown-and-edited-as-text-generat = Es mostra i s'edita com a text. Generar el valor amb IA arribarà amb Quill.
 editor-db-ui-filters-in-this-view = Filtres d'aquesta vista
 editor-db-ui-remove-all-filters = Treu tots els filtres

@@ -3349,6 +3349,7 @@ dependencies = [
  "folio-i18n",
  "proptest",
  "quick-xml 0.42.0",
+ "regex-lite",
  "serde",
  "serde_json",
  "tempfile",

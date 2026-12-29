@@ -125,5 +125,24 @@ crean y se cambian en Folio igual, en el ordenador, en la web y en Android, y sa
    pestaña. Se llevan de sitio por su nombre y se ensanchan por el borde. En el teléfono, una debajo de otra; al tocarla se abre entera.
 
 De Notion se traen por la API (`GET /v1/views/{id}`, <https://developers.notion.com/reference/retrieve-a-view>) la configuración de cada vista y las filas de
-sus «dashboards». No vienen: mapas y formularios, y los paneles que mezclan tablas distintas (cada vista queda en su tabla). El alto fijo de una fila de
+sus «dashboards». No vienen: los paneles que mezclan tablas distintas (cada vista queda en su tabla). El alto fijo de una fila de
 Notion no se usa: cada vista mide lo que enseña.
+
+## Lo que Notion tenía y Folio no (2026-12-29)
+
+El dueño: «si se importa bien y añadiendo todas esas funciones que tiene Notion que nosotros no tenemos». Todo es de Folio, no de la importación: se crea y
+se cambia aquí igual, en el ordenador, en la web y en Android, y sale al exportar y al publicar.
+
+1. **Relaciones entre tablas** (`around.rs`, `folio_store::related`): una propiedad apunta a otra base de datos de la libreta y, si se quiere, se ve en las
+   dos. Lo escrito en un lado llega solo al otro, también con la otra página cerrada. Una base de datos a la que se apunta tiene su `syncGroupId`.
+2. **Resúmenes** (`rollup.rs`) de la tabla relacionada, con todos los cálculos de Notion, y **fórmulas** (`formula/`) con el idioma de Notion
+   (<https://www.notion.com/help/formula-syntax>): listas, `let`, `map`, `filter`, fechas y texto con formato; saltan por las relaciones.
+3. **La página de una fila** (`rowOf` en la página) enseña su fila de verdad bajo el título: lo que se cambia ahí cambia en la tabla.
+4. **Fechas** con hora y con fin en una sola propiedad (`value::When`); el calendario las ocupa enteras.
+5. **Personas** («Yo» en un filtro), **lugares** (`geo.rs`), **creada, cambiada, por quién** e **identificador** (`stamp.rs`).
+6. **Filtros** (`filter.rs`): los de Notion, con momentos («hace una semana», «esta semana»), personas, filas relacionadas y «alguno, todos, ninguno».
+7. **Formulario** (`form.rs`) y **mapa** (`map.rs`, con las costas de Natural Earth, dominio público, dentro de Folio: sin internet), vistas nuevas.
+8. **Colores de letra** y de fondo, en el texto y en el bloque.
+
+Sin venir de Notion, porque su API no lo da: lo que hace un botón, los bloques a medida de otras aplicaciones y los archivos que dice no tener. Se dice, con
+un enlace a Notion. En los ZIP, además, Notion deja fuera las vistas y los filtros.
