@@ -152,3 +152,18 @@ teléfono. Sin probar en un teléfono y sin compilar todavía para arm64 (lo hac
 - `VoiceInteractionService` solo sustituye al reconocedor del teléfono en Android 10 y 11; desde 12 sería la vía para escuchar tras reiniciar sin tocar nada.
 - **Probado** en el ordenador: el bucle con un micrófono de mentira (`OyeTest`), la ficha (`Pictures.assistant_oye`), la ventana (`Pictures.assistant`) y la pregunta antes de
   enviar (`Pictures.assistant_unsure`, `quill_web.rs`).
+
+## Mejoras pedidas (dueño, 2026-12-29, tras usarlo; sin empezar)
+
+- **En qué libretas mira:** a elegir, como en los widgets, entre la última abierta y todas. Preguntó a qué hora era su primera clase y contestó que no había nada: estaba en
+  otra libreta. Hoy el ordenador solo mira la abierta (`Pill::notebook`). Cambia, para el asistente, lo decidido el 2026-12-10 («Quill no cruza datos entre libretas»): decir de qué
+  libreta sale cada cosa y respetar en cada una sus permisos y sus proveedores aceptados. Una con contraseña y cerrada no se puede leer: decirlo, en vez de «no he encontrado nada».
+- **Que solo conteste a su dueño:** aprender su voz al encender «Oye Quill» y no abrirse con la de otros. Ya hay huellas de voz para las reuniones (`crates/meeting/src/voices.rs`);
+  falta medir si bastan con una frase tan corta. Sería comodidad, no seguridad: una grabación puede engañarla.
+- **Escuchar sin el aviso fijo en Android:** mirar cómo lo hacen otros asistentes y qué permite Android a uno que no viene con el teléfono, con la documentación oficial. Hoy el aviso es
+  el del servicio en primer plano (`OyeService`).
+- **Se cierra con demasiada facilidad:**
+  - Android: cualquier toque fuera de la píldora la cierra (`ui/Assistant.kt`, el fondo entero), también el que se da para que no se apague la pantalla; y si se apaga, `onStop`
+    la cierra. Nada mantiene la pantalla encendida mientras Quill escucha, piensa o contesta.
+  - Ordenador: se cierra en cuanto otra ventana tiene el foco (`view.rs`, `observe_window_activation`), aunque esté pensando o contestando.
+- **Windows, fallo a la vista:** alrededor de la píldora se ve el rectángulo de su ventana, más claro que lo de detrás y con sombra en los bordes. Tendría que ser transparente.
