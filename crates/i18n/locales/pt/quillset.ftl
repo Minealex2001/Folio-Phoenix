@@ -774,5 +774,5 @@ quillset-learn-of-notes-meetings = Suas notas e reuniões
 quillset-learn-of-chats = Seus chats
 quillset-learn-of-notes = Suas notas
 quillset-learn-of-meetings = Suas reuniões
-quillset-cloud-sent-learn = Para aprender, Quill vai enviar sozinho, cada vez que mudar: { $what } deste caderno. Também o dos últimos três dias e o que já lembra. Gasta da sua conta.
+quillset-cloud-sent-learn = Para aprender, Quill envia por conta própria o que muda. { $what } deste caderno, também o dos últimos três dias, e o que já lembra. Gasta da sua conta.
 quillset-cloud-sent-import = São enviados o texto que você colou e o que Quill já lembra.

@@ -1218,11 +1218,20 @@ class Pictures {
     /** The memory with a model that is not in the phone: nothing is sent until the person says yes, for this notebook. */
     @Test
     fun quillLearns() {
+        Keys.begin()
         val app = screen.activity.application as FolioPhone
         val phone = ViewModelProvider(screen.activity)[Phone::class.java]
         rest(2000)
-        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it); app.folio.quillUse("mistral", null, "mistral-small-latest", java.util.UUID.randomUUID().toString()) } } }
+        val nb = runBlocking { withContext(app.calls) { app.folio.createNotebook("Casa").also { fill(it) } } }
         fun learns() = runBlocking { withContext(app.calls) { nb.quillLearns() } }
+        screen.runOnUiThread { phone.likes.theme("dark"); phone.opened(nb); phone.go(Place.QuillTasks) }
+        rest(1500)
+        screen.onNodeWithText(tr("quillset-task-memory")).performClick()
+        rest(1200)
+        screen.onNodeWithText(tr("quillui-memory-learns-needs-far")).assertExists()
+        snap("learn-nobody")
+        screen.runOnUiThread { phone.goBack() }
+        runBlocking { withContext(app.calls) { app.folio.quillUse("mistral", null, "mistral-small-latest", java.util.UUID.randomUUID().toString()) } }
         for (t in listOf("dark", "light")) {
             theme = "$t-"
             screen.runOnUiThread { phone.likes.theme(t); phone.opened(nb); phone.go(Place.QuillMemory) }
@@ -1254,6 +1263,8 @@ class Pictures {
             screen.onNodeWithText(tr("quillset-consent-then-learn")).performClick()
             rest(1200)
             assertTrue(learns().pages)
+            screen.runOnUiThread { phone.goBack() }
+            rest(900)
             runBlocking { withContext(app.calls) { nb.setQuillLearns(false, false, false); app.folio.setQuillTask("memory", TaskPick.Same); nb.setQuillLearns(true, true, true) } }
         }
     }

@@ -774,5 +774,5 @@ quillset-learn-of-notes-meetings = Zure oharrak eta bilerak
 quillset-learn-of-chats = Zure txatak
 quillset-learn-of-notes = Zure oharrak
 quillset-learn-of-meetings = Zure bilerak
-quillset-cloud-sent-learn = Ikasteko, Quillek bere kabuz bidaliko du koaderno honetakoa, aldatzen den bakoitzean: { $what }. Azken hiru egunetakoa eta jada gogoratzen duena ere bai. Zure kontutik gastatzen du.
+quillset-cloud-sent-learn = Ikasteko, Quillek bere kabuz bidaltzen du aldatzen dena. { $what } koaderno honetan, azken hiru egunetakoa ere bai, eta jada gogoratzen duena. Zure kontutik gastatzen du.
 quillset-cloud-sent-import = Itsatsi duzun testua eta Quillek jada gogoratzen duena bidaltzen dira.
