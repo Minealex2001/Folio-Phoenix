@@ -2572,8 +2572,8 @@ class Pictures {
         rest()
         assertEquals("that notebook is the one that opens", far, started.single().getStringExtra(Reminders.NOTEBOOK))
         // Some that it could not look at.
-        fun shut(why: ShutWhy, name: String) = QuillShut(far, name, why)
-        val t = a.turn!!.copy(shut = listOf(shut(ShutWhy.PASSWORD, "Diario"), shut(ShutWhy.PROVIDER, "Trabajo"), shut(ShutWhy.FAILED, "Vieja")))
+        fun shut(name: String, why: ShutWhy) = QuillShut(far, name, why)
+        val t = a.turn!!.copy(shut = listOf(shut("Diario", ShutWhy.PASSWORD), shut("Trabajo", ShutWhy.PROVIDER), shut("Vieja", ShutWhy.FAILED)))
         screen.runOnUiThread { a.talk.turns[a.talk.turns.lastIndex] = t }
         rest()
         live(life, Mode.Rest)
