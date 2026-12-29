@@ -24,6 +24,14 @@ data-impex-n-evernote = { $count ->
         [one] Llegit d'Evernote: { $count } nota.
        *[other] Llegit d'Evernote: { $count } notes.
     }
+data-impex-n-keep = { $count ->
+        [one] Llegit de Google Keep: { $count } nota.
+       *[other] Llegit de Google Keep: { $count } notes.
+    }
+data-impex-n-trello = { $count ->
+        [one] Llegit de Trello: { $count } tauler.
+       *[other] Llegit de Trello: { $count } taulers.
+    }
 data-impex-n-sections = { $count ->
         [one] { $count } secció nova.
        *[other] { $count } seccions noves.
@@ -195,6 +203,18 @@ data-impex-onenote-note = OneNote només ho ofereix als comptes personals de One
 data-impex-evernote-step-1 = A l'Evernote d'escriptori, obre la llista de llibretes.
 data-impex-evernote-step-2 = Menú «…» d'una llibreta › «Exportar libreta…» › ENEX.
 data-impex-evernote-step-3 = Tria aquí el fitxer. En pots triar més d'un.
+data-impex-from-word = .docx, també de Google Docs
+data-impex-from-keep = La baixada de Google Takeout
+data-impex-from-trello = Taulers exportats (.json)
+data-impex-word-step-1 = De Word, el document tal com és (.docx). Un .doc antic, desa’l abans com a .docx.
+data-impex-word-step-2 = De Google Docs: Fitxer › Baixa › Microsoft Word (.docx).
+data-impex-word-step-3 = Tria aquí els documents, o un ZIP amb més d’un.
+data-impex-keep-step-1 = A takeout.google.com, deixa marcat només Keep i prem «Pas següent».
+data-impex-keep-step-2 = Crea l’exportació. Google t’avisa per correu quan està a punt: baixa el ZIP.
+data-impex-keep-step-3 = Tria’l aquí, sense descomprimir.
+data-impex-trello-step-1 = A Trello, obre el tauler i el seu menú «…».
+data-impex-trello-step-2 = «Imprimir, exportar i compartir» › exportar com a JSON. Desa el fitxer.
+data-impex-trello-step-3 = Tria’l aquí: més d’un alhora, o el ZIP d’un espai de treball sencer.
 data-impex-obsidian-step-1 = La volta és una carpeta del teu equip: la que té a dins «.obsidian».
 data-impex-obsidian-step-2 = Tria-la aquí.
 data-impex-notion-how = Com ho portem?

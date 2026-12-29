@@ -82,7 +82,7 @@ macro_rules! service_logos {
     };
 }
 
-service_logos!("jira", "github", "github-light", "gitlab", "trello", "youtrack", "slack", "teams", "discord", "spotify", "google", "microsoft", "notion", "onenote", "evernote", "obsidian");
+service_logos!("jira", "github", "github-light", "gitlab", "trello", "youtrack", "slack", "teams", "discord", "spotify", "google", "microsoft", "notion", "onenote", "evernote", "obsidian", "word", "keep");
 
 /// The tile of a service with its logo; `None` if there is none.
 pub fn service_tile(t: &crate::Tokens, id: &str, size: gpui::Pixels) -> Option<gpui::Div> {

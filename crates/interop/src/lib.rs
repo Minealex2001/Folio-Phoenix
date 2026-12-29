@@ -46,6 +46,11 @@ pub mod notion_api;
 pub mod notion_text;
 mod obsidian;
 mod evernote;
+mod keep;
+mod omml;
+mod others;
+mod trello;
+mod word;
 #[cfg_attr(target_arch = "wasm32", path = "onenote_web.rs")]
 pub mod onenote;
 pub mod task_block;
@@ -222,7 +227,7 @@ impl Tally {
 
 /// Whether a file goes into an open notebook as a page. Anything else is a notebook of its own.
 pub fn loose_page(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(_, e)| ["md", "markdown", "txt", "html", "htm", "csv", "canvas"].contains(&e.to_ascii_lowercase().as_str()))
+    name.rsplit_once('.').is_some_and(|(_, e)| ["md", "markdown", "txt", "html", "htm", "csv", "canvas", "docx", "docm", "dotx"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// Log what a conversion could not carry over: kind and count (never the examples, they are page or file names).
@@ -257,3 +262,5 @@ pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
 mod tests;
 #[cfg(test)]
 mod obsidian_tests;
+#[cfg(test)]
+mod others_tests;

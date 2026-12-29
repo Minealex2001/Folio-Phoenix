@@ -24,6 +24,14 @@ data-impex-n-evernote = { $count ->
         [one] Evernote-tik irakurrita: ohar { $count }.
        *[other] Evernote-tik irakurrita: { $count } ohar.
     }
+data-impex-n-keep = { $count ->
+        [one] Google Keep-etik irakurrita: ohar { $count }.
+       *[other] Google Keep-etik irakurrita: { $count } ohar.
+    }
+data-impex-n-trello = { $count ->
+        [one] Trellotik irakurrita: arbela { $count }.
+       *[other] Trellotik irakurrita: { $count } arbel.
+    }
 data-impex-n-sections = { $count ->
         [one] Atal berri { $count }.
        *[other] { $count } atal berri.
@@ -195,6 +203,18 @@ data-impex-onenote-note = OneNotek OneDriveko kontu pertsonaletan bakarrik eskai
 data-impex-evernote-step-1 = Ordenagailurako Evernoten, ireki koadernoen zerrenda.
 data-impex-evernote-step-2 = Koaderno baten «…» menua › «Exportar libreta…» › ENEX.
 data-impex-evernote-step-3 = Aukeratu hemen fitxategia. Bat baino gehiago aukera ditzakezu.
+data-impex-from-word = .docx, Google Docs-ekoak ere bai
+data-impex-from-keep = Google Takeout-en deskarga
+data-impex-from-trello = Esportatutako arbelak (.json)
+data-impex-word-step-1 = Wordetik, dokumentua dagoen bezala (.docx). .doc zahar bat, gorde lehenago .docx gisa.
+data-impex-word-step-2 = Google Docs-etik: Fitxategia › Deskargatu › Microsoft Word (.docx).
+data-impex-word-step-3 = Aukeratu hemen dokumentuak, edo batzuk dituen ZIP bat.
+data-impex-keep-step-1 = takeout.google.com helbidean, utzi Keep bakarrik markatuta eta sakatu «Hurrengo urratsa».
+data-impex-keep-step-2 = Sortu esportazioa. Googlek posta bidez abisatuko dizu prest dagoenean: deskargatu ZIPa.
+data-impex-keep-step-3 = Aukeratu hemen, deskonprimitu gabe.
+data-impex-trello-step-1 = Trellon, ireki arbela eta bere «…» menua.
+data-impex-trello-step-2 = «Inprimatu, esportatu eta partekatu» › esportatu JSON gisa. Gorde fitxategia.
+data-impex-trello-step-3 = Aukeratu hemen: hainbat aldi berean, edo lan-eremu oso baten ZIPa.
 data-impex-obsidian-step-1 = Biltegia zure ordenagailuko karpeta bat da: barruan «.obsidian» duena.
 data-impex-obsidian-step-2 = Aukeratu hemen.
 data-impex-notion-how = Nola ekarriko dugu?

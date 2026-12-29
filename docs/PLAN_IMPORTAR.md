@@ -7,10 +7,10 @@ Pedido por el dueño el 2026-12-28: mejorar Notion, «el más usado», y poder i
 | 1 | ZIP «Markdown y CSV» de Notion, sin las pérdidas que tenía | Hecho (2026-12-28) |
 | 2 | ZIP en HTML de Notion | Hecho (2026-12-28), comprobado con la exportación real del dueño; es el que recomienda Folio |
 | 3 | Evernote (`.enex`) | Hecho (2026-12-28); sin probar con una exportación real |
-| 4 | Conectar con Notion por su API, sin ZIP | Hecho (2026-12-28); probado contra un Notion de mentira, sin cuenta real |
-| 5 | Word (`.docx`, también Google Docs), Google Keep (Takeout), Trello (JSON) | Sin hacer |
+| 4 | Conectar con Notion por su API, sin ZIP | Hecho (2026-12-28); probado con el Notion del dueño (2026-12-29) |
+| 5 | Word (`.docx`, también Google Docs), Google Keep (Takeout), Trello (JSON) | Hecho (2026-12-29); Word, con documentos reales de otros; Keep, Trello y Google Docs, sin una exportación real |
 | 6 | Logseq y Roam | Sin hacer |
-| — | «¿De dónde vienes?»: pantalla con cada aplicación y cómo exportar de ella; Notas de Apple, Bear y Craft salen en Markdown y necesitan solo la guía | Hecha (2026-12-28) para Notion, OneNote, Evernote y Obsidian; las guías de Notas de Apple, Bear y Craft, sin hacer |
+| — | «¿De dónde vienes?»: pantalla con cada aplicación y cómo exportar de ella; Notas de Apple, Bear y Craft salen en Markdown y necesitan solo la guía | Hecha (2026-12-28) para Notion, OneNote, Evernote y Obsidian; Word, Keep y Trello (2026-12-29); las guías de Notas de Apple, Bear y Craft, sin hacer |
 
 ## 1. El ZIP de Markdown (hecho)
 
@@ -81,3 +81,31 @@ Lo que se perdía en la prueba del dueño, y qué se hizo:
   hecha ahí nace con ese enlace (`View::defaults`).
 - **Imágenes en columnas**: se quedan en su columna. **De otras webs** (y portadas): se traen al copiar; de las que ya no están, se dice.
 - Lo que Notion no da y sigue sin venir: gráficos (queda un enlace a la tabla), Gist, Loom y objetos de otras aplicaciones, y los filtros que su API no cuenta.
+
+## 5. Word, Google Keep y Trello (hecho, 2026-12-29)
+
+`crates/interop/src/others.rs` reconoce cada cosa por lo que lleva dentro, nunca por el nombre. Probado con muestras hechas a mano
+(`others_tests.rs`). Sin una exportación real de Keep ni de Trello, ni un `.docx` descargado de Google Docs.
+
+**Word** (`word.rs`, ecuaciones en `omml.rs`; formato ECMA-376). `.docx`, `.docm` y `.dotx`; el `.doc` antiguo no se lee y se dice. Comprobado además con
+unos 50 documentos de las pruebas de bibliotecas públicas, y con lo que escriben Pandoc y LibreOffice.
+
+- Un documento, una página. El título es el del estilo «Título»; si no, el nombre del fichero.
+- Títulos, listas, casillas, código, citas, tablas, imágenes, resaltados, enlaces, notas al pie, comentarios, índice y ecuaciones. Las fechas, del documento.
+- Los cambios sin aceptar entran como aceptados. No se conservan encabezados, pies, colores ni gráficos; los dibujos EMF, WMF y TIFF quedan como archivo.
+- Junto a notas en Markdown (Obsidian, Notion), un `.docx` sigue siendo un archivo adjunto de ellas, no una página.
+- Google Docs: Archivo › Descargar › Word (<https://support.google.com/docs/answer/49114>).
+
+**Google Keep** (`keep.rs`). El ZIP de Takeout (<https://support.google.com/keep/answer/10017039>), una carpeta o los `.json` sueltos. Google no publica el formato:
+los campos son los que lee el importador de Obsidian.
+
+- Una nota, una página: primero las fijadas y después las últimas editadas. Las archivadas, en la carpeta «Archivadas». La papelera no se importa.
+- Listas como casillas, etiquetas, imágenes, audio, enlaces y fechas. Sin título, la primera línea. Los colores se pierden.
+- Si en el Takeout también hay documentos de Word, vienen; el resto del ZIP no se toca.
+
+**Trello** (`trello.rs`). El JSON del tablero (<https://support.atlassian.com/trello/docs/exporting-data-from-trello/>), o el ZIP del espacio de trabajo (Premium).
+
+- Un tablero, una página con su tablero de Folio; cada lista, una columna; cada tarjeta, una tarea con su fecha, etiquetas, subtareas, descripción, campos y comentarios.
+- Lo archivado va a una columna oculta, «Archivadas». Una lista que se llama «Hecho», «En proceso»… en cualquiera de los seis idiomas usa la columna de Folio con ese sentido.
+- Una tarea de Folio tiene un solo responsable: los demás, en la descripción. Los archivos subidos a Trello quedan como enlaces: el JSON no los trae.
+- Trello solo exporta las últimas 1.000 acciones: en un tablero grande faltarán comentarios antiguos.

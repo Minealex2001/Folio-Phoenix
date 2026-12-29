@@ -24,6 +24,14 @@ data-impex-n-evernote = { $count ->
         [one] Leído de Evernote: { $count } nota.
        *[other] Leído de Evernote: { $count } notas.
     }
+data-impex-n-keep = { $count ->
+        [one] Leído de Google Keep: { $count } nota.
+       *[other] Leído de Google Keep: { $count } notas.
+    }
+data-impex-n-trello = { $count ->
+        [one] Leído de Trello: { $count } tablero.
+       *[other] Leído de Trello: { $count } tableros.
+    }
 data-impex-n-sections = { $count ->
         [one] { $count } sección nueva.
        *[other] { $count } secciones nuevas.
@@ -195,6 +203,18 @@ data-impex-onenote-note = OneNote solo lo ofrece en las cuentas personales de On
 data-impex-evernote-step-1 = En Evernote para ordenador, abre la lista de libretas.
 data-impex-evernote-step-2 = Menú «…» de una libreta › «Exportar libreta…» › ENEX.
 data-impex-evernote-step-3 = Elige aquí el archivo. Puedes elegir varios.
+data-impex-from-word = .docx, también de Google Docs
+data-impex-from-keep = La descarga de Google Takeout
+data-impex-from-trello = Tableros exportados (.json)
+data-impex-word-step-1 = De Word, el documento tal cual (.docx). Uno .doc antiguo, guárdalo antes como .docx.
+data-impex-word-step-2 = De Google Docs: Archivo › Descargar › Microsoft Word (.docx).
+data-impex-word-step-3 = Elige aquí los documentos, o un ZIP con varios.
+data-impex-keep-step-1 = En takeout.google.com, deja marcado solo Keep y pulsa «Siguiente paso».
+data-impex-keep-step-2 = Crea la exportación. Google te avisa por correo cuando está lista: descarga el ZIP.
+data-impex-keep-step-3 = Elígelo aquí, sin descomprimir.
+data-impex-trello-step-1 = En Trello, abre el tablero y su menú «…».
+data-impex-trello-step-2 = «Imprimir, exportar y compartir» › exportar como JSON. Guarda el archivo.
+data-impex-trello-step-3 = Elígelo aquí: varios a la vez, o el ZIP de un espacio de trabajo entero.
 data-impex-obsidian-step-1 = La bóveda es una carpeta de tu equipo: la que tiene dentro «.obsidian».
 data-impex-obsidian-step-2 = Elígela aquí.
 data-impex-notion-how = ¿Cómo lo traemos?

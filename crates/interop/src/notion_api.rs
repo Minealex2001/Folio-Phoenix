@@ -737,7 +737,7 @@ impl Copy {
         }
         t.active_view_id = t.views.first().map(|v| v.id.clone());
         for id in self.shown.get(ds).map(|s| s.1.clone()).unwrap_or_default() {
-            let about = self.about(&id, ds, &s["source"], &cols);
+            let about = self.about(&id, &s["source"], &cols);
             for (n, v) in views_of(self, &id, false).iter().enumerate() {
                 let Some(mut v) = self.view(v, &cols) else { continue };
                 v.id = format!("v_{id}_{}", n + 1);
@@ -757,7 +757,7 @@ impl Copy {
     /// In the page of a row, a linked database shows what is of that row (the tasks of a project), and Notion does not say
     /// so in the filter: it is the column that points at the table of the page, if there is only one. With that column
     /// empty in every row there is nothing to tell by, and all are shown.
-    fn about(&self, id: &str, ds: &str, source: &Value, cols: &[Col]) -> Option<Condition> {
+    fn about(&self, id: &str, source: &Value, cols: &[Col]) -> Option<Condition> {
         let page = self.items[id].parent.clone()?;
         let row = self.items[&page].row.as_ref()?;
         let of = row["parent"]["data_source_id"].as_str().map(plain_id).or_else(|| {

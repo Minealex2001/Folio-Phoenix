@@ -157,8 +157,8 @@ struct Incoming {
     name: String,
 }
 
-/// `20070120T174209Z` as milliseconds since 1970 (UTC).
-fn when(s: &str) -> Option<i64> {
+/// `20070120T174209Z` (or `2007-01-20T17:42:09.000Z`) as milliseconds since 1970 (UTC).
+pub(crate) fn when(s: &str) -> Option<i64> {
     let d: Vec<i64> = s.trim().bytes().filter(u8::is_ascii_digit).map(|b| i64::from(b - b'0')).collect();
     let n = |a: usize, b: usize| d.get(a..b).map(|x| x.iter().fold(0, |t, v| t * 10 + v));
     let (y, m, day) = (n(0, 4)?, n(4, 6)?, n(6, 8)?);
@@ -897,10 +897,21 @@ impl Body<'_> {
     }
 }
 
-fn stamp(ms: i64, zone: &str, day_only: bool) -> String {
+/// An instant as a task's date.
+pub(crate) fn stamp(ms: i64, zone: &str, day_only: bool) -> String {
     let w = local(ms, zone);
     let day = folio_core::calendar::date::iso(w.day);
     if day_only { day } else { format!("{day}T{:02}:{:02}", w.min / 60, w.min % 60) }
+}
+
+/// A piece of simple XHTML (Google Keep's formatted text) as the importer reads it: block after block.
+pub(crate) fn html_markers(html: &str) -> String {
+    let (nodes, _) = tree(&html.replace("<br>", "<br/>"));
+    let mut n = Note::default();
+    let mut b = Body { out: String::new(), line: Vec::new(), todo: None, note: &mut n, linked: false, lost: Tally::default(), title: "" };
+    b.walk(&nodes, &Ctx::default());
+    b.flush(&Ctx::default());
+    b.out
 }
 
 /// A link of Evernote to a note, in the app or on its web.

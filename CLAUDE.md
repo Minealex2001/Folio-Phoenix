@@ -749,7 +749,7 @@ Sin verificar o verde:
   (`impex_ui/from.rs`). «Conectar con Notion» (opción aparte; `connect/src/notion.rs` copia el espacio en `<datos>/importing/notion`, `interop/src/notion_api.rs`
   hace la libreta, `impex_ui/notion.rs`): el permiso, en el llavero solo mientras dura; se corta y sigue. Probado con el Notion del dueño (2026-12-29); pruebas con
   `FOLIO_TEST_NOTION=http://127.0.0.1:<puerto>` (debug). **Una tabla en varios sitios** (las vinculadas de Notion): bloques `database` con el mismo `syncGroupId` y, los vinculados, su `dbPlace`; léela siempre con `Database::parse_in(texto, place_in(&extra))`. Todos los pasos de importar y exportar comparten marco (dueño, 2026-12-28): `impex_ui/frame.rs`
-  (paisaje con «de dónde ⋯ Folio», título grande) y `ended.rs` (el final: cifras, y plegado lo que cambió o se quedó fuera); un paso nuevo entra en `rank` y `before`. Siguen: Word, Keep, Trello, Logseq y Roam.
+  (paisaje con «de dónde ⋯ Folio», título grande) y `ended.rs` (el final: cifras, y plegado lo que cambió o se quedó fuera); un paso nuevo entra en `rank` y `before`. Word (`word.rs`, `omml.rs`), Google Keep (`keep.rs`) y Trello (`trello.rs`), hechos (2026-12-29); los reconoce `others.rs` por su contenido. Keep, Trello y Google Docs, sin una exportación real. Siguen: Logseq y Roam.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);

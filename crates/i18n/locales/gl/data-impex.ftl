@@ -24,6 +24,14 @@ data-impex-n-evernote = { $count ->
         [one] Lido de Evernote: { $count } nota.
        *[other] Lido de Evernote: { $count } notas.
     }
+data-impex-n-keep = { $count ->
+        [one] Lido de Google Keep: { $count } nota.
+       *[other] Lido de Google Keep: { $count } notas.
+    }
+data-impex-n-trello = { $count ->
+        [one] Lido de Trello: { $count } taboleiro.
+       *[other] Lido de Trello: { $count } taboleiros.
+    }
 data-impex-n-sections = { $count ->
         [one] { $count } sección nova.
        *[other] { $count } seccións novas.
@@ -195,6 +203,18 @@ data-impex-onenote-note = OneNote só o ofrece nas contas persoais de OneDrive.
 data-impex-evernote-step-1 = En Evernote para ordenador, abre a lista de libretas.
 data-impex-evernote-step-2 = Menú «…» dunha libreta › «Exportar libreta…» › ENEX.
 data-impex-evernote-step-3 = Escolle aquí o ficheiro. Podes escoller varios.
+data-impex-from-word = .docx, tamén de Google Docs
+data-impex-from-keep = A descarga de Google Takeout
+data-impex-from-trello = Taboleiros exportados (.json)
+data-impex-word-step-1 = De Word, o documento tal cal (.docx). Un .doc antigo, gárdao antes como .docx.
+data-impex-word-step-2 = De Google Docs: Ficheiro › Descargar › Microsoft Word (.docx).
+data-impex-word-step-3 = Escolle aquí os documentos, ou un ZIP con varios.
+data-impex-keep-step-1 = En takeout.google.com, deixa marcado só Keep e preme «Seguinte paso».
+data-impex-keep-step-2 = Crea a exportación. Google avísate por correo cando está lista: descarga o ZIP.
+data-impex-keep-step-3 = Escólleo aquí, sen descomprimir.
+data-impex-trello-step-1 = En Trello, abre o taboleiro e o seu menú «…».
+data-impex-trello-step-2 = «Imprimir, exportar e compartir» › exportar como JSON. Garda o ficheiro.
+data-impex-trello-step-3 = Escólleo aquí: varios á vez, ou o ZIP dun espazo de traballo enteiro.
 data-impex-obsidian-step-1 = A bóveda é un cartafol do teu equipo: o que ten dentro «.obsidian».
 data-impex-obsidian-step-2 = Escóllea aquí.
 data-impex-notion-how = Como o traemos?

@@ -7,3 +7,4 @@ cambiarlos: `img("services/<id>.png")`, a todo color. `github-light` es el mismo
 
 Las de importar (2026-12-28), también de 56 px: `notion`, del mismo paquete; `evernote`, de «Simple Icons» (CC0-1.0); `onenote` y `obsidian`, de «selfh.st icons»
 (<https://selfh.st/icons/>, CC-BY-4.0, que pide citar el origen: es esta línea).
+El 2026-12-29, iguales: `keep` (el de Google Keep), de «SVG Logos», y `word`, de «selfh.st icons».
