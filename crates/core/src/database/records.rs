@@ -32,9 +32,18 @@ fn time_of(s: &str) -> Option<i64> {
 }
 
 /// A date as Notion writes it ("December 1, 2026", "1 de diciembre de 2026", either with a
-/// time; a range "A → B" gives its start), or ISO, as `YYYY-MM-DD[THH:MM]`.
+/// time; a range "A → B" is one too), or ISO, as `YYYY-MM-DD[THH:MM]`.
 pub fn parse_human_date(s: &str) -> Option<String> {
-    let s = s.split('→').next()?.trim();
+    if let Some((a, b)) = s.split_once('→') {
+        let a = parse_human_date(a)?;
+        // («10:00 → 11:30», of the same day)
+        let same = || time_of(b).map(|m| format!("{}T{:02}:{:02}", &a[..10], m / 60, m % 60));
+        return Some(match parse_human_date(b).or_else(same) {
+            Some(b) => super::value::When::parse(&format!("{a}/{b}")).map(super::value::When::iso).unwrap_or(a),
+            None => a,
+        });
+    }
+    let s = s.trim();
     if s.is_empty() {
         return None;
     }
@@ -200,7 +209,7 @@ mod tests {
         assert_eq!(parse_human_date("1 de diciembre de 2026").as_deref(), Some("2026-12-01"));
         assert_eq!(parse_human_date("December 1, 2026 3:05 PM").as_deref(), Some("2026-12-01T15:05"));
         assert_eq!(parse_human_date("2026-03-04").as_deref(), Some("2026-03-04"));
-        assert_eq!(parse_human_date("March 2, 2026 → March 5, 2026").as_deref(), Some("2026-03-02"));
+        assert_eq!(parse_human_date("March 2, 2026 → March 5, 2026").as_deref(), Some("2026-03-02/2026-03-05"));
         assert_eq!(parse_human_date("hola"), None);
         assert_eq!(parse_human_date("12"), None);
     }

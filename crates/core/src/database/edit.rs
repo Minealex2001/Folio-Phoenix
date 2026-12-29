@@ -70,7 +70,7 @@ impl Database {
     /// Set a cell (stored the way its property keeps values). Computed properties are not set.
     pub fn set_value(&mut self, row: &str, prop: &str, v: Value) -> bool {
         let Some(p) = self.property(prop) else { return false };
-        if p.ty.is_computed() {
+        if p.ty.is_fixed() {
             return false;
         }
         let v = sanitize(p, Some(&v));
@@ -78,6 +78,15 @@ impl Database {
         let cur = self.rows[i].values.get(prop);
         if cur == Some(&v) {
             return false;
+        }
+        // The other side of a relation with the database itself.
+        let back = p.back_relation.clone().filter(|b| b != prop && p.ty == PropType::Relation && matches!(p.relation_target.as_deref(), None | Some("" | super::around::LOCAL)));
+        if let Some(back) = back {
+            let had = cur.map(list_of).unwrap_or_default();
+            let has = list_of(&v);
+            for (id, on) in had.iter().filter(|x| !has.contains(x)).map(|x| (x, false)).chain(has.iter().filter(|x| !had.contains(x)).map(|x| (x, true))) {
+                self.link(id, &back, row, on);
+            }
         }
         self.rows[i].values.insert(prop.to_string(), v);
         true
@@ -95,8 +104,11 @@ impl Database {
                 v.visible.push(id.clone());
             }
         }
-        if ty == PropType::Rollup {
-            self.default_rollup(&id);
+        match ty {
+            PropType::Rollup => self.default_rollup(&id),
+            PropType::Relation => self.properties.last_mut().into_iter().for_each(|p| p.relation_target = Some(super::around::LOCAL.into())),
+            PropType::Id => self.number_rows(),
+            _ => {}
         }
         id
     }
@@ -142,6 +154,7 @@ impl Database {
             clear(&mut v.chart.x);
             clear(&mut v.chart.y);
             clear(&mut v.chart.by);
+            v.form.fields.retain(|f| f.prop != id);
             v.visible.retain(|p| p != id);
             v.sorts.retain(|s| s.property_id != id);
             v.column_widths.retain(|(p, _)| p != id);
@@ -152,9 +165,14 @@ impl Database {
                 }
             }
         }
+        // (a rollup of another database says ids of the other)
+        let far: Vec<String> = self.properties.iter().filter(|p| p.ty == PropType::Relation && !matches!(p.relation_target.as_deref(), None | Some("" | super::around::LOCAL))).map(|p| p.id.clone()).collect();
         for p in &mut self.properties {
+            if !p.rollup_relation.as_ref().is_some_and(|r| far.contains(r)) {
+                clear(&mut p.rollup_target);
+            }
             clear(&mut p.rollup_relation);
-            clear(&mut p.rollup_target);
+            clear(&mut p.back_relation);
             p.ai_inputs.retain(|x| x != id);
         }
         true
@@ -204,17 +222,44 @@ impl Database {
         p.ty = ty;
         p.raw_type = None;
         if ty == PropType::Relation && p.relation_target.is_none() {
-            p.relation_target = Some("local-db".into());
+            p.relation_target = Some(super::around::LOCAL.into());
         }
-        if ty == PropType::Rollup {
-            self.default_rollup(id);
+        match ty {
+            PropType::Rollup => self.default_rollup(id),
+            PropType::Id => self.number_rows(),
+            _ => {}
         }
         true
     }
 
+    /// Point a relation at another database (or itself). What it had is of the other one: it goes, and so does what a
+    /// rollup worked out of it.
+    pub fn set_target(&mut self, id: &str, target: &str) -> bool {
+        let Some(p) = self.property_mut(id).filter(|p| p.ty == PropType::Relation && p.relation_target.as_deref() != Some(target)) else { return false };
+        p.relation_target = Some(target.to_string());
+        p.back_relation = None;
+        for r in &mut self.rows {
+            r.values.remove(id);
+        }
+        let first = self.property(id).and_then(|p| self.related(p)).and_then(|d| d.properties.first()).map(|p| p.id.clone());
+        for p in self.properties.iter_mut().filter(|p| p.rollup_relation.as_deref() == Some(id)) {
+            p.rollup_target = first.clone();
+        }
+        true
+    }
+
+    /// Give their number to the rows that have none.
+    pub fn number_rows(&mut self) {
+        let mut next = self.rows.iter().filter_map(|r| r.extra.get(super::stamp::NUMBER)?.as_i64()).max().unwrap_or(0);
+        for r in self.rows.iter_mut().filter(|r| !r.extra.contains_key(super::stamp::NUMBER)) {
+            next += 1;
+            r.extra.insert(super::stamp::NUMBER.into(), next.into());
+        }
+    }
+
     fn default_rollup(&mut self, id: &str) {
         let rel = self.properties.iter().find(|p| p.ty == PropType::Relation).map(|p| p.id.clone());
-        let target = self.properties.first().map(|p| p.id.clone());
+        let target = rel.as_deref().and_then(|r| self.related(self.property(r)?)).unwrap_or(self).properties.first().map(|p| p.id.clone());
         if let Some(p) = self.property_mut(id) {
             if p.rollup_relation.is_none() {
                 p.rollup_relation = rel;
@@ -340,7 +385,7 @@ impl Database {
     /// Fill in what a view of its type needs, when it is missing.
     pub fn configure_view(&self, v: &mut View) {
         let first = |t: PropType| self.properties.iter().find(|p| p.ty == t).map(|p| p.id.clone());
-        let dates: Vec<String> = self.properties.iter().filter(|p| p.ty == PropType::Date).map(|p| p.id.clone()).collect();
+        let dates: Vec<String> = self.properties.iter().filter(|p| p.ty.is_date()).map(|p| p.id.clone()).collect();
         match v.ty {
             ViewType::Board if v.group_by.as_deref().and_then(|g| self.property(g)).is_none() => v.group_by = first(PropType::Select),
             ViewType::Calendar if v.calendar_date.as_deref().and_then(|g| self.property(g)).is_none() => v.calendar_date = dates.first().cloned(),
@@ -511,6 +556,9 @@ pub enum BarDrag {
 /// zone) as it was written. `None` when `s` is not a date.
 pub fn shift_date(s: &str, days: i64) -> Option<String> {
     let s = s.trim();
+    if let Some((a, b)) = s.split_once('/') {
+        return Some(format!("{}/{}", shift_date(a, days)?, shift_date(b, days)?));
+    }
     super::value::parse_date(s)?;
     let num = |r: std::ops::Range<usize>| s.get(r).and_then(|x| x.parse::<i64>().ok());
     let day = super::value::days_from_civil(num(0..4)?, num(5..7)?, num(8..10)?) + days;
@@ -524,7 +572,7 @@ impl Database {
     pub fn timeline_draggable(&self, view: &View) -> (bool, bool) {
         let plain = |id: Option<&str>| id.and_then(|i| self.property(i)).is_some_and(|p| p.ty == PropType::Date);
         let start = plain(view.timeline_start.as_deref());
-        (start, start && plain(view.timeline_end.as_deref()))
+        (start, start && view.timeline_end.as_deref().is_none_or(|e| plain(Some(e))))
     }
 
     /// Drag a row's bar in the timeline of `view` by `days`. A missing end reads as the start
@@ -536,13 +584,26 @@ impl Database {
         let Some(v) = self.view(view).cloned() else { return false };
         let (can_start, can_end) = self.timeline_draggable(&v);
         let (Some(sp), Some(r)) = (v.timeline_start.clone(), self.row(row)) else { return false };
-        if !can_start {
+        if !can_start || what == BarDrag::End && !can_end {
             return false;
         }
         let text = |p: &str| r.values.get(p).map(display).unwrap_or_default();
         let start = text(&sp);
+        // Without a property for the end, or with one that says nothing, the end is that of the date itself.
+        let ep = v.timeline_end.clone().filter(|e| can_end && *e != sp);
+        if let Some(w) = super::value::When::parse(&start).filter(|w| ep.is_none() || w.end.is_some() && text(ep.as_deref().unwrap_or("")).is_empty()) {
+            let day = super::value::DAY_MS;
+            let end = w.end.unwrap_or(w.at);
+            let (at, end) = match what {
+                BarDrag::Move => (w.at.0 + days * day, end.0 + days * day),
+                BarDrag::Start => (w.at.0 + days.min(end.day() - w.at.day()) * day, end.0),
+                BarDrag::End => (w.at.0, end.0 + days.max(w.at.day() - end.day()) * day),
+            };
+            let at = super::value::DateTime(at);
+            let end = Some(super::value::DateTime(end)).filter(|e| *e > at);
+            return self.set_value(row, &sp, Value::String(super::value::When { at, end, ..w }.iso()));
+        }
         let Some(s0) = super::value::parse_date(&start).map(|d| d.day()) else { return false };
-        let ep = v.timeline_end.clone().filter(|_| can_end);
         let end = ep.as_deref().map(text).filter(|e| super::value::parse_date(e).is_some_and(|d| d.day() >= s0));
         let e0 = end.as_deref().and_then(super::value::parse_date).map(|d| d.day()).unwrap_or(s0);
         let mut changed = false;
@@ -587,8 +648,13 @@ impl Group {
     }
 }
 
-/// `src` with every reference to property `old` (a whole argument) renamed to `new`.
+/// `src` with every reference to property `old` renamed to `new`.
 pub fn rename_in_formula(src: &str, old: &str, new: &str) -> String {
+    super::formula::rename(src, old, new)
+}
+
+/// The same, only for whole arguments, as the previous Folio wrote them.
+pub(super) fn rename_argument(src: &str, old: &str, new: &str) -> String {
     let mut out = String::new();
     let mut cur = String::new();
     let mut quote = false;

@@ -3,9 +3,13 @@
 //! clock (the caller passes "now"), so all of it is tested here and shared by the app and the
 //! exporters.
 
+pub mod around;
 pub mod chart;
 mod edit;
+pub mod filter;
+pub mod form;
 pub mod formula;
+pub mod geo;
 pub mod layout;
 
 /// What a block says of itself: the name its database has where it is shown.
@@ -15,6 +19,8 @@ pub mod panel;
 mod place;
 mod records;
 pub mod query;
+pub mod rollup;
+pub mod stamp;
 pub mod value;
 
 pub use edit::{BarDrag, rename_in_formula, shift_date};
@@ -22,9 +28,11 @@ pub use layout::{Card, Section};
 pub use model::*;
 pub use panel::Tile;
 pub use place::{ACTIVE_IN, PLACE, place_in};
-pub use query::{BoardColumn, Bar, no_value, rollup_ops, board_columns, cell_text, resolve, row_day, timeline_bars, view_rows};
+pub use query::{BoardColumn, Bar, no_value, computed, id_text, row_days, board_columns, cell_text, resolve, row_day, timeline_bars, view_rows};
+pub use around::{Around, LOCAL, Echo, Linked, ME, Scope, Someone};
 pub use records::parse_human_date;
-pub use value::Ctx;
+pub use rollup::{rollup_fits, rollup_ops, unit_of};
+pub use value::{Ctx, When};
 
 /// A database as a plain table for exporting: the headers and the text of every cell, in the
 /// order of the view shown (its visible properties and sorts; its filter is not applied, so
@@ -46,7 +54,7 @@ pub fn export_rows(db: &Database, rows: &[usize], ctx: Ctx) -> Vec<Vec<String>> 
             props
                 .iter()
                 .map(|p| match p.ty {
-                    PropType::Date => match resolve(db, r, p, ctx) {
+                    PropType::Date | PropType::CreatedTime | PropType::EditedTime => match resolve(db, r, p, ctx) {
                         Ok(v) => value::display(&v),
                         Err(e) => format!("#Error: {e}"),
                     },
@@ -59,3 +67,5 @@ pub fn export_rows(db: &Database, rows: &[usize], ctx: Ctx) -> Vec<Vec<String>> 
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_more;

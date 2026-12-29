@@ -39,6 +39,17 @@ pub enum PropType {
     Rollup,
     Formula,
     AiGenerated,
+    // New in this app, from here on.
+    /// People, by their name.
+    Person,
+    /// A place on the map (`geo:`; `geo.rs`).
+    Place,
+    /// These write themselves: when and by whom each row was made and changed, and its number.
+    CreatedTime,
+    EditedTime,
+    CreatedBy,
+    EditedBy,
+    Id,
 }
 
 names!(PropType {
@@ -56,6 +67,13 @@ names!(PropType {
     Rollup = "rollup",
     Formula = "formula",
     AiGenerated = "aiGenerated",
+    Person = "person",
+    Place = "place",
+    CreatedTime = "createdTime",
+    EditedTime = "editedTime",
+    CreatedBy = "createdBy",
+    EditedBy = "editedBy",
+    Id = "uniqueId",
 });
 
 impl PropType {
@@ -76,6 +94,13 @@ impl PropType {
             PropType::Rollup => folio_i18n::tr_static!("editor-db-type-rollup"),
             PropType::Formula => folio_i18n::tr_static!("editor-db-type-formula"),
             PropType::AiGenerated => folio_i18n::tr_static!("editor-db-type-ai"),
+            PropType::Person => folio_i18n::tr_static!("editor-db-type-person"),
+            PropType::Place => folio_i18n::tr_static!("editor-db-type-place"),
+            PropType::CreatedTime => folio_i18n::tr_static!("editor-db-type-created-time"),
+            PropType::EditedTime => folio_i18n::tr_static!("editor-db-type-edited-time"),
+            PropType::CreatedBy => folio_i18n::tr_static!("editor-db-type-created-by"),
+            PropType::EditedBy => folio_i18n::tr_static!("editor-db-type-edited-by"),
+            PropType::Id => folio_i18n::tr_static!("editor-db-type-id"),
         }
     }
 
@@ -84,9 +109,28 @@ impl PropType {
         matches!(self, PropType::Formula | PropType::Rollup)
     }
 
+    /// Values that write themselves.
+    pub fn is_auto(self) -> bool {
+        matches!(self, PropType::CreatedTime | PropType::EditedTime | PropType::CreatedBy | PropType::EditedBy | PropType::Id)
+    }
+
+    /// Nobody types them.
+    pub fn is_fixed(self) -> bool {
+        self.is_computed() || self.is_auto()
+    }
+
     /// Values that are lists of strings.
     pub fn is_list(self) -> bool {
-        matches!(self, PropType::MultiSelect | PropType::Files | PropType::Relation)
+        matches!(self, PropType::MultiSelect | PropType::Files | PropType::Relation | PropType::Person)
+    }
+
+    /// Values that are days, with or without their time.
+    pub fn is_date(self) -> bool {
+        matches!(self, PropType::Date | PropType::CreatedTime | PropType::EditedTime)
+    }
+
+    pub fn is_people(self) -> bool {
+        matches!(self, PropType::Person | PropType::CreatedBy | PropType::EditedBy)
     }
 }
 
@@ -101,9 +145,13 @@ pub enum ViewType {
     Chart,
     /// Several views in one (new in this app; `panel.rs`).
     Panel,
+    /// Its properties to be filled in: each time it is sent, a row (new; `form.rs`).
+    Form,
+    /// Its places (new; `geo.rs`).
+    Map,
 }
 
-names!(ViewType { Table = "table", List = "list", Board = "board", Calendar = "calendar", Gallery = "gallery", Timeline = "timeline", Chart = "chart", Panel = "dashboard" });
+names!(ViewType { Table = "table", List = "list", Board = "board", Calendar = "calendar", Gallery = "gallery", Timeline = "timeline", Chart = "chart", Panel = "dashboard", Form = "form", Map = "map" });
 
 impl ViewType {
     pub fn label(self) -> &'static str {
@@ -116,6 +164,8 @@ impl ViewType {
             ViewType::Timeline => folio_i18n::tr_static!("editor-db-view-timeline"),
             ViewType::Chart => folio_i18n::tr_static!("editor-db-view-chart"),
             ViewType::Panel => folio_i18n::tr_static!("editor-db-view-panel"),
+            ViewType::Form => folio_i18n::tr_static!("editor-db-view-form"),
+            ViewType::Map => folio_i18n::tr_static!("editor-db-view-map"),
         }
     }
 }
@@ -150,6 +200,14 @@ pub enum FilterOp {
     IsEmpty,
     IsNotEmpty,
     InList,
+    // New in this app.
+    NotInList,
+    StartsWith,
+    EndsWith,
+    AtLeast,
+    AtMost,
+    /// A stretch of time that moves with the day (`filter::STRETCHES`).
+    Within,
 }
 
 names!(FilterOp {
@@ -162,6 +220,12 @@ names!(FilterOp {
     IsEmpty = "isEmpty",
     IsNotEmpty = "isNotEmpty",
     InList = "inList",
+    NotInList = "notInList",
+    StartsWith = "startsWith",
+    EndsWith = "endsWith",
+    AtLeast = "atLeast",
+    AtMost = "atMost",
+    Within = "within",
 });
 
 impl FilterOp {
@@ -176,6 +240,12 @@ impl FilterOp {
             FilterOp::IsEmpty => folio_i18n::tr_static!("editor-db-op-empty"),
             FilterOp::IsNotEmpty => folio_i18n::tr_static!("editor-db-op-notempty"),
             FilterOp::InList => folio_i18n::tr_static!("editor-db-op-inlist"),
+            FilterOp::NotInList => folio_i18n::tr_static!("editor-db-op-notinlist"),
+            FilterOp::StartsWith => folio_i18n::tr_static!("editor-db-op-starts"),
+            FilterOp::EndsWith => folio_i18n::tr_static!("editor-db-op-ends"),
+            FilterOp::AtLeast => folio_i18n::tr_static!("editor-db-op-atleast"),
+            FilterOp::AtMost => folio_i18n::tr_static!("editor-db-op-atmost"),
+            FilterOp::Within => folio_i18n::tr_static!("editor-db-op-within"),
         }
     }
 
@@ -183,7 +253,8 @@ impl FilterOp {
     pub fn first_of(ty: PropType) -> FilterOp {
         match ty {
             PropType::Select | PropType::Checkbox => FilterOp::Equals,
-            PropType::Number | PropType::Date => FilterOp::IsNotEmpty,
+            PropType::Date | PropType::CreatedTime | PropType::EditedTime => FilterOp::Within,
+            PropType::Number | PropType::Id => FilterOp::IsNotEmpty,
             _ => FilterOp::Contains,
         }
     }
@@ -191,9 +262,12 @@ impl FilterOp {
     /// Whether it is offered for a type.
     pub fn fits(self, ty: PropType) -> bool {
         match self {
-            FilterOp::InList => matches!(ty, PropType::Select | PropType::MultiSelect),
-            FilterOp::GreaterThan | FilterOp::LessThan => matches!(ty, PropType::Number | PropType::Date | PropType::Formula | PropType::Rollup | PropType::Text),
-            FilterOp::Contains | FilterOp::NotContains => ty != PropType::Checkbox,
+            FilterOp::InList | FilterOp::NotInList => matches!(ty, PropType::Select | PropType::MultiSelect),
+            FilterOp::GreaterThan | FilterOp::LessThan => matches!(ty, PropType::Number | PropType::Formula | PropType::Rollup | PropType::Text | PropType::Id) || ty.is_date(),
+            FilterOp::AtLeast | FilterOp::AtMost => matches!(ty, PropType::Number | PropType::Formula | PropType::Rollup | PropType::Id) || ty.is_date(),
+            FilterOp::Within => ty.is_date() || ty.is_computed(),
+            FilterOp::StartsWith | FilterOp::EndsWith => matches!(ty, PropType::Text | PropType::AiGenerated | PropType::Url | PropType::Email | PropType::Phone | PropType::Formula),
+            FilterOp::Contains | FilterOp::NotContains => ty != PropType::Checkbox && !ty.is_date(),
             _ => true,
         }
     }
@@ -247,10 +321,14 @@ impl Condition {
     /// Another operator: a list for "is one of", one value for the rest.
     pub fn set_op(&mut self, op: FilterOp) {
         use super::value;
-        if op == FilterOp::InList && !matches!(self.value, Some(Value::Array(_))) {
+        let list = |o: FilterOp| matches!(o, FilterOp::InList | FilterOp::NotInList);
+        if list(op) && !matches!(self.value, Some(Value::Array(_))) {
             self.value = self.value.take().filter(|v| !value::is_empty_value(v)).map(|v| Value::Array(vec![Value::String(value::display(&v))])).or(Some(Value::Array(Vec::new())));
-        } else if op != FilterOp::InList && matches!(self.value, Some(Value::Array(_))) {
+        } else if !list(op) && matches!(self.value, Some(Value::Array(_))) {
             self.value = self.value.take().and_then(|v| value::list_of(&v).into_iter().next()).map(Value::String);
+        }
+        if (op == FilterOp::Within) != (self.op == FilterOp::Within) {
+            self.value = (op == FilterOp::Within).then(|| super::filter::STRETCHES[0].into());
         }
         self.op = op;
     }
@@ -394,6 +472,8 @@ pub struct View {
     pub chart: super::chart::Chart,
     /// The views it shows, if it is a panel (new: `tiles`).
     pub panel: Vec<super::panel::Tile>,
+    /// What it asks, if it is a form (new: `form`).
+    pub form: super::form::Form,
     pub filter: Option<Group>,
     pub visible: Vec<String>,
     pub sorts: Vec<SortSpec>,
@@ -430,22 +510,13 @@ impl View {
             whole_picture: false,
             chart: Default::default(),
             panel: Vec::new(),
+            form: Default::default(),
             filter: None,
             visible: Vec::new(),
             sorts: Vec::new(),
             column_widths: Vec::new(),
             locked: false,
             extra: Map::new(),
-        }
-    }
-
-    /// What its filter asks of a row, when it is simple: a new one gets it.
-    /// So does a column that has to have a whole link in it (the tasks of a project, in the page of the project).
-    pub fn defaults(&self) -> Vec<(String, Value)> {
-        let is_link = |v: &Value| v.as_str().is_some_and(|s| matches!(crate::parse_inline(s).as_slice(), [one] if one.link.is_some()));
-        match &self.filter {
-            Some(f) if f.logical == Logic::And => f.conditions.iter().filter(|c| c.op == FilterOp::Equals || c.op == FilterOp::Contains && c.value.as_ref().is_some_and(is_link)).filter_map(|c| Some((c.property_id.clone(), c.value.clone()?))).collect(),
-            _ => Vec::new(),
         }
     }
 
@@ -476,6 +547,9 @@ pub struct Database {
     pub extra: Map<String, Value>,
     /// The views of the other places it is shown in (`place.rs`).
     pub(super) elsewhere: super::place::Elsewhere,
+    /// The databases its relations point at, and the people.
+    pub around: super::around::Around,
+    pub(super) ids: super::around::Ids,
 }
 
 // ---------------------------------------------------------------------------------- reading
@@ -667,6 +741,7 @@ const VIEW_KEYS: &[&str] = &[
     "timelineZoom",
     "chart",
     "tiles",
+    "form",
     "filter",
     "filters",
     "visiblePropertyIds",
@@ -731,6 +806,7 @@ impl View {
             whole_picture: m.get("imageFit").and_then(Value::as_str) == Some("contain"),
             chart: m.get("chart").and_then(Value::as_object).map(super::chart::Chart::from_json).unwrap_or_default(),
             panel: super::panel::Tile::all_from(m.get("tiles")),
+            form: super::form::Form::from_json(m.get("form")),
             filter,
             visible: strings(m, "visiblePropertyIds"),
             sorts: m.get("sorts").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_object).map(SortSpec::from_json).collect()).unwrap_or_default(),
@@ -790,6 +866,9 @@ impl View {
         if !self.panel.is_empty() {
             m.insert("tiles".into(), Value::Array(self.panel.iter().map(super::panel::Tile::to_json).collect()));
         }
+        if let Some(f) = self.form.to_json() {
+            m.insert("form".into(), f);
+        }
         if let Some(f) = &self.filter {
             m.insert("filter".into(), f.to_json());
         }
@@ -837,6 +916,8 @@ impl Database {
             active_view_id: Some("v_table".into()),
             extra: Map::new(),
             elsewhere: Default::default(),
+            around: Default::default(),
+            ids: Default::default(),
         }
     }
 
@@ -883,6 +964,8 @@ impl Database {
             active_view_id: s_opt(m, "activeViewId"),
             extra: rest(m, &["v", "schemaVersion", "properties", "rows", "views", "activeViewId"]),
             elsewhere: Default::default(),
+            around: Default::default(),
+            ids: Default::default(),
         };
         db.migrate();
         Some(db)
@@ -1016,7 +1099,8 @@ impl Database {
     pub fn plain_text(&self) -> String {
         let mut out: Vec<String> = Vec::new();
         for row in &self.rows {
-            for p in &self.properties {
+            // (a relation says ids)
+            for p in self.properties.iter().filter(|p| p.ty != PropType::Relation) {
                 match row.values.get(&p.id) {
                     None | Some(Value::Null) => {}
                     Some(Value::Array(a)) => out.extend(a.iter().map(|x| elem_string(x).trim().to_string()).filter(|s| !s.is_empty())),

@@ -31,7 +31,7 @@ fn sample() -> Database {
     db
 }
 
-fn eval(db: &Database, row: usize, src: &str) -> Result<FVal, String> {
+fn eval<'a>(db: &'a Database, row: usize, src: &str) -> Result<FVal<'a>, String> {
     formula::evaluate(src, db, &db.rows[row], ctx(), 0)
 }
 
@@ -278,15 +278,15 @@ fn formula_logic() {
 fn formula_dates() {
     let db = sample();
     let t = |row, s: &str| eval(&db, row, s).map(|v| v.text());
-    assert_eq!(t(0, "now()"), Ok("2026-12-13T10:30:00.000".into()));
-    assert_eq!(t(0, "date(Fecha)"), Ok("2026-12-01T00:00:00.000".into()));
+    assert_eq!(t(0, "now()"), Ok("13 dic 2026, 10:30".into()));
+    assert_eq!(t(0, "date(Fecha)"), Ok("1 dic 2026".into()));
     assert_eq!(t(0, "daysBetween(Fecha, \"2026-12-13\")"), Ok("12".into()));
     assert_eq!(t(0, "daysBetween(\"2026-12-13\", Fecha)"), Ok("-12".into()));
-    assert_eq!(t(0, "dateAdd(Fecha, 1, \"month\")"), Ok("2027-01-01".into()));
-    assert_eq!(t(0, "dateAdd(\"2026-01-31\", 1, \"month\")"), Ok("2026-03-03".into()), "overflow like Dart's DateTime");
-    assert_eq!(t(0, "dateAdd(Fecha, 2, \"week\")"), Ok("2026-12-15".into()));
-    assert_eq!(t(0, "dateAdd(Fecha, 1, \"year\")"), Ok("2027-12-01".into()));
-    assert_eq!(t(0, "dateSubtract(Fecha, 1, \"day\")"), Ok("2026-11-30".into()));
+    assert_eq!(t(0, "dateAdd(Fecha, 1, \"month\")"), Ok("1 ene 2027".into()));
+    assert_eq!(t(0, "dateAdd(\"2026-01-31\", 1, \"month\")"), Ok("28 feb 2026".into()), "the last day of the month");
+    assert_eq!(t(0, "dateAdd(Fecha, 2, \"week\")"), Ok("15 dic 2026".into()));
+    assert_eq!(t(0, "dateAdd(Fecha, 1, \"year\")"), Ok("1 dic 2027".into()));
+    assert_eq!(t(0, "dateSubtract(Fecha, 1, \"day\")"), Ok("30 nov 2026".into()));
     assert_eq!(t(0, "dateFormat(Fecha, \"DD/MM/YYYY\")"), Ok("01/12/2026".into()));
     assert_eq!(t(0, "dateFormat(Fecha)"), Ok("2026-12-01".into()));
     assert_eq!(t(0, "year(Fecha)"), Ok("2026".into()));
@@ -339,8 +339,8 @@ fn every_function_has_usage_and_works() {
     for (name, min, _, _) in formula::FUNCTIONS {
         let args = vec!["\"2026-12-01\""; *min].join(", ");
         let r = eval(&db, 0, &format!("{name}({args})"));
-        // Division and modulo by a non-number text are the only errors here.
-        assert!(r.is_ok() || matches!(*name, "div" | "mod"), "{name}: {r:?}");
+        // Those that divide by nothing, look for a property or give a name to something.
+        assert!(r.is_ok() || matches!(*name, "div" | "mod" | "prop" | "let" | "lets" | "ln" | "log10" | "log2"), "{name}: {r:?}");
     }
 }
 
@@ -462,7 +462,7 @@ fn several_sorts_first_one_wins() {
     let v = db.view_mut("v_table").unwrap();
     v.sorts = vec![SortSpec::new("p_status", true), SortSpec::new("p_title", false)];
     let rows = view_rows(&db, db.view("v_table").unwrap(), ctx(), "");
-    assert_eq!(titles(&db, &rows), ["Papel", "Archivador", "Tinta", "Grapas"]);
+    assert_eq!(titles(&db, &rows), ["Archivador", "Tinta", "Papel", "Grapas"], "by the place of the option");
     let price = db.properties.iter().find(|p| p.name == "Precio").unwrap().id.clone();
     db.view_mut("v_table").unwrap().sorts = vec![SortSpec::new(&price, true)];
     let rows = view_rows(&db, db.view("v_table").unwrap(), ctx(), "");
@@ -703,11 +703,13 @@ fn a_title_that_links_to_its_page_reads_as_text() {
 
 #[test]
 fn a_new_row_gets_the_link_its_view_asks_for() {
+    let mut db = Database::empty();
+    db.properties = vec![Property::new("p_project", "Proyecto", PropType::Text), Property::new("p_name", "Nombre", PropType::Text)];
     let mut v = View::new("v", "Tareas", ViewType::Table);
     let mut g = Group::new(Logic::And);
     let link = json!("[Obra](folio://open/p1)");
     g.conditions.push(Condition::new("p_project", FilterOp::Contains, Some(link.clone())));
     g.conditions.push(Condition::new("p_name", FilterOp::Contains, Some(json!("algo"))));
     v.filter = Some(g);
-    assert_eq!(v.defaults(), [("p_project".to_string(), link)]);
+    assert_eq!(db.defaults(&v), [("p_project".to_string(), link)]);
 }

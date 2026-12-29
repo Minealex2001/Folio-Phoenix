@@ -15,6 +15,8 @@ quick-xml = "0.42"
 web-time.workspace = true
 # Emoji data (names, groups) for the pickers (emoji.rs). MIT OR Apache-2.0, plus Unicode-3.0 for the data.
 emojis = "0.9.1"
+# Patterns in formulas (test, match, replaceAll). Already in the lockfile. MIT OR Apache-2.0.
+regex-lite = "0.1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 uuid = { version = "1", features = ["v4", "js"] }

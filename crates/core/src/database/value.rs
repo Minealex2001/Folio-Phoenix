@@ -17,6 +17,16 @@ pub struct Ctx {
     pub offset_ms: i64,
 }
 
+impl Ctx {
+    pub fn now(self) -> DateTime {
+        DateTime(self.now_ms + self.offset_ms)
+    }
+
+    pub fn today(self) -> DateTime {
+        DateTime::from_day(self.now().day())
+    }
+}
+
 /// A number as text: whole numbers without decimals, the rest with up to 10 (trailing zeros cut).
 pub fn fmt_num(f: f64) -> String {
     if !f.is_finite() {
@@ -35,18 +45,32 @@ pub fn pretty_num(f: f64, unit: Option<&str>) -> String {
     pretty_with(f, unit, false)
 }
 
+/// The same, with that many decimals (`None`: those it needs).
+pub fn pretty_digits(f: f64, unit: Option<&str>, digits: Option<usize>) -> String {
+    match digits {
+        None => pretty_num(f, unit),
+        Some(d) => pretty_of(f, unit, d, d),
+    }
+}
+
 /// The same; `cents`: also when it has none, next to others that do.
 pub(super) fn pretty_with(f: f64, unit: Option<&str>, cents: bool) -> String {
-    let all = cents;
+    let money = unit.map(str::trim).is_none_or(|u| u != "%");
+    let digits = if !cents && f.fract().abs() < 1e-9 { 0 } else { 2 };
+    pretty_of(f, unit, digits, if money { digits } else { 0 })
+}
+
+/// With `digits` decimals, of which those after `least` are not said if they are zeros.
+fn pretty_of(f: f64, unit: Option<&str>, digits: usize, least: usize) -> String {
     let unit = unit.map(str::trim).filter(|u| !u.is_empty());
     if !f.is_finite() {
         return fmt_num(f);
     }
-    let money = unit.is_some_and(|u| u != "%");
-    let digits = if !all && f.fract().abs() < 1e-9 { 0 } else { 2 };
     let s = format!("{:.digits$}", f.abs());
-    let (whole, cents) = s.split_once('.').unwrap_or((&s, ""));
-    let cents = if money || unit.is_none() { cents } else { cents.trim_end_matches('0') };
+    let (whole, mut cents) = s.split_once('.').unwrap_or((&s, ""));
+    while cents.len() > least && cents.ends_with('0') {
+        cents = &cents[..cents.len() - 1];
+    }
     let (dot, comma) = folio_i18n::pick((".", ","), (",", "."));
     let mut out = String::new();
     if f < 0. && s.chars().any(|c| c.is_ascii_digit() && c != '0') {
@@ -73,6 +97,50 @@ pub(super) fn pretty_with(f: f64, unit: Option<&str>, cents: bool) -> String {
         out.push_str(u);
     }
     out
+}
+
+/// The sign of a currency, by its name in Notion or its code (`eur`).
+pub fn currency(name: &str) -> Option<&'static str> {
+    Some(match name.trim().to_lowercase().as_str() {
+        "percent" => "%",
+        "dollar" | "usd" => "$",
+        "euro" | "eur" => "€",
+        "pound" | "gbp" => "£",
+        "yen" | "jpy" => "¥",
+        "ruble" | "rub" => "₽",
+        "rupee" | "inr" => "₹",
+        "won" | "krw" => "₩",
+        "yuan" | "cny" => "CN¥",
+        "real" | "brl" => "R$",
+        "lira" | "try" => "₺",
+        "rupiah" | "idr" => "Rp",
+        "franc" | "chf" => "CHF",
+        "krona" | "norwegian_krone" | "danish_krone" | "sek" | "nok" | "dkk" => "kr",
+        "zloty" | "pln" => "zł",
+        "baht" | "thb" => "฿",
+        "forint" | "huf" => "Ft",
+        "koruna" | "czk" => "Kč",
+        "shekel" | "ils" => "₪",
+        "philippine_peso" | "php" => "₱",
+        "dirham" | "aed" => "AED",
+        "riyal" | "sar" => "SAR",
+        "ringgit" | "myr" => "RM",
+        "leu" | "ron" => "lei",
+        "rand" | "zar" => "R",
+        "canadian_dollar" | "cad" => "CA$",
+        "australian_dollar" | "aud" => "A$",
+        "singapore_dollar" | "sgd" => "S$",
+        "hong_kong_dollar" | "hkd" => "HK$",
+        "new_zealand_dollar" | "nzd" => "NZ$",
+        "new_taiwan_dollar" | "twd" => "NT$",
+        "mexican_peso" | "mxn" => "MX$",
+        "chilean_peso" | "clp" => "CLP$",
+        "colombian_peso" | "cop" => "COP$",
+        "argentine_peso" | "ars" => "ARS$",
+        "uruguayan_peso" | "uyu" => "UYU$",
+        "peruvian_sol" | "pen" => "S/",
+        _ => return None,
+    })
 }
 
 pub fn num_value(f: f64) -> Value {
@@ -168,7 +236,7 @@ pub fn sanitize(p: &Property, raw: Option<&Value>) -> Value {
             Some(Value::String(s)) => Value::Bool(matches!(s.trim().to_lowercase().as_str(), "true" | "1" | "yes")),
             _ => Value::Bool(false),
         },
-        PropType::MultiSelect | PropType::Files | PropType::Relation => match raw {
+        PropType::MultiSelect | PropType::Files | PropType::Relation | PropType::Person => match raw {
             Some(Value::Array(a)) => Value::Array(a.iter().map(|e| Value::String(super::model::elem_string(e))).collect()),
             None => Value::Array(Vec::new()),
             Some(Value::String(s)) if s.trim().is_empty() => Value::Array(Vec::new()),
@@ -272,8 +340,9 @@ impl DateTime {
 
 /// Dates the old app's `DateTime.tryParse` reads: `YYYY-MM-DD`, optionally followed by `T` or
 /// a space and `HH:MM[:SS[.fff]]`, optionally `Z` or `±HH[:MM]` (converted to UTC).
+/// Of a range (`start/end`), its start.
 pub fn parse_date(s: &str) -> Option<DateTime> {
-    let s = s.trim();
+    let s = s.split('/').next()?.trim();
     let b = s.as_bytes();
     let num = |from: usize, len: usize| -> Option<i64> {
         let part = s.get(from..from + len)?;
@@ -347,6 +416,70 @@ pub fn parse_date(s: &str) -> Option<DateTime> {
     Some(DateTime(days_from_civil(y, m, d) * DAY_MS + ms))
 }
 
+/// A date as a cell keeps it: `2026-01-02`, with its time (`2026-01-02T10:30`), or from one to another
+/// (`2026-01-02/2026-01-05`, as in ISO 8601).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct When {
+    pub at: DateTime,
+    /// It says the time, not only the day.
+    pub timed: bool,
+    /// Never before `at`.
+    pub end: Option<DateTime>,
+}
+
+impl When {
+    pub fn day(at: DateTime) -> Self {
+        Self { at: DateTime::from_day(at.day()), timed: false, end: None }
+    }
+
+    pub fn time(at: DateTime) -> Self {
+        Self { at, timed: true, end: None }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        let (a, b) = s.split_once('/').map_or((s, None), |(a, b)| (a, Some(b)));
+        let at = parse_date(a)?;
+        let timed = a.trim().len() > 10;
+        let end = b.and_then(parse_date).filter(|e| *e >= at);
+        Some(Self { at, timed, end })
+    }
+
+    /// As it is kept.
+    pub fn iso(self) -> String {
+        let one = |d: DateTime| if self.timed { d.iso()[..16].to_string() } else { d.iso_date() };
+        match self.end {
+            Some(e) => format!("{}/{}", one(self.at), one(e)),
+            None => one(self.at),
+        }
+    }
+
+    /// The last day it takes.
+    pub fn last_day(self) -> i64 {
+        self.end.unwrap_or(self.at).day()
+    }
+
+    /// As it is read: «2 – 5 ene 2026».
+    pub fn pretty(self) -> String {
+        let day = |d: DateTime, month: bool, year: bool| {
+            let (y, m, day) = d.ymd();
+            let mut s = day.to_string();
+            if month {
+                s = format!("{s} {}", months_short()[(m - 1) as usize]);
+            }
+            if year { format!("{s} {y}") } else { s }
+        };
+        let time = |d: DateTime| format!("{:02}:{:02}", d.ms_of_day() / 3_600_000, d.ms_of_day() / 60_000 % 60);
+        let one = |d: DateTime| if self.timed { format!("{}, {}", day(d, true, true), time(d)) } else { day(d, true, true) };
+        let Some(end) = self.end.filter(|e| *e != self.at) else { return one(self.at) };
+        let ((y, m, _), (y2, m2, _)) = (self.at.ymd(), end.ymd());
+        match self.timed {
+            true if self.at.day() == end.day() => format!("{} – {}", one(self.at), time(end)),
+            true => format!("{} – {}", one(self.at), one(end)),
+            false => format!("{} – {}", day(self.at, (y, m) != (y2, m2), y != y2), day(end, true, true)),
+        }
+    }
+}
+
 /// Day number of a date-like value (`YYYY-MM-DD…`).
 pub fn day_of(v: &Value) -> Option<i64> {
     match v {
@@ -378,24 +511,27 @@ pub fn months_short() -> [&'static str; 12] {
     [folio_i18n::tr_static!("common-month-short-1"), folio_i18n::tr_static!("common-month-short-2"), folio_i18n::tr_static!("common-month-short-3"), folio_i18n::tr_static!("common-month-short-4"), folio_i18n::tr_static!("common-month-short-5"), folio_i18n::tr_static!("common-month-short-6"), folio_i18n::tr_static!("common-month-short-7"), folio_i18n::tr_static!("common-month-short-8"), folio_i18n::tr_static!("common-month-short-9"), folio_i18n::tr_static!("common-month-short-10"), folio_i18n::tr_static!("common-month-short-11"), folio_i18n::tr_static!("common-month-short-12")]
 }
 
+/// The days of the week (current language), Monday first.
+pub fn weekdays() -> [&'static str; 7] {
+    use folio_i18n::tr_static;
+    [tr_static!("common-weekday-1"), tr_static!("common-weekday-2"), tr_static!("common-weekday-3"), tr_static!("common-weekday-4"), tr_static!("common-weekday-5"), tr_static!("common-weekday-6"), tr_static!("common-weekday-7")]
+}
+
+pub fn weekdays_short() -> [&'static str; 7] {
+    use folio_i18n::tr_static;
+    [tr_static!("common-weekday-short-1"), tr_static!("common-weekday-short-2"), tr_static!("common-weekday-short-3"), tr_static!("common-weekday-short-4"), tr_static!("common-weekday-short-5"), tr_static!("common-weekday-short-6"), tr_static!("common-weekday-short-7")]
+}
+
 /// Long month names (current language), January first.
 pub fn months_long() -> [&'static str; 12] {
     [folio_i18n::tr_static!("common-month-1"), folio_i18n::tr_static!("common-month-2"), folio_i18n::tr_static!("common-month-3"), folio_i18n::tr_static!("common-month-4"), folio_i18n::tr_static!("common-month-5"), folio_i18n::tr_static!("common-month-6"), folio_i18n::tr_static!("common-month-7"), folio_i18n::tr_static!("common-month-8"), folio_i18n::tr_static!("common-month-9"), folio_i18n::tr_static!("common-month-10"), folio_i18n::tr_static!("common-month-11"), folio_i18n::tr_static!("common-month-12")]
 }
 
-/// "13 dic 2026" for a `YYYY-MM-DD` value; the text unchanged when it is not a date.
+/// "13 dic 2026" for a `YYYY-MM-DD` value, also with its time and its end; the text unchanged when it is not a date.
 pub fn pretty_date(s: &str) -> String {
-    match parse_date(s) {
-        Some(d) => {
-            let (y, m, day) = d.ymd();
-            let base = format!("{day} {} {y}", months_short()[(m - 1) as usize]);
-            if s.trim().len() > 10 && d.ms_of_day() != 0 {
-                let ms = d.ms_of_day();
-                format!("{base}, {:02}:{:02}", ms / 3_600_000, ms / 60_000 % 60)
-            } else {
-                base
-            }
-        }
+    match When::parse(s) {
+        // (midnight says nothing: the old app wrote it in every date)
+        Some(w) => When { timed: w.timed && (w.at.ms_of_day() != 0 || w.end.is_some_and(|e| e.ms_of_day() != 0)), ..w }.pretty(),
         None => s.to_string(),
     }
 }
