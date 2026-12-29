@@ -244,7 +244,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
     /** «Oye Quill» opened it, and nothing else has been said yet: since when. */
     private var called = 0L
 
-    /** «Oye Quill» opened it, and nobody has said yes nor touched it since: what it hears may be said to nobody. */
+    /** «Oye Quill» opened it, it was never said that it may send what it hears, and nobody has touched it since. */
     private var unsure = false
     /** Closes it if nobody answers. */
     private var doubt: Job? = null
@@ -257,7 +257,8 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
         if (writes) doubt?.cancel() else if (doubt?.isActive == true) expects()
     }
 
-    private fun meant() { unsure = false; other = false; doubt?.cancel() }
+    /** A yes: it is kept, and not asked again. */
+    private fun meant() { if (unsure) likes.oyeSends(true); unsure = false; other = false; doubt?.cancel() }
 
     /** An answer is waited for, not counting what is being said on either side. */
     private fun expects() {
@@ -305,7 +306,7 @@ class Assistant(val app: FolioPhone, private val scope: CoroutineScope, private 
 
     /** It was opened by the phrase: [first] is what was being said. */
     fun called(first: Sound) {
-        unsure = true
+        unsure = !likes.oyeSends
         other = false
         called = SystemClock.elapsedRealtime()
         if (likes.ownMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return listen(first = first)

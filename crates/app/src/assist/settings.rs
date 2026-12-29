@@ -102,6 +102,8 @@ impl Render for AssistSettings {
         main = main.row(only_here(oye_row(&l, &t, cx), cx));
         if l.oye {
             main = main.row(only_here(mine_row(&l, &t, cx), cx));
+            let says = if l.oye_sends { tr!("assist-oye-ask-off") } else { tr!("assist-oye-ask-on") };
+            main = main.row(only_here(SettingsRow::new(tr!("assist-oye-ask")).description(says).control(switch("assist-oye-ask", !l.oye_sends, |l, v| l.oye_sends = !v)), cx));
         }
         if crate::engine_worker::worker_exe().is_some() {
             main = main.row(only_here(SettingsRow::new(tr!("assist-pc-mic")).control(mic_control(&l)), cx));

@@ -292,7 +292,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `QuillHub::apart`). Quill cabe siempre en `rig::BOX`. Pruebas con `FOLIO_ASSIST_FAKE`, `_HEAR`, `_CLEAR`, `_LOCKED` y `FOLIO_WAKE_WAV`. Windows y macOS, solo compila.
   Lo que se hace con el equipo (programas, volumen, archivos, energía, voz), en `crates/hands` (`folio-hands`). **Por dónde se escribe a cada persona se pregunta una vez** y se cambia en la
   memoria de Quill; nada se envía ni se apaga sin un «sí». **«Oye Quill»** (`crates/meeting/src/wake.rs`; en el ordenador, `assist/ear.rs` y
-  protocolo 12: recompilar con `./x.ps1 worker`): un ajuste normal, apagado de serie (dueño, 2026-12-28), con su propio micrófono y «Solo mi voz» (2026-12-29: comodidad, nunca seguridad; la huella, solo en el llavero de cada equipo). El sonido nunca sale de la memoria ni va al registro.
+  protocolo 12: recompilar con `./x.ps1 worker`): un ajuste normal, apagado de serie (dueño, 2026-12-28), con su propio micrófono y «Solo mi voz» (2026-12-29: comodidad, nunca seguridad; la huella, solo en el llavero de cada equipo). El sonido nunca sale de la memoria ni va al registro. El permiso para enviar lo oído se pregunta una vez y se recuerda (dueño, 2026-12-29).
   En Android 12+ escucha `QuillService.kt` (`VoiceInteractionService`: sin aviso permanente; en 10 y 11, con él); al actualizar desde una versión anterior hay que reiniciar el teléfono una vez.
   Con algo a la vista, pinchar fuera no lo cierra y en Android hacen falta dos toques seguidos (dueño, 2026-12-29: «es muy sensible»).
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de

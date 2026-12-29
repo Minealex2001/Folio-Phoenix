@@ -142,6 +142,10 @@ class Likes(c: Context) {
     var oye by mutableStateOf(kept.getBoolean("oye", false))
         private set
     fun oye(v: Boolean) { oye = v; keep("oye", v) }
+    /** What is said after «Oye Quill» may go to who answers: it was said once. */
+    var oyeSends by mutableStateOf(kept.getBoolean("oye-sends", false))
+        private set
+    fun oyeSends(v: Boolean) { oyeSends = v; keep("oye-sends", v) }
     fun sendAtEnd(v: Boolean) { sendAtEnd = v; keep("send-at-end", v) }
     fun aloud(v: String) { aloud = v; keep("say", v) }
     fun voice(v: String) { voice = v; keep("voice", v) }

@@ -135,8 +135,8 @@ ordenador; también en el menú de la bandeja. Necesita la píldora encendida.
 - **Sin nada detrás** se cierra a los 5 s, en silencio.
 - **Antes de mandarlo a la nube pide confirmación** (dueño, 2026-12-28), por si era un falso aviso: abierta con la frase, si lo primero no es una orden del equipo y contesta un
   proveedor de la nube, la tarjeta enseña lo entendido y «¿Se lo pregunto? Se enviará a …». Hasta el «sí» (dicho o con el botón) no se envía, no se guarda como chat ni se busca nada.
-  Con «no», o con 8 s sin respuesta, se cierra en silencio y lo oído se olvida; si alguien sigue hablando de otra cosa, vuelve a preguntar una vez y a la segunda se cierra. Tras el sí
-  no pregunta más en esa píldora. Si faltaba el permiso del proveedor, sale solo esa tarjeta. Tocar el micrófono o teclear también vale como que hay alguien: ya no pregunta. Mientras alguien habla, los 8 s no corren.
+  Con «no», o con 8 s sin respuesta, se cierra en silencio y lo oído se olvida; si alguien sigue hablando de otra cosa, vuelve a preguntar una vez y a la segunda se cierra. **El sí se
+  recuerda y no se pregunta más** (dueño, 2026-12-29; `Likes::oye_sends`, por equipo); se vuelve a pedir con «Pedir permiso para enviar». Un proveedor nuevo pide el suyo, como siempre. Si faltaba el permiso del proveedor, sale solo esa tarjeta. Tocar el micrófono o teclear también vale como que hay alguien: ya no pregunta. Mientras alguien habla, los 8 s no corren.
   - Las órdenes (temporizador, volumen, abrir…) y los modelos del equipo, directos. «Busca … en internet» también pregunta, con el nombre del buscador. Si un modelo del equipo quiere internet, pregunta antes aunque la web ya esté
     permitida (`WebHow::first`), sin guardar nada; con «no» contesta sin ella. Con el atajo o la bandeja no cambia nada.
   - En el código: `Known::confirm`, `Known::engine` y `Waits::Go` (`brain.rs`), `Pill::doubt` (`view.rs`).
@@ -172,8 +172,8 @@ teléfono. Sin probar en un teléfono y sin compilar todavía para arm64 (lo hac
   segundos, se cierra en silencio. Con el teléfono bloqueado, lo mismo que con el botón, y enciende la pantalla.
 - **Antes de enviar algo a la nube, se enseña lo oído y se pregunta** (dueño, 2026-12-28; `Assistant.sends`): si la ventana la abrió la frase, lo que el teléfono no hace él solo
   y contesta un proveedor en la nube (`QuillNow.local`) no se envía ni se escribe en la libreta hasta un «sí», dicho o pulsado. Lo mismo con «busca en internet…», que abre
-  Google. Con «no», o a los ocho segundos sin respuesta, se cierra en silencio y lo oído se olvida; si contestan otra cosa se pregunta una vez más, y a la segunda se cierra. Tras el
-  «sí», o si alguien toca el micrófono o el teclado, no se vuelve a preguntar en esa ventana. Un modelo del teléfono contesta sin preguntar, pero antes de buscar en internet pide permiso aunque
+  Google. Con «no», o a los ocho segundos sin respuesta, se cierra en silencio y lo oído se olvida; si contestan otra cosa se pregunta una vez más, y a la segunda se cierra. El
+  «sí» **se recuerda** (dueño, 2026-12-29; `Likes.oyeSends`; «Pedir permiso para enviar» en la ficha). Si alguien toca el micrófono o el teclado, no se pregunta en esa ventana. Un modelo del teléfono contesta sin preguntar, pero antes de buscar en internet pide permiso aunque
   esté permitido (`QuillChat::ask_heard`). Abierta con el botón, nada cambia.
 - **Batería, calculada y no medida:** en silencio solo se mide el volumen, pero el teléfono no puede dormirse. Con los valores de ejemplo de Android (3 mA dormido, 50 mA
   más despierto; [tabla](https://source.android.com/docs/core/power/values)) son hasta 1.200 mAh al día, una cuarta parte de una batería de 5.000 mAh. Un teléfono de hoy
