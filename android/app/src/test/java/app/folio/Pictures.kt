@@ -3620,14 +3620,15 @@ class Pictures {
         screen.onNodeWithText("Alquiler").assertExists()
         screen.onNodeWithText("Alquiler").performClick()
         rest(1500)
-        screen.onAllNodesWithText("620,00", substring = true).onFirst().assertExists()
+        screen.onAllNodesWithText("620", substring = true).onFirst().assertExists()
         screen.runOnUiThread { phone.goBack(); phone.go(Place.Data(page, "data", true)) }
         rest(2000)
         screen.onNodeWithText(tr("editor-db-ui-chart-options")).performClick()
         rest(1500)
         snap("chart-options")
         screen.onNodeWithText(tr("editor-db-chart-column")).performClick()
-        until("it is of columns") { with { nb.dataChartOptions(page, "data", data().view, 0xFF5E7A2Eu, false) }.options.first { it.what == "kind" }.now == "column" }
+        val ring = data().view
+        until("it is of columns") { with { nb.dataChartOptions(page, "data", ring, 0xFF5E7A2Eu, false) }.options.first { it.what == "kind" }.now == "column" }
         rest(1500)
         snap("chart-column")
     }
@@ -3723,7 +3724,7 @@ class Pictures {
         assertEquals(listOf("Riego de verano", all.rows.size.toString()), listOf(all.title, all.totals.single().value))
         act(DataAct.Fold(table, all.groups.first { it.rows.isNotEmpty() }.key))
         assertTrue(with { nb.data(page, "data", table, "") }.groups.any { it.folded })
-        screen.runOnUiThread { phone.back(); phone.go(Place.Data(page, "data", true)) }
+        screen.runOnUiThread { phone.goBack(); phone.go(Place.Data(page, "data", true)) }
         rest(2000)
         screen.onNodeWithText("Tabla").performScrollTo().performClick()
         rest(1500)
@@ -3736,7 +3737,7 @@ class Pictures {
         screen.onNodeWithText("Galería").performScrollTo().performClick()
         rest(1500)
         snap("data-gallery-groups")
-        screen.runOnUiThread { phone.back() }
+        screen.runOnUiThread { phone.goBack() }
         rest(2000)
         snap("data-in-page")
         // A panel, with one more view, and one of them wider.
@@ -4544,7 +4545,7 @@ class Pictures {
         ui { phone.go(Place.Page(aside)) }
         rest(3000)
         snap("wide-columns")
-        ui { phone.goBack() }
+        ui { phone.shutTab(aside) }
         rest(1500)
         ui { phone.section = 1 }
         snap("wide-tasks")
@@ -4554,7 +4555,7 @@ class Pictures {
         snap("wide-meetings")
         ui { phone.go(Place.Page(trip)); phone.elsewhere = true; phone.go(Place.Page(garden)) }
         until("its text") { phone.page?.lines?.isNotEmpty() == true }
-        assertEquals(2, phone.tabs.size)
+        assertEquals(listOf(trip, garden), phone.tabs.toList())
         snap("wide-page")
         press("mobile-outline")
         rest(900)

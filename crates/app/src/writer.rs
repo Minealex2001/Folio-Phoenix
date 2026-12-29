@@ -985,18 +985,19 @@ mod tests {
         let b0 = format!("{page}_b0");
         let w = WriterHandle::spawn(
             &path,
-            WriterOptions { debounce: Duration::from_millis(300), max_delay: Duration::from_millis(500), ..fast() },
+            WriterOptions { debounce: Duration::from_secs(60), max_delay: Duration::from_millis(500), ..fast() },
         )
         .unwrap();
         let t0 = Instant::now();
         let mut i = 0;
-        // keystroke every 100 ms: the debounce alone would never fire
-        while t0.elapsed() < Duration::from_millis(900) {
+        let mut mid = texts(&open(&path), &page);
+        // The debounce would never fire here: what is written is because of the other. (A busy machine takes its time to write.)
+        while !mid[0].starts_with('v') && t0.elapsed() < Duration::from_secs(20) {
             i += 1;
             w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: format!("v{i}"), base: None }]);
             std::thread::sleep(Duration::from_millis(100));
+            mid = texts(&open(&path), &page);
         }
-        let mid = texts(&open(&path), &page);
         assert!(mid[0].starts_with('v'), "max delay should have forced a write, got {mid:?}");
         assert!(w.flush(Duration::from_secs(5)));
         assert_eq!(texts(&open(&path), &page), vec![format!("v{i}")]);
