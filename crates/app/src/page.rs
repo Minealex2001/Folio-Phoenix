@@ -1093,7 +1093,7 @@ impl PageView {
                 }
             };
             // A block with an appearance: bigger text and a background take more room.
-            let shape = crate::appearance::adjust_shape(shape, &crate::appearance::of(b));
+            let shape = crate::appearance::adjust_shape(shape, &crate::appearance::around(b));
             rows.push(RowInfo {
                 uid: b.uid,
                 shape,

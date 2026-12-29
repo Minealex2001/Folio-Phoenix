@@ -348,6 +348,10 @@ fn stored_text(b: &Block, rw: &mut Rewrites) -> String {
     match b.kind.as_str() {
         "image" | "file" | "audio" | "video" => rw.address(&b.text),
         "drive" => crate::drive::rewrite_urls(&b.text, &mut |u| rw.address(u)),
+        k if crate::composite::is_composite(k) => {
+            let t = crate::composite::rewrite_media(&b.text, &mut |u| rw.address(u));
+            rw.text(&t)
+        }
         _ => rw.text(&b.text),
     }
 }

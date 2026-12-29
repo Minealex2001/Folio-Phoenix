@@ -1119,6 +1119,8 @@ impl RenderOnce for Breadcrumb {
         let last = self.segments.len().saturating_sub(1);
         let mut row = div()
             .id(self.id)
+            .w_full()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(t.space_1_5)
@@ -1130,7 +1132,8 @@ impl RenderOnce for Breadcrumb {
             }
             let base = div()
                 .id(("crumb", ix))
-                .flex_none()
+                // (what does not fit is cut from the last one, never over what is at its side)
+                .map(|d| if ix == last { d.min_w_0().truncate() } else { d.flex_none() })
                 .rounded(t.radius_xs)
                 .text_color(if ix == last { t.text_secondary } else { t.text_faint });
             let feel = Feel { hover_fg: Some(t.text_strong), ..Feel::none() };

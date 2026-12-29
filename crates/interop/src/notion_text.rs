@@ -202,6 +202,8 @@ pub struct Mentions {
     pub inside: Vec<String>,
     /// Addresses of files of Notion.
     pub files: Vec<String>,
+    /// Those of them that are shown as pictures, from wherever.
+    pub pictures: Vec<String>,
     /// Blocks that did not come, by their address, with the whole tag.
     pub unknown: Vec<(String, String)>,
     pub people: Vec<String>,
@@ -227,6 +229,9 @@ pub fn mentions(md: &str) -> Mentions {
             "mention" if url.starts_with("user://") => m.people.push(url),
             _ => {}
         }
+        if t.name == "image" {
+            m.pictures.extend(t.attr("source").filter(|s| s.starts_with("http")).map(str::to_string));
+        }
         m.files.extend(t.attr("source").filter(|s| s.starts_with("http")).map(str::to_string));
         m.talked |= t.attr("discussion-urls").is_some();
         Some(t.end)
@@ -237,7 +242,9 @@ pub fn mentions(md: &str) -> Mentions {
         let end = url.find([')', ' ', '\n']).unwrap_or(url.len());
         let line = rest[..i].rfind('\n').map_or(0, |p| p + 1);
         if rest[line..i].contains("![") {
-            m.files.push(unescape(&url[..end]));
+            let url = unescape(&url[..end]);
+            m.pictures.push(url.clone());
+            m.files.push(url);
         }
         rest = &url[end..];
     }
@@ -1044,8 +1051,8 @@ mod tests {
         let c = got("<columns>\n<column ratio=\"50\">\nizq\n</column>\n<column ratio=\"50\">\n## der\n</column>\n</columns>");
         assert_eq!(c[0].0, "column_list");
         // What a column of Folio cannot hold goes out of them.
-        is(&format!("<columns><column>\na\n</column><column>\n<database url=\"https://www.notion.so/{P}\" inline=\"true\">DB</database>\n</column></columns>\n\n<columns><column>a</column><column>![](https://x.es/a.png)</column></columns>").replace("<columns><column>\na\n</column><column>\n<database", "<p>\nx\n</p>\n<columns><column><toggle>t</toggle></column><column>\n<database"), &[
-            ("paragraph", "x", 0), ("toggle", "t", 0), ("paragraph", &format!("[DB](folio://open/{P})"), 0), ("paragraph", "a", 0), ("image", "https://x.es/a.png", 0),
+        is(&format!("<columns><column>\na\n</column><column>\n<database url=\"https://www.notion.so/{P}\" inline=\"true\">DB</database>\n</column></columns>").replace("<columns><column>\na\n</column><column>\n<database", "<p>\nx\n</p>\n<columns><column><toggle>t</toggle></column><column>\n<database"), &[
+            ("paragraph", "x", 0), ("toggle", "t", 0), ("paragraph", &format!("[DB](folio://open/{P})"), 0),
         ]);
     }
 

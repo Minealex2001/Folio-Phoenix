@@ -44,6 +44,12 @@ pub fn bg_colors(theme: &Theme, role: &str) -> Option<(Hsla, Hsla)> {
     })
 }
 
+/// What it adds around the block: a callout has a ground of its own, that takes the colour.
+pub fn around(b: &crate::model::DocBlock) -> Appearance {
+    let ap = of(b);
+    if matches!(b.kind, crate::model::Kind::Callout { .. }) { ap.with_bg(None) } else { ap }
+}
+
 /// Extra space a background adds around a block's text: horizontal and vertical padding.
 pub const BG_PAD_X: f32 = 10.0;
 pub const BG_PAD_Y: f32 = 4.0;

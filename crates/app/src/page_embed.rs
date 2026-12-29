@@ -457,6 +457,7 @@ impl PageEmbedView {
                     d.set_other_note(folio_i18n::tr_static!("editor-blocks-shown-on-page"));
                     // The 40 px strip a task's description keeps under it was the empty band at the foot of embeds.
                     d.set_below_height(8.);
+                    d.set_pictures(self.writer.clone(), None, false, cx);
                     d
                 });
                 let sub = cx.subscribe_in(&d, window, |this, _, ev: &CompositeEvent, window, cx| this.on_doc(ev, window, cx));
@@ -542,6 +543,12 @@ impl PageEmbedView {
                 cx.notify();
             }
             CompositeEvent::ReadOnly => self.locked_notice(cx),
+            CompositeEvent::Follow { url, new_tab } => match crate::mention::target_of(url) {
+                Some((page_id, block)) => cx.emit(EmbedEvent::Open { page_id, block, new_tab: *new_tab }),
+                None => {
+                    crate::follow::open_outside(url, cx);
+                }
+            },
             CompositeEvent::Done => {
                 self.editing = false;
                 cx.emit(EmbedEvent::Done);

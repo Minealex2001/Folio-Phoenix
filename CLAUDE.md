@@ -650,7 +650,7 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
 - Extensiones (solo preparación, issue #23): registro en `folio_core::extensions` (tipos de bloque, comandos
   `/`, importadores, exportadores); la app lo lee por `registry.rs`. Nada de listas cerradas nuevas de
   tipos o comandos en la interfaz: preguntar al registro. Contrato en `docs/EXTENSIONES.md`.
-- Editor: `page.rs`, `fold.rs` (enlaces y menciones plegados), `block_cards.rs`.
+- Editor: `page.rs`, `fold.rs` (enlaces y menciones plegados), `block_cards.rs`. Abrir un enlace con Ctrl+clic, en cualquier sitio donde se escriba: `follow.rs`. Imágenes dentro de columnas: `composite_pictures.rs`.
 - Captura rápida: `capture.rs`, `dateparse.rs` (Ctrl+Shift+T).
 - Tareas y Kanban: `tasks.rs`, `kanban.rs`, `kanban_board.rs`, `kanban_sheet.rs`, `kanban_view.rs`. Las
   tarjetas son los bloques `task` de la página; en una página con tablero no se muestran como filas. Una casilla
@@ -747,8 +747,8 @@ Sin verificar o verde:
 - **Importar de otras aplicaciones** (dueño, 2026-12-28; plan en `docs/PLAN_IMPORTAR.md`): hechos los ZIP de Notion, en Markdown (`interop/src/notion_rows.rs`)
   y en HTML (`notion_html.rs`, el recomendado: trae más), Evernote (`evernote.rs`, sin probar con un `.enex` real) y la pantalla «¿De dónde vienes?»
   (`impex_ui/from.rs`). «Conectar con Notion» (opción aparte; `connect/src/notion.rs` copia el espacio en `<datos>/importing/notion`, `interop/src/notion_api.rs`
-  hace la libreta, `impex_ui/notion.rs`): el permiso, en el llavero solo mientras dura; se corta y sigue. Sin probar con una cuenta real; pruebas con
-  `FOLIO_TEST_NOTION=http://127.0.0.1:<puerto>` (debug). Todos los pasos de importar y exportar comparten marco (dueño, 2026-12-28): `impex_ui/frame.rs`
+  hace la libreta, `impex_ui/notion.rs`): el permiso, en el llavero solo mientras dura; se corta y sigue. Probado con el Notion del dueño (2026-12-29); pruebas con
+  `FOLIO_TEST_NOTION=http://127.0.0.1:<puerto>` (debug). **Una tabla en varios sitios** (las vinculadas de Notion): bloques `database` con el mismo `syncGroupId` y, los vinculados, su `dbPlace`; léela siempre con `Database::parse_in(texto, place_in(&extra))`. Todos los pasos de importar y exportar comparten marco (dueño, 2026-12-28): `impex_ui/frame.rs`
   (paisaje con «de dónde ⋯ Folio», título grande) y `ended.rs` (el final: cifras, y plegado lo que cambió o se quedó fuera); un paso nuevo entra en `rank` y `before`. Siguen: Word, Keep, Trello, Logseq y Roam.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a

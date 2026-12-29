@@ -616,7 +616,7 @@ pub fn text_blocks(text: &str) -> Vec<Block> {
         return vec![composite::inner_block(id(), "paragraph", "")];
     }
     let read = crate::markdown_to_blocks(text);
-    let markdown = read.iter().any(|b| b.kind != "paragraph") && read.iter().all(|b| composite::column_kind_ok(&b.kind));
+    let markdown = read.iter().any(|b| b.kind != "paragraph") && read.iter().all(|b| composite::column_kind_written(&b.kind));
     if !markdown {
         return text.lines().map(|l| composite::inner_block(id(), "paragraph", l)).collect();
     }

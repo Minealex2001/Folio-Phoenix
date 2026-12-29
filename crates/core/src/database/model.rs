@@ -405,9 +405,11 @@ impl View {
     }
 
     /// What its filter asks of a row, when it is simple: a new one gets it.
+    /// So does a column that has to have a whole link in it (the tasks of a project, in the page of the project).
     pub fn defaults(&self) -> Vec<(String, Value)> {
+        let is_link = |v: &Value| v.as_str().is_some_and(|s| matches!(crate::parse_inline(s).as_slice(), [one] if one.link.is_some()));
         match &self.filter {
-            Some(f) if f.logical == Logic::And => f.conditions.iter().filter(|c| c.op == FilterOp::Equals).filter_map(|c| Some((c.property_id.clone(), c.value.clone()?))).collect(),
+            Some(f) if f.logical == Logic::And => f.conditions.iter().filter(|c| c.op == FilterOp::Equals || c.op == FilterOp::Contains && c.value.as_ref().is_some_and(is_link)).filter_map(|c| Some((c.property_id.clone(), c.value.clone()?))).collect(),
             _ => Vec::new(),
         }
     }
@@ -437,6 +439,8 @@ pub struct Database {
     pub views: Vec<View>,
     pub active_view_id: Option<String>,
     pub extra: Map<String, Value>,
+    /// The views of the other places it is shown in (`place.rs`).
+    pub(super) elsewhere: super::place::Elsewhere,
 }
 
 // ---------------------------------------------------------------------------------- reading
@@ -747,6 +751,7 @@ impl Database {
             views: vec![View::new("v_table", &tr!("editor-db-view-table"), ViewType::Table), View::new("v_list", &tr!("editor-db-view-list"), ViewType::List), board, cal],
             active_view_id: Some("v_table".into()),
             extra: Map::new(),
+            elsewhere: Default::default(),
         }
     }
 
@@ -792,6 +797,7 @@ impl Database {
             views,
             active_view_id: s_opt(m, "activeViewId"),
             extra: rest(m, &["v", "schemaVersion", "properties", "rows", "views", "activeViewId"]),
+            elsewhere: Default::default(),
         };
         db.migrate();
         Some(db)
@@ -799,16 +805,17 @@ impl Database {
 
     /// `block.text` for this database.
     pub fn encode(&self) -> String {
+        let (views, active, extra) = self.all_places();
         let mut m = Map::new();
         m.insert("v".into(), CURRENT_VERSION.into());
         m.insert("schemaVersion".into(), self.schema_version.into());
         m.insert("properties".into(), Value::Array(self.properties.iter().map(Property::to_json).collect()));
         m.insert("rows".into(), Value::Array(self.rows.iter().map(Row::to_json).collect()));
-        m.insert("views".into(), Value::Array(self.views.iter().map(View::to_json).collect()));
-        if let Some(a) = &self.active_view_id {
-            m.insert("activeViewId".into(), a.clone().into());
+        m.insert("views".into(), Value::Array(views.iter().map(View::to_json).collect()));
+        if let Some(a) = active {
+            m.insert("activeViewId".into(), a.into());
         }
-        m.extend(self.extra.clone());
+        m.extend(extra);
         Value::Object(m).to_string()
     }
 

@@ -38,7 +38,7 @@ Markdown y siguen el mismo camino. Trae de más: desplegables (también los tít
 fondo, portadas, iconos (los de Notion, como el emoji más parecido), descripción, comentarios (al final de la página, en un desplegable) y el **tipo de
 cada propiedad**, que ya no se deduce.
 
-- Las columnas de Folio son dos o tres y sin imágenes ni enlaces a archivos dentro: las que no caben quedan una debajo de otra, y se dice.
+- Las columnas de Folio son dos o tres, con texto e imágenes (2026-12-29); con archivos, tablas o desplegables dentro no caben: quedan una debajo de otra, y se dice.
 - Se pierden los colores de letra. Las bases de datos siguen sin sus vistas ni sus filtros: no vienen en ningún ZIP.
 - Con las dos exportaciones reales del dueño, las mismas 225 páginas, 22 bases de datos y 160 filas. Sin ver en una exportación real: ecuaciones, marcadores
   web, relaciones y los comentarios dentro del texto.
@@ -65,3 +65,19 @@ cada propiedad**, que ya no se deduce.
 - Páginas en «Notion-flavored Markdown» (`GET /v1/pages/{id}/markdown`, versión `2026-12-01`), propiedades con su tipo y vistas con filtros.
 - Límite: 180 peticiones por minuto, 600 en Business y Enterprise (<https://developers.notion.com/reference/request-limits>): tiene que seguir en segundo
   plano y poder reanudarse.
+
+### Con una cuenta de verdad (2026-12-29)
+
+Lo que se perdía en la prueba del dueño, y qué se hizo:
+
+- **Bases de datos vinculadas** (27 de 49 en su espacio). La API las da sin origen propio (`data_sources: []`), solo con vistas; se tomaban por cerradas y
+  la página se quedaba vacía o con un enlace que no llevaba a ningún sitio. Ahora se leen sus vistas (`/v1/views`), se busca la base de datos de su
+  `data_source_id` y en la página va **la misma tabla**: un bloque `database` con el `syncGroupId` del original y su propio `dbPlace`. El JSON, igual en
+  todas, lleva las vistas de todos los sitios, cada una con su `place`; cada bloque enseña solo las suyas (`folio_core::database::place`).
+- **Los valores de las filas**: desde la versión `2026-12-01`, la consulta de filas solo da el título si no se piden las demás propiedades
+  (`filter_properties`, <https://developers.notion.com/guides/get-started/upgrade-guide-2026-12-01>). No se pedían, y todas las columnas llegaban vacías.
+- **Filtros**: también los rápidos (`quick_filters`) y los de un grupo de estados. En la página de una fila (un proyecto) Notion no da el filtro «las de este
+  proyecto»: si hay una sola relación con esa tabla y alguna fila la usa, se pone, y se dice. Una fila nueva
+  hecha ahí nace con ese enlace (`View::defaults`).
+- **Imágenes en columnas**: se quedan en su columna. **De otras webs** (y portadas): se traen al copiar; de las que ya no están, se dice.
+- Lo que Notion no da y sigue sin venir: gráficos (queda un enlace a la tabla), Gist, Loom y objetos de otras aplicaciones, y los filtros que su API no cuenta.

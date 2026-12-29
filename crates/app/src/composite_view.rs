@@ -100,6 +100,8 @@ pub enum CompositeEvent {
     ReadOnly,
     /// An inner block started being edited.
     Focused,
+    /// A link of the text was followed (`new_tab`: with Ctrl).
+    Follow { url: String, new_tab: bool },
     /// Escape: back to the page.
     Done,
     /// The caret left the first (`up`) or last inner block: go to the page block before / after.
@@ -186,6 +188,7 @@ pub struct CompositeView {
     /// Views drawn in place of inner blocks this view cannot draw, by inner block id (the live
     /// pages inside a «Página incrustada», see `page_embed.rs`).
     inner_views: std::collections::HashMap<String, gpui::AnyView>,
+    pub(crate) pictures: crate::composite_pictures::Pictures,
     /// Said next to an inner block this view cannot draw.
     other_note: &'static str,
     /// Height of the clickable strip under a document (a new line goes there).
@@ -240,6 +243,7 @@ impl CompositeView {
             epoch: 0,
             clock: Instant::now(),
             inner_views: Default::default(),
+            pictures: Default::default(),
             other_note: folio_i18n::tr_static!("editor-blocks-inserted-as-is"),
             below_h: 40.,
             _subs: subs,
@@ -330,6 +334,10 @@ impl CompositeView {
     /// A document shown inside something else (a «Página incrustada») keeps only a thin strip below it.
     pub fn set_below_height(&mut self, h: f32) {
         self.below_h = h;
+    }
+
+    pub(crate) fn inner_blocks(&self) -> impl Iterator<Item = &DocBlock> {
+        self.lists.iter().flat_map(|l| l.blocks.iter())
     }
 
     /// The text as last written or received.
@@ -549,7 +557,7 @@ impl CompositeView {
                     self.after_edit(l, e.caret, window, cx);
                 }
             }
-            EditorEvent::OpenLink { url } => crate::kinds::open_url(cx, url),
+            EditorEvent::OpenLink { url } => cx.emit(CompositeEvent::Follow { url: url.clone(), new_tab: true }),
             // (Quill's Space hook is the page's own: never asked for inside columns)
             EditorEvent::QuillSpace | EditorEvent::PasteCells { .. } => {}
             EditorEvent::SelectAllBlocks => {
@@ -888,6 +896,13 @@ impl CompositeView {
                 MouseButton::Left,
                 cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    if !code
+                        && let Some(url) = crate::follow::under(&layout, &[], &src, ev.position)
+                        && crate::follow::follows(&url, &ev.modifiers, !this.editor.read(cx).is_read_only())
+                    {
+                        cx.emit(CompositeEvent::Follow { url, new_tab: crate::follow::held(&ev.modifiers) });
+                        return;
+                    }
                     let hit = crate::blocks::hit_display_index(&layout, ev.position);
                     let off = match hit {
                         Some(d) if code => crate::text::snap_nearest(&src, d.min(src.len())),
@@ -975,6 +990,10 @@ impl CompositeView {
         let line_h = theme.body_line_height();
         let uid = b.uid;
         let name = type_name(b).to_string();
+        // The colours of the block, as on the page.
+        let ap = crate::appearance::of(b);
+        let ink = ap.text.as_deref().and_then(|r| crate::appearance::text_color(theme, r));
+        let bg = ap.bg.as_deref().and_then(|r| crate::appearance::bg_colors(theme, r));
         let body: AnyElement = match name.as_str() {
             "h1" | "h2" | "h3" => {
                 let (size, top) = match name.as_str() {
@@ -1037,14 +1056,15 @@ impl CompositeView {
                     .px(px(12.))
                     .py(px(8.))
                     .rounded(theme.radius)
-                    .bg(theme.callout_bg)
+                    .bg(bg.map_or(theme.callout_bg, |c| c.0))
                     .border_1()
-                    .border_color(theme.callout_border)
+                    .border_color(bg.map_or(theme.callout_border, |c| c.1))
                     .child(div().flex_shrink_0().child(icon))
                     .child(self.text_part(l, b, theme, false, cx))
                     .into_any_element()
             }
             "divider" => div().w_full().py(px(10.)).child(div().h(px(1.)).w_full().bg(theme.divider)).into_any_element(),
+            "image" => self.picture_part(b, theme, cx),
             "equation" => self.equation_part(l, b, theme, &t, cx),
             "code" => div()
                 .w_full()
@@ -1085,6 +1105,16 @@ impl CompositeView {
                     self.other_note
                 )))
                 .into_any_element(),
+        };
+        let bg = bg.filter(|_| name != "callout");
+        let body = if ink.is_some() || bg.is_some() {
+            div()
+                .when_some(ink, |d, c| d.text_color(c))
+                .when_some(bg, |d, (fill, border)| d.bg(fill).border_1().border_color(border).rounded(theme.radius).px(px(crate::appearance::BG_PAD_X)).py(px(crate::appearance::BG_PAD_Y)))
+                .child(body)
+                .into_any_element()
+        } else {
+            body
         };
         let group = SharedString::from(format!("inner{l}-{uid}"));
         let handle = div()
@@ -1383,8 +1413,13 @@ impl CompositeView {
         let d = self.lists.get(l)?;
         let b = &d.blocks[d.index_of(uid)?];
         let current = type_name(b).to_string();
-        let mut menu = Menu::new().entry(MenuLabel::new(tr!("editor-blocks-convert-to")));
-        for name in composite::COLUMN_KINDS {
+        // (a picture is not made into anything else)
+        let picture = current == "image";
+        let mut menu = Menu::new();
+        if !picture {
+            menu = menu.entry(MenuLabel::new(tr!("editor-blocks-convert-to")));
+        }
+        for name in composite::COLUMN_KINDS.into_iter().filter(|_| !picture) {
             let (label, icon) = kind_choice(name);
             menu = menu.entry(
                 MenuItem::new(label).icon(icon).checked(current == name).on_click({
@@ -1399,7 +1434,9 @@ impl CompositeView {
                 }),
             );
         }
-        menu = menu.entry(MenuSeparator);
+        if !picture {
+            menu = menu.entry(MenuSeparator);
+        }
         let me = cx.entity().downgrade();
         menu = menu.entry(MenuItem::new(tr!("editor-blocks-comp-delete-block")).icon(IconName::Trash2).danger(true).on_click(move |_, _, cx| {
             me.update(cx, |v, cx| {
@@ -1419,6 +1456,7 @@ impl Render for CompositeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         crate::formula_view::note_scale(window.scale_factor());
+        self.want_pictures(cx);
         let body = match self.mode {
             Mode::Columns => self.render_columns(&theme, cx),
             Mode::Template => self.render_template(&theme, window, cx),
@@ -1473,6 +1511,7 @@ impl PageView {
             })
             .collect();
         let locked = self.hdr.locked;
+        let (writer, cache, auto) = (self.writer.clone(), self.ext.cache_dir.clone(), self.ext.remote_auto);
         self.ext.composites.retain(|u, (_, mode, _)| live.iter().any(|(lu, lm, _)| lu == u && lm == mode));
         for (uid, mode, src) in live {
             match self.ext.composites.get(&uid) {
@@ -1481,12 +1520,14 @@ impl PageView {
                     v.update(cx, |v, cx| {
                         v.set_source(&src, window, cx);
                         v.set_locked(locked, cx);
+                        v.set_pictures(writer.clone(), cache.clone(), auto, cx);
                     });
                 }
                 None => {
                     let v = cx.new(|cx| {
                         let mut v = CompositeView::new(mode, src, window, cx);
                         v.set_locked(locked, cx);
+                        v.set_pictures(writer.clone(), cache.clone(), auto, cx);
                         v
                     });
                     let sub = cx.subscribe_in(&v, window, move |this, _, ev: &CompositeEvent, window, cx| this.on_composite_event(uid, ev, window, cx));
@@ -1552,6 +1593,12 @@ impl PageView {
             }
             CompositeEvent::Seal => self.doc.history.seal(),
             CompositeEvent::ReadOnly => self.locked_notice(cx),
+            CompositeEvent::Follow { url, new_tab } => match crate::mention::target_of(url) {
+                Some((id, block)) => self.open_link_target(id, block, *new_tab, cx),
+                None => {
+                    crate::follow::open_outside(url, cx);
+                }
+            },
             CompositeEvent::Resized => self.remeasure_uid(uid),
             CompositeEvent::Focused => {
                 // Another block may have been edited, or blocks selected: that ends.

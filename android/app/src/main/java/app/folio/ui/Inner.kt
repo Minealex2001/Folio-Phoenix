@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -132,9 +133,12 @@ private fun Written(b: BlockRow, focus: Boolean, act: (InnerAct) -> Unit, list: 
     LaunchedEffect(focus) { if (focus) here.requestFocus() }
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         val k = INSIDE.firstOrNull { it.first == b.kind }
-        IconBtn(k?.second ?: "minus", tr("mobile-kind") + (k?.let { ": " + tr(it.third) } ?: ""), size = 40.dp, on = kinds) { kinds = !kinds }
+        // (a picture is not made into anything else)
+        val picture = b.kind == "image"
+        if (picture) Box(Modifier.size(40.dp), Alignment.Center) { Glyph("image", null, size = 18.dp, tint = colors.second) }
+        else IconBtn(k?.second ?: "minus", tr("mobile-kind") + (k?.let { ": " + tr(it.third) } ?: ""), size = 40.dp, on = kinds) { kinds = !kinds }
         if (b.kind == "todo") Tick(b.done, b.text.ifBlank { tr("mobile-new-task") }) { act(InnerAct.Tick(list, b.id, !b.done)) }
-        if (b.kind != "divider") {
+        if (b.kind != "divider" && !picture) {
             var last by remember { mutableStateOf(b.text) }
             LaunchedEffect(b.text) { last = b.text }
             Kept(b.text, { act(InnerAct.Write(list, b.id, last, it)); last = it }) { text, done, change ->
@@ -147,7 +151,7 @@ private fun Written(b: BlockRow, focus: Boolean, act: (InnerAct) -> Unit, list: 
                     keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences), keyboardActions = KeyboardActions { done() },
                 )
             }
-        } else Text(b.label.ifBlank { tr("shell-ext-block-divider-label") }, Modifier.weight(1f).padding(horizontal = 12.dp), colors.muted, style = MaterialTheme.typography.bodyMedium)
+        } else Text(b.label.ifBlank { tr(if (picture) "mobile-kind-image" else "shell-ext-block-divider-label") }, Modifier.weight(1f).padding(horizontal = 12.dp), colors.muted, style = MaterialTheme.typography.bodyMedium)
         IconBtn("x", tr("mobile-remove"), size = 40.dp) { act(InnerAct.Drop(list, b.id)) }
     }
     AnimatedVisibility(kinds) {

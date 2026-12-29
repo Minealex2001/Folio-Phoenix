@@ -6,12 +6,14 @@
 mod edit;
 pub mod formula;
 mod model;
+mod place;
 mod records;
 pub mod query;
 pub mod value;
 
 pub use edit::{BarDrag, rename_in_formula, shift_date};
 pub use model::*;
+pub use place::{ACTIVE_IN, PLACE, place_in};
 pub use query::{BoardColumn, Bar, no_value, rollup_ops, board_columns, cell_text, resolve, row_day, timeline_bars, view_rows};
 pub use records::parse_human_date;
 pub use value::Ctx;
