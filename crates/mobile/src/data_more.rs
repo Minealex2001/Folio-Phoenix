@@ -348,7 +348,7 @@ pub struct DataTakes {
 pub fn data_places(text: String) -> Vec<DataChoice> {
     let typed = Place::typed(&text);
     let own = (!text.trim().is_empty()).then(|| DataChoice { id: typed.encode(), name: typed.label() });
-    let all = folio_weather::find(&text, 6).into_iter().map(|c| DataChoice { id: Place::new(&c.name, Some((c.lat, c.lon))).encode(), name: c.whereabouts() });
+    let all = folio_weather::find(&text, 6).into_iter().map(|c| DataChoice { id: Place::new(&c.name, Some((c.lat, c.lon))).encode(), name: c.whole() });
     own.into_iter().chain(all).collect()
 }
 

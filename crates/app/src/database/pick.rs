@@ -130,7 +130,7 @@ impl DatabaseView {
         for (i, c) in folio_weather::find(&q, 6).into_iter().enumerate() {
             let (r, p) = (row.to_string(), prop.to_string());
             let place = Place::new(&c.name, Some((c.lat, c.lon)));
-            rows.push(self.item(t, format!("db-pl-{i}"), Some(IconName::MapPin), &c.whereabouts(), cur.as_ref() == Some(&place), false, Box::new(move |this, _, window, cx| {
+            rows.push(self.item(t, format!("db-pl-{i}"), Some(IconName::MapPin), &c.whole(), cur.as_ref() == Some(&place), false, Box::new(move |this, _, window, cx| {
                 this.set_cell(&r, &p, Value::String(place.encode()), cx);
                 this.done_picking(window, cx);
             }), cx));
@@ -159,7 +159,7 @@ impl DatabaseView {
         if cur.as_ref().is_none_or(|c| c.label() != text) {
             let mut place = Place::typed(text);
             if place.at.is_none()
-                && let Some(c) = folio_weather::find(text, 1).into_iter().find(|c| c.name.to_lowercase() == text.to_lowercase())
+                && let Some(c) = folio_weather::find(text, 1).into_iter().find(|c| folio_core::fold(&c.name) == folio_core::fold(text))
             {
                 place = Place::new(&c.name, Some((c.lat, c.lon)));
             }

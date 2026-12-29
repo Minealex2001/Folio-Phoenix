@@ -136,7 +136,8 @@ se cambia aquí igual, en el ordenador, en la web y en Android, y sale al export
    dos. Lo escrito en un lado llega solo al otro, también con la otra página cerrada. Una base de datos a la que se apunta tiene su `syncGroupId`.
 2. **Resúmenes** (`rollup.rs`) de la tabla relacionada, con todos los cálculos de Notion, y **fórmulas** (`formula/`) con el idioma de Notion
    (<https://www.notion.com/help/formula-syntax>): listas, `let`, `map`, `filter`, fechas y texto con formato; saltan por las relaciones.
-3. **La página de una fila** (`rowOf` en la página) enseña su fila de verdad bajo el título: lo que se cambia ahí cambia en la tabla.
+3. **La página de una fila** (`rowOf` en la página) enseña su fila de verdad bajo el título: lo que se cambia ahí cambia en la tabla. Cualquier fila se abre como página (`Store::open_row`) y
+   las dos se llaman siempre igual: cambiar el nombre en un sitio lo cambia en el otro.
 4. **Fechas** con hora y con fin en una sola propiedad (`value::When`); el calendario las ocupa enteras.
 5. **Personas** («Yo» en un filtro), **lugares** (`geo.rs`), **creada, cambiada, por quién** e **identificador** (`stamp.rs`).
 6. **Filtros** (`filter.rs`): los de Notion, con momentos («hace una semana», «esta semana»), personas, filas relacionadas y «alguno, todos, ninguno».

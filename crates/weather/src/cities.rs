@@ -26,6 +26,11 @@ impl Place {
         if self.region.is_empty() || self.region == self.name { self.country.clone() } else { format!("{}, {}", self.region, self.country) }
     }
 
+    /// «Valencia, Comunidad Valenciana, ES»: one of a list, on a line of its own.
+    pub fn whole(&self) -> String {
+        format!("{}, {}", self.name, self.whereabouts())
+    }
+
     pub fn to_json(&self) -> Value {
         json!({ "name": self.name, "region": self.region, "country": self.country, "lat": self.lat, "lon": self.lon, "metres": self.metres })
     }
@@ -128,6 +133,12 @@ fn read(line: &str, j: usize) -> Option<Place> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_city_is_told_with_its_name() {
+        let p = &find("sevilla", 1)[0];
+        assert!(p.whole().starts_with("Sevilla, ") && p.whole().ends_with(", ES"), "{}", p.whole());
+    }
 
     #[test]
     fn the_nearest_city() {
