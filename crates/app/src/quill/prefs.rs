@@ -842,7 +842,7 @@ pub fn effective_kind_of(c: &Connection) -> ProviderKind {
     }
 }
 
-/// The connection runs on this computer (Folio's engine, Ollama, LM Studio, the stand-in): what Memory accepts.
+/// The connection runs on this computer (Folio's engine, Ollama, LM Studio, the stand-in).
 pub fn is_local_connection(c: &Connection) -> bool {
     super::learn::is_local(effective_kind_of(c))
 }
@@ -857,10 +857,10 @@ impl QuillPrefs {
         self.tasks.get(&t).cloned().unwrap_or_else(|| self.default_choice(t, engine))
     }
 
-    /// Every task follows the chat, except Memory, which only learns on this computer: the chat's model when it
-    /// is local, else the first local model there is, else nothing.
+    /// Every task follows the chat, except Memory, which stays on this computer until a cloud model is chosen for
+    /// it: the chat's model when it is local, else the first local model there is, else nothing.
     pub fn default_choice(&self, t: Task, engine: &[String]) -> TaskChoice {
-        if !t.local_only() {
+        if !t.chosen_apart() {
             return TaskChoice::SameAsChat;
         }
         if self.chat_target().is_some_and(|(c, _)| is_local_connection(&c)) {
@@ -910,8 +910,8 @@ impl QuillPrefs {
     }
 
     /// The connection and model `t` uses (`None`: switched off, or nothing configured). A choice whose connection
-    /// was removed or whose model is no longer offered follows the chat (Memory: does not learn); Memory never
-    /// takes a model that is not on this computer.
+    /// was removed or whose model is no longer offered follows the chat (Memory: does not learn). Memory never
+    /// follows the chat to the cloud: a model there has to be chosen for it.
     pub fn task_target(&self, t: Task) -> Option<(Connection, String)> {
         self.task_target_with(t, &super::connections::engine_models())
     }
@@ -920,16 +920,15 @@ impl QuillPrefs {
         if !self.enabled {
             return None;
         }
-        let target = match self.task_choice_with(t, engine) {
-            TaskChoice::SameAsChat => self.chat_target(),
+        match self.task_choice_with(t, engine) {
+            TaskChoice::SameAsChat => self.chat_target().filter(|(c, _)| !t.chosen_apart() || is_local_connection(c)),
             TaskChoice::Off => None,
             TaskChoice::Use(a) => match self.offered(&a, engine) {
                 Some(c) => Some((c, a.model)),
-                None if t.local_only() => None,
+                None if t.chosen_apart() => None,
                 None => self.chat_target(),
             },
-        };
-        target.filter(|(c, _)| !t.local_only() || is_local_connection(c))
+        }
     }
 
     /// The models of Folio's engine some task uses (`engine`: the ones on disk). Not only the chat's: with a cloud
@@ -949,7 +948,8 @@ impl QuillPrefs {
         t == Task::Chat || self.task_target(t).is_some_and(|(c, m)| self.is_active(&c.id, &m))
     }
 
-    /// Choose `choice` for `t` (Chat: use its model, as the chat's chip does). Memory refuses a cloud model.
+    /// Choose `choice` for `t` (Chat: use its model, as the chat's chip does). Whoever picks a cloud
+    /// model for Memory asks the user first (`QuillHub::choose_task`).
     pub fn set_task(&mut self, t: Task, choice: TaskChoice) -> bool {
         if t == Task::Chat {
             return match choice {
@@ -957,11 +957,10 @@ impl QuillPrefs {
                 _ => false,
             };
         }
-        if let TaskChoice::Use(a) = &choice {
-            match self.connection(&a.connection) {
-                Some(c) if !t.local_only() || is_local_connection(&c) => {}
-                _ => return false,
-            }
+        if let TaskChoice::Use(a) = &choice
+            && self.connection(&a.connection).is_none()
+        {
+            return false;
         }
         self.tasks.insert(t, choice);
         true
@@ -1369,7 +1368,7 @@ mod tests {
     }
 
     #[test]
-    fn a_choice_that_is_gone_falls_back_and_memory_never_goes_to_the_cloud() {
+    fn a_choice_that_is_gone_falls_back_and_memory_never_follows_the_chat_to_the_cloud() {
         let mut p = pair();
         assert!(p.set_task(Task::MeetingSummary, TaskChoice::Use(Active { connection: "o".into(), model: "qwen3:8b".into() })));
         assert!(p.set_task(Task::Editor, TaskChoice::Use(Active { connection: "m".into(), model: "mistral-medium-latest".into() })));
@@ -1385,10 +1384,12 @@ mod tests {
         p.tasks.insert(Task::MeetingNames, TaskChoice::Use(Active { connection: ENGINE_ID.into(), model: "qwen3.5-2b".into() }));
         assert_eq!(ids(p.task_target_with(Task::MeetingNames, &["qwen3.5-2b".into()])), Some((ENGINE_ID.into(), "qwen3.5-2b".into())));
         assert_eq!(ids(p.task_target_with(Task::MeetingNames, &[])), Some(("m".into(), "mistral-small-latest".into())));
-        // memory refuses a cloud model, and a stored one (an edited file) does not learn
-        assert!(!p.set_task(Task::Memory, TaskChoice::Use(Active { connection: "m".into(), model: "mistral-small-latest".into() })));
-        p.tasks.insert(Task::Memory, TaskChoice::Use(Active { connection: "m".into(), model: "mistral-small-latest".into() }));
+        // a cloud model chosen for memory is the one it learns with; one no longer offered, none
+        assert!(p.set_task(Task::Memory, TaskChoice::Use(Active { connection: "m".into(), model: "mistral-small-latest".into() })));
+        assert_eq!(ids(p.task_target_with(Task::Memory, &[])), Some(("m".into(), "mistral-small-latest".into())));
+        p.tasks.insert(Task::Memory, TaskChoice::Use(Active { connection: "m".into(), model: "gone".into() }));
         assert!(p.task_target_with(Task::Memory, &[]).is_none());
+        assert!(!p.set_task(Task::Memory, TaskChoice::Use(Active { connection: "gone".into(), model: "x".into() })));
         // «Igual que el chat» for memory with the chat in the cloud: no learning either
         p.tasks.insert(Task::Memory, TaskChoice::SameAsChat);
         assert!(p.task_target_with(Task::Memory, &[]).is_none());

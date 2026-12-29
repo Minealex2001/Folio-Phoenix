@@ -272,13 +272,18 @@ impl QuillHub {
     }
 
     /// «Sacar los recuerdos»: the extractor reads the text, off the UI thread.
-    fn import_run(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn import_run(&mut self, cx: &mut Context<Self>) {
         let (Some(nb), Some(text)) = (self.nb.clone(), self.mem.import.text.clone()) else { return };
         if !self.prefs.configured() {
             self.open_setup(None, cx);
             return;
         }
-        // the memory only learns on this computer
+        // The button says who gets it; what was never allowed (or, in Quill Cloud, somebody new) is asked first.
+        if let Some(k) = memory_kind(&self.prefs).filter(|k| !is_local(*k) && !self.prefs.has_consent(*k)) {
+            let url = self.prefs.task_target(super::prefs::Task::Memory).map(|(c, _)| c.base_url());
+            self.ask_consent_to(k, url, super::service::AfterConsent::Import, cx);
+            return;
+        }
         let Some(setup) = ProviderSetup::for_task(&self.prefs, super::prefs::Task::Memory) else {
             cx.emit(super::service::QuillEvent::Toast { message: tr!("quillset-memimp-need-model"), error: false });
             return;

@@ -234,6 +234,10 @@ pub enum AfterConsent {
     Picture(super::draw::DrawThen),
     /// Send the recording of a meeting (`meet_far.rs`).
     Recording(crate::meet_far::FarThen),
+    /// Read what another AI remembers, pasted in «Importar de otra IA» (`memory_import.rs`).
+    Import,
+    /// Learn from these on its own from now on, with `model` if one was being chosen (`settings_tasks.rs`).
+    Learn { model: Option<super::prefs::Active>, kinds: Vec<folio_quill::memory::MemorySourceKind> },
 }
 
 impl AfterConsent {
@@ -1857,6 +1861,8 @@ impl QuillHub {
             }
             AfterConsent::Apart(q) => drop(self.ask_apart(q, false, false, false, cx)),
             AfterConsent::Test => self.setup_test(cx),
+            AfterConsent::Import => self.import_run(cx),
+            AfterConsent::Learn { model, kinds } => self.learn_agreed(ask.kind, model, kinds, cx),
             AfterConsent::Inline | AfterConsent::Picture(super::draw::DrawThen::Page) => {}
             AfterConsent::Picture(super::draw::DrawThen::Chat(turn, key)) => self.draw_go(turn, key, cx),
             AfterConsent::LiveHelp => super::live_help::agreed(cx),
@@ -1872,7 +1878,14 @@ impl QuillHub {
 
     pub fn revoke_consent(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
         let id = kind.id().to_string();
-        self.change_prefs(|p| p.consent.retain(|c| *c != id && !(kind == ProviderKind::Cloud && folio_quill::cloud::is_permission(c))), cx);
+        self.change_prefs(
+            |p| {
+                p.consent.retain(|c| *c != id && !(kind == ProviderKind::Cloud && folio_quill::cloud::is_permission(c)));
+                // (allowing questions again later is not allowing it to learn)
+                p.memory.withdraw(kind);
+            },
+            cx,
+        );
         crate::diag::info("quill: consent withdrawn", &[("provider", kind.id().into())]);
     }
 

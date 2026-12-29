@@ -681,6 +681,12 @@ impl QuillHub {
     /// provider first shows the warning ([`MemState::warn`]); `confirm` is its «Enviar a …» button.
     pub(crate) fn memory_switch(&mut self, kind: MemorySourceKind, on: bool, confirm: bool, cx: &mut Context<Self>) {
         let provider = memory_kind(&self.prefs);
+        // The first time, with who gets it and how; then, a warning in its place.
+        if on && let Some(p) = provider.filter(|p| !is_local(*p) && !self.prefs.has_consent(*p)) {
+            let url = self.prefs.task_target(super::prefs::Task::Memory).map(|(c, _)| c.base_url());
+            self.ask_consent_to(p, url, super::service::AfterConsent::Learn { model: None, kinds: vec![kind] }, cx);
+            return;
+        }
         if on && !confirm && self.prefs.memory.needs_warning(kind, provider) {
             self.mem.warn = Some(kind);
             cx.notify();
@@ -845,7 +851,7 @@ impl QuillHub {
                 .text_color(t.text_faint)
                 .child(Icon::new(IconName::Brain).size(t.icon_xs).color(t.text_faint))
                 .child(tr!("quillui-memory-count", count = total));
-            if self.learner.pc_busy.is_some() {
+            if self.learn_paused() {
                 s = s.child(div().flex_1()).child(folio_ui::motion::fade_in(
                     div().flex().items_center().gap(t.space_1).child(Icon::new(IconName::Pause).size(t.icon_xs).color(t.text_faint)).child(tr!("quillui-memory-paused-busy")),
                     "quill-mem-pc-paused",
@@ -1146,9 +1152,8 @@ impl QuillHub {
         sources = sources.child(self.render_source_switches(t, "quill-mem", cx));
         if !self.prefs.configured() {
             sources = sources.child(p(tr!("quillui-memory-learns-off")));
-        } else if memory_kind(&self.prefs).is_none() {
-            sources = sources.child(p(tr!("quillui-memory-learns-no-local")));
         }
+        sources = sources.children(self.render_learn_help(t, "quill-mem", cx));
         let name = self.nb.as_ref().map(|n| n.name.clone()).unwrap_or_default();
         let import = card(folio_i18n::tr_static!("quillui-memory-card-import"))
             .child(p(tr!("quillui-memory-card-import-desc")))
@@ -1222,7 +1227,6 @@ impl QuillHub {
             let n = self.mem.counts.by_kind.get(store_kind).copied().unwrap_or(0);
             let h = hub.clone();
             let sub = match kind {
-                MemorySourceKind::Chat => tr!("quillui-memory-src-chats-sub"),
                 _ if provider.is_some_and(|p| !is_local(p)) && !on => tr!("quillui-memory-src-off-cloud", provider = provider.map(|p| p.label()).unwrap_or_default()),
                 _ => tr!("quillui-memory-count", count = n),
             };
@@ -1263,6 +1267,37 @@ impl QuillHub {
             }
         }
         col.into_any_element()
+    }
+
+    /// Under the switches: what stands in the way of learning, and what to do about it. Nothing when it learns.
+    pub(crate) fn render_learn_help(&mut self, t: &Tokens, prefix: &'static str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.prefs.configured() {
+            return None;
+        }
+        let text = |s: String| div().text_size(t.text_sm).line_height(relative(t.line_normal)).text_color(t.text_muted).child(s);
+        if memory_kind(&self.prefs).is_none() {
+            // The chat's model in the cloud, one click away (it asks first).
+            let chat = self.prefs.active.clone().filter(|_| super::learn::effective_kind(&self.prefs).is_some_and(|k| !is_local(k)));
+            let name = super::learn::effective_kind(&self.prefs).map(|k| k.label()).unwrap_or_default();
+            let el = div().flex().flex_col().gap(t.space_2).child(text(tr!("quillui-memory-learns-no-model"))).child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(t.space_1_5)
+                    .children(chat.map(|a| {
+                        Button::new(SharedString::from(format!("{prefix}-learn-cloud")), tr!("quillui-memory-learn-with", name = name)).sm().outline().icon(IconName::Cloud).on_click(cx.listener(move |this, _, _, cx| {
+                            this.choose_task(super::prefs::Task::Memory, super::prefs::TaskChoice::Use(a.clone()), cx)
+                        }))
+                    }))
+                    .child(Button::new(SharedString::from(format!("{prefix}-learn-local")), folio_i18n::tr_static!("quillset-tasks-add-local")).sm().ghost().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| {
+                        this.mem_options(false, cx);
+                        this.open_add_connection(cx)
+                    }))),
+            );
+            return Some(fade_in(el, SharedString::from(format!("{prefix}-learn-none")), t).into_any_element());
+        }
+        let why = self.learner.trouble.clone()?;
+        Some(fade_in(div().child(Callout::new().tone(CalloutTone::Warning).text(tr!("quillui-memory-learn-trouble", error = why.as_str()))), SharedString::from(format!("{prefix}-learn-trouble")), t).into_any_element())
     }
 
     fn render_mem_undo(&mut self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {

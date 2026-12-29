@@ -1,5 +1,5 @@
-//! What Quill knows of the person in a notebook: the desktop's memory screen. The phone does not learn by itself (the
-//! memory is only for models of one's own computer): what is chosen here, the computer does.
+//! What Quill knows of the person in a notebook: the desktop's memory screen. The phone does not learn by itself: what is
+//! switched on here, the computer does, with the model chosen there (one of its own, or in the cloud).
 
 use std::collections::HashMap;
 
