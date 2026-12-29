@@ -273,6 +273,25 @@ pub fn set_closed(db: &Path, field: &str, to: Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The cloud providers a notebook that is not open in the window lets its words go to.
+pub fn consent_of(s: &folio_store::Store) -> anyhow::Result<Vec<String>> {
+    let v = s.kv_get(KEY)?.and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let d = state().as_ref().map(|st| st.defaults.clone()).unwrap_or_default();
+    Ok(v.map_or(d.clone(), |v| NotebookPrefs::from_json(&v, &d)).consent)
+}
+
+/// Change them. A notebook without its own settings has them from now on.
+pub fn consent_closed(db: &Path, f: impl FnOnce(&mut Vec<String>)) -> anyhow::Result<()> {
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = crate::opener::open_reader(db)?;
+    let mut consent = consent_of(&s)?;
+    f(&mut consent);
+    let stored = s.kv_get(KEY)?.and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object);
+    let mut v = stored.unwrap_or_else(|| state().as_ref().map(|st| st.defaults.clone()).unwrap_or_default().to_json());
+    v["consent"] = json!(consent);
+    Ok(s.kv_set(KEY, v.to_string().as_bytes())?)
+}
+
 fn write(db: PathBuf) {
     struct Done;
     impl Drop for Done {

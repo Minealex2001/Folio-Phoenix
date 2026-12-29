@@ -64,6 +64,11 @@ pub fn hears(cx: &App) -> bool {
     ear::state(cx) == ear::State::Listening
 }
 
+/// What is asked goes to all the notebooks of the computer, not only to the open one.
+pub fn all_notebooks(cx: &App) -> bool {
+    likes::get(cx).all
+}
+
 pub fn enabled() -> bool {
     likes::ON.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -168,6 +173,9 @@ fn open(woken: Option<crate::engine_worker::Listener>, cx: &mut App) {
         match opened {
             Ok(p) => {
                 PILL.set(Some(p));
+                if let Ok(w) = p.update(cx, |_, window, _| crate::shell::hwnd_of(window)) {
+                    place::bare(w);
+                }
                 if let Some(l) = woken {
                     p.update(cx, |p, _, cx| p.woken(l, true, cx)).ok();
                 }

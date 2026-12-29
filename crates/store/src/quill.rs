@@ -209,6 +209,11 @@ fn fold(c: char) -> char {
     }
 }
 
+/// Without capitals nor accents, as [`quill_fts_query`] writes its words.
+pub fn quill_fold(s: &str) -> String {
+    s.chars().map(fold).collect()
+}
+
 /// A question in natural language → an FTS5 MATCH expression: its meaningful words (stopwords dropped,
 /// accents and case folded) ORed, so bm25 ranks passages that share more of them first. Plurals are cut
 /// back to a prefix («reuniones» → `"reunion"*`, which also finds «reunión»). Every term is quoted: user

@@ -37,6 +37,7 @@ pub mod usage;
 pub mod voices;
 pub mod web_need;
 pub mod web_turn;
+pub mod wide;
 pub mod writer;
 
 use folio_llm::{Egress, ProviderKind};
@@ -100,18 +101,20 @@ pub struct Source {
     /// When it was written, in Spanish, as given to the model in `fecha="…"` («creada el …; editada el …»,
     /// «guardado el …»). Empty when unknown.
     pub dates: String,
+    /// It is of another notebook ([`wide`]).
+    pub notebook: Option<wide::Far>,
 }
 
 impl Source {
     /// A memory as a source: its id goes in `block_id` (memories have no page; see [`Source::memory_id`]).
     pub fn memory(id: i64, title: impl Into<String>, text: impl Into<String>) -> Self {
-        Source { n: 0, kind: SourceKind::Memory, page_id: None, block_id: Some(id.to_string()), event_id: None, title: title.into(), text: text.into(), from_open_page: false, attached: false, dates: String::new() }
+        Source { n: 0, kind: SourceKind::Memory, page_id: None, block_id: Some(id.to_string()), event_id: None, title: title.into(), text: text.into(), from_open_page: false, attached: false, dates: String::new(), notebook: None }
     }
 
     /// A web page as a source: its address goes in `block_id` (web pages have no page; see [`Source::web_url`]),
     /// `title` is the page's title (or its site).
     pub fn web(url: impl Into<String>, title: impl Into<String>, text: impl Into<String>) -> Self {
-        Source { n: 0, kind: SourceKind::Web, page_id: None, block_id: Some(url.into()), event_id: None, title: title.into(), text: text.into(), from_open_page: false, attached: false, dates: String::new() }
+        Source { n: 0, kind: SourceKind::Web, page_id: None, block_id: Some(url.into()), event_id: None, title: title.into(), text: text.into(), from_open_page: false, attached: false, dates: String::new(), notebook: None }
     }
 
     /// The address a [`SourceKind::Web`] source stands for.

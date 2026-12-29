@@ -7,6 +7,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -24,10 +25,14 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
+import android.service.voice.VoiceInteractionService
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.folio.core.LessonAt
+import app.folio.core.OyeVoice
 import app.folio.core.WakeModel
 import app.folio.core.tr
 import kotlinx.coroutines.CoroutineScope
@@ -163,6 +168,8 @@ class Oye(private val app: FolioPhone) {
     var at by mutableStateOf(At.Off)
         private set
     var model: WakeModel? by mutableStateOf(null)
+    /** Whose voice it answers to. */
+    var voice: OyeVoice? by mutableStateOf(null)
     private val main = Handler(Looper.getMainLooper())
     private val holds = HashSet<String>()
     /** The microphone is free of it. */
@@ -171,6 +178,19 @@ class Oye(private val app: FolioPhone) {
     /** Another, in the tests. */
     var mic: (() -> Sound?)? = null
     var reads: () -> WakeModel = { app.folio.wakeModel() }
+    var readsVoice: () -> OyeVoice = { app.folio.voiceState() }
+    /** Folio, as the assistant that Android keeps up. */
+    var bound: QuillService? = null
+    /** What listens now. */
+    @Volatile var hearing: Hearing? = null
+
+    /**
+     * Android has Folio up as the assistant of the phone, and with it the microphone from behind: no service in front, and so no notice.
+     * A Folio that was chosen before it could is only up once the phone starts again, or if it is chosen again.
+     */
+    val up get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && VoiceInteractionService.isActiveService(app, ComponentName(app, QuillService::class.java))
+    /** It is not, and it can be. */
+    val late get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !up && Assistant.chosen(app) == true
 
     /** Android 9 gives the microphone to only one app: this one would have it always. */
     val can get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
@@ -184,14 +204,14 @@ class Oye(private val app: FolioPhone) {
         model?.ready != true -> Lack.Model
         Assistant.chosen(app) == false -> Lack.Role
         // To open the window from behind. From Android 12 on it comes with being the assistant.
-        !Settings.canDrawOverlays(app) -> Lack.Window
+        !up && !Settings.canDrawOverlays(app) -> Lack.Window
         else -> null
     }
 
     fun letWindow(c: Context) = runCatching { c.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 
     /** What there is of the model, away from the interface's thread. */
-    fun look(): WakeModel = reads().also { m -> main.post { model = m } }
+    fun look(): WakeModel = reads().also { m -> val v = readsVoice(); main.post { model = m; voice = v } }
 
     /** Brings the model, and then it listens. */
     fun get() {
@@ -206,6 +226,7 @@ class Oye(private val app: FolioPhone) {
         app.likes.oye(on)
         if (on) return if (model?.ready == true) go() else get()
         at = At.Off
+        bound?.deaf()
         app.stopService(Intent(app, OyeService::class.java))
         app.getSystemService(NotificationManager::class.java).cancel(OyeService.ID)
         thread { app.folio.wakeStop(); look() }
@@ -214,21 +235,32 @@ class Oye(private val app: FolioPhone) {
     /** The model goes from the phone. */
     fun drop() { thread { runCatching { app.folio.wakeDrop() }; look() } }
 
-    /** It listens, if it is wanted and lacks nothing. Only with Folio in front: Android gives no microphone to what starts behind. */
+    /** The voice it answers to is another: it is read again. */
+    fun renew() { hearing?.again(); thread { look() } }
+
+    fun forgetVoice() { thread { runCatching { app.folio.voiceForget() }; main.post(::renew) } }
+
+    /** It listens, if it is wanted and lacks nothing. As a service, only with Folio in front: Android gives no microphone to what starts behind. */
     fun go() {
         if (!app.likes.oye || at == At.Listening || at == At.Held || at == At.Deaf || lacks() != null) return
+        // (if Android has not brought it yet, it is about to)
+        if (up) { bound?.listen(); return }
         runCatching { app.startForegroundService(Intent(app, OyeService::class.java)) }
     }
 
     /** Folio is in front. */
     fun front() {
         if (!app.likes.oye) return
-        thread { val m = reads(); main.post { model = m; go() } }
+        thread {
+            val m = look()
+            // A newer Folio needs something more: it was asked for already.
+            if (!m.ready && !m.going && m.trouble == null && m.done > 0uL) get() else main.post(::go)
+        }
     }
 
-    /** The phone started again, or Folio is new: it cannot listen by itself, and a touch is enough. */
+    /** The phone started again, or Folio is new. If Android does not keep it up, it cannot listen by itself, and a touch is enough. */
     fun remind() {
-        if (!app.likes.oye || at != At.Off) return
+        if (!app.likes.oye || at != At.Off || up) return
         val m = reads()
         main.post { model = m; if (at == At.Off && lacks() == null) app.getSystemService(NotificationManager::class.java).notify(OyeService.ID, OyeService.asleep(app)) }
     }
@@ -246,6 +278,15 @@ class Oye(private val app: FolioPhone) {
     /** Until it has let go of it. */
     suspend fun settle() { repeat(20) { if (free) return; delay(25) } }
 
+    /** That of the phone. [silent]: whether Android gives it silence. */
+    @SuppressLint("MissingPermission")
+    fun microphone(silent: (Boolean) -> Unit = {}): Sound? {
+        if (!may(Manifest.permission.RECORD_AUDIO)) return null
+        val a = AudioSound.open(MediaRecorder.AudioSource.VOICE_RECOGNITION, Mic.RATE * 2) ?: return null
+        if (Build.VERSION.SDK_INT >= 29) a.watch(app.mainExecutor, silent)
+        return a.takeIf { it.start() } ?: null.also { a.end() }
+    }
+
     // -- it was said
 
     fun heard(t: Tail) {
@@ -257,18 +298,68 @@ class Oye(private val app: FolioPhone) {
     fun take(): Tail? = said?.also { said = null }?.takeUnless { it.over }?.also { it.taken = true }
 }
 
+/** The microphone and the ear, for as long as whoever has it lives: the service with a notice, or the assistant of the phone. */
+class Hearing(private val app: FolioPhone, private val told: (Oye.At) -> Unit = {}, private val fails: () -> Unit = {}) {
+    private val awake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "folio:oye")
+    private val main = Handler(Looper.getMainLooper())
+    private var listener: Listener? = null
+    @Volatile private var gone = false
+    @Volatile private var silenced = false
+    private var last: Oye.At? = null
+
+    fun start() {
+        @Suppress("WakelockTimeout") awake.acquire()
+        app.oye.hearing = this
+        app.oye.tell(Oye.At.Listening)
+        thread(name = "oye-quill") { listen() }
+    }
+
+    /** With the ear opened again: the voice it answers to is another. */
+    fun again() { listener?.on = false }
+
+    fun end() {
+        gone = true
+        listener?.on = false
+        if (app.oye.hearing === this) app.oye.hearing = null
+        app.oye.tell(Oye.At.Off)
+        if (awake.isHeld) awake.release()
+    }
+
+    private fun listen() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+        val oye = app.oye
+        while (!gone) {
+            val ear = app.folio.wakeOpen()
+            if (ear == null) { main.post(fails); return }
+            val l = Listener(
+                open = { (oye.mic?.invoke() ?: oye.microphone { silenced = it })?.let { oye.lent(it) } }, ear = { ear.feed(it)?.toInt() }, forget = { ear.reset() }, held = { oye.held },
+                tell = ::tell, heard = { t -> main.post { runCatching { oye.heard(t) }.onFailure { t.end() } } },
+            )
+            main.post { if (gone) l.on = false else listener = l }
+            l.run()
+            ear.destroy()
+        }
+    }
+
+    private fun tell(at: Oye.At) {
+        val now = if (at == Oye.At.Listening && silenced) Oye.At.Deaf else at
+        if (gone) return
+        app.oye.tell(now)
+        if (now == last) return
+        last = now
+        main.post { if (!gone) told(now) }
+    }
+}
+
 /**
- * The microphone, with Folio behind. It starts with Folio in front or by a touch on its notice: from Android 14 on nothing else may, and
- * after the phone starts neither (https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start#wiu-restrictions).
+ * The microphone, with Folio behind, where Android does not keep it up (`QuillService`). It starts with Folio in front or by a touch on its
+ * notice: from Android 14 on nothing else may, and after the phone starts neither
+ * (https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start#wiu-restrictions).
  */
 class OyeService : Service() {
     private val app get() = application as FolioPhone
     private val notices by lazy { getSystemService(NotificationManager::class.java) }
-    private val awake by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "folio:oye") }
-    private val main = Handler(Looper.getMainLooper())
-    private var listener: Listener? = null
-    private var begun = false
-    private var told: Oye.At? = null
+    private var hearing: Hearing? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -285,47 +376,9 @@ class OyeService : Service() {
             return START_NOT_STICKY
         }
         // It may be asked to start twice at once: one listens, or the other would go on after «Parar».
-        if (!begun) {
-            begun = true
-            @Suppress("WakelockTimeout") if (!awake.isHeld) awake.acquire()
-            app.oye.tell(Oye.At.Listening)
-            thread(name = "oye-quill") { listen() }
-        }
+        if (hearing == null) hearing = Hearing(app, { notices.notify(ID, notice(it)) }, ::stopSelf).also { it.start() }
         // Not started again by Android, which would give it no microphone.
         return START_NOT_STICKY
-    }
-
-    private fun listen() {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-        val ear = app.folio.wakeOpen()
-        if (ear == null) { main.post { stopSelf() }; return }
-        val oye = app.oye
-        val l = Listener(
-            open = { (oye.mic?.invoke() ?: microphone())?.let { oye.lent(it) } }, ear = { ear.feed(it)?.toInt() }, forget = { ear.reset() }, held = { oye.held },
-            tell = ::tell, heard = { t -> main.post { runCatching { oye.heard(t) }.onFailure { t.end() } } },
-        )
-        main.post { if (gone) l.on = false else listener = l }
-        l.run()
-        ear.destroy()
-    }
-    private var gone = false
-
-    @Volatile private var silenced = false
-
-    private fun tell(at: Oye.At) {
-        val now = if (at == Oye.At.Listening && silenced) Oye.At.Deaf else at
-        app.oye.tell(now)
-        if (now == told) return
-        told = now
-        main.post { if (!gone) notices.notify(ID, notice(now)) }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun microphone(): Sound? {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return null
-        val a = AudioSound.open(RECOGNITION, Mic.RATE * 2) ?: return null
-        if (Build.VERSION.SDK_INT >= 29) a.watch(mainExecutor) { silenced = it }
-        return a.takeIf { it.start() } ?: null.also { a.end() }
     }
 
     private fun notice(at: Oye.At): Notification = made(this)
@@ -337,18 +390,14 @@ class OyeService : Service() {
         .build()
 
     override fun onDestroy() {
-        gone = true
-        listener?.on = false
-        app.oye.tell(Oye.At.Off)
-        if (awake.isHeld) awake.release()
+        hearing?.end()
         super.onDestroy()
     }
 
     companion object {
         const val ID = 11
-        private const val CHANNEL = "oye"
+        const val CHANNEL = "oye"
         const val STOP = "stop"
-        private const val RECOGNITION = MediaRecorder.AudioSource.VOICE_RECOGNITION
 
         private fun channel(c: Context) = c.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, "Oye Quill", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
 
@@ -362,6 +411,66 @@ class OyeService : Service() {
             return made(c).setContentTitle(tr("assist-oye-asleep")).setContentText(tr("assist-oye-asleep-sub")).setAutoCancel(true).setContentIntent(touch).build()
         }
     }
+}
+
+/** It learns whose voice the phrase is: «Oye Quill», said a few times. Nothing is kept until the last. [opens]: what hears it, and what keeps it. */
+class Learning(private val app: FolioPhone, private val opens: () -> Pair<(ByteArray) -> LessonAt, () -> Unit>? = { app.folio.voiceLearn()?.let { it::feed to it::keep } }) {
+    var heard by mutableStateOf(0)
+        private set
+    var of by mutableStateOf(0)
+        private set
+    var level by mutableStateOf(0f)
+        private set
+    /** Why the last one does not count. */
+    var again: String? by mutableStateOf(null)
+        private set
+    var done by mutableStateOf(false)
+        private set
+    /** It could not be heard. */
+    var failed by mutableStateOf(false)
+        private set
+    /** It was heard, and could not be kept. */
+    var unkept by mutableStateOf(false)
+        private set
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile private var on = false
+
+    fun start() {
+        on = true
+        failed = false
+        unkept = false
+        done = false
+        heard = 0
+        again = null
+        app.oye.hold(WHO, true)
+        thread(name = "oye-learn") {
+            val ok = runCatching { learn() }.getOrDefault(false)
+            app.oye.hold(WHO, false)
+            main.post { if (on) { on = false; if (ok) { done = true; app.oye.renew() } else failed = true } }
+        }
+    }
+
+    private fun learn(): Boolean {
+        val (feed, keep) = opens() ?: return false
+        val until = SystemClock.uptimeMillis() + 1000
+        while (on && !app.oye.free && SystemClock.uptimeMillis() < until) Thread.sleep(25)
+        val m = app.oye.mic?.invoke() ?: app.oye.microphone() ?: return false
+        try {
+            val b = ByteArray(Listener.PIECE)
+            while (on) {
+                val n = m.read(b)
+                if (n <= 0) return false
+                val at = feed(if (n == b.size) b.copyOf() else b.copyOf(n))
+                main.post { if (on) { if (at.heard.toInt() > heard) again = null; heard = at.heard.toInt(); of = at.of.toInt(); level = at.level; at.again?.let { again = it } } }
+                if (at.heard >= at.of) return runCatching(keep).onFailure { main.post { unkept = true } }.isSuccess
+            }
+        } finally { m.end() }
+        return false
+    }
+
+    fun end() { on = false }
+
+    private companion object { const val WHO = "learn" }
 }
 
 /** The microphone of the phone. */

@@ -134,6 +134,10 @@ class Likes(c: Context) {
     /** With the phone locked, tasks and events can be added. Nothing is read. */
     var lockedNotes by mutableStateOf(kept.getBoolean("locked-notes", true))
         private set
+    /** What it answers from: all the notebooks, or the one opened last. */
+    var allNotebooks by mutableStateOf(kept.getBoolean("assist-all", true))
+        private set
+    fun allNotebooks(v: Boolean) { allNotebooks = v; keep("assist-all", v) }
     /** It listens for «Oye Quill». Only on this phone. */
     var oye by mutableStateOf(kept.getBoolean("oye", false))
         private set

@@ -31,7 +31,7 @@ pub struct AskOptions {
     /// The user's own instructions for the chat ([`crate::prompt::own_block`]). Empty: none.
     pub own: String,
     /// What this question changes of how Quill works (plan mode), at the end of the system prompt.
-    pub mode: &'static str,
+    pub mode: String,
     /// The model is an agent that brings its own tools (GitHub Copilot with «Dejar que Copilot use herramientas»):
     /// rule 4 says it may use them and that Folio asks first ([`crate::prompt::agent_tools_rule`]).
     pub agent_tools: bool,
@@ -48,7 +48,7 @@ pub struct AskOptions {
 
 impl Default for AskOptions {
     fn default() -> Self {
-        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new(), own: String::new(), mode: "", agent_tools: false, agent_folio: false, native_web_search: false, city: None, taint: Taint::NONE }
+        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new(), own: String::new(), mode: String::new(), agent_tools: false, agent_folio: false, native_web_search: false, city: None, taint: Taint::NONE }
     }
 }
 
@@ -135,7 +135,7 @@ pub async fn answer_with_more_later(
     crate::prompt::add_own(&mut messages, &opts.own);
     crate::prompt::add_profile(&mut messages, &opts.profile);
     add_summary(&mut messages, opts.summary.as_deref());
-    add_mode(&mut messages, opts.mode);
+    add_mode(&mut messages, &opts.mode);
     crate::prompt::attach_images(&mut messages, &opts.images);
     let mut req = ChatRequest { messages, max_tokens: opts.max_tokens, temperature: opts.temperature, context_tokens: opts.context_tokens, ..Default::default() };
     let mut raw = String::new();
@@ -204,7 +204,7 @@ pub async fn answer_with_tools_later(
     crate::prompt::add_own(&mut messages, &opts.own);
     crate::prompt::add_profile(&mut messages, &opts.profile);
     add_summary(&mut messages, opts.summary.as_deref());
-    add_mode(&mut messages, opts.mode);
+    add_mode(&mut messages, &opts.mode);
     crate::prompt::attach_images(&mut messages, &opts.images);
     if tools.iter().any(|t| crate::external::is_external(&t.name))
         && let Some(sys) = messages.first_mut().filter(|m| m.role == folio_llm::Role::System)
@@ -230,7 +230,7 @@ pub async fn answer_with_tools_later(
         },
         sources: sources.to_vec(),
         taint: opts.taint,
-        read_only_system: Some(system_prompt(today) + &crate::prompt::own_block(&opts.own) + &crate::prompt::profile_block(&opts.profile) + &summary + opts.mode),
+        read_only_system: Some(system_prompt(today) + &crate::prompt::own_block(&opts.own) + &crate::prompt::profile_block(&opts.profile) + &summary + &opts.mode),
     };
     run_turn_later(provider, &input, tools, host, cancel, on_token, on_event).await
 }
@@ -346,6 +346,7 @@ pub fn citations_to_json(c: &[Citation]) -> Value {
                     "openPage": s.from_open_page,
                     "attached": s.attached,
                     "dates": s.dates,
+                    "notebook": s.notebook.as_ref().map(|n| json!({ "id": n.id, "name": n.name })),
                 })
             })
             .collect(),
@@ -373,6 +374,7 @@ pub fn citations_from_json(v: &Value) -> Vec<Citation> {
                     from_open_page: o.get("openPage").and_then(Value::as_bool).unwrap_or(false),
                     attached: o.get("attached").and_then(Value::as_bool).unwrap_or(false),
                     dates: s(o, "dates").unwrap_or_default(),
+                    notebook: o.get("notebook").and_then(|n| Some(crate::wide::Far { id: s(n, "id")?, name: s(n, "name")? })),
                 },
             })
         })
@@ -402,7 +404,7 @@ mod tests {
     use super::*;
 
     fn src(n: u32) -> Source {
-        Source { n, kind: SourceKind::Page, page_id: Some(format!("p{n}")), block_id: None, event_id: None, title: format!("T{n}"), text: "x".into(), from_open_page: false, attached: false, dates: String::new() }
+        Source { n, kind: SourceKind::Page, page_id: Some(format!("p{n}")), block_id: None, event_id: None, title: format!("T{n}"), text: "x".into(), from_open_page: false, attached: false, dates: String::new(), notebook: None }
     }
 
     #[test]

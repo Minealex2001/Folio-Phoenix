@@ -280,6 +280,7 @@ fn leer_pagina(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx)
         from_open_page: false,
         attached: false,
         dates: crate::retrieve::page_dates_en(store, &page.id),
+        notebook: None,
     };
     let meta = json!({"tool": tools::T_READ_PAGE, "page": page.id, "blocks": blocks.len(), "from": from, "to": to, "next": next});
     let mut out = result(meta, sources_block_ids(std::slice::from_ref(&src)), vec![src]);
@@ -361,6 +362,7 @@ fn task_source(t: &TaskItem) -> Source {
         from_open_page: false,
         attached: false,
         dates: String::new(),
+        notebook: None,
     }
 }
 
@@ -458,7 +460,7 @@ fn listar_eventos(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadC
             }
             found.push((
                 (o.start.day, o.start.min),
-                Source { n: 0, kind: SourceKind::Event, page_id: None, block_id: None, event_id: Some(id.clone()), title, text: lines.join("\n"), from_open_page: false, attached: false, dates: String::new() },
+                Source { n: 0, kind: SourceKind::Event, page_id: None, block_id: None, event_id: Some(id.clone()), title, text: lines.join("\n"), from_open_page: false, attached: false, dates: String::new(), notebook: None },
             ));
         }
     };

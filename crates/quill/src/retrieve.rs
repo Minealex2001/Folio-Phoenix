@@ -227,6 +227,7 @@ fn to_source(r: &QuillChunkRow, from_open_page: bool, attached: bool) -> Source 
         from_open_page,
         attached,
         dates: String::new(),
+        notebook: None,
     }
 }
 

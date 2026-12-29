@@ -57,6 +57,11 @@ pub fn queue(link: &str) {
     }
 }
 
+/// A page of any notebook of this computer: what Folio itself cites.
+pub fn go(page: &str, notebook: Option<String>, block: Option<String>) {
+    *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Target { page: page.into(), notebook, block });
+}
+
 pub fn set_notebook(id: Option<String>) {
     *HERE.lock().unwrap_or_else(|e| e.into_inner()) = id;
 }
@@ -116,7 +121,8 @@ impl FolioApp {
             // (the CI smoke tests look for this line)
             eprintln!("[folio] opened a page from a link");
             self.go_to(&t.page, Dest::Current, t.block, false, cx);
-        } else {
+        // (no page: only its notebook was asked for)
+        } else if !t.page.is_empty() {
             self.toast_info(folio_i18n::tr_static!("shell-misc-link-missing"), cx);
         }
     }

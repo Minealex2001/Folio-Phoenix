@@ -20,6 +20,10 @@ pub fn hears(_: &App) -> bool {
     false
 }
 
+pub fn all_notebooks(_: &App) -> bool {
+    false
+}
+
 pub mod settings {
     use gpui::{AnyElement, App, IntoElement, div};
 

@@ -9,8 +9,8 @@ use folio_ui::prelude::*;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, Global, SharedString, Window, div, px};
 
-use super::ear::{self, Coming, State};
-use super::likes::{self, Aloud, Likes};
+use super::ear::{self, Coming, Lesson, State};
+use super::likes::{self, Aloud, Likes, Whose};
 use super::voice::speeds;
 use crate::cloud::prefs_sync::only_here;
 
@@ -100,6 +100,13 @@ impl Render for AssistSettings {
             main = main.row(row.control(control));
         }
         main = main.row(only_here(oye_row(&l, &t, cx), cx));
+        if l.oye {
+            main = main.row(only_here(mine_row(&l, &t, cx), cx));
+        }
+        if crate::engine_worker::worker_exe().is_some() {
+            main = main.row(only_here(SettingsRow::new(tr!("assist-pc-mic")).control(mic_control(&l)), cx));
+        }
+        main = main.row(only_here(SettingsRow::new(tr!("assist-books")).control(seg("assist-books", vec![(false, tr!("assist-books-last")), (true, tr!("assist-books-all"))], l.all, |l, v| l.all = v)), cx));
         main = main.row(only_here(SettingsRow::new(tr!("assist-pc-where")).control(seg("assist-where", vec![(false, tr!("assist-pc-bottom")), (true, tr!("assist-pc-top"))], l.top, |l, v| l.top = v)), cx));
 
         let aloud = vec![(Aloud::Spoken, tr!("assist-aloud-spoken")), (Aloud::Always, tr!("assist-aloud-always")), (Aloud::Never, tr!("assist-aloud-never"))];
@@ -139,7 +146,7 @@ impl Render for AssistSettings {
 fn oye_row(l: &Likes, t: &Tokens, cx: &App) -> SettingsRow {
     let state = if l.oye { ear::state(cx) } else { State::Off };
     let says = match state {
-        State::Off | State::Model | State::Starting | State::Aside => tr!("assist-pc-oye-sub"),
+        State::Off | State::Model | State::Starting | State::Aside | State::Learning => tr!("assist-pc-oye-sub"),
         State::Listening => tr!("assist-pc-oye-on"),
         State::Meeting => tr!("assist-pc-oye-meeting"),
         State::NoMic => tr!("assist-pc-oye-no-mic"),
@@ -152,18 +159,104 @@ fn oye_row(l: &Likes, t: &Tokens, cx: &App) -> SettingsRow {
     if state != State::Model {
         return row;
     }
-    let small = |s: String, color| div().flex_none().text_size(t.text_sm).text_color(color).child(SharedString::from(s));
+    row.below(fade_in(coming(t, |cx| ear::set(false, cx), |cx| ear::set(true, cx)), "assist-oye-coming", t))
+}
+
+fn small(s: String, t: &Tokens) -> gpui::Div {
+    div().flex_none().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(s))
+}
+
+/// How its models come.
+fn coming(t: &Tokens, stop: fn(&mut App), again: fn(&mut App)) -> gpui::Div {
     let line = div().w_full().flex().flex_wrap().items_center().gap(t.space_3);
-    let line = match ear::coming() {
+    match ear::coming() {
         Coming::On(done, total) => line
             .child(div().flex_1().min_w(px(80.)).child(ProgressBar::new(done as f32 / total.max(1) as f32).tone(Tone::Accent).animated("assist-oye-model")))
-            .child(small(tr!("meet-glue-dl-progress", done = crate::meeting_models::size_label(done), total = crate::meeting_models::size_label(total)), t.text_muted))
-            .child(Button::new("assist-oye-cancel", tr!("common-cancel")).sm().ghost().on_click(|_, _, cx| ear::set(false, cx))),
+            .child(small(tr!("meet-glue-dl-progress", done = crate::meeting_models::size_label(done), total = crate::meeting_models::size_label(total)), t))
+            .child(Button::new("assist-oye-cancel", tr!("common-cancel")).sm().ghost().on_click(move |_, _, cx| stop(cx))),
         Coming::Stopped(why) => line
-            .child(small(why, t.text_muted).flex_1().min_w_0())
-            .child(Button::new("assist-oye-again", tr!("meet-glue-dl-retry")).sm().outline().on_click(|_, _, cx| ear::set(true, cx))),
+            .child(small(why, t).flex_1().min_w_0())
+            .child(Button::new("assist-oye-again", tr!("meet-glue-dl-retry")).sm().outline().on_click(move |_, _, cx| again(cx))),
+    }
+}
+
+/// The microphone of the assistant: here, in its settings, and in its pill. Not that of Reuniones.
+pub fn mic(cx: &App) -> String {
+    likes::get(cx).mic
+}
+
+fn mic_control(l: &Likes) -> Dropdown {
+    if let Some(exe) = crate::engine_worker::worker_exe() {
+        crate::engine_worker::look_again(exe);
+    }
+    let mics = crate::engine_worker::info().status.map(|s| s.mics).unwrap_or_default();
+    // (the system's first, as the worker lists them)
+    let own = mics.first().map_or_else(|| tr!("assist-pc-mic-own"), |m| tr!("meet-settings-default-device", name = m.name.as_str()));
+    let mut all = vec![(String::new(), own)];
+    all.extend(mics.into_iter().map(|m| (m.name.clone(), m.name)));
+    // one that is not plugged now goes on being the chosen one
+    if !all.iter().any(|(n, _)| *n == l.mic) {
+        all.push((l.mic.clone(), l.mic.clone()));
+    }
+    let at = all.iter().position(|(n, _)| *n == l.mic).unwrap_or(0);
+    let names: Vec<String> = all.iter().map(|(n, _)| n.clone()).collect();
+    Dropdown::new("assist-mic", all.into_iter().map(|(_, n)| n.into()).collect(), at).icon(IconName::Mic).width(px(260.)).on_select(move |i, _, cx| {
+        let m = names[i].clone();
+        likes::change(cx, |l| l.mic = m)
+    })
+}
+
+/// «Solo mi voz»: to teach it, how the teaching goes, and to forget it.
+fn mine_row(l: &Likes, t: &Tokens, cx: &App) -> SettingsRow {
+    let lesson = ear::lesson(cx);
+    let busy = lesson.as_ref().is_some_and(|l| !matches!(l, Lesson::Trouble(_)));
+    let says = match (&lesson, l.whose) {
+        (Some(Lesson::Trouble(why)), _) => why.clone(),
+        (_, Whose::Unasked) => tr!("assist-pc-mine-offer", n = folio_meeting::wake::TIMES),
+        (_, Whose::Any) => tr!("assist-pc-mine-any"),
+        (_, Whose::Mine) if ear::voice::known() == Some(None) => tr!("assist-pc-mine-lost"),
+        (_, Whose::Mine) if ear::voice::passing() => tr!("assist-pc-mine-passing"),
+        (_, Whose::Mine) => tr!("assist-pc-mine-sub"),
     };
-    row.below(fade_in(line, "assist-oye-coming", t))
+    let row = SettingsRow::new(tr!("assist-mine")).description(says);
+    if !busy {
+        let mut two = div().flex().flex_wrap().items_center().gap(t.space_2);
+        two = match l.whose {
+            Whose::Unasked => two.child(Button::new("assist-mine-any", tr!("assist-mine-any")).sm().ghost().on_click(|_, _, cx| ear::anybody(cx))),
+            Whose::Any => two,
+            Whose::Mine => two.child(Button::new("assist-mine-forget", tr!("assist-mine-forget")).sm().ghost().on_click(|_, _, cx| ear::anybody(cx))),
+        };
+        let (name, look) = if l.whose == Whose::Mine { (tr!("assist-mine-again"), false) } else { (tr!("assist-pc-mine-learn"), l.whose == Whose::Unasked) };
+        let learn = Button::new("assist-mine-learn", name).sm().on_click(|_, _, cx| ear::teach(cx));
+        return row.control(two.child(if look { learn } else { learn.outline() }));
+    }
+    let cancel = || Button::new("assist-mine-cancel", tr!("common-cancel")).sm().ghost().on_click(|_, _, cx| ear::stop_teaching(cx));
+    let (key, inside) = match lesson {
+        Some(Lesson::Model) => ("assist-mine-coming", coming(t, ear::stop_teaching, ear::teach)),
+        Some(Lesson::Going(at)) => {
+            let what = at.again.map_or_else(|| tr!("assist-mine-say"), folio_meeting::wake::Again::text);
+            let dots = div().flex().flex_none().items_center().gap(t.space_1).children((0..at.of).map(|i| dot(i, i < at.heard, t)));
+            let line = div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space_3)
+                .child(crate::meetings_ui::level_bars(t, at.level, 12, if at.again.is_some() { Tone::Warning } else { Tone::Accent }, px(16.)))
+                .child(fade_in(div().flex_1().min_w(px(120.)).child(SharedString::from(what)), SharedString::from(format!("assist-mine-what-{:?}", at.again)), t))
+                .child(dots)
+                .child(cancel());
+            ("assist-mine-going", line)
+        }
+        _ => ("assist-mine-opening", div().w_full().flex().items_center().gap(t.space_3).child(small(tr!("assist-pc-moment"), t).flex_1()).child(cancel())),
+    };
+    row.below(fade_in(inside, key, t))
+}
+
+/// One of the times it has to be said.
+fn dot(i: u32, on: bool, t: &Tokens) -> impl IntoElement {
+    let d = div().size(px(8.)).rounded_full();
+    if on { folio_ui::motion::pop_in(d.bg(t.accent), SharedString::from(format!("assist-mine-dot-{i}")), t).into_any_element() } else { d.bg(t.border_strong).into_any_element() }
 }
 
 impl AssistSettings {

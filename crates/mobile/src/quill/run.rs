@@ -15,8 +15,9 @@ use folio_quill::index::Indexer;
 use folio_quill::memory::{self, Remember};
 use folio_quill::permits::{Gate, Resolution, TaintFrom, after_decision, gate, memory_refusal};
 use folio_quill::providers::error_word;
-use folio_quill::read_tools::{self, ReadCtx};
-use folio_quill::retrieve::{RetrieveOptions, retrieve_pages};
+use folio_quill::read_tools::ReadCtx;
+use folio_quill::retrieve::RetrieveOptions;
+use folio_quill::wide::{self, Far, Other, Why};
 use folio_quill::plan::{self, PlanCard, PlanState};
 use folio_quill::tools::{self, Action, Decision, Rule, Taint};
 use folio_quill::web_need;
@@ -25,7 +26,7 @@ use folio_quill::ext_mcp::{self, TurnTools};
 use folio_quill::{Answer, actions, external, levels};
 use folio_store::QuillNewChange;
 
-use super::chat::{Asks, End, QuillChat, Sent, Step, StepLook, Summary, Waiting, card_of, change_of};
+use super::chat::{Asks, End, QuillChat, QuillShut, Sent, ShutWhy, Step, StepLook, Summary, Waiting, card_of, change_of};
 use super::{Prefs, keep_rule, setup};
 use crate::calendar::offset_at;
 use crate::{Inner, lock};
@@ -132,6 +133,47 @@ fn index(chat: &QuillChat, cancel: &CancelToken) -> Result<(), LlmError> {
             return Ok(());
         }
     }
+}
+
+/// What reading them for the first time may add to a question; the next one goes on from there.
+const PATIENCE: Duration = Duration::from_secs(12);
+
+/// The other notebooks: those without a password that let their words go to `kind`.
+fn others(chat: &QuillChat, folio: &Inner, here: &str, kind: ProviderKind, cancel: &CancelToken) -> (Vec<Other>, Vec<(Far, Why)>) {
+    let (mut open, mut shut) = (Vec::new(), Vec::new());
+    if !chat.wide.load(std::sync::atomic::Ordering::Relaxed) {
+        return (open, shut);
+    }
+    let until = Instant::now() + PATIENCE;
+    let ix = Indexer::with_offset(offset_at);
+    for n in folio_store::notebooks::list(&folio.data).into_iter().filter(|n| n.id != here) {
+        if cancel.is_cancelled() {
+            break;
+        }
+        let far = Far { id: n.id, name: n.name };
+        if crate::is_encrypted(&n.db) {
+            shut.push((far, Why::Password));
+            continue;
+        }
+        let read = || -> anyhow::Result<Option<folio_store::Store>> {
+            let mut s = folio_store::Store::open(&n.db, crate::notebook::opts("folio-phone"))?;
+            if !super::allowed(folio, &s, kind)? {
+                return Ok(None);
+            }
+            wide::index(&mut s, &ix, until, cancel)?;
+            Ok(Some(s))
+        };
+        match read() {
+            Ok(Some(store)) => open.push(Other { far, store }),
+            Ok(None) => shut.push((far, Why::Provider)),
+            Err(e) => {
+                folio_log::warn("phone: quill: another notebook could not be read", &[("error", folio_log::err(&e))]);
+                shut.push((far, Why::Failed));
+            }
+        }
+    }
+    folio_log::info("phone: quill: the other notebooks", &[("read", open.len().into()), ("not_read", shut.len().into())]);
+    (open, shut)
 }
 
 /// Show a card until it is answered. `None`: nobody will.
@@ -253,6 +295,14 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
         return Err(LlmError::new(ErrorKind::BadRequest, "").with_detail("this notebook's words may not go there"));
     }
     index(chat, cancel)?;
+    let (others, left_out) = others(chat, &folio, &nb.info().id, kind, cancel);
+    let notebooks = wide::rule(&others.iter().map(|o| &o.far).collect::<Vec<_>>(), &left_out);
+    chat.turn(at, |t| {
+        t.shut = left_out
+            .into_iter()
+            .map(|(f, w)| QuillShut { id: f.id, name: f.name, why: match w { Why::Password => ShutWhy::Password, Why::Provider => ShutWhy::Provider, Why::Failed => ShutWhy::Failed } })
+            .collect()
+    });
 
     let Some((mut question, open, images, asks, heard)) = chat.quietly(at, |t| (t.question.clone(), t.open.clone(), t.images.clone(), t.asks, t.heard)) else { return Err(LlmError::cancelled()) };
     let attached = lock(&chat.pages).clone();
@@ -279,7 +329,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
     *lock(&chat.asked) = set.asked.as_ref().map(|c| folio_llm::ProviderConfig { timeout: Duration::from_secs(8), ..c.clone() });
     let (mut sources, memory) = nb
         .read(|s| {
-            let found = match retrieve_pages(s, None, None, &question, open.as_ref(), &attached, &RetrieveOptions::for_context(context), cancel) {
+            let found = match wide::retrieve(s, &others, None, None, &question, open.as_ref(), &attached, &RetrieveOptions::for_context(context), cancel) {
                 Ok(f) => f,
                 Err(e) => return Ok(Err(shut(e))),
             };
@@ -313,7 +363,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
     let own = prefs.own.clone();
     let need = |tools: bool| {
         let mut n = budget::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &past.history, tools, today);
-        n.fixed += budget::tokens(&folio_quill::prompt::own_block(&own));
+        n.fixed += budget::tokens(&folio_quill::prompt::own_block(&own)) + budget::tokens(&notebooks);
         n
     };
     let with = need(true);
@@ -355,7 +405,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
     // The web, for whoever can use tools.
     let web = if tools { web_of(&folio, kind, &given, false) } else { WebTurn::default() };
     let native = web.native.is_some() && kind != ProviderKind::Gemini;
-    let mode = if results { web_need::RULE } else if asks == Asks::Plan { plan::propose_rule() } else { "" };
+    let mode = if results { web_need::RULE } else if asks == Asks::Plan { plan::propose_rule() } else { "" }.to_string() + &notebooks;
     let opts = AskOptions { mode, native_web_search: native, city: super::reach::city(&folio), images, profile: memory.profile, own, summary, context_tokens: Some(context as u32), ..AskOptions::for_context(context) };
     let mut told = Instant::now();
     let mut on_token = |s: &str| {
@@ -387,7 +437,7 @@ fn ask_it(chat: &Arc<QuillChat>, at: usize, cancel: &CancelToken, shrunk: &mut b
     // What other apps offer. Not while planning: what they do cannot be told from what they read.
     let apps = if asks == Asks::Plan { Default::default() } else { chat.notebook().map_err(shut)?.read(|s| super::apps::offered(&prefs, s)).map_err(broken("apps"))? };
     specs.extend(apps.specs.iter().cloned());
-    let mut host = Host { chat: chat.clone(), at, cancel: cancel.clone(), today, asks, web, heard, web_no: false, apps, folio, kind, given };
+    let mut host = Host { chat: chat.clone(), at, cancel: cancel.clone(), today, asks, web, heard, web_no: false, apps, folio, kind, given, others };
     let mut on_event = |ev: AgentEvent| {
         chat.turn(at, |t| match ev {
             // What came before was said on the way to its tools.
@@ -444,6 +494,8 @@ struct Host {
     folio: Arc<Inner>,
     kind: ProviderKind,
     given: Vec<String>,
+    /// Those that are read too.
+    others: Vec<Other>,
 }
 
 const NO_READ: &str = "Could not read the notebook.";
@@ -520,7 +572,7 @@ impl Host {
     fn look(&self, call: &ToolCall) -> ToolOutcome {
         let ctx = ReadCtx { embedder: None, today: self.today, offset_at: &offset_at, can_read: None, cancel: &self.cancel };
         let Ok(nb) = self.chat.notebook() else { return ToolOutcome::error(NO_READ) };
-        nb.read(|s| Ok(read_tools::run_read(s, call, &ctx))).unwrap_or_else(|_| ToolOutcome::error(NO_READ))
+        nb.read(|s| Ok(wide::read(s, &self.others, call, &ctx))).unwrap_or_else(|_| ToolOutcome::error(NO_READ))
     }
 
     fn asked(&self, card: super::chat::QuillCard) -> Option<Decision> {

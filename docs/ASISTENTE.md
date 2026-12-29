@@ -14,7 +14,19 @@ Este documento es el contrato entre las piezas y dice qué está hecho y qué es
 - **«Oye Quill»** (dueño: «que sea una opción activable o desactivable»): apagado de serie. Se reconoce en el aparato, sin guardar ni enviar audio.
 - Nunca: accesibilidad, leer avisos ni leer SMS (Play Protect), clientes no oficiales de WhatsApp, coordenadas fuera del teléfono.
 
+- **Libretas** (dueño, 2026-12-29: «como los widgets»): «La última abierta» o «Todas» (de serie), en el ordenador y en Android. Solo el asistente: el chat de Folio sigue en la
+  libreta abierta.
+- **No se cierra solo mientras tenga algo que leer o que contestar** (dueño, 2026-12-29).
+
 ## Piezas
+
+### `folio_quill::wide`: preguntar a todas las libretas
+
+- `retrieve` y `read` hacen en cada una lo de siempre y lo juntan; `Source.notebook` dice de cuál es cada cosa cuando no es la abierta. Los puntos de dos libretas no se
+  pueden comparar: manda cuántas palabras de la pregunta tiene cada pasaje y, a igualdad, su puesto en su libreta. En las demás se busca por palabras, sin vectores.
+- Solo se leen las que no tienen contraseña y dejan que lo suyo vaya a quien contesta. Las demás salen bajo la respuesta con su porqué (`Why`), y «Permitir» da ese permiso
+  en ellas y vuelve a preguntar. Una con contraseña no se lee nunca desde otra, ni abierta: lo que dice acabaría en la conversación de una que no la tiene.
+- Lo que se escribe, y la conversación, va siempre a la abierta. En el ordenador, `quill/others.rs`; en el teléfono, `QuillChat::wide`.
 
 | Pieza | Dónde | Quién la usa |
 |---|---|---|
@@ -71,7 +83,8 @@ Sin interfaz ni GPUI, con un módulo por sistema detrás de la misma interfaz; t
 
 Una ventana propia (`WindowKind::PopUp`) con la píldora de la maqueta; abajo en Windows y Linux, arriba a la derecha en macOS. La abren el atajo global `quill`
 (Ctrl+Alt+Espacio, apagado como los demás hasta que se encienda aquí o en Ajustes) y las entradas de la bandeja («Preguntar a Quill») y del menú (Ir › «Quill sobre cualquier programa»). Pregunta con el mismo
-`QuillHub` que Folio, con sus permisos; con la libreta bloqueada hace lo que no la necesita. Se cierra con Esc y al pasar a otra ventana.
+`QuillHub` que Folio, con sus permisos; con la libreta bloqueada hace lo que no la necesita. Se cierra con Esc, con su ✕
+y con el atajo; con el teclado en otra ventana, solo si lleva 8 s sin nada que leer ni que contestar (`Pill::idle`).
 
 - **Es un añadido:** el chat de Folio no cambia. La píldora pregunta en una conversación propia (`QuillHub::apart`); «Abrir en Folio» la pone en pantalla. Si se
   cierra mientras contesta, la respuesta sigue por detrás, como las demás.
@@ -80,6 +93,7 @@ Una ventana propia (`WindowKind::PopUp`) con la píldora de la maqueta; abajo en
   `all_of_him_is_always_inside_his_box`; para verlos, `FOLIO_RIG_SHEET=<png> cargo test -p folio-ui rig_sheet -- --ignored`.
 - **Los clics de fuera de la píldora pasan** al programa de debajo: forma de entrada en X11, `set_input_region` en Wayland, ventana transparente al ratón según dónde esté
   el puntero en Windows (`WS_EX_TRANSPARENT`) y macOS (`ignoresMouseEvents`).
+- **En Windows** la ventana se queda sin marco, sombra ni fondo teñido (`place::{untinted, bare}`): gpui la hace con marco y se veía alrededor.
 - **Lo que se teclea mientras se abre** no se pierde en X11: el servidor retiene el teclado hasta que la píldora lo tiene (`x11::hold`, 0,9 s como mucho).
 - Sin composición de ventanas (X11 sin compositor) sale una ventana recortada, sin luz.
 - **Bloquear en macOS** usa una función privada del sistema (`crates/hands/src/sys/macos.rs`): no hay otra pública. Se queda así (dueño, 2026-12-28).
@@ -96,14 +110,20 @@ Una ventana propia (`WindowKind::PopUp`) con la píldora de la maqueta; abajo en
 
 ### «Oye Quill»: medido (2026-12-28)
 
-Motor en `folio_meeting::wake` (tres ficheros, 26,5 MB; en el ordenador, dentro del trabajador de reuniones, protocolo 11). Cifras, modelo y licencia en
+Motor en `folio_meeting::wake` (tres ficheros, 26,5 MB; en el ordenador, dentro del trabajador de reuniones, protocolo 12). Cifras, modelo y licencia en
 `crates/meeting/eval/2026-12-28/oye-quill.md`. Con voces sintéticas que no se usaron para ajustarlo: 66 % sola, 90 % con una orden detrás; 0,7 falsos avisos por
 hora de lectura en español. No llega al 85 % puesto como mínimo; el dueño, con las cifras
 delante, lo quiere como un ajuste normal, apagado de serie.
 
 **En el ordenador** (2026-12-28; `assist/ear.rs`, fila en `assist/settings.rs`): Ajustes › Quill › «En el ordenador» › «Oye Quill», apagado de serie y solo de ese
-ordenador; también en el menú de la bandeja. Necesita la píldora encendida y usa el micrófono de Reuniones.
+ordenador; también en el menú de la bandeja. Necesita la píldora encendida.
 
+- **Micrófono propio** (dueño, 2026-12-29): se elige ahí mismo y no es el de Reuniones; vale para «Oye Quill» y para lo que se dicta en la píldora. De serie, el del sistema. El
+  dictado del chat de Folio sigue con el de Reuniones.
+- **«Solo mi voz»** (dueño, 2026-12-29; `assist/ear/voice.rs`, cifras en `crates/meeting/eval/2026-12-29/voz.md`): al encenderlo ofrece aprender la voz (la frase 5 veces) y después no contesta a
+  cualquiera. Con voces sintéticas, el dueño casi nunca se queda fuera y pasan entre 5 y 11 de cada 100 veces que lo dice otra persona; con mucho ruido (menos de unos 14 dB) no decide y se abre
+  con cualquiera. **Es comodidad, no seguridad**: una grabación también lo abre. Se guardan solo números, en el llavero de ese equipo (`assist/voice`), nunca audio; no se sincronizan ni van al
+  registro. «Olvidar» los borra. Si el llavero no los devuelve, contesta a cualquiera y la fila lo dice.
 - **Encenderlo** baja el modelo (26,5 MB) con las descargas de Reuniones: comprobado, con «Cancelar» y «Reintentar», y con «Origen de los modelos» (la réplica vale también
   para él, y sus ficheros se pueden importar). La fila dice qué pasa: descargando, escuchando, sin micrófono, sin permiso, en pausa por una reunión, sin motor o motor antiguo.
 - **Escucha** un trabajador de reuniones propio (unos 90 MB), también con Folio en la bandeja. Se cierra del todo durante una reunión, un dictado, mientras Quill piensa o habla y con
@@ -131,9 +151,20 @@ teléfono. Sin probar en un teléfono y sin compilar todavía para arm64 (lo hac
 - **Encenderlo** pide el micrófono y baja el modelo (27 MB, comprobado; se puede cancelar y reintentar). La misma ficha dice lo que falte: que Quill sea el asistente o
   abrirse sobre otras aplicaciones (`SYSTEM_ALERT_WINDOW`). Según el código de AOSP, esto último va con el papel de asistente desde Android 12; en 10 y 11 se pide siempre, y
   en los demás si no está. Android 9 no lo ofrece: allí el micrófono es de una sola aplicación.
-- **`OyeService`**, servicio en primer plano de tipo `microphone` con un aviso callado y «Parar» (que lo apaga). Solo empieza con Folio delante o al tocar su aviso: tras
-  reiniciar o actualizar queda ese aviso
-  ([restricciones](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start#wiu-restrictions)). Si Android lo cierra, vuelve al abrir Folio.
+- **Sin aviso fijo desde Android 12** (2026-12-29, `QuillService`, un `VoiceInteractionService`): al asistente elegido lo mantiene en marcha el propio Android y le presta el permiso
+  de usar el micrófono desde detrás ([cómo se une a él](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/voiceinteraction/java/com/android/server/voiceinteraction/VoiceInteractionManagerServiceImpl.java)),
+  así que no hace falta servicio en primer plano ni su aviso, y empieza solo al encender el teléfono. El punto verde del micrófono se ve siempre. Quien ya tenía elegido a Folio
+  reinicia el teléfono una vez tras actualizar (Android solo mira el papel al cambiarlo o al arrancar); mientras tanto, y en Android 10 y 11, sigue `OyeService`.
+  En esos dos no se hace: el servicio obliga a declarar un reconocedor y Android lo pondría como el del teléfono.
+- **`OyeService`**, servicio en primer plano de tipo `microphone` con un aviso callado y «Parar». Android no deja quitarlo desde la aplicación; en la ficha, «Ocultar» abre los
+  ajustes de ese aviso. Solo empieza con Folio delante o al tocar su aviso
+  ([restricciones](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start#wiu-restrictions)).
+- **Lo que Android no permite:** que la frase la oiga el chip de bajo consumo (`MANAGE_HOTWORD_DETECTION`, `CAPTURE_AUDIO_HOTWORD`: solo aplicaciones que vienen con el teléfono,
+  [manifiesto](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/core/res/AndroidManifest.xml)). Por eso escucha el procesador, y el punto no se apaga.
+- **Solo mi voz** (`Learning`, `Lesson`): al encenderlo se dice «Oye Quill» unas veces; se puede saltar, repetir y olvidar. Es comodidad, no protección.
+- **No se cierra sin querer** (`Assistant.outside`, `lit`, `sleep`): con algo en marcha o por leer hacen falta dos toques fuera en dos segundos; recién abierta, ninguno cuenta. La
+  pantalla sigue encendida mientras escucha, piensa o contesta, y un rato para leer. Si se apaga sola, la ventana espera hasta diez minutos y, bloqueado, no enseña lo de las notas.
+  Atrás, deslizar hacia abajo y la «×» cierran siempre; otra aplicación delante, también.
 - **De quién es el micrófono:** las reuniones, el dictado y la ventana de Quill lo piden con `Oye.hold`, y él lo suelta y vuelve solo. Con una llamada u otra aplicación
   grabando, Android le da silencio ([micrófono compartido](https://developer.android.com/media/platform/sharing-audio-input)); el aviso lo dice.
 - **Al oírla** abre `AssistActivity` y le da lo dicho desde la frase (`Tail`, cuatro segundos en memoria y lo que siga), que va por el tubo de `Voice`. Lo que quede de la frase
@@ -149,21 +180,15 @@ teléfono. Sin probar en un teléfono y sin compilar todavía para arm64 (lo hac
   debería gastar menos: hay que medirlo.
 - **APK:** sherpa-onnx ya iba para los hablantes y su biblioteca trae ya el detector de frases (mirado en la de arm64): no añade ninguna.
 - **Play Protect:** no nombra ninguno de los permisos nuevos; el manifiesto fusionado no tiene ninguno de los que mira `tools/ci/android-signed.sh`.
-- `VoiceInteractionService` solo sustituye al reconocedor del teléfono en Android 10 y 11; desde 12 sería la vía para escuchar tras reiniciar sin tocar nada.
 - **Probado** en el ordenador: el bucle con un micrófono de mentira (`OyeTest`), la ficha (`Pictures.assistant_oye`), la ventana (`Pictures.assistant`) y la pregunta antes de
-  enviar (`Pictures.assistant_unsure`, `quill_web.rs`).
+  enviar (`Pictures.assistant_unsure`, `quill_web.rs`), los toques y la pantalla (`assistant_stays`), la voz (`assistant_voice`) y las libretas (`assistant_books`).
 
-## Mejoras pedidas (dueño, 2026-12-29, tras usarlo; sin empezar)
+## Mejoras pedidas (dueño, 2026-12-29, tras usarlo): hechas
 
-- **En qué libretas mira:** a elegir, como en los widgets, entre la última abierta y todas. Preguntó a qué hora era su primera clase y contestó que no había nada: estaba en
-  otra libreta. Hoy el ordenador solo mira la abierta (`Pill::notebook`). Cambia, para el asistente, lo decidido el 2026-12-10 («Quill no cruza datos entre libretas»): decir de qué
-  libreta sale cada cosa y respetar en cada una sus permisos y sus proveedores aceptados. Una con contraseña y cerrada no se puede leer: decirlo, en vez de «no he encontrado nada».
-- **Que solo conteste a su dueño:** aprender su voz al encender «Oye Quill» y no abrirse con la de otros. Ya hay huellas de voz para las reuniones (`crates/meeting/src/voices.rs`);
-  falta medir si bastan con una frase tan corta. Sería comodidad, no seguridad: una grabación puede engañarla.
-- **Escuchar sin el aviso fijo en Android:** mirar cómo lo hacen otros asistentes y qué permite Android a uno que no viene con el teléfono, con la documentación oficial. Hoy el aviso es
-  el del servicio en primer plano (`OyeService`).
-- **Se cierra con demasiada facilidad:**
-  - Android: cualquier toque fuera de la píldora la cierra (`ui/Assistant.kt`, el fondo entero), también el que se da para que no se apague la pantalla; y si se apaga, `onStop`
-    la cierra. Nada mantiene la pantalla encendida mientras Quill escucha, piensa o contesta.
-  - Ordenador: se cierra en cuanto otra ventana tiene el foco (`view.rs`, `observe_window_activation`), aunque esté pensando o contestando.
-- **Windows, fallo a la vista:** alrededor de la píldora se ve el rectángulo de su ventana, más claro que lo de detrás y con sombra en los bordes. Tendría que ser transparente.
+- **En qué libretas mira:** «La última abierta» o «Todas» (de serie), en el ordenador y en Android. Cada fuente dice de qué libreta es y, al pulsarla, la abre por esa página. Las que no se
+  han podido mirar (con contraseña, o que no dejan usar ese proveedor) se nombran, con «Permitir» en las segundas. Ordenador: visto en Linux con el modelo de mentira.
+- **Que solo conteste a su dueño:** «Solo mi voz», arriba. Falta probarlo con personas.
+- **Se cerraba con demasiada facilidad:** arriba, «Cerrar». Ordenador: visto en Linux.
+- **Windows, el rectángulo alrededor de la píldora:** la ventana ya no lleva marco, sombra, redondeo ni fondo del sistema (`place.rs`, `bare` y `untinted`). Solo compila: falta verlo.
+- **Micrófono propio:** no es el de Reuniones.
+- **Android, sin aviso permanente:** desde Android 12, si Folio es el asistente elegido (`QuillService.kt`). Falta verlo en un teléfono.

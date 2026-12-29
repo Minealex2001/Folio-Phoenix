@@ -691,7 +691,7 @@ impl Pill {
             _ => Vec::new(),
         };
         let mut row = div().flex().flex_wrap().gap(px(7. * k)).pt(px(10. * k));
-        let mut had: Vec<String> = Vec::new();
+        let mut had: Vec<(String, Option<String>)> = Vec::new();
         for c in cites {
             let web = c.source.web_url().map(str::to_string);
             let name = match &web {
@@ -699,7 +699,9 @@ impl Pill {
                 None if c.source.title.trim().is_empty() => tr!("common-untitled"),
                 None => c.source.title.clone(),
             };
-            if had.contains(&name) || had.len() == 5 {
+            let of = c.source.notebook.as_ref().map(|n| n.name.clone());
+            let key = (name.clone(), of.clone());
+            if had.contains(&key) || had.len() == 5 {
                 continue;
             }
             let icon = match c.source.kind {
@@ -711,7 +713,8 @@ impl Pill {
                 _ => IconName::FileText,
             };
             let id = SharedString::from(format!("assist-src-{}-{}", turn.id, had.len()));
-            row = row.child(self.source(id, icon, name.clone(), t, k).on_click(cx.listener(move |this, _, _, cx| {
+            let chip = self.source(id, icon, name, t, k).children(of.map(|n| div().min_w_0().truncate().text_color(t.text_muted).child(n)));
+            row = row.child(chip.on_click(cx.listener(move |this, _, _, cx| {
                 match &web {
                     Some(u) => this.hands.link(&u.clone(), cx),
                     None => {
@@ -721,7 +724,7 @@ impl Pill {
                 }
                 this.close(cx);
             })));
-            had.push(name);
+            had.push(key);
         }
         let done = matches!(turn.state, TurnState::Done { .. });
         if done && self.copied.is_some() {
@@ -735,13 +738,35 @@ impl Pill {
             let (icon, label, color) = egress_label(egress, &Place { region: *region, via: via.clone() }, t);
             col = col.child(self.enter(place_line(icon, label, color, t, k), "where", e, 4, t));
         }
+        if done && !turn.shut.is_empty() {
+            col = col.child(self.enter(self.not_asked(turn, t, k, cx), "shut", e, 5, t));
+        }
         col
+    }
+
+    /// The notebooks it could not look at, and why.
+    fn not_asked(&self, turn: &UiTurn, t: &Tokens, k: f32, cx: &mut Context<Self>) -> gpui::Div {
+        let of = |w: Why| turn.shut.iter().filter(|(_, x)| *x == w).map(|(f, _)| format!("«{}»", f.name)).collect::<Vec<_>>().join(", ");
+        let line = |icon, s: String| place_line(icon, s, t.text_faint, t, k);
+        let (locked, asks, failed) = (of(Why::Password), of(Why::Provider), of(Why::Failed));
+        let who = self.hub.as_ref().and_then(|h| crate::quill::learn::task_kind(&h.read(cx).prefs, crate::quill::prefs::Task::Chat)).map(short_label).unwrap_or_default();
+        div()
+            .children((!locked.is_empty()).then(|| line(IconName::Lock, tr!("assist-pc-shut-password", names = locked.as_str()))))
+            .children((!failed.is_empty()).then(|| line(IconName::TriangleAlert, tr!("assist-pc-shut-failed", names = failed.as_str()))))
+            .children((!asks.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8. * k))
+                    .child(div().flex_1().min_w_0().child(line(IconName::EyeOff, tr!("assist-pc-shut-provider", names = asks.as_str(), who = who.to_string()))))
+                    .child(self.small("assist-allow-far", tr!("assist-allow"), false, Act::AllowFar, t, k, cx))
+            }))
     }
 
     fn source(&self, id: SharedString, icon: IconName, name: String, t: &Tokens, k: f32) -> Tap {
         let over = folio_ui::motion::blend(t.chip, t.text_strong, 0.1);
         tap(id)
-            .max_w(px(210. * k))
+            .max_w(px(240. * k))
             .h(px(40. * k))
             .pl(px(12. * k))
             .pr(px(15. * k))
@@ -899,6 +924,7 @@ impl Render for Pill {
         let off = if self.clear { 130. * k * (1. - come) + 60. * k * away } else { 0. };
         let alpha = seen * fade;
 
+        let grown = self.brain.seen.tall() || self.brain.kept.is_some();
         let body = self.body(&t, k, window, cx).or_else(|| self.offered(&t, k, cx));
         let limit = (FULL * k).min(vh - EDGE * 2.);
         if body.is_none() {
@@ -986,6 +1012,24 @@ impl Render for Pill {
                     )
                     .child(bar),
             )
+            // It only goes when it is told to.
+            .children((grown && high > 40. * k).then(|| {
+                let over = t.surface_raised;
+                tap("assist-close")
+                    .absolute()
+                    .top(px(8. * k))
+                    .right(px(9. * k))
+                    .size(px(26. * k))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(over))
+                    .tooltip(Tooltip::text(tr!("assist-pc-close")))
+                    .child(Icon::new(IconName::X).size(px(15. * k)).color(t.text_faint))
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+            }))
             // Always in the same box, inside the bar: nothing moves beside him and nothing over the bar is covered.
             .child({
                 div()
@@ -1018,7 +1062,11 @@ impl Render for Pill {
             .font_family(t.sans.clone())
             .text_color(t.text)
             .when(!self.clear, |d| d.bg(edge))
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| this.close(cx)))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if this.idle(cx) {
+                    this.close(cx)
+                }
+            }))
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                 // Held while speaking: letting go is the end of it.
                 if this.held.take().is_some_and(|h| h.elapsed() > Duration::from_millis(500)) && this.brain.seen == Seen::Listening {

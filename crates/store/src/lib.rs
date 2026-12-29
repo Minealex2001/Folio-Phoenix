@@ -71,7 +71,7 @@ pub use hlc::{Hlc, HlcStamp};
 pub use quill::{
     QUILL_ITEM_SEP, QUILL_MSG_CANCELLED, QUILL_MSG_DONE, QUILL_MSG_FAILED, QUILL_MSG_STREAMING, QUILL_SRC_EVENT, QUILL_SRC_ITEM, QUILL_SRC_PAGE,
     QuillChunk, QuillChunkRow, QuillConversation, QuillDirty, QuillEventSource, QuillHit, QuillMessage, QuillMessagePatch, QuillNewMessage,
-    QuillPageSource, QuillReplaced, QuillStats, quill_blob_to_vec, quill_fts_query,
+    QuillPageSource, QuillReplaced, QuillStats, quill_blob_to_vec, quill_fold, quill_fts_query,
 };
 pub use history_share::{CloudVersion, CloudVersionChange, KV_VERSION_DAYS};
 pub use quill_share::{INDEX_HOLD_MS, IndexPage};

@@ -45,6 +45,32 @@ pub struct QuillCite {
     pub block: Option<String>,
     /// Of the web.
     pub url: Option<String>,
+    /// It is of another notebook.
+    #[uniffi(default = None)]
+    pub notebook: Option<QuillFar>,
+}
+
+/// Another notebook of this phone.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct QuillFar {
+    pub id: String,
+    pub name: String,
+}
+
+/// A notebook that was not asked.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct QuillShut {
+    pub id: String,
+    pub name: String,
+    pub why: ShutWhy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ShutWhy {
+    Password,
+    /// Its words may not go to the provider in use: [`Notebook::quill_allow`] of it.
+    Provider,
+    Failed,
 }
 
 /// The steps Quill would take, to be seen before it takes them.
@@ -179,6 +205,9 @@ pub struct QuillTurn {
     pub draws: Vec<QuillDraw>,
     pub plan: Option<QuillPlan>,
     pub hints: Vec<QuillHint>,
+    /// The notebooks that were not asked ([`QuillChat::wide`]). Not kept.
+    #[uniffi(default = [])]
+    pub shut: Vec<QuillShut>,
 }
 
 /// Told, from another thread, each time a turn is not what it was.
@@ -301,6 +330,7 @@ pub(super) struct Turn {
     pub end: End,
     /// It was heard after «Oye Quill», and perhaps nobody said it: the internet is asked for, also where it is allowed.
     pub heard: bool,
+    pub shut: Vec<QuillShut>,
     /// The answer in the notebook.
     pub msg: Option<i64>,
     /// What a computer wrote with it and the phone does not read.
@@ -332,6 +362,7 @@ impl Turn {
             apps: Vec::new(),
             end: End::Going(tr!("quillset-service-searching")),
             heard: false,
+            shut: Vec::new(),
             msg: None,
             extra: Map::new(),
         }
@@ -396,6 +427,7 @@ impl Turn {
                 _ => None,
             },
             cites: self.cites.iter().map(cite).collect(),
+            shut: self.shut.clone(),
             steps: self.steps.iter().map(Step::view).collect(),
             card: self.waiting.as_ref().map(|w| w.card.clone()),
             changes: self.changes.clone(),
@@ -432,7 +464,7 @@ fn cite(c: &Citation) -> QuillCite {
     let s: &Source = &c.source;
     // A memory and a web page keep in the block what is not a block.
     let block = (!matches!(s.kind, SourceKind::Memory | SourceKind::Web)).then(|| s.block_id.clone()).flatten();
-    QuillCite { n: c.n, title: title_or(&s.title), text: crate::page::plain(&s.text), page: s.page_id.clone(), block, url: s.web_url().map(str::to_string) }
+    QuillCite { n: c.n, title: title_or(&s.title), text: crate::page::plain(&s.text), page: s.page_id.clone(), block, url: s.web_url().map(str::to_string), notebook: s.notebook.as_ref().map(|f| QuillFar { id: f.id.clone(), name: f.name.clone() }) }
 }
 
 impl Step {
@@ -664,6 +696,8 @@ pub struct QuillChat {
     /// How its model is asked how much it takes.
     pub(super) asked: Mutex<Option<folio_llm::ProviderConfig>>,
     busy: AtomicBool,
+    /// It asks all the notebooks.
+    pub(super) wide: AtomicBool,
 }
 
 impl QuillChat {
@@ -1023,12 +1057,18 @@ impl Notebook {
             going: Mutex::new(None),
             asked: Mutex::new(None),
             busy: AtomicBool::new(false),
+            wide: AtomicBool::new(false),
         }))
     }
 }
 
 #[uniffi::export]
 impl QuillChat {
+    /// From the next question, all the notebooks of the phone are asked (the assistant), or only the open one.
+    pub fn wide(&self, on: bool) {
+        self.wide.store(on, Ordering::Relaxed);
+    }
+
     /// `None`: nothing was asked yet, or nothing is kept.
     pub fn id(&self) -> Option<String> {
         self.conversation()

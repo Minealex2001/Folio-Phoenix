@@ -20,7 +20,7 @@ use web_time::Duration;
 use folio_llm::{CancelToken, Embedder, ToolCall};
 use folio_quill::actions::{self, Plan, PlanCtx};
 use folio_quill::agent::{AgentEvent, ChangeRef, ToolHost, ToolOutcome};
-use folio_quill::read_tools::{self, ReadCtx};
+use folio_quill::read_tools::ReadCtx;
 use folio_quill::tools::{self, Action, AppearanceChange, Decision, Rule, Taint};
 use folio_store::QuillNewChange;
 use futures::channel::mpsc::UnboundedSender;
@@ -225,6 +225,8 @@ pub struct ChatHost {
     pub web: super::web_tools::WebTurn,
     pub web_how: WebHow,
     pub plan: super::plan_view::PlanTurn,
+    /// Those that are read too.
+    pub others: Vec<folio_quill::wide::Other>,
 }
 
 impl ChatHost {
@@ -247,7 +249,7 @@ impl ChatHost {
             can_read: None,
             cancel: &self.cancel,
         };
-        let mut out = read_tools::run_read(&store, call, &ctx);
+        let mut out = folio_quill::wide::read(&store, &self.others, call, &ctx);
         // Test hook (debug): `FOLIO_QUILL_FAKE_TAINT=1` treats every read as text of a meeting, to see the cards
         // of requests that come from a meeting without recording one.
         if super::service::debug_env("FOLIO_QUILL_FAKE_TAINT").is_some() {
@@ -745,7 +747,7 @@ mod tests {
             external: Default::default(),
             web: Default::default(),
             web_how: Default::default(),
-            plan: Default::default(),
+            plan: Default::default(), others: Vec::new(),
         };
         let call = |name: &str, args: serde_json::Value| ToolCall { id: format!("c-{name}"), name: name.into(), arguments: args, raw: String::new(), valid_json: true };
         // the user answers from another thread, as the UI would
@@ -797,7 +799,7 @@ mod tests {
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<HostMsg>();
             let web = super::super::web_tools::WebTurn::resolve(&Default::default(), kind, false, |_| None);
             assert!(web.asks);
-            let mut host = ChatHost { db: info.db.clone(), writer: writer.clone(), embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: CancelToken::new(), tx, external: Default::default(), web, web_how: WebHow { kind: Some(kind), ..Default::default() }, plan: Default::default() };
+            let mut host = ChatHost { db: info.db.clone(), writer: writer.clone(), embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: CancelToken::new(), tx, external: Default::default(), web, web_how: WebHow { kind: Some(kind), ..Default::default() }, plan: Default::default(), others: Vec::new() };
             // (an address of this computer is never opened: nothing goes out)
             let call = ToolCall { id: "w".into(), name: folio_quill::web::T_READ_WEB.into(), arguments: serde_json::json!({"url": "http://127.0.0.1:9/a"}), raw: String::new(), valid_json: true };
             let user = std::thread::spawn(move || {
@@ -833,7 +835,7 @@ mod tests {
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<HostMsg>();
             let web = super::super::web_tools::WebTurn::resolve(&prefs, kind, false, |_| None);
             assert!(web.on && !web.asks);
-            let mut host = ChatHost { db: info.db.clone(), writer: writer.clone(), embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: CancelToken::new(), tx, external: Default::default(), web, web_how: WebHow { prefs: prefs.clone(), kind: Some(kind), first, ..Default::default() }, plan: Default::default() };
+            let mut host = ChatHost { db: info.db.clone(), writer: writer.clone(), embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: CancelToken::new(), tx, external: Default::default(), web, web_how: WebHow { prefs: prefs.clone(), kind: Some(kind), first, ..Default::default() }, plan: Default::default(), others: Vec::new() };
             let call = ToolCall { id: "w".into(), name: folio_quill::web::T_READ_WEB.into(), arguments: serde_json::json!({"url": "http://127.0.0.1:9/a"}), raw: String::new(), valid_json: true };
             let user = std::thread::spawn(move || {
                 let mut seen = Vec::new();
@@ -865,7 +867,7 @@ mod tests {
         let page = crate::opener::open_reader(&info.db).unwrap().page_tree().unwrap()[0].meta.id.clone();
         let (tx, _rx) = futures::channel::mpsc::unbounded::<HostMsg>();
         let cancel = CancelToken::new();
-        let mut host = ChatHost { db: info.db.clone(), writer, embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: cancel.clone(), tx, external: Default::default(), web: Default::default(), web_how: Default::default(), plan: Default::default() };
+        let mut host = ChatHost { db: info.db.clone(), writer, embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: cancel.clone(), tx, external: Default::default(), web: Default::default(), web_how: Default::default(), plan: Default::default(), others: Vec::new() };
         let c2 = cancel.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));

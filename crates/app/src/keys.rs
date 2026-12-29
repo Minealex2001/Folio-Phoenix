@@ -479,7 +479,7 @@ mod tests {
     #[test]
     fn seed_pages_data_dir() {
         let (Ok(dir), Ok(file)) = (std::env::var("FOLIO_SEED_DIR"), std::env::var("FOLIO_SEED_PAGES")) else { return };
-        let info = crate::opener::create_notebook(std::path::Path::new(&dir), "Libreta de prueba", "leaf", None, false).unwrap().info;
+        let info = crate::opener::create_notebook(std::path::Path::new(&dir), std::env::var("FOLIO_SEED_NAME").as_deref().unwrap_or("Libreta de prueba"), "leaf", None, false).unwrap().info;
         let mut st = Store::open(&info.db, opts()).unwrap();
         let first_page = st.page_tree().unwrap()[0].meta.id.clone();
         let text = folio_store::fs::read_to_string(&file).unwrap();

@@ -1,4 +1,5 @@
-//! «Oye Quill»: the meetings worker waits for the phrase with the microphone of Reuniones, also with Folio in the tray.
+//! «Oye Quill»: the meetings worker waits for the phrase with the microphone chosen for it, also with Folio in the tray. It learns
+//! too the voice of its owner ([`teach`]), to answer to nobody else.
 //!
 //! The sound never leaves the memory of that process. While something else wants the microphone (a meeting, a dictation, the
 //! pill) or the session of the system is locked, there is no process at all. What ends by itself is started again, each time
@@ -8,14 +9,17 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use folio_i18n::tr;
+use folio_meeting::models::ModelSpec;
 use folio_meeting::proto::{ProblemKind, Source};
-use folio_meeting::wake;
+use folio_meeting::wake::{self, LessonAt};
 use gpui::App;
 use web_time::{Duration, Instant};
 
-use super::likes;
+use super::likes::{self, Whose};
 use crate::engine_worker::{Ear, Listener};
 use crate::meeting_models::{self as models, ModelState};
+
+pub mod voice;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum State {
@@ -23,6 +27,8 @@ pub enum State {
     Off,
     /// The model is not here yet ([`coming`] says how it goes).
     Model,
+    /// It is learning a voice ([`lesson`]).
+    Learning,
     Starting,
     Listening,
     /// A meeting has the microphone.
@@ -42,6 +48,19 @@ pub enum Coming {
     /// Bytes, of how many.
     On(u64, u64),
     Stopped(String),
+}
+
+/// The learning of a voice.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Lesson {
+    /// The models are on their way.
+    Model,
+    Opening,
+    /// The last time that does not count says why for a while.
+    Going(LessonAt),
+    /// It is being kept.
+    Keeping,
+    Trouble(String),
 }
 
 /// When to try again.
@@ -82,12 +101,22 @@ struct Hearing {
     wall: i64,
     mic: String,
     running: bool,
+    lesson: Option<Lesson>,
+    teacher: Option<Listener>,
+    /// Until when the reason of [`Lesson::Going`] is said.
+    why: Option<Instant>,
+    /// It opened the microphone, or heard the phrase, for the last time: it does not stay open for nobody.
+    since: Option<Instant>,
+    /// The keyring is being asked for the voice.
+    seeking: bool,
 }
 
 thread_local! {
     static HEARING: RefCell<Hearing> = RefCell::default();
 }
 
+/// A lesson in which nobody says anything ends.
+const NOBODY: Duration = Duration::from_secs(60);
 /// A lock is noticed in this time.
 const LOOK: Duration = Duration::from_secs(2);
 const ASLEEP_MS: i64 = 10_000;
@@ -114,11 +143,180 @@ pub fn set(on: bool, cx: &mut App) {
     crate::diag::info("assistant: wake phrase", &[("on", on.into())]);
     if on {
         models::download_after(wake::model());
+        if likes::get(cx).whose == Whose::Mine {
+            models::download_after(std::slice::from_ref(wake::voice_model()));
+        }
         HEARING.with_borrow_mut(|h| h.turn = Turn::default());
         run(cx);
     } else {
+        stop_teaching(cx);
         crate::threads::spawn(|| models::drop_download(wake::model()));
     }
+}
+
+pub fn lesson(_: &App) -> Option<Lesson> {
+    HEARING.with_borrow(|h| h.lesson.clone())
+}
+
+/// It learns the voice of whoever says «Oye Quill» now, instead of the one it knew once it ends.
+pub fn teach(cx: &mut App) {
+    models::download_after(wake::model());
+    models::download_after(std::slice::from_ref(wake::voice_model()));
+    HEARING.with_borrow_mut(|h| h.lesson = Some(Lesson::Model));
+    crate::diag::info("assistant: learning a voice", &[]);
+    super::settings::refresh(cx);
+    run(cx);
+}
+
+/// What it knew goes on being good.
+pub fn stop_teaching(cx: &mut App) {
+    let Some((was, t)) = HEARING.with_borrow_mut(|h| h.lesson.take().map(|l| (l, h.teacher.take()))) else { return };
+    t.map(Listener::close);
+    // (the meetings may want it too: then it comes with the other one of theirs)
+    if was == Lesson::Model && models::speaker_models().is_none() && !models::queued(&folio_meeting::models::SPEAKER_MODELS[0]) {
+        crate::threads::spawn(|| models::drop_download(std::slice::from_ref(wake::voice_model())));
+    }
+    super::settings::refresh(cx);
+}
+
+/// It answers to anybody: what it learnt is deleted.
+pub fn anybody(cx: &mut App) {
+    stop_teaching(cx);
+    if likes::get(cx).whose != Whose::Mine {
+        return likes::change(cx, |l| l.whose = Whose::Any);
+    }
+    cx.spawn(async move |cx| {
+        let done = cx.background_executor().spawn(async { voice::forget() }).await;
+        cx.update(|cx| {
+            if done {
+                likes::change(cx, |l| l.whose = Whose::Any);
+                crate::diag::info("assistant: the voice was forgotten", &[]);
+                shut(State::Starting, cx);
+            } else {
+                HEARING.with_borrow_mut(|h| h.lesson = Some(Lesson::Trouble(tr!("assist-pc-mine-stays"))));
+            }
+            super::settings::refresh(cx);
+        });
+    })
+    .detach();
+}
+
+/// The learning, a step further.
+fn study(cx: &mut App) {
+    let Some(now) = lesson(cx) else { return };
+    let mut next = None;
+    match now {
+        Lesson::Model => {
+            // (it is the asking that begins the next file)
+            coming();
+            let (Some(exe), Some(dir)) = (crate::engine_worker::worker_exe(), models::dir()) else {
+                return tell(Lesson::Trouble(tr!("assist-pc-oye-no-engine")), cx);
+            };
+            if !wake::ready(&dir) || !wake::voice_ready(&dir) || HEARING.with_borrow(|h| h.listener.is_some()) {
+                return super::settings::refresh(cx);
+            }
+            if held(true, cx).is_some_and(|s| s != State::Learning) {
+                return tell(Lesson::Trouble(tr!("assist-pc-mine-busy")), cx);
+            }
+            let Some(source) = source(&likes::get(cx).mic) else { return };
+            match Listener::start(&exe, dir, source, None, true) {
+                Ok(l) => {
+                    HEARING.with_borrow_mut(|h| (h.teacher, h.since) = (Some(l), Some(Instant::now())));
+                    next = Some(Lesson::Opening);
+                }
+                Err(e) => {
+                    crate::diag::warn("assistant: the worker did not start", &[("error", crate::diag::err(&e))]);
+                    next = Some(Lesson::Trouble(tr!("assist-pc-mine-failed")));
+                }
+            }
+        }
+        Lesson::Opening | Lesson::Going(_) => {
+            let nobody = HEARING.with_borrow(|h| h.locked || h.since.is_some_and(|s| s.elapsed() >= NOBODY));
+            if nobody || !super::enabled() {
+                return stop_teaching(cx);
+            }
+            let trouble = |why: Option<ProblemKind>| {
+                Some(Lesson::Trouble(match why {
+                    Some(ProblemKind::NoMic | ProblemKind::MicLost) => tr!("assist-pc-oye-no-mic"),
+                    Some(ProblemKind::MicPermission) => tr!("assist-pc-oye-denied"),
+                    _ => tr!("assist-pc-mine-failed"),
+                }))
+            };
+            for e in HEARING.with_borrow_mut(|h| h.teacher.as_mut().map(Listener::poll).unwrap_or_default()) {
+                match e {
+                    Ear::Lesson(mut at) => {
+                        let (heard, was) = match next.take().or_else(|| lesson(cx)) {
+                            Some(Lesson::Going(l)) => (l.heard, l.again),
+                            _ => (0, None),
+                        };
+                        HEARING.with_borrow_mut(|h| {
+                            if at.heard != heard || at.again.is_some() {
+                                h.since = Some(Instant::now());
+                            }
+                            if at.heard != heard {
+                                h.why = None;
+                            }
+                            if at.again.is_some() {
+                                h.why = Some(Instant::now() + Duration::from_secs(4));
+                            } else if h.why.is_some_and(|w| Instant::now() < w) {
+                                at.again = was;
+                            }
+                        });
+                        next = Some(Lesson::Going(at));
+                    }
+                    Ear::Learnt(v) => {
+                        next = Some(Lesson::Keeping);
+                        keep(v, cx);
+                        break;
+                    }
+                    Ear::Shut(why) => {
+                        next = trouble(why);
+                        break;
+                    }
+                    Ear::Old => {
+                        next = Some(Lesson::Trouble(tr!("assist-pc-oye-old-engine")));
+                        break;
+                    }
+                    Ear::Dead => {
+                        next = trouble(None);
+                        break;
+                    }
+                    Ear::Open => next = Some(Lesson::Going(LessonAt { of: wake::TIMES, ..Default::default() })),
+                    Ear::Heard => {}
+                }
+            }
+        }
+        Lesson::Keeping | Lesson::Trouble(_) => {}
+    }
+    if let Some(n) = next {
+        tell(n, cx);
+    }
+}
+
+fn tell(l: Lesson, cx: &mut App) {
+    let done = matches!(l, Lesson::Keeping | Lesson::Trouble(_));
+    let t = HEARING.with_borrow_mut(|h| {
+        h.lesson = Some(l);
+        done.then(|| h.teacher.take()).flatten()
+    });
+    t.map(Listener::close);
+    super::settings::refresh(cx);
+}
+
+fn keep(v: wake::Voice, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let kept = cx.background_executor().spawn(async move { voice::keep(v) }).await;
+        cx.update(|cx| {
+            crate::diag::info("assistant: a voice was learnt", &[("kept", kept.into())]);
+            if !kept {
+                return tell(Lesson::Trouble(tr!("assist-mine-not-kept")), cx);
+            }
+            HEARING.with_borrow_mut(|h| (h.lesson, h.turn) = (None, Turn::default()));
+            likes::change(cx, |l| l.whose = Whose::Mine);
+            super::settings::refresh(cx);
+        });
+    })
+    .detach();
 }
 
 pub fn state(_: &App) -> State {
@@ -128,7 +326,7 @@ pub fn state(_: &App) -> State {
 pub fn coming() -> Coming {
     let (mut done, mut total) = (0, 0);
     let mut stopped = None;
-    for m in wake::model() {
+    for m in needed() {
         total += m.bytes;
         match models::state(m) {
             ModelState::Ready | ModelState::Verifying => done += m.bytes,
@@ -144,6 +342,12 @@ pub fn coming() -> Coming {
         Some(why) if !models::downloading() => Coming::Stopped(why),
         _ => Coming::On(done, total),
     }
+}
+
+/// The files that what is being done needs.
+fn needed() -> impl Iterator<Item = &'static ModelSpec> {
+    let voices = HEARING.with_borrow(|h| h.lesson.is_some()) || voice::known().flatten().is_some();
+    wake::model().iter().chain(voices.then(wake::voice_model))
 }
 
 /// The only loop there is, while it is on.
@@ -168,7 +372,7 @@ fn look(cx: &mut App) -> Option<bool> {
         HEARING.with_borrow_mut(|h| *h = Hearing::default());
         return None;
     }
-    let mic = crate::meeting_prefs::choice(cx).mic;
+    let mic = l.mic.clone();
     let (slept, other_mic, ask) = HEARING.with_borrow_mut(|h| {
         let wall = crate::clock::Clock::now().now_ms;
         let slept = h.wall != 0 && (wall - h.wall).abs() > ASLEEP_MS;
@@ -193,9 +397,17 @@ fn look(cx: &mut App) -> Option<bool> {
         shut(State::Starting, cx);
         HEARING.with_borrow_mut(|h| h.turn = Turn::default());
     }
+    if l.whose == Whose::Mine && voice::known().is_none() && !HEARING.with_borrow_mut(|h| std::mem::replace(&mut h.seeking, true)) {
+        cx.spawn(async move |cx| {
+            cx.background_executor().spawn(async { voice::load() }).await;
+            HEARING.with_borrow_mut(|h| h.seeking = false);
+        })
+        .detach();
+    }
+    study(cx);
     if let Some(s) = held(l.on, cx) {
         shut(s, cx);
-        return Some(false);
+        return Some(s == State::Learning);
     }
     if HEARING.with_borrow(|h| h.listener.is_some()) {
         poll(cx);
@@ -213,10 +425,17 @@ fn held(on: bool, cx: &mut App) -> Option<State> {
     if crate::engine_worker::worker_exe().is_none() {
         return Some(State::NoWorker);
     }
-    if models::dir().is_none_or(|d| !wake::ready(&d)) {
-        // (it is the asking that begins the next file)
-        coming();
-        return Some(State::Model);
+    // (one that is no longer in the keyring: it answers to anybody, and its row says so)
+    let mine = if likes::get(cx).whose == Whose::Mine { voice::known() } else { Some(None) };
+    if HEARING.with_borrow(|h| h.lesson.as_ref().is_none_or(|l| matches!(l, Lesson::Trouble(_)))) {
+        if mine.is_none() {
+            return Some(State::Starting);
+        }
+        if models::dir().is_none_or(|d| !wake::ready(&d) || (mine.flatten().is_some() && !wake::voice_ready(&d))) {
+            // (it is the asking that begins the next file)
+            coming();
+            return Some(State::Model);
+        }
     }
     if crate::shell::main_window(cx).and_then(|m| m.read(cx).ok()).is_some_and(|a| a.meet.busy()) {
         return Some(State::Meeting);
@@ -225,13 +444,17 @@ fn held(on: bool, cx: &mut App) -> Option<State> {
         return None;
     }
     let dictating = crate::quill::inline_view::hub(cx).is_some_and(|h| h.read(cx).dictation.active());
-    (dictating || super::occupied(cx) || HEARING.with_borrow(|h| h.locked)).then_some(State::Aside)
+    if dictating || super::occupied(cx) || HEARING.with_borrow(|h| h.locked) {
+        return Some(State::Aside);
+    }
+    HEARING.with_borrow(|h| h.lesson.as_ref().is_some_and(|l| !matches!(l, Lesson::Trouble(_)))).then_some(State::Learning)
 }
 
 fn start(mic: String, cx: &mut App) {
     let (Some(exe), Some(dir)) = (crate::engine_worker::worker_exe(), models::dir()) else { return };
     let Some(source) = source(&mic) else { return become_(State::Listening, cx) };
-    match Listener::start(&exe, dir, source) {
+    let only = if likes::get(cx).whose == Whose::Mine { voice::known().flatten() } else { None };
+    match Listener::start(&exe, dir, source, only, false) {
         Ok(l) => {
             HEARING.with_borrow_mut(|h| (h.listener, h.mic) = (Some(l), mic));
             become_(State::Starting, cx);
@@ -253,6 +476,7 @@ fn poll(cx: &mut App) {
                 become_(State::Listening, cx);
             }
             Ear::Heard => return woken(cx),
+            Ear::Lesson(_) | Ear::Learnt(_) => {}
             Ear::Old => {
                 HEARING.with_borrow_mut(|h| h.turn.failed(false));
                 return shut(State::OldWorker, cx);

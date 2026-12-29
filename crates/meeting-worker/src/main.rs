@@ -285,10 +285,17 @@ fn main() {
         loader: Box::new(loader),
         diarizer: diar::available().then(|| Box::new(|m| diar::loader(m, threads() as i32)) as Box<dyn Fn(_) -> _ + Send + Sync>),
         wake: diar::sherpa_ready().then(|| {
-            std::sync::Arc::new(|dir: &std::path::Path, s| {
-                let mut w = folio_meeting::wake::Wake::with(dir, s)?;
+            std::sync::Arc::new(|a: &folio_meeting::proto::WakeArgs| {
+                let mut w = folio_meeting::wake::Wake::with(&a.models, a.sensitivity)?;
+                w.only(&a.models, a.voice.clone())?;
                 Ok(Box::new(move |x: &[i16]| w.feed(x).then(|| w.end())) as folio_meeting::worker::Ear)
             }) as folio_meeting::worker::WakeLoader
+        }),
+        teach: diar::sherpa_ready().then(|| {
+            std::sync::Arc::new(|dir: &std::path::Path| {
+                let mut l = folio_meeting::wake::Lesson::new(dir)?;
+                Ok(Box::new(move |x: &[i16]| (l.feed(x), l.voice())) as folio_meeting::worker::Teacher)
+            }) as folio_meeting::worker::TeachLoader
         }),
     };
     let emit = emitter(Box::new(std::io::stdout()));

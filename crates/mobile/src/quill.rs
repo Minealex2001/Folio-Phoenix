@@ -39,7 +39,7 @@ use crate::{Folio, Inner, Notebook, Problem, Result, lock};
 
 pub use apps::{AppDoor, QuillApp, QuillAppAs, QuillAppSign, QuillPasted, QuillTool};
 pub use conns::{QuillConn, QuillLevel, QuillLevels};
-pub use chat::{PlanLook, QuillHint, QuillPage, QuillPlan, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillEars, QuillLine, QuillMark, QuillStep, QuillTrouble, QuillTurn, StepLook};
+pub use chat::{PlanLook, QuillHint, QuillPage, QuillPlan, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillFar, QuillShut, ShutWhy, QuillEars, QuillLine, QuillMark, QuillStep, QuillTrouble, QuillTurn, StepLook};
 pub use pictures::{DrawLook, QuillDraw, QuillPainter};
 pub use flows::{QuillFlow, quill_flow_filled};
 pub use memory::{MemoryGroup, QuillFact, QuillLearns, QuillMemoryKind, QuillMemoryLook};

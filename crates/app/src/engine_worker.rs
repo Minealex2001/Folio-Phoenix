@@ -23,6 +23,7 @@ use web_time::{Duration, Instant};
 use folio_meeting::journal;
 use folio_meeting::models::ModelSpec;
 use folio_meeting::proto::{Command as Cmd, Event, Lane, ProblemKind, RecoverArgs, Source, StartArgs, Step as WStep, WakeArgs, WorkerStatus};
+use folio_meeting::wake::{LessonAt, Voice};
 use serde_json::{Value, json};
 
 use crate::diag;
@@ -63,7 +64,13 @@ static PROBING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 
 /// Fill [`info`] without an engine (Settings): runs `worker --status` once in the background.
 pub fn probe_status(exe: PathBuf) {
-    if info().status.is_some() || PROBING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    if info().status.is_none() {
+        probe(exe);
+    }
+}
+
+fn probe(exe: PathBuf) {
+    if PROBING.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
     std::thread::spawn(move || {
@@ -100,6 +107,17 @@ pub fn probe_status(exe: PathBuf) {
         }
         PROBING.store(false, std::sync::atomic::Ordering::SeqCst);
     });
+}
+
+/// The same again, for what may have been plugged meanwhile: at most each [`AGAIN`].
+pub fn look_again(exe: PathBuf) {
+    const AGAIN: Duration = Duration::from_secs(20);
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if last.is_none_or(|t| t.elapsed() >= AGAIN) {
+        *last = Some(Instant::now());
+        probe(exe);
+    }
 }
 
 fn set_info(f: impl FnOnce(&mut Info)) {
@@ -223,6 +241,9 @@ pub struct Listener {
 pub enum Ear {
     Open,
     Heard,
+    /// How the learning of a voice goes, and the voice.
+    Lesson(LessonAt),
+    Learnt(Voice),
     /// The microphone is closed, and why.
     Shut(Option<ProblemKind>),
     /// The worker is of an older Folio.
@@ -232,10 +253,11 @@ pub enum Ear {
 }
 
 impl Listener {
-    pub fn start(exe: &Path, models: PathBuf, source: Source) -> std::io::Result<Self> {
+    /// `voice`: it answers only to it. `learn`: it does not wait for the phrase, it learns who says it.
+    pub fn start(exe: &Path, models: PathBuf, source: Source, voice: Option<Voice>, learn: bool) -> std::io::Result<Self> {
         let mut proc = Proc::spawn(exe, folio_meeting::sys::KillJob::new().map(Arc::new))?;
         proc.send(&Cmd::Hello);
-        Ok(Self { proc, ask: Some(WakeArgs { source, models, sensitivity: Default::default() }) })
+        Ok(Self { proc, ask: Some(WakeArgs { source, models, sensitivity: Default::default(), voice, learn }) })
     }
 
     pub fn poll(&mut self) -> Vec<Ear> {
@@ -244,7 +266,7 @@ impl Listener {
             match self.proc.rx.try_recv() {
                 Ok(Some(Event::Hello { version, protocol, .. })) => {
                     set_info(|i| (i.version, i.protocol) = (Some(version), Some(protocol)));
-                    if protocol < 11 {
+                    if protocol < 12 {
                         out.push(Ear::Old);
                     } else if let Some(a) = self.ask.take() {
                         self.proc.send(&Cmd::Wake { listen: Some(a) });
@@ -263,6 +285,8 @@ impl Listener {
                     out.push(Ear::Shut(kind));
                 }
                 Ok(Some(Event::Heard)) => out.push(Ear::Heard),
+                Ok(Some(Event::Lesson(a))) => out.push(Ear::Lesson(a)),
+                Ok(Some(Event::Learnt { voice })) => out.push(Ear::Learnt(voice)),
                 Ok(Some(_)) => {}
                 Ok(None) | Err(TryRecvError::Disconnected) => {
                     out.push(Ear::Dead);
@@ -647,7 +671,7 @@ impl WorkerEngine {
                 }
             }
             // «Oye Quill»: this engine never asks for it
-            Event::Waking { .. } | Event::Heard => {}
+            Event::Waking { .. } | Event::Heard | Event::Lesson(_) | Event::Learnt { .. } => {}
         }
     }
 

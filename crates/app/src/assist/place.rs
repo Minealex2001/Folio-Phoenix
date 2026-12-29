@@ -160,7 +160,10 @@ pub struct Grip {
 #[cfg(not(target_os = "linux"))]
 impl Grip {
     pub fn take(window: isize) -> Option<Self> {
-        (window != 0).then(|| Self { window, through: std::cell::Cell::new(false) })
+        (window != 0).then(|| {
+            untinted(window);
+            Self { window, through: std::cell::Cell::new(false) }
+        })
     }
     /// The others give the keyboard by themselves, and take it back.
     pub fn again(&self) {}
@@ -179,6 +182,83 @@ impl Grip {
         if self.through.replace(out) != out {
             let_through(self.window, out);
         }
+    }
+}
+
+/// Windows: gpui makes an overlapped window, which always has a frame, and asks for a tinted background. Neither is seen in one
+/// that is filled, but in this one, empty but for the card, they are a lighter rectangle with a shadow around it. This is the
+/// background, before it is seen; [`bare`], the frame.
+#[cfg(not(any(windows, target_os = "linux")))]
+fn untinted(_: isize) {}
+
+#[cfg(windows)]
+fn untinted(window: isize) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW, WS_EX_NOREDIRECTIONBITMAP};
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(hwnd: HWND, attribute: u32, value: *const core::ffi::c_void, size: u32) -> i32;
+    }
+    /// `ACCENT_POLICY` and its envelope, as gpui writes them (gpui_platform_windows, window.rs): not documented by Microsoft.
+    #[repr(C)]
+    struct Accent {
+        state: u32,
+        flags: u32,
+        color: u32,
+        animation: u32,
+    }
+    #[repr(C)]
+    struct Data {
+        what: u32,
+        value: *mut Accent,
+        size: usize,
+    }
+    let w = window as HWND;
+    // SAFETY: our own window, alive, on its own thread; every pointer is to something of this function, of the size that is told.
+    unsafe {
+        // (without DirectComposition the tint is what makes it see-through)
+        if GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP as isize == 0 {
+            return;
+        }
+        let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+        if let Some(f) = GetProcAddress(GetModuleHandleW(user32.as_ptr()), c"SetWindowCompositionAttribute".as_ptr().cast()) {
+            let f: unsafe extern "system" fn(HWND, *mut Data) -> i32 = std::mem::transmute(f);
+            let mut none = Accent { state: 0, flags: 0, color: 0, animation: 0 };
+            f(w, &mut Data { what: 19, value: &mut none, size: size_of::<Accent>() });
+        }
+        // https://learn.microsoft.com/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute (what a Windows does not know, it refuses):
+        // no frame of the system's, square corners, no edge, no material.
+        for (attribute, value) in [(2u32, 1u32), (33, 1), (34, 0xFFFF_FFFE), (38, 1)] {
+            DwmSetWindowAttribute(w, attribute, (&raw const value).cast(), 4);
+        }
+    }
+}
+
+/// A popup has no caption nor frame, and so no shadow. What is drawn stays where it was. Never from inside an update of gpui: Windows
+/// calls the window back before this ends.
+#[cfg(not(windows))]
+pub fn bare(_: isize) {}
+
+#[cfg(windows)]
+pub fn bare(window: isize) {
+    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let w = window as HWND;
+    if w.is_null() {
+        return;
+    }
+    // SAFETY: our own window, alive, on its own thread, and places of ours to write in.
+    unsafe {
+        let (mut r, mut at): (RECT, POINT) = (std::mem::zeroed(), std::mem::zeroed());
+        if GetClientRect(w, &mut r) == 0 || ClientToScreen(w, &mut at) == 0 {
+            return;
+        }
+        let style = GetWindowLongPtrW(w, GWL_STYLE);
+        let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX) as isize;
+        SetWindowLongPtrW(w, GWL_STYLE, (style & !frame) | WS_POPUP as isize);
+        SetWindowPos(w, std::ptr::null_mut(), at.x, at.y, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 }
 

@@ -150,6 +150,27 @@ fn it_answers_with_what_the_notebook_says() {
 }
 
 #[test]
+fn it_asks_all_the_notebooks_when_told_to() {
+    let p = phone();
+    let class = p.page("Horario", "La primera clase es a las 8:30");
+    let uni = p.folio.notebooks_here()[0].id.clone();
+    let home = p.folio.create_notebook("Casera".into()).unwrap();
+    let p = Phone { nb: home, ..p };
+    p.page("Garaje", "La puerta azul");
+    p.model("fake");
+    let c = p.chat(None, false);
+    let q = "¿A qué hora era la primera clase?";
+    assert!(ask(&c, q, None).cites.iter().all(|c| c.notebook.is_none() && c.page.as_ref() != Some(&class)));
+    c.wide(true);
+    let t = ask(&c, q, None);
+    let cite = t.cites.iter().find(|c| c.page.as_ref() == Some(&class)).expect("found in the other one");
+    assert_eq!(cite.notebook, Some(QuillFar { id: uni, name: "Casa".into() }));
+    assert!(t.shut.is_empty(), "{:?}", t.shut);
+    // Where it was found is kept with the answer.
+    assert_eq!(last(&p.chat(c.id(), false)).cites, t.cites);
+}
+
+#[test]
 fn it_asks_before_it_changes_anything() {
     let p = phone();
     let garage = p.page("Garaje", "La puerta azul");
