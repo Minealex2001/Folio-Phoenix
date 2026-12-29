@@ -3,7 +3,9 @@
 //!
 //! The steps are the ones each application's own help gives (read 2026-12-28): Notion
 //! <https://www.notion.com/help/export-your-content>, OneNote «Export OneNote notebooks» in support.microsoft.com,
-//! Evernote «Export notes and notebooks as ENEX or HTML» in help.evernote.com, Obsidian <https://obsidian.md/help/data-storage>.
+//! Evernote «Export notes and notebooks as ENEX or HTML» in help.evernote.com, Obsidian <https://obsidian.md/help/data-storage>;
+//! and (2026-12-29) Google Docs <https://support.google.com/docs/answer/49114>, Keep
+//! <https://support.google.com/keep/answer/10017039>, Trello <https://support.atlassian.com/trello/docs/exporting-data-from-trello/>.
 
 use folio_core::extensions::ids;
 use folio_ui::tap;
@@ -22,12 +24,15 @@ pub(super) enum Source {
     OneNote,
     Evernote,
     Obsidian,
+    Word,
+    Keep,
+    Trello,
     /// Loose files, a folder, a backup: they need no steps.
     Files,
 }
 
 impl Source {
-    pub(super) const APPS: [Source; 4] = [Source::Notion, Source::OneNote, Source::Evernote, Source::Obsidian];
+    pub(super) const APPS: [Source; 7] = [Source::Notion, Source::OneNote, Source::Evernote, Source::Obsidian, Source::Word, Source::Keep, Source::Trello];
 
     /// The name of its logo (`crates/ui/assets/services`).
     pub(super) fn logo(self) -> &'static str {
@@ -36,6 +41,9 @@ impl Source {
             Source::OneNote => "onenote",
             Source::Evernote => "evernote",
             Source::Obsidian => "obsidian",
+            Source::Word => "word",
+            Source::Keep => "keep",
+            Source::Trello => "trello",
             Source::Files => "",
         }
     }
@@ -47,6 +55,9 @@ impl Source {
             Source::OneNote => "OneNote",
             Source::Evernote => "Evernote",
             Source::Obsidian => "Obsidian",
+            Source::Word => "Word",
+            Source::Keep => "Google Keep",
+            Source::Trello => "Trello",
             Source::Files => "",
         }
     }
@@ -58,6 +69,9 @@ impl Source {
             Source::OneNote => folio_i18n::tr!("data-impex-from-onenote"),
             Source::Evernote => ".enex".into(),
             Source::Obsidian => folio_i18n::tr!("data-impex-from-obsidian"),
+            Source::Word => folio_i18n::tr!("data-impex-from-word"),
+            Source::Keep => folio_i18n::tr!("data-impex-from-keep"),
+            Source::Trello => folio_i18n::tr!("data-impex-from-trello"),
             Source::Files => String::new(),
         }
     }
@@ -68,6 +82,9 @@ impl Source {
             Source::OneNote => vec![folio_i18n::tr!("data-impex-onenote-step-1"), folio_i18n::tr!("data-impex-onenote-step-2"), folio_i18n::tr!("data-impex-onenote-step-3")],
             Source::Evernote => vec![folio_i18n::tr!("data-impex-evernote-step-1"), folio_i18n::tr!("data-impex-evernote-step-2"), folio_i18n::tr!("data-impex-evernote-step-3")],
             Source::Obsidian => vec![folio_i18n::tr!("data-impex-obsidian-step-1"), folio_i18n::tr!("data-impex-obsidian-step-2")],
+            Source::Word => vec![folio_i18n::tr!("data-impex-word-step-1"), folio_i18n::tr!("data-impex-word-step-2"), folio_i18n::tr!("data-impex-word-step-3")],
+            Source::Keep => vec![folio_i18n::tr!("data-impex-keep-step-1"), folio_i18n::tr!("data-impex-keep-step-2"), folio_i18n::tr!("data-impex-keep-step-3")],
+            Source::Trello => vec![folio_i18n::tr!("data-impex-trello-step-1"), folio_i18n::tr!("data-impex-trello-step-2"), folio_i18n::tr!("data-impex-trello-step-3")],
             Source::Files => Vec::new(),
         }
     }
@@ -204,7 +221,7 @@ impl ImpexView {
         // What the registry has that is not one of those applications; an importer of an extension, with its own words.
         for i in registry().importers() {
             let (icon, title, detail, folders) = match i.id.as_str() {
-                ids::IMPORT_NOTION | ids::IMPORT_ONENOTE | ids::IMPORT_EVERNOTE => continue,
+                ids::IMPORT_NOTION | ids::IMPORT_ONENOTE | ids::IMPORT_EVERNOTE | ids::IMPORT_WORD | ids::IMPORT_KEEP | ids::IMPORT_TRELLO => continue,
                 ids::IMPORT_MARKDOWN => (IconName::FileText, folio_i18n::tr!("data-impex-from-files"), folio_i18n::tr!("data-impex-from-files-detail"), false),
                 ids::IMPORT_FOLDER => (IconName::Folder, folio_i18n::tr!("data-impex-from-folder"), folio_i18n::tr!("data-impex-from-folder-detail"), true),
                 ids::IMPORT_BACKUP => (IconName::ShieldCheck, folio_i18n::tr!("data-impex-from-backup"), ".foliobackup".into(), false),

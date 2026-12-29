@@ -5,7 +5,9 @@
 //! - `space.json`: `{"name", "top": [ids]}`, the chosen pages and databases in their order.
 //! - `pages/<id>.json`: `{"page", "markdown", "comments"}`, of every page, also the rows of a database.
 //! - `db/<id>.json`: `{"database", "sources": [{"source", "rows": [page]}], "views"}`.
-//! - `people.json`: names by id. `files.json`: files by address without its query, as `files/<n>/<name>`.
+//!   One without sources is linked: other views of a database that is elsewhere, the one its views say.
+//! - `people.json`: names by id. `files.json`: files by address (those of Notion, without its query) as `files/<n>/<name>`,
+//!   or empty if it is not there any more.
 //! - `book/`: what is written here (short names: a path of Windows has little room), with the `files/` in it.
 
 use std::collections::{HashMap, HashSet};
@@ -95,6 +97,8 @@ struct Copy {
     files: HashMap<String, String>,
     /// Databases seen inside a page: that page.
     placed: HashMap<String, String>,
+    /// By data source that others show too: the group of its blocks and those linked databases.
+    shown: HashMap<String, (String, Vec<String>)>,
     notes: Tally,
 }
 
@@ -117,7 +121,8 @@ impl Copy {
     }
 
     fn path(&self, url: &str, up: &str) -> Option<String> {
-        Some(format!("{up}{}", crate::names::encode_path(self.files.get(file_key(url))?)))
+        // (outside Notion the query is part of the address)
+        Some(format!("{up}{}", crate::names::encode_path(self.files.get(file_key(url)).or_else(|| self.files.get(url)).filter(|p| !p.is_empty())?)))
     }
 
     /// An icon: an emoji, or a picture that came.
@@ -136,7 +141,24 @@ impl Copy {
     fn cover(&self, o: &Value, up: &str) -> Option<String> {
         let c = &o["cover"];
         let url = c[c["type"].as_str()?]["url"].as_str()?;
-        self.path(url, up).or_else(|| Some(url.to_string()).filter(|u| u.starts_with("https://") && c["type"] == "external"))
+        self.path(url, up).or_else(|| Some(url.to_string()).filter(|u| u.starts_with("https://") && c["type"] == "external" && !self.files.contains_key(u)))
+    }
+
+    /// Whether it only shows what is in another database.
+    fn linked(&self, id: &str) -> bool {
+        self.items.get(id).and_then(|i| i.db.as_ref()).is_some_and(|d| d["sources"].as_array().is_some_and(Vec::is_empty))
+    }
+
+    /// The data sources a linked database shows, of those that came.
+    fn linked_to(&self, id: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for v in self.items[id].db.iter().flat_map(|d| d["views"].as_array()).flatten() {
+            let ds = plain_id(v["data_source_id"].as_str().unwrap_or(""));
+            if self.sources.contains_key(&ds) && !out.contains(&ds) {
+                out.push(ds);
+            }
+        }
+        out
     }
 
     fn person(&self, u: &Value) -> String {
@@ -197,6 +219,10 @@ impl World for Here<'_> {
             return Some(Blocks::default());
         }
         let mut b = Blocks::default();
+        if self.copy.linked(&id) {
+            self.copy.tables(&id, &self.up, &mut b);
+            return Some(b);
+        }
         let item = &self.copy.items[&id];
         let many = item.db.as_ref()?["sources"].as_array()?.len() > 1;
         if !item.title.is_empty() && !many {
@@ -284,6 +310,8 @@ struct Col {
     end: bool,
     /// Notion's type.
     was: String,
+    /// Of a state: its groups, with their id, their name and the options in each.
+    groups: Vec<(String, String, Vec<String>)>,
 }
 
 /// The value of a formula or an item of a rollup inside it, as `(type, value)`.
@@ -306,7 +334,7 @@ fn inner(v: &Value) -> (&str, &Value) {
 impl Copy {
     fn read(dir: &Path) -> Result<Copy> {
         let map = |n: &str| -> HashMap<String, String> { json_of(&dir.join(n)).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default() };
-        let mut c = Copy { dir: dir.to_path_buf(), items: HashMap::new(), sources: HashMap::new(), people: map("people.json"), files: map("files.json"), placed: HashMap::new(), notes: Tally::default() };
+        let mut c = Copy { dir: dir.to_path_buf(), items: HashMap::new(), sources: HashMap::new(), people: map("people.json"), files: map("files.json"), placed: HashMap::new(), shown: HashMap::new(), notes: Tally::default() };
         let names = |d: &str| -> Vec<String> {
             let mut v: Vec<String> = fs::read_dir(dir.join(d)).into_iter().flatten().flatten().filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".json")?.to_string())).collect();
             v.sort();
@@ -351,6 +379,13 @@ impl Copy {
                 }
             }
         }
+        let mut linked: Vec<String> = c.items.keys().filter(|k| c.linked(k)).cloned().collect();
+        linked.sort();
+        for id in linked {
+            for ds in c.linked_to(&id) {
+                c.shown.entry(ds).or_insert_with(|| (folio_store::new_sync_group(), Vec::new())).1.push(id.clone());
+            }
+        }
         Ok(c)
     }
 
@@ -381,6 +416,9 @@ impl Copy {
             return t.blocks;
         }
         self.notes.merge(std::mem::take(&mut t.notes));
+        for _ in mentions(&md).pictures.iter().filter(|u| self.files.get(*u).is_some_and(String::is_empty)) {
+            self.notes.add(&tr!("store-import-note-notion-picture-gone"), Some(&title));
+        }
         let said: Vec<_> = p["comments"]
             .as_array()
             .into_iter()
@@ -418,7 +456,7 @@ impl Copy {
             let ty = p["type"].as_str().unwrap_or("");
             let conf = &p[ty];
             let theirs = (crate::names::decode_percent(p["id"].as_str().unwrap_or("")), name.clone());
-            let mut col = Col { id: if n == 0 { "p_title".into() } else { format!("p_c{n}") }, theirs, name: name.clone(), ty: PropType::Text, page: "text", options: Vec::new(), cells: Vec::new(), end: false, was: ty.to_string() };
+            let mut col = Col { id: if n == 0 { "p_title".into() } else { format!("p_c{n}") }, theirs, name: name.clone(), ty: PropType::Text, page: "text", options: Vec::new(), cells: Vec::new(), end: false, was: ty.to_string(), groups: Vec::new() };
             let options = || -> Vec<String> { conf["options"].as_array().into_iter().flatten().filter_map(|o| o["name"].as_str().map(str::to_string)).collect() };
             let vals: Vec<Value> = rows.iter().map(|r| r["properties"][name.as_str()].clone()).collect();
             let same = |v: String| (Value::String(v.clone()), if v.is_empty() { Value::Null } else { Value::String(crate::inline::plain(&v)) });
@@ -446,6 +484,11 @@ impl Copy {
                 }
                 "select" | "status" => {
                     (col.ty, col.page, col.options) = (PropType::Select, if ty == "status" { "status" } else { "select" }, options());
+                    for g in conf["groups"].as_array().into_iter().flatten() {
+                        let ids = g["option_ids"].as_array().cloned().unwrap_or_default();
+                        let names = conf["options"].as_array().into_iter().flatten().filter(|o| ids.contains(&o["id"])).filter_map(|o| o["name"].as_str().map(str::to_string)).collect();
+                        col.groups.push((g["id"].as_str().unwrap_or("").into(), g["name"].as_str().unwrap_or("").into(), names));
+                    }
                     col.cells = vals.iter().map(|v| same(v[ty]["name"].as_str().unwrap_or("").to_string())).collect();
                 }
                 "multi_select" => {
@@ -530,7 +573,8 @@ impl Copy {
                     match kind.as_str() {
                         "number" => {
                             (col.ty, col.page) = (PropType::Number, "number");
-                            col.cells = vals.iter().map(|v| inner(v).1.as_f64().map(num_value).unwrap_or(Value::Null)).map(|v| (v.clone(), v)).collect();
+                            // (a third is not worth sixteen figures)
+                            col.cells = vals.iter().map(|v| inner(v).1.as_f64().map(|n| num_value((n * 1e4).round() / 1e4)).unwrap_or(Value::Null)).map(|v| (v.clone(), v)).collect();
                         }
                         "boolean" => {
                             (col.ty, col.page) = (PropType::Checkbox, "checkbox");
@@ -557,11 +601,11 @@ impl Copy {
             }
             let end = ends.iter().any(|e| e.0 != "").then(|| {
                 self.notes.add(&tr!("store-import-note-notion-date-range"), Some(name));
-                Col { id: format!("{}e", col.id), name: tr!("store-import-notion-date-end", name = name), cells: ends, end: true, options: Vec::new(), theirs: col.theirs.clone(), was: String::new(), ..col }
+                Col { id: format!("{}e", col.id), name: tr!("store-import-notion-date-end", name = name), cells: ends, end: true, options: Vec::new(), theirs: col.theirs.clone(), was: String::new(), groups: Vec::new(), ..col }
             });
             match end {
                 Some(e) => {
-                    let first = Col { id: e.id.trim_end_matches('e').to_string(), name: name.clone(), ty: PropType::Date, page: "date", options: Vec::new(), cells: vals.iter().map(|v| { let d = if v["type"] == "date" { &v["date"] } else { inner(v).1 }; let a = d["start"].as_str().map(moment).unwrap_or_default(); (json!(a), a.get(..10).and_then(crate::notion_props::ms_of).map(Value::from).unwrap_or(Value::Null)) }).collect(), end: false, theirs: e.theirs.clone(), was: ty.to_string() };
+                    let first = Col { id: e.id.trim_end_matches('e').to_string(), name: name.clone(), ty: PropType::Date, page: "date", options: Vec::new(), cells: vals.iter().map(|v| { let d = if v["type"] == "date" { &v["date"] } else { inner(v).1 }; let a = d["start"].as_str().map(moment).unwrap_or_default(); (json!(a), a.get(..10).and_then(crate::notion_props::ms_of).map(Value::from).unwrap_or(Value::Null)) }).collect(), end: false, theirs: e.theirs.clone(), was: ty.to_string(), groups: Vec::new() };
                     out.push(first);
                     out.push(e);
                 }
@@ -608,61 +652,132 @@ impl Copy {
         }
     }
 
-    /// The tables of a database: one for each of its data sources.
+    /// The tables of a database: one for each of its data sources, or of those it is linked to.
     fn tables(&mut self, id: &str, up: &str, out: &mut Blocks) {
         let Some(db) = self.items[id].db.clone() else { return };
-        let sources = db["sources"].as_array().cloned().unwrap_or_default();
-        for s in &sources {
-            if sources.len() > 1 {
-                out.push("h3", &line(&title_of(&s["source"])), 0, None, Map::new());
+        let linked = self.linked(id);
+        let of: Vec<String> = if linked { self.linked_to(id) } else { db["sources"].as_array().into_iter().flatten().filter_map(|s| s["source"]["id"].as_str().map(plain_id)).collect() };
+        let title = Some(self.items[id].title.clone()).filter(|t| !t.is_empty() && t != "Untitled");
+        for ds in &of {
+            let Some((home, source)) = self.source(ds) else { continue };
+            let views: Vec<Value> = db["views"].as_array().into_iter().flatten().filter(|v| plain_id(v["data_source_id"].as_str().unwrap_or("")) == *ds || v["data_source_id"].is_null() && of.len() == 1).cloned().collect();
+            if linked {
+                let name = title.clone().filter(|_| of.len() == 1).unwrap_or_else(|| self.items[&home].title.clone());
+                // Only charts: Folio has none, and the table is one click away.
+                if !views.iter().any(|v| v["type"].as_str().and_then(view_type).is_some()) {
+                    let to = self.target(&home).map_or(home, |t| t.1);
+                    out.push("paragraph", &link(&name, &to), 0, None, Map::new());
+                    continue;
+                }
+                if !name.is_empty() {
+                    out.push("h3", &line(&name), 0, None, Map::new());
+                }
+            } else if of.len() > 1 {
+                out.push("h3", &line(&title_of(&source["source"])), 0, None, Map::new());
             }
-            let ds = &s["source"]["id"];
-            let views: Vec<&Value> = db["views"].as_array().into_iter().flatten().filter(|v| v["data_source_id"] == *ds || v["data_source_id"].is_null() && sources.len() == 1).collect();
-            let rows = s["rows"].as_array().cloned().unwrap_or_default();
-            let cols = self.columns(&s["source"], &rows, &views, up);
-            let mut t = Database::empty();
-            t.properties = cols
-                .iter()
-                .map(|c| {
-                    let mut p = Property::new(&c.id, &c.name, c.ty);
-                    p.options = c.options.clone();
-                    p.relation_target = (c.ty == PropType::Relation).then(|| "local-db".to_string());
-                    p
-                })
-                .collect();
-            t.rows = rows
-                .iter()
-                .enumerate()
-                .map(|(n, r)| {
-                    let mut row = Row::new(&format!("r_{}", plain_id(r["id"].as_str().unwrap_or(""))));
-                    row.values.extend(cols.iter().map(|c| (c.id.clone(), c.cells.get(n).map(|x| x.0.clone()).unwrap_or(Value::Null))));
-                    row
-                })
-                .collect();
-            t.views = views.iter().filter_map(|v| self.view(v, &cols)).collect();
-            for (n, v) in t.views.iter_mut().enumerate() {
-                v.id = format!("v_{}", n + 1);
+            // (what is said of a table, once: by its own block)
+            let kept = linked.then(|| std::mem::take(&mut self.notes));
+            let t = self.table(ds, &home, &source, up);
+            if let Some(k) = kept {
+                self.notes = k;
             }
-            if t.views.is_empty() {
-                t.views.push(View::new("v_1", ViewType::Table.label(), ViewType::Table));
+            let mut extra = Map::new();
+            if let Some((group, _)) = self.shown.get(ds) {
+                extra.insert(folio_store::SYNC_GROUP.into(), json!(group));
+                if linked {
+                    extra.insert(folio_core::database::PLACE.into(), json!(id));
+                }
             }
-            t.active_view_id = t.views.first().map(|v| v.id.clone());
-            out.push("database", &t.encode(), 0, None, Map::new());
+            out.push("database", &t.encode(), 0, None, extra);
         }
     }
 
-    fn view(&mut self, v: &Value, cols: &[Col]) -> Option<View> {
-        let ty = match v["type"].as_str()? {
-            "table" => ViewType::Table,
-            "list" => ViewType::List,
-            "board" => ViewType::Board,
-            "calendar" => ViewType::Calendar,
-            "gallery" => ViewType::Gallery,
-            "timeline" => ViewType::Timeline,
-            _ => {
-                self.notes.add(&tr!("store-import-note-notion-views"), v["name"].as_str());
-                return None;
+    /// A data source, with its rows, and its database.
+    fn source(&self, ds: &str) -> Option<(String, Value)> {
+        let home = self.sources.get(ds)?;
+        let all = self.items[home].db.as_ref()?["sources"].as_array()?;
+        Some((home.clone(), all.iter().find(|s| s["source"]["id"].as_str().map(plain_id).as_deref() == Some(ds))?.clone()))
+    }
+
+    /// The table of a data source with all its views: its own and, each in its place, those of the databases linked to it.
+    fn table(&mut self, ds: &str, home: &str, s: &Value, up: &str) -> Database {
+        let views_of = |c: &Copy, id: &str, alone: bool| -> Vec<Value> {
+            let all = c.items[id].db.as_ref().and_then(|d| d["views"].as_array().cloned()).unwrap_or_default();
+            all.into_iter().filter(|v| plain_id(v["data_source_id"].as_str().unwrap_or("")) == *ds || v["data_source_id"].is_null() && alone).collect()
+        };
+        let alone = self.items[home].db.as_ref().and_then(|d| d["sources"].as_array()).is_some_and(|s| s.len() == 1);
+        let own = views_of(self, home, alone);
+        let rows = s["rows"].as_array().cloned().unwrap_or_default();
+        let cols = self.columns(&s["source"], &rows, &own.iter().collect::<Vec<_>>(), up);
+        let mut t = Database::empty();
+        t.properties = cols
+            .iter()
+            .map(|c| {
+                let mut p = Property::new(&c.id, &c.name, c.ty);
+                p.options = c.options.clone();
+                p.relation_target = (c.ty == PropType::Relation).then(|| "local-db".to_string());
+                p
+            })
+            .collect();
+        t.rows = rows
+            .iter()
+            .enumerate()
+            .map(|(n, r)| {
+                let mut row = Row::new(&format!("r_{}", plain_id(r["id"].as_str().unwrap_or(""))));
+                row.values.extend(cols.iter().map(|c| (c.id.clone(), c.cells.get(n).map(|x| x.0.clone()).unwrap_or(Value::Null))));
+                row
+            })
+            .collect();
+        t.views = own.iter().filter_map(|v| self.view(v, &cols)).collect();
+        if t.views.is_empty() {
+            t.views.push(View::new("v", ViewType::Table.label(), ViewType::Table));
+        }
+        for (n, v) in t.views.iter_mut().enumerate() {
+            v.id = format!("v_{}", n + 1);
+        }
+        t.active_view_id = t.views.first().map(|v| v.id.clone());
+        for id in self.shown.get(ds).map(|s| s.1.clone()).unwrap_or_default() {
+            let about = self.about(&id, &s["source"], &cols);
+            for (n, v) in views_of(self, &id, false).iter().enumerate() {
+                let Some(mut v) = self.view(v, &cols) else { continue };
+                v.id = format!("v_{id}_{}", n + 1);
+                if v.filter.is_none() && let Some(c) = &about {
+                    let mut g = Group::new(Logic::And);
+                    g.conditions.push(c.clone());
+                    self.notes.add(&tr!("store-import-note-notion-of-row"), Some(&v.name));
+                    v.filter = Some(g);
+                }
+                t.views.push(v);
+                t.set_view_place(t.views.len() - 1, &id);
             }
+        }
+        t
+    }
+
+    /// In the page of a row, a linked database shows what is of that row (the tasks of a project), and Notion does not say
+    /// so in the filter: it is the column that points at the table of the page, if there is only one. With that column
+    /// empty in every row there is nothing to tell by, and all are shown.
+    fn about(&self, id: &str, source: &Value, cols: &[Col]) -> Option<Condition> {
+        let page = self.items[id].parent.clone()?;
+        let row = self.items[&page].row.as_ref()?;
+        let of = row["parent"]["data_source_id"].as_str().map(plain_id).or_else(|| {
+            let sources = self.items[self.items[&page].parent.as_ref()?].db.as_ref()?["sources"].as_array()?.clone();
+            let s = sources.iter().find(|s| s["rows"].as_array().is_some_and(|r| r.iter().any(|r| r["id"].as_str().map(plain_id).as_deref() == Some(&page))))?;
+            s["source"]["id"].as_str().map(plain_id)
+        })?;
+        let mut to = source["properties"].as_object()?.iter().filter(|(_, p)| p["relation"]["data_source_id"].as_str().map(plain_id).as_deref() == Some(&of));
+        let (name, _) = to.next().filter(|_| to.next().is_none())?;
+        let col = cols.iter().find(|c| c.theirs.1 == *name).filter(|c| c.cells.iter().any(|x| x.0.as_array().is_some_and(|a| !a.is_empty()) || x.0.as_str().is_some_and(|t| !t.is_empty())))?;
+        let title = &self.items[&page].title;
+        // (the link itself: the title is also in that of others, as «Obra» in «Obra 2»)
+        let what = if col.ty == PropType::Relation { title.clone() } else { link(title, &page) };
+        (!title.is_empty()).then(|| Condition::new(&col.id, FilterOp::Contains, Some(json!(what))))
+    }
+
+    fn view(&mut self, v: &Value, cols: &[Col]) -> Option<View> {
+        let Some(ty) = view_type(v["type"].as_str()?) else {
+            self.notes.add(&tr!("store-import-note-notion-views"), v["name"].as_str());
+            return None;
         };
         let conf = &v["configuration"];
         let of = |key: &Value| -> Option<&Col> {
@@ -671,6 +786,8 @@ impl Copy {
             cols.iter().find(|c| !c.end && c.theirs.0 == k).or_else(|| cols.iter().find(|c| !c.end && c.theirs.1 == k))
         };
         let name = v["name"].as_str().filter(|n| !n.trim().is_empty()).unwrap_or(ty.label());
+        // (Folio's boards are of options: without any, its rows at least)
+        let ty = if ty == ViewType::Board && !cols.iter().any(|c| c.ty == PropType::Select) { ViewType::Table } else { ty };
         let mut out = View::new("v", name, ty);
         if ty == ViewType::Board {
             // (Folio groups by an option)
@@ -704,17 +821,26 @@ impl Copy {
                 out.sorts.push(SortSpec::new(&c.id, s["direction"] == "descending"));
             }
         }
-        if v["filter"].is_object() {
-            match self.filter(&v["filter"], &of) {
-                Some(Rule::Group(g)) => out.filter = Some(g),
-                Some(Rule::One(c)) => {
-                    let mut g = Group::new(Logic::And);
-                    g.conditions.push(c);
-                    out.filter = Some(g);
-                }
+        // The filter of the view and the quick ones over it, each a property: `{"Estado": {"status": {…}}}`.
+        let quick = v["quick_filters"].as_object().into_iter().flatten().filter(|(_, r)| r.as_object().is_some_and(|r| !r.is_empty()));
+        let quick = quick.map(|(p, r)| {
+            let mut f = r.clone();
+            f["property"] = json!(p);
+            f
+        });
+        let mut all = Group::new(Logic::And);
+        for f in Some(v["filter"].clone()).filter(Value::is_object).into_iter().chain(quick) {
+            match self.filter(&f, &of) {
+                Some(Rule::Group(g)) => all.groups.push(g),
+                Some(Rule::One(c)) => all.conditions.push(c),
                 None => self.notes.add(&tr!("store-import-note-notion-filters"), Some(name)),
             }
         }
+        out.filter = match (all.conditions.len(), all.groups.len()) {
+            (0, 0) => None,
+            (0, 1) => all.groups.pop(),
+            _ => Some(all),
+        };
         Some(out)
     }
 
@@ -746,8 +872,10 @@ impl Copy {
             let name = |s: &str| -> Option<String> {
                 match col.was.as_str() {
                     "people" | "created_by" | "last_edited_by" => self.people.get(&plain_id(s)).cloned(),
+                    // (one of its own rows is looked for by what is read; that of another table, by its link)
+                    "relation" if col.ty == PropType::Relation && op.ends_with("contain") | op.ends_with("contains") => self.target(&plain_id(s)).map(|t| t.0),
                     "relation" if col.ty == PropType::Relation => Some(format!("r_{}", plain_id(s))),
-                    "relation" => self.target(&plain_id(s)).map(|t| t.0),
+                    "relation" => self.target(&plain_id(s)).map(|(t, i)| link(&t, &i)),
                     // («today» and the like move with the day)
                     _ if col.ty == PropType::Date => Some(moment(s)).filter(|s| s.starts_with(|c: char| c.is_ascii_digit())),
                     _ => Some(s.to_string()),
@@ -765,6 +893,15 @@ impl Copy {
             "is_empty" => one(FilterOp::IsEmpty, None),
             "is_not_empty" => one(FilterOp::IsNotEmpty, None),
             "equals" | "contains" if v.is_array() => one(FilterOp::InList, Some(value()?)).filter(|_| FilterOp::InList.fits(col.ty)),
+            // (a group of the states: all of them)
+            "group_equals" | "group_does_not_equal" => {
+                let v = v.as_str()?;
+                let of = col.groups.iter().find(|g| g.0 == v || g.1.to_lowercase() == v.to_lowercase())?;
+                let is = op == "group_equals";
+                let mut g = Group::new(if is { Logic::Or } else { Logic::And });
+                g.conditions.extend(of.2.iter().map(|o| Condition::new(&col.id, if is { FilterOp::Equals } else { FilterOp::NotEquals }, Some(json!(o)))));
+                Some(Rule::Group(g)).filter(|_| !of.2.is_empty())
+            }
             _ if v.is_array() => None,
             "equals" => one(FilterOp::Equals, Some(value()?)),
             "does_not_equal" => one(FilterOp::NotEquals, Some(value()?)),
@@ -775,6 +912,18 @@ impl Copy {
             _ => None,
         }
     }
+}
+
+fn view_type(name: &str) -> Option<ViewType> {
+    Some(match name {
+        "table" => ViewType::Table,
+        "list" => ViewType::List,
+        "board" => ViewType::Board,
+        "calendar" => ViewType::Calendar,
+        "gallery" => ViewType::Gallery,
+        "timeline" => ViewType::Timeline,
+        _ => return None,
+    })
 }
 
 enum Rule {
@@ -970,7 +1119,7 @@ fn convert(dir: &Path, sections: bool, progress: &Progress) -> Result<(Tally, us
     let mut rest: Vec<String> = copy.items.iter().filter(|(id, i)| i.parent.is_none() && !top.contains(id)).map(|(id, _)| id.clone()).collect();
     rest.sort();
     top.extend(rest);
-    let databases = copy.items.values().filter(|i| i.db.is_some()).count();
+    let databases = copy.items.iter().filter(|(id, i)| i.db.is_some() && !copy.linked(id)).count();
     progress.stage("Convirtiendo", total);
     let mut w = Writer { copy, root, sections, props: HashMap::new(), progress };
     for (n, id) in top.iter().enumerate() {
@@ -1116,6 +1265,96 @@ mod tests {
         let notes: Vec<String> = report.approximations.lines();
         assert!(notes.iter().any(|n| n.contains("sin filtrar")) && notes.iter().any(|n| n.contains("gráficos")), "{notes:?}");
         assert!(report.skipped.lines().is_empty(), "{:?}", report.skipped.lines());
+    }
+
+    /// Two rows of a table of projects whose pages show the tasks of the other table.
+    #[test]
+    fn a_linked_database_is_the_same_table_with_its_own_views() {
+        const PS: &str = "ddddddddddddddddddddddddddddddd3";
+        const PDB: &str = "ddddddddddddddddddddddddddddddd4";
+        const P1: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb3";
+        const LINK: &str = "ddddddddddddddddddddddddddddddd5";
+        const CHART: &str = "ddddddddddddddddddddddddddddddd6";
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = Store::create(tmp.path().join("n.folio"), Default::default()).unwrap();
+        let copy = tmp.path().join("copy");
+        fs::create_dir_all(&copy).unwrap();
+        space(&copy);
+        let read = |p: &str| json_of(&copy.join(p)).unwrap();
+        let put = |p: &str, v: Value| fs::write(copy.join(p), v.to_string()).unwrap();
+        let tasks = format!("db/{DB}.json");
+        let mut v = read(&tasks);
+        v["sources"][0]["source"]["properties"]["Proyecto"] = json!({"id": "pr", "type": "relation", "relation": {"data_source_id": PS}});
+        v["sources"][0]["source"]["properties"]["Estado"]["status"] = json!({
+            "options": [{"id": "1", "name": "Por hacer"}, {"id": "2", "name": "Hecho"}, {"id": "3", "name": "Descartado"}],
+            "groups": [{"id": "g1", "name": "To-do", "option_ids": ["1"]}, {"id": "g3", "name": "Complete", "option_ids": ["2", "3"]}],
+        });
+        v["sources"][0]["rows"][0]["properties"]["Proyecto"] = json!({"type": "relation", "relation": [{"id": P1}]});
+        put(&tasks, v);
+        let name = json!({"id": "title", "type": "title", "title": rich("Obra")});
+        let row = json!({"id": P1, "parent": {"type": "data_source_id", "data_source_id": PS}, "properties": {"Nombre": name}});
+        put(&format!("db/{PDB}.json"), json!({"database": {"title": rich("Proyectos")}, "sources": [{"source": {"id": PS, "properties": {"Nombre": {"id": "title", "type": "title", "title": {}}}}, "rows": [row]}], "views": []}));
+        put(&format!("pages/{P1}.json"), json!({"markdown": format!("<database url=\"https://www.notion.so/{LINK}\">Tareas</database>\n\n<database url=\"https://www.notion.so/{CHART}\">Tareas</database>")}));
+        put(&format!("db/{LINK}.json"), json!({"database": {"title": []}, "sources": [], "views": [
+            {"name": "Pendientes", "type": "board", "data_source_id": DS, "filter": null, "configuration": {"group_by": {"type": "status", "property_id": ":es"}},
+             "quick_filters": {"Estado": {"status": {"group_does_not_equal": "g3"}}, "Avance": {}}},
+            {"name": "Todas", "type": "table", "data_source_id": DS, "filter": null, "quick_filters": null},
+        ]}));
+        put(&format!("db/{CHART}.json"), json!({"database": {"title": []}, "sources": [], "views": [{"name": "Reparto", "type": "chart", "data_source_id": DS}]}));
+        let mut a = read(&format!("pages/{A}.json"));
+        a["markdown"] = json!(format!("{}\n\n<database url=\"https://www.notion.so/{PDB}\">Proyectos</database>", a["markdown"].as_str().unwrap()));
+        put(&format!("pages/{A}.json"), a);
+
+        let report = import(&mut store, &copy, false, Some(tmp.path()), &Progress::default()).unwrap();
+        assert_eq!(report.databases, 2);
+        let tree = store.page_tree().unwrap();
+        let of = |t: &str| tree.iter().find(|e| e.meta.title == t).unwrap().meta.id.clone();
+        let tables = |p: &str| store.load_blocks(&of(p)).unwrap().into_iter().filter(|b| b.kind == "database").collect::<Vec<_>>();
+        let (home, there) = (tables("Casa"), tables("Obra"));
+        assert_eq!((home.len(), there.len()), (2, 1));
+        // The same text in both, together from now on; each shows its own views.
+        assert_eq!(home[0].text, there[0].text);
+        assert!(home[0].extra[folio_store::SYNC_GROUP].is_string() && home[0].extra[folio_store::SYNC_GROUP] == there[0].extra[folio_store::SYNC_GROUP]);
+        assert!(!home[0].extra.contains_key(folio_core::database::PLACE) && !home[1].extra.contains_key(folio_store::SYNC_GROUP));
+        let views = |b: &folio_core::Block| Database::parse_in(&b.text, folio_core::database::place_in(&b.extra)).unwrap().views;
+        assert_eq!(views(&home[0]).iter().map(|v| v.name.clone()).collect::<Vec<_>>(), ["Tablero", "Reciente"]);
+        let own = views(&there[0]);
+        assert_eq!(own.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["Pendientes", "Todas"]);
+        // A whole group of states is each of them.
+        let f = own[0].filter.as_ref().unwrap();
+        assert_eq!(f.conditions.iter().map(|c| (c.op, c.value.clone().unwrap())).collect::<Vec<_>>(), [(FilterOp::NotEquals, json!("Hecho")), (FilterOp::NotEquals, json!("Descartado"))]);
+        // Notion does not say it, but it was only what is of this project.
+        let db = Database::parse(&there[0].text).unwrap();
+        let col = db.properties.iter().find(|p| p.name == "Proyecto").unwrap();
+        let c = &own[1].filter.as_ref().unwrap().conditions[0];
+        assert_eq!((c.op, c.value.clone(), c.property_id.as_str()), (FilterOp::Contains, Some(json!(format!("[Obra](folio://open/{})", of("Obra")))), col.id.as_str()));
+        // Of one with only charts, a link to the table.
+        let last = store.load_blocks(&of("Obra")).unwrap().pop().unwrap();
+        assert_eq!(last.text, format!("[Tareas](folio://open/{})", of("Casa")));
+        assert!(report.skipped.lines().is_empty(), "{:?}", report.skipped.lines());
+    }
+
+    #[test]
+    fn pictures_stay_in_their_columns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = Store::create(tmp.path().join("n.folio"), Default::default()).unwrap();
+        let copy = tmp.path().join("copy");
+        fs::create_dir_all(&copy).unwrap();
+        space(&copy);
+        fs::write(copy.join("files.json"), json!({"https://f.aws/foto": "files/1/foto (1).png", "https://x.es/viva.png?w=1": "files/1/foto (1).png", "https://x.es/ida.png?w=1": ""}).to_string()).unwrap();
+        let md = "<columns>\n\t<column>\n\t\t![](https://f.aws/foto?X-Amz-Signature=1)\n\t</column>\n\t<column>\n\t\tAl lado\n\t</column>\n</columns>\n![](https://x.es/viva.png?w=1)\n![](https://x.es/ida.png?w=1)";
+        fs::write(copy.join(format!("pages/{A}.json")), json!({"page": page("Casa", json!({})), "markdown": md}).to_string()).unwrap();
+        let report = import(&mut store, &copy, false, Some(tmp.path()), &Progress::default()).unwrap();
+        let casa = store.page_tree().unwrap()[0].meta.id.clone();
+        let blocks = store.load_blocks(&casa).unwrap();
+        assert_eq!(blocks.iter().map(|b| b.kind.as_str()).collect::<Vec<_>>(), ["column_list", "image", "image"]);
+        let c = crate::composite::Columns::parse(&blocks[0].text, &mut String::new).unwrap();
+        let file = c.columns[0].blocks[0].text.clone();
+        assert!(c.columns[0].blocks[0].kind == "image" && file.starts_with("attachments/"), "{file}");
+        // One of another website came too; the other is not there any more, and it is said.
+        assert_eq!((blocks[1].text.as_str(), blocks[2].text.as_str()), (file.as_str(), "https://x.es/ida.png?w=1"));
+        assert!(report.approximations.lines().iter().any(|n| n.contains("ya no están")));
+        assert!(!store.page_attachment_refs(&casa).unwrap().is_empty());
     }
 
     #[test]

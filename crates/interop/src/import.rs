@@ -92,6 +92,10 @@ pub struct ImportReport {
     pub onenote: usize,
     /// Notes read from Evernote (see `evernote`).
     pub evernote: usize,
+    /// Notes of Google Keep, boards of Trello and Word documents read (see `keep`, `trello` and `word`).
+    pub keep: usize,
+    pub trello: usize,
+    pub word: usize,
     /// A vault (a `.obsidian` folder was found).
     pub obsidian: bool,
     /// Pages made from JSON Canvas files (`.canvas`, Obsidian's canvases).
@@ -120,6 +124,7 @@ pub struct Prepared {
     _unpacked: Unpacked,
     _onenote: crate::onenote::Converted,
     _evernote: crate::evernote::Converted,
+    _others: crate::others::Converted,
     _inline: Option<TempDir>,
     fixups: Vec<Fixup>,
     /// Blocks (page, index) with links to a block or a heading still as placeholders, and the `^id` marks
@@ -257,11 +262,21 @@ pub(crate) fn settle(files: &mut [(Vec<String>, FileKind)], vault: bool) {
     let web = |p: &[String]| p.last().is_some_and(|n| crate::htmlin::is_html(n));
     let page = |p: &[String]| p.last().is_some_and(|n| crate::notion_html::is_page(n));
     let notion = !vault && files.iter().any(|(p, _)| page(p)) && !files.iter().any(|(p, k)| *k == FileKind::Md && !web(p));
+    // A Word document is a page of its own among documents, and a file they link to among notes.
+    let word = |p: &[String]| p.last().is_some_and(|n| crate::word::is_word(n));
+    let md = |p: &[String]| p.last().is_some_and(|n| n.to_lowercase().ends_with(".md") || n.to_lowercase().ends_with(".markdown"));
+    let documents = !notion && !vault && !files.iter().any(|(p, _)| md(p) || page(p));
     if notion || vault || files.iter().any(|(p, k)| *k != FileKind::Other && !web(p)) {
         for (p, k) in files.iter_mut() {
             if web(p) && !(notion && page(p)) {
                 *k = FileKind::Other;
             }
+        }
+    }
+    if documents {
+        // (`~$x.docx`: what Word leaves while a document is open)
+        for (_, k) in files.iter_mut().filter(|(p, _)| word(p) && !p.last().is_some_and(|n| n.starts_with("~$"))) {
+            *k = FileKind::Md;
         }
     }
 }
@@ -427,21 +442,68 @@ impl Planner<'_> {
     }
 
     fn save_pictures(&mut self, pictures: Vec<(&'static str, Vec<u8>)>, first: usize) -> std::io::Result<Vec<PathBuf>> {
+        let dir = self.inline_dir()?;
+        crate::htmlin::save(pictures, &dir, first)
+    }
+
+    fn inline_dir(&mut self) -> std::io::Result<PathBuf> {
         if self.index.inline_dir.is_none() {
             let d = self.temp.map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir).join(format!("folio-import-{}", uuid::Uuid::new_v4().simple()));
             fs::create_dir_all(&d)?;
             self.index.inline_dir = Some(TempDir(d));
         }
-        let dir = self.index.inline_dir.as_ref().map(|d| d.0.clone()).unwrap_or_default();
-        crate::htmlin::save(pictures, &dir, first)
+        Ok(self.index.inline_dir.as_ref().map(|d| d.0.clone()).unwrap_or_default())
+    }
+
+    /// A Word document, with its pictures already in their place.
+    fn read_word(&mut self, abs: &Path, name: &str) -> Option<crate::word::Doc> {
+        let first = self.index.inline.len();
+        let read = fs::File::open(abs).map_err(anyhow::Error::from).and_then(|f| crate::word::read(std::io::BufReader::new(f), first, self.limits.max_text_bytes, self.limits.max_file_bytes));
+        let mut d = match read {
+            Ok(d) => d,
+            Err(e) => {
+                folio_log::warn("import: word document not read", &[("error", folio_log::err(&e))]);
+                self.report.skipped.add(&tr!("store-import-note-word-unreadable"), Some(name));
+                return None;
+            }
+        };
+        let saved = self.inline_dir().and_then(|dir| {
+            let mut all = Vec::new();
+            for (i, (n, b)) in std::mem::take(&mut d.files).into_iter().enumerate() {
+                let at = dir.join(format!("w{}", first + i));
+                fs::create_dir_all(&at)?;
+                let at = at.join(crate::names::link_safe_name(&n));
+                if !b.is_empty() {
+                    fs::write(&at, b)?;
+                }
+                all.push(at);
+            }
+            Ok(all)
+        });
+        match saved {
+            Ok(v) => self.index.inline.extend(v),
+            Err(e) => folio_log::warn("import: could not keep the pictures of a document", &[("error", folio_log::err(&e))]),
+        }
+        self.report.word += 1;
+        self.report.approximations.merge(std::mem::take(&mut d.notes));
+        Some(d)
     }
 
     fn add_md(&mut self, s: usize, src: &Source, rel: &[String], parent: Option<usize>) -> Option<usize> {
         let name = rel.last()?.clone();
         let mut abs = src.root.clone();
         abs.extend(rel);
-        let mut text = self.read_text(&abs, &name)?;
-        let mut html_title = None;
+        let mut word = None;
+        let mut text = if crate::word::is_word(&name) {
+            let mut d = self.read_word(&abs, &name)?;
+            let body = std::mem::take(&mut d.body);
+            word = Some(d);
+            body
+        } else {
+            self.read_text(&abs, &name)?
+        };
+        let is_word = word.is_some();
+        let mut html_title = word.as_mut().and_then(|w| w.title.take());
         let mut page = None;
         if crate::notion_html::is_page(&name) {
             let mut p = crate::notion_html::read(&text);
@@ -466,7 +528,7 @@ impl Planner<'_> {
                 }
             }
         }
-        let (fm, body) = if html_title.is_some() || crate::htmlin::is_html(&name) { (Default::default(), text.as_str()) } else { frontmatter::split(&text) };
+        let (fm, body) = if html_title.is_some() || is_word || crate::htmlin::is_html(&name) { (Default::default(), text.as_str()) } else { frontmatter::split(&text) };
         let vault = src.obsidian.is_some();
         let mut inline_tags = Vec::new();
         // Excalidraw (`X.excalidraw.md`): its JSON is not readable without the plugin; the page shows the
@@ -506,6 +568,9 @@ impl Planner<'_> {
             Some(Value::Object(m)) => m.clone(),
             _ => Map::new(),
         };
+        for (k, v) in word.map(|w| [("createdAt", w.created), ("updatedAt", w.updated)]).into_iter().flatten() {
+            extra.extend(v.map(|v| (k.to_string(), Value::String(v))));
+        }
         if let Some(c) = fm.get("created").and_then(Value::as_str) {
             extra.insert("createdAt".into(), Value::String(c.to_string()));
         }
@@ -1484,20 +1549,30 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     report.onenote = onenote.pages;
     let unpacked = unpack(&onenote.sources, &opts.limits, opts.temp_dir.as_deref(), progress)?;
     report.skipped.merge(unpacked.notes.clone());
+    let others = crate::others::convert(&unpacked.roots, &unpacked.origins, opts.temp_dir.as_deref(), &opts.limits, progress, &mut report.approximations, &mut report.skipped)?;
+    (report.keep, report.trello) = (others.keep, others.trello);
     let mut sources: Vec<Source> = Vec::new();
     let mut origins: Vec<&Path> = Vec::new();
-    for (p, origin) in unpacked.roots.iter().zip(&unpacked.origins) {
+    for crate::others::Found { path: p, origin, rest } in &others.sources {
         progress.check()?;
         if p.is_dir() {
-            sources.push(scan(p, &opts.limits, &mut report.skipped)?);
+            let mut src = scan(p, &opts.limits, &mut report.skipped)?;
+            if *rest {
+                src.files.retain(|(p, k)| *k == FileKind::Md && p.last().is_some_and(|n| crate::word::is_word(n)));
+                if src.files.is_empty() {
+                    continue;
+                }
+            }
+            sources.push(src);
         } else {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let k = kind_of(&name);
+            let k = if crate::word::is_word(&name) { FileKind::Md } else { kind_of(&name) };
             if k == FileKind::Other {
-                report.skipped.add(&tr!("store-import-note-other-files"), Some(&name));
+                let what = if crate::word::is_old_word(&name) { tr!("store-import-note-word-old") } else { tr!("store-import-note-other-files") };
+                report.skipped.add(&what, Some(&name));
                 continue;
             }
-            let root = p.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+            let root = p.parent().filter(|d| !d.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
             sources.push(Source { root_canon: fs::canonicalize(&root)?, root, files: vec![(vec![name], k)], dirs: Vec::new(), single: true, obsidian: None, from_api: false });
         }
         origins.push(origin);
@@ -1749,7 +1824,9 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                 let mut abs = src.root.clone();
                 abs.extend(p);
                 if fs::canonicalize(&abs).map(|c| !used.contains(&c)).unwrap_or(true) {
-                    report.skipped.add(&tr!("store-import-note-unlinked-files"), p.last().map(String::as_str));
+                    let name = p.last().map(String::as_str);
+                    let what = if name.is_some_and(crate::word::is_old_word) { tr!("store-import-note-word-old") } else { tr!("store-import-note-unlinked-files") };
+                    report.skipped.add(&what, name);
                 }
             }
         }
@@ -1763,7 +1840,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
         }
     }
     let wrappers = wrappers.iter().map(|&w| plans[w].id.clone()).collect();
-    Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, _onenote: onenote, _evernote: evernote, _inline: index.inline_dir, fixups, link_fixups, anchors, t0 })
+    Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, _onenote: onenote, _evernote: evernote, _others: others, _inline: index.inline_dir, fixups, link_fixups, anchors, t0 })
 }
 
 /// The cover and the icon of a page of Notion's HTML export that are files of the export.

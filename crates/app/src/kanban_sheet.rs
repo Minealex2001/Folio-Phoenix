@@ -310,6 +310,11 @@ impl BoardView {
                 this.commit_description(cx);
                 window.focus(&this.focus, cx);
             }
+            CompositeEvent::Follow { url, .. } => {
+                if !crate::follow::open_outside(url, cx) {
+                    crate::deep_link::queue(url);
+                }
+            }
             CompositeEvent::Resized | CompositeEvent::Focused => cx.notify(),
             CompositeEvent::Insert(_) | CompositeEvent::Leave { .. } | CompositeEvent::ReadOnly => {}
         }));

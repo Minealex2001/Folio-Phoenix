@@ -31,7 +31,40 @@ pub fn is_composite(kind: &str) -> bool {
 
 /// Whether a column may hold a block of kind `kind` (older spellings included).
 pub fn column_kind_ok(kind: &str) -> bool {
+    column_kind_written(kind) || kind == "image"
+}
+
+/// Those of them made by writing: a picture gets in already made.
+pub fn column_kind_written(kind: &str) -> bool {
     COLUMN_KINDS.contains(&canonical(kind))
+}
+
+/// What a picture says, without its address (`None`: only that).
+fn caption(b: &Block) -> Option<&str> {
+    (b.kind != "image" || b.extra.get("url").and_then(Value::as_str).is_some_and(|u| !u.is_empty())).then_some(b.text.as_str())
+}
+
+/// The addresses of the pictures inside, as `f` says (what is written, to its links, is of whoever asks).
+pub fn rewrite_media(text: &str, f: &mut dyn FnMut(&str) -> String) -> String {
+    fn walk(v: &mut Value, f: &mut dyn FnMut(&str) -> String, any: &mut bool) {
+        match v {
+            Value::Object(o) if o.get("type").is_some_and(|t| t == "image") => {
+                let key = if o.get("url").and_then(Value::as_str).is_some_and(|u| !u.is_empty()) { "url" } else { "text" };
+                if let Some(u) = o.get(key).and_then(Value::as_str).map(str::to_string) {
+                    let new = f(&u);
+                    *any |= new != u;
+                    o.insert(key.into(), new.into());
+                }
+            }
+            Value::Object(o) => o.values_mut().for_each(|v| walk(v, f, any)),
+            Value::Array(a) => a.iter_mut().for_each(|v| walk(v, f, any)),
+            _ => {}
+        }
+    }
+    let Ok(mut v) = serde_json::from_str::<Value>(text) else { return text.to_string() };
+    let mut any = false;
+    walk(&mut v, f, &mut any);
+    if any { v.to_string() } else { text.to_string() }
 }
 
 /// The canonical spelling of the kinds the old app also wrote differently.
@@ -278,12 +311,12 @@ pub fn plain_lines(kind: &str, text: &str) -> Option<Vec<String>> {
     match kind {
         COLUMNS => {
             let c = Columns::parse(text, &mut no_ids)?;
-            Some(c.all_blocks().map(|b| b.text.clone()).filter(|t| !t.trim().is_empty()).collect())
+            Some(c.all_blocks().filter_map(caption).filter(|t| !t.trim().is_empty()).map(str::to_string).collect())
         }
         TEMPLATE => {
             let t = Template::parse(text)?;
             let mut v = vec![t.shown_label().to_string()];
-            v.extend(t.blocks.iter().map(|b| b.text.clone()).filter(|t| !t.trim().is_empty()));
+            v.extend(t.blocks.iter().filter_map(caption).filter(|t| !t.trim().is_empty()).map(str::to_string));
             Some(v)
         }
         _ => None,
@@ -296,7 +329,7 @@ pub fn plain_lines(kind: &str, text: &str) -> Option<Vec<String>> {
 pub fn word_count(kind: &str, text: &str) -> usize {
     let mut no_ids = String::new;
     let count = |blocks: &mut dyn Iterator<Item = &Block>| -> usize {
-        blocks.filter(|b| !matches!(canonical(&b.kind), "code" | "equation" | "divider")).map(|b| b.text.split_whitespace().count()).sum()
+        blocks.filter(|b| !matches!(canonical(&b.kind), "code" | "equation" | "divider")).filter_map(caption).map(|t| t.split_whitespace().count()).sum()
     };
     match kind {
         COLUMNS => Columns::parse(text, &mut no_ids).map_or(0, |c| count(&mut c.all_blocks())),
@@ -319,6 +352,10 @@ fn inner_line(b: &Block, num: u32) -> String {
         "divider" => "---".into(),
         "code" => format!("```{}\n{t}\n```", b.extra.get("codeLanguage").and_then(Value::as_str).unwrap_or("")),
         "equation" => format!("$$\n{t}\n$$"),
+        "image" => match b.extra.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()) {
+            Some(u) => format!("![{t}]({u})"),
+            None => format!("![]({t})"),
+        },
         _ => t.clone(),
     }
 }
@@ -391,6 +428,18 @@ mod tests {
         assert_eq!(word_count(TEMPLATE, t), 3);
         assert_eq!(word_count("paragraph", "a b"), 0);
         assert_eq!(word_count(COLUMNS, "no es json"), 0);
+    }
+
+    #[test]
+    fn pictures_go_in_columns() {
+        let c = r#"{"v":2,"columns":[{"blocks":[{"id":"a","type":"image","text":"1.png"}]},{"blocks":[{"id":"b","type":"image","text":"Un pie","url":"2.png"},{"id":"c","type":"paragraph","text":"image"}]}]}"#;
+        let new = rewrite_media(c, &mut |u| format!("attachments/{u}"));
+        let v = Columns::parse(&new, &mut ids()).unwrap();
+        assert_eq!((v.columns[0].blocks[0].text.as_str(), &v.columns[1].blocks[0].extra["url"]), ("attachments/1.png", &Value::from("attachments/2.png")));
+        assert_eq!(rewrite_media(c, &mut str::to_string), c);
+        assert_eq!(word_count(COLUMNS, c), 3);
+        assert_eq!(inner_lines(&v.columns[1].blocks), ["![Un pie](attachments/2.png)", "image"]);
+        assert!(column_kind_ok("image") && !column_kind_written("image") && !column_kind_ok("database"));
     }
 
     fn ids() -> impl FnMut() -> String {

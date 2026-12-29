@@ -555,8 +555,8 @@ fn act(db: &mut Database, a: DataAct) -> Res<bool> {
     })
 }
 
-fn read(text: &str) -> Res<Database> {
-    if text.trim().is_empty() { Ok(Database::empty()) } else { Database::parse(text).context(folio_i18n::tr!("editor-db-ui-couldnt-read-this-database")) }
+fn read(b: &folio_core::Block) -> Res<Database> {
+    if b.text.trim().is_empty() { Ok(Database::empty()) } else { Database::parse_in(&b.text, folio_core::database::place_in(&b.extra)).context(folio_i18n::tr!("editor-db-ui-couldnt-read-this-database")) }
 }
 
 fn choices<T: Copy>(all: &[T], id: impl Fn(T) -> &'static str, name: impl Fn(T) -> &'static str) -> Vec<DataChoice> {
@@ -595,13 +595,13 @@ pub fn data_functions() -> Vec<DataChoice> {
 impl Notebook {
     /// `view`: the one it was left in, if `None`.
     pub fn data(&self, page: String, block: String, view: Option<String>, find: String) -> Result<Data> {
-        self.read(|s| Ok(data(&read(&block_of(s, &page, &block)?.text)?, view.as_deref(), &find)))
+        self.read(|s| Ok(data(&read(&block_of(s, &page, &block)?)?, view.as_deref(), &find)))
     }
 
     /// All its rows, for a relation: the view may not show them.
     pub fn data_rows(&self, page: String, block: String) -> Result<Vec<DataChoice>> {
         self.read(|s| {
-            let db = read(&block_of(s, &page, &block)?.text)?;
+            let db = read(&block_of(s, &page, &block)?)?;
             Ok(db.rows.iter().map(|r| DataChoice { id: r.id.clone(), name: db.row_title(r) }).collect())
         })
     }
@@ -609,7 +609,7 @@ impl Notebook {
     pub fn data_act(&self, page: String, block: String, what: DataAct) -> Result<()> {
         self.change(&page, None, |s| {
             let b = block_of(s, &page, &block)?;
-            let mut db = read(&b.text)?;
+            let mut db = read(&b)?;
             if act(&mut db, what)? {
                 s.edit_block_text(&page, &block, &b.text, &db.encode())?;
             }
@@ -620,7 +620,7 @@ impl Notebook {
     /// What `text` gives in the first row, or what is wrong with it.
     pub fn data_try(&self, page: String, block: String, text: String) -> Result<String> {
         self.read(|s| {
-            let db = read(&block_of(s, &page, &block)?.text)?;
+            let db = read(&block_of(s, &page, &block)?)?;
             Ok(match db.rows.first() {
                 None => folio_i18n::tr!("editor-db-ui-no-rows-to-test-the-formula-on"),
                 Some(r) => match formula::evaluate(&text, &db, r, ctx(), 0) {
@@ -636,7 +636,7 @@ impl Notebook {
     pub fn data_file(&self, page: String, block: String, row: String, prop: String, path: String) -> Result<()> {
         self.change(&page, None, |s| {
             let b = block_of(s, &page, &block)?;
-            let mut db = read(&b.text)?;
+            let mut db = read(&b)?;
             let p = db.property(&prop).filter(|p| p.ty == PropType::Files).context("the property is gone")?;
             let mut list = value::list_of(&value::sanitize(p, db.row(&row).context("the row is gone")?.values.get(&prop)));
             let (name, at, _) = crate::rich::keep_file(s, std::path::Path::new(&path))?;

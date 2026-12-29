@@ -113,6 +113,8 @@ pub const DRAG_SLOP: f32 = 4.;
 
 pub struct DatabaseView {
     pub(super) db: Option<Database>,
+    /// The place it is shown in, if the same database is in others (`folio_core::database::PLACE`).
+    place: Option<String>,
     source: String,
     pub(super) ctx: Ctx,
     pub(super) full: bool,
@@ -175,7 +177,7 @@ fn now_ctx() -> Ctx {
 }
 
 impl DatabaseView {
-    pub fn new(text: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(text: &str, place: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let _ = window;
         let search = cx.new(|cx| TextField::plain("db-search", &tr!("editor-db-ui-search-in-view"), cx).icon(IconName::Search).max_chars(200));
         let sub = cx.subscribe(&search, |this: &mut Self, f, ev: &FieldEvent, cx| match ev {
@@ -188,6 +190,7 @@ impl DatabaseView {
         });
         let mut me = Self {
             db: None,
+            place,
             source: String::new(),
             ctx: now_ctx(),
             full: false,
@@ -230,14 +233,15 @@ impl DatabaseView {
 
     fn load(&mut self, text: &str) {
         self.source = text.to_string();
-        self.db = if text.trim().is_empty() { Some(Database::empty()) } else { Database::parse(text) };
+        self.db = if text.trim().is_empty() { Some(Database::empty()) } else { Database::parse_in(text, self.place.as_deref()) };
     }
 
     /// The block's text, from the page. Nothing happens when it is what we already have.
-    pub fn set_source(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.source == text {
+    pub fn set_source(&mut self, text: &str, place: Option<String>, cx: &mut Context<Self>) {
+        if self.source == text && self.place == place {
             return;
         }
+        self.place = place;
         let before = self.db.as_ref().map(|d| d.active_view().id.clone());
         self.load(text);
         self.ctx = now_ctx();

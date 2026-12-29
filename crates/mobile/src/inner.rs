@@ -89,7 +89,7 @@ fn act(h: &mut Held, what: InnerAct) -> Res<()> {
             l[k].text = merge_block_text(&l[k].kind, &base, &l[k].text, &text);
         }
         InnerAct::Kind { list: i, id, kind } => {
-            ensure!(composite::column_kind_ok(&kind), "not a kind that goes inside");
+            ensure!(composite::column_kind_written(&kind), "not a kind that goes inside");
             let l = list(h, i)?;
             let k = at(l, &id)?;
             l[k].checked = (kind == "todo").then_some(false);
@@ -101,7 +101,7 @@ fn act(h: &mut Held, what: InnerAct) -> Res<()> {
             l[k].checked = Some(on);
         }
         InnerAct::Add { list: i, after, id, kind } => {
-            ensure!(composite::column_kind_ok(&kind), "not a kind that goes inside");
+            ensure!(composite::column_kind_written(&kind), "not a kind that goes inside");
             let l = list(h, i)?;
             let k = after.and_then(|a| at(l, &a).ok()).map_or(l.len(), |k| k + 1);
             let mut b = inner_block(id, &kind, "");

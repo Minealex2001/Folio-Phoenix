@@ -37,9 +37,15 @@ pub(crate) fn spread(tx: &Connection, actor: &OpActor, seq: i64, group: &str, pa
     let mut pages = BTreeSet::new();
     for (to, page, id) in others {
         let n = tx
+            // (which views of a database are shown is of each place: `folio_core::database::PLACE`)
             .prepare_cached(
-                "UPDATE blocks SET (text, kind, checked, extra) = (SELECT text, kind, checked, extra FROM blocks WHERE seq = ?1)
-                 WHERE seq = ?2 AND (text, kind, checked, extra) IS NOT (SELECT text, kind, checked, extra FROM blocks WHERE seq = ?1)",
+                "WITH new(text, kind, checked, extra) AS (SELECT s.text, s.kind, s.checked, CASE
+                    WHEN json_extract(o.extra, '$.dbPlace') IS json_extract(s.extra, '$.dbPlace') THEN s.extra
+                    WHEN json_extract(o.extra, '$.dbPlace') IS NULL THEN json_remove(s.extra, '$.dbPlace')
+                    ELSE json_set(s.extra, '$.dbPlace', json_extract(o.extra, '$.dbPlace')) END
+                    FROM blocks s, blocks o WHERE s.seq = ?1 AND o.seq = ?2)
+                 UPDATE blocks SET (text, kind, checked, extra) = (SELECT text, kind, checked, extra FROM new)
+                 WHERE seq = ?2 AND (text, kind, checked, extra) IS NOT (SELECT text, kind, checked, extra FROM new)",
             )?
             .execute([seq, to])?;
         if n > 0 {
@@ -86,6 +92,27 @@ mod tests {
             extra.insert(SYNC_GROUP.into(), json!(g));
         }
         Block { id: id.into(), kind: "paragraph".into(), text: "one".into(), depth: 0, checked: None, extra }
+    }
+
+    #[test]
+    fn a_table_shown_twice_keeps_which_views_are_of_each() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = store(&dir);
+        let (a, b) = (s.create_page(None, "A").unwrap().id, s.create_page(None, "B").unwrap().id);
+        s.insert_block_between(&a, None, None, &block("a1", Some("g"))).unwrap();
+        let mut linked = block("b1", Some("g"));
+        linked.extra.insert("dbPlace".into(), json!("here"));
+        s.insert_block_between(&b, None, None, &linked).unwrap();
+        let of = |s: &Store, p: &str| s.load_blocks(p).unwrap().into_iter().find(|b| b.extra.contains_key(SYNC_GROUP)).unwrap();
+        let extra = |s: &Store, p: &str| of(s, p).extra;
+        // From either, the looks go to the other; its place does not.
+        for (p, id, color) in [(&a, "a1", "red"), (&b, "b1", "blue")] {
+            let mut e = extra(&s, p);
+            e.insert("appearance".into(), json!({"color": color}));
+            s.update_block_fields(p, id, &BlockPatch { text: Some(color.into()), extra: Some(e), ..Default::default() }).unwrap();
+            assert_eq!((extra(&s, &a).get("dbPlace"), extra(&s, &b).get("dbPlace")), (None, Some(&json!("here"))));
+            assert!([&a, &b].iter().all(|p| extra(&s, p)["appearance"]["color"] == color && of(&s, p).text == color));
+        }
     }
 
     #[test]

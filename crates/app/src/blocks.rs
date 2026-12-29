@@ -241,6 +241,7 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
         let uid = block.uid;
         let spans = std::rc::Rc::new(spans);
         let (page2, layout2, spans2) = (rc.page.clone(), layout.clone(), spans.clone());
+        let (src, src2) = (block.source.clone(), block.source.clone());
         div()
             .id(("text", ix))
             .flex_1()
@@ -248,25 +249,21 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
             .cursor_text()
             .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
                 cx.stop_propagation();
-                let hit = hit_display_index(&layout, ev.position);
-                // A chip opens its page (Ctrl+click: in a new tab); a missing page is plain text.
-                if let Some(m) = hit.and_then(|h| mention::hit(&spans, h)).filter(|m| !m.missing) {
-                    let (id, block, new_tab) = (m.page.clone(), m.block.clone(), ev.modifiers.control || ev.modifiers.platform);
-                    page.update(cx, |page, cx| page.open_link_target(id, block, new_tab, cx)).ok();
+                if let Some(url) = crate::follow::under(&layout, &spans, &src, ev.position)
+                    && page.update(cx, |page, cx| page.press_link(&url, &ev.modifiers, cx)).unwrap_or(false)
+                {
                     return;
                 }
-                let hit = hit.map(|h| mention::map_back(&spans, h));
+                let hit = hit_display_index(&layout, ev.position).map(|h| mention::map_back(&spans, h));
                 page.update(cx, |page, cx| {
                     page.start_editing_from_click(uid, hit, window, cx)
                 })
                 .ok();
             })
             .on_mouse_down(MouseButton::Middle, move |ev, _, cx| {
-                let hit = hit_display_index(&layout2, ev.position);
-                if let Some(m) = hit.and_then(|h| mention::hit(&spans2, h)).filter(|m| !m.missing) {
+                if let Some(url) = crate::follow::under(&layout2, &spans2, &src2, ev.position) {
                     cx.stop_propagation();
-                    let (id, block) = (m.page.clone(), m.block.clone());
-                    page2.update(cx, |page, cx| page.open_link_target(id, block, true, cx)).ok();
+                    page2.update(cx, |page, cx| page.open_edited_link(&url, cx)).ok();
                 }
             })
             .child(el)
@@ -332,9 +329,9 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
             .py(px(12.))
             .my(px(4.))
             .rounded(theme.radius)
-            .bg(theme.callout_bg)
+            .bg(bg.map_or(theme.callout_bg, |c| c.0))
             .border_1()
-            .border_color(theme.callout_border)
+            .border_color(bg.map_or(theme.callout_border, |c| c.1))
             .child({
                 let (page, uid) = (rc.page.clone(), block.uid);
                 let hover = theme.divider;
@@ -405,6 +402,8 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
     };
 
     // The text of a block with an appearance: colour, size and background around the body.
+    // (a callout has a ground of its own, and it is that one)
+    let bg = bg.filter(|_| !matches!(block.kind, Kind::Callout { .. }));
     let body = if text_col.is_some() || bg.is_some() || scale != 1.0 {
         div()
             .when_some(text_col, |d, c| d.text_color(c))
@@ -648,10 +647,16 @@ fn table_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, mut editor: Opti
             } else {
                 let (el, layout) = inline_text(t.cell(r, c), theme);
                 let (page, page2) = (rc.page.clone(), rc.page.clone());
+                let src = t.cell(r, c).to_string();
                 cell = cell
                     .cursor_text()
                     .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
                         cx.stop_propagation();
+                        if let Some(url) = crate::follow::under(&layout, &[], &src, ev.position)
+                            && page.update(cx, |p, cx| p.press_link(&url, &ev.modifiers, cx)).unwrap_or(false)
+                        {
+                            return;
+                        }
                         let hit = hit_display_index(&layout, ev.position);
                         page.update(cx, |p, cx| p.start_cell_editing(uid, r, c, hit, true, window, cx)).ok();
                     })

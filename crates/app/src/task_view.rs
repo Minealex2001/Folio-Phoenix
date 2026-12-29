@@ -142,6 +142,11 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<A
                 .cursor_text()
                 .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
                     cx.stop_propagation();
+                    if let Some(url) = crate::follow::under(&layout, &[], &title_src, ev.position)
+                        && page.update(cx, |p, cx| p.press_link(&url, &ev.modifiers, cx)).unwrap_or(false)
+                    {
+                        return;
+                    }
                     let hit = hit_display_index(&layout, ev.position)
                         .map(|d| text::snap_nearest(&title_src, markup::display_to_source(&markup::parse(&title_src), &title_src, d)));
                     page.update(cx, |p, cx| p.start_task_editing(uid, hit, window, cx)).ok();

@@ -24,6 +24,14 @@ data-impex-n-evernote = { $count ->
         [one] Read from Evernote: { $count } note.
        *[other] Read from Evernote: { $count } notes.
     }
+data-impex-n-keep = { $count ->
+        [one] Read from Google Keep: { $count } note.
+       *[other] Read from Google Keep: { $count } notes.
+    }
+data-impex-n-trello = { $count ->
+        [one] Read from Trello: { $count } board.
+       *[other] Read from Trello: { $count } boards.
+    }
 data-impex-n-sections = { $count ->
         [one] { $count } new section.
        *[other] { $count } new sections.
@@ -195,6 +203,18 @@ data-impex-onenote-note = OneNote only offers this for personal OneDrive account
 data-impex-evernote-step-1 = In Evernote for desktop, open the list of notebooks.
 data-impex-evernote-step-2 = “…” menu of a notebook › “Export notebook…” › ENEX.
 data-impex-evernote-step-3 = Choose the file here. You can choose several.
+data-impex-from-word = .docx or Google Docs
+data-impex-from-keep = The Takeout ZIP
+data-impex-from-trello = The board’s .json
+data-impex-word-step-1 = From Word, the document as it is (.docx). Save an old .doc as .docx first.
+data-impex-word-step-2 = From Google Docs: File › Download › Microsoft Word (.docx).
+data-impex-word-step-3 = Choose the documents here, or a ZIP with several.
+data-impex-keep-step-1 = At takeout.google.com, leave only Keep ticked and press “Next step”.
+data-impex-keep-step-2 = Create the export. Google emails you when it is ready: download the ZIP.
+data-impex-keep-step-3 = Choose it here, without unzipping it.
+data-impex-trello-step-1 = In Trello, open the board and its “…” menu.
+data-impex-trello-step-2 = “Print, Export, and Share” › export as JSON. Save the file.
+data-impex-trello-step-3 = Choose it here: several at once, or the ZIP of a whole Workspace.
 data-impex-obsidian-step-1 = The vault is a folder on your computer: the one with “.obsidian” inside.
 data-impex-obsidian-step-2 = Choose it here.
 data-impex-notion-how = How shall we bring it?

@@ -561,6 +561,9 @@ impl Builder<'_> {
                 self.address(t)
             } else if b.kind == "drive" {
                 crate::drive::rewrite_urls(t, &mut |u| self.address(u))
+            } else if crate::composite::is_composite(&b.kind) {
+                let t = crate::composite::rewrite_media(t, &mut |u| self.address(u));
+                self.links_in(&t)
             } else {
                 self.links_in(t)
             };

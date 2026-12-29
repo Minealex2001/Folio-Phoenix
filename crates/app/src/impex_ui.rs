@@ -1515,7 +1515,7 @@ mod tests {
         assert_eq!(spoken_list(labels.into_iter()), "Markdown, HTML, PDF o Texto");
         assert_eq!(spoken_list(["A"].into_iter()), "A");
         assert_eq!(spoken_list(["A", "B"].into_iter()), "A o B");
-        assert_eq!(registry().importers().count(), 6);
+        assert_eq!(registry().importers().count(), 9);
         assert!(registry().exporters().all(|e| exporter_icon(&e.id) != IconName::Puzzle));
     }
 }

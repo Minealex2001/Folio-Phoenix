@@ -90,7 +90,13 @@ fn told(pages: usize, blocks: usize, attachments: usize, about: [(String, &Tally
 
 fn told_in(r: &folio_interop::ImportReport) -> Vec<String> {
     let mut out = told(r.pages, r.blocks, r.attachments, [(tr!("data-impex-import-approx"), &r.approximations), (tr!("data-impex-import-skipped"), &r.skipped)]);
-    let more = [r.notion.then(|| tr!("data-impex-is-notion")), r.obsidian.then(|| tr!("data-impex-is-obsidian")), (r.evernote > 0).then(|| tr!("data-impex-n-evernote", count = r.evernote as i64))];
+    let more = [
+        r.notion.then(|| tr!("data-impex-is-notion")),
+        r.obsidian.then(|| tr!("data-impex-is-obsidian")),
+        (r.evernote > 0).then(|| tr!("data-impex-n-evernote", count = r.evernote as i64)),
+        (r.keep > 0).then(|| tr!("data-impex-n-keep", count = r.keep as i64)),
+        (r.trello > 0).then(|| tr!("data-impex-n-trello", count = r.trello as i64)),
+    ];
     out.splice(1..1, more.into_iter().flatten().chain(r.vault_notes.iter().cloned()));
     out
 }

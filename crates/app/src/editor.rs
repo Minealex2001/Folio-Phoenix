@@ -327,6 +327,16 @@ impl TextLayout {
         }
     }
 
+    /// The source offset exactly under `p`: past the end of a line there is none.
+    fn source_at(&self, p: Point<Pixels>) -> Option<usize> {
+        if p.y < Pixels::ZERO || self.lines.is_empty() {
+            return None;
+        }
+        let (k, local_y) = self.line_at(p);
+        let i = self.lines[k].index_for_position(point(p.x, local_y), self.line_height).ok()?;
+        Some(self.fold.disp_to_src(self.starts[k] + i))
+    }
+
     /// The folded (drawn) formula exactly under `p` (relative to the origin), as a source range.
     fn math_at(&self, p: Point<Pixels>) -> Option<Range<usize>> {
         if self.fold.maths().next().is_none() || p.y < Pixels::ZERO || self.lines.is_empty() {
@@ -1332,6 +1342,26 @@ impl TextEditor {
         }
     }
 
+    /// The address under the pointer: of a folded link, of one open to be edited (the caret is in it) or of one written as it is.
+    fn link_under(&self, at: Point<Pixels>) -> Option<String> {
+        if self.code.is_some() {
+            return None;
+        }
+        let l = self.valid_layout()?;
+        let at = at - l.bounds.origin;
+        let raw = match l.link_at(at) {
+            Some(s) => s.url.clone(),
+            None => {
+                let ix = l.source_at(at)?;
+                match self.parsed.links.iter().find(|s| s.full.contains(&ix)) {
+                    Some(s) => s.url.clone(),
+                    None => return crate::follow::bare(&self.content, ix),
+                }
+            }
+        };
+        self.content.get(raw).map(markup::link_target)
+    }
+
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         crate::fingers::keyboard(window);
         cx.stop_propagation();
@@ -1344,10 +1374,8 @@ impl TextEditor {
         // Ctrl+click on a folded link or mention opens it instead of placing the caret.
         if ev.click_count <= 1
             && (ev.modifiers.control || ev.modifiers.platform)
-            && let Some(l) = self.valid_layout().and_then(|l| l.link_at(ev.position - l.bounds.origin))
-            && let Some(raw) = self.content.get(l.url.clone())
+            && let Some(url) = self.link_under(ev.position)
         {
-            let url = markup::link_target(raw);
             cx.emit(EditorEvent::OpenLink { url });
             return;
         }

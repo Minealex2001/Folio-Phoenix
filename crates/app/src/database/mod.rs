@@ -13,7 +13,7 @@ mod calendar;
 mod cards;
 mod cells;
 pub mod host;
-mod media;
+pub(crate) mod media;
 mod menus;
 mod sheet;
 mod table;

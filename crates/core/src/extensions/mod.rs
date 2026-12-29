@@ -495,6 +495,9 @@ pub mod ids {
     pub const IMPORT_NOTION: &str = "folio.import.notion";
     pub const IMPORT_ONENOTE: &str = "folio.import.onenote";
     pub const IMPORT_EVERNOTE: &str = "folio.import.evernote";
+    pub const IMPORT_WORD: &str = "folio.import.word";
+    pub const IMPORT_KEEP: &str = "folio.import.keep";
+    pub const IMPORT_TRELLO: &str = "folio.import.trello";
     pub const IMPORT_BACKUP: &str = "folio.import.backup";
 }
 

@@ -42,6 +42,7 @@ impl PageView {
         for uid in uids {
             let Some(ix) = self.doc.index_of(uid) else { continue };
             let text = self.doc.blocks[ix].source.clone();
+            let place = folio_core::database::place_in(&self.doc.blocks[ix].extra).map(str::to_string);
             let host = super::DbHost {
                 writer: self.writer.clone(),
                 page_id: self.page_id.clone(),
@@ -52,11 +53,11 @@ impl PageView {
             match self.ext.db.views.get(&uid).map(|(e, _)| e.clone()) {
                 Some(e) => e.update(cx, |v, cx| {
                     v.set_host(host, cx);
-                    v.set_source(&text, cx);
+                    v.set_source(&text, place, cx);
                 }),
                 None => {
                     let e = cx.new(|cx| {
-                        let mut v = DatabaseView::new(&text, window, cx);
+                        let mut v = DatabaseView::new(&text, place, window, cx);
                         v.set_host(host, cx);
                         v
                     });

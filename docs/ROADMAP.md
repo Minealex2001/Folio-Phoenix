@@ -28,7 +28,7 @@ compilación de pruebas pública (Nightly) para Windows, macOS, Linux y Android;
 - **Quill**, el asistente que conoce tu libreta: responde citando tus páginas, recuerda lo importante y hace cambios
   pidiendo permiso. Con un modelo en tu ordenador o con tu cuenta de OpenAI, Claude, Gemini, Mistral o GitHub Copilot.
 - **Libretas cifradas** con contraseña, copias de seguridad automáticas, historial de cada página y papelera.
-- **Entrar y salir:** importar desde Notion, Obsidian, OneNote, Markdown, HTML y el Folio anterior; exportar a
+- **Entrar y salir:** importar desde Notion, Obsidian, OneNote, Evernote, Word, Google Keep, Trello, Markdown, HTML y el Folio anterior; exportar a
   Markdown, HTML, texto y PDF.
 - **Folio Cloud**, opcional y cifrado de extremo a extremo: tus libretas en todos tus equipos, compartirlas,
   comentarios y chat, equipos y páginas publicadas. En beta cerrada. También puedes tener tu propio servidor en casa.
@@ -1032,6 +1032,7 @@ No cuenta en los totales de arriba.
 | Página incrustada, en vivo y editable | Hecho | `docs/PLAN_OBSIDIAN.md` |
 | Importar una bóveda de Obsidian | Hecho | Con lienzos `.canvas`, Dataview como código, Tasks y Excalidraw |
 | Importar OneNote | Hecho | Desde sus archivos, sin internet |
+| Importar Word, Google Keep y Trello | Hecho | Keep y Trello, sin una exportación real; `docs/PLAN_IMPORTAR.md` |
 | Lienzo con tarjetas de página, de enlace y de archivo, y grupos | Hecho | |
 | Resaltado de texto en cinco colores | Hecho | |
 | Enlaces a un bloque | Hecho | |

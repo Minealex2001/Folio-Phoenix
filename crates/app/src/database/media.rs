@@ -337,7 +337,7 @@ impl DatabaseView {
 }
 
 /// `mailto:` and `tel:` go to the system's handler (`kinds::open_url` only opens web pages).
-fn open_scheme(cx: &gpui::App, url: &str) {
+pub(crate) fn open_scheme(cx: &gpui::App, url: &str) {
     if std::env::var_os("FOLIO_DEBUG_EXTERNAL").is_some() {
         eprintln!("[folio] external open_url: {url}");
         return;

@@ -700,3 +700,14 @@ fn a_title_that_links_to_its_page_reads_as_text() {
     assert_eq!(db.row_page(row).as_deref(), Some("abc-1"));
     assert_eq!(page_of_uri("https://x"), None);
 }
+
+#[test]
+fn a_new_row_gets_the_link_its_view_asks_for() {
+    let mut v = View::new("v", "Tareas", ViewType::Table);
+    let mut g = Group::new(Logic::And);
+    let link = json!("[Obra](folio://open/p1)");
+    g.conditions.push(Condition::new("p_project", FilterOp::Contains, Some(link.clone())));
+    g.conditions.push(Condition::new("p_name", FilterOp::Contains, Some(json!("algo"))));
+    v.filter = Some(g);
+    assert_eq!(v.defaults(), [("p_project".to_string(), link)]);
+}

@@ -117,7 +117,7 @@ impl Shape {
     pub fn local_keys(self) -> &'static [&'static str] {
         match self {
             Shape::Canvas => &["viewportX", "viewportY", "viewportScale"],
-            Shape::Database => &["activeViewId"],
+            Shape::Database => &["activeViewId", folio_core::database::ACTIVE_IN],
             _ => &[],
         }
     }

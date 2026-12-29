@@ -1154,9 +1154,21 @@ impl PageView {
     pub(crate) fn open_edited_link(&mut self, url: &str, cx: &mut Context<Self>) {
         if let Some((id, block)) = mention::target_of(url) {
             self.open_link_target(id, block, true, cx);
-        } else if ["http://", "https://", "mailto:"].iter().any(|p| url.to_ascii_lowercase().starts_with(p)) {
-            cx.open_url(url);
+        } else {
+            crate::follow::open_outside(url, cx);
         }
+    }
+
+    /// A press on a link of a text that is not being edited: whether it was followed.
+    pub(crate) fn press_link(&mut self, url: &str, m: &gpui::Modifiers, cx: &mut Context<Self>) -> bool {
+        if !crate::follow::follows(url, m, !self.hdr.locked) {
+            return false;
+        }
+        match mention::target_of(url) {
+            Some((id, block)) => self.open_link_target(id, block, crate::follow::held(m), cx),
+            None => return crate::follow::open_outside(url, cx),
+        }
+        true
     }
 
     // -- the slash menu ------------------------------------------------------------
