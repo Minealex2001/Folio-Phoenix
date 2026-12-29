@@ -2,7 +2,7 @@ name: Release
 
 # Builds the installers (Windows setup made by folio-setup, macOS dmg, Linux AppImage), checks that each one installs and
 # starts on its runner, and publishes them as a GitHub release, with the APK for Android and the server (folio-cloud).
-# It also updates the web (web.yml) and the Docker image of the server (cloud-image.yml), in every channel, nightly
+# It also updates the web and the Docker image of the server (cloud-image.yml), in every channel, nightly
 # included (the owner, 2026-12-26). Run by hand: Actions > Release > Run
 # workflow. "nightly" replaces the release tagged `nightly`; "beta" and "stable" create v<version> (beta as
 # a pre-release). Only master publishes: pushes to cloud/** and runs by hand on any other branch build and
@@ -17,8 +17,8 @@ name: Release
 #
 # Only some systems (by hand, "Sistemas": e.g. "windows" when only Windows failed): the others are not built.
 # On the same commit as the channel's release, the new installers are added to it. On a newer commit, a
-# nightly keeps the other systems' installers from the previous one (tools/ci/publish.sh); the update index
-# only lists the new ones, so those systems are not offered an update that is not there.
+# nightly keeps the other systems' files from the previous one (tools/ci/publish.sh), as it does with a system that
+# fails or is still being built; the update index only lists the new ones.
 #
 # The version comes from one place, the workspace Cargo.toml: installer file names, the release title,
 # Info.plist, folio.exe's version resource (crates/app/build.rs) and Setup's own version.
@@ -59,15 +59,15 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # A nightly is not optimised across all the crates at the end (Cargo.toml: lto), which is most of what is left once the
+  # caches work; beta and stable are.
+  CARGO_PROFILE_RELEASE_LTO: ${{ (inputs.channel || 'nightly') == 'nightly' && 'false' || 'thin' }}
   # Baked into the binaries (crates/update/src/channel.rs): nightly is a separate app with its own data.
   # Schedule and cloud/** pushes have no input, so they are nightly.
   FOLIO_CHANNEL: ${{ inputs.channel || 'nightly' }}
   # Signing in to Google Calendar (docs/REGISTRO_GOOGLE.md). Empty until the owner registers Folio: then it is «Próximamente».
   FOLIO_GOOGLE_CLIENT_ID: ${{ vars.FOLIO_GOOGLE_CLIENT_ID }}
   FOLIO_GOOGLE_CLIENT_SECRET: ${{ secrets.FOLIO_GOOGLE_CLIENT_SECRET }}
-  # Which systems this run builds (schedule and pushes: all of them); tools/ci/publish.sh reads it. The jobs'
-  # `if` cannot read `env` (https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability).
-  SISTEMAS: ${{ (!inputs.sistemas || inputs.sistemas == 'todo') && 'windows macos linux android web cloud' || inputs.sistemas }}
   # whisper.cpp for any computer (x86-64: AVX2), not for the runner's own processor: with its default, a build made on a
   # machine with AVX-512 ends on the first call in a computer without it. x.ps1 says the same for Windows.
   GGML_NATIVE: "OFF"
@@ -116,6 +116,20 @@ jobs:
             echo "base=Folio-$WS" >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
+
+  # What signs the update index and the page, compiled once while the installers are: each publish-* compiled it again, four
+  # minutes to upload a file in seconds, one after another.
+  signer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --locked --release -p folio-sign
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signer
+          path: target/release/folio-sign
+          retention-days: 7
 
   windows:
     needs: meta
@@ -405,6 +419,8 @@ jobs:
         with:
           name: microsoft-store
           path: dist/store/*
+      - run: tools/ci/cache-end.sh
+        shell: bash
 
   macos:
     needs: meta
@@ -548,6 +564,8 @@ jobs:
           path: |
             dist/${{ needs.meta.outputs.base }}-macos-arm64.dmg
             dist/${{ needs.meta.outputs.base }}-macos-arm64.app.zip
+      - run: tools/ci/cache-end.sh
+        shell: bash
 
   linux:
     needs: meta
@@ -653,6 +671,8 @@ jobs:
         with:
           name: linux
           path: dist/${{ needs.meta.outputs.base }}-linux-x86_64.AppImage
+      - run: tools/ci/cache-end.sh
+        shell: bash
 
   # Folio for Android (android/, docs/FOLIO_MOVIL.md), for a phone. A nightly is the debug build, Folio Nightly
   # (app.folio.nightly); beta and stable, app.folio, which is only published signed with the owner's key.
@@ -663,6 +683,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
       FOLIO_VERSION: ${{ needs.meta.outputs.version }}
       BASE: ${{ needs.meta.outputs.base }}
     steps:
@@ -670,10 +691,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+      - run: tools/ci/lean.sh
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          # The one of `android` in ci.yml, which builds the same and more: for that, its name has to come out the same (that
+          # variable and lean.sh are part of it).
+          shared-key: android
+          save-if: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -721,33 +745,9 @@ jobs:
           name: android
           path: dist/${{ needs.meta.outputs.base }}-android-arm64.apk
 
-  # SHA256SUMS of the Windows and Linux installers, for every run (macOS has its own artifact and does not
-  # hold this up; each publish job sums whatever the release holds).
-  checksums:
-    needs: [meta, windows, linux]
-    if: ${{ !cancelled() && (needs.windows.result != 'skipped' || needs.linux.result != 'skipped') }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          # Not the web nor the server, which may already be there.
-          pattern: "{windows,linux}"
-          path: dist
-          merge-multiple: true
-      - name: SHA256SUMS
-        run: |
-          # A re-run also downloads the SHA256SUMS of the earlier attempt: it must not be summed.
-          rm -f dist/SHA256SUMS
-          [ -n "$(ls -A dist 2>/dev/null)" ] || { echo "::error::no installers were built"; exit 1; }
-          cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS && sha256sum -c SHA256SUMS
-      - uses: actions/upload-artifact@v7
-        with:
-          name: checksums
-          path: dist/SHA256SUMS
-
   # windows's installers go out as soon as its build finishes (tools/ci/publish.sh).
   publish-windows:
-    needs: [meta, windows]
+    needs: [meta, windows, signer]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -766,6 +766,12 @@ jobs:
         with:
           name: windows
           path: dist
+      # If it did not come, it is compiled here (update-index.sh).
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: signer
+          path: target/release
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -777,7 +783,7 @@ jobs:
 
   # linux's installers go out as soon as its build finishes (tools/ci/publish.sh).
   publish-linux:
-    needs: [meta, linux]
+    needs: [meta, linux, signer]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.linux.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -796,6 +802,12 @@ jobs:
         with:
           name: linux
           path: dist
+      # If it did not come, it is compiled here (update-index.sh).
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: signer
+          path: target/release
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -807,7 +819,7 @@ jobs:
 
   # macos's installers go out as soon as its build finishes (tools/ci/publish.sh).
   publish-macos:
-    needs: [meta, macos]
+    needs: [meta, macos, signer]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -826,6 +838,12 @@ jobs:
         with:
           name: macos
           path: dist
+      # If it did not come, it is compiled here (update-index.sh).
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: signer
+          path: target/release
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -835,10 +853,9 @@ jobs:
           FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
         run: bash tools/ci/publish.sh
 
-  # The APK, next to the installers. After Windows and Linux: the first to publish replaces the nightly, and until
-  # the index has an installer the Folios already installed would be sent to files that are gone.
+  # The APK, as soon as it is built.
   publish-android:
-    needs: [meta, android, windows, linux]
+    needs: [meta, android, signer]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -857,6 +874,12 @@ jobs:
         with:
           name: android
           path: dist
+      # If it did not come, it is compiled here (update-index.sh).
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: signer
+          path: target/release
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -866,20 +889,100 @@ jobs:
           FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
         run: bash tools/ci/publish.sh
 
-  # app.folio.com.es (web.yml). It is called from here because what GITHUB_TOKEN publishes starts no other workflow.
-  web:
+  # Folio in the browser, compiled once: for app.folio.com.es (web) and for the server (cloud-image).
+  page:
     needs: meta
-    # From another branch, only if it is asked for («Sistemas» with `web`), and to the one to try it.
-    if: contains(inputs.sistemas, 'web') || (github.ref == 'refs/heads/master' && (!inputs.sistemas || inputs.sistemas == 'todo'))
-    uses: ./.github/workflows/web.yml
-    with:
-      # Only master reaches app.folio.com.es.
-      channel: ${{ github.ref == 'refs/heads/master' && inputs.channel || 'nightly' }}
-    secrets: inherit
+    if: contains(inputs.sistemas, 'web') || contains(inputs.sistemas, 'cloud') || (github.ref == 'refs/heads/master' && (!inputs.sistemas || inputs.sistemas == 'todo'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: wasm-bindgen (the version in Cargo.lock)
+        run: |
+          v=$(cargo metadata --locked --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "wasm-bindgen"))')
+          cargo install wasm-bindgen-cli --version "$v" --locked --root "$RUNNER_TEMP/wb"
+      # What it says it is in Ajustes and in the panel, as tools/windows/cloud-image.ps1 does. Beta and stable: Cargo.toml's.
+      - name: Version
+        if: env.FOLIO_CHANNEL == 'nightly'
+        run: echo "FOLIO_VERSION=${{ needs.meta.outputs.version }}+$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+      - run: |
+          tools/web/build.sh "$RUNNER_TEMP/server/web"
+          tools/web/build.sh "$RUNNER_TEMP/folio-web" site
+        env:
+          WASM_BINDGEN: ${{ runner.temp }}/wb/bin/wasm-bindgen
+      - uses: actions/upload-artifact@v7
+        with:
+          name: folio-web-server
+          path: ${{ runner.temp }}/server
+          include-hidden-files: true
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: folio-web
+          path: ${{ runner.temp }}/folio-web
+          include-hidden-files: true # .well-known
+          retention-days: 7
+      - run: tools/ci/cache-end.sh
+        shell: bash
+
+  # app.folio.com.es, on Cloudflare Pages (decided by the owner on 2026-12-23). A nightly updates the one to try it (branch
+  # `nightly` of the project); a beta or stable, app.folio.com.es (branch `main`, the production one). From another branch,
+  # only if it is asked for («Sistemas» with `web`), and to the one to try it.
+  # Without the secrets nothing is uploaded: the page stays as an artifact. Setup: docs/FOLIO_WEB.md.
+  web:
+    needs: [page, signer]
+    if: ${{ !cancelled() && needs.page.result == 'success' && (contains(inputs.sistemas, 'web') || (github.ref == 'refs/heads/master' && (!inputs.sistemas || inputs.sistemas == 'todo'))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: web-${{ github.ref == 'refs/heads/master' && inputs.channel || 'nightly' }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: folio-web
+          path: folio-web
+      - uses: actions/download-artifact@v7
+        if: github.ref == 'refs/heads/master'
+        continue-on-error: true
+        with:
+          name: signer
+          path: target/release
+      # So that Folio on a computer can tell that the page is Folio's (crates/update/src/page.rs). Only master's: what a branch
+      # puts to be tried says it is not signed.
+      - name: Sign
+        if: github.ref == 'refs/heads/master'
+        env:
+          KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then echo "::notice::FOLIO_UPDATE_SIGNING_KEY is not set: the page is not signed."; exit 0; fi
+          if [ -f target/release/folio-sign ]; then chmod +x target/release/folio-sign; else cargo build --locked -q --release -p folio-sign; fi
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$FOLIO_CHANNEL" = nightly ]; then
+            v="$v-nightly.$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M HEAD)+$(git rev-parse --short=7 HEAD)"
+          fi
+          FOLIO_UPDATE_SIGNING_KEY="$KEY" target/release/folio-sign web --channel "$FOLIO_CHANNEL" --version "$v" folio-web
+      - name: Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BRANCH: ${{ github.ref == 'refs/heads/master' && (inputs.channel || 'nightly') != 'nightly' && 'main' || 'nightly' }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::notice::CLOUDFLARE_PAGES_TOKEN is not set: nothing was uploaded."; exit 0; fi
+          # The first time there is no project yet.
+          npx --yes wrangler@4 pages project list | grep -qw folio-web || npx --yes wrangler@4 pages project create folio-web --production-branch main
+          npx --yes wrangler@4 pages deploy folio-web --project-name folio-web --branch "$BRANCH" --commit-hash "$GITHUB_SHA"
 
   # The image of the server for whoever wants one of their own (cloud-image.yml), with the same version.
   cloud-image:
-    needs: meta
+    needs: [meta, page]
     # From another branch, only if it is asked for («Sistemas» with `cloud`): it is built and checked, not published.
     if: contains(inputs.sistemas, 'cloud') || (github.ref == 'refs/heads/master' && (!inputs.sistemas || inputs.sistemas == 'todo'))
     permissions:
@@ -892,8 +995,7 @@ jobs:
 
   # The server without Docker, for Linux and Windows (docs/FOLIO_CLOUD_PROPIO.md), next to the installers of Folio.
   publish-cloud:
-    # After Windows and Linux, for the same reason as publish-android.
-    needs: [meta, cloud-image, windows, linux]
+    needs: [meta, cloud-image, signer]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.cloud-image.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -913,6 +1015,12 @@ jobs:
           pattern: folio-cloud-*
           merge-multiple: true
           path: dist
+      # If it did not come, it is compiled here (update-index.sh).
+      - uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: signer
+          path: target/release
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
