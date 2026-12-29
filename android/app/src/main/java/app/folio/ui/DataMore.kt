@@ -297,8 +297,7 @@ internal fun FormOf(phone: Phone, at: Place.Data, d: Data, form: DataForm, writa
                         Text(form.title, color = colors.strong, style = MaterialTheme.typography.headlineSmall)
                         if (form.intro.isNotBlank()) Text(form.intro, Modifier.padding(top = 6.dp), colors.muted, style = MaterialTheme.typography.bodyMedium)
                         if (form.asks.isEmpty()) Note(tr("editor-db-ui-form-empty"))
-                        for (q in form.asks) key(q.prop) {
-                            val p = d.props.firstOrNull { it.id == q.prop } ?: return@key
+                        for ((q, p) in form.asks.mapNotNull { q -> d.props.firstOrNull { it.id == q.prop }?.let { q to it } }) key(q.prop) {
                             val a = said[q.prop]
                             Column(Modifier.fillMaxWidth().padding(top = 20.dp)) {
                                 One(phone, at, d, nothing, p.copy(name = q.ask + if (q.must) " *" else ""), DataCell(a?.text.orEmpty(), a?.text.orEmpty(), a?.list.orEmpty(), a?.on == true, emptyList(), emptyList()), true) { x ->
