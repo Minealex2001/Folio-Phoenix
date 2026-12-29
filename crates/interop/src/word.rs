@@ -225,6 +225,8 @@ struct Style {
     based: String,
     /// 1 to 9.
     level: Option<u32>,
+    /// How deep its name says it is, when its list does not.
+    under: u32,
     num: Option<(String, u32)>,
     bold: Option<bool>,
     italic: Option<bool>,
@@ -261,7 +263,7 @@ fn styles(x: Option<Node>) -> HashMap<String, Style> {
         let on = |k: &str| r.and_then(|r| r.on(k));
         all.insert(
             s.attr("styleId").unwrap_or("").to_string(),
-            Style { name, based: s.val("basedOn").unwrap_or("").to_string(), level, num: ppr.and_then(num_of), bold: on("b"), italic: on("i"), strike: on("strike"), mono: r.is_some_and(font) },
+            Style { name, based: s.val("basedOn").unwrap_or("").to_string(), level, under: 0, num: ppr.and_then(num_of), bold: on("b"), italic: on("i"), strike: on("strike"), mono: r.is_some_and(font) },
         );
     }
     // What each one takes from the one it is based on.
@@ -278,6 +280,11 @@ fn styles(x: Option<Node>) -> HashMap<String, Style> {
             s.strike = s.strike.or(b.strike);
             s.mono |= b.mono;
             up = b.based.clone();
+        }
+        // «List Bullet 2» is Word's second level, though in the document it is a list of its own.
+        if let (Some(_), Some(deep)) = (&s.num, s.name.strip_prefix("list bullet ").or_else(|| s.name.strip_prefix("list number ")).and_then(|n| n.parse::<u32>().ok()))
+        {
+            s.under = deep.clamp(1, 9) - 1;
         }
         all.insert(id, s);
     }
@@ -501,7 +508,7 @@ impl<'a> Body<'a> {
         if matches!(mark, None | Some(Mark::None)) {
             num = None;
         }
-        let depth = num.as_ref().map_or(0, |n| n.1);
+        let depth = num.as_ref().map_or(0, |n| n.1.max(style.under));
         if titled && !self.began && !self.cell {
             self.began = true;
             self.title = Some(line.iter().map(|s| s.text.as_str()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "));

@@ -84,7 +84,7 @@ fn docx(at: &Path, body: &str, more: &[(&str, &[u8])]) {
         </Relationships>"#;
     let styles = r#"<w:styles><w:style w:styleId="Ttulo1"><w:name w:val="heading 1"/><w:rPr><w:b/></w:rPr></w:style><w:style w:styleId="Mio"><w:name w:val="Mio"/><w:basedOn w:val="Ttulo1"/></w:style>
         <w:style w:styleId="Ttulo5"><w:name w:val="heading 5"/></w:style><w:style w:styleId="Puesto"><w:name w:val="Title"/></w:style><w:style w:styleId="Cita"><w:name w:val="Quote"/><w:rPr><w:i/></w:rPr></w:style>
-        <w:style w:styleId="Lista"><w:name w:val="List Bullet"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style><w:style w:styleId="Fuerte"><w:name w:val="Strong"/><w:rPr><w:b/></w:rPr></w:style></w:styles>"#;
+        <w:style w:styleId="Lista"><w:name w:val="List Bullet"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style><w:style w:styleId="Lista2"><w:name w:val="List Bullet 2"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style><w:style w:styleId="Fuerte"><w:name w:val="Strong"/><w:rPr><w:b/></w:rPr></w:style></w:styles>"#;
     let numbering = r#"<w:numbering><w:abstractNum w:abstractNumId="7"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl><w:lvl w:ilvl="1"><w:numFmt w:val="lowerLetter"/></w:lvl></w:abstractNum>
         <w:abstractNum w:abstractNumId="8"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="☐"/></w:lvl></w:abstractNum>
         <w:num w:numId="1"><w:abstractNumId w:val="7"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="8"/></w:num></w:numbering>"#;
@@ -131,6 +131,7 @@ fn a_word_document() {
         r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>HYPERLINK "https://b.es"</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>campo</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve"> fin</w:t></w:r></w:p>"#.into(),
         r#"<w:p><w:ins><w:r><w:t>nuevo</w:t></w:r></w:ins><w:del><w:r><w:delText>viejo</w:delText></w:r></w:del></w:p>"#.into(),
         p("Lista", "a"),
+        p("Lista2", "aa"),
         r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>b</w:t></w:r></w:p>"#.into(),
         r#"<w:p><w:pPr><w:pStyle w:val="Lista"/><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr><w:r><w:t>sin</w:t></w:r></w:p>"#.into(),
         r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>falta</w:t></w:r></w:p>"#.into(),
@@ -144,7 +145,7 @@ fn a_word_document() {
         g.short("El título"),
         [
             "h1: Uno", "h3: Cinco", "paragraph: Es **negrita** no =={green}verde==\n2*3 H₂[1]", "paragraph: [web](https://a.es/?a=1&b=2) mal", "paragraph: [campo](https://b.es) fin",
-            "paragraph: nuevo", "bullet: a", ">numbered: b", "paragraph: sin", "todo-: falta", "todo+: hecho", "todo+: casilla", "quote: cita", "code: if a {\n\tb", "divider: ", "paragraph: [1] Al [pie](https://pie.es)",
+            "paragraph: nuevo", "bullet: a", ">bullet: aa", ">numbered: b", "paragraph: sin", "todo-: falta", "todo+: hecho", "todo+: casilla", "quote: cita", "code: if a {\n\tb", "divider: ", "paragraph: [1] Al [pie](https://pie.es)",
             "toggle: Comentarios (1)", ">paragraph: **Ana** · 2026-01-02\n¿Seguro?"
         ],
         "{}", g.told()
