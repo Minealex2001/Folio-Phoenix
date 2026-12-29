@@ -45,7 +45,10 @@ fn pair() -> Database {
     rel.back_relation = Some("t_p".into());
     db.properties = vec![prop("p_n", "Nombre", PropType::Text), rel];
     db.rows = vec![row("r_a", json!({ "p_n": "Casa", "p_t": ["r_1", "r_2", "r_gone"] })), row("r_b", json!({ "p_n": "Barco", "p_t": ["r_3"] })), row("r_c", json!({ "p_n": "Nada" }))];
-    db.around = Around { tables: Arc::new(BTreeMap::from([("tasks".to_string(), Arc::new(tasks))])), own: vec!["projects".into()], me: vec!["Ana".into()], people: Arc::new(vec![Someone { name: "Ana".into(), email: "ana@example.org".into() }]) };
+    db.around = Around { tables: Arc::new(BTreeMap::from([("tasks".to_string(), Arc::new(tasks))])), own: vec!["projects".into()], me: vec!["Ana".into()], ..Default::default() };
+    let mut who = prop("p_w", "Quién", PropType::Person);
+    who.extra.insert(EMAILS.into(), json!({ "Ana": "ana@example.org" }));
+    db.properties.push(who);
     db
 }
 
@@ -64,7 +67,7 @@ fn a_relation_reads_the_other_database() {
     let mut roll = |op: &str, target: &str| {
         let mut p = prop("x", "X", PropType::Rollup);
         (p.rollup_relation, p.rollup_target, p.rollup_op) = (Some("p_t".into()), Some(target.into()), Some(op.into()));
-        db.properties.truncate(2);
+        db.properties.truncate(3);
         db.properties.push(p.clone());
         [0, 1, 2].map(|r| cell_text(&db, &db.rows[r], &p, CTX))
     };
@@ -328,7 +331,7 @@ fn a_filter_over_what_a_rollup_shows() {
 fn a_new_row_gets_what_the_filter_asks() {
     let db = {
         let mut db = pair();
-        db.properties.push(prop("w", "Quién", PropType::Person));
+        db.properties[2].id = "w".into();
         db
     };
     let mut v = View::new("v", "V", ViewType::Table);

@@ -42,6 +42,7 @@ mod history_share;
 mod secrets;
 mod sections;
 mod synced;
+pub mod related;
 mod talk;
 mod templates;
 pub use synced::{SYNC_GROUP, new_sync_group};

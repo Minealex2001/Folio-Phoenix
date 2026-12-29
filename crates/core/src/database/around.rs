@@ -11,12 +11,8 @@ use super::value::{self, Ctx, list_of};
 pub const LOCAL: &str = "local-db";
 /// Who reads, in a filter.
 pub const ME: &str = "@me";
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Someone {
-    pub name: String,
-    pub email: String,
-}
+/// In a property of people: the address of each, by their name.
+pub const EMAILS: &str = "emails";
 
 #[derive(Clone, Debug, Default)]
 pub struct Around {
@@ -26,7 +22,8 @@ pub struct Around {
     pub own: Vec<String>,
     /// The names of the reader.
     pub me: Vec<String>,
-    pub people: Arc<Vec<Someone>>,
+    /// How each of `tables` was when it was read (`folio_store::related`).
+    pub marks: Arc<BTreeMap<String, u64>>,
 }
 
 /// Two databases that say the same are the same, whatever is around.
@@ -167,17 +164,25 @@ impl Database {
         true
     }
 
-    /// The names of its people: those in the rows and those known, in order.
+    /// The names of its people, those of the databases around it, and the reader's, in order.
     pub fn people(&self) -> Vec<String> {
-        let mut out: Vec<String> = self.around.people.iter().map(|p| p.name.clone()).collect();
-        for p in self.properties.iter().filter(|p| p.ty.is_people()) {
-            for r in &self.rows {
-                out.extend(list_of(&value::sanitize(p, r.values.get(&p.id))));
+        let mut out: Vec<String> = self.around.me.iter().take(1).cloned().collect();
+        for db in std::iter::once(self).chain(self.around.tables.values().map(|d| &**d)) {
+            for p in db.properties.iter().filter(|p| p.ty.is_people()) {
+                out.extend(p.extra.get(EMAILS).and_then(|e| e.as_object()).into_iter().flat_map(|e| e.keys().cloned()));
+                for r in &db.rows {
+                    out.extend(list_of(&super::stamp::stored(r, p, Ctx::default())));
+                }
             }
         }
         out.retain(|n| !n.trim().is_empty());
         out.sort_by_key(|n| n.to_lowercase());
         out.dedup();
         out
+    }
+
+    /// The address of someone, if a property says it.
+    pub fn email_of(&self, name: &str) -> Option<&str> {
+        std::iter::once(self).chain(self.around.tables.values().map(|d| &**d)).flat_map(|d| &d.properties).find_map(|p| p.extra.get(EMAILS)?.get(name)?.as_str())
     }
 }

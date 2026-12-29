@@ -847,7 +847,7 @@ fn simple<'a>(name: &str, mut a: Vec<FVal<'a>>, env: &Env<'a, '_>) -> Got<'a> {
         },
         "email" => {
             let who = t(0);
-            env.scope.root.around.people.iter().find(|p| p.name == who).map_or(FVal::Empty, |p| FVal::Text(p.email.clone()))
+            env.scope.root.email_of(&who).map_or(FVal::Empty, |e| FVal::Text(e.to_string()))
         }
         "id" => match a.first() {
             Some(FVal::Page(_, r)) => FVal::Text(r.id.trim_start_matches("r_").to_string()),

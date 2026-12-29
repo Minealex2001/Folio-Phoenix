@@ -29,7 +29,7 @@ pub use model::*;
 pub use panel::Tile;
 pub use place::{ACTIVE_IN, PLACE, place_in};
 pub use query::{BoardColumn, Bar, no_value, computed, id_text, row_days, board_columns, cell_text, resolve, row_day, timeline_bars, view_rows};
-pub use around::{Around, LOCAL, Echo, Linked, ME, Scope, Someone};
+pub use around::{Around, LOCAL, Echo, Linked, EMAILS, ME, Scope};
 pub use records::parse_human_date;
 pub use rollup::{rollup_fits, rollup_ops, unit_of};
 pub use value::{Ctx, When};
