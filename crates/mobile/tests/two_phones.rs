@@ -894,12 +894,11 @@ fn the_same_settings_in_both() {
     wait("they come", || state(&b).ask.is_none() && state(&b).text == done);
     let has = |p: &Phone, k: &str| p.ears.2.lock().unwrap().get(k).cloned();
     assert_eq!((has(&b, "app/accent").as_deref(), has(&b, "phone/pull").as_deref()), (Some("\"violet\""), Some("false")));
-    let q = b.folio.quill_now().unwrap();
-    assert_eq!((q.provider.as_str(), q.model.as_str()), ("mistral", "un-modelo"));
-    assert!(b.vault.0.lock().unwrap().values().any(|v| v == key.as_bytes()), "the key is in the other's vault");
-    assert!(b.folio.quill_rules().iter().any(|r| r.id == "edit_page" && r.may == QuillMay::Always));
-    assert_eq!(b.folio.quill_reach_of("luis".into()), Some(luis));
-    // Said last: it may go up after the rest.
+    // Each of these is said by itself, and may go up after the rest.
+    wait("Quill's model comes", || b.folio.quill_now().is_some_and(|q| (q.provider.as_str(), q.model.as_str()) == ("mistral", "un-modelo")));
+    wait("the key is in the other's vault", || b.vault.0.lock().unwrap().values().any(|v| v == key.as_bytes()));
+    wait("what it may do", || b.folio.quill_rules().iter().any(|r| r.id == "edit_page" && r.may == QuillMay::Always));
+    wait("how he is written to", || b.folio.quill_reach_of("luis".into()).as_ref() == Some(&luis));
     wait("a no is one in both", || b.folio.quill_web().asked && !b.folio.quill_web().on);
     // Nowhere in the server, nor in a file of either.
     for d in [data.path(), ana.dir.path(), b.dir.path()] {
