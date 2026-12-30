@@ -287,6 +287,9 @@ los permisos guardados (`Action::id`) no cambian. Lo que ve el usuario (tarjetas
   - chats: al terminar la conversación (5 min sin actividad, o al cambiar de conversación o cerrar);
   - notas: una página que lleva 10 min sin editarse, si su contenido cambió desde la última vez;
   - reuniones: al terminar la transcripción.
+  - Se aprende de todo lo que nunca se ha aprendido, tenga la fecha que tenga, y de lo que cambie después; de lo más nuevo
+    a lo más viejo (dueño, 2026-12-30: nada de límites de fecha; una libreta importada conserva las suyas, y de 207 páginas
+    de Notion solo se miraba una). Lo más antiguo nunca sustituye a lo más reciente (`memory::known_stays`).
 - El chat temporal ni aprende ni usa memoria.
 - **Quién aprende**:
   - Con el motor local u Ollama o LM Studio en este equipo, aprender está activado por defecto si el equipo puede.
@@ -295,7 +298,7 @@ los permisos guardados (`Action::id`) no cambian. Lo que ve el usuario (tarjetas
     (`cloudChats`, `cloudPages`, `cloudMeetings`), además del permiso general del proveedor. Que el chat esté en la nube
     no basta. Permitidos los chats, aprende de todos, los contestara quien los contestara.
   - Con la nube no se espera a que el equipo esté libre (no lo carga), una nota se aprende tras media hora sin tocarla,
-    como mucho se aprenden 60 fuentes al día (`CLOUD_PER_DAY`: importar una libreta no puede vaciar una cuenta) y, si
+    el límite diario lo decide el usuario (Ajustes › Quill › Memoria, por libreta; de serie, sin límite; dueño, 2026-12-30) y, si
     falla (sin saldo, sin red, clave mala), lo dice en Memoria y espera media hora (`CLOUD_HOLD`). El gasto se cuenta en
     Ajustes › Quill › Consumo, como todo.
   - En el navegador y en Android se aprende igual (dueño, 2026-12-29), solo con la nube o la clave del usuario: allí no hay

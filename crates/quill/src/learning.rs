@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use crate::memory::{LearnSource, MemorySourceKind};
 
-/// Sources a cloud model learns at most in a day: a notebook just imported must not empty the user's account.
-pub const CLOUD_PER_DAY: usize = 60;
+/// The daily limits offered for a cloud model (0: none, as it comes). The user decides (owner, 2026-12-30).
+pub const DAILY_LIMITS: [u32; 5] = [0, 25, 50, 100, 250];
 /// After a cloud provider failed, how long nothing is asked of it.
 pub const CLOUD_HOLD: Duration = Duration::from_secs(30 * 60);
 /// A page shorter than this has nothing to learn.
@@ -34,13 +34,15 @@ pub struct MemoryPrefs {
     pub cloud_pages: Vec<String>,
     /// The same for meeting transcripts.
     pub cloud_meetings: Vec<String>,
+    /// Sources a cloud model learns at most in a day. 0: no limit.
+    pub cloud_per_day: u32,
 }
 
 pub const SOURCES: [MemorySourceKind; 3] = [MemorySourceKind::Chat, MemorySourceKind::Page, MemorySourceKind::Meeting];
 
 impl Default for MemoryPrefs {
     fn default() -> Self {
-        Self { chats: true, pages: true, meetings: true, cloud_chats: Vec::new(), cloud_pages: Vec::new(), cloud_meetings: Vec::new() }
+        Self { chats: true, pages: true, meetings: true, cloud_chats: Vec::new(), cloud_pages: Vec::new(), cloud_meetings: Vec::new(), cloud_per_day: 0 }
     }
 }
 
@@ -50,11 +52,11 @@ impl MemoryPrefs {
         let Some(v) = v else { return d };
         let b = |k: &str, def: bool| v.get(k).and_then(Value::as_bool).unwrap_or(def);
         let list = |k: &str| v.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-        Self { chats: b("chats", d.chats), pages: b("pages", d.pages), meetings: b("meetings", d.meetings), cloud_chats: list("cloudChats"), cloud_pages: list("cloudPages"), cloud_meetings: list("cloudMeetings") }
+        Self { chats: b("chats", d.chats), pages: b("pages", d.pages), meetings: b("meetings", d.meetings), cloud_chats: list("cloudChats"), cloud_pages: list("cloudPages"), cloud_meetings: list("cloudMeetings"), cloud_per_day: v.get("cloudPerDay").and_then(Value::as_u64).map_or(0, |n| n.min(u32::MAX as u64) as u32) }
     }
 
     pub fn to_json(&self) -> Value {
-        json!({"chats": self.chats, "pages": self.pages, "meetings": self.meetings, "cloudChats": self.cloud_chats, "cloudPages": self.cloud_pages, "cloudMeetings": self.cloud_meetings})
+        json!({"chats": self.chats, "pages": self.pages, "meetings": self.meetings, "cloudChats": self.cloud_chats, "cloudPages": self.cloud_pages, "cloudMeetings": self.cloud_meetings, "cloudPerDay": self.cloud_per_day})
     }
 
     fn cloud_list(&self, kind: MemorySourceKind) -> &Vec<String> {
@@ -147,9 +149,12 @@ pub fn stops_all(e: &LlmError) -> bool {
     !matches!(e.kind, ErrorKind::ContextTooLong | ErrorKind::BadRequest)
 }
 
-/// How many sources more a cloud model may learn today.
-pub fn left_today(store: &Store, now: i64) -> usize {
-    CLOUD_PER_DAY.saturating_sub(store.quill_learnt_since(now - 86_400_000).unwrap_or(CLOUD_PER_DAY))
+/// How many sources more a cloud model may learn today, with the limit the user chose (0: none).
+pub fn left_today(store: &Store, now: i64, limit: u32) -> usize {
+    if limit == 0 {
+        return usize::MAX;
+    }
+    (limit as usize).saturating_sub(store.quill_learnt_since(now - 86_400_000).unwrap_or(usize::MAX))
 }
 
 // ------------------------------------------------------------------ timing
@@ -162,16 +167,14 @@ pub struct Timing {
     pub meeting_settle_ms: i64,
     /// A source changed on another device waits this long here.
     pub elsewhere_ms: i64,
-    /// Sources last edited before `now - lookback_ms` are not looked at.
-    pub lookback_ms: i64,
     pub tick: Duration,
 }
 
 impl Timing {
-    pub const NORMAL: Timing = Timing { chat_idle_ms: 5 * 60_000, page_idle_ms: 10 * 60_000, meeting_settle_ms: 2 * 60_000, elsewhere_ms: 30 * 60_000, lookback_ms: 3 * 86_400_000, tick: Duration::from_secs(30) };
+    pub const NORMAL: Timing = Timing { chat_idle_ms: 5 * 60_000, page_idle_ms: 10 * 60_000, meeting_settle_ms: 2 * 60_000, elsewhere_ms: 30 * 60_000, tick: Duration::from_secs(30) };
     /// With a cloud model a note is sent whole each time it is learnt: wait until it is really finished.
     pub const CLOUD: Timing = Timing { page_idle_ms: 30 * 60_000, ..Self::NORMAL };
-    pub const FAST: Timing = Timing { chat_idle_ms: 5_000, page_idle_ms: 10_000, meeting_settle_ms: 2_000, elsewhere_ms: 30_000, lookback_ms: 3 * 86_400_000, tick: Duration::from_secs(2) };
+    pub const FAST: Timing = Timing { chat_idle_ms: 5_000, page_idle_ms: 10_000, meeting_settle_ms: 2_000, elsewhere_ms: 30_000, tick: Duration::from_secs(2) };
 }
 
 /// A source that may be learnt: its kind, id, title and the time of its last change.
@@ -187,9 +190,6 @@ pub struct Candidate {
 
 /// Whether a source changed at `stamp` is ready at `now`. `left`: the user left that conversation.
 pub fn is_due(kind: MemorySourceKind, stamp: i64, now: i64, left: bool, t: &Timing) -> bool {
-    if now - stamp > t.lookback_ms {
-        return false;
-    }
     let quiet = now - stamp;
     match kind {
         MemorySourceKind::Chat => left || quiet >= t.chat_idle_ms,
@@ -221,7 +221,7 @@ impl Sched {
         self.left.insert(conv);
     }
 
-    /// The candidates to learn now, oldest change first: due, switched on, and not tried at this stamp.
+    /// The candidates to learn now, newest change first: due, switched on, and not tried at this stamp.
     pub fn pick(&self, cands: Vec<Candidate>, now: i64, t: &Timing, on: impl Fn(MemorySourceKind) -> bool) -> Vec<Candidate> {
         let mut v: Vec<Candidate> = cands
             .into_iter()
@@ -230,7 +230,7 @@ impl Sched {
             .filter(|c| ![Some(&c.id), c.page.as_ref()].into_iter().flatten().any(|id| self.elsewhere.get(id).is_some_and(|until| *until > now)))
             .filter(|c| is_due(c.kind, c.stamp, now, c.kind == MemorySourceKind::Chat && self.left.contains(&c.id), t))
             .collect();
-        v.sort_by_key(|c| c.stamp);
+        v.sort_by_key(|c| std::cmp::Reverse(c.stamp));
         v
     }
 
@@ -254,24 +254,26 @@ pub fn meeting_finished(b: &folio_core::Block) -> bool {
     b.extra.get("meetingNoteDurationMs").is_some_and(|v| !v.is_null()) && !b.text.trim().is_empty()
 }
 
-/// What the notebook has that is recent enough to be looked at.
-pub fn scan(store: &Store, now: i64, t: &Timing) -> anyhow::Result<Vec<Candidate>> {
+/// Clocks of two devices may differ this much: what changed just before it was learnt is looked at again (its hash says
+/// whether there is something new).
+const SLACK_MS: i64 = 5 * 60_000;
+
+/// What the notebook has to learn: all that never was, however old, and what changed since.
+pub fn scan(store: &Store) -> anyhow::Result<Vec<Candidate>> {
     let mut out = Vec::new();
-    let since = now - t.lookback_ms;
-    for c in store.quill_list_conversations(Some("chat"), 200)? {
-        if c.updated_at >= since {
+    let chats = store.quill_learnt_at(MemorySourceKind::Chat.id())?;
+    for c in store.quill_list_conversations(Some("chat"), 100_000)? {
+        if chats.get(&c.id).is_none_or(|at| c.updated_at > at - SLACK_MS) {
             out.push(Candidate { kind: MemorySourceKind::Chat, id: c.id, label: c.title, stamp: c.updated_at, page: None });
         }
     }
-    for p in store.recent_pages(300)? {
-        if p.last_edit_ms < since {
-            break;
-        }
-        out.push(Candidate { kind: MemorySourceKind::Page, id: p.page_id, label: p.title, stamp: p.last_edit_ms, page: None });
+    for (id, label, stamp) in store.quill_pages_to_learn(SLACK_MS, MIN_PAGE_CHARS)? {
+        out.push(Candidate { kind: MemorySourceKind::Page, id, label, stamp, page: None });
     }
+    let meetings = store.quill_learnt_at(MemorySourceKind::Meeting.id())?;
     for m in store.meeting_blocks()? {
         let stamp = m.page_edited_ms.unwrap_or(0);
-        if stamp >= since && meeting_finished(&m.block) {
+        if meeting_finished(&m.block) && meetings.get(&m.block.id).is_none_or(|at| stamp > at - SLACK_MS) {
             let title = m.block.extra.get("meetingNoteTitle").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string).unwrap_or(m.page_title);
             out.push(Candidate { kind: MemorySourceKind::Meeting, id: m.block.id, label: title, stamp, page: Some(m.page_id) });
         }
@@ -331,7 +333,36 @@ mod tests {
         assert!(!is_due(MemorySourceKind::Page, now - 10_000, now, true, &t), "leaving only concerns chats");
         assert!(!is_due(MemorySourceKind::Meeting, now - min, now, false, &t));
         assert!(is_due(MemorySourceKind::Meeting, now - 2 * min, now, false, &t));
-        assert!(!is_due(MemorySourceKind::Page, now - 4 * 86_400_000, now, false, &t), "older than the look-back");
+        assert!(is_due(MemorySourceKind::Page, now - 400 * 86_400_000, now, false, &t), "an old one never learnt");
+    }
+
+    #[test]
+    fn all_that_was_never_learnt_is_looked_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::create(dir.path().join("n.folio"), folio_store::StoreOptions::default()).unwrap();
+        let page = s.create_page(None, "El proyecto Faro lo lleva Lucía desde el mes de marzo").unwrap();
+        s.create_page(None, "Corta").unwrap();
+        let ids = |s: &Store| scan(s).unwrap().into_iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(ids(&s), [page.id.clone()], "the short one has nothing to learn");
+        // (years later, as with a notebook imported with the dates it had)
+        let edited = s.page_last_edit_ms(&page.id).unwrap().unwrap();
+        assert_eq!(Sched::default().pick(scan(&s).unwrap(), edited + 1000 * 86_400_000, &Timing::CLOUD, |_| true).len(), 1);
+        s.quill_learnt_set_at("page", &page.id, "h", edited + 2 * SLACK_MS).unwrap();
+        assert!(ids(&s).is_empty(), "learnt and not changed since");
+        s.quill_learnt_set_at("page", &page.id, "h", edited - 1).unwrap();
+        assert_eq!(ids(&s), [page.id.clone()], "edited while it was being learnt");
+    }
+
+    #[test]
+    fn the_user_decides_the_daily_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::create(dir.path().join("n.folio"), folio_store::StoreOptions::default()).unwrap();
+        for i in 0..30 {
+            s.quill_learnt_set_at("page", &format!("p{i}"), "h", 1_000).unwrap();
+        }
+        assert_eq!(left_today(&s, 2_000, 0), usize::MAX, "none, as it comes");
+        assert_eq!((left_today(&s, 2_000, 50), left_today(&s, 2_000, 25)), (20, 0));
+        assert_eq!(left_today(&s, 2 * 86_400_000, 25), 25, "another day");
     }
 
     #[test]
@@ -342,7 +373,7 @@ mod tests {
         let old = now - 20 * 60_000;
         let cands = vec![cand(MemorySourceKind::Page, "b", old + 1), cand(MemorySourceKind::Page, "a", old), cand(MemorySourceKind::Chat, "c", now - 1000)];
         let p = s.pick(cands.clone(), now, &t, |_| true);
-        assert_eq!(p.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["a", "b"], "oldest first; the fresh chat waits");
+        assert_eq!(p.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["b", "a"], "newest first; the fresh chat waits");
         s.tried(&p[0]);
         assert_eq!(s.pick(cands.clone(), now, &t, |_| true).len(), 1);
         // a new edit of «a» makes it due again (once quiet)
@@ -383,7 +414,10 @@ mod tests {
         assert!(!m.source_on(MemorySourceKind::Chat, None), "no model, nothing learnt");
         let back = MemoryPrefs::from_json(Some(&m.to_json()));
         assert_eq!(back, m);
+        m.cloud_per_day = 50;
+        assert_eq!(MemoryPrefs::from_json(Some(&m.to_json())).cloud_per_day, 50);
         assert_eq!(MemoryPrefs::from_json(None), MemoryPrefs::default());
+        assert_eq!(MemoryPrefs::default().cloud_per_day, 0, "no limit unless the user sets one");
     }
 
     #[test]

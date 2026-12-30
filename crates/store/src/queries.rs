@@ -27,7 +27,7 @@ const DAY_MS: i64 = 86_400_000;
 
 
 /// Ops that mean "the page's content or title changed".
-const EDIT_KINDS: &str = "'block.text','block.update','block.insert','block.delete','block.move','page.create','page.rename',\
+pub(crate) const EDIT_KINDS: &str = "'block.text','block.update','block.insert','block.delete','block.move','page.create','page.rename',\
      'page.icon','page.field','history.restore'";
 
 // ---------------------------------------------------------------- dates

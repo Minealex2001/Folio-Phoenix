@@ -43,7 +43,7 @@ pub use conns::{QuillConn, QuillLevel, QuillLevels};
 pub use chat::{PlanLook, QuillHint, QuillPage, QuillPlan, QuillAnswer, QuillCard, QuillChange, QuillChat, QuillChatRow, QuillCite, QuillFar, QuillShut, ShutWhy, QuillEars, QuillLine, QuillMark, QuillStep, QuillTrouble, QuillTurn, StepLook};
 pub use pictures::{DrawLook, QuillDraw, QuillPainter};
 pub use flows::{QuillFlow, quill_flow_filled};
-pub use learn::{QuillLearns, quill_learnt_from};
+pub use learn::{QuillLearns, quill_learn_limits, quill_learnt_from};
 pub(crate) use learn::Learning;
 pub use memory::{MemoryGroup, QuillFact, QuillMemoryKind, QuillMemoryLook};
 pub use reach::{QuillReach, city_near};

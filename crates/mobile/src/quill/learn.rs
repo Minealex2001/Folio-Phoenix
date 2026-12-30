@@ -36,6 +36,8 @@ pub struct QuillLearns {
     pub by: Option<QuillNow>,
     /// Why it could not the last time.
     pub trouble: Option<String>,
+    /// How many notes, chats and meetings it learns at most in a day. 0: no limit.
+    pub per_day: u32,
 }
 
 impl StoreAccess for Notebook {
@@ -83,7 +85,7 @@ impl Notebook {
         // (with nothing chosen here it is what the computers do)
         let on = |k| if kind.is_none() { m.wanted(k) } else { may == Some(true) && m.source_on(k, kind) };
         let [chats, pages, meetings] = SOURCES.map(on);
-        Ok(QuillLearns { chats, pages, meetings, by, trouble: lock(&self.learning).trouble.clone() })
+        Ok(QuillLearns { chats, pages, meetings, by, trouble: lock(&self.learning).trouble.clone(), per_day: m.cloud_per_day })
     }
 
     /// Chats, notes and meetings as the person left them, whatever learns.
@@ -134,6 +136,18 @@ impl Notebook {
         Ok(())
     }
 
+    /// How much it learns in a day (0: no limit), on every device.
+    pub fn set_quill_learn_limit(&self, per_day: u32) -> Result<()> {
+        self.write(|s| {
+            let mut p = crate::more::prefs(s)?;
+            let to = p.entry(FIELD).or_insert_with(|| json!({}));
+            if let Some(to) = to.as_object_mut() {
+                to.insert("cloudPerDay".into(), per_day.into());
+            }
+            crate::more::set_prefs(s, &p)
+        })
+    }
+
     /// One look: what is ready is learnt, and how many things were. It takes as long as the model. `alone`: the app was
     /// closed, and which of what changed came from another device is not known.
     pub fn quill_learn(&self, alone: bool) -> u32 {
@@ -170,6 +184,12 @@ impl Notebook {
     }
 }
 
+/// The daily limits to choose from (0: none).
+#[uniffi::export]
+pub fn quill_learn_limits() -> Vec<u32> {
+    folio_quill::learning::DAILY_LIMITS.to_vec()
+}
+
 /// «Tus chats y notas», to say what would be sent.
 #[uniffi::export]
 pub fn quill_learnt_from(chats: bool, pages: bool, meetings: bool) -> String {
@@ -192,7 +212,7 @@ fn look(nb: &Notebook, me: &Inner, t: &Timing, cancel: &CancelToken) -> Res<u32>
         return Ok(0);
     }
     let now = now_ms();
-    let (cands, mut left, loose, given) = nb.here(|s| Ok((scan(s, now, t)?, left_today(s, now), !memory::unclassified(s)?.is_empty(), given(s)?))).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let (cands, mut left, loose, given) = nb.here(|s| Ok((scan(s)?, left_today(s, now, mem(s)?.cloud_per_day), !memory::unclassified(s)?.is_empty(), given(s)?))).map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let due = lock(&nb.learning).sched.pick(cands, now, t, |k| from.contains(&k));
     if (due.is_empty() && !loose) || left == 0 {
         return Ok(0);
@@ -222,13 +242,15 @@ fn look(nb: &Notebook, me: &Inner, t: &Timing, cancel: &CancelToken) -> Res<u32>
         }
     }
     let mut n = 0;
-    for c in due.into_iter().take(MAX_PER_LOOK) {
-        if left == 0 || cancel.is_cancelled() || !on(c.kind)? {
+    let mut asked = 0;
+    for c in due {
+        if asked == MAX_PER_LOOK || left == 0 || cancel.is_cancelled() || !on(c.kind)? {
             break;
         }
         lock(&nb.learning).sched.tried(&c);
         let src = nb.here(|s| Ok(source_for(s, &c)?.filter(|x| !memory::already_learnt(s, x).unwrap_or(false)))).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         let Some(src) = src else { continue };
+        asked += 1;
         match memory::learn(nb, set.provider.as_ref(), None, &src, cancel) {
             Ok(r) => {
                 left -= 1;

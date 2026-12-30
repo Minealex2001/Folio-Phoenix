@@ -2,12 +2,14 @@
 //! Memoria, with the warning for a cloud provider) and the way to the memory screen. Ajustes draws the page
 //! title; `settings.rs` calls [`QuillHub::render_memory_settings`] when the page is `SettingsPage::Memory`.
 
-use folio_ui::forms::{SettingsGroup, SettingsRow};
+use folio_ui::forms::{Segmented, SettingsGroup, SettingsRow};
 use folio_ui::prelude::*;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div};
 
 use folio_i18n::tr;
+
+use folio_quill::learning::DAILY_LIMITS;
 
 use super::learn::{is_local, memory_kind};
 use super::service::QuillHub;
@@ -69,7 +71,19 @@ impl QuillHub {
                     ),
             )
             .child(
-                SettingsGroup::new().row(SettingsRow::new(tr!("quillset-memset-learn-from")).badge(crate::notebook_prefs::chip()).description(desc).below(div().pt(t.space_1).flex().flex_col().gap(t.space_2).child(switches).children(help))),
+                SettingsGroup::new().row(SettingsRow::new(tr!("quillset-memset-learn-from")).badge(crate::notebook_prefs::chip()).description(desc).below(div().pt(t.space_1).flex().flex_col().gap(t.space_2).child(switches).children(help)))
+                    .when(memory_kind(&self.prefs).is_some_and(|k| !is_local(k)), |g| {
+                        let sel = DAILY_LIMITS.iter().position(|n| *n == self.prefs.memory.cloud_per_day).unwrap_or(0);
+                        let names = DAILY_LIMITS.iter().map(|n| (if *n == 0 { tr!("quillset-memset-limit-none") } else { n.to_string() }.into(), None)).collect();
+                        g.row(
+                            SettingsRow::new(tr!("quillset-memset-limit")).badge(crate::notebook_prefs::chip()).description(tr!("quillset-memset-limit-desc")).control(Segmented::new("quill-set-mem-limit", names, sel).on_select({
+                                let this = cx.entity().downgrade();
+                                move |i, _, cx| {
+                                    this.update(cx, |this, cx| this.change_prefs(|p| p.memory.cloud_per_day = DAILY_LIMITS[i], cx)).ok();
+                                }
+                            })),
+                        )
+                    }),
             )
             .into_any_element()
     }

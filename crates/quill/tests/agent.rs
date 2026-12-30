@@ -711,3 +711,37 @@ fn memory_sources_carry_their_id_for_updating() {
     assert!(sys.contains("save_memory") && sys.contains("replaces"));
     assert!(sys.contains("without asking"));
 }
+
+/// Old notes are learnt after the recent ones: what they say does not replace what a later note said.
+#[test]
+fn an_older_note_does_not_replace_a_later_one() {
+    let (_d, mut s) = store();
+    let older = s.create_page(None, "Antes").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let later = s.create_page(None, "Ahora").unwrap();
+    let s = Mutex::new(s);
+    let learn = |id: &str, city: &str| {
+        let reply = format!("[{{\"op\":\"add\",\"text\":\"El usuario vive en {city}.\",\"type\":\"fact\",\"topic\":\"ciudad\"}}]");
+        memory::learn(&s, &Canned::new(&[&reply]), None, &LearnSource { id: id.into(), ..src(&format!("Vivo en {city}.")) }, &CancelToken::new()).unwrap()
+    };
+    let known = learn(&later.id, "Valencia").added[0];
+    let rep = learn(&older.id, "Madrid");
+    assert_eq!((rep.learnt(), rep.refused), (0, 1), "{rep:?}");
+    assert_eq!(s.lock().unwrap().quill_memory(known).unwrap().unwrap().text, "El usuario vive en Valencia.");
+}
+
+#[test]
+fn an_older_chat_does_not_replace_a_later_one() {
+    let (_d, mut s) = store();
+    let older = s.quill_create_conversation("Antes", "chat", None, &Default::default()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let later = s.quill_create_conversation("Ahora", "chat", None, &Default::default()).unwrap();
+    let s = Mutex::new(s);
+    let learn = |id: &str, city: &str| {
+        let reply = format!("[{{\"op\":\"add\",\"text\":\"El usuario vive en {city}.\",\"type\":\"fact\",\"topic\":\"ciudad\"}}]");
+        let from = LearnSource { id: id.into(), kind: MemorySourceKind::Chat, ..src(&format!("User: Vivo en {city}.")) };
+        memory::learn(&s, &Canned::new(&[&reply]), None, &from, &CancelToken::new()).unwrap()
+    };
+    assert_eq!(learn(&later.id, "Valencia").learnt(), 1);
+    assert_eq!(learn(&older.id, "Madrid").refused, 1);
+}

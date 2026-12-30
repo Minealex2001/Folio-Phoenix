@@ -374,12 +374,46 @@ impl Store {
         Ok(self.conn.query_row("SELECT count(*) FROM quill_learnt WHERE learnt_at >= ?1", params![ms], |r| r.get::<_, i64>(0))? as usize)
     }
 
+    /// When Quill last learnt from each source of a kind.
+    pub fn quill_learnt_at(&self, source_kind: &str) -> Result<std::collections::HashMap<String, i64>> {
+        let mut st = self.conn.prepare_cached("SELECT source_id, learnt_at FROM quill_learnt WHERE source_kind = ?1")?;
+        let rows = st.query_map([source_kind], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The pages never learnt, or edited later than `slack_ms` before they were, that have at least `min_chars` characters:
+    /// id, title and last edit (0 if nothing says), newest first.
+    pub fn quill_pages_to_learn(&self, slack_ms: i64, min_chars: usize) -> Result<Vec<(String, String, i64)>> {
+        let mut st = self.conn.prepare_cached(&format!(
+            "SELECT p.id, p.title, p.last FROM (
+               SELECT id, title,
+                      COALESCE(
+                        (SELECT o.ts FROM ops o WHERE o.page_id = pages.id AND o.kind IN ({}) ORDER BY o.id DESC LIMIT 1),
+                        CAST(strftime('%s', COALESCE(json_extract(extra, '$.updatedAt'), json_extract(extra, '$.createdAt'))) AS INTEGER) * 1000,
+                        0) AS last
+                 FROM pages WHERE trashed_at IS NULL) p
+               LEFT JOIN quill_learnt l ON l.source_kind = 'page' AND l.source_id = p.id
+              WHERE (l.learnt_at IS NULL OR p.last > l.learnt_at - ?1)
+                AND length(p.title) + (SELECT COALESCE(SUM(length(b.text)), 0) FROM blocks b WHERE b.page_id = p.id AND b.kind <> 'meeting_note') >= ?2
+              ORDER BY p.last DESC",
+            crate::queries::EDIT_KINDS
+        ))?;
+        let rows = st.query_map(params![slack_ms, min_chars as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn quill_learnt_set(&mut self, source_kind: &str, source_id: &str, hash: &str) -> Result<()> {
+        self.require(Action::QuillData)?;
+        self.quill_learnt_set_at(source_kind, source_id, hash, now_ms())
+    }
+
+    /// `at`: when the source was read, not when the model finished (it may have been edited meanwhile).
+    pub fn quill_learnt_set_at(&mut self, source_kind: &str, source_id: &str, hash: &str, at: i64) -> Result<()> {
         self.require(Action::QuillData)?;
         self.conn.execute(
             "INSERT INTO quill_learnt(source_kind, source_id, hash, learnt_at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(source_kind, source_id) DO UPDATE SET hash = excluded.hash, learnt_at = excluded.learnt_at",
-            params![source_kind, source_id, hash, now_ms()],
+            params![source_kind, source_id, hash, at],
         )?;
         Ok(())
     }
