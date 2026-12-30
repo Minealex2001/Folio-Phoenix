@@ -10,11 +10,11 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 
 | Binario | Windows | macOS | Linux | Web | Android |
 |---|---|---|---|---|---|
-| folio | 592 | 619 | 724 | 561 | — |
-| folio-meeting-worker | 85 | 85 | 82 | — | — |
+| folio | 592 | 620 | 724 | 561 | — |
+| folio-meeting-worker | 91 | 91 | 88 | — | — |
 | folio-llm-worker | 29 | 27 | 27 | — | — |
-| folio-android | — | — | — | — | 496 |
-| total (sin repetir) | | | | | 836 crates |
+| folio-android | — | — | — | — | 498 |
+| total (sin repetir) | | | | | 838 crates |
 
 ## Licencias elegidas (crates)
 
@@ -22,7 +22,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 
 | Licencia | Crates |
 |---|---|
-| Apache-2.0 | 46 |
+| Apache-2.0 | 47 |
 | Apache-2.0 AND MIT | 1 |
 | Apache-2.0 OR MIT | 1 |
 | BSD-2-Clause | 2 |
@@ -34,7 +34,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ISC | 4 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 692 |
+| MIT | 693 |
 | MIT OR Apache-2.0 | 26 |
 | MPL-2.0 | 16 |
 | Unicode-3.0 | 25 |
@@ -55,7 +55,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | accesskit_unix | 0.22.1 | MIT OR Apache-2.0 | linux | folio | https://github.com/AccessKit/accesskit |
 | accesskit_windows | 0.34.0 | MIT OR Apache-2.0 | windows | folio | https://github.com/AccessKit/accesskit |
 | addr2line | 0.27.1 | Apache-2.0 OR MIT | linux, macos, web | folio | https://github.com/gimli-rs/addr2line |
-| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/oyvindln/adler2 |
+| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | todos | folio, folio-android, folio-meeting-worker | https://github.com/oyvindln/adler2 |
 | aead | 0.6.1 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/RustCrypto/traits |
 | aes | 0.9.4 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/RustCrypto/block-ciphers |
 | aes-gcm | 0.11.1 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/RustCrypto/AEADs |
@@ -175,7 +175,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | cpufeatures | 0.2.17 | MIT OR Apache-2.0 | android, linux, macos, windows | folio, folio-android | https://github.com/RustCrypto/utils |
 | cpufeatures | 0.3.1 | MIT OR Apache-2.0 | android, linux, macos, windows | folio, folio-android | https://github.com/RustCrypto/utils |
 | cpufeatures | 0.3.2 | MIT OR Apache-2.0 | linux, macos, windows | folio-meeting-worker | https://github.com/RustCrypto/utils |
-| crc32fast | 1.5.6 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/srijs/rust-crc32fast |
+| crc32fast | 1.5.6 | MIT OR Apache-2.0 | todos | folio, folio-android, folio-meeting-worker | https://github.com/srijs/rust-crc32fast |
 | crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 | linux, macos, windows | folio | https://github.com/crossbeam-rs/crossbeam |
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/crossbeam-rs/crossbeam |
 | crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 | linux, macos, web, windows | folio | https://github.com/crossbeam-rs/crossbeam |
@@ -258,7 +258,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | filetime | 0.2.30 | MIT OR Apache-2.0 | android, linux, macos, windows | folio, folio-android | https://github.com/alexcrichton/filetime |
 | fixedbitset | 0.5.9 | MIT OR Apache-2.0 | linux | folio | https://github.com/petgraph/fixedbitset |
 | flagset | 0.4.7 | Apache-2.0 | todos | folio, folio-android | https://github.com/enarx/flagset |
-| flate2 | 1.1.11 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/rust-lang/flate2-rs |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 | todos | folio, folio-android, folio-meeting-worker | https://github.com/rust-lang/flate2-rs |
 | float-cmp | 0.9.0 | MIT | todos | folio, folio-android | https://github.com/mikedilger/float-cmp |
 | float-ord | 0.3.2 | MIT  OR  Apache-2.0 | linux, macos | folio | https://github.com/notriddle/rust-float-ord |
 | fluent-bundle | 0.16.0 | Apache-2.0 OR MIT | todos | folio, folio-android, folio-meeting-worker | https://github.com/projectfluent/fluent-rs |
@@ -445,7 +445,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | memmap2 | 0.9.12 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/RazrFalcon/memmap2-rs |
 | mermaid-rs-renderer | 0.3.1 | MIT | todos | folio, folio-android | https://github.com/1jehuang/mermaid-rs-renderer |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | todos | folio, folio-android | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
-| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | todos | folio, folio-android | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
+| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | todos | folio, folio-android, folio-meeting-worker | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
 | mio | 1.2.5 | MIT | android, linux, macos, windows | folio, folio-android | https://github.com/tokio-rs/mio |
 | mmapio | 0.9.1 | MIT OR Apache-2.0 | android, linux, macos, windows | folio, folio-android | https://github.com/henrylee2cn/mmapio |
 | moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 | todos | folio, folio-android | https://github.com/awxkee/moxcms.git |
@@ -478,6 +478,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | objc2-app-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
 | objc2-audio-toolbox | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
 | objc2-av-foundation | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
+| objc2-avf-audio | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
 | objc2-core-audio | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
 | objc2-core-audio-types | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
 | objc2-core-foundation | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
@@ -652,7 +653,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | sherpa-onnx-sys | 2.0.4 | Apache-2.0 | android, linux, macos, windows | folio-android, folio-meeting-worker | https://github.com/k2-fsa/sherpa-onnx |
 | signal-hook-registry | 1.4.9 | MIT OR Apache-2.0 | linux | folio | https://github.com/vorner/signal-hook |
 | signature | 3.0.0 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/RustCrypto/traits |
-| simd-adler32 | 0.3.10 | MIT | todos | folio, folio-android | https://github.com/mcountryman/simd-adler32 |
+| simd-adler32 | 0.3.10 | MIT | todos | folio, folio-android, folio-meeting-worker | https://github.com/mcountryman/simd-adler32 |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 | android, linux, macos, windows | folio, folio-android | https://github.com/rusticstuff/simdutf8 |
 | simplecss | 0.2.2 | Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/linebender/simplecss |
 | siphasher | 1.0.4 | MIT OR Apache-2.0 | todos | folio, folio-android | https://github.com/jedisct1/rust-siphash |
@@ -708,6 +709,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | tiny-keccak | 2.0.2 | CC0-1.0 | linux | folio | https://github.com/debris/tiny-keccak |
 | tiny-skia | 0.12.0 | BSD-3-Clause | todos | folio, folio-android | https://github.com/linebender/tiny-skia |
 | tiny-skia-path | 0.12.0 | BSD-3-Clause | todos | folio, folio-android | https://github.com/linebender/tiny-skia/tree/master/path |
+| tinyasr | 0.1.0 | Apache-2.0 | linux, macos, windows | folio-meeting-worker | https://github.com/dkaraush/tinyasr |
 | tinystr | 0.8.5 | Unicode-3.0 | todos | folio, folio-android, folio-meeting-worker | https://github.com/unicode-org/icu4x |
 | tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | todos | folio, folio-android | https://github.com/Lokathor/tinyvec |
 | tokio | 1.54.1 | MIT | todos | folio, folio-android | https://github.com/tokio-rs/tokio |
@@ -812,7 +814,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | windows-interface | 0.57.0 | MIT OR Apache-2.0 | windows | folio | https://github.com/microsoft/windows-rs |
 | windows-interface | 0.59.3 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
 | windows-link | 0.101.0 | MIT OR Apache-2.0 | windows | folio | https://github.com/microsoft/windows-rs |
-| windows-link | 0.2.1 | MIT OR Apache-2.0 | windows | folio, folio-llm-worker, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-link | 0.2.1 | MIT OR Apache-2.0 | android, windows | folio, folio-android, folio-llm-worker, folio-meeting-worker | https://github.com/microsoft/windows-rs |
 | windows-native-keyring-store | 1.1.0 | MIT OR Apache-2.0 | windows | folio | https://github.com/open-source-cooperative/windows-native-keyring-store.git |
 | windows-numerics | 0.3.1 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
 | windows-registry | 0.6.1 | MIT OR Apache-2.0 | windows | folio | https://github.com/microsoft/windows-rs |
@@ -821,7 +823,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | windows-strings | 0.5.1 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
 | windows-sys | 0.101.0 | MIT OR Apache-2.0 | windows | folio | https://github.com/microsoft/windows-rs |
 | windows-sys | 0.59.0 | MIT OR Apache-2.0 | windows | folio | https://github.com/microsoft/windows-rs |
-| windows-sys | 0.61.2 | MIT OR Apache-2.0 | windows | folio, folio-llm-worker, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-sys | 0.61.2 | MIT OR Apache-2.0 | android, windows | folio, folio-android, folio-llm-worker, folio-meeting-worker | https://github.com/microsoft/windows-rs |
 | windows-targets | 0.52.6 | MIT OR Apache-2.0 | windows | folio | https://github.com/microsoft/windows-rs |
 | windows-threading | 0.2.1 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
 | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | windows | folio | https://github.com/microsoft/windows-rs |
@@ -929,6 +931,9 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | Qwen3.5 0.8B (Qwen3.5-0.8B-Q8_0.gguf) | GGUF Q8_0 | modelo descargado | Apache-2.0 | descarga | https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF | Modelo de Alibaba Cloud (Qwen/Qwen3.5-0.8B, Apache-2.0) convertido a GGUF por ggml-org; se descarga al elegirlo para Quill. |
 | Qwen3.5 4B (Qwen3.5-4B-Q4_K_M.gguf) | GGUF Q4_K_M | modelo descargado | Apache-2.0 | descarga | https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF | Modelo de Alibaba Cloud (Qwen/Qwen3.5-4B, Apache-2.0) convertido a GGUF por ggml-org; se descarga al elegirlo para Quill. |
 | Segmentación de voces (pyannote segmentation 3.0) | conversión ONNX de k2-fsa | modelo descargado | MIT | descarga | https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 | Modelo de pyannote.audio (CNRS) convertido por k2-fsa; el texto es el LICENSE del propio archivo. El original en Hugging Face (pyannote/segmentation-3.0) pide aceptar condiciones de acceso; la conversión de k2-fsa se descarga sin ellas. |
+| Silero VAD (silero_vad.onnx.gz) | 0b8ad96 | modelo descargado | MIT | folio-meeting-worker | https://github.com/snakers4/silero-vad | Encuentra dónde hay voz; va dentro del trabajador de reuniones. |
+| TinyASR (en-es-it-pt.tzf.gz) | 0b8ad96 | modelo descargado | Apache-2.0 | descarga | https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-es-it-pt.tzf.gz | Modelo de voz de Telegram; se descarga al elegirlo. Entrenado, entre otros, con YODAS v3 (CC BY 3.0). |
+| tinylid (tinylid.bin.gz) | 0b8ad96 | modelo descargado | Apache-2.0 | folio-meeting-worker | https://huggingface.co/TelegramMessenger/TinyASR | Reconoce el idioma; va dentro del trabajador de reuniones. |
 | Whisper Base (ggml-base-q8_0.bin) | ggml q8_0 | modelo descargado | MIT | descarga | https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q8_0.bin | Pesos de Whisper de OpenAI convertidos a ggml por el proyecto whisper.cpp; se descarga al elegirlo en Ajustes › Reuniones. |
 | Whisper Large v3 Turbo (ggml-large-v3-turbo-q8_0.bin) | ggml q8_0 | modelo descargado | MIT | descarga | https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin | Pesos de Whisper de OpenAI convertidos a ggml por el proyecto whisper.cpp; se descarga al elegirlo en Ajustes › Reuniones. |
 | Whisper Medium (ggml-medium-q8_0.bin) | ggml q8_0 | modelo descargado | MIT | descarga | https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q8_0.bin | Pesos de Whisper de OpenAI convertidos a ggml por el proyecto whisper.cpp; se descarga al elegirlo en Ajustes › Reuniones. |
@@ -970,6 +975,9 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | vcpkg | 0.2.15 | MIT/Apache-2.0 | linux, macos, web, windows |
 | folio | version-compare | 0.2.1 | MIT | linux |
 | folio | version_check | 0.9.5 | MIT/Apache-2.0 | linux, macos, web, windows |
+| folio | vswhom | 0.1.0 | MIT | linux, macos, web, windows |
+| folio | vswhom-sys | 0.1.3 | MIT | linux, macos, web, windows |
+| folio | winreg | 0.56.0 | MIT | linux, macos, web, windows |
 | folio-android | autocfg | 1.5.1 | Apache-2.0 OR MIT | android |
 | folio-android | bindgen | 0.72.1 | BSD-3-Clause | android |
 | folio-android | bzip2 | 0.4.4 | MIT/Apache-2.0 | android |
@@ -1004,7 +1012,6 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-android | vcpkg | 0.2.15 | MIT/Apache-2.0 | android |
 | folio-android | version_check | 0.9.5 | MIT/Apache-2.0 | android |
 | folio-android | webpki-roots | 0.26.11 | CDLA-Permissive-2.0 | android |
-| folio-android | xattr | 1.7.0 | MIT OR Apache-2.0 | android |
 | folio-android | zopfli | 0.8.4 | Apache-2.0 | android |
 | folio-meeting-worker | annotate-snippets | 0.11.5 | MIT OR Apache-2.0 | linux |
 | folio-meeting-worker | anstyle | 1.0.15 | MIT OR Apache-2.0 | linux |
@@ -1039,7 +1046,6 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-meeting-worker | ureq | 2.12.1 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-meeting-worker | version-compare | 0.2.1 | MIT | linux |
 | folio-meeting-worker | webpki-roots | 0.26.11 | CDLA-Permissive-2.0 | linux, macos, windows |
-| folio-meeting-worker | xattr | 1.7.0 | MIT OR Apache-2.0 | linux, macos, windows |
 | folio-meeting-worker | zopfli | 0.8.4 | Apache-2.0 | linux, macos, windows |
 
 ## Solo para pruebas o herramientas (no se distribuyen)
@@ -1276,12 +1282,15 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-android | uniffi_bindgen | 0.33.0 | MPL-2.0 | android |
 | folio-android | uniffi_parse_rs | 0.33.0 | MPL-2.0 | android |
 | folio-android | uniffi_udl | 0.33.0 | MPL-2.0 | android |
+| folio-android | vswhom | 0.1.0 | MIT | android |
+| folio-android | vswhom-sys | 0.1.3 | MIT | android |
 | folio-android | wait-timeout | 0.2.1 | MIT/Apache-2.0 | android |
 | folio-android | webauthn-attestation-ca | 0.6.3 | MPL-2.0 | android |
 | folio-android | webauthn-rs | 0.6.3 | MPL-2.0 | android |
 | folio-android | webauthn-rs-core | 0.6.3 | MPL-2.0 | android |
 | folio-android | webauthn-rs-proto | 0.6.3 | MPL-2.0 | android |
 | folio-android | weedle2 | 5.0.0 | MIT | android |
+| folio-android | winreg | 0.56.0 | MIT | android |
 | folio-android | wnaf | 0.14.1 | Apache-2.0 OR MIT | android |
 | folio-android | x509-cert | 0.3.2 | Apache-2.0 OR MIT | android |
 | folio-android | yasna | 0.6.0 | MIT OR Apache-2.0 | android |
@@ -1419,6 +1428,8 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | vcpkg | 0.2.15 | MIT/Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | version-compare | 0.2.1 | MIT | linux |
 | folio-llm-worker | version_check | 0.9.5 | MIT/Apache-2.0 | linux, macos, windows |
+| folio-llm-worker | vswhom | 0.1.0 | MIT | linux, macos, windows |
+| folio-llm-worker | vswhom-sys | 0.1.3 | MIT | linux, macos, windows |
 | folio-llm-worker | wait-timeout | 0.2.1 | MIT/Apache-2.0 | linux, macos, windows |
 | folio-llm-worker | webauthn-attestation-ca | 0.6.3 | MPL-2.0 | linux, macos, windows |
 | folio-llm-worker | webauthn-rs | 0.6.3 | MPL-2.0 | linux, macos, windows |
@@ -1427,6 +1438,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | weedle2 | 5.0.0 | MIT | linux, macos, windows |
 | folio-llm-worker | winapi-util | 0.1.11 | Unlicense OR MIT | windows |
 | folio-llm-worker | windows-sys | 0.52.0 | MIT OR Apache-2.0 | windows |
+| folio-llm-worker | winreg | 0.56.0 | MIT | linux, macos, windows |
 | folio-llm-worker | wnaf | 0.14.1 | Apache-2.0 OR MIT | linux, macos, windows |
 | folio-llm-worker | x509-cert | 0.3.2 | Apache-2.0 OR MIT | linux, macos, windows |
 | folio-llm-worker | yasna | 0.6.0 | MIT OR Apache-2.0 | linux, macos, windows |
@@ -1569,13 +1581,11 @@ cargo-about las ve (y comprueba su licencia), pero ninguna función activa las c
 | folio-android | windows-implement | 0.60.2 |
 | folio-android | windows-interface | 0.59.3 |
 | folio-android | windows-link | 0.101.0 |
-| folio-android | windows-link | 0.2.1 |
 | folio-android | windows-native-keyring-store | 1.1.0 |
 | folio-android | windows-numerics | 0.3.1 |
 | folio-android | windows-result | 0.4.1 |
 | folio-android | windows-strings | 0.5.1 |
 | folio-android | windows-sys | 0.101.0 |
-| folio-android | windows-sys | 0.61.2 |
 | folio-android | windows-threading | 0.2.1 |
 | folio-android | zbus | 5.19.0 |
 | folio-android | zbus-secret-service-keyring-store | 1.0.1 |

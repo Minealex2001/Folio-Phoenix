@@ -216,7 +216,7 @@ pub fn get(cx: &App) -> MeetingPrefs {
 /// The engine's part of the preferences.
 pub fn choice(cx: &App) -> crate::engine::EngineChoice {
     let p = get(cx);
-    crate::engine::EngineChoice { auto_model: p.auto_model, model: p.model, mic: p.mic, system: p.system, speakers: p.speakers }
+    crate::engine::EngineChoice { auto_model: p.auto_model, model: p.model, language: Some(p.language).filter(|l| !l.is_empty() && l != "auto"), mic: p.mic, system: p.system, speakers: p.speakers }
 }
 
 /// Where the preferences are kept: the app's data folder.

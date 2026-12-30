@@ -245,6 +245,19 @@ pub mod testing {
         }
     }
 
+    /// The light model of the tests: it marks what it writes, and does not know Basque.
+    struct Picky;
+
+    impl Transcriber for Picky {
+        fn run(&mut self, audio: &[f32], _: bool, lang: Option<&str>, _: Option<&str>, _: Abort) -> Result<String, String> {
+            if lang == Some("eu") { Err("language eu".into()) } else { Ok(format!("~{}", audio.len() / 16)) }
+        }
+    }
+
+    pub fn picky_loader() -> Loader {
+        Box::new(|| Ok((Box::new(Picky) as Box<dyn Transcriber>, Ready { backend: "test".into(), device: None, model: "picky".into(), load_ms: 0, gpu_fallback: None })))
+    }
+
     pub fn echo_loader(delay_ms: u64) -> Loader {
         Box::new(move || Ok((Box::new(Echo { delay_ms }) as Box<dyn Transcriber>, Ready { backend: "test".into(), device: None, model: "echo".into(), load_ms: 0, gpu_fallback: None })))
     }

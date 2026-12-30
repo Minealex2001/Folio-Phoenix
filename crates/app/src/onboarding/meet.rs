@@ -32,6 +32,11 @@ impl Need {
     }
 }
 
+/// The language, when it is one.
+fn said(pref: &str) -> Option<&str> {
+    Some(pref).filter(|l| !l.is_empty() && *l != "auto")
+}
+
 impl Onboarding {
     fn change_meet(&mut self, f: impl FnOnce(&mut MeetingPrefs), cx: &mut Context<Self>) {
         meeting_prefs::update(cx, f);
@@ -41,13 +46,14 @@ impl Onboarding {
     pub(super) fn meeting_model(&self, cx: &gpui::App) -> &'static ModelSpec {
         let p = meeting_prefs::get(cx);
         let gpus = engine_worker::info().status.map(|s| s.gpus).unwrap_or_default();
-        mm::chosen(p.auto_model, &p.model, &gpus)
+        mm::chosen(p.auto_model, &p.model, &gpus, said(&p.language))
     }
 
-    /// The chosen model and, if voices are told apart, theirs: the ones not on disk.
+    /// The chosen model, the one of the live text and, if voices are told apart, theirs: the ones not on disk.
     fn missing(&self, cx: &gpui::App) -> Vec<&'static ModelSpec> {
-        let speakers = meeting_prefs::get(cx).speakers;
-        std::iter::once(self.meeting_model(cx)).chain(SPEAKER_MODELS.iter().filter(|_| speakers)).filter(|m| mm::state(m) != ModelState::Ready).collect()
+        let p = meeting_prefs::get(cx);
+        let (speakers, main) = (p.speakers, self.meeting_model(cx));
+        std::iter::once(main).chain(mm::live(main, said(&p.language))).chain(SPEAKER_MODELS.iter().filter(|_| speakers)).filter(|m| mm::state(m) != ModelState::Ready).collect()
     }
 
     pub(super) fn meeting_need(&self, cx: &gpui::App) -> Need {
@@ -69,12 +75,12 @@ impl Onboarding {
         let p = meeting_prefs::get(cx);
         let status = engine_worker::info().status;
         let gpus = status.as_ref().map(|s| s.gpus.clone()).unwrap_or_default();
-        let auto = mm::chosen(true, "", &gpus);
+        let auto = mm::chosen(true, "", &gpus, said(&p.language));
         let on_disk = |m: &'static ModelSpec| if mm::state(m) == ModelState::Ready { folio_i18n::tr!("onb-m-downloaded") } else { mm::size_label(m.bytes) };
         let why = match status.is_some() {
             true if !gpus.is_empty() => folio_i18n::tr_static!("onb-m-why-gpu"),
-            true => folio_i18n::tr_static!("onb-m-why-cpu"),
-            false => folio_i18n::tr_static!("onb-m-why-any"),
+            true if auto.id != folio_meeting::models::tiny().id => folio_i18n::tr_static!("onb-m-why-cpu"),
+            _ => folio_i18n::tr_static!("onb-m-why-any"),
         };
         let mut col = div()
             .flex()

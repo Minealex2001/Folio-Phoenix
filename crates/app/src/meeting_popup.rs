@@ -245,7 +245,7 @@ impl Render for PopupView {
         }
         let colors = speaker_colors(&t, &l.segments.iter().map(|s| s.speaker.clone()).collect::<Vec<_>>());
         // the line being spoken, else the last one written; never an empty one
-        let last = l.partial.clone().filter(|(_, text)| !text.trim().is_empty()).or_else(|| l.segments.iter().rev().find(|s| !s.text.trim().is_empty()).map(|s| (s.speaker.clone(), s.text.clone())));
+        let last = l.partials.first().cloned().or_else(|| l.segments.iter().rev().find(|s| !s.text.trim().is_empty()).map(|s| (s.speaker.clone(), s.text.clone())));
         let color = last.as_ref().and_then(|(w, _)| l.segments.iter().position(|s| s.speaker == *w).and_then(|i| colors.get(i).copied())).unwrap_or(t.info);
         let state = if processing {
             folio_i18n::tr!("meet-pop-state-processing")

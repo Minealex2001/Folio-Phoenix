@@ -8,7 +8,7 @@
 //! dropped. When the recording stops, speaker separation ([`crate::speakers`]) may name the voices of the
 //! system track «Hablante 1..N»; if it is off, has no models or fails, they stay "Otros".
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -58,7 +58,22 @@ pub struct Config {
     pub patient: bool,
     /// Only record ([`crate::proto::StartArgs::far`]).
     pub far: bool,
+    /// The model is light enough to write the turn being spoken again and again.
+    pub quick: bool,
+    /// Another model for the partial lines ([`crate::proto::StartArgs::live_model`]).
+    pub live_loader: Option<Loader>,
 }
+
+/// When the turn being spoken is written again.
+struct Pace {
+    every: Duration,
+    /// The least of it (samples) that is worth writing, and how much more there has to be each time.
+    from: usize,
+    more: usize,
+}
+
+const PACE: Pace = Pace { every: Duration::from_millis(900), from: 16_000, more: 8_000 };
+const PACE_QUICK: Pace = Pace { every: Duration::from_millis(350), from: 9_600, more: 4_800 };
 
 /// Below this much free disk the warning is shown; below [`DISK_STOP`] recording stops.
 pub const DISK_WARN: u64 = 2 * 1024 * 1024 * 1024;
@@ -88,6 +103,53 @@ struct Core {
     whole: bool,
     /// Nothing goes to the disk.
     fleeting: bool,
+    /// The model of the partial lines, when it is another.
+    quick: Option<(Queue, Receiver<Out>)>,
+    /// The turn (its start) that model could not write: the other one tries.
+    quick_not: [Option<i64>; 2],
+    open: [Open; 2],
+}
+
+/// What a track says that is not final yet.
+pub(crate) struct Open {
+    /// Turns that ended and wait for their final text: when they began and what was on the screen.
+    closed: VecDeque<(i64, String)>,
+    /// The one being spoken.
+    now: Option<(i64, String)>,
+    /// When the last one that ended began.
+    last: i64,
+}
+
+impl Default for Open {
+    fn default() -> Self {
+        Self { closed: VecDeque::new(), now: None, last: -1 }
+    }
+}
+
+impl Open {
+    pub(crate) fn close(&mut self, start_ms: i64) {
+        let text = self.now.take().filter(|n| n.0 == start_ms).map(|n| n.1).unwrap_or_default();
+        self.closed.push_back((start_ms, text));
+        self.last = start_ms;
+    }
+    /// A partial text came; `false` when its turn has ended meanwhile, and its final text is on its way.
+    pub(crate) fn write(&mut self, start_ms: i64, text: &str) -> bool {
+        if self.over(start_ms) {
+            return false;
+        }
+        self.now = Some((start_ms, text.to_string()));
+        true
+    }
+    fn over(&self, start_ms: i64) -> bool {
+        start_ms <= self.last
+    }
+    pub(crate) fn settle(&mut self, start_ms: i64) {
+        self.closed.retain(|c| c.0 > start_ms);
+    }
+    pub(crate) fn text(&self) -> Option<(i64, String)> {
+        let all: Vec<_> = self.closed.iter().chain(&self.now).filter(|t| !t.1.is_empty()).collect();
+        Some((all.first()?.0, all.iter().map(|t| t.1.as_str()).collect::<Vec<_>>().join(" ")))
+    }
 }
 
 impl Core {
@@ -96,8 +158,60 @@ impl Core {
             return;
         }
         let prompt = Some(self.last_text[lane.index()].clone()).filter(|p| !p.is_empty());
+        self.open[lane.index()].close(u.start_ms);
+        self.quick_not[lane.index()] = None;
         self.queue.submit(Request { lane, start_ms: u.start_ms, end_ms: u.end_ms, audio: u.audio, partial: false, prompt, language: self.language.clone() });
         self.finals_sent += 1;
+    }
+
+    /// Nobody is writing a partial line, nor should be writing something else first.
+    fn partial_free(&self) -> bool {
+        self.quick.as_ref().map_or_else(|| self.queue.idle(), |(q, _)| q.idle())
+    }
+
+    /// Have the turn being spoken written: by the light model if there is one and it can.
+    fn ask_partial(&mut self, lane: Lane, start_ms: i64, audio: Vec<f32>) {
+        let r = Request { lane, start_ms, end_ms: start_ms + audio.len() as i64 / 16, audio, partial: true, prompt: None, language: self.language.clone() };
+        match &self.quick {
+            Some((q, _)) if self.quick_not[lane.index()] != Some(start_ms) => q.submit(r),
+            _ if self.queue.idle() => self.queue.submit(r),
+            _ => {}
+        }
+    }
+
+    fn partial(&mut self, live: bool, r: &transcribe::Reply) {
+        if live && !r.aborted && r.error.is_none() && !transcribe::is_hallucination(&r.text) && self.open[r.lane.index()].write(r.start_ms, r.text.trim()) {
+            self.say_open(r.lane);
+        }
+    }
+
+    fn say_open(&self, lane: Lane) {
+        if let Some((start_ms, text)) = self.open[lane.index()].text() {
+            (self.emit)(Event::Partial { lane, start_ms, text });
+        }
+    }
+
+    /// What the light model sent.
+    fn drain_quick(&mut self, live: bool) {
+        loop {
+            let Some(Ok(out)) = self.quick.as_ref().map(|(_, rx)| rx.try_recv()) else { return };
+            match out {
+                Out::Ready(Ok(r)) => (self.emit)(Event::Log { message: format!("live text: {} loaded in {} ms", r.model, r.load_ms) }),
+                Out::Ready(Err(e)) => {
+                    (self.emit)(Event::Log { message: format!("live text: not loaded, the other model writes it ({e})") });
+                    self.quick = None;
+                }
+                Out::Done(r) => match &r.error {
+                    Some(e) => {
+                        let k = r.lane.index();
+                        if !self.open[k].over(r.start_ms) && self.quick_not[k].replace(r.start_ms) != Some(r.start_ms) {
+                            (self.emit)(Event::Log { message: format!("live text: the other model writes this turn ({e})") });
+                        }
+                    }
+                    None => self.partial(live, &r),
+                },
+            }
+        }
     }
 
     /// Handle what the transcription thread sent. `live`: forward partial lines.
@@ -124,15 +238,12 @@ impl Core {
                     }
                 }
                 Out::Ready(Err(e)) => (self.emit)(Event::Problem { kind: ProblemKind::ModelLoad, message: e, free_mb: None }),
-                Out::Done(r) if r.partial => {
-                    if live && !r.aborted && r.error.is_none() && !transcribe::is_hallucination(&r.text) {
-                        (self.emit)(Event::Partial { lane: r.lane, start_ms: r.start_ms, text: r.text.trim().to_string() });
-                    }
-                }
+                Out::Done(r) if r.partial => self.partial(live, &r),
                 Out::Done(r) => {
                     self.finals_done += 1;
                     let text = r.text.trim().to_string();
                     let keep = r.error.is_none() && !transcribe::is_hallucination(&text);
+                    self.open[r.lane.index()].settle(r.start_ms);
                     let stored = if keep { text.clone() } else { String::new() };
                     let _ = self.journal.add(&Rec::Text { lane: r.lane, start_ms: r.start_ms, end_ms: r.end_ms, text: stored }, false);
                     if keep {
@@ -141,6 +252,14 @@ impl Core {
                         let line = Line { lane: r.lane, start_ms: r.start_ms, end_ms: r.end_ms, text, speaker: None };
                         self.lines.push(line.clone());
                         (self.emit)(Event::Final(line));
+                        // (a final line takes the partial one off the screen: what is not final yet goes back)
+                        if live {
+                            self.say_open(r.lane);
+                        }
+                    } else if live {
+                        // it was nothing after all: what was on the screen for it goes away
+                        let (start_ms, text) = self.open[r.lane.index()].text().unwrap_or((r.start_ms, String::new()));
+                        (self.emit)(Event::Partial { lane: r.lane, start_ms, text });
                     }
                 }
             }
@@ -405,7 +524,11 @@ fn run(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader, ctl: R
     };
     let (tx, rx) = channel();
     let queue = if cfg.far { Queue::lazy(loader, tx) } else { Queue::start(loader, tx) };
-    let mut core = Core { dir: cfg.dir.clone(), journal, emit: emit.clone(), language: cfg.language.clone(), model_name: cfg.model_name.clone(), queue, results: rx, lines: Vec::new(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: cfg.speakers.take(), far: cfg.far, whole: false, fleeting: spoken.is_some() };
+    let quick = cfg.live_loader.take().map(|l| {
+        let (tx, rx) = channel();
+        (Queue::start(l, tx), rx)
+    });
+    let mut core = Core { dir: cfg.dir.clone(), journal, emit: emit.clone(), language: cfg.language.clone(), model_name: cfg.model_name.clone(), queue, results: rx, lines: Vec::new(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: cfg.speakers.take(), far: cfg.far, whole: false, fleeting: spoken.is_some(), quick, quick_not: [None; 2], open: Default::default() };
 
     let mut segs: Vec<(u32, i64, u32)> = Vec::new();
     let mut t_samples: u64 = 0;
@@ -441,7 +564,8 @@ fn run(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader, ctl: R
     let (mut lvl_m, mut lvl_s): (Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new());
     let mut lvl_muted: Vec<f32> = Vec::new();
     let mut last_partial = Instant::now();
-    let mut partial_len = [0usize; 2];
+    // how much of the turn being spoken was written last, and which turn it was
+    let mut partial_len = [(0i64, 0usize); 2];
     let mut next_disk = Instant::now();
     let mut warned_disk: Option<Instant> = None;
     let mut told: Vec<ProblemKind> = Vec::new();
@@ -549,21 +673,21 @@ fn run(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader, ctl: R
             pend_s.drain(..at);
         }
         core.drain(cfg.live, None);
+        core.drain_quick(cfg.live);
         // a partial line for the turn being spoken, when the model has nothing else to do
-        if cfg.live && !cfg.far && last_partial.elapsed() >= Duration::from_millis(900) && core.queue.idle() {
+        let light = if core.quick.is_some() { core.quick_not == [None; 2] } else { cfg.quick };
+        let pace = if light { PACE_QUICK } else { PACE };
+        if cfg.live && !cfg.far && last_partial.elapsed() >= pace.every && core.partial_free() {
             for (k, seg) in [(0usize, &seg_m), (1, &seg_s)] {
                 if let Some((start, audio)) = seg.current()
-                    && audio.len() >= 16_000
-                    && audio.len() >= partial_len[k] + 8_000
+                    && audio.len() >= pace.from
+                    && audio.len() >= (if partial_len[k].0 == start { partial_len[k].1 + pace.more } else { 0 })
                 {
-                    partial_len[k] = audio.len();
+                    partial_len[k] = (start, audio.len());
                     let lane = if k == 0 { Lane::Mic } else { Lane::System };
-                    core.queue.submit(Request { lane, start_ms: start, end_ms: start + audio.len() as i64 / 16, audio, partial: true, prompt: None, language: cfg.language.clone() });
+                    core.ask_partial(lane, start, audio);
                     last_partial = Instant::now();
                     break;
-                }
-                if !seg.is_open() {
-                    partial_len[k] = 0;
                 }
             }
         }
@@ -594,6 +718,8 @@ fn run(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader, ctl: R
         std::thread::sleep(Duration::from_millis(40));
     }
     drop(source);
+    // (nobody is talking any more)
+    core.quick = None;
 
     // close what is open
     if !pend_m.is_empty() {
@@ -653,7 +779,7 @@ pub fn recover(dir: &Path, loader: Loader, language: Option<String>, model_name:
     let (tx, rx) = channel();
     let language = language.or(st.language.clone());
     let model_name = if model_name.is_empty() { st.model.clone() } else { model_name };
-    let mut core = Core { dir: dir.to_path_buf(), journal, emit: emit.clone(), language, model_name, queue: Queue::lazy(loader, tx), results: rx, lines: st.texts.iter().filter(|l| !l.text.is_empty()).cloned().chain(crate::far::lines(&st, &st.far)).collect(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: None, far: false, whole: st.far_until > 0, fleeting: false };
+    let mut core = Core { dir: dir.to_path_buf(), journal, emit: emit.clone(), language, model_name, queue: Queue::lazy(loader, tx), results: rx, lines: st.texts.iter().filter(|l| !l.text.is_empty()).cloned().chain(crate::far::lines(&st, &st.far)).collect(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: None, far: false, whole: st.far_until > 0, fleeting: false, quick: None, quick_not: [None; 2], open: Default::default() };
     // a crash during speaker separation is not repeated: the recording is finished without it
     if st.speakers_tried && st.finished.is_none() && speakers.is_some() {
         emit(Event::Log { message: "speakers: skipped (the previous attempt did not finish)".into() });

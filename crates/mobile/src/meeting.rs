@@ -759,7 +759,7 @@ impl Notebook {
         let speakers = me.split().filter(|_| !far);
         let meta = meta(&now, started_ms, far);
         std::thread::Builder::new().name("folio-meeting".into()).spawn(move || match source {
-            Some(s) => session::record(Config { dir, resume: false, language, live: false, model_name: model, meta, mic: true, system: false, speakers, patient, far }, s, loader, rx, emit),
+            Some(s) => session::record(Config { dir, resume: false, language, live: false, model_name: model, meta, mic: true, system: false, speakers, patient, far, quick: false, live_loader: None }, s, loader, rx, emit),
             None => session::recover(&dir, loader, language, model, speakers, emit),
         })?;
         *live = Some(r.clone());

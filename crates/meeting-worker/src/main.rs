@@ -131,6 +131,9 @@ fn threads() -> usize {
 }
 
 fn loader(model: PathBuf, want_gpu: bool) -> Loader {
+    if folio_meeting::models::is_tiny(&model) {
+        return folio_meeting::tiny::loader(model, threads(), false);
+    }
     Box::new(move || {
         let t0 = Instant::now();
         logcap::install();
@@ -283,6 +286,8 @@ fn main() {
         gpus: Box::new(gpus),
         threads: threads() as u32,
         loader: Box::new(loader),
+        // beside Whisper: half the threads, that the final text needs too
+        live: Some(Box::new(|m| folio_meeting::tiny::loader(m, (threads() / 2).max(1), true))),
         diarizer: diar::available().then(|| Box::new(|m| diar::loader(m, threads() as i32)) as Box<dyn Fn(_) -> _ + Send + Sync>),
         wake: diar::sherpa_ready().then(|| {
             std::sync::Arc::new(|a: &folio_meeting::proto::WakeArgs| {

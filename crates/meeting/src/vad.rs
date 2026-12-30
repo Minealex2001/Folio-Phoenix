@@ -158,10 +158,6 @@ impl Segmenter {
         (o.voiced >= OPEN_FRAMES).then(|| (self.ms(o.start_frame), o.frames.concat()))
     }
 
-    pub fn is_open(&self) -> bool {
-        self.cur.is_some()
-    }
-
     /// End of the track: close what is open.
     pub fn flush(&mut self) -> Option<Utterance> {
         self.preroll.clear();

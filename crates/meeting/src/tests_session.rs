@@ -52,7 +52,8 @@ impl Harness {
             gpu_backend: None,
             gpus: Box::new(Vec::new),
             threads: 1,
-            loader: Box::new(|_, _| echo_loader(5)),
+            loader: Box::new(|m, _| echo_loader(if m.ends_with("slow.bin") { 400 } else { 5 })),
+            live: Some(Box::new(|m| if m.ends_with("bad.tzf.gz") { Box::new(|| Err("bad".into())) } else { crate::transcribe::testing::picky_loader() })),
             // `community1` set: a whole engine as community-1 ("broken": one that fails, to reach the fallback)
             diarizer: Some(Box::new(|m: crate::proto::SpeakerModels| {
                 Box::new(move || match &m.community1 {
@@ -113,6 +114,7 @@ fn start(dir: &Path, mic: Option<PathBuf>, system: Option<PathBuf>, speed: f32, 
         gpu: false,
         language: Some("es".into()),
         live: true,
+        live_model: None,
         meta: serde_json::json!({"title": "Prueba"}),
         speakers: None,
         far: false,
@@ -124,6 +126,64 @@ fn fake_model(dir: &Path) -> PathBuf {
     let p = dir.join("model.bin");
     std::fs::write(&p, b"x").unwrap();
     p
+}
+
+/// Four seconds of voice and one of silence, twice, at the speed of a real talk (doubled), with the light model of `live`.
+fn talk(lang: &str, live: &str, model: &str) -> Vec<Event> {
+    let d = tempfile::tempdir().unwrap();
+    let model = d.path().join(model);
+    std::fs::write(&model, b"x").unwrap();
+    let light = d.path().join(live);
+    std::fs::write(&light, b"x").unwrap();
+    let wav = file(d.path(), "a.wav", 10_000, &[(0, 4_000), (5_000, 4_000)]);
+    let mut h = Harness::new();
+    let Command::Start(a) = start(&d.path().join("s"), Some(wav), None, 2.0, &model) else { unreachable!() };
+    h.send(&Command::Start(StartArgs { live_model: Some(light), language: Some(lang.into()), ..a }));
+    h.until(20, |e| matches!(e, Event::Finished { .. }));
+    let seen = h.seen.iter().filter(|e| matches!(e, Event::Partial { .. } | Event::Final(_) | Event::Log { .. })).cloned().collect();
+    h.close();
+    seen
+}
+
+fn partials(ev: &[Event]) -> Vec<String> {
+    ev.iter().filter_map(|e| if let Event::Partial { text, .. } = e { Some(text.clone()) } else { None }).collect()
+}
+
+#[test]
+fn a_light_model_writes_while_somebody_talks_and_the_other_the_final_text() {
+    let ev = talk("es", "light.tzf.gz", "model.bin");
+    let p = partials(&ev);
+    assert!(p.len() >= 8, "{ev:?}");
+    assert!(p.iter().all(|t| t.starts_with('~')), "{p:?}");
+    let finals: Vec<_> = ev.iter().filter_map(|e| if let Event::Final(l) = e { Some(l.text.clone()) } else { None }).collect();
+    assert_eq!(finals.len(), 2, "{ev:?}");
+    assert!(finals.iter().all(|t| t.ends_with(" ms") && !t.contains('~')), "{finals:?}");
+}
+
+#[test]
+fn what_is_not_final_yet_stays_on_the_screen_while_the_next_turn_is_spoken() {
+    let mut o = crate::session::Open::default();
+    assert!(o.write(0, "uno"));
+    o.close(0);
+    assert!(!o.write(0, "uno dos"), "its final text is on its way");
+    assert!(o.write(5_000, "tres"));
+    assert_eq!(o.text(), Some((0, "uno tres".into())));
+    o.settle(0);
+    assert_eq!(o.text(), Some((5_000, "tres".into())));
+    assert!(!o.write(0, "uno"), "late, and settled");
+    o.close(5_000);
+    o.settle(5_000);
+    assert_eq!(o.text(), None);
+}
+
+#[test]
+fn without_the_light_model_or_in_a_language_it_does_not_know_the_other_writes_it_all() {
+    for (lang, live, why) in [("es", "bad.tzf.gz", "not loaded"), ("eu", "light.tzf.gz", "language eu")] {
+        let ev = talk(lang, live, "model.bin");
+        let p = partials(&ev);
+        assert!(p.len() >= 3 && p.iter().all(|t| !t.contains('~')), "{ev:?}");
+        assert!(ev.iter().any(|e| matches!(e, Event::Log { message } if message.contains(why))), "{ev:?}");
+    }
 }
 
 #[test]

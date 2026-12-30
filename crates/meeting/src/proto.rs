@@ -33,7 +33,9 @@ use serde_json::Value;
 /// `after_wake`, which begins with it; `waking` says the kind of its problem. The app does not listen with an older worker.
 /// 12: `voice` and `learn` in `wake`, and its `lesson` and `learnt`: it answers only to one voice. The app does not listen with an
 /// older worker, which would answer to anybody.
-pub const PROTOCOL: u32 = 12;
+/// 13: `live_model` in `start`: a small model that writes the partial lines while the other writes the final ones. An older worker
+/// ignores it and writes both with `model`, but it cannot open a TinyASR `model`.
+pub const PROTOCOL: u32 = 13;
 
 /// Key of `meta` (in `start`, or sent later with `meta`) with how many people should be heard on the
 /// system track: the calendar event's attendees minus the owner, who is on the microphone. A soft hint
@@ -135,6 +137,9 @@ pub struct StartArgs {
     /// Send partial lines while recording.
     #[serde(default = "yes")]
     pub live: bool,
+    /// Who writes the partial lines, when it is not `model` ([`crate::models::is_tiny`]). If it cannot, `model` does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_model: Option<PathBuf>,
     /// Kept in the journal for recovery (notebook, page, title...).
     #[serde(default)]
     pub meta: Value,
@@ -406,6 +411,7 @@ mod tests {
             gpu: true,
             language: Some("es".into()),
             live: true,
+            live_model: Some("t.tzf.gz".into()),
             meta: serde_json::json!({"page": "p1"}),
             speakers: Some(SpeakerModels { segmentation: "s.onnx".into(), embedding: "e.onnx".into(), community1: Some("c1".into()) }),
             far: false,

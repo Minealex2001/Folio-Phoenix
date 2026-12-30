@@ -33,6 +33,10 @@ sherpa-onnx = { version = "=2.0.4", default-features = false, optional = true }
 # downloads (`online` off); on macOS it multiplies with Accelerate.
 speakrs = { version = "=0.8.1", default-features = false, features = ["cpu"], optional = true }
 
+# Plain Rust, no dependencies. Apache-2.0.
+tinyasr = { path = "../../vendor/tinyasr", optional = true }
+flate2 = { version = "1", optional = true }
+
 # Linux: the PipeWire host, which can capture an output device (its monitor) as cpal does with WASAPI
 # loopback on Windows and CoreAudio process taps on macOS 14.6+. Build needs libpipewire-0.3-dev and clang.
 # WASAPI capture (microphone + loopback of an output device) and playback. Apache-2.0. Android records with its own microphone calls (`source::FedSource`).
@@ -66,6 +70,8 @@ libc = "0.2"
 
 [features]
 whisper = ["dep:whisper-rs"]
+# Telegram's small model, on the processor alone (src/tiny.rs, vendor/tinyasr/FOLIO.md). Only the worker.
+tinyasr = ["dep:tinyasr", "dep:flate2"]
 # How it is linked is for whoever makes the program: `static` or `shared` of sherpa-onnx.
 sherpa = ["dep:sherpa-onnx"]
 # Voices told apart by how loud they are: the tests of others.

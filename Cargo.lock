@@ -3537,6 +3537,7 @@ name = "folio-meeting"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "flate2",
  "folio-i18n",
  "folio-log",
  "libc",
@@ -3548,6 +3549,7 @@ dependencies = [
  "sherpa-onnx",
  "speakrs",
  "tempfile",
+ "tinyasr",
  "ureq 3.6.0",
  "web-time",
  "whisper-rs",
@@ -10635,6 +10637,10 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

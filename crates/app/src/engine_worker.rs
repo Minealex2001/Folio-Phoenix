@@ -448,8 +448,9 @@ impl WorkerEngine {
 
     /// The transcription model dictation would use (any one already on disk first) and its state.
     pub fn model_state(&self) -> (&'static ModelSpec, ModelState) {
-        let m = self.model();
-        let m = meeting_models::any_ready(m).unwrap_or(m);
+        let lang = self.choice.language.as_deref();
+        let m = self.model(lang);
+        let m = meeting_models::any_ready(m, lang).unwrap_or(m);
         (m, meeting_models::state(m))
     }
 
@@ -479,9 +480,9 @@ impl WorkerEngine {
         }
     }
 
-    fn model(&self) -> &'static ModelSpec {
+    fn model(&self, lang: Option<&str>) -> &'static ModelSpec {
         let gpus = info().status.map(|s| s.gpus).unwrap_or_default();
-        meeting_models::chosen(self.choice.auto_model, &self.choice.model, &gpus)
+        meeting_models::chosen(self.choice.auto_model, &self.choice.model, &gpus, lang)
     }
 
     fn uses_gpu(&self) -> bool {
@@ -675,11 +676,11 @@ impl WorkerEngine {
         }
     }
 
-    fn model_args(&self) -> Result<(&'static ModelSpec, PathBuf), EngineError> {
-        let mut m = self.model();
+    fn model_args(&self, lang: Option<&str>) -> Result<(&'static ModelSpec, PathBuf), EngineError> {
+        let mut m = self.model(lang);
         // dictation takes any transcription model already on this computer before asking for a download
         if self.source_override.is_some() || self.sessions.ends_with(DICTATION_DIR) {
-            m = meeting_models::any_ready(m).unwrap_or(m);
+            m = meeting_models::any_ready(m, lang).unwrap_or(m);
         }
         if meeting_models::state(m) != ModelState::Ready {
             return Err(EngineError::ModelMissing { name: m.name.into(), size_mb: m.size_mb() });
@@ -868,7 +869,7 @@ pub fn build_status(choice: &EngineChoice) -> EngineStatus {
             return EngineStatus { problems: vec![EngineError::Other(b)], ..EngineStatus::not_installed() };
         }
         let st = inf.status.unwrap_or_default();
-        let m = meeting_models::chosen(choice.auto_model, &choice.model, &st.gpus);
+        let m = meeting_models::chosen(choice.auto_model, &choice.model, &st.gpus, choice.language.as_deref());
         let ready = meeting_models::state(m) == ModelState::Ready;
         let gpu = st.gpu_backend.is_some() && !st.gpus.is_empty();
         let mut problems = Vec::new();
@@ -898,7 +899,7 @@ pub fn build_status(choice: &EngineChoice) -> EngineStatus {
             installed: true,
             mic_devices: pick(&st.mics, &choice.mic),
             system_devices: pick(&st.outputs, &choice.system),
-            model: Some(ModelInfo { name: m.name.into(), size_mb: m.size_mb(), ready, uses_gpu: gpu }),
+            model: Some(ModelInfo { name: m.name.into(), size_mb: m.size_mb(), ready, uses_gpu: gpu && m.id != folio_meeting::models::tiny().id }),
             hardware,
             problems,
         }
@@ -912,8 +913,13 @@ impl WorkerEngine {
             return Err(EngineError::Other(folio_i18n::tr!("meet-engine-already-recording")));
         }
         // (whoever only records needs no model)
-        let (name, model) = if cfg.far { (String::new(), PathBuf::new()) } else { self.model_args().map(|(m, p)| (m.name.to_string(), p))? };
+        let (name, model) = if cfg.far { (String::new(), PathBuf::new()) } else { self.model_args(cfg.language.as_deref()).map(|(m, p)| (m.name.to_string(), p))? };
         let gpu = self.uses_gpu();
+        let live_model = (cfg.live_transcript && !cfg.far && !folio_meeting::models::is_tiny(&model))
+            .then(|| meeting_models::live(self.model(cfg.language.as_deref()), cfg.language.as_deref()))
+            .flatten()
+            .filter(|m| meeting_models::state(m) == ModelState::Ready)
+            .and_then(meeting_models::path);
         // the worker closes the monitor itself before it opens the devices for the session
         self.monitor = None;
         self.monitor_levels = None;
@@ -935,6 +941,7 @@ impl WorkerEngine {
             gpu,
             language: cfg.language.clone(),
             live: cfg.live_transcript && !cfg.far,
+            live_model,
             meta: {
                 let mut meta = json!({ "title": cfg.title });
                 if let Some(n) = cfg.expected_speakers {
@@ -1055,8 +1062,8 @@ impl WorkerEngine {
             // Quill Cloud heard it all: the audio and the lines are left to be put together
             (folio_llm::ProviderKind::Cloud.label().to_string(), PathBuf::new())
         } else {
-            let m = meeting_models::any_ready(self.model()).ok_or_else(|| {
-                let m = self.model();
+            let m = meeting_models::any_ready(self.model(st.language.as_deref()), st.language.as_deref()).ok_or_else(|| {
+                let m = self.model(st.language.as_deref());
                 EngineError::ModelMissing { name: m.name.into(), size_mb: m.size_mb() }
             })?;
             (m.name.to_string(), meeting_models::path(m).ok_or(EngineError::NotInstalled)?)
@@ -1066,7 +1073,7 @@ impl WorkerEngine {
         diag::info("meetings: recovering in the engine", &[("session", diag::text(session_id)), ("kept_ms", kept.into()), ("model", diag::text(&name)), ("gpu", gpu.into()), ("split_speakers", speakers.is_some().into())]);
         let args = RecoverArgs { dir: dir.clone(), model: model.clone(), model_name: name.clone(), gpu, language: st.language.clone(), speakers: speakers.clone() };
         self.ensure()?.send(&Cmd::Recover(args));
-        let start = StartArgs { dir: dir.clone(), resume: false, source: Source::Devices { mic: None, system: None }, model, model_name: name.clone(), gpu, language: st.language, live: false, meta: st.meta, speakers, far: false, after_wake: false };
+        let start = StartArgs { dir: dir.clone(), resume: false, source: Source::Devices { mic: None, system: None }, model, model_name: name.clone(), gpu, language: st.language, live: false, live_model: None, meta: st.meta, speakers, far: false, after_wake: false };
         self.finished = None;
         self.session = Some(Session { id: session_id.into(), dir, start, mode: Mode::Recovering, paused: false, muted: [false; 2], elapsed_ms: kept, crashes: Vec::new(), model_name: name });
         Ok(())

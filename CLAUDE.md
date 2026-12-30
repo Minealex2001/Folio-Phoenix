@@ -293,6 +293,8 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   Lo que se hace con el equipo (programas, volumen, archivos, energía, voz), en `crates/hands` (`folio-hands`). **Por dónde se escribe a cada persona se pregunta una vez** y se cambia en la
   memoria de Quill; nada se envía ni se apaga sin un «sí». **«Oye Quill»** (`crates/meeting/src/wake.rs`; en el ordenador, `assist/ear.rs` y
   protocolo 12: recompilar con `./x.ps1 worker`): un ajuste normal, apagado de serie (dueño, 2026-12-28), con su propio micrófono y «Solo mi voz» (2026-12-29: comodidad, nunca seguridad; la huella, solo en el llavero de cada equipo). El sonido nunca sale de la memoria ni va al registro. El permiso para enviar lo oído se pregunta una vez y se recuerda (dueño, 2026-12-29).
+  **TinyASR** (dueño, 2026-12-30: «en vivo y sin gráfica»; `crates/meeting/src/tiny.rs`, `vendor/tinyasr`, protocolo 13; medidas en `crates/meeting/eval/2026-12-30/`): escribe el texto en
+  vivo y, sin tarjeta gráfica, todo. Solo español, inglés, italiano y portugués: en catalán, euskera y gallego, Whisper (`models::writes`). Quien ya tenía Whisper sigue con él hasta descargarlo. No está en Android.
   En Android 12+ escucha `QuillService.kt` (`VoiceInteractionService`: sin aviso permanente; en 10 y 11, con él); al actualizar desde una versión anterior hay que reiniciar el teléfono una vez.
   Con algo a la vista, pinchar fuera no lo cierra y en Android hacen falta dos toques seguidos (dueño, 2026-12-29: «es muy sensible»).
   Libretas en Android: «…» de cada una para quitarla del teléfono o eliminarla, con la papelera de 30 días (`crates/mobile/src/shelf.rs`). Passkeys y enlaces de
@@ -534,6 +536,8 @@ El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya termin
   agentes con copia propia, comprobar el espacio libre: hace falta **30 GB por cada copia nueva más 30 GB de margen**.
   Si no hay, se lanzan menos agentes a la vez o se libera antes.
 - `./x.ps1` se niega a compilar con menos de 30 GB libres en su disco. No saltárselo.
+  Solo lo mira al empezar: `test --workspace` escribió 33 GB de una vez y dejó E: en 7,5 (2026-12-30). En el PC del dueño, compilar solo lo que haga falta para usar la app; las pruebas
+  de todo el proyecto, en la CI de la rama. Nunca compilar en C: por falta de sitio en E:.
 - En las copias de los agentes (donde `.git` es un fichero), `./x.ps1` compila con `CARGO_PROFILE_DEV_DEBUG=line-tables-only`, como la CI: el `target` ocupa más o menos la mitad y el código es el mismo. La copia principal sigue con depuración completa.
 - **En cuanto se fusiona el trabajo de un agente, se borra su copia y su rama** (`git worktree remove --force`,
   `git branch -D`, `git worktree prune`). También las copias de fusión (como `fobs`) una vez subida la rama. No se

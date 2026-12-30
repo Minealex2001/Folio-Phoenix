@@ -808,7 +808,7 @@ impl MeetingPage {
         if was != (self.segments().len(), self.bookmarks().len(), self.has_partial()) {
             self.rebuild_rows_keeping_scroll();
         } else if self.has_partial() {
-            let n = self.partial_text().map(|t| t.1.chars().count()).unwrap_or(0);
+            let n = self.partials_len();
             if n != self.partial_len {
                 self.partial_len = n;
                 let last = self.rows.len().saturating_sub(1);
@@ -851,13 +851,17 @@ impl MeetingPage {
         }
     }
 
-    /// The live turn being transcribed, when there is one worth a row.
-    fn partial_text(&self) -> Option<&(String, String)> {
-        self.live.as_ref().filter(|l| l.is_active()).and_then(|l| l.partial.as_ref()).filter(|(_, t)| !t.trim().is_empty())
+    /// The live turns being transcribed (all in one row), one per voice.
+    fn partials(&self) -> &[(String, String)] {
+        self.live.as_ref().filter(|l| l.is_active()).map_or(&[], |l| &l.partials)
+    }
+
+    fn partials_len(&self) -> usize {
+        self.partials().iter().map(|p| p.1.chars().count()).sum()
     }
 
     fn has_partial(&self) -> bool {
-        self.partial_text().is_some()
+        !self.partials().is_empty()
     }
 
     /// New rows for a growing live transcript: the list keeps its scroll (or its tail), unlike `reset`.
@@ -902,7 +906,7 @@ impl MeetingPage {
         }
         if self.has_partial() {
             rows.push(Row::Partial);
-            self.partial_len = self.partial_text().map(|t| t.1.chars().count()).unwrap_or(0);
+            self.partial_len = self.partials_len();
         }
         self.rows = rows;
     }
@@ -2129,15 +2133,23 @@ impl MeetingPage {
                     .into_any_element()
             }
             Row::Partial => {
-                let Some((who, text)) = self.partial_text().cloned() else { return div().into_any_element() };
                 let segs = self.segments();
-                let prev_same = segs.last().is_some_and(|s| s.speaker == who);
                 let mut names: Vec<String> = speaker_shares(segs).into_iter().map(|e| e.0).collect();
-                if !names.contains(&who) {
-                    names.push(who.clone());
+                for (who, _) in self.partials() {
+                    if !names.contains(who) {
+                        names.push(who.clone());
+                    }
                 }
                 let colors = speaker_colors(t, &names);
-                let color = names.iter().position(|x| *x == who).and_then(|k| colors.get(k).copied()).unwrap_or(t.text_faint);
+                let mut before = segs.last().map(|s| s.speaker.as_str());
+                let mut col = div().flex_1().min_w_0().flex().flex_col().gap(t.space_1);
+                for (who, text) in self.partials() {
+                    if before.replace(who) != Some(who) {
+                        let color = names.iter().position(|x| x == who).and_then(|k| colors.get(k).copied()).unwrap_or(t.text_faint);
+                        col = col.child(div().flex().child(speaker_chip(t, who, color)));
+                    }
+                    col = col.child(div().font_family(t.serif.clone()).text_size(t.text_lg).line_height(t.text_lg * 1.45).text_color(t.text_muted).child(SharedString::from(text.clone())));
+                }
                 div()
                     .id("seg-partial")
                     .w_full()
@@ -2148,23 +2160,7 @@ impl MeetingPage {
                     .border_l_2()
                     .border_color(gpui::transparent_black())
                     .child(div().w(px(46.)).flex_none())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(t.space_1)
-                            .children((!prev_same).then(|| div().flex().child(speaker_chip(t, &who, color))))
-                            .child(
-                                div()
-                                    .font_family(t.serif.clone())
-                                    .text_size(t.text_lg)
-                                    .line_height(t.text_lg * 1.45)
-                                    .text_color(t.text_muted)
-                                    .child(SharedString::from(text)),
-                            ),
-                    )
+                    .child(col)
                     .into_any_element()
             }
             Row::Seg(si) => {

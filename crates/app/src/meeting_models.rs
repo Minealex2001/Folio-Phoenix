@@ -225,18 +225,30 @@ pub fn speaker_models() -> Option<folio_meeting::proto::SpeakerModels> {
     (models::on_disk(&dir, s) == OnDisk::Ready && models::on_disk(&dir, e) == OnDisk::Ready).then(|| folio_meeting::proto::SpeakerModels { segmentation: models::path(&dir, s), embedding: models::path(&dir, e), community1: models::community1_dir(&dir) })
 }
 
-/// The model to use: the automatic choice for this computer's GPUs, or the one picked in Settings.
-pub fn chosen(auto: bool, id: &str, gpus: &[Gpu]) -> &'static ModelSpec {
-    if !auto && let Some(m) = models::by_id(id) {
+/// The model for what is said in `lang` (`None`: nobody said which it is): the automatic choice for this computer's GPUs, or
+/// the one picked in Settings if it knows that language. Who already has Whisper goes on with it until TinyASR is downloaded.
+pub fn chosen(auto: bool, id: &str, gpus: &[Gpu], lang: Option<&str>) -> &'static ModelSpec {
+    if !auto
+        && let Some(m) = models::by_id(id)
+        && models::writes(m, lang)
+    {
         return m;
     }
-    models::auto_choice(gpus)
+    let (m, whisper) = (models::auto_choice(gpus, lang), models::whisper_choice(gpus));
+    if dir().is_some_and(|d| models::on_disk(&d, m) != OnDisk::Ready && models::on_disk(&d, whisper) == OnDisk::Ready) { whisper } else { m }
 }
 
-/// A model that is on disk, preferring `first` (for recovering a recording when the chosen one is gone).
-pub fn any_ready(first: &'static ModelSpec) -> Option<&'static ModelSpec> {
+/// The light model that writes the text while somebody talks, beside `main`, on disk or not (`None`: `main` is as light, or it does
+/// not know the language).
+pub fn live(main: &ModelSpec, lang: Option<&str>) -> Option<&'static ModelSpec> {
+    let m = models::tiny();
+    (main.id != m.id && models::writes(m, lang)).then_some(m)
+}
+
+/// A model that is on disk and knows `lang`, preferring `first` (for recovering a recording when the chosen one is gone).
+pub fn any_ready(first: &'static ModelSpec, lang: Option<&str>) -> Option<&'static ModelSpec> {
     let dir = dir()?;
-    std::iter::once(first).chain(CATALOG.iter().rev()).find(|m| models::on_disk(&dir, m) == OnDisk::Ready)
+    std::iter::once(first).chain(CATALOG.iter().rev()).find(|m| models::writes(m, lang) && models::on_disk(&dir, m) == OnDisk::Ready)
 }
 
 pub fn path(m: &ModelSpec) -> Option<PathBuf> {
@@ -255,10 +267,19 @@ mod tests {
     #[test]
     fn the_automatic_choice_follows_the_gpu_and_a_manual_pick_wins() {
         let big = [Gpu { name: "x".into(), vram_mb: 8_000 }];
-        assert_eq!(chosen(true, "tiny", &big).id, "large-v3-turbo-q8_0");
-        assert_eq!(chosen(true, "", &[]).id, "small-q5_1");
-        assert_eq!(chosen(false, "base-q8_0", &big).id, "base-q8_0");
-        assert_eq!(chosen(false, "nonsense", &[]).id, "small-q5_1");
+        let tiny = models::tiny();
+        assert_eq!(chosen(true, "tiny", &big, None).id, "large-v3-turbo-q8_0");
+        assert_eq!(chosen(true, "", &[], None).id, tiny.id);
+        assert_eq!(chosen(true, "", &[], Some("ca")).id, models::whisper_choice(&[]).id);
+        assert_eq!(chosen(false, "base-q8_0", &big, None).id, "base-q8_0");
+        assert_eq!(chosen(false, "nonsense", &[], None).id, tiny.id);
+        // picked by hand, but it does not know the language
+        assert_eq!(chosen(false, tiny.id, &big, Some("en")).id, tiny.id);
+        assert_eq!(chosen(false, tiny.id, &big, Some("eu")).id, "large-v3-turbo-q8_0");
+        let turbo = models::by_id("large-v3-turbo-q8_0").unwrap();
+        assert_eq!(live(turbo, Some("es")), Some(tiny));
+        assert_eq!(live(turbo, Some("gl")), None);
+        assert_eq!(live(tiny, Some("es")), None);
         assert_eq!(size_label(81_768_585), "81 MB");
         assert_eq!(size_label(874_188_075), "874 MB");
         assert_eq!(size_label(1_624_555_275), "1,6 GB");

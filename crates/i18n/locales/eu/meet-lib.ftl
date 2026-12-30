@@ -1,6 +1,7 @@
 meet-lib-model-label-tiny = Oso azkarra, zehaztasun gutxikoa
 meet-lib-model-label-base-q8-0 = Azkarra
-meet-lib-model-label-small-q5-1 = Zehatza; txartel grafikorik gabe onena
+meet-lib-model-label-small-q5-1 = Zehatza; txartel grafikorik gabe ere bai
+meet-lib-model-label-tinyasr-en-es-it-pt = Oso azkarra eta zehatza; gaztelania, ingelesa, italiera eta portugesa
 meet-lib-model-label-medium-q8-0 = Aurreratua; txartel grafikoa behar du
 meet-lib-model-label-large-v3-turbo-q8-0 = Kalitate gorena; txartel grafikoa behar du
 meet-lib-model-name-pyannote-segmentation-3-0 = Ahotsen segmentazioa (pyannote 3.0)

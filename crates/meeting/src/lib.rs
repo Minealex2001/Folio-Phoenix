@@ -9,6 +9,7 @@
 //! - [`models`]: the Whisper models, their download and the choice for this computer;
 //! - [`player`]: playback for the meeting page; [`sys`]: disk space, privacy switch, Job Object;
 //! - [`whisper`]: whisper.cpp itself (feature `whisper`), for the worker and for the phone;
+//! - [`tiny`]: TinyASR (feature `tinyasr`), for the worker: the text while somebody talks, and all of it without a graphics card;
 //! - [`wake`]: «Oye Quill», heard on the device (feature `sherpa`);
 //! - [`calls`]: which programs capture from a microphone now (to notice a call starting).
 
@@ -43,6 +44,8 @@ pub mod proto;
 pub mod session;
 #[cfg(feature = "sherpa")]
 pub mod sherpa;
+#[cfg(feature = "tinyasr")]
+pub mod tiny;
 pub mod source;
 pub mod speakers;
 pub mod sys;
