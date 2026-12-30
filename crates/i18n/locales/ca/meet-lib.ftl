@@ -1,6 +1,7 @@
 meet-lib-model-label-tiny = Molt ràpid, poc precís
 meet-lib-model-label-base-q8-0 = Ràpid
-meet-lib-model-label-small-q5-1 = Precís; el millor sense targeta gràfica
+meet-lib-model-label-small-q5-1 = Precís; també sense targeta gràfica
+meet-lib-model-label-tinyasr-en-es-it-pt = Molt ràpid i precís; castellà, anglès, italià i portuguès
 meet-lib-model-label-medium-q8-0 = Avançat; necessita targeta gràfica
 meet-lib-model-label-large-v3-turbo-q8-0 = Màxima qualitat; necessita targeta gràfica
 meet-lib-model-name-pyannote-segmentation-3-0 = Segmentació de veus (pyannote 3.0)

@@ -1,6 +1,7 @@
 meet-lib-model-label-tiny = Muy rápido, poco preciso
 meet-lib-model-label-base-q8-0 = Rápido
-meet-lib-model-label-small-q5-1 = Preciso; el mejor sin tarjeta gráfica
+meet-lib-model-label-small-q5-1 = Preciso; también sin tarjeta gráfica
+meet-lib-model-label-tinyasr-en-es-it-pt = Muy rápido y preciso; español, inglés, italiano y portugués
 meet-lib-model-label-medium-q8-0 = Avanzado; necesita tarjeta gráfica
 meet-lib-model-label-large-v3-turbo-q8-0 = Máxima calidad; necesita tarjeta gráfica
 meet-lib-model-name-pyannote-segmentation-3-0 = Segmentación de voces (pyannote 3.0)

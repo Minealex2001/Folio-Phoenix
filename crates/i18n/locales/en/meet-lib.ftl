@@ -1,6 +1,7 @@
 meet-lib-model-label-tiny = Very fast, less accurate
 meet-lib-model-label-base-q8-0 = Fast
-meet-lib-model-label-small-q5-1 = Accurate; the best without a graphics card
+meet-lib-model-label-small-q5-1 = Accurate; also without a graphics card
+meet-lib-model-label-tinyasr-en-es-it-pt = Very fast and accurate; Spanish, English, Italian and Portuguese
 meet-lib-model-label-medium-q8-0 = Advanced; needs a graphics card
 meet-lib-model-label-large-v3-turbo-q8-0 = Highest quality; needs a graphics card
 meet-lib-model-name-pyannote-segmentation-3-0 = Voice segmentation (pyannote 3.0)

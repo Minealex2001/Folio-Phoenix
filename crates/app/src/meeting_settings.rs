@@ -213,7 +213,7 @@ impl MeetingsPage {
     pub fn keywords(self) -> &'static str {
         match self {
             MeetingsPage::Recording => "dispositivos microfono salida del sistema idioma ventana flotante pildora atajos marcador teclado devices microphone system output language floating window pill shortcuts marker keyboard",
-            MeetingsPage::Transcription => "modelo transcripcion whisper descargar origen hugging face replica importar fichero motor model transcription download source mirror import file engine",
+            MeetingsPage::Transcription => "modelo transcripcion whisper tinyasr texto en vivo live text descargar origen hugging face replica importar fichero motor model transcription download source mirror import file engine",
             MeetingsPage::Speakers => "hablantes separar voces conocidas diarizacion nombres speakers separate voices known diarization names",
             MeetingsPage::Calendar => "calendario eventos avisar grabar sin preguntar deteccion llamadas teams zoom meet nota preparada calendar events notify record without asking call detection prepared note",
             MeetingsPage::Storage => "almacenamiento audio conservar borrar retencion disco storage audio keep delete retention disk",
@@ -292,6 +292,13 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
                     ),
                 );
         }
+        // the text while somebody talks, when the model in use is not light enough for it
+        let lang = Some(p.language.as_str()).filter(|l| *l != "auto");
+        if let Some(live) = folio_meeting::models::CATALOG.iter().find(|s| s.name == in_use).and_then(|m| crate::meeting_models::live(m, lang)) {
+            let ready = crate::meeting_models::state(live) == crate::meeting_models::ModelState::Ready;
+            let ctl = if ready { Chip::new(folio_i18n::tr!("meet-settings-in-use-chip")).into_any_element() } else { div().w(gpui::px(300.)).child(crate::meetings_glue::model_download_row(t, live, None, cx)).into_any_element() };
+            models = models.row(SettingsRow::new(folio_i18n::tr!("meet-settings-live-text")).description(SharedString::from(folio_i18n::tr!("meet-settings-live-text-desc", model = live.name, size = crate::meeting_models::size_label(live.bytes)))).control(ctl));
+        }
         for spec in folio_meeting::models::CATALOG.iter().filter(|_| unfolded) {
             let st = crate::meeting_models::state(spec);
             let ready = st == crate::meeting_models::ModelState::Ready;
@@ -339,7 +346,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
                     let id = spec.id;
                     ctl = ctl.child(Button::new(SharedString::from(format!("mt-use-{id}")), folio_i18n::tr!("meet-settings-pick")).ghost().sm().on_click(edit_click(cx, move |p| p.model = id.to_string())));
                 }
-                ctl = ctl.child(div().w(gpui::px(300.)).child(crate::meetings_glue::model_download_row(t, spec, cx)));
+                ctl = ctl.child(div().w(gpui::px(300.)).child(crate::meetings_glue::model_download_row(t, spec, None, cx)));
             }
             let title = format!("{}{}", spec.name, model_label(spec.name, &in_use, ready));
             models = models.row(SettingsRow::new(SharedString::from(title)).description(SharedString::from(format!("{} · {}{}{}", spec.label_text(), crate::meeting_models::size_label(spec.bytes), if chosen && !ready { format!(" · {}", folio_i18n::tr!("meet-settings-pending-download")) } else { String::new() }, model_license_note(spec)))).control(ctl));
@@ -386,7 +393,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
         })));
         if p.speakers {
             for m in missing {
-                g = g.row(SettingsRow::new(m.name_text()).description(SharedString::from(format!("{} · {}{}", m.label_text(), crate::meeting_models::size_label(m.bytes), model_license_note(m)))).control(div().w(px(300.)).child(crate::meetings_glue::model_download_row(t, m, cx))));
+                g = g.row(SettingsRow::new(m.name_text()).description(SharedString::from(format!("{} · {}{}", m.label_text(), crate::meeting_models::size_label(m.bytes), model_license_note(m)))).control(div().w(px(300.)).child(crate::meetings_glue::model_download_row(t, m, None, cx))));
             }
         }
         g = g.row(SettingsRow::new(folio_i18n::tr!("meet-settings-licenses")).description(SharedString::from(SPEAKER_MODELS.iter().map(|m| format!("{}{}", m.name_text(), model_license_note(m))).collect::<Vec<_>>().join(" · "))));

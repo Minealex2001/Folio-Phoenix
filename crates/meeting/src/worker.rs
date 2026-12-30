@@ -23,6 +23,8 @@ pub struct Backend {
     pub threads: u32,
     /// A loader for `model` (on the GPU when `gpu`).
     pub loader: Box<dyn Fn(PathBuf, bool) -> Loader + Send + Sync>,
+    /// A loader for a model that only writes the partial lines (`None`: this worker has none).
+    pub live: Option<Box<dyn Fn(PathBuf) -> Loader + Send + Sync>>,
     /// A loader for the speaker models (`None`: this worker cannot separate speakers).
     pub diarizer: Option<Box<dyn Fn(SpeakerModels) -> DiarLoader + Send + Sync>>,
     /// An ear for the wake phrase (`None`: this worker cannot).
@@ -335,6 +337,8 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                     speakers: diar(&backend, a.speakers.clone()),
                     patient: false,
                     far: a.far,
+                    quick: crate::models::is_tiny(&a.model),
+                    live_loader: a.live_model.clone().filter(|m| a.live && !a.far && m.is_file()).and_then(|m| backend.live.as_ref().map(|l| l(m))),
                 };
                 let loader = (backend.loader)(a.model.clone(), a.gpu);
                 let (tx, rx) = std::sync::mpsc::channel();

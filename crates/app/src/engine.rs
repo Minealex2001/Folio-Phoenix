@@ -157,6 +157,8 @@ pub struct EngineChoice {
     pub auto_model: bool,
     /// Model id when not automatic (`folio_meeting::models::CATALOG`).
     pub model: String,
+    /// What is usually spoken (ISO code; `None`: it is found out).
+    pub language: Option<String>,
     /// Device names; empty = the system default.
     pub mic: String,
     pub system: String,

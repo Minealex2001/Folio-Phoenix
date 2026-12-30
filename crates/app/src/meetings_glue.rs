@@ -962,6 +962,12 @@ impl FolioApp {
         start_enabled(st.installed, st.model.as_ref().is_none_or(|m| m.ready), true, true) && !st.mic_devices.is_empty() && !st.system_devices.is_empty()
     }
 
+    /// The model of the live text, when it has to be downloaded with `main`.
+    fn meet_live_too(&self, main: &folio_meeting::models::ModelSpec, cx: &Context<Self>) -> Option<&'static folio_meeting::models::ModelSpec> {
+        let lang = crate::meeting_prefs::choice(cx).language;
+        crate::meeting_models::live(main, lang.as_deref()).filter(|m| crate::meeting_models::state(m) != crate::meeting_models::ModelState::Ready)
+    }
+
     pub(crate) fn meet_open_sheet(&mut self, cx: &mut Context<Self>) {
         if cfg!(target_arch = "wasm32") {
             return self.desktop_only(crate::desktop_only::DesktopOnly::Meetings, cx);
@@ -2208,7 +2214,7 @@ impl FolioApp {
                         .child(div().flex().flex_wrap().items_center().gap(t.space_2).child(Chip::new(tag)).child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(title))))
                         .child(div().w_full().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(st.hardware.clone().unwrap_or_default())))
                         .child(div().w_full().text_size(t.text_sm).text_color(if tone_ok { t.accent_text } else { t.text_muted }).child(SharedString::from(line)))
-                        .children(st.model.as_ref().filter(|m| !m.ready).and_then(|m| folio_meeting::models::CATALOG.iter().find(|s| s.name == m.name)).map(|spec| model_download_row(&t, spec, cx))),
+                        .children(st.model.as_ref().filter(|m| !m.ready).and_then(|m| folio_meeting::models::CATALOG.iter().find(|s| s.name == m.name)).map(|spec| model_download_row(&t, spec, self.meet_live_too(spec, cx), cx))),
                 )
                 .into_any_element()
         });
@@ -2611,7 +2617,8 @@ impl FolioApp {
 
 /// Download controls for a model that is not on disk: the button, then progress with pause, then
 /// resume / retry. Settings uses the same row.
-pub fn model_download_row<V: 'static>(t: &folio_ui::Tokens, spec: &'static folio_meeting::models::ModelSpec, cx: &mut Context<V>) -> AnyElement {
+/// `also`: another that is downloaded after it, with the same button.
+pub fn model_download_row<V: 'static>(t: &folio_ui::Tokens, spec: &'static folio_meeting::models::ModelSpec, also: Option<&'static folio_meeting::models::ModelSpec>, cx: &mut Context<V>) -> AnyElement {
     use crate::meeting_models::{self as mm, ModelState};
     let id = |s: &str| SharedString::from(format!("dl-{}-{s}", spec.id));
     let row = div().w_full().flex().items_center().gap(t.space_2).pt(t.space_1);
@@ -2640,7 +2647,7 @@ pub fn model_download_row<V: 'static>(t: &folio_ui::Tokens, spec: &'static folio
                 ModelState::Paused(done, total) => (folio_i18n::tr!("meet-glue-dl-resume", done = mm::size_label(*done), total = mm::size_label(*total)), None),
                 ModelState::DiskLow(need, free) => (folio_i18n::tr!("meet-glue-dl-retry"), Some(folio_i18n::tr!("meet-lib-disk-low", need = *need as i64, free = *free as i64))),
                 ModelState::Failed(e) => (folio_i18n::tr!("meet-glue-dl-retry"), Some(folio_i18n::tr!("meet-glue-dl-failed", error = e.as_str()))),
-                _ => (folio_i18n::tr!("meet-glue-dl-start", size = mm::size_label(spec.bytes)), None),
+                _ => (folio_i18n::tr!("meet-glue-dl-start", size = mm::size_label(spec.bytes + also.map_or(0, |m| m.bytes))), None),
             };
             div()
                 .w_full()
@@ -2650,12 +2657,17 @@ pub fn model_download_row<V: 'static>(t: &folio_ui::Tokens, spec: &'static folio
                 .children(note.map(|n| div().text_size(t.text_xs).text_color(t.danger_text).child(SharedString::from(n))))
                 .child(row.child(Button::new(id("go"), SharedString::from(label)).primary().sm().icon(IconName::Download).on_click(move |_, _, app| {
                     mm::download(spec);
+                    if let Some(m) = also {
+                        mm::download_after(std::slice::from_ref(m));
+                    }
                     p2(app);
                 })))
-                .child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if spec.url.is_some() {
+                .child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if spec.url.is_some_and(|u| u.starts_with("https://github.com/")) {
                     folio_i18n::tr!("meet-glue-dl-from-sherpa")
                 } else if crate::model_source::get().use_mirror {
                     folio_i18n::tr!("meet-glue-dl-from-mirror")
+                } else if spec.id == folio_meeting::models::tiny().id {
+                    folio_i18n::tr!("meet-glue-dl-from-telegram")
                 } else {
                     folio_i18n::tr!("meet-glue-dl-from-hf")
                 })))

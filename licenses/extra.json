@@ -217,6 +217,39 @@
       "texts": [{ "file": "licenses/texts/openai-whisper-LICENSE.txt" }]
     },
     {
+      "name": "TinyASR (en-es-it-pt.tzf.gz)",
+      "version": "0b8ad96",
+      "kind": "model",
+      "license": "Apache-2.0",
+      "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-es-it-pt.tzf.gz",
+      "bins": ["descarga"],
+      "os": ["windows", "macos", "linux"],
+      "note": "Modelo de voz de Telegram; se descarga al elegirlo. Entrenado, entre otros, con YODAS v3 (CC BY 3.0).",
+      "texts": [{"file": "vendor/tinyasr/LICENSE"}]
+    },
+    {
+      "name": "tinylid (tinylid.bin.gz)",
+      "version": "0b8ad96",
+      "kind": "model",
+      "license": "Apache-2.0",
+      "url": "https://huggingface.co/TelegramMessenger/TinyASR",
+      "bins": ["folio-meeting-worker"],
+      "os": ["windows", "macos", "linux"],
+      "note": "Reconoce el idioma; va dentro del trabajador de reuniones.",
+      "texts": [{"file": "vendor/tinyasr/LICENSE"}]
+    },
+    {
+      "name": "Silero VAD (silero_vad.onnx.gz)",
+      "version": "0b8ad96",
+      "kind": "model",
+      "license": "MIT",
+      "url": "https://github.com/snakers4/silero-vad",
+      "bins": ["folio-meeting-worker"],
+      "os": ["windows", "macos", "linux"],
+      "note": "Encuentra dónde hay voz; va dentro del trabajador de reuniones.",
+      "texts": [{"file": "licenses/texts/silero-vad-LICENSE.txt"}]
+    },
+    {
       "name": "Segmentación de voces (pyannote segmentation 3.0)", "version": "conversión ONNX de k2-fsa", "kind": "model", "license": "MIT",
       "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
       "note": "Modelo de pyannote.audio (CNRS) convertido por k2-fsa; el texto es el LICENSE del propio archivo. El original en Hugging Face (pyannote/segmentation-3.0) pide aceptar condiciones de acceso; la conversión de k2-fsa se descarga sin ellas.",

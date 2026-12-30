@@ -66,13 +66,41 @@ impl ModelSpec {
     }
 }
 
-pub const CATALOG: [ModelSpec; 5] = [
+pub const CATALOG: [ModelSpec; 6] = [
     ModelSpec { id: "tiny", file: "ggml-tiny.bin", name: "Whisper Tiny", label: "Muy rápido, poco preciso", bytes: 77_691_713, sha256: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21", url: None, unpack: None },
     ModelSpec { id: "base-q8_0", file: "ggml-base-q8_0.bin", name: "Whisper Base", label: "Rápido", bytes: 81_768_585, sha256: "c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9", url: None, unpack: None },
-    ModelSpec { id: "small-q5_1", file: "ggml-small-q5_1.bin", name: "Whisper Small", label: "Preciso; el mejor sin tarjeta gráfica", bytes: 190_085_487, sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", url: None, unpack: None },
+    ModelSpec { id: "small-q5_1", file: "ggml-small-q5_1.bin", name: "Whisper Small", label: "Preciso; también sin tarjeta gráfica", bytes: 190_085_487, sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", url: None, unpack: None },
+    ModelSpec {
+        id: "tinyasr-en-es-it-pt",
+        file: "tinyasr-en-es-it-pt.tzf.gz",
+        name: "TinyASR",
+        label: "Muy rápido y preciso; español, inglés, italiano y portugués",
+        bytes: 32_201_841,
+        sha256: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+        url: Some("https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-es-it-pt.tzf.gz"),
+        unpack: None,
+    },
     ModelSpec { id: "medium-q8_0", file: "ggml-medium-q8_0.bin", name: "Whisper Medium", label: "Avanzado; necesita tarjeta gráfica", bytes: 823_369_779, sha256: "42a1ffcbe4167d224232443396968db4d02d4e8e87e213d3ee2e03095dea6502", url: None, unpack: None },
     ModelSpec { id: "large-v3-turbo-q8_0", file: "ggml-large-v3-turbo-q8_0.bin", name: "Whisper Large v3 Turbo", label: "Máxima calidad; necesita tarjeta gráfica", bytes: 874_188_075, sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1", url: None, unpack: None },
 ];
+
+/// What TinyASR ([`tiny`]) writes: the languages of its file. The rest, Folio's Catalan, Basque and Galician too, need Whisper.
+pub const TINY_LANGS: [&str; 4] = ["es", "en", "it", "pt"];
+
+/// TinyASR: writes the text while somebody talks, and all of it where there is no graphics card (`eval/2026-12-30/tinyasr.md`).
+pub fn tiny() -> &'static ModelSpec {
+    by_id("tinyasr-en-es-it-pt").unwrap()
+}
+
+/// Is this file a TinyASR model, and not one of Whisper?
+pub fn is_tiny(file: &Path) -> bool {
+    file.to_string_lossy().ends_with(".tzf.gz")
+}
+
+/// Can `m` write what is said in `lang`? With `None` nobody said which it is: the one of the interface is the most likely.
+pub fn writes(m: &ModelSpec, lang: Option<&str>) -> bool {
+    m.id != tiny().id || TINY_LANGS.contains(&lang.unwrap_or_else(|| folio_i18n::lang().code()))
+}
 
 /// Speaker separation: pyannote segmentation 3.0 (MIT, from its archive) and CAM++ VoxCeleb (Apache-2.0),
 /// as converted by k2-fsa (docs/INVESTIGACION_DIARIZACION.md).
@@ -137,14 +165,19 @@ pub fn by_id(id: &str) -> Option<&'static ModelSpec> {
 }
 
 /// The model for this computer: a GPU with 3 GB or more runs the large model in real time (measured
-/// on an RTX 5080 with Vulkan); the processor alone keeps up with Small (measured on a Ryzen 7 9700X), unless it
-/// has few threads: then Base, about three times lighter.
-pub fn auto_choice(gpus: &[Gpu]) -> &'static ModelSpec {
-    choice(gpus, std::thread::available_parallelism().map_or(8, |n| n.get()))
+/// on an RTX 5080 with Vulkan). The processor alone: TinyASR, or, in a language that it does not write, Whisper Small (it keeps up on a
+/// Ryzen 7 9700X), unless there are few threads: then Base, about three times lighter.
+pub fn auto_choice(gpus: &[Gpu], lang: Option<&str>) -> &'static ModelSpec {
+    choice(gpus, std::thread::available_parallelism().map_or(8, |n| n.get()), lang)
 }
 
-fn choice(gpus: &[Gpu], threads: usize) -> &'static ModelSpec {
-    if gpus.iter().any(|g| g.vram_mb >= 3_000) { by_id("large-v3-turbo-q8_0").unwrap() } else if threads < 4 { by_id("base-q8_0").unwrap() } else { by_id("small-q5_1").unwrap() }
+/// The same without TinyASR.
+pub fn whisper_choice(gpus: &[Gpu]) -> &'static ModelSpec {
+    auto_choice(gpus, Some("?"))
+}
+
+fn choice(gpus: &[Gpu], threads: usize, lang: Option<&str>) -> &'static ModelSpec {
+    if gpus.iter().any(|g| g.vram_mb >= 3_000) { by_id("large-v3-turbo-q8_0").unwrap() } else if writes(tiny(), lang) { tiny() } else if threads < 4 { by_id("base-q8_0").unwrap() } else { by_id("small-q5_1").unwrap() }
 }
 
 /// Is the model a GPU model (too slow for live use on the processor)?
@@ -566,7 +599,9 @@ mod tests {
         for m in &CATALOG {
             assert_eq!(m.sha256.len(), 64, "{}", m.id);
             assert!(m.sha256.chars().all(|c| c.is_ascii_hexdigit()));
-            assert!(m.url(BASE_URL).starts_with("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-"));
+            let from = if m.id == tiny().id { "https://huggingface.co/TelegramMessenger/TinyASR/resolve/" } else { "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-" };
+            assert!(m.url(BASE_URL).starts_with(from));
+            assert_eq!(is_tiny(Path::new(m.file)), m.id == tiny().id);
         }
         for m in &SPEAKER_MODELS {
             assert_eq!(m.sha256.len(), 64, "{}", m.id);
@@ -576,10 +611,17 @@ mod tests {
         assert_eq!(Some(wake.url(BASE_URL).as_str()), wake.url);
         assert!(wake.url(&base_url_at("https://art.example.com/hf/")).starts_with("https://art.example.com/hf/bookbot/sherpa-onnx-"));
         assert_eq!(wake.url("http://127.0.0.1:9/"), format!("http://127.0.0.1:9/{}", wake.file));
-        assert_eq!(choice(&[], 8).id, "small-q5_1");
-        assert_eq!(choice(&[Gpu { name: "iGPU".into(), vram_mb: 512 }], 8).id, "small-q5_1");
-        assert_eq!(choice(&[], 2).id, "base-q8_0");
-        assert_eq!(choice(&[Gpu { name: "RTX".into(), vram_mb: 16_000 }], 2).id, "large-v3-turbo-q8_0");
+        // (nobody said the language: the interface's, Spanish in the tests)
+        for l in [None, Some("es"), Some("en"), Some("pt")] {
+            assert_eq!(choice(&[], 8, l).id, tiny().id);
+            assert_eq!(choice(&[], 2, l).id, tiny().id);
+            assert_eq!(choice(&[Gpu { name: "iGPU".into(), vram_mb: 512 }], 8, l).id, tiny().id);
+        }
+        for l in ["ca", "eu", "gl", "fr"] {
+            assert_eq!(choice(&[], 8, Some(l)).id, "small-q5_1");
+            assert_eq!(choice(&[], 2, Some(l)).id, "base-q8_0");
+        }
+        assert_eq!(choice(&[Gpu { name: "RTX".into(), vram_mb: 16_000 }], 2, None).id, "large-v3-turbo-q8_0");
         assert!(needs_gpu(by_id("large-v3-turbo-q8_0").unwrap()) && !needs_gpu(by_id("base-q8_0").unwrap()));
     }
 

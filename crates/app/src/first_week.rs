@@ -213,7 +213,7 @@ impl FolioApp {
         let meetings = {
             let p = crate::meeting_prefs::get(cx);
             let gpus = crate::engine_worker::info().status.map(|s| s.gpus).unwrap_or_default();
-            crate::meeting_models::state(crate::meeting_models::chosen(p.auto_model, &p.model, &gpus)) == crate::meeting_models::ModelState::Ready
+            crate::meeting_models::state(crate::meeting_models::chosen(p.auto_model, &p.model, &gpus, Some(p.language.as_str()).filter(|l| *l != "auto"))) == crate::meeting_models::ModelState::Ready
         };
         fw.job = Some(cx.spawn(async move |this, cx| {
             let d = db.clone();
