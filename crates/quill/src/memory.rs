@@ -864,6 +864,36 @@ pub fn already_learnt(store: &Store, source: &LearnSource) -> anyhow::Result<boo
     Ok(store.quill_learnt_get(source.kind.id(), &source.id)?.as_deref() == Some(source_hash(&source.text).as_str()))
 }
 
+/// When a source is from (its last change), if it is known.
+fn source_time(s: &Store, kind: &str, id: &str) -> Option<i64> {
+    if kind == MemorySourceKind::Page.id() {
+        s.page_last_edit_ms(id).ok().flatten()
+    } else if kind == MemorySourceKind::Meeting.id() {
+        s.meeting_blocks().ok()?.into_iter().find(|m| m.block.id == id)?.page_edited_ms
+    } else if kind == MemorySourceKind::Chat.id() {
+        s.quill_conversation(id).ok().flatten().map(|c| c.updated_at)
+    } else {
+        None
+    }
+}
+
+/// Whether what is known stays, whatever the source `kind`/`id` says. What the user said is never replaced from a note or a
+/// meeting; and what is newer, never from something older (the newest is learnt first, and an imported notebook brings years).
+fn known_stays(s: &Store, old: &Memory, kind: &str, id: Option<&str>) -> bool {
+    let user_said = kind == MemorySourceKind::Chat.id();
+    if from_user(old) != user_said {
+        return from_user(old);
+    }
+    let known = match old.source_id.as_deref() {
+        Some(from) if Some(from) == id => return false,
+        Some(from) => source_time(s, &old.source_kind, from),
+        // (written by hand)
+        None if user_said => Some(old.updated_at),
+        None => None,
+    };
+    known.is_some_and(|known| id.and_then(|id| source_time(s, kind, id)).unwrap_or(0) < known)
+}
+
 /// Learn from one source: skip it if unchanged since last time; per piece, find similar memories (store
 /// locked), ask the model (not locked), embed the new facts (not locked), then dedupe and write (locked); finally
 /// record the source's hash. Returns what changed; a cancel or a provider error stops it (what was written
@@ -889,6 +919,7 @@ pub async fn learn_later<A: StoreAccess + ?Sized>(
     let mut rep = LearnReport::default();
     let t_learn = web_time::Instant::now();
     let hash = source_hash(&source.text);
+    let read_at = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let (kind, id) = (source.kind.id().to_string(), source.id.clone());
     {
         let src = source.clone();
@@ -907,7 +938,6 @@ pub async fn learn_later<A: StoreAccess + ?Sized>(
     } else {
         String::new()
     };
-    let user_said = source.kind == MemorySourceKind::Chat;
     let all_pieces = pieces(&source.text);
     folio_log::info(
         "quill: memory: learning from a source",
@@ -974,7 +1004,7 @@ pub async fn learn_later<A: StoreAccess + ?Sized>(
                     // known one is what the user said and this comes from a note or a meeting: then the user wins.
                     let op = match (op, tag.class.filter(|c| c.is_profile()).and(tag.topic.as_deref())) {
                         (MemoryOp::Add { text }, Some(topic)) => match same_topic(s, topic)? {
-                            Some(old) if from_user(&old) && !user_said => {
+                            Some(old) if known_stays(s, &old, &new.source_kind, new.source_id.as_deref()) => {
                                 r.refused += 1;
                                 continue;
                             }
@@ -997,8 +1027,8 @@ pub async fn learn_later<A: StoreAccess + ?Sized>(
                         }
                         MemoryOp::Update { id, text } => {
                             let old = s.quill_memory(id)?;
-                            if old.as_ref().is_some_and(|o| from_user(o) && !user_said) {
-                                // What the user said is never rewritten from a note or a meeting.
+                            if old.as_ref().is_some_and(|o| known_stays(s, o, &new.source_kind, new.source_id.as_deref())) {
+                                // What the user said is never rewritten from a note or a meeting, nor what is newer.
                                 r.refused += 1;
                                 continue;
                             }
@@ -1028,7 +1058,7 @@ pub async fn learn_later<A: StoreAccess + ?Sized>(
         rep.refused += step.refused;
     }
     let (k, i, h) = (kind, id, hash);
-    access.with_store(Box::new(move |s| s.quill_learnt_set(&k, &i, &h))).map_err(store_err)?;
+    access.with_store(Box::new(move |s| s.quill_learnt_set_at(&k, &i, &h, read_at))).map_err(store_err)?;
     folio_log::info(
         "quill: memory: source learned",
         &[

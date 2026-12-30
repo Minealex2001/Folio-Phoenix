@@ -52,6 +52,7 @@ import app.folio.core.QuillEngine
 import app.folio.core.QuillFact
 import app.folio.core.QuillFlow
 import app.folio.core.QuillLearns
+import app.folio.core.quillLearnLimits
 import app.folio.core.QuillNow
 import app.folio.core.quillLearntFrom
 import app.folio.MEMORY
@@ -272,6 +273,16 @@ fun MemoryScreen(phone: Phone) {
                     Switch(tr("quillui-memory-f-page"), null, w.pages) { learn(w.copy(pages = it)) }
                     Divide(14.dp)
                     Switch(tr("quillui-memory-f-meeting"), null, w.meetings) { learn(w.copy(meetings = it)) }
+                }
+                if (w.by?.local == false) {
+                    Heading(tr("quillset-memset-limit"))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        for (d in quillLearnLimits()) Chip(if (d == 0u) tr("quillset-memset-limit-none") else d.toString(), on = w.perDay == d) {
+                            learns = w.copy(perDay = d)
+                            phone.call(f = { n.setQuillLearnLimit(d) })
+                        }
+                    }
+                    Text(tr("quillset-memset-limit-desc"), Modifier.padding(6.dp, 8.dp, 6.dp, 0.dp), colors.faint, style = MaterialTheme.typography.bodySmall)
                 }
                 w.trouble?.let { Text(trOf("quillui-memory-learn-trouble", "error" to it), Modifier.padding(6.dp, 8.dp, 6.dp, 0.dp), colors.warning, style = MaterialTheme.typography.bodySmall) }
                 val by = w.by

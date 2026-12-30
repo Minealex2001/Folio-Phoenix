@@ -10,8 +10,8 @@
 //! - **meetings**: a `meeting_note` block whose transcript is finished (`meetingNoteDurationMs` set, text
 //!   present) and whose page has been quiet for 2 minutes (the speakers may still be relabelled after stopping).
 //!
-//! Only sources edited in the last three days are looked at, so switching memory on in an old notebook does
-//! not send years of notes to a model at once. Nothing runs while a meeting records, with Quill off, without
+//! All that was never learnt is, however old (owner, 2026-12-30: a notebook just imported keeps its dates), and what
+//! changed since: newest first, a few per look. Nothing runs while a meeting records, with Quill off, without
 //! a model, or while the computer is busy with something else (`crate::pc_load`: a game, a render, a program at full
 //! screen…): then the pass in progress is cancelled (it is repeated later), Folio's engine lets go of the graphics
 //! card, and learning goes on once the computer has been calm for a while. Per-source switches live in Quill's preferences ([`MemoryPrefs`]); the user accepts,
@@ -19,8 +19,8 @@
 //!
 //! **With a cloud model** (owner, 2026-12-29: «hay PCs que no pueden, que la memoria pueda funcionar también en la
 //! nube»; chosen for Memory in «Qué usa cada cosa», never by following the chat) every request costs money and none
-//! of them loads the computer. So it does not wait for a busy computer, learns at most [`CLOUD_PER_DAY`] sources a
-//! day, and after a failure (no credit, no network, a bad key…) it says why and waits [`CLOUD_HOLD`].
+//! of them loads the computer. So it does not wait for a busy computer, learns at most what the user says in a day
+//! (`MemoryPrefs::cloud_per_day`; no limit as it comes), and after a failure (no credit, no network, a bad key…) it says why and waits [`CLOUD_HOLD`].
 //!
 //! Nothing with notebook text is logged: only counts, sizes, ids and source kinds. The log says why a look learnt
 //! nothing (switch off, no model, nothing due) at `debug`, and why a pass failed (with the provider's detail).
@@ -683,7 +683,7 @@ async fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, sha
             }
         }
         let now = now_ms();
-        let cands = match open_reader(&db).and_then(|s| scan(&s, now, &timing)) {
+        let cands = match open_reader(&db).and_then(|s| scan(&s)) {
             Ok(c) => c,
             Err(e) => {
                 crate::diag::warn("quill: memory: could not scan the notebook for sources", &[("error", crate::diag::err(&e))]);
@@ -696,9 +696,9 @@ async fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, sha
         crate::diag::debug(
             "quill: memory: review",
             &[
-                ("recent_chats", n_chats.into()),
-                ("recent_notes", n_pages.into()),
-                ("recent_meetings", n_meetings.into()),
+                ("chats", n_chats.into()),
+                ("notes", n_pages.into()),
+                ("meetings", n_meetings.into()),
                 ("due_to_learn", due.len().into()),
                 ("chats_switch", cfg.mem.source_on(MemorySourceKind::Chat, Some(cfg.kind)).into()),
                 ("notes_switch", cfg.mem.source_on(MemorySourceKind::Page, Some(cfg.kind)).into()),
@@ -709,9 +709,13 @@ async fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, sha
         if due.is_empty() {
             continue;
         }
-        let mut left = if cloud { open_reader(&db).map_or(0, |s| left_today(&s, now)) } else { usize::MAX };
+        let mut left = if cloud { open_reader(&db).map_or(0, |s| left_today(&s, now, cfg.mem.cloud_per_day)) } else { usize::MAX };
         let mut provider: Option<Box<dyn ChatProvider>> = None;
-        for c in due.into_iter().take(MAX_PER_LOOK) {
+        let mut asked = 0;
+        for c in due {
+            if asked == MAX_PER_LOOK {
+                break;
+            }
             if left == 0 {
                 crate::diag::debug("quill: memory: enough for today with a cloud model", &[]);
                 break;
@@ -766,6 +770,7 @@ async fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, sha
             let Some(p) = provider.as_deref() else { break };
             // (vectors are made on this computer: not while it is busy, words are enough)
             let embedder = if cfg.embed && !shared.pc_busy.load(Ordering::SeqCst) { engine.embedder() } else { None };
+            asked += 1;
             let t_pass = web_time::Instant::now();
             let res = memory::learn_later(&WriterAccess(writer.clone()), p, embedder.as_deref(), &src, &cancel).await;
             shared.lock().cancel = None;
