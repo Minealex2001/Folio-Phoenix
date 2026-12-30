@@ -744,7 +744,7 @@ async fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, sha
                 }
             };
             // Before the model: loading Folio's engine to find nothing new costs gigabytes (every start looks at
-            // the sources of the last three days). If the check fails, `learn` repeats it and reports the error.
+            // the sources changed about when they were learnt). If the check fails, `learn` repeats it and reports the error.
             if open_reader(&db).and_then(|s| memory::already_learnt(&s, &src)).unwrap_or(false) {
                 crate::diag::debug("quill: memory: source unchanged, model not needed", &[("source", c.kind.id().into()), ("id", crate::diag::text(&c.id))]);
                 continue;
