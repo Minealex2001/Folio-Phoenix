@@ -2153,3 +2153,16 @@ tiempo lo da **MET Norway**, sin cuenta ni clave; solo recibe las coordenadas de
 hay ya caducó (lo dice su respuesta), y se guarda en `weather.json`. Ciudad y grados van en `settings.json` (`homeWeather`) y a los demás equipos.
 Normas de MET Norway: nombrarlo (al pie del módulo) y menos de 20 peticiones por segundo entre todos los Folio; si algún día se acerca, un servidor en medio.
 Prueba con un servidor propio: `FOLIO_TEST_WEATHER=http://127.0.0.1:<puerto>` (debug).
+
+### TinyASR: el texto en vivo y los equipos sin tarjeta gráfica (2026-12-30)
+
+El dueño pidió revisar el modelo de voz de Telegram y, con las medidas delante, decidió «en vivo y sin gráfica» (`crates/meeting/eval/2026-12-30/tinyasr.md`).
+
+- **Con tarjeta gráfica**, TinyASR escribe el texto mientras se habla (`live_model`) y Whisper Turbo el definitivo. Lo que aún no es definitivo sigue en pantalla
+  mientras empieza la frase siguiente.
+- **Sin tarjeta**, TinyASR lo escribe todo. Quien ya tenía Whisper Small sigue con él hasta que descarga TinyASR: no se descarga nada solo.
+- **Catalán, euskera y gallego** siguen con Whisper, también si se eligió TinyASR a mano. Con el idioma en «Automático», si oye otro, esa frase la escribe Whisper.
+- Se descarga con el modelo principal en el primer uso y en la hoja de nueva reunión; en Ajustes › Reuniones, fila «Texto en vivo».
+- Arreglado de paso: tras una pausa corta, la frase nueva no se veía hasta que era más larga que la anterior.
+
+Pendiente: Android (falta medirlo en un teléfono) y el corte de frases con ruido, que pierde frases con cualquier modelo.

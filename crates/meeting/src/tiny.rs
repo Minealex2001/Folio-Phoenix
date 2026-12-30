@@ -17,8 +17,11 @@ use crate::transcribe::{Abort, Loader, Ready, Transcriber};
 const VAD: &[u8] = include_bytes!("../../../vendor/tinyasr/models/silero_vad.onnx.gz");
 const LID: &[u8] = include_bytes!("../../../vendor/tinyasr/models/tinylid.bin.gz");
 
-/// Silence before and after the utterance: without it the first or the last word can be lost.
-const REST: usize = 8_000;
+/// Silence before and after the utterance: without it the first word can be lost (dkaraush/tinyasr#107).
+const REST: usize = 16_000;
+/// Now and then it stops writing before the end, depending only on where the audio begins: a final text is written twice, with
+/// silence around and without, and one with this many words fewer than the other was cut short.
+const CUT: usize = 3;
 /// Less than this says little about the language: the one heard before goes on.
 const SHORT: usize = 32_000;
 /// How sure it has to be that the language is one that it cannot write.
@@ -82,11 +85,11 @@ impl Tiny {
         Ok(self.lang.clone().unwrap_or_else(|| TINY_LANGS[0].to_string()))
     }
 
-    fn write(&self, audio: &[f32], lang: &str, beam: usize) -> Result<String, String> {
+    fn write(&self, audio: &[f32], lang: &str, beam: usize, rest: usize) -> Result<String, String> {
         let mut t = tinyasr::Transcription::new(&self.models, lang, beam)?;
-        t.push(&[0.0; REST]);
+        t.push(&vec![0.0; rest]);
         t.push(audio);
-        t.push(&[0.0; REST]);
+        t.push(&vec![0.0; rest]);
         t.finish();
         let mut text = String::new();
         for w in t.flatten() {
@@ -99,14 +102,23 @@ impl Tiny {
     }
 }
 
+/// `a`, unless it was cut short.
+fn whole(a: String, b: String) -> String {
+    let n = |t: &str| t.split_whitespace().count();
+    if n(&b) >= n(&a) + CUT { b } else { a }
+}
+
 impl Transcriber for Tiny {
     fn run(&mut self, audio: &[f32], partial: bool, language: Option<&str>, _prompt: Option<&str>, _abort: Abort) -> Result<String, String> {
         // (what goes wrong in here ends with this utterance, not with the recording)
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let lang = self.language(audio, language)?;
-            let text = self.write(audio, &lang, if partial { 1 } else { 4 })?;
+            if partial {
+                return self.write(audio, &lang, 1, REST);
+            }
+            let text = whole(self.write(audio, &lang, 4, REST)?, self.write(audio, &lang, 4, 0)?);
             // looking further ahead sometimes finds nothing where there is something (dkaraush/tinyasr#91)
-            if text.is_empty() && !partial { self.write(audio, &lang, 1) } else { Ok(text) }
+            if text.is_empty() { self.write(audio, &lang, 1, REST) } else { Ok(text) }
         }))
         .unwrap_or_else(|_| Err("tinyasr panicked".into()))
     }
@@ -128,6 +140,15 @@ pub fn loader(model: PathBuf, threads: usize, live: bool) -> Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_cut_short_gives_way_to_the_whole_one() {
+        let t = |a: &str, b: &str| whole(a.into(), b.into());
+        assert_eq!(t("tenga en cuenta", "tenga en cuenta que puede afectar"), "tenga en cuenta que puede afectar");
+        assert_eq!(t("que damos", "que damos. damos."), "que damos");
+        assert_eq!(t("uno dos tres cuatro", "uno"), "uno dos tres cuatro");
+        assert_eq!(t("", "una dos tres"), "una dos tres");
+    }
 
     /// With `FOLIO_TEST_TINYASR` (the model) and `FOLIO_TEST_AUDIO` (a WAV at 16 kHz in Spanish) it is really tried.
     #[test]

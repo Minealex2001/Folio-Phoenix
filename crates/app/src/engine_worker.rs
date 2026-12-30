@@ -899,7 +899,7 @@ pub fn build_status(choice: &EngineChoice) -> EngineStatus {
             installed: true,
             mic_devices: pick(&st.mics, &choice.mic),
             system_devices: pick(&st.outputs, &choice.system),
-            model: Some(ModelInfo { name: m.name.into(), size_mb: m.size_mb(), ready, uses_gpu: gpu }),
+            model: Some(ModelInfo { name: m.name.into(), size_mb: m.size_mb(), ready, uses_gpu: gpu && m.id != folio_meeting::models::tiny().id }),
             hardware,
             problems,
         }

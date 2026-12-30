@@ -2191,8 +2191,8 @@ impl FolioApp {
         // (with both places to choose from, the model is only said when it is missing)
         let model = (places.is_none() || !far && st.model.as_ref().is_none_or(|m| !m.ready)).then(|| {
             let (title, line, tag, tone_ok) = match &st.model {
-                Some(m) => (m.name.clone(), if m.ready { folio_i18n::tr!("meet-glue-model-ready", mb = m.size_mb as i64) } else { folio_i18n::tr!("meet-glue-model-will-download", mb = m.size_mb as i64) }, if m.uses_gpu { folio_i18n::tr!("meet-glue-auto-gpu") } else { folio_i18n::tr!("meet-glue-auto") }, m.ready),
-                None => (folio_i18n::tr!("meet-glue-engine-missing-title"), folio_i18n::tr!("meet-glue-engine-missing-body"), folio_i18n::tr!("meet-glue-unavailable"), false),
+                Some(m) => (m.name.clone(), if m.ready { folio_i18n::tr!("meet-glue-model-ready", mb = m.size_mb as i64) } else { folio_i18n::tr!("meet-glue-model-will-download", mb = m.size_mb as i64) }, crate::meeting_prefs::get(cx).auto_model.then(|| if m.uses_gpu { folio_i18n::tr!("meet-glue-auto-gpu") } else { folio_i18n::tr!("meet-glue-auto") }), m.ready),
+                None => (folio_i18n::tr!("meet-glue-engine-missing-title"), folio_i18n::tr!("meet-glue-engine-missing-body"), Some(folio_i18n::tr!("meet-glue-unavailable")), false),
             };
             div()
                 .w_full()
@@ -2211,7 +2211,7 @@ impl FolioApp {
                         .flex()
                         .flex_col()
                         .gap(t.space_1)
-                        .child(div().flex().flex_wrap().items_center().gap(t.space_2).child(Chip::new(tag)).child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(title))))
+                        .child(div().flex().flex_wrap().items_center().gap(t.space_2).children(tag.map(Chip::new)).child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(title))))
                         .child(div().w_full().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(st.hardware.clone().unwrap_or_default())))
                         .child(div().w_full().text_size(t.text_sm).text_color(if tone_ok { t.accent_text } else { t.text_muted }).child(SharedString::from(line)))
                         .children(st.model.as_ref().filter(|m| !m.ready).and_then(|m| folio_meeting::models::CATALOG.iter().find(|s| s.name == m.name)).map(|spec| model_download_row(&t, spec, self.meet_live_too(spec, cx), cx))),

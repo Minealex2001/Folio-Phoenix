@@ -271,6 +271,14 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
         let on_disk: Vec<_> = folio_meeting::models::CATALOG.iter().filter(|s| crate::meeting_models::state(s) == crate::meeting_models::ModelState::Ready).collect();
         let picker = !on_disk.is_empty();
         let unfolded = !picker || ALL_MODELS.load(std::sync::atomic::Ordering::Relaxed);
+        let mut live_row = None;
+        // the text while somebody talks, when the model in use is not light enough for it
+        let lang = Some(p.language.as_str()).filter(|l| *l != "auto");
+        if let Some(live) = folio_meeting::models::CATALOG.iter().find(|s| s.name == in_use).and_then(|m| crate::meeting_models::live(m, lang)) {
+            let ready = crate::meeting_models::state(live) == crate::meeting_models::ModelState::Ready;
+            let ctl = if ready { Chip::new(folio_i18n::tr!("meet-settings-in-use-chip")).into_any_element() } else { div().w(gpui::px(300.)).child(crate::meetings_glue::model_download_row(t, live, None, cx)).into_any_element() };
+            live_row = Some(SettingsRow::new(folio_i18n::tr!("meet-settings-live-text")).description(SharedString::from(folio_i18n::tr!("meet-settings-live-text-desc", model = live.name))).control(ctl));
+        }
         if picker {
             let chosen = on_disk.iter().find(|s| s.name == in_use).map_or(p.model.as_str(), |s| s.id);
             let ctl = if p.auto_model {
@@ -282,7 +290,11 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
             };
             let me = cx.entity();
             models = models
-                .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(folio_i18n::tr!("meet-settings-model")).description(folio_i18n::tr!("meet-settings-model-desc")).control(ctl), cx))
+                .row(crate::cloud::prefs_sync::only_here(SettingsRow::new(folio_i18n::tr!("meet-settings-model")).description(folio_i18n::tr!("meet-settings-model-desc")).control(ctl), cx));
+            if let Some(row) = live_row.take() {
+                models = models.row(row);
+            }
+            models = models
                 .row(
                     SettingsRow::new(folio_i18n::tr!("meet-settings-manage-models")).description(folio_i18n::tr!("meet-settings-manage-models-desc")).control(
                         Button::new("mt-all-models", if unfolded { folio_i18n::tr!("meet-settings-hide") } else { folio_i18n::tr!("meet-settings-show") }).ghost().sm().icon(if unfolded { IconName::ChevronUp } else { IconName::ChevronDown }).on_click(move |_, _, app| {
@@ -292,12 +304,8 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
                     ),
                 );
         }
-        // the text while somebody talks, when the model in use is not light enough for it
-        let lang = Some(p.language.as_str()).filter(|l| *l != "auto");
-        if let Some(live) = folio_meeting::models::CATALOG.iter().find(|s| s.name == in_use).and_then(|m| crate::meeting_models::live(m, lang)) {
-            let ready = crate::meeting_models::state(live) == crate::meeting_models::ModelState::Ready;
-            let ctl = if ready { Chip::new(folio_i18n::tr!("meet-settings-in-use-chip")).into_any_element() } else { div().w(gpui::px(300.)).child(crate::meetings_glue::model_download_row(t, live, None, cx)).into_any_element() };
-            models = models.row(SettingsRow::new(folio_i18n::tr!("meet-settings-live-text")).description(SharedString::from(folio_i18n::tr!("meet-settings-live-text-desc", model = live.name, size = crate::meeting_models::size_label(live.bytes)))).control(ctl));
+        if let Some(row) = live_row {
+            models = models.row(row);
         }
         for spec in folio_meeting::models::CATALOG.iter().filter(|_| unfolded) {
             let st = crate::meeting_models::state(spec);

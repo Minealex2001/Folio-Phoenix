@@ -256,6 +256,10 @@ impl Core {
                         if live {
                             self.say_open(r.lane);
                         }
+                    } else if live {
+                        // it was nothing after all: what was on the screen for it goes away
+                        let (start_ms, text) = self.open[r.lane.index()].text().unwrap_or((r.start_ms, String::new()));
+                        (self.emit)(Event::Partial { lane: r.lane, start_ms, text });
                     }
                 }
             }

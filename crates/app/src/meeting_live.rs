@@ -84,8 +84,8 @@ pub struct Live {
     pub mic: f32,
     pub system: f32,
     pub segments: Vec<Segment>,
-    /// The line being spoken now.
-    pub partial: Option<(String, String)>,
+    /// The lines being spoken now, one per voice (two people can talk at once), the one that began first ahead.
+    pub partials: Vec<(String, String)>,
     pub bookmarks: Vec<Bookmark>,
     pub problems: Vec<EngineError>,
     pub steps: Vec<StepState>,
@@ -130,7 +130,7 @@ impl Live {
             mic: 0.,
             system: 0.,
             segments: Vec::new(),
-            partial: None,
+            partials: Vec::new(),
             bookmarks: Vec::new(),
             problems: Vec::new(),
             steps: STEPS.iter().map(|s| StepState { step: *s, fraction: Some(0.), detail: String::new(), done: false }).collect(),
@@ -260,11 +260,15 @@ impl Live {
             }
             EngineEvent::Partial { speaker, text } => {
                 if self.live_transcript {
-                    self.partial = Some((speaker, text));
+                    match self.partials.iter_mut().find(|p| p.0 == speaker) {
+                        _ if text.trim().is_empty() => self.partials.retain(|p| p.0 != speaker),
+                        Some(p) => p.1 = text,
+                        None => self.partials.push((speaker, text)),
+                    }
                 }
             }
             EngineEvent::Final(seg) => {
-                self.partial = None;
+                self.partials.retain(|p| p.0 != seg.speaker);
                 if self.live_transcript {
                     self.segments.push(seg);
                 }
@@ -410,9 +414,14 @@ mod tests {
         let mut l = live();
         l.apply(EngineEvent::Level { mic: 0.5, system: 0.2, muted_mic: None });
         l.apply(EngineEvent::Partial { speaker: "Tú".into(), text: "Hola".into() });
-        assert_eq!(l.partial.as_ref().unwrap().1, "Hola");
+        l.apply(EngineEvent::Partial { speaker: "Otros".into(), text: "Sí".into() });
+        l.apply(EngineEvent::Partial { speaker: "Tú".into(), text: "Hola a".into() });
+        let now = |l: &Live| l.partials.iter().map(|p| format!("{}: {}", p.0, p.1)).collect::<Vec<_>>();
+        assert_eq!(now(&l), ["Tú: Hola a", "Otros: Sí"], "each voice keeps its line and its place");
         l.apply(EngineEvent::Final(Segment { end_ms: None, start_ms: Some(0), speaker: "Tú".into(), text: "Hola a todos".into() }));
-        assert!(l.partial.is_none());
+        assert_eq!(now(&l), ["Otros: Sí"], "a finished line only takes its own voice off");
+        l.apply(EngineEvent::Partial { speaker: "Otros".into(), text: String::new() });
+        assert!(l.partials.is_empty());
         assert_eq!(l.segments.len(), 1);
         assert_eq!((l.mic, l.system), (0.5, 0.2));
     }
@@ -422,7 +431,7 @@ mod tests {
         let mut l = Live::new("p".into(), "b".into(), "T".into(), 0, false);
         l.apply(EngineEvent::Partial { speaker: "A".into(), text: "x".into() });
         l.apply(EngineEvent::Final(Segment { end_ms: None, start_ms: None, speaker: "A".into(), text: "x".into() }));
-        assert!(l.segments.is_empty() && l.partial.is_none());
+        assert!(l.segments.is_empty() && l.partials.is_empty());
     }
 
     #[test]
