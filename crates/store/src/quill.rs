@@ -356,6 +356,12 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Different after any change to the notebook, by this connection or by another one; only to be compared with an
+    /// earlier one of the same connection.
+    pub fn change_stamp(&self) -> Result<(u64, i64)> {
+        Ok((self.conn.total_changes(), self.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?))
+    }
+
     pub fn quill_dirty_count(&self) -> Result<i64> {
         Ok(self.conn.query_row("SELECT COUNT(*) FROM quill_dirty", [], |r| r.get(0))?)
     }
