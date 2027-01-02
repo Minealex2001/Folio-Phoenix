@@ -1191,8 +1191,9 @@ pub async fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: 
         let _ = tx.unbounded_send(r);
     };
     let indexer = Arc::new(folio_quill::index::Indexer::with_offset(crate::cal_data::offset_at));
-    let mut last_report = crate::clock::ago(Duration::from_secs(10));
     let mut first = true;
+    // What the last report was read from: the notebook is only opened to count again once this is different.
+    let mut reported: Option<((u64, i64), Option<String>)> = None;
     let cancel = CancelToken::new();
     let mut was_paused = false;
     // The embedding model failing as a whole (not loaded, crashed, its server down): wait longer each time before
@@ -1224,13 +1225,14 @@ pub async fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: 
             model_seen = Some(e.model_id().to_string());
         }
         let seen = model_seen.clone();
-        let step = (|| -> Result<(bool, IndexReport)> {
+        let step = (|| -> Result<(bool, Option<IndexReport>)> {
             if first {
                 let ix = indexer.clone();
                 job(&writer, move |s| ix.ensure(s))?;
             }
             let ix = indexer.clone();
-            let rep = job(&writer, move |s| ix.step(s, 8))?;
+            // (the stamp, before the step: what this pass writes is counted by the next one)
+            let (stamp, rep) = job(&writer, move |s| Ok((s.change_stamp()?, ix.step(s, 8)?)))?;
             let mut embedded = 0;
             if let Some(e) = embedder.as_deref().filter(|_| Instant::now() >= embed_retry_at) {
                 let model = e.model_id().to_string();
@@ -1255,15 +1257,19 @@ pub async fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: 
                     }
                 }
             }
-            let stats = open_reader(&db)?.quill_stats(embedder.as_deref().map(|e| e.model_id()).or(if embed { seen.as_deref() } else { None }))?;
             let busy = rep.sources > 0 || embedded > 0;
-            Ok((busy, IndexReport { chunks: stats.chunks as usize, pending: stats.dirty as usize, vectors: stats.vectorised as usize, running: busy, error: None }))
+            let now = Some((stamp, seen.filter(|_| embed)));
+            if !busy && reported == now {
+                return Ok((false, None));
+            }
+            let stats = open_reader(&db)?.quill_stats(now.as_ref().and_then(|(_, model)| model.as_deref()))?;
+            reported = now;
+            Ok((busy, Some(IndexReport { chunks: stats.chunks as usize, pending: stats.dirty as usize, vectors: stats.vectorised as usize, running: busy, error: None })))
         })();
         match step {
             Ok((busy, r)) => {
-                if busy || first || last_report.elapsed() > Duration::from_secs(5) {
+                if let Some(r) = r {
                     report(r);
-                    last_report = Instant::now();
                 }
                 first = false;
                 if busy {
@@ -1276,7 +1282,7 @@ pub async fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: 
             Err(e) => {
                 crate::diag::warn("quill: index step failed", &[("error", crate::diag::err(&e))]);
                 report(IndexReport { error: Some(tr!("quillset-backend-index-failed")), ..Default::default() });
-                last_report = Instant::now();
+                reported = None;
                 sleep_unless(&stop, Duration::from_secs(15)).await;
             }
         }
@@ -1397,6 +1403,38 @@ mod tests {
             chunks = open_reader(&info.db).unwrap().quill_stats(None).unwrap().chunks;
         }
         assert!(chunks > 0, "the loop did not resume");
+        stop.store(true, Ordering::SeqCst);
+        th.join().unwrap();
+    }
+
+    /// Every opening of the notebook ends in a report: none while nothing changes, and an edit is still indexed.
+    #[test]
+    fn an_unchanged_notebook_is_not_opened_again() {
+        let d = tempfile::TempDir::new().unwrap();
+        let info = crate::opener::create_notebook(d.path(), "Quieta", "leaf", None, false).unwrap().info;
+        let writer = crate::writer::WriterHandle::spawn(&info.db, crate::writer::WriterOptions::default()).unwrap();
+        let off = || Arc::new(AtomicBool::new(false));
+        let stop = off();
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<IndexReport>();
+        let (db, w, s2) = (info.db.clone(), writer.clone(), stop.clone());
+        let th = std::thread::spawn(move || futures::executor::block_on(index_loop(db, w, false, EngineHandle::default(), s2, off(), off(), tx)));
+        let mut settled = |what: &str| {
+            let t0 = Instant::now();
+            loop {
+                match rx.try_recv() {
+                    Ok(r) if !r.running && r.pending == 0 && r.chunks > 0 => break,
+                    _ => std::thread::sleep(Duration::from_millis(50)),
+                }
+                assert!(t0.elapsed() < Duration::from_secs(20), "not up to date: {what}");
+            }
+            // two more passes of the loop, and some
+            std::thread::sleep(Duration::from_secs(8));
+            assert!(rx.try_recv().is_err(), "opened again with nothing changed: {what}");
+        };
+        settled("at the start");
+        job(&writer, |s| s.create_page(None, "Ornitorrinco").map(|_| ())).unwrap();
+        settled("after an edit");
+        assert!(!open_reader(&info.db).unwrap().quill_search("ornitorrinco", 5).unwrap().is_empty(), "the edit was not indexed");
         stop.store(true, Ordering::SeqCst);
         th.join().unwrap();
     }
